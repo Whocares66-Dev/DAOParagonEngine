@@ -782,7 +782,7 @@ gog,decision,note
 0x004746c0,not-needed,"OnlineFeatures::BeginConnect: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00474700,not-needed,"OnlineFeatures::BeginAccountCreationFlow: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00474710,not-needed,"Online::MapTelemetryCategory: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
-0x00474770,not-needed,"OnlineFeatures::SendOnlineRecords: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00474770,replaced,"The offline branch of AchievementManagerImpl::PrimarySlot54 (0x0043E900) calls OnAchievementListReceived directly. Interface::unlock_achievement records new grants locally, and ui/achievement_popup.rs handles the default group without the service SDK."
 0x00474870,not-needed,"OnlineFeatures::SetPrcRebootFlag: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004748b0,not-needed,"OnlineFeatures::OnAuthNotReady: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00474940,not-needed,"OnlineFeatures::AcceptTermsOfService: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -791,7 +791,7 @@ gog,decision,note
 0x004749f0,not-needed,"OnlineFeatures::OnPersonaNameSuggested: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00474a90,not-needed,"OnlineFeatures::AchievementInfo::AchievementInfo_copy: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00474c10,not-needed,"OnlineFeatures::GetAchievementList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
-0x00474c20,not-needed,"OnlineFeatures::CanShowOnlineScreen: gates the online scenes (0x27, 0x32, 0x33, 0x35, 0x37) by game mode; Paragon has no online screens."
+0x00474c20,replaced,"ui/achievement_popup.rs delivers local notifications in grant order. Dialogue, cutscenes, loading, movies, GUI mode and an active or closing notification defer the next award. Network services are omitted."
 0x00474ce0,not-needed,"OnlineFeatures::GetOnlineToken: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00474dd0,not-needed,"OnlineFeatures::ApplyAddInChanges: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00474f20,replaced,"ECBase::ECDynArray<unsigned char>::GetCount: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -868,7 +868,7 @@ gog,decision,note
 0x0047d3b0,not-needed,"OnlineFeatures::RequestTermsOfService: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
 0x0047d7c0,not-needed,"OnlineFeatures::UnlockAchievementByName: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
-0x0047dac0,not-needed,"OnlineFeatures::UnlockAchievementByIndex: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x0047dac0,replaced,Interface::unlock_achievement records an unlock once and queues the new grant. Restoring progress through set_achievements queues nothing.
 0x0047dc60,not-needed,"OnlineFeatures::MergeOnlineAchievements: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047e150,not-needed,"OnlineFeatures::SyncAchievementsFromAwards: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047e370,not-needed,"OnlineFeatures::OnPersonaListFailed: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
@@ -910,7 +910,7 @@ gog,decision,note
 0x00486930,not-needed,"OnlineFeatures::OnTermsOfServiceReceived: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x004869d0,not-needed,"OnlineFeatures::OnAuthFailed: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00486a90,not-needed,"Online::DatedRecord::DatedRecord: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
-0x00486b80,not-needed,"OnlineFeatures::InitializeOfflineAchievements: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00486b80,replaced,The script commands read achievement definitions from the game table. ui/profile_achievements.rs builds the sorted default group for Player Profile.
 0x00487570,not-needed,Gff4::DefineSaveprofileAddinStructFields: Online profile save schema; online is not needed.
 0x004875f0,not-needed,Gff4::DefineSaveprofileAddinTokenStructFields: Online profile save schema; online is not needed.
 0x00487630,not-needed,Gff4::DefineSaveprofileOfferStructFields: Online profile save schema; online is not needed.
@@ -928,7 +928,7 @@ gog,decision,note
 0x00489200,not-needed,"Online::NameValueMap::NameValueMap: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00489290,not-needed,"Messages::RegisterText<ReConnectMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00489640,not-needed,"Online::HttpRequest::HttpRequest: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
-0x004896d0,not-needed,"OnlineFeatures::Update: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x004896d0,replaced,"ui/achievement_popup.rs delivers local notifications in grant order. Dialogue, cutscenes, loading, movies, GUI mode and an active or closing notification defer the next award. Network services are omitted."
 0x00489ae0,not-needed,Gff4::DefineSaveprofileProfileStruct: Online profile save schema; online is not needed.
 0x00489bc0,not-needed,"MessageFactoryRegistry::Get: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00489c40,replaced,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -948,7 +948,7 @@ gog,decision,note
 0x0048c040,not-needed,"OnlineFeatures::OnLoginSuccess: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0048c590,not-needed,"OnlineFeatures::LogoutByPlayer: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0048c5a0,not-needed,"OnlineFeatures::OnConnected: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
-0x0048c610,not-needed,"OnlineFeatures::OnAchievementListReceived: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x0048c610,replaced,"The offline branch of AchievementManagerImpl::PrimarySlot54 (0x0043E900) calls OnAchievementListReceived directly. Interface::unlock_achievement records new grants locally, and ui/achievement_popup.rs handles the default group without the service SDK."
 0x0048c9b0,not-needed,"OnlineFeatures::CancelLogin: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0048ce60,not-needed,"OnlineFeatures::~OnlineFeatures: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0048d090,not-needed,"OnlineFeatures::GetClassInfo: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
@@ -5955,7 +5955,7 @@ gog,decision,note
 0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006065b0,not-needed,"GUI::DragonAgeGUISystem::Shutdown: GUISystem::Shutdown (clears the GUI token object, deletes the manager and the GUIManager): Rust drops the interface's resources."
 0x006065c0,not-needed,"GUI::DragonAgeGUISystem::CloseInGameScenes: Preloads the shared atlases and caches eleven scenes' movie definitions (CacheScene, slot 20); the movie host loads a movie when its screen shows."
-0x00606690,not-needed,"GUI::DragonAgeGUISystem::ShowAchievementUnlocked: the achievement toast (scene 0x37) is raised only from OnlineFeatures::Update (0x004896D0) for the queue that only the online service callback OnAchievementListReceived (0x0048C610) fills; the offline unlock (UnlockAchievementByName 0x0047D7C0, ByIndex 0x0047DAC0, from the UnlockAchievement script command) sets the record's flags and sends it online but queues no toast, so a game without the online services never shows it."
+0x00606690,replaced,ui/achievement_popup.rs shows scene 0x37 without pushing it onto the menu stack. The movie host resolves icons and processes the close before another grant can reuse the scene.
 0x006066f0,replaced,"GUI::DragonAgeGUISystem::HideScene: DragonAgeGUISystem::HideScene (the scene's slot 7, the HUD's temporary hide): ToggleMainInterface and Tree.hud (ui/gui.rs, ui/hud.rs)."
 0x00606750,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_DisplayContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
 0x00606760,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_HideContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
@@ -6543,12 +6543,12 @@ gog,decision,note
 0x0061e950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061fcc0,replaced,DateTimeLocalization::ReadColumn: The date and time text of the save and screenshot screens: interface/panels/datetime.rs and ui/datetime.rs.
 0x006208a0,replaced,DateTimeLocalization::FormatDate: The date and time text of the save and screenshot screens: interface/panels/datetime.rs and ui/datetime.rs.
-0x00620900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620900,replaced,ui/profile_gallery.rs enumerates local JPEGs and reads metadata on show. The movie loads previews on demand through opaque file names.
 0x00620910,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620940,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006209a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006209b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620940,replaced,ui/profile_gallery.rs enumerates local JPEGs and reads metadata on show. The movie loads previews on demand through opaque file names.
+0x00620980,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
+0x006209a0,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
+0x006209b0,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
 0x006209d0,not-needed,"RetrieveAchievementListMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00620a30,not-needed,"RetrieveAchievementInfoMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00620ab0,not-needed,"ClearAchievementStatusMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -6610,7 +6610,7 @@ gog,decision,note
 0x00621ca0,not-needed,"LoadScreenshotInfoMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00621d10,not-needed,"LoadScreenshotInfoMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00621d30,not-needed,"LoadScreenshotInfoMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
-0x00621da0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00621da0,replaced,ui/profile.rs asks for confirmation. ui/profile_gallery.rs moves confirmed images and notes into recoverable folders before refreshing the gallery.
 0x00621ed0,replaced,"SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator+=: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00621ef0,replaced,"ECBase::ECDynArray<AchievementRecord*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00621f20,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6618,43 +6618,43 @@ gog,decision,note
 0x00621f60,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00621fc0,replaced,"ECBase::ECDynArray<GUIScreenshotInfo*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00621ff0,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00622010,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006220a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622010,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
+0x006220a0,replaced,ui/profile.rs uses the offline text and login notice. It makes no network requests.
 0x006221d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00622250,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006222d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622350,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623060,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622350,replaced,ui/profile.rs populates the local Player Profile on show and releases its records on close. gui/panels/profile.rs provides the movie fields.
+0x00622a00,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
+0x00623060,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
 0x00623190,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006231a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006231b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006231c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623220,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623240,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623310,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006233b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623780,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623880,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623240,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
+0x00623310,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
+0x006233b0,replaced,ui/profile.rs uses the offline text and login notice. It makes no network requests.
+0x00623780,replaced,ui/profile.rs asks for confirmation. ui/profile_gallery.rs moves confirmed images and notes into recoverable folders before refreshing the gallery.
+0x00623880,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
 0x006239c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623ac0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623b40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623bc0,replaced,ui/profile.rs populates the local Player Profile on show and releases its records on close. gui/panels/profile.rs provides the movie fields.
 0x00623fb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623fc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623fd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00623fe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00624120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624140,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
 0x006243a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006243b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006243c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006243d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006244f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624510,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006246f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624510,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
+0x006246f0,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
+0x00624850,replaced,gui/panels/profile.rs tracks selection and visibility. Changing filters clears selection and preserves screenshot indices.
 0x00624870,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006248f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00624970,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6683,13 +6683,13 @@ gog,decision,note
 0x00625000,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00625080,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00625100,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625390,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006256e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625270,replaced,ui/profile_achievements.rs reads the installed table and local unlocks. gui/panels/profile.rs exposes the selected record to movie observers and ui/profile.rs marks viewed awards.
+0x00625390,replaced,ui/profile.rs populates the local Player Profile on show and releases its records on close. gui/panels/profile.rs provides the movie fields.
+0x006256e0,replaced,ui/profile_gallery.rs enumerates local JPEGs and reads metadata on show. The movie loads previews on demand through opaque file names.
 0x00625720,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006257a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00625810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625830,replaced,ui/profile_gallery.rs enumerates local JPEGs and reads metadata on show. The movie loads previews on demand through opaque file names.
 0x00625bd0,not-needed,"Messages::RegisterText<RetrieveAchievementListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00625c90,not-needed,"Messages::RegisterText<RetrieveAchievementInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00625d50,not-needed,"Messages::RegisterText<ClearAchievementStatusMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -6702,15 +6702,15 @@ gog,decision,note
 0x00626290,not-needed,"Messages::RegisterText<GUICanDeleteSSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00626350,not-needed,"Messages::RegisterText<FilterScreenshotListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00626410,not-needed,"Messages::RegisterText<LoadScreenshotInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
-0x006264d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00626850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00626890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006268b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006264d0,replaced,ui/profile_gallery.rs stores edited captions and comments beside the JPEG. The original image and its metadata remain intact.
+0x00626850,replaced,ui/profile_gallery.rs stores edited captions and comments beside the JPEG. The original image and its metadata remain intact.
+0x00626890,replaced,ui/profile_gallery.rs stores edited captions and comments beside the JPEG. The original image and its metadata remain intact.
+0x006268b0,replaced,ui/profile_gallery.rs enumerates local JPEGs and reads metadata on show. The movie loads previews on demand through opaque file names.
 0x00626d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006272f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00627370,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006273a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627370,replaced,ui/profile.rs populates the local Player Profile on show and releases its records on close. gui/panels/profile.rs provides the movie fields.
+0x006273a0,replaced,ui/profile.rs populates the local Player Profile on show and releases its records on close. gui/panels/profile.rs provides the movie fields.
 0x00627c70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627da0,replaced,"ECBase::ECDynArray<Alert*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -8831,10 +8831,10 @@ gog,decision,note
 0x00707230,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
 0x00707240,replaced,SharedCharacterStage::GatherWaypoints: The stage's waypoint list: ui/stage.rs finds char_chargen among the area's waypoints.
 0x00707440,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707480,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007074a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007075e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707460,replaced,ui/achievement_popup.rs shows scene 0x37 without pushing it onto the menu stack. The movie host resolves icons and processes the close before another grant can reuse the scene.
+0x00707480,replaced,ui/achievement_popup.rs shows scene 0x37 without pushing it onto the menu stack. The movie host resolves icons and processes the close before another grant can reuse the scene.
+0x007074a0,replaced,ui/achievement_popup.rs shows scene 0x37 without pushing it onto the menu stack. The movie host resolves icons and processes the close before another grant can reuse the scene.
+0x007075e0,replaced,ui/achievement_popup.rs shows scene 0x37 without pushing it onto the menu stack. The movie host resolves icons and processes the close before another grant can reuse the scene.
 0x007079f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00707a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00707a10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
