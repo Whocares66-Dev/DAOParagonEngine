@@ -5,9 +5,9 @@ use crate::input::KeyMessage;
 use crate::ui::gui::{SharedTree, remote_hooks::GuiInput};
 use crate::ui::hud::GuiTaken;
 use bevy::ecs::system::{InMut, SystemParam};
-use bevy::input::keyboard::KeyboardInput;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
-use bevy::window::{Ime, WindowFocused};
+use bevy::window::{Ime, WindowEvent};
 use paragon_gui::ime::{Message, ResultString};
 use paragon_gui::keys::{self, RawKey};
 use paragon_gui::player::{ExternalValue, Gui};
@@ -67,16 +67,15 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
 struct InputStreams<'w> {
     mouse: Res<'w, ButtonInput<MouseButton>>,
     buttons: Option<Res<'w, crate::input::controls::MouseButtons>>,
-    keyboard: Res<'w, ButtonInput<KeyCode>>,
     messages: Res<'w, Messages<KeyMessage>>,
-    keys: Res<'w, Messages<KeyboardInput>>,
-    focus: Res<'w, Messages<WindowFocused>>,
+    window: Res<'w, Messages<WindowEvent>>,
     ime: Res<'w, Messages<Ime>>,
 }
 
 fn collect_input(
     (InMut(raw), InMut(keep)): (InMut<Raw>, InMut<Kept>),
     streams: InputStreams,
+    mut down: Local<HashSet<KeyCode>>,
     mut remote: ResMut<GuiInput>,
     taken: Res<GuiTaken>,
 ) -> WindowInput {
@@ -100,35 +99,47 @@ fn collect_input(
     let remote_focus = remote.at_window();
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
-    let keyboard = &streams.keyboard;
-    let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
-    let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
-    let modifiers = keys::modifier_flags(
-        shift,
-        held(KeyCode::ControlLeft, KeyCode::ControlRight),
-        held(KeyCode::AltLeft, KeyCode::AltRight),
-    );
     let records = &mut keep.records;
     records.clear();
-    for k in raw.keys.read(&streams.keys) {
+    let focus_events = &mut keep.focus_events;
+    focus_events.clear();
+    // A shortcut and the release of its modifier can arrive in the same frame.
+    for event in raw.window.read(&streams.window) {
+        let k = match event {
+            WindowEvent::WindowFocused(f) => {
+                focus_events.push(f.focused);
+                if !f.focused {
+                    down.clear();
+                }
+                continue;
+            }
+            WindowEvent::KeyboardInput(k) => k,
+            _ => continue,
+        };
+        if k.state.is_pressed() {
+            down.insert(k.key_code);
+        } else {
+            down.remove(&k.key_code);
+        }
+        let held = |a, b| down.contains(&a) || down.contains(&b);
+        let ctrl = held(KeyCode::ControlLeft, KeyCode::ControlRight)
+            || (cfg!(target_os = "macos") && held(KeyCode::SuperLeft, KeyCode::SuperRight));
+        let alt = held(KeyCode::AltLeft, KeyCode::AltRight);
         if let Some(code) = vk_of(k.key_code) {
             records.push(RawKey {
                 code,
                 state: if k.state.is_pressed() { keys::KEY_DOWN } else { 0 },
-                flags: modifiers,
+                flags: keys::modifier_flags(held(KeyCode::ShiftLeft, KeyCode::ShiftRight), ctrl, alt),
             });
         }
+        // winit supplies printable text even for Command/Ctrl shortcuts. Keep AltGr text.
         if k.state.is_pressed()
+            && (!ctrl || alt)
             && let Some(text) = &k.text
         {
             typed.extend(text.chars());
         }
     }
-    // The window's focus, as `HandleEvent` 0x009503F0 is told it: SetFocus (type 8) and KillFocus (type 9), to every
-    // movie.
-    let focus_events = &mut keep.focus_events;
-    focus_events.clear();
-    focus_events.extend(raw.focus.read(&streams.focus).map(|f| f.focused));
     // An input method's events. Under the Korean layout they are the exe's IME messages (type 14, `FUN_009D64C0`: a
     // composition shows in the text field and a result string is inserted); under another the exe leaves them
     // (answers 0) and a result is typed text.
@@ -333,6 +344,7 @@ fn vk_of(key: KeyCode) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::window::WindowFocused;
 
     fn world() -> World {
         let mut world = World::new();
@@ -342,10 +354,8 @@ mod tests {
 
     fn init_input(world: &mut World) {
         world.init_resource::<ButtonInput<MouseButton>>();
-        world.init_resource::<ButtonInput<KeyCode>>();
         world.init_resource::<Messages<KeyMessage>>();
-        world.init_resource::<Messages<KeyboardInput>>();
-        world.init_resource::<Messages<WindowFocused>>();
+        world.init_resource::<Messages<WindowEvent>>();
         world.init_resource::<Messages<Ime>>();
         world.init_resource::<GuiInput>();
         world.init_resource::<GuiTaken>();
@@ -472,7 +482,7 @@ mod tests {
         let mut world = world();
         let window = world.spawn_empty().id();
         let (mut raw, mut keep) = (Raw::default(), Kept::default());
-        world.write_message(WindowFocused { window, focused: false });
+        world.write_message(WindowEvent::WindowFocused(WindowFocused { window, focused: false }));
         let frame = read(&mut world, &mut raw, &mut keep);
         assert!(!frame.remote_focus, "a player's window: its focus alone");
         assert_eq!(keep.focus_events, [false]);
@@ -483,8 +493,8 @@ mod tests {
         assert!(keep.focus_events.is_empty(), "the window is told nothing");
 
         // Kept on the frames after, whatever the window's focus does.
-        world.write_message(WindowFocused { window, focused: true });
-        world.write_message(WindowFocused { window, focused: false });
+        world.write_message(WindowEvent::WindowFocused(WindowFocused { window, focused: true }));
+        world.write_message(WindowEvent::WindowFocused(WindowFocused { window, focused: false }));
         let frame = read(&mut world, &mut raw, &mut keep);
         assert!(frame.remote_focus);
         assert_eq!(keep.focus_events, [true, false]);

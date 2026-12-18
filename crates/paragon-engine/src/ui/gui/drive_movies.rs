@@ -139,9 +139,8 @@ fn movie_step_dt(name: &str, outro_played: bool, dt: f32, time_scale: f32) -> f3
 #[derive(Default)]
 pub(super) struct Raw {
     messages: MessageCursor<crate::input::KeyMessage>,
-    keys: MessageCursor<bevy::input::keyboard::KeyboardInput>,
+    window: MessageCursor<bevy::window::WindowEvent>,
     ime: MessageCursor<bevy::window::Ime>,
-    focus: MessageCursor<bevy::window::WindowFocused>,
 }
 
 /// What the drive keeps from one frame to the next outside the world: the manager's pointer state, the viewport cache,
@@ -306,10 +305,8 @@ pub(super) fn drive(
         || !world.contains_resource::<crate::render::pillarbox::Pillarbox>()
         || !world.contains_resource::<Time<Real>>()
         || !world.contains_resource::<ButtonInput<MouseButton>>()
-        || !world.contains_resource::<ButtonInput<KeyCode>>()
         || !world.contains_resource::<BevyMessages<crate::input::KeyMessage>>()
-        || !world.contains_resource::<BevyMessages<bevy::input::keyboard::KeyboardInput>>()
-        || !world.contains_resource::<BevyMessages<bevy::window::WindowFocused>>()
+        || !world.contains_resource::<BevyMessages<bevy::window::WindowEvent>>()
         || !world.contains_resource::<BevyMessages<bevy::window::Ime>>()
         || world.get_non_send::<Lend>().is_none()
         || world.get_non_send::<Movies>().is_none()

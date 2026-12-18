@@ -148,7 +148,7 @@ impl Gui {
                 input.key_up(event.code);
             }
         }
-        if let Some((physical, logical, location, text)) = key_of(event.code) {
+        if let Some((physical, logical, location, text)) = key_of(event.code, event.modifiers) {
             let key = KeyDescriptor {
                 physical_key: physical,
                 logical_key: logical,

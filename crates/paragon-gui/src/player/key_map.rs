@@ -6,7 +6,10 @@ use ruffle_core::events::{KeyCode, KeyLocation, LogicalKey, NamedKey, PhysicalKe
 /// keys, which Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes
 /// in a text field. Letters (A to Z, 0x0051093A) and digits are their characters. None for a code Ruffle has no key
 /// for.
-pub(super) fn key_of(code: u32) -> Option<(PhysicalKey, LogicalKey, KeyLocation, Option<TextControlCode>)> {
+pub(super) fn key_of(
+    code: u32,
+    modifiers: u8,
+) -> Option<(PhysicalKey, LogicalKey, KeyLocation, Option<TextControlCode>)> {
     use PhysicalKey as P;
     const DIGITS: [PhysicalKey; 10] = [
         P::Digit0,
@@ -78,7 +81,16 @@ pub(super) fn key_of(code: u32) -> Option<(PhysicalKey, LogicalKey, KeyLocation,
         (P::F15, NamedKey::F15),
     ];
     let named = |p, n| Some((p, LogicalKey::Named(n), KeyLocation::Standard, None));
-    let character = |p: PhysicalKey, c: char| Some((p, LogicalKey::Character(c), KeyLocation::Standard, None));
+    let character = |p: PhysicalKey, c: char| {
+        // GFxTextKeyMap (0x00926E6F) binds Ctrl+A to SelectAll. Ruffle takes it separately from KeyDown.
+        let select_all = p == P::KeyA && modifiers & (crate::keys::CTRL | crate::keys::ALT) == crate::keys::CTRL;
+        Some((
+            p,
+            LogicalKey::Character(c),
+            KeyLocation::Standard,
+            select_all.then_some(TextControlCode::SelectAll),
+        ))
+    };
     let numpad = |p: PhysicalKey, c: char| Some((p, LogicalKey::Character(c), KeyLocation::Numpad, None));
     let editing = |p, n, t| Some((p, LogicalKey::Named(n), KeyLocation::Standard, Some(t)));
     let key = KeyCode::from_code(code);
