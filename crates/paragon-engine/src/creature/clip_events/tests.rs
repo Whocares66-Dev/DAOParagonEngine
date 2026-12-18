@@ -160,7 +160,15 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
         );
     let mut clip = AnimationClip::default();
     clip.set_duration(LENGTH);
-    add_events("stop", &[], &mut clip, |_| false);
+    // The attachment pair from mh_c.bm_grb_lf_en must end on 37. Marks at the last
+    // instant must also retain their file order and all precede the generated Done.
+    let marks =
+        [(0.0, 34), (0.0, 37), (LENGTH, 7), (LENGTH, 17), (LENGTH, 19)].map(|(time, id)| paragon_assets::ClipEvent {
+            time: time.into(),
+            id,
+            ..default()
+        });
+    add_events("grab", &marks, &mut clip, |_| false);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
@@ -176,19 +184,15 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
     for _ in 0..3 {
         app.update();
     }
-    assert!(
-        app.world().resource::<Heard>().0.is_empty(),
-        "a Done before the clip ran out"
-    );
+    assert_eq!(app.world().resource::<Heard>().0, [(full, 34, 2), (full, 37, 2)]);
     for _ in 0..3 {
         app.update();
     }
     let done = ClipEventKind::AnimationDone.id();
     let heard = &app.world().resource::<Heard>().0;
-    for entity in [silent, full] {
-        let dones: Vec<_> = heard.iter().filter(|h| h.0 == entity && h.1 == done).collect();
-        assert_eq!(dones.len(), 1, "{entity}: {heard:?}");
-    }
+    let ids = |entity| heard.iter().filter(|h| h.0 == entity).map(|h| h.1).collect::<Vec<_>>();
+    assert_eq!(ids(silent), [done]);
+    assert_eq!(ids(full), [34, 37, 7, 17, 19, done]);
 }
 
 /// The attacker's deathblow merge against the High Dragon (31, 0x006AABB0) starts its second clip before
