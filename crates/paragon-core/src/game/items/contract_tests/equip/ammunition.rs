@@ -581,11 +581,14 @@ fn an_unselected_archer_gets_the_split_arrow_removal() {
     crate::test_support::events(&mut b.w);
 
     b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, archer));
-    let removed: Vec<_> = crate::test_support::events(&mut b.w)
-        .into_iter()
-        .filter(|e| e.1 == crate::game::items::EVENT_INVENTORY_REMOVED)
-        .map(|e| (e.0, e.2))
-        .collect();
+    // Check before dispatch. Consuming ammunition deletes the split copy in the call
+    // (0x006A680C), even though the removal notice is still queued for the archer.
+    let removed: Vec<_> =
+        b.w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == crate::game::items::EVENT_INVENTORY_REMOVED)
+            .map(|(to, q)| (to, q.event.data.objects()[0]))
+            .collect();
     assert_eq!(b.slot(archer, AMMO), Some(arrows));
     assert_eq!(b.data(arrows).stack, 4);
     let &[(recipient, copy)] = removed.as_slice() else {
@@ -593,6 +596,12 @@ fn an_unselected_archer_gets_the_split_arrow_removal() {
     };
     assert_eq!(recipient, archer);
     assert_ne!(copy, arrows);
+    let tag = &b.w.get(arrows).unwrap().tag;
+    assert_eq!(
+        b.w.by_tag(tag, 0),
+        Some(arrows),
+        "a spent copy obscures the remaining stack"
+    );
     assert!(b.w.get(copy).is_none(), "the spent arrow is deleted");
 }
 
@@ -615,7 +624,7 @@ fn a_shot_that_spends_the_last_arrow_makes_the_launchers_in_its_place() {
         let arrows = b.loose("arrows");
         assert!(b.equip(c, arrows, AMMO, ACTIVE), "{case}");
         b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
-        assert!(b.gone(arrows), "{case}");
+        assert!(b.w.get(arrows).is_none(), "{case}: the spent arrow is still live");
         match b.slot(c, AMMO) {
             Some(ammo) => assert!(made && b.is_made(ammo) && b.data(ammo).base_item == ARROWS, "{case}"),
             None => assert!(!made, "{case}"),

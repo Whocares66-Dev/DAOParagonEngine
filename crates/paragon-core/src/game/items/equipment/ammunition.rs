@@ -1,6 +1,4 @@
-use super::super::{
-    ItemData, ItemTemplate, NO_AMMO, SLOT_MAIN, SLOT_RANGEDAMMO, WEAPON_SLOTS, active_set, in_slot, resolve_set,
-};
+use super::super::{ItemData, ItemTemplate, NO_AMMO, SLOT_MAIN, SLOT_RANGEDAMMO, WEAPON_SLOTS, in_slot, resolve_set};
 use super::{equip, slot_item};
 use crate::game::Game;
 use crate::game::items::inventory;
@@ -114,31 +112,25 @@ pub(super) fn make_ammo_for_main_hand(game: &mut Game<'_>, creature: u32, set: i
     }
 }
 
-/// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition`
-/// (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761) ammunition item in RANGEDAMMO with a `Projectile` (column
-/// `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken (`ForScript_RemoveItem` count 1 as `remove_item`: a copy
-/// of one split off a larger or infinite stack, else the whole item, the removed item deleted on success through its
-/// deleting destructor, 0x006A680C, which `World::destroy` is here: Paragon has one destroy) and, only if RANGEDAMMO is
-/// then empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made (`MakeAmmunition`).
-/// With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
+/// A weapon shot's Projectile Fire (0x006985A0), `CCCreature::ConsumeAmmunition` (0x006A6740).
+/// Take one from the live slot and delete the spent item immediately. A split leaves the stack
+/// equipped. Only an empty slot after the removal needs the current launcher's default ammunition.
 pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
-    let set = active_set(game.world, creature);
     // An empty RANGEDAMMO ends the call (`JZ` 0x006A678E), as do made ammunition (`JNZ` 0x006A67A1) and an item with no
     // `Projectile` (0x006A67D6): the ammunition is made again only after a removal, never on its own.
-    let Some((ammo, item)) = slot_item(game.world, creature, SLOT_RANGEDAMMO, set) else {
+    let Some((ammo, item)) = slot_item(game.world, creature, SLOT_RANGEDAMMO, -1) else {
         return;
     };
     if item.made || bitm_base::projectile(game.tables, item.base_item) == 0 {
         return;
     }
-    // `ForScript_RemoveItem(ammo, 1)` (CALL 0x00762100 at 0x006A67E4) and the moved item deleted (0x006A680C): the
-    // holder's `ItemLocation::Remove` (0x007619E0) splits one off a larger stack, or one off an infinite stack (+0x650)
-    // leaving it whole, else takes the whole item, as `remove_item` does.
-    inventory::remove_item(game, ammo, 1);
-    // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), only where the
-    // slot is empty after the removal (`JNZ` 0x006A6821 leaves a stack with ammunition left alone) and displacing none.
-    if in_slot(game.world, creature, SLOT_RANGEDAMMO, set).is_none() {
-        make_ammo_for_main_hand(game, creature, set);
+    // RemoveItemFromItsLocation (0x00762100) raises the removal notice. The deleting
+    // destructor at 0x006A680C runs before any queued notice can look up the spent item.
+    if let Some((Some(spent), _)) = inventory::take_count(game, ammo, 1) {
+        game.world.destroy(spent);
+    }
+    if in_slot(game.world, creature, SLOT_RANGEDAMMO, -1).is_none() {
+        make_ammo_for_main_hand(game, creature, -1);
     }
 }
 
