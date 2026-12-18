@@ -109,7 +109,7 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
                 .collect();
             let region = Arc::new(Region {
-                outline: t.outline.iter().map(|p| p.core()).collect(),
+                outline: t.outline.clone(),
                 radius: audio_volume_radius(at, &corners),
                 corners,
                 at,

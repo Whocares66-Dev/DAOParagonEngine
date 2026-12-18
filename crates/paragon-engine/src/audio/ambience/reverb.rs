@@ -6,17 +6,11 @@ use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegion
 /// The reverb preset of a point of an area shown (`CCArea::GetReverbPresetAtPoint` 0x0067DCB0, core's
 /// [`reverb_preset_at_point`]): over its own preset and its triggers.
 pub fn area_reverb_preset_at(area: &crate::world::area::Area, point: Vec2) -> &str {
-    let outlines: Vec<Vec<paragon_core::math::Vec2>> = area
-        .triggers
-        .iter()
-        .map(|t| t.outline.iter().map(|p| p.core()).collect())
-        .collect();
     reverb_preset_at_point(
         &area.reverb_preset,
         area.triggers
             .iter()
-            .zip(&outlines)
-            .map(|(t, outline)| (t.kind, outline.as_slice(), t.reverb.as_str())),
+            .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
         point.core(),
     )
 }
@@ -52,7 +46,7 @@ pub(crate) fn listener_reverb(
                 id: i as u32,
                 kind: ReverbRegionKind::of_type(t.kind)?,
                 preset: t.reverb.clone(),
-                outline: t.outline.iter().map(|p| p.core()).collect(),
+                outline: t.outline.clone(),
             })
         });
         *area = AreaReverb::new(&shown.reverb_preset, regions.collect());

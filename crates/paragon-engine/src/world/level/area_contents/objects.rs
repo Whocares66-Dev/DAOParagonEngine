@@ -260,7 +260,7 @@ fn make_triggers(
             apply_saved_data(world, install, id, saved);
         }
         if core_area::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
-            made.outlines.push((id, t.outline.iter().map(|p| p.core()).collect()));
+            made.outlines.push((id, t.outline.clone()));
         }
         made.triggers.insert(id, t.shape());
     }

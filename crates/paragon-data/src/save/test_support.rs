@@ -3,7 +3,7 @@
 
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{DataArrays, Save, SavedArea, SavedCreature, SavedEffect};
@@ -168,13 +168,7 @@ fn placed(tag: &str, at: Vec3) -> crate::save::area::Placed {
 /// (30, 10).
 pub(super) fn audio_area() -> crate::save::area::Area {
     use crate::save::area::{Area, Trigger};
-    let ring = |at: Vec3| {
-        vec![
-            at.truncate(),
-            at.truncate() + Vec2::X * 4.0,
-            at.truncate() + Vec2::Y * 4.0,
-        ]
-    };
+    let ring = |at: Vec3| Trigger::placed_outline(at.to_array(), &[[0.0; 3], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]);
     let (a, b) = (Vec3::new(10.0, 10.0, 0.0), Vec3::new(30.0, 10.0, 0.0));
     Area {
         tag: "tst100ar_audio".into(),
