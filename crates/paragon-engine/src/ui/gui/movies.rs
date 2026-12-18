@@ -96,18 +96,6 @@ impl MovieCache {
             let mut at = self.fresh_atlases(index);
             let bytes = index.read(file).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
-            // Improvement over the exe (A75): `chargen.gfx`, authored for 1024x768, places a 1024x768 black `Black_mc`
-            // on its `RaceGender` label (frame 23, depth 6) and fades it out over ten frames (alpha 256 to 0, frames 24
-            // to 32); no script sizes it, and the exe's view is NoScale and centred at scale 1 from 1024x768 up
-            // (`ScaleformManager::ResizeView` 0x005111B0, `SM_NoScale`; `Align_Center` at `CreateMovieView`
-            // 0x00514940), so on a wider display vanilla shows a black box over the middle of the screen at each entry
-            // to that page (Previous back to it included). It is cut from the converted movie, the screen-scaled
-            // `blackbackground_mc` kept.
-            if file.eq_ignore_ascii_case("chargen.gfx")
-                && let Some(patched) = paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc")
-            {
-                swf = patched;
-            }
             if (file.eq_ignore_ascii_case("minimap.gfx") || file.eq_ignore_ascii_case("map.gfx"))
                 && let Some(patched) = paragon_gui::patch::skip_empty_map_note_image(&swf)
             {
@@ -1070,26 +1058,21 @@ mod tests {
         assert_eq!(tree.cursors.len(), 1);
     }
 
-    /// Improvement over the exe (A75), pinned: vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle
-    /// on its `RaceGender` frames, fading out over ten frames, which the exe's NoScale view shows as a box over the
-    /// middle of any wider display at each entry to the page. Character creation shows no such overlay:
-    /// `MovieCache::converted` strips `Black_mc` while preserving the screen-scaled `blackbackground_mc`.
+    /// The player sets visibility on scene startup. Conversion preserves the movie's two
+    /// distinct backgrounds, including the fixed-size fade placed on the RaceGender page.
     #[test]
-    fn chargen_gfx_strips_unscaled_black_mc() {
+    fn chargen_keeps_both_backgrounds_in_the_movie() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
         let cache = MovieCache::default();
         let swf = cache.converted(&install, "chargen.gfx").expect("chargen.gfx converted");
         assert!(
-            paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc").is_none(),
-            "Black_mc should already be stripped from converted chargen.gfx"
+            paragon_gui::patch::frame_placements(&swf, "RaceGender")
+                .iter()
+                .any(|clip| clip.name == "Black_mc")
         );
-        // The scaled background is placed inside a sprite. The removal helper scans only the main timeline.
-        assert!(
-            paragon_gui::patch::find_instance(&swf, "blackbackground_mc").is_some(),
-            "screen-scaled blackbackground_mc must remain intact"
-        );
+        assert!(paragon_gui::patch::find_instance(&swf, "blackbackground_mc").is_some());
     }
 
     /// Every screen that shipped BioWare's online "Logged Out" login bar (`startmenu2`, `mainmenu`, `optionsmenu`,

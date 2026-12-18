@@ -196,6 +196,29 @@ fn book_back_uses_show_black_before_the_first_draw() {
     }
 }
 
+#[test]
+fn chargen_keeps_the_fixed_size_fade_hidden_on_every_race_gender_entry() {
+    let Some(mut gui) = load_screen("chargen") else { return };
+    for _ in 0..2 {
+        gui.invoke("_root", "gotoAndStop", &[Value::String("RaceGender".into())]);
+        let Value::Number(start) = gui.get_variable("_root._currentframe") else {
+            panic!("missing page")
+        };
+        assert_eq!(gui.get_variable("_root.Black_mc._alpha"), Value::Number(100.0));
+        for offset in 0..10 {
+            gui.invoke("_root", "gotoAndStop", &[Value::Number(start + f64::from(offset))]);
+            assert_eq!(
+                gui.get_variable("_root.Black_mc._visible"),
+                Value::Bool(false),
+                "fade frame {offset}"
+            );
+        }
+        assert_eq!(gui.get_variable("_root.Black_mc._alpha"), Value::Number(0.0));
+        gui.invoke("_root", "gotoAndStop", &[Value::Number(start - 1.0)]);
+        assert!(!gui.resolves("_root.Black_mc"));
+    }
+}
+
 fn load_screen(name: &str) -> Option<Gui> {
     let mut gui = installed_movie(name)?;
     for _ in 0..20 {
@@ -205,7 +228,7 @@ fn load_screen(name: &str) -> Option<Gui> {
         }
     }
     assert!(gui.is_ready(), "{name} should become ready after preload ticks");
-    gui.invoke("_root", "StartSceneFromGame", &[]);
+    gui.start_scene_from_game();
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     Some(gui)
 }
