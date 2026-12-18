@@ -31,7 +31,6 @@
 
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::sub_actions::{Entry, SubAction};
 use crate::game::combat::deathblow;
 pub use crate::game::combat::deathblow::DeathblowFigures;
@@ -87,9 +86,8 @@ pub(super) fn begin_deathblow<N>(
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);
     if let Some(o) = cx.game.world.orders_mut(attacker) {
-        o.sub_actions.push(Entry::giving_way(SubAction::PlayAnimation(Box::new(
-            PlayAnimationStep::new(play, PlayAddedBy::Deathblow),
-        ))));
+        o.sub_actions
+            .push(Entry::giving_way(SubAction::PlayAnimation(Box::new(play))));
     }
     cx.game.world.deathblow_begun(attacker, choice.placement);
 }

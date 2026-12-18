@@ -797,32 +797,6 @@ fn play_current_animation_0x00a5f9c0_fades_no_previous_clip_that_is_gone() {
     assert_eq!(set.main(), Some(b));
 }
 
-/// The chain follows TransitionTo to the first loop: ROW_A to its loop ROW_C; a row with none goes to the pause; a
-/// row with no clip ends it.
-#[test]
-fn follow_walks_transition_to_the_first_loop() {
-    let (pause, a) = nodes();
-    let b = AnimationNodeIndex::new(3);
-    let mut set = ClipSet::new();
-    let transition = |r: i32| match r {
-        ROW_A => ROW_B,
-        ROW_B => ROW_C,
-        _ => 0,
-    };
-    let loops = |r: i32| r == ROW_C;
-    let node_of = |r: i32| match r {
-        ROW_B => Some(a),
-        ROW_C => Some(b),
-        _ => None,
-    };
-    assert!(set.follow(ROW_A, pause, transition, loops, node_of));
-    let rows: Vec<_> = set.next.iter().map(|n| (n.row, n.repeat)).collect();
-    assert_eq!(rows, [(ROW_B, false), (ROW_C, true)]);
-    assert!(set.follow(7, pause, transition, loops, node_of));
-    assert_eq!(set.next, [Next::looping(pause, 1)]);
-    assert!(!set.follow(ROW_A, pause, transition, loops, |_| None));
-}
-
 /// The blend's curve (0x00A5F9C0 with `WeightTween::SetLinear` 0x00815130): the old clip's weight goes 1 to 0 and
 /// the new node's, which starts at the 0 its entry has (`WeightTween::WeightTween` 0x008150f0; `PlayNode` leaves
 /// the weight), goes 0 to 1, both linear over 1 / blend, so at blend 2.5 (0.4 s) they cross at 0.2 s and the new

@@ -6,7 +6,7 @@ use paragon_core::animation::clip_set::WeightTween;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::game::Data;
 
-use super::{ClipSet, DONE_BLEND, MOVEMENT_ANIMATION, Next, PAUSE_ROW};
+use super::{ClipSet, DONE_BLEND, MOVEMENT_ANIMATION, Next};
 
 impl ClipSet {
     /// The set's animation table as [`Data`], if one was attached.
@@ -333,8 +333,7 @@ impl ClipSet {
 
     /// Done of a body that draws no object (`CCObject::OnAnimEventAnimationDone` 0x00696C50, its `Play` of
     /// `GetNextAnimation` at 0x00696CEB): the body's next row as the clip ends played at the blend 3.0, its clip the
-    /// one [`then`](Self::then) or [`follow`](Self::follow) gave for that row; the rest of the chain kept for the clips
-    /// after it.
+    /// one [`then`](Self::then) or [`and_then`](Self::and_then) gave for that row. The remaining clips stay queued.
     pub(super) fn play_next(
         &mut self,
         rows: &mut PlayingRows,
@@ -381,40 +380,6 @@ impl ClipSet {
     pub fn done(&self, player: &AnimationPlayer) -> bool {
         self.main
             .is_some_and(|m| self.ended_early || player.animation(m).is_none_or(ActiveAnimation::is_finished))
-    }
-
-    /// Asks the main clip to hand on through the TransitionTo of `from` to the first loop, as Done does clip by clip
-    /// (0x00696C50): a row whose TransitionTo is 0 goes to the pause (row 1); `loops` is the rows' loop test and
-    /// `node_of` finds the clip of a row (none ends the chain there). Whether the chain ends in a loop.
-    pub fn follow(
-        &mut self,
-        from: i32,
-        pause: AnimationNodeIndex,
-        transition: impl Fn(i32) -> i32,
-        loops: impl Fn(i32) -> bool,
-        mut node_of: impl FnMut(i32) -> Option<AnimationNodeIndex>,
-    ) -> bool {
-        self.next.clear();
-        let mut row = from;
-        for _ in 0..4 {
-            let next = match transition(row) {
-                n if n > 0 => n,
-                _ => PAUSE_ROW,
-            };
-            let node = if next == PAUSE_ROW { Some(pause) } else { node_of(next) };
-            let Some(node) = node else { return false };
-            let repeat = next == PAUSE_ROW || loops(next);
-            self.next.push(Next {
-                node,
-                row: next,
-                repeat,
-            });
-            if repeat {
-                return true;
-            }
-            row = next;
-        }
-        false
     }
 }
 

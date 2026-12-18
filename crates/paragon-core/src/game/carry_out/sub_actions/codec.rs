@@ -8,7 +8,6 @@ use super::{
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
-use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::step::turn::{Toward, Turning};
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::cast::use_ability::{CastPhase, UseStep};
@@ -54,7 +53,7 @@ impl SubAction {
                 data.set_object(0, *target);
                 data.set_flag(0, i32::from(*waited));
             }
-            Self::PlayAnimation(step) => step.playing.encode_play(data),
+            Self::PlayAnimation(step) => step.encode_play(data),
             Self::ApplyTree(TreeOrder::Apply { kind, name }) => {
                 data.set_int(1, *kind);
                 data.set(Text::at(0), name.clone());
@@ -220,10 +219,7 @@ impl SubAction {
                 waited: flag,
             },
             SUBACTION_INTERACT => Self::InteractWithObject,
-            SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::new(
-                PlayingAnimation::decode_play(&record.data),
-                added_by(command),
-            ))),
+            SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayingAnimation::decode_play(&record.data))),
             SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             SUBACTION_APPLY_TREE => Self::ApplyTree(TreeOrder::Apply {
                 kind: int(1),
@@ -239,16 +235,6 @@ impl SubAction {
             SUBACTION_DRIVE => Self::Drive,
             kind => Self::Turn(Turning::read(kind, record)?),
         })
-    }
-}
-
-/// What added a play of `command`'s list, by its kind: a deathblow's cast, a flight's clip, else a PlayAnimation's own.
-fn added_by(command: &CommandData) -> PlayAddedBy {
-    match command.kind {
-        crate::game::commands::DEATHBLOW => PlayAddedBy::Deathblow,
-        crate::game::commands::FLY => PlayAddedBy::Flight,
-        crate::game::commands::USE_ABILITY => PlayAddedBy::Ability(command.int(0)),
-        _ => PlayAddedBy::Command,
     }
 }
 

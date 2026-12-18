@@ -15,7 +15,6 @@ use crate::game::carry_out;
 use crate::game::carry_out::Fly;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::reach;
 use crate::game::commands::animation::PlayingAnimation;
@@ -76,10 +75,8 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Answ
             };
             let play = PlayingAnimation::added_by_start(clip, Some(placement), false);
             if let Some(o) = cx.game.world.orders_mut(object) {
-                o.sub_actions.push(Entry::new(
-                    SubAction::PlayAnimation(Box::new(PlayAnimationStep::new(play, PlayAddedBy::Flight))),
-                    true,
-                ));
+                o.sub_actions
+                    .push(Entry::new(SubAction::PlayAnimation(Box::new(play)), true));
             }
             Answer::Done
         }

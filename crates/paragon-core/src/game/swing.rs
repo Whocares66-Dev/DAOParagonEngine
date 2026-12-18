@@ -182,15 +182,10 @@ pub(crate) fn aim_fire(
     host: &dyn crate::game::carrier::CarrierHost,
     target: u32,
     point: Vec3,
-    added_by: crate::game::carry_out::PlayAddedBy,
 ) -> [Entry; 3] {
-    use crate::game::carry_out::PlayAnimationStep;
     use crate::game::commands::animation::PlayingAnimation;
 
-    let play = |playing| {
-        let step = PlayAnimationStep::new(playing, added_by);
-        Entry::new(SubAction::PlayAnimation(Box::new(step)), true)
-    };
+    let play = |playing| Entry::new(SubAction::PlayAnimation(Box::new(playing)), true);
     let mut aim = PlayingAnimation::added_by_start(AIM, None, false);
     let duration_ms = world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     if duration_ms > 0 {

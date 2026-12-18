@@ -192,6 +192,7 @@ impl Performer {
 
     /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree),
     /// else its own.
+    #[cfg(test)]
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
     }

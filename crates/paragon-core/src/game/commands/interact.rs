@@ -15,7 +15,7 @@
 //! rotated vector's z, the partner's for a horizontal one. The host passes the partner's +0x130 as it holds it
 //! (`Place::orientation`).
 
-use super::{CommandData, INTERACT, SUCCESSFUL};
+use super::{CommandData, SUCCESSFUL};
 use crate::ai::movement;
 use crate::game::combat::attack::reach;
 use crate::game::combat::perception;
@@ -143,20 +143,6 @@ pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pos
     }
 }
 
-/// Every clip a row of the table may play for this side, to be made ready before the phases run.
-pub(crate) fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
-    let mut rows = [0; 5];
-    let mut len = 0;
-    for (phase, pose) in [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)] {
-        let row = clip_of(data, table, first, phase, id, pose);
-        if row > 0 && rows[..len].last() != Some(&row) {
-            rows[len] = row;
-            len += 1;
-        }
-    }
-    rows[..len].to_vec()
-}
-
 /// A clip a phase hands a creature to play (`PlayClipWithPlacement` 0x007A6C10): its row, whether it is placed against
 /// the other creature or placeable (`ComputeClipPlacement` 0x007A5A30), and the record's initiator byte (+4) for that
 /// placement.
@@ -261,45 +247,9 @@ pub(crate) fn step(
     Step::Play(next)
 }
 
-/// The clips an interact command may play on its creature, for a host that loads them before the command runs: the rows
-/// [`clips_of`] gives for the command's interaction, its table by whether the partner (object 0) is a creature
-/// (`is_creature`) and its side by the initiator flag ([`first_side`]).
-pub fn clip_rows(data: &dyn Data, command: &CommandData, is_creature: impl Fn(u32) -> bool) -> Vec<i32> {
-    let partner_creature = command.objects.first().is_some_and(|&p| is_creature(p));
-    let (id, ..) = asks(command);
-    let first = first_side(command.flag(FLAG_INITIATOR), partner_creature);
-    clips_of(data, table_of(partner_creature), first, id)
-}
-
 /// The interaction a command asks for: its id, pose and loops (ints 0 to 2) and whether to play the exit (flag 4).
 pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
     (c.int(0), c.int(1), c.int(2), c.flag(FLAG_PLAY_EXIT))
-}
-
-/// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the
-/// partner's clip of the other side in the actor's own step (CALL 0x007A7206), so the actor's step readies the rows of
-/// the family it does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner
-/// has a command of its own. Asked of the one actor whose step it is, for `command`, its interact command under way or
-/// waiting; none for another command, a partner that is no creature (`is_creature`), or the actor itself.
-pub fn partner_rows(
-    data: &dyn Data,
-    actor: u32,
-    command: &CommandData,
-    is_creature: impl Fn(u32) -> bool,
-) -> Option<(u32, Vec<i32>)> {
-    if command.kind != INTERACT {
-        return None;
-    }
-    let partner = *command.objects.first()?;
-    if partner == actor || !is_creature(partner) {
-        return None;
-    }
-    let (row, ..) = asks(command);
-    let own_side = first_side(command.flag(FLAG_INITIATOR), true);
-    Some((
-        partner,
-        clips_of(data, crate::tables::synccreatureanimations::ID, !own_side, row),
-    ))
 }
 
 /// Where the creature is turned once it has walked.

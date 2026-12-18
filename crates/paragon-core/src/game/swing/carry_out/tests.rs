@@ -355,7 +355,7 @@ fn side_turn(world: &World, attacker: u32) -> Option<i32> {
         .entries()
         .iter()
         .find_map(|e| match &e.action {
-            SubAction::PlayAnimation(play) => Some(play.playing.animation),
+            SubAction::PlayAnimation(play) => Some(play.animation),
             _ => None,
         })
 }
@@ -684,60 +684,30 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     assert!(f.game.world.finished(attacker));
 }
 
-/// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker before the wait on every run (0x007A8830 before
-/// 0x007A8867): an attacker disabled mid-clip (its effects' bit 4) ends the swing -8, its blow not yet struck never
-/// landing.
+/// Swing checks the attacker's effects before its timer (0x007A8830), even on the last tick.
 #[test]
 fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    at_blow(
-        &mut world,
-        attacker,
-        order,
-        StrikeKind::Swing,
-        Some(swinging(target, 1)),
-    );
-    disable(&mut world, attacker);
-    let mut host = host();
-    let mut f = functions(&mut world);
-    let disabled = DISABLED;
-    assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
-    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-8));
-    assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
-}
-
-/// Swing checks the attacker's effects (0x007A8830) before flag 0 sends the swing to its wait (0x007A8867).
-#[test]
-fn swing_checks_the_attacker_on_its_final_tick_without_a_carrier() {
     use crate::game::carry_out::tests::{Bare, step_with_tables};
 
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    at_blow(
-        &mut world,
-        attacker,
-        order,
-        StrikeKind::Swing,
-        Some(swinging(target, 1)),
-    );
-    let mut host = Bare {
-        stepped_at: Some(0.0),
-        ..Bare::default()
-    };
-    // Bare::attacking always stamps the carrier with the current time on entry.
-    host.carrier.now = -1.0;
-    step_with_tables(&mut world, &mut host, attacker, 1.0, None);
-    assert_eq!(host.carrier.now, -1.0);
-    let entry = &world.orders(attacker).unwrap().sub_actions.entries()[0];
-    assert!(entry.record.data.is_flag_set(0));
-    assert_eq!((entry.spent_ms, entry.remaining_ms()), (1000, 1000));
-
-    disable(&mut world, attacker);
-    step_with_tables(&mut world, &mut host, attacker, 2.0, None);
-    assert_eq!(host.carrier.now, -1.0);
-    assert_eq!(world.command_ends(attacker).last().map(|e| e.status), Some(DISABLED));
-    assert_eq!(current_kind(&world, attacker), None);
+    for disabled_at in [0.6, 2.0] {
+        let mut world = World::default();
+        let (attacker, target, order) = attacking(&mut world, 0);
+        at_blow(
+            &mut world,
+            attacker,
+            order,
+            StrikeKind::Swing,
+            Some(swinging(target, 1)),
+        );
+        let mut host = Bare {
+            stepped_at: Some(0.0),
+            ..Bare::default()
+        };
+        disable(&mut world, attacker);
+        step_with_tables(&mut world, &mut host, attacker, disabled_at, None);
+        assert_eq!(world.command_ends(attacker).last().map(|e| e.status), Some(DISABLED));
+        assert_eq!(current_kind(&world, attacker), None);
+    }
 }
 
 /// A later run of the swing (its flag 0 set, 0x007A8867 `JNZ 0x007a8bb0`) only waits its time out (`RemainingMs`

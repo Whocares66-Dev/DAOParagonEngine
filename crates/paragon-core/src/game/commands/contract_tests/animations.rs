@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::ai::movement::set_controller_interaction_count;
+use crate::animation::playing::{PAUSE, PlayingRows};
 use crate::animation::trees::{APPLY, APPLY_FIRST, REMOVE};
 use crate::game::carry_out::tests::Bare;
 use crate::game::combat::attack::turn_toward::turn_to_object_way;
@@ -13,8 +14,8 @@ use crate::game::commands::animation::{
     BLOCK_BLEND_FOLLOW_ON, Blend, PlayRows, PlayingAnimation, block_ints, command_ints,
 };
 use crate::game::commands::interact::{
-    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, Turn, begin, clip_of, clips_of,
-    interact_with_object_clips, partner_rows,
+    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, Turn, begin, clip_of,
+    interact_with_object_clips,
 };
 use crate::game::commands::queue::{PLAY_INTERRUPTIBLE_FLAG, queue_command_back};
 use crate::game::commands::{INTERACT, INVALID_DATA, LOOPING, Subaction};
@@ -91,6 +92,9 @@ impl Data for Model {
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         self.rows.m2da_string(table, column, row, file)
     }
+    fn has_animation(&self, _: &crate::world::World, _: u32, row: i32) -> Option<bool> {
+        Some(CLIPS.iter().any(|clip| clip.0 == row))
+    }
     fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, row: i32) -> crate::animation::ClipNodeLoops {
         (row == BOW).then_some(Some(true))
     }
@@ -138,6 +142,7 @@ fn player() -> (Stage, u32) {
     let mut s = Stage::new();
     s.data = Some(model);
     let c = s.creature(Vec3::ZERO);
+    s.w.insert_part(c, PlayingRows::default()).unwrap();
     let body = s.bodies.get_mut(&c).unwrap();
     for (row, clip, step) in CLIPS {
         body.clips.insert(row, clip);
@@ -191,11 +196,28 @@ fn shown(s: &mut Stage, c: u32) -> Shown {
     let mut began = None;
     let mut seen = s.bodies[&c].played.len();
     let mut plays = Vec::new();
-    for _ in 0..MOST_TICKS {
+    let mut done = None;
+    for tick in 0..MOST_TICKS {
+        if let Some((at, clip)) = done
+            && tick == at
+        {
+            let playing = s.w.playing(c).unwrap();
+            crate::animation::clip_end::clip_done(&mut s.functions().game, c, clip, playing);
+        }
         s.frame(TICK_MS);
         let start = *began.get_or_insert(s.now);
         let played = &s.bodies[&c].played;
         for &(row, blend, looping) in &played[seen..] {
+            // The stage has no renderer. Deliver Kneel's completion even if a lead
+            // replaces it early. The deactivation test drives only the command.
+            if row == KNEEL && !s.w.activity(c).unwrap().deactivating {
+                let clip = crate::animation::clip_end::EndedClip {
+                    row,
+                    looping,
+                    sampling: crate::animation::clip_set::Sampling::Normal,
+                };
+                done = Some((tick + (s.bodies[&c].clips[&row] / TICK).round() as usize, clip));
+            }
             plays.push(Play {
                 row,
                 blend,
@@ -268,7 +290,8 @@ fn a_one_shot_plays_once_for_its_step_length_and_ends_with_success() {
         assert_eq!(rows(&shown), [(row, Blend::DEFAULT, false)], "{case}");
         assert_eq!(shown.result, SUCCESSFUL, "{case}");
         assert!(about(shown.ended, seconds), "{case}: {shown:?}");
-        assert_eq!(s.bodies[&c].ran_out.len(), 1, "{case}: let run out, not stopped");
+        let playing = s.w.playing_rows(c).unwrap();
+        assert_eq!((playing.current(), playing.next()), (row, PAUSE), "{case}");
     }
 }
 
@@ -277,18 +300,14 @@ fn a_one_shot_plays_once_for_its_step_length_and_ends_with_success() {
 /// 0x007A446B for flag 4 or int 4, 0x007A444E]
 #[test]
 fn a_play_with_play_next_times_its_first_clip_by_its_own_length() {
-    // (case, the ints, the next row, when it is played)
-    #[rustfmt::skip]
-    let cases: [(&str, Vec<i32>, i32, f32); 2] = [
-        ("play next", vec![KNEEL, 1, 1, 1], PRAY, 0.6),
-        ("an explicit next that is its TransitionTo", vec![KNEEL, 1, 0, 1, PRAY, 0], PRAY, 0.6),
-    ];
-    for (case, ints, next, at) in cases {
+    for explicit in [0, PRAY] {
         let (mut s, c) = player();
-        engine_play(&mut s, c, &ints);
+        engine_play(&mut s, c, &[KNEEL, 1, i32::from(explicit == 0), 1, explicit, 0]);
         let shown = shown(&mut s, c);
-        let next_at = shown.plays.iter().find(|p| p.row == next).map(|p| p.at);
-        assert!(next_at.is_some_and(|t| about(t, at)), "{case}: {shown:?}");
+        // The command starts the exit after Kneel's 0.6 s and Pray's 0.5 s.
+        // Measuring Pray itself would only check when the test delivered Done.
+        let exit = shown.plays.iter().find(|p| p.row == RISE).unwrap();
+        assert!(about(exit.at, 1.1), "explicit {explicit}: {shown:?}");
     }
 }
 
@@ -310,9 +329,7 @@ fn a_loop_lasts_its_step_length_times_its_loops_and_ends_with_success() {
         let shown = shown(&mut s, c);
         assert_eq!(shown.result, SUCCESSFUL, "{case}");
         assert!(about(shown.ended, seconds), "{case}: {shown:?}");
-        if seconds > 0.0 {
-            assert_eq!(rows(&shown), [(row, Blend::DEFAULT, plays_looping)], "{case}");
-        }
+        assert_eq!(rows(&shown), [(row, Blend::DEFAULT, plays_looping)], "{case}");
     }
 }
 
@@ -339,14 +356,13 @@ fn a_loop_asked_below_zero_times_ends_as_looping_and_goes_on_playing() {
             Some(true),
             "{case}: the loop is played looping"
         );
-        assert!(
-            !body.ran_out.iter().any(|r| *r == Some(SPIN) || *r == Some(PRAY)),
-            "{case}"
-        );
+        let playing = s.w.playing_rows(c).unwrap();
+        let loop_row = *played.last().unwrap();
+        assert_eq!((playing.current(), playing.next()), (loop_row, loop_row), "{case}");
     }
 }
 
-/// When a PlayAnimation with play next runs, the PlayAnimation sub-action shall play in this order: its row at 2.5, its
+/// With play next, the command and the Done handler play each row once in this order: its row at 2.5, its
 /// TransitionTo at 3.0, after a loop the exit at the code -2.0. [0x007A4390: the one-shot's end 0x007A47A9..0x007A4878,
 /// the loop's end 0x007A4711..0x007A4769, the blend -2.0 at 0x007A4748; the Done handler's 3.0, 0x00696C50]
 #[test]
@@ -469,20 +485,13 @@ fn a_one_shot_with_play_next_and_no_next_row_fails_with_invalid_data_after_it() 
 /// 0x00813E60 answers -1 s; 0x007A4390 at 0x007A46B4]
 #[test]
 fn a_play_of_a_clip_the_creature_lacks_ends_at_the_next_step() {
-    // (case, row, loops, the result, the row played looping, if any)
-    #[rustfmt::skip]
-    const CASES: [(&str, i32, i32, i32, Option<i32>); 2] = [
-        ("a one-shot", NO_CLIP, 1, SUCCESSFUL, None),
-        ("a loop asked below 0 times", NO_CLIP_LOOP, -1, LOOPING, Some(NO_CLIP_LOOP)),
-    ];
-    for (case, row, loops, result, looping) in CASES {
+    for (row, loops, result) in [(NO_CLIP, 1, SUCCESSFUL), (NO_CLIP_LOOP, -1, LOOPING)] {
         let (mut s, c) = player();
         script_play(&mut s, c, row, loops, false, true);
         let shown = shown(&mut s, c);
-        assert_eq!(shown.result, result, "{case}");
-        assert!(about(shown.ended, 0.0), "{case}: {shown:?}");
-        let played: Vec<i32> = s.bodies[&c].played.iter().map(|p| p.0).collect();
-        assert_eq!(played, looping.into_iter().collect::<Vec<_>>(), "{case}");
+        assert_eq!(shown.result, result, "row {row}");
+        assert!(about(shown.ended, 0.0), "row {row}: {shown:?}");
+        assert!(shown.plays.is_empty(), "row {row}: {shown:?}");
     }
 }
 
@@ -641,11 +650,12 @@ fn a_loaded_play_goes_on_with_its_records_lead() {
             deactivating: false,
         },
     );
+    assert_eq!(p.animation, PRAY);
     assert_eq!(
         next,
         crate::game::commands::animation::AnimationStep::Run {
             first: None,
-            play: Some(PRAY),
+            play: None,
             seconds: clip(PRAY),
             blend: Blend::TRANSITION
         }
@@ -1378,75 +1388,6 @@ fn a_phases_clip_is_its_sides_cell_of_the_row() {
     for (case, table, first, phase, row, pose, clip) in CASES {
         assert_eq!(clip_of(&CELLS, table, first, phase, row, pose), clip, "{case}");
     }
-}
-
-/// When an interaction's clips are readied, the interact command shall name its side's Enter, Pose1 to Pose3 and Exit
-/// cells that are not 0, in that order. [0x007A4BC0 for each phase; the caller's poses 1 to 3]
-#[test]
-fn an_interactions_readied_clips_are_its_sides_cells() {
-    // (case, table, first side, the rows)
-    #[rustfmt::skip]
-    const CASES: [(&str, i32, bool, &[i32]); 2] = [
-        ("the first side, Pose0 and Pose4 left", crate::tables::syncplaceableanimations::ID, true, &[10, 21, 22, 40]),
-        ("the other side", crate::tables::synccreatureanimations::ID, false, &[11, 32, 41]),
-    ];
-    for (case, table, first, rows) in CASES {
-        assert_eq!(clips_of(&CELLS, table, first, 5), rows, "{case}");
-    }
-}
-
-/// When an actor's interaction with a creature waits or is under way, the interact command shall ready the partner the
-/// other side's clips, and none for another command, a partner that is no creature, or the actor itself. [0x007A6EA0:
-/// the partner's play from the actor's step, CALL 0x007A7206]
-#[test]
-fn an_actors_partner_is_readied_the_other_sides_clips() {
-    const ROWS: Tables = Tables {
-        ints: &[
-            (crate::tables::synccreatureanimations::ID, "Enter", 5, 700),
-            (crate::tables::synccreatureanimations::ID, "EnterSync", 5, 701),
-            (crate::tables::synccreatureanimations::ID, "Exit", 5, 702),
-            (crate::tables::synccreatureanimations::ID, "ExitSync", 5, 703),
-        ],
-        ..Tables::NONE
-    };
-    let mut w = World::default();
-    let area = w.module();
-    let actor = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
-    let partner = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(1.0, 1.0, 1.0));
-    let mut flags = vec![false; FLAG_INITIATOR + 1];
-    flags[FLAG_INITIATOR] = true;
-    let command = CommandData {
-        kind: INTERACT,
-        ints: vec![5],
-        objects: vec![partner],
-        flags,
-        ..CommandData::default()
-    };
-    let is_creature = |id| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-    assert_eq!(
-        partner_rows(&ROWS, actor, &command, is_creature),
-        Some((partner, vec![701, 703])),
-        "the initiator's partner: Sync"
-    );
-    assert_eq!(
-        partner_rows(&ROWS, actor, &command, |_| false),
-        None,
-        "a partner that is no creature"
-    );
-    let walk = CommandData {
-        kind: crate::game::commands::MOVE_TO_LOCATION,
-        ..command.clone()
-    };
-    assert_eq!(partner_rows(&ROWS, actor, &walk, is_creature), None, "another command");
-    let alone = CommandData {
-        objects: vec![actor],
-        ..command
-    };
-    assert_eq!(
-        partner_rows(&ROWS, actor, &alone, is_creature),
-        None,
-        "the actor itself"
-    );
 }
 
 /// When a phase is begun, the sync animation shall play its side's cell on the actor and the other's on a creature

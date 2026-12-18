@@ -29,7 +29,6 @@ pub use step::approach_ranged::ApproachRanged;
 pub use step::deathblow::DeathblowFigures;
 pub use step::move_to_location::MoveToLocation;
 pub use step::move_to_points::PointsWalk;
-pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
 #[cfg(test)]
 pub(crate) use step::use_ability::use_approach;

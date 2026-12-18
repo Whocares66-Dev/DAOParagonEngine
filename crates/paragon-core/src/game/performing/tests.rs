@@ -468,14 +468,13 @@ fn play_miss_evade_reaction_queues_the_row_alone() {
     let mut playing = PlayingAnimation::new(&command);
     assert!(matches!(
         evade_step(&mut playing, 0.5),
-        AnimationStep::Run { play: Some(EVADE_V2), seconds, .. } if seconds == 0.5
+        AnimationStep::Run { first: Some(clip), play: None, seconds: 0.5, .. } if clip.row == EVADE_V2
     ));
     assert!(matches!(
         evade_step(&mut playing, 0.5),
         AnimationStep::End {
             status: SUCCESSFUL,
-            play: None,
-            ..
+            first: None,
         }
     ));
 }
@@ -488,7 +487,7 @@ fn play_miss_evade_reaction_fades_the_evade_in_at_3() {
     assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     let command = w.orders(target).unwrap().commands.iter().next().unwrap().clone();
     let first_blend = |c: &CommandData| match evade_step(&mut PlayingAnimation::new(c), 0.5) {
-        AnimationStep::Run { blend, .. } => blend,
+        AnimationStep::Run { first, .. } => first.unwrap().blend,
         AnimationStep::End { .. } => panic!("the clip plays"),
     };
     assert_eq!(first_blend(&command), Blend::Rate(3.0));

@@ -396,7 +396,7 @@ mod tests {
         let mut before = ticks(&app);
         app.update();
         assert_eq!(ticks(&app), before);
-        for (row, created) in [(999, false), (152, true), (152, false)] {
+        for (row, created) in [(999, false), (152, true), (152, false), (364, true), (364, false)] {
             app.world_mut().write_message(Played {
                 object: creature,
                 row,
@@ -413,7 +413,7 @@ mod tests {
             }
             before = after;
         }
-        // The rise's clip and the die's its TransitionTo hands on to, both nodes of the creature's tree.
+        // Rise and Die each create one clip when first shown. Replaying either reuses it.
         assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 2);
     }
 

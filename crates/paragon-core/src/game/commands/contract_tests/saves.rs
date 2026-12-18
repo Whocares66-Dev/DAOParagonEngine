@@ -839,7 +839,6 @@ fn a_loaded_walk_searches_again_and_a_loaded_turn_goes_on() {
 /// sub-action 37, CSSubActionHandler::PlayAnimation 0x007A4390]
 #[test]
 fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
-    use crate::game::carry_out::PlayAddedBy;
     let play = CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![5, 3, 1, 1],
@@ -860,14 +859,14 @@ fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
     let SubAction::PlayAnimation(step) = &mut steps[0].action else {
         panic!("the play first");
     };
-    step.playing = playing.clone();
+    **step = playing.clone();
     steps[0].spent_ms = 1250;
     steps[0].length_ms = 2000;
     let back = saved_and_read(&play, steps);
     let SubAction::PlayAnimation(step) = &back[0].action else {
         panic!("the play back: {back:?}");
     };
-    assert_eq!((&step.playing, &step.added_by), (&playing, &PlayAddedBy::Command));
+    assert_eq!(step.as_ref(), &playing);
     assert_eq!((back[0].spent_ms, back[0].length_ms), (1250, 2000));
     assert!(back[0].uninterruptible, "a script's play keeps its byte");
 }

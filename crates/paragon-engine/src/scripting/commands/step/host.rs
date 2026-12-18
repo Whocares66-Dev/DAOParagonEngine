@@ -2,7 +2,6 @@
 
 mod carrier;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
@@ -124,8 +123,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
         let performer = self.performer(world)?;
-        let node = |r| crate::scripting::performer::stepping::node_file(self.install, performer, r);
-        crate::scripting::performer::stepping::own_clip_seconds(self.install, &node, row)
+        let file = crate::scripting::performer::stepping::node_file(self.install, performer, row);
+        crate::scripting::performer::stepping::own_clip_seconds(self.install, file.as_deref())
     }
 
     fn playing_row(&self, world: &RulesWorld) -> i32 {
@@ -194,24 +193,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32) {
         crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode);
-    }
-
-    fn let_clip_run_out(&mut self, world: &mut RulesWorld, row: Option<i32>) {
-        if let Some((performer, player, mut transitions, rows)) = self.playback(world)
-            && transitions
-                .main()
-                .and_then(|main| player.animation(main))
-                .is_some_and(|animation| animation.repeat_mode() == bevy::animation::RepeatAnimation::Never)
-        {
-            crate::scripting::performer::stepping::let_clip_run_out(
-                &performer,
-                &mut transitions,
-                &player,
-                rows.trees(),
-                &InstallData::new(self.install, None),
-                row.unwrap_or_else(|| rows.current()),
-            );
-        }
     }
 
     fn apply_cast_trees(&mut self, world: &mut RulesWorld) {

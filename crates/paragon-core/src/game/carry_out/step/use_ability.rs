@@ -98,7 +98,6 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
                         caster,
                         casting.target,
                         casting.vector,
-                        crate::game::carry_out::PlayAddedBy::Ability(casting.ability),
                     ));
                 }
                 answer

@@ -57,7 +57,7 @@ pub(super) mod interact;
 pub(super) mod jump;
 pub(super) mod move_to_location;
 pub(super) mod move_to_points;
-pub(super) mod play_animation;
+mod play_animation;
 pub(super) mod sheathing;
 pub(super) mod switch_weapon_sets;
 pub(super) mod talk;
@@ -186,10 +186,6 @@ pub trait CommandHost<N> {
     /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the
     /// combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32);
-    /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
-    /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
-    /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
-    fn let_clip_run_out(&mut self, world: &mut World, row: Option<i32>);
     /// Apply the attacker's pending animation trees before the cast asks for its clip and duration.
     fn apply_cast_trees(&mut self, world: &mut World);
     /// What a deathblow's start reads of this creature's figure and of its `target`'s

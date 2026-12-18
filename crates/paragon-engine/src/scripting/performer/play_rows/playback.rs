@@ -9,11 +9,8 @@ use crate::scripting::rules;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
-use paragon_core::animation::play::Played;
-use paragon_core::game::performing::row_transition;
+use paragon_core::animation::play::{Played, RowPlay};
 use std::time::Duration;
-
-use paragon_core::animation::play::RowPlay;
 
 /// The rows the host asks played ([`RowPlay`]), each, in the order asked, `CCCreature::Play` (0x006AA7E0) with its
 /// fourth argument set: core's [`played`](paragon_core::animation::play::played), whose shown row the bodies show
@@ -36,9 +33,8 @@ pub(crate) struct Shown(bevy::ecs::message::MessageCursor<Played>);
 /// Part of `CCObject::PlayOnAnimBase` (0x006958F0): what core's plays handed the animation base ([`Played`]), in the
 /// order told, shown on the bodies: the row's clip (the pause's own node for row 1) taken up over the blend (a rate
 /// per second, 1000 over the fade's milliseconds; one not over 0 the weight jumping at once), started again where core
-/// says so ([`ClipSet::show`]), at the play's speed. A looping row repeats; a one-shot is handed to its TransitionTo
-/// when it is done (Done, 0x00696C50), and on from a one-shot of its own (an enter clip on to its loop, 800 to 802). A
-/// row the body has no clip for shows nothing.
+/// says so ([`ClipSet::show`]), at the play's speed. A looping row repeats. For a one-shot, core's Done handler
+/// (0x00696C50) reads the next row at the clip's end and issues another [`Played`].
 pub(crate) fn show_played(
     install: Option<Res<crate::world::level::Install>>,
     told: Res<Messages<Played>>,
@@ -70,27 +66,11 @@ pub(crate) fn show_played(
         } else {
             Duration::ZERO
         };
-        let trees = rows.trees().clone();
-        let shown = set.show(&mut player, played.row, node, blend, played.restart);
-        if body_animation_loops(&data, Some(&trees), played.row) {
-            shown.repeat();
-        } else {
-            let pause = performer.pause;
-            set.follow(
-                played.row,
-                pause,
-                |r| row_transition(&data, r),
-                |r| body_animation_loops(&data, Some(&trees), r),
-                |r| {
-                    b.assets
-                        .load_row(install, graph, rest, *tree, &mut performer, r)
-                        .map(|c| c.0)
-                },
-            );
+        let active = set.show(&mut player, played.row, node, blend, played.restart);
+        if body_animation_loops(&data, Some(rows.trees()), played.row) {
+            active.repeat();
         }
-        if let Some(active) = player.animation_mut(node) {
-            active.set_speed(played.speed);
-        }
+        active.set_speed(played.speed);
         // Part of `CCCreature::Play` (0x006AA7E0): a creature that has the row asks the combat trees for the enter rows
         // 100 and 110 (on) and the exit rows 101 and 111 (off), `SetCombatTrees` 0x006A7F30, which the stance carries
         // out. The row is the one shown, a replacement's where the creature lacked the asked one.

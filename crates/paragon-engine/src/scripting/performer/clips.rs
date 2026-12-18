@@ -9,65 +9,37 @@ use crate::scripting::performer::Performer;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::commands::queue::Orders;
-use paragon_core::game::commands::{ATTACK, INTERACT, PLAY_ANIMATION, USE_ABILITY, interact};
+use paragon_core::game::commands::{ATTACK, USE_ABILITY};
 use paragon_core::game::performing::{DEATHBLOW_DEFAULT_CAST, Tree, ability_start_rows, row_transition};
 use paragon_core::game::swing::FIRE;
-use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
-
 /// apr_base, the appearances.
 pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 
-/// The clips of the PlayAnimation a creature is about to begin, made as it is asked, from its
-/// appearance's trees (core's anb::ClipOf): the animation and what its `TransitionTo`s lead on to
-/// (650 "Crouch Pray Enter", 652 its loop, 654 its exit), added to its graph and to its
-/// `Performer`. The exe looks a clip up by the animation's row when the command runs, so a pattern
-/// set by a script at run time (Lily's, 32, by bhm000ar_generic_area's Ambient_Start) is played as
-/// one in the template is; Paragon once loaded the template's pattern's clips with the creature and
-/// so played none of the other.
+/// Attack and ability commands consult the drawing’s loaded clips before playing.
+/// PlayAnimation and InteractWithObject read timing from the active trees. Their
+/// actors and partners load only the row selected for playback in show_played.
 pub(in crate::scripting) fn fetch_clips(
     install: Option<Res<crate::world::level::Install>>,
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
-    table: Option<Res<Objects>>,
     draws: Query<&Draws>,
     orders: Query<&Orders>,
-    objects: Query<&Object>,
     mut figures: FetchFigures,
 ) {
-    let (Some(install), Some(pass), Some(table)) = (install, pass, table) else {
+    let (Some(install), Some(entity)) = (install, pass.and_then(|p| p.entity)) else {
+        return;
+    };
+    let Ok(draws) = draws.get(entity) else { return };
+    let Ok(orders) = orders.get(draws.0) else { return };
+    let Some(command) = orders.current.as_ref().or(orders.commands.front()) else {
         return;
     };
     let install = &install.0;
-    let data = InstallData::new(install, None);
-    let command_of = |entity| {
-        let orders = orders.get(entity).ok()?;
-        orders.current.as_ref().or(orders.commands.front())
-    };
-    let is_creature = |id: u32| {
-        table
-            .entity(id)
-            .and_then(|entity| objects.get(entity).ok())
-            .is_some_and(|object| object.kind == ObjectType::Creature)
-    };
-    // The actor's step also readies the other side's clips, even if the partner has no command of its own.
-    if let Some(command) = table.entity(pass.id).and_then(command_of)
-        && let Some((partner, rows)) = interact::partner_rows(&data, pass.id, command, is_creature)
-        && let Some(entity) = figures.objects.entity(partner)
-    {
-        figures.load(install, entity, rows, None);
-    }
-
-    let Some(entity) = pass.entity else { return };
-    let Ok(draws) = draws.get(entity) else { return };
-    if orders.get(draws.0).is_ok_and(|o| o.sub_actions.plays_animation()) {
-        return;
-    }
-    let Some(command) = command_of(draws.0) else { return };
     match command.kind {
-        INTERACT => figures.load(install, entity, interact::clip_rows(&data, command, is_creature), None),
-        PLAY_ANIMATION => figures.load(install, entity, [command.int(0)], Some(&data)),
-        USE_ABILITY => figures.load(install, entity, ability_start_rows(&data, command.int(0)), Some(&data)),
-        ATTACK => {
+        USE_ABILITY if !orders.sub_actions.plays_animation() => {
+            let data = InstallData::new(install, None);
+            figures.load(install, entity, ability_start_rows(&data, command.int(0)), Some(&data));
+        }
+        ATTACK if !orders.sub_actions.plays_animation() => {
             let needs_swings = figures.creatures.get(entity).is_ok_and(|(performer, ..)| {
                 !performer.clips.contains_key(&DEATHBLOW_DEFAULT_CAST) && !performer.clips.contains_key(&FIRE)
             });
@@ -80,7 +52,7 @@ pub(in crate::scripting) fn fetch_clips(
     }
 }
 
-/// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures and the index of their objects.
+/// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct FetchFigures<'w, 's> {
     assets: RowAssets<'w>,
@@ -94,11 +66,10 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
             &'static crate::world::level::ClipTree,
         ),
     >,
-    objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
 impl FetchFigures<'_, '_> {
-    /// Interactions load each phase alone. Animation and ability starts also load up to two transitions.
+    /// Ability starts also load up to two transitions.
     fn load(
         &mut self,
         install: &paragon_assets::Index,

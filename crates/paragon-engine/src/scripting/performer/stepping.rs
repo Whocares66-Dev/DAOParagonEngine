@@ -1,5 +1,4 @@
-//! What a command's step asks of a creature's clips: a row's step seconds and its own clip's, a row played, a clip let
-//! run out; and the clips traced.
+//! Command step timing from the creature's own clips and tracing of the main clip.
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
@@ -91,13 +90,21 @@ pub(crate) fn step_length_ms(
     looping: &dyn Fn(i32) -> bool,
     killer: Option<(i32, i32)>,
 ) -> i32 {
+    // Only the starting node contributes event 31 or 32. Resolve its file once for
+    // presence, event times and length. Later rows only contribute their length.
+    let first = node(row);
+    let first_ms = node_length_ms(install, data, first.as_deref(), row);
     paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
-            length_ms: &|r| node_length_ms(install, data, node, r),
-            has_node: &|r| node(r).is_some(),
+            length_ms: &|r| match r {
+                0 => 0,
+                _ if r == row => first_ms,
+                _ => node_length_ms(install, data, node(r).as_deref(), r),
+            },
+            has_node: &|_| first.is_some(),
             loops: looping,
             transition_to: &|r| row_transition(data, r),
-            event_ms: &|r, id| node(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
+            event_ms: &|_, id| clip_event_ms(install, first.as_deref()?, id as u32),
             killer,
         },
         row,
@@ -111,10 +118,10 @@ pub(crate) fn step_length_ms(
 pub(in crate::scripting) fn node_length_ms(
     install: &paragon_assets::Index,
     data: &InstallData,
-    node: &dyn Fn(i32) -> Option<String>,
+    file: Option<&str>,
     row: i32,
 ) -> i32 {
-    let seconds = own_clip_seconds(install, node, row);
+    let seconds = own_clip_seconds(install, file);
     let named = seconds.is_none() && paragon_core::animation::rows::get_anim_name(data, row).is_some();
     paragon_core::animation::get_node_length_by_id(row, seconds, named)
 }
@@ -221,8 +228,8 @@ fn a_lent_node_times_the_step_before_its_clip_is_loaded() {
     let install = app.world().resource::<crate::world::level::Install>();
     let performer = app.world().get::<Performer>(drawing).unwrap();
     assert!(performer.clip(152).is_none());
-    let node = |r| node_file(&install.0, performer, r);
-    assert_eq!(own_clip_seconds(&install.0, &node, 152), Some(1.0));
+    let file = node_file(&install.0, performer, 152);
+    assert_eq!(own_clip_seconds(&install.0, file.as_deref()), Some(1.0));
 }
 
 /// The flight handler (0x007A2B60) reads collision-off and impact from the creature's animation node,
@@ -268,42 +275,9 @@ fn a_flight_reads_the_tree_and_events_before_the_first_play() {
 /// picture), but the step is timed by the creature's own node (0x00A5F7A0 takes no Replacement): one its trees lack has
 /// the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is untimed and the command ends at its
 /// next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its trees lack) ends in 0.05 s (#213).
-pub(in crate::scripting) fn own_clip_seconds(
-    install: &paragon_assets::Index,
-    node: &dyn Fn(i32) -> Option<String>,
-    row: i32,
-) -> Option<f32> {
-    let file = node(row)?;
+pub(in crate::scripting) fn own_clip_seconds(install: &paragon_assets::Index, file: Option<&str>) -> Option<f32> {
     // A later row in a transition chain may not have been loaded into the animation graph yet.
-    paragon_data::animation_clips::read_clip(install, &file)
+    paragon_data::animation_clips::read_clip(install, file?)
         .ok()
         .map(|clip| clip.length)
-}
-
-/// What a command's end leaves of its clip, as the exe does: nothing is stopped (`Commands::PlayAnimationEnd`
-/// 0x00746E80 plays nothing; `CCObject::OnAnimEventAnimationDone` 0x00696C50 returns at once for a looping clip). A
-/// looping clip goes on playing; a one-shot runs to its end and hands on to its TransitionTo, the first loop, the pause
-/// where there is none (the Done event's handler, 3.0 blend).
-pub(crate) fn let_clip_run_out(
-    performer: &Performer,
-    transitions: &mut ClipSet,
-    player: &AnimationPlayer,
-    trees: &paragon_core::animation::trees::TreeSet,
-    data: &InstallData,
-    row: i32,
-) {
-    let ends = transitions
-        .main()
-        .and_then(|m| player.animation(m))
-        .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
-    if ends {
-        // Whether a row loops is the body's (`AnimBase::IsAnimationLooping` 0x00A5E940: its `trees` before the table).
-        transitions.follow(
-            row,
-            performer.pause,
-            |r| row_transition(data, r),
-            |r| paragon_core::animation::body_animation_loops(data, Some(trees), r),
-            |r| performer.clip(r).map(|c| c.0),
-        );
-    }
 }

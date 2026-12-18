@@ -87,7 +87,7 @@ pub(super) fn animation_seconds_of(
             crate::scripting::performer::stepping::node_length_ms(
                 install,
                 &data,
-                &|r| tree_clip(install, trees, r),
+                tree_clip(install, trees, row).as_deref(),
                 row,
             )
         }

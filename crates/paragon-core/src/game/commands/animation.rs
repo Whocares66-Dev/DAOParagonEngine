@@ -44,23 +44,27 @@ impl Blend {
     }
 }
 
-/// What a PlayAnimation's step asks of the host: to go on, showing an animation from now (none:
-/// what shows goes on) at a blend and stepping it again in so many seconds (0: the next frame); or to
-/// end the command with a status, having asked for an animation first where its first step was untimed
-/// (a loop with nLoops -1 is played and ended in one step). `first` is the set-up's own play where the same run went
-/// on to the next clip (its time already within the lead): both are played, the set-up's first.
+/// The first clip runs once, even when the same step starts its successor or ends.
+/// Placement takes this clip's scaled length before loops or transition lead change the wait.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FirstClip {
+    pub row: i32,
+    pub blend: Blend,
+    pub length_ms: i32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnimationStep {
     Run {
-        first: Option<(i32, Blend)>,
+        first: Option<FirstClip>,
+        /// A successor the command must play itself. Done handles ordinary transitions.
         play: Option<i32>,
         seconds: f32,
         blend: Blend,
     },
     End {
+        first: Option<FirstClip>,
         status: i32,
-        play: Option<i32>,
-        blend: Blend,
     },
 }
 
@@ -99,8 +103,7 @@ pub struct PlayRows<'a> {
 /// before the clip does (0x007A1AE0), the lead 100 ms at least for an explicit next that is not the TransitionTo
 /// (0x007A4530); the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
 ///
-/// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it
-/// at the player's 3.0. A play another command's start adds ([`PlayingAnimation::added_by_start`], a deathblow's cast)
+/// A play another command adds ([`PlayingAnimation::added_by_start`], a deathblow’s cast)
 /// carries its clip's placement (flags 1 and 2, floats 1 and 2, vector 1) and flag 5, the controller interaction count,
 /// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: flag
 /// 3's cut, flag 6 (the play skipped for the clip already playing) and int 6, which neither
@@ -234,15 +237,6 @@ impl PlayingAnimation {
         self.placement
     }
 
-    /// Whether the next step is the sub-action's set-up (its flag 0 still clear, `CSSubActionHandler::PlayAnimation`
-    /// 0x007A4390: before the first step). The set-up plays the clip and then, for a creature, `CCCreature::DropWalk`
-    /// (0x006A2A20, at 0x007A4636): the path cleared and the movement state set to 0, so a stop the command's own start
-    /// asked for (`EndShared`'s `RequestStop`, state 3) never plays its clip. The step answers for an animation with no
-    /// row before any of that ([`AnimationStep::End`] with `INVALID_DATA`), and so drops nothing.
-    pub(crate) fn drops_walk(&self, step: &AnimationStep) -> bool {
-        self.phase.is_none() && !matches!(step, AnimationStep::End { status, .. } if *status == INVALID_DATA)
-    }
-
     /// The phase it is in (the sub-action's int 3): 0 a one-shot, 1 a loop, 2 the play-next tail; none before the first
     /// step.
     pub fn phase(&self) -> Option<u8> {
@@ -293,7 +287,7 @@ impl PlayingAnimation {
 
     /// PlayAnimation (0x007A449F) divides the integer clip length by the play speed
     /// and truncates before the runner or placement uses the result.
-    pub(crate) fn scaled_ms(&self, seconds: f32) -> i32 {
+    fn scaled_ms(&self, seconds: f32) -> i32 {
         (crate::ai::ai_slice::ms_of(seconds) / self.speed()) as i32
     }
 
@@ -360,13 +354,11 @@ impl PlayingAnimation {
         if !has_row(self.animation) {
             return AnimationStep::End {
                 status: INVALID_DATA,
-                play: None,
-                blend: Blend::DEFAULT,
+                first: None,
             };
         }
         let next = self.next || self.explicit != 0;
-        let mut play = None;
-        let mut first = Blend::DEFAULT;
+        let mut first = None;
         let mut own_transition = None;
         if self.phase.is_none() {
             if self.explicit != 0 {
@@ -381,37 +373,44 @@ impl PlayingAnimation {
             } else {
                 (rows.step_length)(self.animation)
             };
-            let own = self.scaled_ms(own) as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+            let length_ms = self.scaled_ms(own);
+            let own = length_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
             let (phase, seconds) = if looping(self.animation) {
                 (1, own * self.loops as f32)
             } else {
                 (0, own)
             };
             self.phase = Some(phase);
-            play = Some(self.animation);
-            // The data's int 7 (0x007A4566): 1 is 3.0, 2 at once, any other 2.5.
-            if !self.blend_in {
-                first = Blend::Instant;
+            // Data int 7 (0x007A4566) chooses the first clip's blend.
+            let blend = if !self.blend_in {
+                Blend::Instant
             } else if self.follow_on {
-                first = Blend::TRANSITION;
-            }
+                Blend::TRANSITION
+            } else {
+                Blend::DEFAULT
+            };
+            first = Some(FirstClip {
+                row: self.animation,
+                blend,
+                length_ms,
+            });
             let wake = self.wake(seconds);
             if wake > 0.0 {
                 return AnimationStep::Run {
-                    first: None,
-                    play,
+                    first,
+                    play: None,
                     seconds: wake,
-                    blend: first,
+                    blend,
                 };
             }
         }
+        let mut start_clip = true;
         let (phase, seconds, blend) = match self.phase {
             // A one-shot's end with the object's deactivation pending: 1, nothing taken up (0x007A4792 to 0x007A488A).
             Some(0) if rows.deactivating => {
                 return AnimationStep::End {
                     status: SUCCESSFUL,
-                    play,
-                    blend: first,
+                    first,
                 };
             }
             Some(0) if next => {
@@ -422,6 +421,9 @@ impl PlayingAnimation {
                 } else if t != own {
                     Blend::Instant
                 } else {
+                    // Done starts the ordinary successor (0x00696CEB). The command
+                    // times that row but only plays an early or different one (0x007A47CB).
+                    start_clip = false;
                     Blend::TRANSITION
                 };
                 self.animation = t;
@@ -433,11 +435,7 @@ impl PlayingAnimation {
                 }
             }
             Some(1) if self.loops < 0 => {
-                return AnimationStep::End {
-                    status: LOOPING,
-                    play,
-                    blend: first,
-                };
+                return AnimationStep::End { status: LOOPING, first };
             }
             Some(1) if next => {
                 self.lead = 0;
@@ -447,17 +445,14 @@ impl PlayingAnimation {
             _ => {
                 return AnimationStep::End {
                     status: SUCCESSFUL,
-                    play,
-                    blend: first,
+                    first,
                 };
             }
         };
         self.phase = Some(phase);
         AnimationStep::Run {
-            // The set-up's play made in this same run, before the time left is tested against the lead (0x007A462F,
-            // then 0x007A4690): the next clip follows it at once.
-            first: play.map(|row| (row, first)),
-            play: (self.animation != 0).then_some(self.animation),
+            first,
+            play: (start_clip && self.animation != 0).then_some(self.animation),
             seconds: self.wake(seconds),
             blend,
         }

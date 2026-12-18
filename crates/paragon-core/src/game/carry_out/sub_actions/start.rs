@@ -5,7 +5,6 @@ use crate::game::carry_out::step::approach_ranged::move_to_object_start;
 use crate::game::carry_out::step::interact::interact_start;
 use crate::game::carry_out::step::move_to_location::move_to_location_start;
 use crate::game::carry_out::step::move_to_points::move_to_points_start;
-use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::step::talk::start_conversation_start;
 use crate::game::carry_out::step::turn::turn_start;
 use crate::game::carry_out::step::use_object::use_object_start;
@@ -89,10 +88,7 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
 fn play_animation_start(command: &CommandData) -> Vec<Entry> {
     use crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG;
     let play = Entry::new(
-        SubAction::PlayAnimation(Box::new(PlayAnimationStep::new(
-            PlayingAnimation::new(command),
-            PlayAddedBy::Command,
-        ))),
+        SubAction::PlayAnimation(Box::new(PlayingAnimation::new(command))),
         !command.flag(PLAY_INTERRUPTIBLE_FLAG),
     );
     match performing::animation_tree_order(command) {

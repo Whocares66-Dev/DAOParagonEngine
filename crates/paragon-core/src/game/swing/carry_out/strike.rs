@@ -102,14 +102,7 @@ pub(crate) fn start_strike(
     }
     let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
     if host.shot_sight(ray, target) {
-        let steps = aim_fire(
-            f.world,
-            object,
-            host,
-            target,
-            crate::math::Vec3::ZERO,
-            crate::game::carry_out::PlayAddedBy::Command,
-        );
+        let steps = aim_fire(f.world, object, host, target, crate::math::Vec3::ZERO);
         if let Some(o) = f.world.orders_mut(object) {
             for step in steps {
                 o.sub_actions.push(step);
@@ -130,7 +123,7 @@ fn swing_progress(spent_ms: i32, length_ms: i32) -> Answer {
 /// AttackPendingTurn (0x007A3440) asks COMMAND_PENDING, then queues a normal,
 /// uninterruptible PlayAnimation with target yaw and a quarter-clip turn.
 fn pending_turn(f: &mut Game<'_>, object: u32, target: u32) -> Result<Answer, i32> {
-    use crate::game::carry_out::{Entry, PlayAddedBy, PlayAnimationStep, SubAction};
+    use crate::game::carry_out::{Entry, SubAction};
     use crate::game::combat::attack::turn_toward::{PENDING_TURN_BLEND, attack_pending_turn};
     use crate::game::commands::animation::PlayingAnimation;
 
@@ -142,9 +135,8 @@ fn pending_turn(f: &mut Game<'_>, object: u32, target: u32) -> Result<Answer, i3
     };
     let play = PlayingAnimation::added_by_start(turn.clip, Some(placement), false);
     if let Some(o) = f.world.orders_mut(object) {
-        let step = PlayAnimationStep::new(play, PlayAddedBy::Command);
         o.sub_actions
-            .push(Entry::new(SubAction::PlayAnimation(Box::new(step)), true));
+            .push(Entry::new(SubAction::PlayAnimation(Box::new(play)), true));
     }
     Ok(Answer::Done)
 }

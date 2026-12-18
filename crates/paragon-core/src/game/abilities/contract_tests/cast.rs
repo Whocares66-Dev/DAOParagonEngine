@@ -565,7 +565,7 @@ fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
     let back = SubActionList::of(loaded(command, saved.clone()));
     assert_eq!(back.front_type(), Some(SUBACTION_ANIMATION));
     assert_eq!(back.entries()[0].remaining_ms(), 530);
-    assert!(matches!(&back.entries()[0].action, SubAction::PlayAnimation(play) if play.playing.phase() == Some(0)));
+    assert!(matches!(&back.entries()[0].action, SubAction::PlayAnimation(play) if play.phase() == Some(0)));
 
     // Older engine saves marked the already paid 8 with flag 0.
     saved[0].kind = SUBACTION_CAST;

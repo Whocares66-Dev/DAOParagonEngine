@@ -186,6 +186,6 @@ impl SubActionList {
     pub fn plays_animation(&self) -> bool {
         self.entries
             .iter()
-            .any(|e| matches!(&e.action, SubAction::PlayAnimation(step) if step.playing.phase().is_some()))
+            .any(|e| matches!(&e.action, SubAction::PlayAnimation(step) if step.phase().is_some()))
     }
 }

@@ -29,10 +29,10 @@ pub use start::{queue_temporary_trees_removal, started};
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
-use crate::game::carry_out::step::play_animation::PlayAnimationStep;
 use crate::game::carry_out::step::turn::Turning;
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::cast::use_ability::UseAbility;
+use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::{
     SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
@@ -77,7 +77,9 @@ pub enum SubAction {
     InteractWithObject,
     /// Sub-action 37, `CSSubActionHandler::PlayAnimation` 0x007A4390: a clip shown for its time (a PlayAnimation's, a
     /// deathblow's cast, a flight's clip).
-    PlayAnimation(Box<PlayAnimationStep>),
+    /// A load restores the phase. Only the object's loader replays its looping row (0x00698ED0).
+    /// The handler skips setup when flag 0 is set.
+    PlayAnimation(Box<PlayingAnimation>),
     /// Sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110: a PlayAnimation's tree change.
     ApplyTree(TreeOrder),
     /// Sub-action 5 with its flag 0 set, the handler's other branch (0x007A2110): the owner's temporary trees taken off

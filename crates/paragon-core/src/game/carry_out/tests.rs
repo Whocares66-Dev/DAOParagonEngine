@@ -43,8 +43,6 @@ pub struct Bare {
     pub(crate) clips: std::collections::HashMap<i32, f32>,
     /// The rows it was asked to play, each with its blend and whether looping.
     pub(crate) played: Vec<(i32, crate::game::commands::animation::Blend, bool)>,
-    /// The rows whose clips it was asked to let run out.
-    pub(crate) ran_out: Vec<Option<i32>>,
     /// A row's step length where its clip runs on into another: longer than the clip's own seconds.
     pub(crate) step_lengths: std::collections::HashMap<i32, f32>,
     /// What a deathblow's start reads of its figure and its target's.
@@ -140,9 +138,6 @@ impl CommandHost<()> for Bare {
     fn begin_move(&mut self, _: &mut World) {}
     fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32) {
         self.weapon_modes.push(mode);
-    }
-    fn let_clip_run_out(&mut self, _: &mut World, row: Option<i32>) {
-        self.ran_out.push(row);
     }
     fn apply_cast_trees(&mut self, _: &mut World) {}
     fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {

@@ -10,10 +10,9 @@
 //! In order, each time the step runs ([`run`]):
 //! 1. while its time is not out, it goes on and nothing else is done;
 //! 2. the rule is asked what comes now, with the creature's clip lengths as its body gives them;
-//! 3. on the first run only: a play made to take its creature out of the others' way counts its movement controller
-//!    out, and the creature's walk is dropped;
+//! 3. start the first clip and apply its placement, then count the controller out where requested and drop the walk;
 //! 4. the controller is counted in again once the play's time has run out;
-//! 5. the rule's answer is carried out: the next clip played (the first with its placement, where it has one) and the
+//! 5. the rule's answer is carried out: the next clip played where requested and the
 //!    step's length set, or the step answers how it ended, its clip left as the exe leaves it.
 //!
 //! Beside it, the tree change a PlayAnimation carries is a step of its own (sub-action 5, [`apply_tree`]): before the
@@ -22,9 +21,9 @@
 //!
 //! Stands for `CSSubActionHandler::PlayAnimation` (0x007A4390) and `CSSubActionHandler::ApplyOrRemoveAnimationTree`
 //! (0x007A2110), added by `Commands::PlayAnimationStart` (0x00744870), `CCObject::AddPlayAnimationSubAction`
-//! (0x007A5FC0, a deathblow's cast) and `CSSubActionHandler::Fly` (0x007A2B60 at 0x007A3053). The body
-//! ([`CommandHost`]) is asked only for its clips' lengths, and to play a row, place a clip's root motion or let a clip
-//! run out.
+//! (0x007A5FC0, a deathblow's cast from 0x00745E10) and `CSSubActionHandler::Fly` (0x007A2B60 at 0x007A3053).
+//! [`CommandHost`] supplies clip lengths and the movement controller. The play records its successor
+//! for `CCObject::OnAnimEventAnimationDone` (0x00696C50).
 
 use crate::animation::trees::model_animation_tree_get_clip_length;
 use crate::game::carry_out::step::CommandHost;
@@ -32,46 +31,12 @@ use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::announce;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::deathblow::adjust_controller_interaction_count;
-use crate::game::commands::LOOPING;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::animation::AnimationStep;
-use crate::game::commands::animation::Blend;
 use crate::game::commands::animation::PlayRows;
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::effects::animation::object_animation_loops;
-use crate::game::performing::PAUSE_ROW;
 use crate::world::properties::TreeOrder;
-
-/// What added a play to its command's list, which says how its clip is left when the play is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlayAddedBy {
-    /// A PlayAnimation command's start (`Commands::PlayAnimationStart` 0x00744870): its clip is let run out on its own
-    /// way at the end.
-    Command,
-    /// A deathblow's start, for its cast (`CCObject::AddPlayAnimationSubAction` 0x007A5FC0 from 0x00745E10): the cast
-    /// hands on along its row's TransitionTo when its clip is done, asked as it begins.
-    Deathblow,
-    /// A flight's step, for its clip (`CSSubActionHandler::Fly` 0x007A2B60, `AddSubAction(0x25, .., 0, 1, 0)` at
-    /// 0x007A3053): its end asks the body for nothing, the clip going on to what its clip set hands it to.
-    Flight,
-    /// An ability's already started clip, restored with the time it had left.
-    Ability(i32),
-}
-
-/// Sub-action 37 on the list. A load restores the phase, but only the object's loader replays its looping row
-/// (0x00698ED0). The handler skips setup when flag 0 is set (0x007A4390).
-#[derive(Clone, Debug)]
-pub struct PlayAnimationStep {
-    pub playing: PlayingAnimation,
-    pub added_by: PlayAddedBy,
-}
-
-impl PlayAnimationStep {
-    /// A play as a start adds it.
-    pub fn new(playing: PlayingAnimation, added_by: PlayAddedBy) -> Self {
-        Self { playing, added_by }
-    }
-}
 
 /// Non-creatures have no Walker or creature performer. Advance their command on the same
 /// timer, including the untimed case for a missing clip. An animated SetObjectActive(false)
@@ -79,11 +44,11 @@ impl PlayAnimationStep {
 pub(super) fn run_object(
     game: &crate::game::Game<'_>,
     object: u32,
-    step: &mut PlayAnimationStep,
+    playing: &mut PlayingAnimation,
     spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
-    if step.playing.phase().is_some() && spent_ms < *length_ms {
+    if playing.phase().is_some() && spent_ms < *length_ms {
         return Answer::GoingOn;
     }
     let length = |row| {
@@ -100,7 +65,7 @@ pub(super) fn run_object(
         loops: &|row| object_animation_loops(game.world, game.tables, object, row),
         deactivating: game.world.activity(object).is_some_and(|a| a.deactivating),
     };
-    match step.playing.step(game.tables, &rows) {
+    match playing.step(game.tables, &rows) {
         AnimationStep::Run { seconds, .. } => {
             *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
             Answer::GoingOn
@@ -119,71 +84,65 @@ pub(super) fn run_object(
 pub(super) fn run<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
-    step: &mut PlayAnimationStep,
+    playing: &mut PlayingAnimation,
     spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
     // `SubAction::RemainingMs` (0x007A1AE0) against the lead the rule has already taken off the length.
     let left = if *length_ms > 0 { *length_ms - spent_ms } else { 0 };
-    if step.playing.phase().is_some() && left > 0 {
+    let started = playing.phase().is_some();
+    if started && left > 0 {
         return Answer::GoingOn;
     }
     let object = cx.object;
-    let before = step.playing.clone();
-    let next = what_comes_now(cx, &*host, &mut step.playing);
-    let setting_up = before.drops_walk(&next);
-    if setting_up {
-        set_up(cx, host, &step.playing);
+    let next = what_comes_now(cx, &*host, playing);
+    let (AnimationStep::Run { first, .. } | AnimationStep::End { first, .. }) = next;
+    if let Some(clip) = first {
+        // Play once, even on a zero-length step (0x007A45B3). ApplyAnimationPlacement
+        // takes the same scaled clip length that the command measured (0x007A460D).
+        crate::animation::play::played(
+            cx.game.world,
+            cx.game.tables,
+            object,
+            clip.row,
+            playing.speed(),
+            clip.blend.code(),
+            true,
+        );
+        if let Some(placement) = playing.placement() {
+            crate::game::sync::apply_animation_placement(cx.game.world, object, clip.length_ms, &placement);
+        }
+        set_up(cx, host, playing);
     }
     // The controller is counted in again once the time left is not above the play's int 6, which no maker sets above 0
     // (0x007A467E): on a run after the set-up, or on the set-up's own where the play is untimed.
-    let time_is_out = before.phase().is_some() || matches!(next, AnimationStep::End { .. });
-    if step.playing.counted_out() && time_is_out {
+    let time_is_out = started || matches!(next, AnimationStep::End { .. });
+    if playing.counted_out() && time_is_out {
         adjust_controller_interaction_count(cx.game.world, object, true);
-        step.playing.count_in();
+        playing.count_in();
     }
-    // The set-up's clip is played at the play's speed (float 3, 0x007A4390), any clip after it at 1.0.
-    let speed = step.playing.speed();
     match next {
         AnimationStep::Run {
-            first,
-            play,
-            seconds,
-            blend,
+            play, seconds, blend, ..
         } => {
-            // The set-up's play and its placement come first (0x007A45B3, 0x007A460D), and the next clip after it where
-            // this same run takes it up: each `CCCreature::Play(anim, speed, rate, 1)`.
-            if let Some((row, first_blend)) = first {
-                crate::animation::play::played(
-                    cx.game.world,
-                    cx.game.tables,
-                    object,
-                    row,
-                    speed,
-                    first_blend.code(),
-                    true,
-                );
-                place(cx, host, &step.playing, row);
-            }
             if let Some(row) = play {
-                let speed = if setting_up && first.is_none() { speed } else { 1.0 };
-                crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
-            }
-            if setting_up && first.is_none() {
-                place(cx, host, &step.playing, step.playing.animation);
-                if step.added_by == PlayAddedBy::Deathblow {
-                    // The cast's clip hands on by itself when it is done, along its row's TransitionTo (the animation
-                    // player's Done handler, `CCObject::OnAnimEventAnimationDone` 0x00696C50).
-                    host.let_clip_run_out(cx.game.world, Some(step.playing.animation));
-                }
+                crate::animation::play::played(cx.game.world, cx.game.tables, object, row, 1.0, blend.code(), true);
             }
             // +0x14 = +0xC + the next clip's time (0x007A44E0, 0x007A4732, 0x007A47FA).
             *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
             Answer::GoingOn
         }
-        AnimationStep::End { status, play, blend } => {
-            let speed = if setting_up { speed } else { 1.0 };
-            end(cx, host, step.added_by, status, play, (speed, blend))
+        AnimationStep::End { status, .. } => {
+            let now = cx.now;
+            announce(
+                host,
+                format!("{now:.2} s: object {object} completes its animation, {status}"),
+            );
+            if status == SUCCESSFUL {
+                Answer::Done
+            } else {
+                Answer::Failed(status)
+            }
         }
     }
 }
@@ -217,48 +176,6 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
         adjust_controller_interaction_count(cx.game.world, cx.object, false);
     }
     host.controller_mut().drop_walk();
-}
-
-/// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play of `row`, the
-/// set-up's). The play has already started the root motion at its speed. Place that record without restarting it.
-fn place<N>(cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &PlayingAnimation, row: i32) {
-    let Some(placement) = playing.placement() else {
-        return;
-    };
-    let seconds = host.step_seconds(cx.game.world, cx.object, row);
-    let ms = playing.scaled_ms(seconds);
-    crate::game::sync::apply_animation_placement(cx.game.world, cx.object, ms, &placement);
-}
-
-/// The play's end: the step's answer for its status (1 done, any other the command's result), and its clip left as the
-/// exe leaves it: a loop that ends as "looping" goes on, a one-shot of a command or a cast is let run out, a flight's
-/// is left to its clip set.
-fn end<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    added_by: PlayAddedBy,
-    status: i32,
-    play: Option<i32>,
-    (speed, blend): (f32, Blend),
-) -> Answer {
-    let (object, now) = (cx.object, cx.now);
-    announce(
-        host,
-        format!("{now:.2} s: object {object} completes its animation, {status}"),
-    );
-    match play {
-        // A loop reached with nLoops below 0 ends the command at once and goes on looping on the creature.
-        Some(row) if status == LOOPING => {
-            crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
-        }
-        _ if status == LOOPING || added_by == PlayAddedBy::Flight => {}
-        _ => host.let_clip_run_out(cx.game.world, Some(play.unwrap_or(PAUSE_ROW))),
-    }
-    if status == SUCCESSFUL {
-        Answer::Done
-    } else {
-        Answer::Failed(status)
-    }
 }
 
 /// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order

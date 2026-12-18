@@ -375,6 +375,61 @@ fn consecutive_plays_record_each_row_in_call_order() {
     assert_eq!((rows.plays(), rows.previous(), rows.current()), (3, 152, 1));
 }
 
+/// The object's Done handler reads the next row when the clip ends (0x00696C50).
+/// A lent tree supplies both clips, but only the row actually shown needs a graph node.
+#[test]
+fn a_world_plays_the_successor_from_the_lent_tree_only_when_done() {
+    use crate::creature::clipset::{ClipSet, advance};
+    use crate::scripting::commands::carry_out;
+    use crate::scripting::performer::{Performer, clips::fetch_clips};
+    use crate::scripting::world_pass::PassCreature;
+    use paragon_core::animation::play::Played;
+    use paragon_core::game::commands::PLAY_ANIMATION;
+
+    let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
+    app.insert_resource(PassCreature {
+        id: object,
+        entity: Some(drawing),
+        ..default()
+    })
+    .init_resource::<crate::scripting::ScriptCache>()
+    .init_resource::<crate::scripting::ScriptTrace>()
+    .add_message::<Played>()
+    .init_resource::<Shown>()
+    .init_resource::<Time>()
+    .add_systems(Update, (fetch_clips, carry_out, show_played).chain())
+    .add_systems(PostUpdate, advance);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    assert!(rules::rules_mut(app.world_mut()).add_command(
+        object,
+        CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![152, 0, 1, 1],
+            ..default()
+        },
+    ));
+    app.update();
+    let world = rules::rules(app.world());
+    let rows = world.playing_rows(object).unwrap();
+    assert_eq!((rows.current(), rows.next()), (152, 364));
+    assert_eq!(world.orders(object).unwrap().sub_actions.entries()[0].length_ms, 1_000);
+    let performer = app.world().get::<Performer>(drawing).unwrap();
+    let rise = performer.borrowed_clips[&152].0;
+    assert!(
+        !performer.borrowed_clips.contains_key(&364),
+        "loaded the successor early"
+    );
+
+    app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap().stop(rise);
+    app.update(); // PostUpdate raises Done and core plays the successor.
+    assert_eq!(rules::rules(app.world()).playing(object), Some(364));
+    app.update(); // Update shows the row core played.
+    let die = app.world().get::<Performer>(drawing).unwrap().borrowed_clips[&364].0;
+    assert_eq!(app.world().get::<ClipSet>(drawing).unwrap().main(), Some(die));
+}
+
 /// A repeated one-shot must restart (0x00A5F9C0) and each PlayOnAnimBase must Init (0x006958F0).
 #[test]
 fn clip_sites_repeated_line_restarts_and_rebases_a_gesture() {
