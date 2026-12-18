@@ -58,7 +58,10 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (crate::ui::portrait::read_rig, view::show_page.pipe(view::paperdoll))
                 .chain()
-                .in_set(crate::frame::InterfacePhase::Views),
+                // The container and the selected camp follower are resolved together before the movie draws.
+                .in_set(crate::frame::InterfaceUpdateSet)
+                .after(crate::frame::InterfacePhase::TreeRefresh)
+                .before(crate::frame::InterfacePhase::Present),
         );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(target).add_systems(

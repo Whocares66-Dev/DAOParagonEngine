@@ -102,12 +102,16 @@ pub(super) fn show_page(
 ) -> (Option<Screen>, Option<u32>) {
     let (screen, member) = {
         let tree = tree.lock();
-        let page =
-            tree.front_end == 2 && matches!(tree.full_screens.base(), Screen::Inventory | Screen::CharacterRecord);
-        (
-            page.then_some(tree.full_screens.base()),
-            tree.members.get(tree.selected).map(|m| m.id).filter(|_| page),
-        )
+        let screen = tree.full_screens.base();
+        // GUIInventory::OnShow skips the paperdoll for loot. In camp GUI.SelectedChar can be
+        // a follower outside the active party, just as in GUIPaperdoll::HandleMessage (0x007B8880).
+        if tree.front_end == 2
+            && (screen == Screen::CharacterRecord || (screen == Screen::Inventory && tree.container.is_none()))
+        {
+            (Some(screen), tree.screens_creature())
+        } else {
+            (None, None)
+        }
     };
     if view.page != screen {
         view.page = screen;
