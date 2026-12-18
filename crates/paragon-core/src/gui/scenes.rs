@@ -116,6 +116,7 @@ pub const QUICKBAR: i32 = 0x29;
 pub const MINIMAP: i32 = 0x2A;
 pub const PORTRAITS: i32 = 0x2B;
 pub const NOTIFICATIONS: i32 = 0x2C;
+pub const ACHIEVEMENT_UNLOCKED: i32 = 0x37;
 pub const TOOLTIPS: i32 = 0x2D;
 pub const LEVEL_UP: i32 = 0x2E;
 pub const FLOATY_LAYER: i32 = 0x2F;
@@ -193,7 +194,14 @@ pub static SCENES: [Scene; 61] = [
     row(0x34, "PRCContentManager", "prccontentmanager", 5, 0, 0x20),
     row(0x35, "LoginViewTOS", "loginviewtos", 7, 0, 0x20),
     row(0x36, "GUIScreenshots", "guiscreenshots", 5, 0, 0x22),
-    row(0x37, "GUIAchievementUnlocked", "guiachievementunlocked", 7, 2, 0),
+    row(
+        ACHIEVEMENT_UNLOCKED,
+        "GUIAchievementUnlocked",
+        "guiachievementunlocked",
+        7,
+        2,
+        0,
+    ),
     row(0x38, "GUICommunityFeatures", "guicommunityfeatures", 6, 0, 0x22),
     row(0x39, "ContentInstalling", "contentinstalling", 7, 0, 0x20),
     row(0x3A, "ItemExamine", "itemexamine", 4, 0, 0x20),

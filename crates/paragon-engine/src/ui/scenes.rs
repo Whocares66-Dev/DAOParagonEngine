@@ -40,7 +40,7 @@
 //! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle
 //!   host's), CharGen's show and close (0x007354D0, 0x007355D0: ui/stage.rs), CustomLoading's close (0x007281D0, no
 //!   movie in the install), and the online screens' hooks (Screenshots, ContentManager, PurchaseConfirm, the
-//!   scoreboard, AchievementUnlocked, Login): no online side.
+//!   scoreboard, Login): no online side.
 //!
 //! The shows and closes are the core stack's own record of its `ShowScene` and `CloseScene` calls, in their order
 //! (`FullScreenStack::take_changes`), not a scene's state compared frame to frame: a scene closed and shown again in

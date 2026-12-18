@@ -249,6 +249,7 @@ pub struct Tree {
     /// the purchase, the journal's groups (panels/content.rs).
     pub content: super::panels::content::ContentManager,
     pub profile: Option<super::panels::profile::Profile>,
+    pub achievement_popup: Option<super::panels::profile::AchievementPopup>,
     /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the
     /// start menu's enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text
     /// and CR LF pairs while they are up (`GUICredits.CreditsText`, `CreditsNewlines`).

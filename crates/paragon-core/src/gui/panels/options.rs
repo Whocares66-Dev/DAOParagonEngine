@@ -59,6 +59,7 @@ const DEFAULTS: &[(i32, &str, &str)] = &[
     (0, "GameOptions.ShowTutorials", "1"),
     (0, "GameOptions.AutoPauseCombat", "0"),
     (0, "GameOptions.AutoSave", "1"),
+    (0, "GameOptions.AchievementDisplayTime", "5"),
     (0, "GameOptions.LootShimmer", "1"),
     (0, "GameOptions.ShowPartyDamageNumbers", "1"),
     (0, "GameOptions.ShowHostileDamageNumbers", "1"),

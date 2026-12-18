@@ -46,6 +46,8 @@ pub enum Screen {
     PopupLayer,
     /// Downloadable Content (`PRCContentManager`, scene 0x34), pushed over the start menu.
     PrcContentManager,
+    /// A notification shown without pushing onto the navigation stack.
+    AchievementUnlocked,
     /// Player Profile (GUICommunityFeatures).
     CommunityFeatures,
     /// Campaign selection (`NewGame`, scene 0x3F), pushed over the start menu when Awakening is enabled.
@@ -53,7 +55,7 @@ pub enum Screen {
 }
 
 /// Every full-screen scene, [`Screen::None`] apart.
-pub const SCREENS: [Screen; 25] = [
+pub const SCREENS: [Screen; 26] = [
     Screen::Inventory,
     Screen::CharacterRecord,
     Screen::LevelUp,
@@ -77,6 +79,7 @@ pub const SCREENS: [Screen; 25] = [
     Screen::FadeToBlackLoading,
     Screen::PopupLayer,
     Screen::PrcContentManager,
+    Screen::AchievementUnlocked,
     Screen::CommunityFeatures,
     Screen::NewGame,
 ];
@@ -118,6 +121,7 @@ impl Screen {
             Self::Crafting => 0x26,
             Self::LevelUp => 0x2E,
             Self::PrcContentManager => 0x34,
+            Self::AchievementUnlocked => scenes::ACHIEVEMENT_UNLOCKED,
             Self::CommunityFeatures => 0x38,
             Self::ItemExamine => 0x3A,
             Self::Credits => 0x3E,

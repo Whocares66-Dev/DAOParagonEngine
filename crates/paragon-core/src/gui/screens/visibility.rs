@@ -79,6 +79,7 @@ impl Tree {
         }
         let game = tree.front_end == IN_GAME;
         match name {
+            "guiachievementunlocked" => tree.up(Screen::AchievementUnlocked),
             "inventory" => game && tree.up(Screen::Inventory),
             "abilities" => game && tree.abilities_up(),
             // Pushed over the start menu by the pregame mode's enter or the menu's Credits.

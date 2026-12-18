@@ -150,6 +150,27 @@ impl Profile {
     }
 }
 
+/// GUIAchievementUnlocked (0x007074A0). Its own movie displays and closes it.
+#[derive(Clone, Debug)]
+pub struct AchievementPopup {
+    pub title: String,
+    pub text: String,
+    pub icon: String,
+    pub display_time: f32,
+}
+
+impl AchievementPopup {
+    pub fn get(&self, path: &[&str]) -> Option<String> {
+        Some(match path {
+            ["Title"] => self.title.clone(),
+            ["Text"] => self.text.clone(),
+            ["Icon"] => self.icon.clone(),
+            ["DisplayTime"] => self.display_time.to_string(),
+            _ => return None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

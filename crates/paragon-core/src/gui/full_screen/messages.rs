@@ -117,6 +117,10 @@ impl Tree {
             return;
         };
         self.full_screens.hide_and_unstack(screen);
+        if screen == Screen::AchievementUnlocked {
+            self.achievement_popup = None;
+            return;
+        }
         if self.full_screens.is_empty() {
             world.finish_gui_mode();
         }

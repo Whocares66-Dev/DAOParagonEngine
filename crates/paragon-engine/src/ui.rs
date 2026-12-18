@@ -2,6 +2,8 @@
 //! map's fog, the options and the pre-rendered movies.
 
 #[cfg(feature = "gui")]
+mod achievement_popup;
+#[cfg(feature = "gui")]
 pub mod appearance;
 #[cfg(feature = "gui")]
 pub mod approval;

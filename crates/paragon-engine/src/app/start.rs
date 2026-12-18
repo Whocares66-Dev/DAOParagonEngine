@@ -89,6 +89,7 @@ impl Start {
                     "worldmap",
                     "optionsmenu",
                     "guicommunityfeatures",
+                    "guiachievementunlocked",
                     "store",
                     "partypicker",
                     "chanters",

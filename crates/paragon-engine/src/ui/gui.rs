@@ -217,6 +217,7 @@ impl Plugin for GuiPlugin {
                 (
                     crate::ui::ui_scale::sync_ui_scale,
                     crate::ui::scenes::hooks,
+                    crate::ui::achievement_popup::notify,
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
                     quickbars_update,
