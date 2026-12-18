@@ -1,6 +1,6 @@
 //! Collision queries and the creature data needed by safe-location searches.
 
-use super::{MOVER_MARGIN, Placed, controller_of, has_controller};
+use super::{ControllerState, MOVER_MARGIN, Placed};
 use crate::ai::movement::path_search::Mover;
 use crate::math::{TOLERANCE, Vec2, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
@@ -197,9 +197,15 @@ pub fn segment_clear_except_mover(
 /// (`ISLOCATIONSAFE` 0x0065AF40 builds a path whose radius is the literal 0.5). The living creatures' controllers in
 /// `area` are the ray's hit test's besides the level's shapes. No discs: creatureCheck is for [`safe_probe`].
 pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
+    // The ray tests every blocker against the same mover hit, so controller order is immaterial.
+    let others = if area == OBJECT_INVALID {
+        controllers_from(world, tables, creatures_in_area(world, area), except).collect()
+    } else {
+        controllers_from(world, tables, mobile_creatures(world, area), except).collect()
+    };
     SafeProbe {
         half,
-        others: controllers_in(world, tables, area, except),
+        others,
         ..SafeProbe::default()
     }
 }
@@ -220,40 +226,36 @@ fn creatures_in_area(world: &World, area: u32) -> Vec<u32> {
             })
             .collect();
     }
-    let mut ids: Vec<u32> = world
-        .mobile_objects(area)
-        .iter()
-        .copied()
-        .filter(|&id| {
-            world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
-                && world.place(id).is_some_and(|p| p.area == area)
-        })
-        .collect();
+    let mut ids: Vec<u32> = mobile_creatures(world, area).collect();
     ids.sort_unstable();
     ids
 }
 
-/// The controllers of the creatures in `area` that have one ([`has_controller`]), but `except`'s, where each stands, in
-/// id order.
-fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u32>) -> Vec<Placed> {
-    controllers_from(world, tables, &creatures_in_area(world, area), except)
+fn mobile_creatures(world: &World, area: u32) -> impl Iterator<Item = u32> {
+    world.mobile_objects(area).iter().copied().filter(move |&id| {
+        world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && world.place(id).is_some_and(|p| p.area == area)
+    })
 }
 
-fn controllers_from(world: &World, tables: &dyn Data, creatures: &[u32], except: Option<u32>) -> Vec<Placed> {
+fn controllers_from(
+    world: &World,
+    tables: &dyn Data,
+    creatures: impl IntoIterator<Item = u32>,
+    except: Option<u32>,
+) -> impl Iterator<Item = Placed> {
     creatures
-        .iter()
-        .copied()
-        .filter_map(|id| {
-            if Some(id) == except || !has_controller(world, tables, id) {
-                return None;
-            }
-            let place = world.place(id)?;
-            Some(Placed {
-                controller: controller_of(world, tables, id),
-                feet: place.position,
-            })
-        })
-        .collect()
+        .into_iter()
+        .filter(move |&id| Some(id) != except)
+        .filter_map(move |id| placed_controller(world, tables, id))
+}
+
+fn placed_controller(world: &World, tables: &dyn Data, object: u32) -> Option<Placed> {
+    let state = ControllerState::from_world(world, object);
+    let place = state.place?;
+    state.has_controller(tables).then(|| Placed {
+        controller: state.controller(tables),
+        feet: place.position,
+    })
 }
 
 /// A creature's movement parameters' radius (+4, the stamp's radius 0x00A62730; what 0x0073F230 reads at
@@ -290,51 +292,51 @@ pub(crate) fn safe_probe_in(
     creature_check: bool,
 ) -> SafeProbe {
     let half = movement_radius(world, tables, object);
+    let mover = world
+        .place(object)
+        .filter(|p| p.area == area)
+        .and_then(|_| placed_controller(world, tables, object));
+    if !creature_check {
+        return SafeProbe {
+            mover,
+            ..safe_probe_at(world, tables, area, half, Some(object))
+        };
+    }
     let area_creatures = creatures_in_area(world, area);
-    let others = controllers_from(world, tables, &area_creatures, Some(object));
+    let others = controllers_from(world, tables, area_creatures.iter().copied(), Some(object)).collect();
     // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own
     // movement parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138
     // GetEffectsEmit = shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive;
     // DAOLib's PATHFINDING.md and the items-world second reading). The room test is the creature's flag
     // ([`crate::world::creature::room_visibility::shown_in_room`]).
-    let discs = if creature_check {
-        let target = world.path_target(object);
-        // In the area's x order (+0x690); an unplaced creature's, which has no such list, sorted by x.
-        let mut by_x = world.objects_by_x(area);
-        if area == OBJECT_INVALID {
-            by_x.clone_from(&area_creatures);
-            let x = |id: u32| world.place(id).map_or(0.0, |p| p.position.x);
-            by_x.sort_by(|&a, &b| x(a).total_cmp(&x(b)));
-        }
-        by_x.into_iter()
-            .filter(|id| area_creatures.binary_search(id).is_ok())
-            .filter_map(|id| {
-                let place = world.place(id)?;
-                // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).
-                (id != object
-                    && target != Some(id)
-                    && world
-                        .activity(id)
-                        .is_some_and(crate::world::state::activity::Activity::is_active)
-                    && !world.creature_dead(id)
-                    && room_visibility::shown_in_room(world, id))
-                .then(|| Disc {
-                    id,
-                    centre: Vec2::new(place.position.x, place.position.y),
-                    radius: movement_radius(world, tables, id),
-                })
+    let target = world.path_target(object);
+    // In the area's x order (+0x690); an unplaced creature's, which has no such list, sorted by x.
+    let mut by_x = world.objects_by_x(area);
+    if area == OBJECT_INVALID {
+        by_x.clone_from(&area_creatures);
+        let x = |id: u32| world.place(id).map_or(0.0, |p| p.position.x);
+        by_x.sort_by(|&a, &b| x(a).total_cmp(&x(b)));
+    }
+    let discs = by_x
+        .into_iter()
+        .filter(|id| area_creatures.binary_search(id).is_ok())
+        .filter_map(|id| {
+            let place = world.place(id)?;
+            // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).
+            (id != object
+                && target != Some(id)
+                && world
+                    .activity(id)
+                    .is_some_and(crate::world::state::activity::Activity::is_active)
+                && !world.creature_dead(id)
+                && room_visibility::shown_in_room(world, id))
+            .then(|| Disc {
+                id,
+                centre: Vec2::new(place.position.x, place.position.y),
+                radius: movement_radius(world, tables, id),
             })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mover = world
-        .place(object)
-        .filter(|p| p.area == area && has_controller(world, tables, object))
-        .map(|p| Placed {
-            controller: controller_of(world, tables, object),
-            feet: p.position,
-        });
+        })
+        .collect();
     SafeProbe {
         half,
         others,
@@ -348,17 +350,20 @@ pub(crate) fn safe_probe_in(
 /// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648).
 /// The exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
 pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: Vec3) -> bool {
-    if !has_controller(world, tables, object) {
+    let state = ControllerState::from_world(world, object);
+    if !state.has_controller(tables) {
         return false;
     }
     let Some(area) = world.area(object) else {
         return false;
     };
     let mover = Placed {
-        controller: controller_of(world, tables, object),
+        controller: state.controller(tables),
         feet,
     };
-    capsule_overlaps(tables, mover, controllers_in(world, tables, area, Some(object)))
+    // Overlap is a yes/no query. Stop at the level geometry or the first blocking controller.
+    let others = controllers_from(world, tables, mobile_creatures(world, area), Some(object));
+    capsule_overlaps(tables, mover, others)
 }
 
 /// Test a placed capsule against the level and the supplied other controllers.

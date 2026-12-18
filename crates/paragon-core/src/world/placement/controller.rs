@@ -248,20 +248,26 @@ pub struct ControllerState<'a> {
 }
 
 impl<'a> ControllerState<'a> {
-    fn from_world(world: &'a World, object: u32) -> Self {
+    pub(super) fn from_world(world: &'a World, object: u32) -> Self {
+        use crate::world::state::{
+            death_effect::PendingDeath, effects_holder::Effects, movement_controller::MovementOff,
+        };
+
+        // A placement probe reads all these components for every nearby controller.
+        let entity = world.entity_of(object).and_then(|id| world.ecs().get_entity(id).ok());
         Self {
-            object: world.get(object),
-            place: world.place(object),
-            model: world.model_state(object),
-            creature: world.creature(object),
-            properties: world.properties(object),
-            activity: world.activity(object),
-            effects: world.effects(object),
-            script_state: world.script_state(object),
-            movement_enabled: world.movement_enabled(object),
+            object: entity.and_then(|e| e.get()),
+            place: entity.and_then(|e| e.get()),
+            model: entity.and_then(|e| e.get()),
+            creature: entity.and_then(|e| e.get()),
+            properties: entity.and_then(|e| e.get()),
+            activity: entity.and_then(|e| e.get()),
+            effects: entity.and_then(|e| e.get::<Effects>()).map(|e| &e.0),
+            script_state: entity.and_then(|e| e.get()),
+            movement_enabled: !entity.is_some_and(|e| e.contains::<MovementOff>()),
             in_area: world.area(object).is_some(),
             active_party: membership::is_active_party_member(world, object),
-            dying: world.pending_death(object).is_some(),
+            dying: entity.is_some_and(|e| e.contains::<PendingDeath>()),
         }
     }
 

@@ -260,9 +260,6 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 fn ask_use_spot<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, target: u32, personal_space: f32) -> Option<Vec3> {
     let object = cx.object;
     let here = host.here();
-    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and
-    // 0x0074F5F3).
-    let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
     let t = cx.game.world.get(target)?;
     let t_place = cx.game.world.place(target)?;
     let base = objects::melee_ring_spot(t, t_place);
@@ -273,6 +270,8 @@ fn ask_use_spot<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, target: u32, 
             let eye = user_eye(cx.game.world, object);
             cx.game.world.script_state(target)?;
             cx.game.world.model_state(target)?;
+            // GetSafeLocation uses creature check 0 (0x0074F56A and 0x0074F5F3).
+            let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
             host.use_spot(g, cx.game.world, target, here, personal_space, eye, false, &probe)
         }
     }
@@ -440,9 +439,7 @@ fn respot_barred<N>(
     let target = step.target;
     let here = host.here();
     let barred_by_target = cx.game.world.path_blocker(object) == Some(target);
-    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-    let probe = barred_by_target.then(|| placement::safe_probe(cx.game.world, cx.game.tables, object, false));
-    if let Some(probe) = probe
+    if barred_by_target
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && cx.game.world.get(target).is_some()
         && cx.game.world.place(target).is_some()
@@ -458,15 +455,17 @@ fn respot_barred<N>(
         // barred spot (`!use_spot_moved`), trapping the 1500 ms timer in a livelock (#603): fall back to
         // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
         // the normal 1500 ms re-ask still fires.
+        let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
+        let goal_at = |spot| crate::ai::move_update::plain_goal(cx.game.tables, g, &probe, spot, here.xy(), (0.0, 0.0));
         let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
-        let mut goal = approach_goal(cx, here, spot, (0.0, 0.0));
+        let mut goal = goal_at(spot);
         let mut moved = approach::use_spot_moved(step.spot.xy(), goal.xy());
         if !moved
             && let Some(near) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, false, &probe)
         {
-            goal = approach_goal(cx, here, near, (0.0, 0.0));
+            goal = goal_at(near);
             moved = approach::use_spot_moved(step.spot.xy(), goal.xy());
         }
         step.spot = goal;
