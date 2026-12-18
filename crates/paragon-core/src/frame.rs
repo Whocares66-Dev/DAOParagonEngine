@@ -122,7 +122,6 @@ mod objects;
 mod pass;
 mod schedule;
 
-use crate::game::combat::perception::PerceptionFrame;
 use crate::world::World;
 
 #[cfg(test)]
@@ -169,7 +168,7 @@ impl CreatureHost for OpenHost {}
 pub struct Frame {
     /// The frame's milliseconds on the world clock: what a creature is given where no pass is made.
     pub frame_ms: f32,
-    perception: Option<PerceptionFrame>,
+    perceives: bool,
 }
 
 /// The parts of the frame that only the host can run (its bodies, their movement and animation, its level's rays, its

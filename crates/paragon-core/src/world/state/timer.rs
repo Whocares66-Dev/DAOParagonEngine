@@ -331,9 +331,6 @@ pub struct WorldClock {
     /// takes, less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept
     /// ([`World::play_time`]).
     pub(crate) play_zero: f64,
-    /// What `now` was at the last perception update, for the stealth countdowns' milliseconds
-    /// ([`crate::game::combat::perception::begin_perception`]).
-    pub(crate) perceive_clock: f64,
 }
 
 impl Default for WorldClock {
@@ -350,7 +347,6 @@ impl Default for WorldClock {
             held_for: 0.0,
             animation_pause: Default::default(),
             play_zero: 0.0,
-            perceive_clock: 0.0,
         }
     }
 }

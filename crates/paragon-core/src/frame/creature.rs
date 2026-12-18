@@ -3,7 +3,6 @@
 use super::objects::end_finished_command;
 use super::{CreatureHost, Frame, HostPart};
 use crate::game::Game;
-use crate::game::combat::perception::PerceptionFrame;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -91,7 +90,7 @@ pub fn update_out_of_turn(game: &mut Game<'_>, id: u32) {
     let host = installed.as_deref().unwrap_or(&super::OpenHost);
     let frame = Frame {
         frame_ms: ms,
-        perception: crate::game::combat::perception::perception_frame(world, ms),
+        perceives: world.game_mode_controller().mode().perceives(),
     };
     let mut run = UpdateRun::at_turn(id);
     let mut done = game.world.take_delivered_now();
@@ -185,7 +184,7 @@ impl UpdateRun {
                     }
                 }
                 (Stage::Effects, Some(turn)) => {
-                    statue_block(f, frame.frame_ms, frame.perception.as_ref(), turn, host);
+                    statue_block(f, frame, turn, host);
                     self.stage = Stage::StatueEnd;
                     if turn.party_update() {
                         return Some(HostPart::Statue(turn));
@@ -217,8 +216,9 @@ impl UpdateRun {
 
 /// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each
 /// block run as its [`Turn`] says, the parts testing none of its conditions.
-fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>, turn: Turn, host: &dyn CreatureHost) {
+fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
     let id = turn.id;
+    let ms = frame.frame_ms;
     let seconds = crate::ai::ai_slice::secs_of_ms(ms);
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
     crate::game::effects::age::age_effects(f, id);
@@ -229,9 +229,7 @@ fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>,
     // V8d: a hidden corpse (0x006BE771).
     crate::game::combat::decay::decay_corpse_hidden(f, id, seconds);
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
-    if turn.combatant_block
-        && let Some(perception) = perception
-    {
+    if turn.combatant_block && frame.perceives {
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
         let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
@@ -240,7 +238,7 @@ fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>,
             rooms: &rooms,
             sight: &sight,
         };
-        crate::game::combat::perception::perceive_one(f.world, perception, id, f.tables, senses);
+        crate::game::combat::perception::perceive_one(f.world, ms, id, f.tables, senses);
     }
     if !turn.statue_block {
         return;

@@ -30,8 +30,8 @@ pub(super) enum Lost {
     Stealth,
 }
 
-/// The part of the IsStillPerceived gate shared by every target in this update.
-pub(super) fn perception_origin<'a>(
+/// Catch-up checks perception outside the regular turn, so it must also validate the perceiver.
+fn perception_origin<'a>(
     world: &'a World,
     perceiver: u32,
     view: &dyn Fn(&World, u32, u32) -> bool,
@@ -39,6 +39,29 @@ pub(super) fn perception_origin<'a>(
     let place = world.place(perceiver)?;
     (world.get(place.area).is_some() && view(world, perceiver, perceiver) && !world.creature_dead(perceiver))
         .then_some(place)
+}
+
+/// A direct update can run before the next tree rebuild. Check both known
+/// and new targets against current health and activity so a dropped target
+/// cannot immediately reappear from an old leaf.
+pub(super) fn visible_target<'a>(
+    world: &'a World,
+    perceiver: u32,
+    area: u32,
+    other: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> Option<(Vec3, &'a combat::CreatureData)> {
+    let entity = world.ecs().get_entity(world.entity_of(other)?).ok()?;
+    let place = entity.get::<Place>()?;
+    if place.area != area
+        || entity.get::<Object>()?.kind != ObjectType::Creature
+        || !entity.get::<Activity>()?.is_active()
+        || health_from_properties(entity.get::<CreatureProperties>()) <= 0
+        || !view(world, perceiver, other)
+    {
+        return None;
+    }
+    Some((place.position, entity.get::<combat::CreatureData>()?))
 }
 
 /// `CCCreature::IsStillPerceived` (0x006A8D60): the other creature must be active and alive in a visible
@@ -51,25 +74,11 @@ pub(super) fn still_perceived(
     measure: f32,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Result<(), Lost> {
-    let entity = world.entity_of(other).ok_or(Lost::Out)?;
-    let ecs = world.ecs();
-    let place = ecs.get::<Place>(entity).ok_or(Lost::Out)?;
-    if !ecs
-        .get::<Object>(entity)
-        .is_some_and(|o| o.kind == ObjectType::Creature)
-        || origin.area != place.area
-        || !view(world, perceiver, other)
-        || !ecs.get::<Activity>(entity).is_some_and(|a| a.active)
-        || health_from_properties(ecs.get::<CreatureProperties>(entity)) <= 0
-        || distance_2d(origin.position, place.position) >= measure
-    {
+    let (at, target) = visible_target(world, perceiver, origin.area, other, view).ok_or(Lost::Out)?;
+    if distance_2d(origin.position, at) >= measure {
         return Err(Lost::Out);
     }
-    if ecs
-        .get::<combat::CreatureData>(entity)
-        .is_some_and(|o| o.concealment.stealth_mode != 0)
-        && hostile_to(world, perceiver, other)
-    {
+    if target.concealment.stealth_mode != 0 && hostile_to(world, perceiver, other) {
         return Err(Lost::Stealth);
     }
     Ok(())
