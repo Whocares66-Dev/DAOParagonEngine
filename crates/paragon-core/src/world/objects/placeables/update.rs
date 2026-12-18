@@ -171,7 +171,7 @@ pub fn placeable_ai_update_parts(
     // 0x0074D905-0x0074D95A: the darkness of the room a +0x610 placeable stands in, given to its model on a change.
     let kept = placeable.as_deref().map_or(0.0, |p| p.room_darkness);
     let tint_alpha = own_room
-        .and_then(|room| rooms.darkness_of_room(Some(room)))
+        .and_then(|room| rooms.darkness_of_room(|| Some(room)))
         .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
     // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
     let shown = state != RoomSeen::NeverSeen && (door || stands_in.is_some());

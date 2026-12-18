@@ -336,12 +336,12 @@ fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
     rooms_update(&mut w, a, &mut rooms, &[1], false);
     fades(&mut rooms, FADE_SECONDS);
     assert_eq!(
-        rooms.darkness_of_room(Some(crate::world::rooms::LAYOUT_CHUNK)),
+        rooms.darkness_of_room(|| Some(crate::world::rooms::LAYOUT_CHUNK)),
         Some(0.0),
         "the layout chunk is never dark"
     );
-    assert_eq!(rooms.darkness_of_room(Some(2)), Some(0.7));
-    assert_eq!(rooms.darkness_of_room(None), None, "no room");
+    assert_eq!(rooms.darkness_of_room(|| Some(2)), Some(0.7));
+    assert_eq!(rooms.darkness_of_room(|| None), None, "no room");
     assert_eq!(rooms.state_of(1).map(crate::world::rooms::is_room_in_view), Some(true));
     assert_eq!(
         rooms.state_of(2).map(crate::world::rooms::is_room_in_view),

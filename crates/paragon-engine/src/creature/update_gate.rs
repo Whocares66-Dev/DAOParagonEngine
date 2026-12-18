@@ -238,12 +238,15 @@ fn run_client_updates(world: &mut World) {
     let turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
     for &(entity, object, _) in &turns {
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
-        let room = world
-            .get_resource::<crate::movement::ground::Ground>()
-            .and_then(|g| g.room_of(RulesWorld::from_ecs(world), object));
         let darkness = world
             .get_resource::<crate::world::rooms::RoomVisibility>()
-            .map_or(Some(0.0), |r| r.darkness_of_room(room));
+            .map_or(Some(0.0), |rooms| {
+                rooms.darkness_of_room(|| {
+                    world
+                        .get_resource::<crate::movement::ground::Ground>()
+                        .and_then(|g| g.room_of(RulesWorld::from_ecs(world), object))
+                })
+            });
         if paragon_core::game::creature_update::client_update(
             RulesWorld::from_ecs_mut(world),
             data.unwrap_or(&paragon_core::game::NO_TABLES),
@@ -303,6 +306,31 @@ mod tests {
     use super::*;
     use crate::scripting::rules;
     use paragon_core::world::creature::room_visibility::set_shown_in_room;
+
+    #[test]
+    fn a_client_turn_reveals_the_creature_when_room_visibility_is_disengaged() {
+        use crate::movement::ground::Ground;
+        use crate::world::rooms::RoomVisibility;
+        use paragon_core::math::Vec3;
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>()
+            .init_resource::<RoomVisibility>()
+            .insert_resource(Ground::empty())
+            .add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.model_state_mut(id).unwrap().shown_automatic = true;
+        set_shown_in_room(w, id, false);
+        crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+
+        app.update();
+
+        let w = RulesWorld::from_ecs(app.world());
+        assert!(w.model_state(id).unwrap().shown_in_room);
+    }
 
     /// When a rule stores a creature's throttle's wake-up value in a frame (a cut turning its room flag on:
     /// `CCCreature::SetShownInRoom` 0x006A0EA0 at 0x006A0EC0), the gate shall run that creature's update in that

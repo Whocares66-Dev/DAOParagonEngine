@@ -89,9 +89,9 @@ impl RoomVisibility {
     /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are
     /// hidden here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view,
     /// and each has a room at darkness 0 there.
-    pub fn darkness_of_room(&self, room: Option<i32>) -> Option<f32> {
+    pub fn darkness_of_room(&self, room: impl FnOnce() -> Option<i32>) -> Option<f32> {
         if self.engaged {
-            room.map(|r| if r == LAYOUT_CHUNK { 0.0 } else { self.dark_of(r) })
+            room().map(|r| if r == LAYOUT_CHUNK { 0.0 } else { self.dark_of(r) })
         } else {
             Some(0.0)
         }
