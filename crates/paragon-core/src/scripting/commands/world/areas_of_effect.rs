@@ -1,4 +1,4 @@
-//! The area-of-effect script commands' handlers (GetAOEFlags, SetAOEFlags, GetCreaturesInAOE, IsInAOE), each a slot of
+//! The area-of-effect script commands' handlers (GetAOEFlags, SetAOEFlags, GetCreaturesInAOE), each a slot of
 //! the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
@@ -30,18 +30,6 @@ impl Functions<'_> {
         let aoe = m.pop_object()?;
         let creatures = crate::game::combat::aoe::creatures_in(self.game.world, aoe);
         m.push(objects_array(creatures));
-        Ok(())
-    }
-
-    pub(crate) fn is_in_aoe(&self, m: &mut Machine) -> Result<(), String> {
-        // IsInAOE (0x0066E040, aoe.md): whether the creature's list of the areas of effect
-        // it has entered, as their scans keep it (+0xBA8, 0x006AE2B0), holds the id; FALSE for
-        // anything not a creature, and for an id that is no area of effect (not looked up).
-        let creature = m.pop_object()?;
-        let aoe = m.pop_object()?;
-        m.push(Value::Int(
-            crate::game::combat::aoe::listed(self.game.world, creature, aoe).into(),
-        ));
         Ok(())
     }
 }

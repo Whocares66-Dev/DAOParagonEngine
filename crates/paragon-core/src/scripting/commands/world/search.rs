@@ -172,18 +172,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn is_in_trigger(&self, m: &mut Machine) -> Result<(), String> {
-        // IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90): the object, then the trigger; for a creature, whether
-        // the trigger's id is in its +0xBA8 vector, the one list `UpdateTriggerSet` 0x006AE100 keeps (the triggers and
-        // areas of effect its position is in, set by `RefreshTriggerMembership` 0x006B2F70): `creature.regions`, which
-        // `IsInAOE` reads too. Any other object is in none.
-        let o = m.pop_object()?;
-        let trigger = m.pop_object()?;
-        let inside = self
-            .game
-            .world
-            .creature(o)
-            .is_some_and(|c| c.regions.contains(&trigger));
+    /// `ScriptCommand::INTRIGGER` (0x0066DA90) and the IsInAOE branch of
+    /// `ScriptCommand::IsPerceivingOrInAOE` (0x0066E040) both test the creature's
+    /// trigger set (+0xBA8, 0x006AE2B0) without looking up the region or checking its type.
+    pub(crate) fn is_in_trigger_or_aoe(&self, m: &mut Machine) -> Result<(), String> {
+        let creature = m.pop_object()?;
+        let region = m.pop_object()?;
+        let inside = crate::game::combat::aoe::listed(self.game.world, creature, region);
         m.push(Value::Int(inside.into()));
         Ok(())
     }

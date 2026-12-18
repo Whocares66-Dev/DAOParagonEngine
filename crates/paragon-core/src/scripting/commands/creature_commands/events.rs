@@ -2,8 +2,7 @@
 //! RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
-use crate::game::commands::script_commands;
-use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name};
+use crate::game::commands::script_commands::{self, LISTENABLE_TYPES_END};
 use crate::game::data_arrays::put;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -120,11 +119,12 @@ impl Functions<'_> {
             });
             m.push(v);
         } else {
-            // GetEventResource (0x00659090, the event's `CScriptEvent::GetResource` 0x0069C0F0): a name that is not a
-            // resource's name (1 to 32
-            // characters of letters, digits, `_-() .`, with an extension of up to 3 after
-            // a `.` not first) reads back empty.
-            let name = e.resources.get(i).filter(|r| resource_name(r));
+            // GetEventResource (0x00659090) validates CScriptEvent::GetResource (0x0069C0F0)
+            // with the same resource name check as directory indexing (0x004C55F0).
+            let name = e
+                .resources
+                .get(i)
+                .filter(|r| paragon_formats::resources::is_valid_resource_name(r));
             m.push(Value::Resource(name.map_or("", String::as_str).into()));
         }
         Ok(())
