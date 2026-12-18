@@ -82,9 +82,7 @@ impl Functions<'_> {
             let include_self =
                 crate::scripting::commands::machine::helpers::opt_bool(m, args, include_self_from, false)?;
             let found = self.placed_object_in_area(from).map_or_else(Vec::new, |source| {
-                if let Some(tag) = tag {
-                    what.tag = tag.to_string();
-                }
+                what.tag = tag.as_deref().unwrap_or("");
                 crate::world::creature::get_nearest_objects(
                     self.game.world,
                     source.area,

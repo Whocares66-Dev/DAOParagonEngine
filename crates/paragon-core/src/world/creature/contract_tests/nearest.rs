@@ -221,3 +221,24 @@ fn ut_get_nearest_object_by_tag_breaks_a_tie_by_the_walk() {
     let args = [O(hero), Value::String("t".into()), I(0)];
     assert_eq!(call(&mut w, hero, UT_GET_NEAREST_OBJECT_BY_TAG, &args), [O(upper)]);
 }
+
+#[test]
+fn a_tag_search_checks_live_area_members_before_deciding_a_match_is_unique() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let prefix = "x".repeat(64);
+    let tag = format!("{prefix}_north");
+    let args = [O(hero), Value::String(tag.clone().into()), I(0)];
+    let far = object(&mut w, area, ObjectType::Placeable, &tag, Vec3::X * 8.0);
+    let near = object(&mut w, area, ObjectType::Creature, &tag.to_ascii_uppercase(), Vec3::X);
+    w.activity_mut(near).unwrap().active = false;
+    assert_eq!(call(&mut w, hero, UT_GET_NEAREST_OBJECT_BY_TAG, &args), [O(near)]);
+    w.retag(near, &format!("{prefix}_south").to_ascii_uppercase());
+    assert_eq!(call(&mut w, hero, UT_GET_NEAREST_OBJECT_BY_TAG, &args), [O(far)]);
+    let waiting = w.add_waiting(None, ObjectType::Creature, "wait", "", area, Vec3::X);
+    let args = [O(waiting), Value::String(tag.into()), I(0)];
+    assert_eq!(
+        call(&mut w, hero, UT_GET_NEAREST_OBJECT_BY_TAG, &args),
+        [O(crate::scripting::value::OBJECT_INVALID)]
+    );
+}

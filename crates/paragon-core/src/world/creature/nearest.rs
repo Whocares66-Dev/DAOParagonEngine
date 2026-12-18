@@ -12,10 +12,7 @@ pub fn by_tag(world: &World, from: u32, tag: &str, kinds: i32, include_self: boo
     world.object(from)?;
     let area = world.area(from)?;
     let at = world.place(from)?.position;
-    let what = Nearest {
-        tag: tag.to_owned(),
-        ..Nearest::any()
-    };
+    let what = Nearest { tag, ..Nearest::any() };
     super::get_nearest_objects(world, area, at, from, kinds, 1, false, false, include_self, &what)
         .first()
         .and_then(Value::object)
@@ -26,16 +23,16 @@ pub fn by_tag(world: &World, from: u32, tag: &str, kinds: i32, include_self: boo
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
 /// on/off switch; off for the rest). The handler starts the group at -1 and the hostility at 0
 /// (0x0067156E, 0x00671572), which the commands that pop neither keep.
-pub(crate) struct Nearest {
-    pub(crate) tag: String,
+pub(crate) struct Nearest<'a> {
+    pub(crate) tag: &'a str,
     pub(crate) group: i32,
     pub(crate) hostile: bool,
 }
 
-impl Nearest {
+impl Nearest<'_> {
     pub(crate) fn any() -> Self {
         Self {
-            tag: String::new(),
+            tag: "",
             group: -1,
             hostile: false,
         }

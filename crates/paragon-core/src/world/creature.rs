@@ -84,6 +84,11 @@ pub(crate) fn get_nearest_objects(
     include_self: bool,
     what: &Nearest,
 ) -> Vec<Value> {
+    use crate::world::state::{
+        activity::Activity,
+        object::{Object, ObjectType, place::Place},
+        standing::Standing,
+    };
     let perception = perceived.then(|| world.creature(from)).flatten().map(|c| &c.perception);
     if perceived && perception.is_none() {
         return Vec::new();
@@ -91,31 +96,67 @@ pub(crate) fn get_nearest_objects(
     let ecs = world.ecs();
     let objects = ecs.resource::<crate::world::state::object_table::Objects>();
     let has_tag = !what.tag.is_empty();
-    let passes = |entity: bevy_ecs::entity::Entity, o: &crate::world::state::object::Object| {
-        (kind == -1 || o.kind.bit() & kind != 0)
-            && (!has_tag || o.tag.eq_ignore_ascii_case(&what.tag))
-            && (!perceived || perception.is_some_and(|p| p.perceives(o.id)))
-            && (has_tag
-                || ecs
-                    .get::<crate::world::state::activity::Activity>(entity)
-                    .is_some_and(crate::world::state::activity::Activity::is_active))
+    let hostility = if what.hostile {
+        let Some(source) = world.get(from).zip(world.standing(from)) else {
+            return Vec::new();
+        };
+        Some((world.group_hostility(), source))
+    } else {
+        None
+    };
+    let position = |id| {
+        let entity = ecs.get_entity(objects.entity(id)?).ok()?;
+        let o = entity.get::<Object>()?;
+        let passes = (kind == -1 || o.kind.bit() & kind != 0)
+            && (!has_tag || o.tag.eq_ignore_ascii_case(what.tag))
+            && perception.is_none_or(|p| p.perceives(o.id))
+            && (has_tag || entity.get::<Activity>().is_some_and(Activity::is_active))
             && (what.group == -1
-                || ecs
-                    .get::<crate::world::state::standing::Standing>(entity)
+                || entity
+                    .get::<Standing>()
                     .is_some_and(|s| s.allegiance.group == what.group))
             && (!living
                 || match o.kind {
-                    crate::world::state::object::ObjectType::Creature => {
-                        crate::world::properties::health_from_properties(ecs.get(entity)) > 0
-                    }
-                    crate::world::state::object::ObjectType::Placeable => ecs
-                        .get::<crate::world::objects::placeable::Placeable>(entity)
+                    ObjectType::Creature => crate::world::properties::health_from_properties(entity.get()) > 0,
+                    ObjectType::Placeable => entity
+                        .get::<crate::world::objects::placeable::Placeable>()
                         .is_some_and(|h| h.durability.health > 0),
-                    crate::world::state::object::ObjectType::Waypoint => true,
+                    ObjectType::Waypoint => true,
                     _ => false,
                 })
-            && (!what.hostile || combat::hostile_to(world, o.id, from))
+            && hostility.is_none_or(|(groups, source)| {
+                entity
+                    .get::<Standing>()
+                    .is_some_and(|s| combat::hostile_to_components(groups, (o, s), source))
+            });
+        if !passes {
+            return None;
+        }
+        Some(entity.get::<Place>()?.position)
     };
+    // Skip distance ordering for a single tag match. The module index can cheaply tell us
+    // to expect repeats. Its keys are case sensitive and truncated to 64 UTF-16 units,
+    // so only live matches in the area can decide the result.
+    if has_tag && world.by_tag(what.tag, 1).is_none() {
+        let Some(list) = world.area_lists(area) else {
+            return Vec::new();
+        };
+        if !list.statics().contains(&from) && !list.mobiles().contains(&from) {
+            return Vec::new();
+        }
+        let mut matching = list
+            .statics()
+            .iter()
+            .chain(list.mobiles())
+            .copied()
+            .filter(|&id| (include_self || id != from) && position(id).is_some());
+        let Some(first) = matching.next() else {
+            return Vec::new();
+        };
+        if matching.next().is_none() {
+            return vec![Value::Object(first)];
+        }
+    }
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02:
     // none, no result), the source first at distance 0 with include_self when it passes the filter, then the list
     // walked outward from the source's index. Only objects passing the filter can stop the walk.
@@ -125,25 +166,12 @@ pub(crate) fn get_nearest_objects(
     };
     let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
     let mut found: Vec<(f32, u32)> = Vec::with_capacity(wanted.min(sorted.len()));
-    if include_self
-        && let Some(entity) = objects.entity(from)
-        && ecs
-            .get::<crate::world::state::object::Object>(entity)
-            .is_some_and(|o| passes(entity, o))
-    {
+    if include_self && position(from).is_some() {
         found.push((0.0, from));
     }
     // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
     // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
-    let found = area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
-        let entity = objects.entity(id)?;
-        let o = ecs.get::<crate::world::state::object::Object>(entity)?;
-        if !passes(entity, o) {
-            return None;
-        }
-        ecs.get::<crate::world::state::object::place::Place>(entity)
-            .map(|p| p.position)
-    });
+    let found = area_index::walk_nearest(&sorted, start, at, wanted, found, position);
     found.into_iter().map(|(_, id)| Value::Object(id)).collect()
 }
 
