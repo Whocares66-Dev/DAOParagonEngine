@@ -141,8 +141,20 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
     }
     let max = world.max_slots(to);
     max == NO_ITEM_LIMIT
+        // Plot items and money can only reduce the number of occupied slots.
+        || (world.backpack(to).len() as i32) < max
         || (world.is_inventory(to) && !in_backpack(world, item))
         || (world.backpack_entries(to) as i32) < max
+}
+
+/// None when everything fits. A full pack may still have space in matching stacks.
+fn partial_count(game: &Game<'_>, item: u32, to: u32) -> Option<i32> {
+    let world = &*game.world;
+    if has_room(world, to, item) || world.backpack(to).contains(&item) {
+        return None;
+    }
+    let count = ListItemLocation::of(stacking::records(world, game.tables), to, item).merge_count(item);
+    (count < world.item(item)?.stack).then_some(count)
 }
 
 /// A purchase's move ([`move_into`] for `Store::BuyItem` 0x007ECF00), refused before anything moves unless the whole
@@ -150,14 +162,7 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
 /// (`CCItem::MergeStack` 0x00755D10) can fill the buyer's stack before the rest is refused, and charges nothing for a
 /// failed move (0x007ED0B8), so the units merged were the buyer's for free.
 pub(crate) fn move_whole_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    let world = &*game.world;
-    if !has_room(world, to, item)
-        && !world.backpack(to).contains(&item)
-        && !ListItemLocation::of(stacking::records(world, game.tables), to, item).can_merge_whole(item)
-    {
-        return false;
-    }
-    move_into(game, item, to)
+    partial_count(game, item, to).is_none() && move_into(game, item, to)
 }
 
 /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is
@@ -191,11 +196,25 @@ pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// Move as much as fits. On a partial merge, `ItemMove::MoveItemsTo` (0x00762FB0)
 /// returns the displaced remainder to its holder. A refusal before removal leaves it in place.
 pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32, to: u32) -> bool {
-    let done = move_into(game, item, to);
-    if !done && game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
-        move_into(game, item, holder);
+    // Improvement over the exe. Removing the last stack empties the bag immediately
+    // (0x0074FC60), which can queue its destruction before a remainder is returned.
+    // Split off only what fits so the source still holds the rest during its callbacks.
+    let partial = partial_count(game, item, to);
+    let moving = match partial {
+        None => item,
+        Some(0) => return false,
+        Some(count) => {
+            let Some((Some(split), _)) = super::take_count(game, item, count) else {
+                return false;
+            };
+            split
+        }
+    };
+    let done = move_into(game, moving, to);
+    if !done && game.world.item(moving).is_some_and(|i| i.owner == OBJECT_INVALID) {
+        move_into(game, moving, holder);
     }
-    done
+    done && partial.is_none()
 }
 
 /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`move_into`] calls it (CALL 0x00762CCA)

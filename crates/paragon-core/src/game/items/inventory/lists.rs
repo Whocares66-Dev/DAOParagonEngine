@@ -77,25 +77,24 @@ impl<'a> ListItemLocation<'a> {
         self.indexed().map(|(_, item)| item)
     }
 
-    /// A full pack can still take a whole lot across several compatible stacks. Check the
-    /// same list and merge rules before removal can notify or empty the source.
-    pub(super) fn can_merge_whole(&self, item: u32) -> bool {
+    /// How many units the existing stacks can take before removing anything from the source.
+    pub(super) fn merge_count(&self, item: u32) -> i32 {
         let r = self.records;
-        if r.world.inventory_flags().0 & crate::game::items::NO_MERGE != 0 {
-            return false;
+        if r.world.inventory_flags().0 & crate::game::items::NO_MERGE != 0 || !r.stacks(item) {
+            return 0;
         }
         let Some(arriving) = r.world.item(item) else {
-            return false;
+            return 0;
         };
-        let mut left = i64::from(arriving.stack);
+        let mut count = 0i32;
         for stack in self.iter().filter(|&s| s != item && r.can_stack(item, s)) {
             let Some(entry) = r.world.item(stack) else { continue };
-            left -= i64::from(r.max_stack(stack)) - i64::from(entry.stack);
-            if entry.props.infinite || left <= 0 {
-                return true;
+            count = count.saturating_add(r.max_stack(stack) - entry.stack);
+            if entry.props.infinite || count >= arriving.stack {
+                return arriving.stack;
             }
         }
-        false
+        count
     }
 
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that
