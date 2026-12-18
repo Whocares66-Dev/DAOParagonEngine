@@ -1,12 +1,34 @@
 //! Keep the spatial walk in X order as objects move.
 
 use crate::world::World;
-use crate::world::state::object::place::Place;
+use crate::world::resources::AreaObjects;
+use crate::world::state::object::{ObjectType, place::Place};
 use crate::world::state::object_table::Objects;
+use bevy_ecs::entity_disabling::Disabled;
+use bevy_ecs::prelude::{Changed, FromWorld, Mut, Query, Res, ResMut, Resource};
+use bevy_ecs::query::Allow;
+use bevy_ecs::system::{SystemParam, SystemState};
 
-pub(super) fn x_lookup(ecs: &bevy_ecs::world::World) -> impl Fn(u32) -> Option<f32> + Copy + '_ {
-    let objects = ecs.resource::<Objects>();
-    move |id| ecs.get::<Place>(objects.entity(id)?).map(|place| place.position.x)
+#[derive(SystemParam)]
+struct XOrder<'w, 's> {
+    places: Query<'w, 's, &'static Place, Allow<Disabled>>,
+    objects: Res<'w, Objects>,
+    lists: ResMut<'w, AreaObjects>,
+}
+
+#[derive(Resource, FromWorld)]
+struct XOrderPass {
+    order: SystemState<XOrder<'static, 'static>>,
+    // Independent of joins, so they cannot consume a frame's changes.
+    moved: SystemState<Query<'static, 'static, &'static Place, (Changed<Place>, Allow<Disabled>)>>,
+    dirty: Vec<u32>,
+}
+
+impl XOrder<'_, '_> {
+    fn split(&mut self) -> (&mut AreaObjects, impl Fn(u32) -> Option<f32> + '_) {
+        let Self { places, objects, lists } = self;
+        (lists, move |id| Some(places.get(objects.entity(id)?).ok()?.position.x))
+    }
 }
 
 /// The x list carried to the objects' current places, as `CCArea::ResortObjectByX` (0x0067F660) carries one moved
@@ -16,14 +38,23 @@ pub(super) fn x_lookup(ecs: &bevy_ecs::world::World) -> impl Fn(u32) -> Option<f
 /// moving past it, which for one object's move is the exe's own carry; with several moved in a frame the exe's order
 /// is that of their moves, which a frame's pass cannot know.
 pub(super) fn carry_by_x(ids: &mut [u32], x_of: impl Fn(u32) -> Option<f32>) {
+    if ids.len() < 2 {
+        return;
+    }
+    let mut last = x_of(ids[0]);
     for i in 1..ids.len() {
-        let Some(x) = x_of(ids[i]) else {
-            continue;
-        };
-        let mut at = i;
-        while at > 0 && x_of(ids[at - 1]).is_some_and(|before| before > x) {
-            ids.swap(at - 1, at);
-            at -= 1;
+        let current = x_of(ids[i]);
+        if let Some((left, x)) = last.zip(current)
+            && left > x
+        {
+            // Sliding this entry left leaves the same object at the end of the sorted prefix.
+            let mut at = i - 1;
+            while at > 0 && x_of(ids[at - 1]).is_some_and(|before| before > x) {
+                at -= 1;
+            }
+            ids[at..=i].rotate_right(1);
+        } else {
+            last = current;
         }
     }
 }
@@ -38,26 +69,108 @@ impl World {
             return Vec::new();
         };
         let mut ids = a.by_x.clone();
-        carry_by_x(&mut ids, x_lookup(self.ecs()));
+        let ecs = self.ecs();
+        let objects = ecs.resource::<Objects>();
+        carry_by_x(&mut ids, |id| {
+            ecs.get::<Place>(objects.entity(id)?).map(|p| p.position.x)
+        });
         ids
     }
 
-    /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at
-    /// each of its moves), so that an object later moved onto another's x is compared from where it was here.
+    /// Resolve the whole prefix through one Place query even during a long run of area joins.
+    pub(super) fn join_by_x(&mut self, area: u32, object: u32, kind: ObjectType, x: f32) {
+        let ecs = self.ecs_mut();
+        ecs.init_resource::<XOrderPass>();
+        ecs.resource_scope(|ecs, mut pass: Mut<XOrderPass>| {
+            let mut order = pass.order.get_mut(ecs).expect("area objects");
+            let (lists, x_of) = order.split();
+            lists.0.entry(area).or_default().join(object, kind, x, x_of);
+        });
+    }
+
+    /// Carry only lists with changed positions. Keep the order even off screen, so an object
+    /// later moved onto another's x stays on the side it approached from (0x0067F660).
     pub fn carry_areas_by_x(&mut self) {
-        // The lists are taken out for the pass, so the objects' places are read where they stand.
-        let mut areas = std::mem::take(&mut self.area_objects_mut().0);
-        let x_of = x_lookup(self.ecs());
-        for a in areas.values_mut() {
-            carry_by_x(&mut a.by_x, x_of);
-        }
-        self.area_objects_mut().0 = areas;
+        let ecs = self.ecs_mut();
+        ecs.init_resource::<XOrderPass>();
+        ecs.resource_scope(|ecs, mut pass: Mut<XOrderPass>| {
+            let XOrderPass { moved, order, dirty } = &mut *pass;
+            let moved = moved.get(ecs).expect("object places");
+            dirty.clear();
+            for place in &moved {
+                if !dirty.contains(&place.area) {
+                    dirty.push(place.area);
+                }
+            }
+            if dirty.is_empty() {
+                return;
+            }
+            let mut order = order.get_mut(ecs).expect("area objects");
+            let (lists, x_of) = order.split();
+            for id in dirty.iter() {
+                if let Some(area) = lists.0.get_mut(id) {
+                    carry_by_x(&mut area.by_x, &x_of);
+                }
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::carry_by_x;
+
+    #[test]
+    fn an_offscreen_crossing_keeps_its_order_when_the_objects_later_share_an_x() {
+        use crate::math::Vec3;
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
+
+        let mut world = World::default();
+        let active = world.add(ObjectType::Area, "active", "", world.module(), Vec3::ZERO);
+        let actor = world.add(ObjectType::Creature, "actor", "", active, Vec3::ZERO);
+        world.party_state_mut().selection.put(&[actor]);
+        let retained = world.add(ObjectType::Area, "retained", "", world.module(), Vec3::ZERO);
+        let left = world.add(ObjectType::Waypoint, "left", "", retained, Vec3::ZERO);
+        let right = world.add(ObjectType::Waypoint, "right", "", retained, Vec3::X);
+        world.carry_areas_by_x();
+        world.ecs_mut().clear_trackers();
+
+        // Read the stored order, since objects_by_x also sorts a copy at query time.
+        let left_entity = world.entity_of(left).unwrap();
+        world
+            .ecs_mut()
+            .entity_mut(left_entity)
+            .insert(bevy_ecs::entity_disabling::Disabled);
+        world.place_mut(left).unwrap().position.x = 2.0;
+        // A join elsewhere must not consume the offscreen change.
+        world.add(ObjectType::Waypoint, "other", "", active, Vec3::X);
+        world.ecs_mut().clear_trackers();
+        world.carry_areas_by_x();
+        assert_eq!(world.area_lists(retained).unwrap().by_x, [right, left]);
+        world.place_mut(left).unwrap().position.x = 1.0;
+        world.carry_areas_by_x();
+        assert_eq!(world.objects_by_x(retained), [right, left]);
+    }
+
+    #[test]
+    fn replacing_the_world_carries_the_incoming_positions() {
+        use crate::math::Vec3;
+        use crate::world::World;
+        use crate::world::state::object::ObjectType;
+
+        let mut host = World::default();
+        host.carry_areas_by_x();
+        let mut incoming = World::default();
+        let area = incoming.add(ObjectType::Area, "area", "", incoming.module(), Vec3::ZERO);
+        let a = incoming.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = incoming.add(ObjectType::Creature, "b", "", area, Vec3::X);
+        incoming.carry_areas_by_x();
+        incoming.place_mut(a).unwrap().position.x = 2.0;
+        let world = incoming.move_into(host.ecs_mut());
+        world.carry_areas_by_x();
+        assert_eq!(world.area_lists(area).unwrap().by_x, [b, a]);
+    }
 
     /// ResortObjectByX (0x0067F660) moves past strictly smaller or larger neighbors only.
     #[test]

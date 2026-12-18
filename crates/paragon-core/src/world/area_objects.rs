@@ -53,7 +53,7 @@ use std::collections::HashMap;
 
 mod x_order;
 
-use x_order::{carry_by_x, x_lookup};
+use x_order::carry_by_x;
 
 /// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
 pub const ENTER: i32 = 8;
@@ -271,10 +271,7 @@ impl World {
         if kind == ObjectType::Projectile {
             return;
         }
-        // Keep the map entry in place while reading the positions for the join.
-        let mut lists = std::mem::take(self.area_entry(area));
-        lists.join(object, kind, x, x_lookup(self.ecs()));
-        *self.area_entry(area) = lists;
+        self.join_by_x(area, object, kind, x);
     }
 
     /// `object` taken off `area`'s lists, its team and, a creature, the creature tree's leaf
