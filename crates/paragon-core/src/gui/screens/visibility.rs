@@ -32,7 +32,7 @@ pub fn is_hud_movie(movie: &str) -> bool {
     movie_of_any(&scenes::HUD, movie)
 }
 
-/// `HideHud` (0x00606D50) keeps the HUD movies unless the mode calls `CloseHud`
+/// Movies kept loaded while hidden. `HideHud` (0x00606D50) keeps the HUD movies unless the mode calls `CloseHud`
 /// ([`crate::gui::views::hud_closed_on_mode`]). Tooltips stay up until shutdown.
 /// `GameModeDialog::Leave` (0x006911C4) closes both Slideshow and Conversation.
 /// Slideshow's FinishScene removes its input listeners and pops ConversationContext.
