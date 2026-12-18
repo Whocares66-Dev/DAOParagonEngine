@@ -84,7 +84,7 @@ impl KeyMessage {
     pub fn from_text(text: &'static str) -> Option<Self> {
         // The name is read past the white space before it (`ReadString`'s skipping `>>`): the gamepad's
         // `" ActivateAnalogTargetModeMessage"` (`Input::RegisterInputMessages`) is that message, its text kept without
-        // the space; the groups compare the text as registered (`InputModeGroup::AllowsText` 0x0088F1D0).
+        // the space. The mapper also strips it before `InputModeGroup::AllowsText` (0x0088F1D0).
         let text = text.trim_start();
         let mut words = text.split_whitespace();
         let name = words.next().unwrap_or("");

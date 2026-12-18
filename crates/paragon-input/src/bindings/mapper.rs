@@ -103,7 +103,9 @@ impl Mapper {
         self.lists(event).flat_map(|list| {
             list.iter()
                 .copied()
-                .filter(|text| modes.allows_text(text))
+                // Improvement over the exe. The analog targeting binding starts with a space.
+                // Gate the same name the message parser reads.
+                .filter(|text| modes.allows_text(text.trim_start()))
                 .take_while(|text| KeyMessage::from_text(text).is_some())
         })
     }

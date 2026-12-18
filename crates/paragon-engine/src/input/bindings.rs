@@ -463,7 +463,7 @@ mod tests {
     /// confirms a valid target, skips a cutscene or skips a movie according to the active groups.
     #[test]
     fn stationary_gamepad_release_follows_the_active_input_groups() {
-        use GamepadButton::{DPadDown, DPadUp, East, South, West};
+        use GamepadButton::{DPadDown, DPadUp, East, LeftTrigger, RightTrigger, South, West};
         use bevy::window::PrimaryWindow;
         use paragon_core::input::{InputState, modes::Slot, tables::Group};
 
@@ -481,7 +481,12 @@ mod tests {
             pad.digital_mut().press(button);
             let id = world.spawn(pad).id();
             world.run_schedule(PreUpdate);
-            assert!(world.resource::<Messages<KeyMessage>>().is_empty());
+            let pressed = world.resource_mut::<Messages<KeyMessage>>().drain().collect::<Vec<_>>();
+            if matches!(button, LeftTrigger | RightTrigger) {
+                assert_eq!(pressed, [KeyMessage::Other("UnpauseMessage")]);
+            } else {
+                assert!(pressed.is_empty());
+            }
 
             let mut pad = world.get_mut::<Gamepad>(id).unwrap();
             pad.digital_mut().clear();
@@ -494,6 +499,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let explore = Group::GameModeExplore;
+        for mode in [explore, Group::GameModeCombat] {
+            assert_eq!(
+                release(LeftTrigger, true, mode, None),
+                [KeyMessage::Other("ActivateLinearTargetModeMessage")]
+            );
+            assert_eq!(
+                release(RightTrigger, true, mode, None),
+                [KeyMessage::Other("ActivateAnalogTargetModeMessage")]
+            );
+        }
         assert_eq!(
             release(DPadUp, true, explore, None),
             [KeyMessage::SelectAdjacentCharacter(true)]
