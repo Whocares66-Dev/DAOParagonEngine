@@ -107,6 +107,12 @@ mod run_tests {
         assert_eq!(walker.motion, paragon_core::ai::movement::Motion::Idle);
     }
 
+    fn set_backward_strafe(set: &mut crate::creature::clipset::ClipSet) {
+        let leaves = std::array::from_fn(|i| AnimationNodeIndex::new(10 + i));
+        set.set_strafe_targets(paragon_core::ai::strafe::strafe(180.0, 0.0));
+        set.step_strafe_shares(leaves, [0.0, 1.0], 0.25);
+    }
+
     /// `MovementController::HardStop` (0x00A63AF0) -> `MovementAnimController::HardStop` (0x00A6BE10) ->
     /// `StopLeafClips` (0x00A69AA0): stops active strafe/walk/run leaves on `AnimationPlayer` and clears movement
     /// shares so a dead creature never stays stuck in a walking loop underneath `DIE`/`DEAD`.
@@ -151,7 +157,7 @@ mod run_tests {
         player.play(strafe_b).repeat().set_weight(10_000.0);
         player.play(walk).repeat().set_weight(1.0);
         set.set_movement_leaves(&[strafe_f, strafe_b, walk]);
-        set.set_strafe_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)], true);
+        set_backward_strafe(&mut set);
 
         let entity = app.world_mut().spawn((walker, player, set, rows)).id();
         app.add_systems(
@@ -205,7 +211,7 @@ mod run_tests {
             .repeat();
         player.play(strafe_b).repeat().set_weight(10_000.0);
         set.set_movement_leaves(&[strafe_f, strafe_b]);
-        set.set_strafe_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)], true);
+        set_backward_strafe(&mut set);
 
         set.play(&mut rows, &mut player, 2, die, std::time::Duration::from_millis(200));
         assert!(set.is_releasing(strafe_f), "main strafe leaf releasing");

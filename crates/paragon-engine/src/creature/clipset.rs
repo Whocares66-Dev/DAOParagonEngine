@@ -107,6 +107,8 @@ pub struct ClipSet {
     next: Vec<Next>,
     /// The movement tree's leaves, kept across frames in which the controller is throttled.
     shares: Vec<weights::MovementShare>,
+    /// The combat tree keeps the six directional weights even when its clips stop.
+    strafe_weights: Option<Box<[WeightTween; 6]>>,
     /// The locomotion loop leaves currently driven by the movement controller (walk, run, run leans, and combat strafe
     /// leaves), so a non-movement play (`DIE`, `PAUSE`, attacks, casts) or `HardStop` (`StopLeafClips` 0x00A69AA0) can
     /// fade or stop every active companion leaf together.

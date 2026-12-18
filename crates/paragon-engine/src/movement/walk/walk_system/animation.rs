@@ -62,11 +62,7 @@ enum LocomotionMode {
     /// Walking, running, or leaning on the active stance's cycle leaves.
     Cycles { main: AnimationNodeIndex, rate: f32 },
     /// Strafing in combat toward a move target (`in_combat && move_target.is_some()`).
-    Strafe {
-        set: StrafeClips,
-        rate: f32,
-        weights: [f32; 6],
-    },
+    Strafe { set: StrafeClips, rate: f32 },
 }
 
 impl WalkerAnimation<'_, '_, '_, '_> {
@@ -357,7 +353,6 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 LocomotionMode::Strafe {
                     set,
                     rate: move_rate(anim_speed, strafe_pair, strafe_pair),
-                    weights: paragon_core::ai::strafe::weights(flags.strafe()),
                 }
             } else if let Some(main) = cycle {
                 LocomotionMode::Cycles { main, rate }
@@ -397,17 +392,22 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             controller.anim.lean_mut().reset();
         }
         let blended = clips.walk.is_some() && clips.run.is_some() && clips.walk != clips.run && (run || !combat);
-        let run_target = if flags.backward || blended || run { set.run } else { 1.0 };
+        let run_target = if strafing {
+            0.0
+        } else if flags.backward || blended || run {
+            set.run
+        } else {
+            1.0
+        };
         controller
             .anim
-            .set_move_weights(walking, run_target, set.run_forward, set.run_lean);
+            .set_move_weights(walking || strafing, run_target, set.run_forward, set.run_lean);
         let now = controller.anim.weights().unwrap_or_default();
         let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
         let run_weight = now.run.max(run_target);
 
-        let mut shares = [(AnimationNodeIndex::new(0), 0.0); 6];
-        let mut share_count = 0;
-        let mut active_leaves = [AnimationNodeIndex::new(0); 10];
+        // A cycle can drive two leans, walk and run. Strafing uses the full six-node set.
+        let mut active_leaves = [AnimationNodeIndex::new(0); 4];
         let mut leaf_count = 0;
         let mut phase: Option<f32> = None;
 
@@ -418,7 +418,16 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             match mode {
                 LocomotionMode::Strafe { set, .. } => {
                     if clip_set.main() != Some(set.nodes[0]) {
-                        clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
+                        let offset = controller.anim.restart_loops_phase();
+                        clip_set
+                            .play_movement(rows, player, set.nodes[0], MOVE_BLEND)
+                            .repeat()
+                            .set_seek_time(offset);
+                        // StartLeafClips (0x00A69AD0) starts every direction together, including
+                        // silent ones. Each wraps at its own duration as the facing changes.
+                        for &node in &set.nodes[1..] {
+                            player.start(node).repeat().set_seek_time(offset);
+                        }
                     }
                 }
                 LocomotionMode::Cycles { main, rate } => {
@@ -480,10 +489,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                     .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
                 if ensure_looping(player, node, rate, seek) {
                     controller.anim.add_share(node, share);
-                    if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
-                        active_leaves[leaf_count] = node;
-                        leaf_count += 1;
-                    }
+                    active_leaves[leaf_count] = node;
+                    leaf_count += 1;
                 }
             } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
                 match mode {
@@ -509,24 +516,13 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
         if let Some(set) = strafe_clips {
             match mode {
-                LocomotionMode::Strafe {
-                    rate: strafe_rate,
-                    weights,
-                    ..
-                } => {
-                    for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
-                        if weight > 0.0 || i == 0 {
-                            if ensure_looping(player, node, strafe_rate, None) {
-                                shares[share_count] = (node, weight);
-                                share_count += 1;
-                                if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
-                                    active_leaves[leaf_count] = node;
-                                    leaf_count += 1;
-                                }
-                            }
-                        } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                            release_or_stop(player, transitions.as_deref_mut(), node);
-                        }
+                LocomotionMode::Strafe { rate: strafe_rate, .. } => {
+                    for &node in &set.nodes {
+                        ensure_looping(player, node, strafe_rate, None);
+                    }
+                    if let Some(clips) = transitions.as_deref_mut() {
+                        clips.set_strafe_targets(flags.strafe());
+                        clips.set_movement_leaves(&set.nodes);
                     }
                 }
                 LocomotionMode::Cycles { .. } => {
@@ -564,8 +560,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         {
             player.stop(pause);
         }
-        if let Some(set) = transitions {
-            set.set_strafe_shares(&shares[..share_count], flags.backward);
+        if !strafing && let Some(set) = transitions {
             set.set_movement_leaves(&active_leaves[..leaf_count]);
         }
     }
@@ -605,10 +600,14 @@ pub fn step_move_weights(
             }
             after
         };
-        if !walker.anim.shares().is_empty()
-            && let Some(mut set) = set
-        {
+        let Some(mut set) = set else { continue };
+        if !walker.anim.shares().is_empty() {
             set.set_cycle_shares(walker.anim.shares(), weights);
+        } else if let Some(strafe) = walker.strafe
+            && set.main() == Some(strafe.nodes[0])
+        {
+            let direction = walker.anim.loop_weights();
+            set.step_strafe_shares(strafe.nodes, [direction.forward, direction.backward], dt);
         }
     }
 }

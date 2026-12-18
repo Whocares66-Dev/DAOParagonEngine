@@ -4,7 +4,8 @@ use std::time::Duration;
 use crate::creature::anim::sampling::{layer_weight, marks_raised, normal_weight, share_weight};
 use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy::prelude::*;
-use paragon_core::ai::movement::{MoveShare, MoveWeights};
+use paragon_core::ai::movement::{MoveShare, MoveWeights, WEIGHT_RATE};
+use paragon_core::ai::strafe::{self, Strafe};
 use paragon_core::animation::clip_set::{Sampling, WeightTween};
 
 use super::ClipSet;
@@ -56,6 +57,8 @@ impl ClipSet {
                 self.movement_leaves.push(node);
             }
         }
+        // A quick return to movement can reclaim companions still fading from the previous stride.
+        self.releasing.retain(|node| !self.movement_leaves.contains(node));
     }
 
     /// Fades out every active companion locomotion leaf when a non-movement row or transition takes over the body.
@@ -128,19 +131,42 @@ impl ClipSet {
         self.releasing.contains(&node)
     }
 
-    /// UpdateStrafeWeights (0x00A6B9B0) updates only the chosen direction's leaves. When
-    /// backing up, the forward anchor keeps its own weight under the zeroed forward group.
-    pub(crate) fn set_strafe_shares(&mut self, shares: &[(AnimationNodeIndex, f32)], backward: bool) {
-        let previous = self.shares.first().copied();
+    /// UpdateStrafeWeights (0x00A6B9B0) changes only the selected direction's three
+    /// targets. The opposite group keeps its stride while its parent fades out.
+    pub(crate) fn set_strafe_targets(&mut self, direction: Strafe) {
+        let targets = strafe::weights(direction);
+        let weights = self.strafe_weights.get_or_insert_with(Box::default);
+        let start = if direction.backward { 3 } else { 0 };
+        for i in start..start + 3 {
+            weights[i].set_weight(targets[i], WEIGHT_RATE);
+        }
+    }
+
+    pub(crate) fn step_strafe_shares(
+        &mut self,
+        nodes: [AnimationNodeIndex; 6],
+        [forward, backward]: [f32; 2],
+        dt: f32,
+    ) {
+        let Some(weights) = &mut self.strafe_weights else {
+            return;
+        };
         self.shares.clear();
-        self.shares.extend(shares.iter().enumerate().map(|(i, &(node, share))| {
-            let leaf = if backward && i == 0 {
-                previous.filter(|s| s.node == node).map_or(0.0, |s| s.leaf)
-            } else {
-                share
-            };
-            MovementShare { node, leaf, share }
-        }));
+        // The original tree blends siblings by ratio before applying the parent.
+        // Footstep events read the leaf itself, even under a silent parent.
+        for (base, direction) in [(0, forward), (3, backward)] {
+            let group = &mut weights[base..base + 3];
+            let sum: f32 = group.iter_mut().map(|w| w.update(dt)).sum();
+            let scale = if sum > 0.0 { direction / sum } else { 0.0 };
+            for (i, weight) in group.iter().enumerate() {
+                let leaf = weight.weight();
+                self.shares.push(MovementShare {
+                    node: nodes[base + i],
+                    leaf,
+                    share: leaf * scale,
+                });
+            }
+        }
     }
 
     /// The movement cycles once their tweens have stepped.
