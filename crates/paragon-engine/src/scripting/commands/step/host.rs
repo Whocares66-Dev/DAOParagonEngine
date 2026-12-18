@@ -78,10 +78,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.performer(world).is_some_and(|performer| performer.pose.is_some())
     }
 
-    fn strafes(&self) -> bool {
-        self.walker.strafe.is_some()
-    }
-
     fn combat_speed(&self, world: &RulesWorld) -> bool {
         self.performer(world)
             .is_some_and(crate::scripting::performer::Performer::in_combat)

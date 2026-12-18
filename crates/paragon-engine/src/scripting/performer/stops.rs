@@ -107,10 +107,13 @@ mod run_tests {
         assert_eq!(walker.motion, paragon_core::ai::movement::Motion::Idle);
     }
 
+    fn spider_leaves() -> [Option<AnimationNodeIndex>; 6] {
+        std::array::from_fn(|i| (i < 4).then(|| AnimationNodeIndex::new(10 + i)))
+    }
+
     fn set_backward_strafe(set: &mut crate::creature::clipset::ClipSet) {
-        let leaves = std::array::from_fn(|i| AnimationNodeIndex::new(10 + i));
         set.set_strafe_targets(paragon_core::ai::strafe::strafe(180.0, 0.0));
-        set.step_strafe_shares(leaves, [0.0, 1.0], 0.25);
+        set.step_strafe_shares(spider_leaves(), [0.0, 1.0], 0.25);
     }
 
     /// `MovementController::HardStop` (0x00A63AF0) -> `MovementAnimController::HardStop` (0x00A6BE10) ->
@@ -129,14 +132,7 @@ mod run_tests {
             pause: Some(pause),
             walk: Some(walk),
             strafe: Some(crate::world::level::hero::StrafeClips {
-                nodes: [
-                    strafe_f,
-                    AnimationNodeIndex::new(11),
-                    AnimationNodeIndex::new(12),
-                    strafe_b,
-                    AnimationNodeIndex::new(14),
-                    AnimationNodeIndex::new(15),
-                ],
+                nodes: spider_leaves(),
                 speed: 2.5,
                 clip_speed: 2.5,
             }),
@@ -152,11 +148,15 @@ mod run_tests {
         let mut player = AnimationPlayer::default();
         let mut set = crate::creature::clipset::ClipSet::new();
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
-        set.play_movement(&mut rows, &mut player, strafe_f, std::time::Duration::ZERO)
-            .repeat();
-        player.play(strafe_b).repeat().set_weight(10_000.0);
-        player.play(walk).repeat().set_weight(1.0);
-        set.set_movement_leaves(&[strafe_f, strafe_b, walk]);
+        set.play_loops(
+            &mut rows,
+            &mut player,
+            &mut walker.anim,
+            &spider_leaves(),
+            1.0,
+            std::time::Duration::ZERO,
+        );
+        player.play(walk).repeat();
         set_backward_strafe(&mut set);
 
         let entity = app.world_mut().spawn((walker, player, set, rows)).id();
@@ -196,9 +196,7 @@ mod run_tests {
         assert!(player.animation(strafe_b).is_none());
     }
 
-    /// Playing a non-movement row (`DIE`, `PAUSE`, etc.) while companion strafe leaves are active at share-scaled
-    /// weights (e.g. `10000.0`) releases those leaves with clamped starting weight (`<= 1.0`) and clears `shares` so
-    /// the incoming animation is never swamped.
+    /// A backward strafe must retain its pose as the movement tree fades into another row.
     #[test]
     fn non_movement_play_fades_companion_strafe_leaves_without_share_weight_spike() {
         let strafe_f = AnimationNodeIndex::new(10);
@@ -207,16 +205,19 @@ mod run_tests {
         let mut player = AnimationPlayer::default();
         let mut set = crate::creature::clipset::ClipSet::new();
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
-        set.play_movement(&mut rows, &mut player, strafe_f, std::time::Duration::ZERO)
-            .repeat();
-        player.play(strafe_b).repeat().set_weight(10_000.0);
-        set.set_movement_leaves(&[strafe_f, strafe_b]);
+        set.play_loops(
+            &mut rows,
+            &mut player,
+            &mut Default::default(),
+            &spider_leaves(),
+            1.0,
+            std::time::Duration::ZERO,
+        );
         set_backward_strafe(&mut set);
 
         set.play(&mut rows, &mut player, 2, die, std::time::Duration::from_millis(200));
         assert!(set.is_releasing(strafe_f), "main strafe leaf releasing");
         assert!(set.is_releasing(strafe_b), "companion strafe leaf releasing");
-        assert!(set.shares().is_empty(), "movement shares cleared on non-movement play");
 
         // Advance past the 200ms blend: both strafe leaves must reach 0 and expire cleanly.
         let mut test_app = App::new();

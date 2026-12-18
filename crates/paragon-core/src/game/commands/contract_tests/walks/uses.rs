@@ -176,10 +176,7 @@ fn a_uses_walk_keeps_no_move_target() {
     w.creature_data_mut(c).combat.set_attack_target(Some(foe));
     into_combat(&mut w, c);
     let mut grid = open_ground();
-    let mut host = Bare {
-        strafes: true,
-        ..Bare::default()
-    };
+    let mut host = Bare::default();
     let mut now = 0.0;
     while use_walk(&w, c).is_none() {
         assert!(now < 2.5 && !w.finished(c), "the walk begins");

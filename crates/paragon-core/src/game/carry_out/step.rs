@@ -136,8 +136,6 @@ pub trait CommandHost<N> {
     fn forward(&self) -> Vec3;
     /// Whether it stands in an effect's pose: nothing else is done until that ends.
     fn posed(&self, world: &World) -> bool;
-    /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
-    fn strafes(&self) -> bool;
     /// Whether the movement controller's combat-speed flag is set (`MovementController::SetCombatSpeed` 0x00A631D0,
     /// +0xF9, set with the combat trees by `CCCreature::SetCombatTrees` 0x006A7F30): `GetSpeed` (0x00A63120) and
     /// `SlopeFactor` (0x00A63450) read this flag rather than `CCCreature::IsInCombat`.

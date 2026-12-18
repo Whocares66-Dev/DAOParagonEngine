@@ -67,8 +67,8 @@ fn the_movement_weights_go_on_between_the_controllers_sets() {
     assert_eq!(w.weights().run, 1.0);
 }
 
-/// A cycle's share is made of the tree's weights: the walk the rest of the run's times `runf` (all of `runf` where
-/// walk and run are not blended), the run the run's times `runf`, a lean side its weight times the run's.
+/// The run group's children can total more than one mid-turn. The walk remains a
+/// quarter of the pose, and a lone combat run gets all of its parent's share.
 #[test]
 fn the_cycles_shares_are_made_of_the_tree_weights() {
     let w = MoveWeights {
@@ -77,11 +77,19 @@ fn the_cycles_shares_are_made_of_the_tree_weights() {
         left: 0.25,
         right: 0.5,
     };
-    assert_eq!(MoveShare::Walk { blended: true }.of(w), 0.125);
-    assert_eq!(MoveShare::Walk { blended: false }.of(w), 0.5);
-    assert_eq!(MoveShare::Run.of(w), 0.375);
-    assert_eq!(MoveShare::LeanLeft.of(w), 0.1875);
-    assert_eq!(MoveShare::LeanRight.of(w), 0.375);
+    assert_eq!(MoveShare::Walk { blended: true }.of(w), 0.25);
+    assert_eq!(MoveShare::Walk { blended: false }.of(w), 1.0);
+    assert_eq!(MoveShare::Run.of(w), 0.30);
+    assert_eq!(MoveShare::LeanLeft.of(w), 0.15);
+    assert_eq!(MoveShare::LeanRight.of(w), 0.30);
+    assert_eq!(
+        MoveShare::Run.of(MoveWeights {
+            left: 0.0,
+            right: 0.0,
+            ..w
+        }),
+        0.75
+    );
 }
 
 fn move_input(m: Vec3, d: Vec3, f: Vec3, speed: f32, strafing: bool) -> MoveInput {

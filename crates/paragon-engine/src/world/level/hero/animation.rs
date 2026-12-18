@@ -8,7 +8,6 @@ use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::animation::trees::TreeSet;
-use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 /// What the hero's clips are made into: each made as a figure's clip with its marks raised, on the skeleton's rest and
@@ -201,32 +200,8 @@ pub(super) fn animate_hero(
         .map(|(node, _)| node);
     let mut lean_node = |row| maker.read(&row_file(row)?).map(|(node, _)| node);
     state.run_lean = lean_node(66).zip(lean_node(65));
-    // The combat movement tree's strafe leaves (the tree as `LoadAppearance` names it, by node name) and its strafe
-    // speeds.
-    state.strafe = {
-        let tree = moves.combat_move_tree_file();
-        // The speed with a move target is `GetSpeed`'s own read (0x00A63120), not `LoadAppearance`'s.
-        let number = |column: &str| {
-            install
-                .table_number("apr_base.gda", appearance, column)
-                .ok()
-                .map(|v| v as f32)
-                .filter(|v| *v > 0.0)
-        };
-        let leaf = |name: &str| -> Option<AnimationNodeIndex> {
-            let file = install.tree_node_clip(tree.as_deref()?, name)?;
-            maker.read(&file).map(|(node, _)| node)
-        };
-        let nodes = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"].map(leaf);
-        match (nodes, number("Game_CbtStrFSpeed")) {
-            ([Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)], Some(speed)) => Some(StrafeClips {
-                nodes: [a, b, c, d, e, f],
-                speed,
-                clip_speed: moves.anim_strafe_speed,
-            }),
-            _ => None,
-        }
-    };
+    let strafe_nodes = StrafeClips::load(install, &moves, |file| maker.read(file).map(|(node, _)| node));
+    state.strafe = StrafeClips::new(install, appearance, strafe_nodes, moves.anim_strafe_speed);
     let HeroClips {
         graph, kinds, files, ..
     } = maker;

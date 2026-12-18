@@ -513,8 +513,6 @@ impl<N> MovementController<N> {
     /// 0x00A6A0B0) while no start clip holds them back; the cycles' shares are recorded afresh each frame. A creature
     /// with no anim controller has nothing pushed or weighed.
     fn push_input_and_play_loops(&mut self, animation: &mut dyn MovementAnimation<N>, z: f32, ms: i32) {
-        // The cycles weighed by the tree's weights are recorded afresh each frame the controller runs.
-        self.anim.move_shares.clear();
         let Some(input) = self.update_anim_controller(animation.animated(), z, self.anim.combat) else {
             return;
         };

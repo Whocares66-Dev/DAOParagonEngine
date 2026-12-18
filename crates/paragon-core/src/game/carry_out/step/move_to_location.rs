@@ -391,7 +391,7 @@ pub(super) fn arrived<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
 /// The walk part's move target, before the controller's frame is made (0x007A93F6 to 0x007A9488, ahead of the frame at
 /// 0x007A9494): the attack target where it is within the approach range of the move's goal
 /// (`IsWithinCombatApproachRange` with the goal, the facing not checked, then `SetMoveTarget` 0x007A3400 at
-/// 0x007A9430), else none (`ClearMoveTarget` 0x00742D30); a creature with the strafe clips only. A walk whose data has
+/// 0x007A9430), else none (`ClearMoveTarget` 0x00742D30). A walk whose data has
 /// flag 2 set (a use's) is not asked and clears it (`JNZ 0x007a9482`). So the step a creature not drawn takes in this
 /// run already faces the target it took.
 fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: Vec3) {
@@ -402,25 +402,22 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
         .orders(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
-    let strafes = host.strafes();
-    if no_move_target {
-        if host.parts().1.move_target.is_some() {
-            host.controller_mut().clear_move_target();
-        }
-    } else if strafes {
-        let w = host.parts().1;
+    let w = host.parts().1;
+    let target = if no_move_target {
+        None
+    } else {
         let goal = w.path.last().copied().unwrap_or(here);
-        let target = strafe::within_approach_range(
+        strafe::within_approach_range(
             cx.game.world,
             cx.game.tables,
             object,
             goal,
             false,
             w.move_target.is_some(),
-        );
-        if w.move_target != target {
-            host.controller_mut().take_move_target(target);
-        }
+        )
+    };
+    if w.move_target != target {
+        host.controller_mut().take_move_target(target);
     }
 }
 

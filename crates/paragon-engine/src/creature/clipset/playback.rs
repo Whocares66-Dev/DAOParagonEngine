@@ -41,9 +41,6 @@ impl ClipSet {
         blend: Duration,
         restart: bool,
     ) -> &'p mut ActiveAnimation {
-        if row != MOVEMENT_ANIMATION {
-            self.release_movement_leaves(player, node, blend);
-        }
         self.next.clear();
         self.play_node_leaving(player, row, node, blend, blend, restart)
     }
@@ -77,6 +74,41 @@ impl ClipSet {
         self.play(rows, player, MOVEMENT_ANIMATION, node, blend)
     }
 
+    /// StartLeafClips (0x00A69AD0). The first node carries the Motion tween for the entire
+    /// group. The player keeps each clip's own clock, even at zero pose weight.
+    pub(crate) fn play_loops(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &mut AnimationPlayer,
+        controller: &mut paragon_core::ai::movement::anim_controller::MovementAnimController<AnimationNodeIndex>,
+        nodes: &[Option<AnimationNodeIndex>],
+        rate: f32,
+        blend: Duration,
+    ) {
+        let Some(&first) = nodes.iter().flatten().next() else {
+            return;
+        };
+        if self.movement_leaves.first().is_some_and(|&old| old != first) {
+            // SetCombat (0x00A6BE40) stops the previous tree before activating its replacement.
+            self.stop_movement_leaves(player, &[]);
+        }
+        let armed = !self.movement_leaves.is_empty() && player.is_playing_animation(first);
+        if !armed || self.main != Some(first) {
+            let offset = controller.restart_loops_phase(armed, self.weight_of(player, first));
+            self.movement_leaves.clear();
+            self.movement_leaves.extend(nodes.iter().flatten().copied());
+            self.play_movement(rows, player, first, blend);
+            if let Some(offset) = offset {
+                for &node in &self.movement_leaves {
+                    player.start(node).repeat().set_seek_time(offset);
+                }
+            }
+        }
+        for &node in &self.movement_leaves {
+            player.play(node).set_speed(rate);
+        }
+    }
+
     /// Part of `MovementAnimController::EnterIdle` (0x00A6ABF0): the pause on the clip set, as core's
     /// [`enter_idle`](paragon_core::ai::movement::transition::enter_idle) rules: where the current animation is the
     /// movement tree (+0x13C 0, the test before the call at 0x00A6AC81), the pause (row 1, `pause` its clip) is played
@@ -89,10 +121,8 @@ impl ClipSet {
     ///   frames);
     /// - the empty clip and tree names, the speed 1 and the start 0 handed to `SetCurrentAnimation` (0x00A6AC32 on): a
     ///   play here starts the row's clip from its start at speed 1 ([`play`](Self::play));
-    /// - the tree's weight to 0 over the blend (slot 0x88 at 0x00A6ACD5) and `DeactivateWhenFaded` (0x00A69DF0): the
-    ///   clip set weighs clips, not trees. The movement tree's clip is the main one, which the pause's play fades out
-    ///   over the same blend; over another animation the tree's clip was faded by that animation's play. The tree's
-    ///   weights are zeroed by core's `MovementController::set_move_weights`.
+    /// - the tree fades through its first node's tween. DeactivateWhenFaded (0x00A69DF0)
+    ///   retires the whole group in `expire`.
     pub fn enter_idle<'p>(
         &mut self,
         rows: &mut PlayingRows,
@@ -101,11 +131,7 @@ impl ClipSet {
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
         let idle = paragon_core::ai::movement::transition::enter_idle(rows.current())?;
-        // Movement's `EnterIdle` fades out only the main movement leaf here while `play_loops` stops any secondary
-        // locomotion leaves together via `StopClipGroup` (`StopLeafClips` 0x00A69AA0).
-        let restart = rows.play(idle.row, self.table_ref());
-        self.next.clear();
-        let active = self.play_node_leaving(player, idle.row, pause, blend, blend, restart);
+        let active = self.play(rows, player, idle.row, pause, blend);
         rows.set_next(idle.next);
         Some(active)
     }
@@ -165,7 +191,6 @@ impl ClipSet {
             LeftFade::Tree => blend,
             LeftFade::Animation => Duration::from_secs_f32(1.0 / LEFT_ANIMATION_RATE),
         };
-        self.release_movement_leaves(player, node, left);
         self.next.clear();
         self.play_node_leaving(player, MOVEMENT_ANIMATION, node, blend, left, true)
     }
@@ -190,7 +215,6 @@ impl ClipSet {
         restart: bool,
     ) -> &'p mut ActiveAnimation {
         if !restart && self.main == Some(node) && player.animation(node).is_some() {
-            self.shares.clear();
             return player.animation_mut(node).expect("checked above");
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
@@ -200,7 +224,6 @@ impl ClipSet {
         {
             self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
-        self.shares.clear();
         self.releasing.retain(|&n| n != node);
         self.tweens
             .entry(node)
@@ -209,6 +232,10 @@ impl ClipSet {
         // Movement plays tree 0, which never matches a clip's own row (0x00696CB2).
         self.pending_done = (row != MOVEMENT_ANIMATION).then_some(row);
         self.ended_early = false;
+        // The movement group owns its playheads, including when a pause is interrupted.
+        if self.movement_leaves.first() == Some(&node) && row == MOVEMENT_ANIMATION {
+            return player.play(node);
+        }
         // A node played again keeps no repeat mode nor speed of its last play.
         let active = player.start(node);
         active.set_repeat(RepeatAnimation::Never).set_speed(1.0);
@@ -361,9 +388,6 @@ impl ClipSet {
         };
         let next = self.next.remove(at);
         self.next.drain(..at);
-        if next.row != MOVEMENT_ANIMATION {
-            self.release_movement_leaves(player, next.node, DONE_BLEND);
-        }
         let active = self.play_node_leaving(player, next.row, next.node, DONE_BLEND, DONE_BLEND, play.restart);
         active.set_speed(play.speed);
         if next.repeat {

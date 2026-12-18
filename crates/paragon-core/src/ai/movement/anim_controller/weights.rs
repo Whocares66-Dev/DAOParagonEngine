@@ -119,9 +119,7 @@ fn walk_direction_targets(backward: bool) -> (f32, f32) {
     if backward { (0.0, 1.0) } else { (1.0, 0.0) }
 }
 
-/// Which of the movement tree's weights a cycle's share is made of, as the app weighs the cycles against one another
-/// (its blend is by ratio; the exe's tree multiplies down its groups): the walk the rest of the run's (or all, where
-/// walk and run are not blended), the run the run's, each times `runf`; a lean side its weight times the run's.
+/// The non-directional leaves in a movement tree. A combat run has no lean siblings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveShare {
     Walk { blended: bool },
@@ -140,14 +138,18 @@ impl MoveShare {
         }
     }
 
-    /// CollectActiveClips (0x008149D0) multiplies the leaf by its parents for the pose.
+    /// CollectActiveClips (0x008149D0) blends siblings by ratio. A sole active child
+    /// contributes the whole parent even while its own event weight is fading in.
     pub fn of(self, w: MoveWeights) -> f32 {
-        let parent = match self {
+        let leaf = self.leaf_weight(w);
+        if leaf <= 0.0 {
+            return 0.0;
+        }
+        match self {
             Self::Walk { blended: true } => 1.0 - w.run,
             Self::Walk { blended: false } => 1.0,
-            Self::Run | Self::LeanLeft | Self::LeanRight => w.run,
-        };
-        self.leaf_weight(w) * parent
+            Self::Run | Self::LeanLeft | Self::LeanRight => w.run * (leaf / (w.straight + w.left + w.right)),
+        }
     }
 }
 
@@ -181,10 +183,14 @@ impl<N> MovementAnimController<N> {
         if !walking {
             if matches!(self.mode, Mode::Idle) {
                 self.weights = None;
+                self.move_shares.clear();
                 self.active = false;
             }
             return;
         }
+        // Replace the shares with each new set of targets. During a fade the current
+        // shares still track their tweens even if no new movement input arrives.
+        self.move_shares.clear();
         // The backward bit of the flags this update acts on (+0x40, kept by `Self::update_flags` before the loops are
         // weighed).
         let backward = self.kept_flags.backward;

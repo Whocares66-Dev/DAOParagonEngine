@@ -28,8 +28,6 @@ pub struct Bare {
     pub(crate) spot_retries: std::cell::RefCell<Vec<bool>>,
     /// The radius the last use spot was asked with.
     pub(crate) asked_radius: std::cell::Cell<Option<f32>>,
-    /// Whether it has the combat movement tree's strafe leaves.
-    pub(crate) strafes: bool,
     /// Whether the movement controller's combat-speed flag (+0xF9, `SetCombatSpeed` 0x00A631D0) is set.
     pub(crate) combat_speed: bool,
     /// The modes its weapon state was set with (`SetWeaponState`'s second argument), in order.
@@ -83,9 +81,6 @@ impl CommandHost<()> for Bare {
     }
     fn posed(&self, _: &World) -> bool {
         false
-    }
-    fn strafes(&self) -> bool {
-        self.strafes
     }
     fn combat_speed(&self, _: &World) -> bool {
         self.combat_speed

@@ -16,6 +16,9 @@ use crate::scripting::performer::{Performer, Stance};
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
+use paragon_assets::Index;
+use paragon_core::ai::movement::AppearanceMovement;
+use paragon_data::tables::Tables;
 
 /// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
 /// walk as their commands say.
@@ -52,14 +55,50 @@ impl std::ops::DerefMut for Walker {
     }
 }
 
-/// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's
+/// The available leaves of the combat movement tree in `StrafeClips::NAMES` order, apr_base's
 /// `Game_CbtStrFSpeed` (the speed with a move target, `GetSpeed` 0x00A63120) and `Anim_CbtStrFSpeed` (the speed the
 /// leaves were authored at, `UpdatePlayRate` 0x00A6B5D0: the rate is the speed over it).
 #[derive(Clone, Copy, Debug)]
 pub struct StrafeClips {
-    pub nodes: [AnimationNodeIndex; 6],
+    pub nodes: [Option<AnimationNodeIndex>; 6],
     pub speed: f32,
     pub clip_speed: f32,
+}
+
+impl StrafeClips {
+    const NAMES: [&'static str; 6] = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"];
+
+    /// `UpdateStrafeWeights` (0x00A6B9B0) addresses each leaf independently. Spiders lack both
+    /// backward diagonals and wild sylvans lack both left leaves.
+    pub(super) fn load<T>(
+        install: &Index,
+        moves: &AppearanceMovement,
+        mut add: impl FnMut(&str) -> Option<T>,
+    ) -> [Option<T>; 6] {
+        let tree = moves.combat_move_tree_file();
+        Self::NAMES.map(|name| add(&install.tree_node_clip(tree.as_deref()?, name)?))
+    }
+
+    pub(super) fn new(
+        install: &Index,
+        appearance: i32,
+        nodes: [Option<AnimationNodeIndex>; 6],
+        clip_speed: f32,
+    ) -> Option<Self> {
+        nodes[0]?;
+        let speed = install
+            .table_number("apr_base.gda", appearance, "Game_CbtStrFSpeed")
+            .ok()? as f32;
+        (speed > 0.0).then_some(Self {
+            nodes,
+            speed,
+            clip_speed,
+        })
+    }
+
+    pub(crate) fn forward(self) -> AnimationNodeIndex {
+        self.nodes[0].expect("strafe trees require a walkf anchor")
+    }
 }
 
 impl Walker {
@@ -83,7 +122,7 @@ impl Walker {
             push(right);
         }
         if let Some(strafe) = self.strafe {
-            for node in strafe.nodes {
+            for node in strafe.nodes.into_iter().flatten() {
                 push(node);
             }
         }

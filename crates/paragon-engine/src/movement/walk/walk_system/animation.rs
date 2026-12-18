@@ -54,81 +54,34 @@ pub(super) struct WalkerAnimation<'a, 'r, 'w, 's> {
     pub(super) run: bool,
 }
 
-/// The creature's desired locomotion loop mode for the current frame, mutually exclusive by construction.
-#[derive(Clone, Copy)]
-enum LocomotionMode {
-    /// Standing still, stopping, or below the speed floor: no loop leaves should play.
-    None,
-    /// Walking, running, or leaning on the active stance's cycle leaves.
-    Cycles { main: AnimationNodeIndex, rate: f32 },
-    /// Strafing in combat toward a move target (`in_combat && move_target.is_some()`).
-    Strafe { set: StrafeClips, rate: f32 },
-}
-
 impl WalkerAnimation<'_, '_, '_, '_> {
-    /// Whether `node` belongs to the active stance's cycle or lean leaves.
-    fn is_active_cycle_leaf(clips: &MoveClips, node: AnimationNodeIndex) -> bool {
-        clips.walk == Some(node)
-            || clips.run == Some(node)
-            || clips.run_lean.is_some_and(|(l, r)| l == node || r == node)
-    }
-
-    /// Walk/run cycle nodes of any alternate stance (exploring vs. fighting) that are not in the
-    /// active stance's `clips`: these can still be playing when `stance` swaps cycles mid-move.
-    fn other_stance_nodes(&self) -> [Option<AnimationNodeIndex>; 4] {
-        let mut out = [None; 4];
-        let mut count = 0;
-        if let Some(performer) = self.performer {
-            for stance in [performer.exploring, performer.fighting].into_iter().flatten() {
-                for node in [stance.walk, stance.run].into_iter().flatten().map(|(n, _)| n) {
-                    if Some(node) != self.clips.walk
-                        && Some(node) != self.clips.run
-                        && !out[..count].contains(&Some(node))
-                    {
-                        out[count] = Some(node);
-                        count += 1;
-                    }
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Fades out an unwanted secondary leaf over `MOVE_BLEND`, or stops it directly when there is no `ClipSet`.
-fn release_or_stop(player: &mut AnimationPlayer, transitions: Option<&mut ClipSet>, node: AnimationNodeIndex) {
-    match transitions {
-        Some(clip_set) => clip_set.let_go(player, node, MOVE_BLEND),
-        None => {
-            player.stop(node);
+    /// The named leaves of the current tree (0x00AD4FC0, 0x00AD5060). Acquiring a
+    /// target changes the weights and play rate within the combat tree, never its clips.
+    fn loop_nodes(&self) -> [Option<AnimationNodeIndex>; 7] {
+        let MoveClips {
+            walk, run, run_lean, ..
+        } = self.clips;
+        if let Some(strafe) = self.strafe_clips.filter(|_| self.in_combat) {
+            let [f, fl, fr, b, bl, br] = strafe.nodes;
+            [f, fl, fr, b, bl, br, run.or(walk)]
+        } else {
+            let (left, right) = run_lean.unzip();
+            [walk, run.filter(|&n| Some(n) != walk), left, right, None, None, None]
         }
     }
-}
 
-/// Whether `node` is a cycle the set is fading out (`ClipSet::is_releasing`): left to fade over the blend rather
-/// than stopped with the speed (`0x00A6B6C0`, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first
-/// frames are drawn over the stride, not over a bare pose.
-fn is_releasing(transitions: Option<&ClipSet>, node: AnimationNodeIndex) -> bool {
-    transitions.is_some_and(|c| c.is_releasing(node))
-}
-
-/// Ensures `node` is playing as a repeating loop at `speed`, seeking only when newly started.
-fn ensure_looping(player: &mut AnimationPlayer, node: AnimationNodeIndex, speed: f32, seek: Option<f32>) -> bool {
-    if !player.is_playing_animation(node) {
-        let active = player.play(node).repeat();
-        if let Some(at) = seek {
-            active.set_seek_time(at);
+    fn drive_loops(&mut self, anim: &mut MovementAnimController<AnimationNodeIndex>, rate: f32) {
+        let nodes = self.loop_nodes();
+        let Some(player) = self.player.as_deref_mut() else {
+            return;
+        };
+        if let (Some(set), Some(rows)) = (self.transitions.as_deref_mut(), self.rows.as_deref_mut()) {
+            set.play_loops(rows, player, anim, &nodes, rate, MOVE_BLEND);
+        } else if let Some(cycle) = if self.run { self.clips.run } else { self.clips.walk } {
+            player.play(cycle).repeat().set_speed(rate);
         }
     }
-    if let Some(active) = player.animation_mut(node) {
-        active.set_speed(speed);
-        true
-    } else {
-        false
-    }
-}
 
-impl WalkerAnimation<'_, '_, '_, '_> {
     /// The creature's clips as the stop band measures them: its trees' and its root motion record's.
     fn stop_clips(&self) -> StopClips<'_> {
         StopClips {
@@ -283,20 +236,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn resume_loops(&mut self, anim: &mut MovementAnimController<AnimationNodeIndex>, running: bool) {
-        // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
-        if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
-            self.performer,
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) && let Some((cycle, rate)) = p.cycle(running)
-        {
-            let phase = anim.restart_loops_phase();
-            transitions
-                .play_movement(rows, player, cycle, MOVE_BLEND)
-                .repeat()
-                .set_speed(rate)
-                .set_seek_time(phase);
+        if let Some((_, rate)) = self.performer.and_then(|p| p.cycle(running)) {
+            self.drive_loops(anim, rate);
         }
     }
 
@@ -320,50 +261,57 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn play_loops(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
-        let other_stance = self.other_stance_nodes();
-        let strafe_clips = self.strafe_clips;
-        let clips = self.clips;
-        let (strafe, run) = (self.strafe, self.run);
-        // The anim controller's combat byte (+0x6C, `SetCombat` 0x00A6BE40), set by the update's head from the
-        // creature's trees: the weights and the lean read it (`UpdateMotionWeights` 0x00A6B7A0, `ComputeRunLean`
-        // 0x00A6A9A0).
-        let combat = controller.anim.combat();
-        let Some(player) = self.player.as_deref_mut() else {
-            return;
-        };
-        let mut transitions = self.transitions.as_deref_mut();
-        let rows = self.rows.as_deref_mut();
-        let cycle = if run { clips.run } else { clips.walk };
-        let anim_speed = input.speed;
-        let rate = move_rate(
-            anim_speed,
-            (controller.walk_speed, controller.clip_speed),
-            (controller.run_speed, controller.run_clip_speed),
-        );
-
-        // Phase 1: determine the single mutually exclusive locomotion mode for this frame.
-        // Only run locomotion loops while the movement controller is actively moving and locomotion
-        // owns the main clip (not during casts, attacks, sheathing, or scripted animations).
-        let locomotion_owns_main = rows
+        // Attacks, casts and scripted animations own their row. Their play, or EnterIdle,
+        // already handed the movement group to the clip set to finish its fade.
+        let owns_row = self
+            .rows
             .as_deref()
-            .is_none_or(|r| r.current() == MOVEMENT_ANIMATION || r.current() == PAUSE_ROW);
-        let mode = if locomotion_owns_main && controller.motion == Motion::Moving && controller.speed > 0.01 {
-            if let Some(set) = strafe {
-                let strafe_pair = (set.speed, set.clip_speed);
-                LocomotionMode::Strafe {
-                    set,
-                    rate: move_rate(anim_speed, strafe_pair, strafe_pair),
-                }
-            } else if let Some(main) = cycle {
-                LocomotionMode::Cycles { main, rate }
-            } else {
-                LocomotionMode::None
+            .is_none_or(|r| matches!(r.current(), MOVEMENT_ANIMATION | PAUSE_ROW));
+        if !owns_row
+            || controller.anim.held().is_some()
+            || controller.motion != Motion::Moving
+            || controller.speed <= 0.01
+        {
+            // DeactivateWhenFaded (0x00A69DF0) clears the direction tweens only once the
+            // group is gone. A new order during the fade still blends from the old stride.
+            if self.transitions.as_deref().and_then(ClipSet::movement_main).is_none() {
+                controller.anim.set_move_weights(false, 0.0, None, None);
             }
+            if self.transitions.is_none()
+                && let Some(player) = self.player.as_deref_mut()
+            {
+                for node in [self.clips.walk, self.clips.run].into_iter().flatten() {
+                    player.stop(node);
+                }
+            }
+            return;
+        }
+        let clips = self.clips;
+        let combat = controller.anim.combat();
+        let anim_speed = input.speed;
+        let rate = if let Some(strafe) = self.strafe {
+            let pair = (strafe.speed, strafe.clip_speed);
+            move_rate(anim_speed, pair, pair)
         } else {
-            LocomotionMode::None
+            move_rate(
+                anim_speed,
+                (controller.walk_speed, controller.clip_speed),
+                (controller.run_speed, controller.run_clip_speed),
+            )
         };
-        let walking = matches!(mode, LocomotionMode::Cycles { .. });
-        let strafing = matches!(mode, LocomotionMode::Strafe { .. });
+        self.drive_loops(&mut controller.anim, rate);
+        if let Some(strafe) = self.strafe {
+            if let Some(set) = self.transitions.as_deref_mut() {
+                set.set_strafe_targets(flags.strafe());
+            }
+            // UpdateStrafeWeights (0x00A6B9B0) fades the Run parent, leaving runf alone.
+            let initial = controller.anim.weights().is_none().then_some(0.0);
+            controller.anim.set_move_weights(true, 0.0, initial, None);
+            if let Some(run) = clips.run.or(clips.walk).filter(|&n| n != strafe.forward()) {
+                controller.anim.add_share(run, MoveShare::Run);
+            }
+            return;
+        }
 
         // Update movement tree weight tweens (`UpdateMotionWeights` 0x00A6B7A0 / `ComputeRunLean` 0x00A6A9A0).
         let lean_clips = clips.run_lean.is_some();
@@ -391,177 +339,25 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         if set.reset_lean {
             controller.anim.lean_mut().reset();
         }
-        let blended = clips.walk.is_some() && clips.run.is_some() && clips.walk != clips.run && (run || !combat);
-        let run_target = if strafing {
-            0.0
-        } else if flags.backward || blended || run {
-            set.run
-        } else {
-            1.0
-        };
         controller
             .anim
-            .set_move_weights(walking || strafing, run_target, set.run_forward, set.run_lean);
-        let now = controller.anim.weights().unwrap_or_default();
-        let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
-        let run_weight = now.run.max(run_target);
-
-        // A cycle can drive two leans, walk and run. Strafing uses the full six-node set.
-        let mut active_leaves = [AnimationNodeIndex::new(0); 4];
-        let mut leaf_count = 0;
-        let mut phase: Option<f32> = None;
-
-        // Phase 2: reconcile `ClipSet::main` against `mode` before cleaning up leaves so any
-        // crossfade between strafe, cycles, stance switches, or idle marks the outgoing main clip
-        // `releasing` over `MOVE_BLEND`.
-        if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
-            match mode {
-                LocomotionMode::Strafe { set, .. } => {
-                    if clip_set.main() != Some(set.nodes[0]) {
-                        let offset = controller.anim.restart_loops_phase();
-                        clip_set
-                            .play_movement(rows, player, set.nodes[0], MOVE_BLEND)
-                            .repeat()
-                            .set_seek_time(offset);
-                        // StartLeafClips (0x00A69AD0) starts every direction together, including
-                        // silent ones. Each wraps at its own duration as the facing changes.
-                        for &node in &set.nodes[1..] {
-                            player.start(node).repeat().set_seek_time(offset);
-                        }
-                    }
-                }
-                LocomotionMode::Cycles { main, rate } => {
-                    if !clip_set.main().is_some_and(|m| Self::is_active_cycle_leaf(&clips, m)) {
-                        let seek = (!player.is_playing_animation(main))
-                            .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
-                        let active = clip_set
-                            .play_movement(rows, player, main, MOVE_BLEND)
-                            .repeat()
-                            .set_speed(rate);
-                        if let Some(at) = seek {
-                            active.set_seek_time(at);
-                        }
-                    }
-                }
-                LocomotionMode::None => {}
+            .set_move_weights(true, set.run, set.run_forward, set.run_lean);
+        if self.combat_tree() {
+            if let Some(run) = clips.run.or(clips.walk) {
+                controller.anim.add_share(run, MoveShare::Run);
             }
-        }
-
-        // Phase 3 & 4: start/update every desired leaf for `mode` and uniformly stop or release
-        // every unwanted locomotion leaf (active stance cycles/leans, alternate stance cycles, and
-        // all 6 strafe leaves).
-        let mut stopped = [AnimationNodeIndex::new(0); 14];
-        let mut stopped_count = 0;
-        let mut queue_stop = |node: AnimationNodeIndex| {
-            if !stopped[..stopped_count].contains(&node) {
-                stopped[stopped_count] = node;
-                stopped_count += 1;
+        } else {
+            let blended = clips.run.is_some() && clips.walk != clips.run;
+            if let Some(walk) = clips.walk {
+                controller.anim.add_share(walk, MoveShare::Walk { blended });
             }
-        };
-
-        let lean_leaves = clips.run_lean.into_iter().flat_map(|(left, right)| {
-            [
-                (
-                    left,
-                    walking && now.left.max(left_target) > 0.0,
-                    MoveShare::LeanLeft,
-                    false,
-                ),
-                (
-                    right,
-                    walking && now.right.max(right_target) > 0.0,
-                    MoveShare::LeanRight,
-                    false,
-                ),
-            ]
-        });
-        let cycle_leaves = [(clips.walk, MoveShare::Walk { blended }), (clips.run, MoveShare::Run)]
-            .into_iter()
-            .filter_map(|(node, share)| {
-                let node = node?;
-                let wanted = walking
-                    && (Some(node) == cycle || (blended && (Some(node) != clips.run || run || run_weight > 0.0)));
-                Some((node, wanted, share, true))
-            });
-        for (node, wanted, share, seek_phase) in lean_leaves.chain(cycle_leaves) {
-            if wanted {
-                let seek = (seek_phase && !player.is_playing_animation(node))
-                    .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
-                if ensure_looping(player, node, rate, seek) {
-                    controller.anim.add_share(node, share);
-                    active_leaves[leaf_count] = node;
-                    leaf_count += 1;
-                }
-            } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                match mode {
-                    LocomotionMode::Cycles { .. } => {
-                        player.stop(node);
-                    }
-                    LocomotionMode::Strafe { .. } => release_or_stop(player, transitions.as_deref_mut(), node),
-                    LocomotionMode::None => queue_stop(node),
-                }
+            if blended && let Some(run) = clips.run {
+                controller.anim.add_share(run, MoveShare::Run);
             }
-        }
-
-        for node in other_stance.into_iter().flatten() {
-            if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                match mode {
-                    LocomotionMode::None => queue_stop(node),
-                    LocomotionMode::Cycles { .. } | LocomotionMode::Strafe { .. } => {
-                        release_or_stop(player, transitions.as_deref_mut(), node);
-                    }
-                }
+            if let Some((left, right)) = clips.run_lean {
+                controller.anim.add_share(left, MoveShare::LeanLeft);
+                controller.anim.add_share(right, MoveShare::LeanRight);
             }
-        }
-
-        if let Some(set) = strafe_clips {
-            match mode {
-                LocomotionMode::Strafe { rate: strafe_rate, .. } => {
-                    for &node in &set.nodes {
-                        ensure_looping(player, node, strafe_rate, None);
-                    }
-                    if let Some(clips) = transitions.as_deref_mut() {
-                        clips.set_strafe_targets(flags.strafe());
-                        clips.set_movement_leaves(&set.nodes);
-                    }
-                }
-                LocomotionMode::Cycles { .. } => {
-                    for &node in &set.nodes {
-                        if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                            release_or_stop(player, transitions.as_deref_mut(), node);
-                        }
-                    }
-                }
-                LocomotionMode::None => {
-                    for &node in &set.nodes {
-                        if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                            queue_stop(node);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Stop non-releasing locomotion leaves together (`StopLeafClips` 0x00A69AA0 / `StopClipGroup` 0x00A60740).
-        let stopped = &stopped[..stopped_count];
-        if !stopped.is_empty() {
-            match transitions.as_deref_mut() {
-                Some(set) => set.stop_clip_group(player, stopped),
-                None => {
-                    for &node in stopped {
-                        player.stop(node);
-                    }
-                }
-            }
-        }
-        if (walking || strafing)
-            && let Some(pause) = clips.pause
-            && !is_releasing(transitions.as_deref(), pause)
-        {
-            player.stop(pause);
-        }
-        if !strafing && let Some(set) = transitions {
-            set.set_movement_leaves(&active_leaves[..leaf_count]);
         }
     }
 }
@@ -601,13 +397,16 @@ pub fn step_move_weights(
             after
         };
         let Some(mut set) = set else { continue };
-        if !walker.anim.shares().is_empty() {
-            set.set_cycle_shares(walker.anim.shares(), weights);
-        } else if let Some(strafe) = walker.strafe
-            && set.main() == Some(strafe.nodes[0])
-        {
+        if let Some(strafe) = walker.strafe.filter(|s| set.movement_main() == Some(s.forward())) {
             let direction = walker.anim.loop_weights();
-            set.step_strafe_shares(strafe.nodes, [direction.forward, direction.backward], dt);
+            set.step_strafe_shares(
+                strafe.nodes,
+                [direction.forward * direction.walk, direction.backward * direction.walk],
+                dt,
+            );
+            set.add_cycle_shares(walker.anim.shares(), weights);
+        } else if !walker.anim.shares().is_empty() {
+            set.set_cycle_shares(walker.anim.shares(), weights);
         }
     }
 }
@@ -747,7 +546,7 @@ mod strafe_and_stance_handoff_tests {
 
     fn strafe_clips() -> StrafeClips {
         StrafeClips {
-            nodes: STRAFE.map(node),
+            nodes: STRAFE.map(|i| Some(node(i))),
             speed: 2.5,
             clip_speed: 2.5,
         }
@@ -912,22 +711,22 @@ mod strafe_and_stance_handoff_tests {
         assert!(rig.player.is_playing_animation(node(STRAFE[0])));
         assert!(rig.player.is_playing_animation(node(STRAFE[1])));
 
-        // Target dies and combat ends: move_target clears, speed drops to 0, motion goes idle.
+        // Target dies but combat continues. The strafe fades into the combat pause.
         rig.controller.set_state(Motion::Idle);
-        rig.step_loops(false, false, 0.0, MoveFlags::NONE);
+        rig.step_loops(true, false, 0.0, MoveFlags::NONE);
 
         assert_eq!(
             rig.transitions.main(),
-            Some(node(PAUSE_EXP)),
-            "main clip hands back from strafe leaf to exploring pause"
+            Some(node(PAUSE_CBT)),
+            "main clip hands back from strafe leaf to combat pause"
         );
         assert!(
             rig.transitions.is_releasing(node(STRAFE[0])),
             "outgoing strafe main leaf fades out over MOVE_BLEND"
         );
         assert!(
-            !rig.player.is_playing_animation(node(STRAFE[1])),
-            "secondary strafe leaf stops with the movement group"
+            rig.transitions.is_releasing(node(STRAFE[1])),
+            "secondary strafe leaf fades with the movement group"
         );
     }
 
@@ -957,8 +756,7 @@ mod strafe_and_stance_handoff_tests {
             "main clip transitions from strafe leaf to exploring walk cycle"
         );
         assert!(rig.player.is_playing_animation(node(WALK_EXP)));
-        assert!(rig.transitions.is_releasing(node(STRAFE[0])));
-        assert!(rig.transitions.is_releasing(node(STRAFE[2])));
+        assert!(STRAFE.into_iter().all(|i| !rig.player.is_playing_animation(node(i))));
     }
 
     /// A `hard_stop` (which zeroes speed and puts both controller and anim mode to `Idle` directly)
@@ -1001,17 +799,15 @@ mod strafe_and_stance_handoff_tests {
         rig.controller.set_state(Motion::Moving);
         rig.controller.anim.set_mode(Mode::Motion);
         rig.controller.running = true;
-        // Moving in combat without a move target: main is combat run.
-        rig.transitions
-            .play_movement(&mut rig.rows, &mut rig.player, node(RUN_CBT), MOVE_BLEND)
-            .repeat();
+        // With no target the combat run supplies the pose. All directional leaves play too.
         rig.step_loops(true, false, 4.66, forward_flags());
-        assert_eq!(rig.transitions.main(), Some(node(RUN_CBT)));
+        assert_eq!(rig.transitions.main(), Some(node(STRAFE[0])));
+        assert!(rig.player.is_playing_animation(node(RUN_CBT)));
 
         // Combat ends while still running.
         rig.step_loops(false, false, 6.0, forward_flags());
-        assert_eq!(rig.transitions.main(), Some(node(RUN_EXP)));
-        assert!(rig.transitions.is_releasing(node(RUN_CBT)));
+        assert!(rig.player.is_playing_animation(node(RUN_EXP)));
+        assert!(!rig.player.is_playing_animation(node(RUN_CBT)));
 
         // Then stops: returns to exploring pause cleanly.
         rig.controller.set_state(Motion::Idle);

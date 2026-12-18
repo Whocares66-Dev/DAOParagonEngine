@@ -463,7 +463,6 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
     const EAST_WITHIN: f32 = 0.05;
     const TURNED_BY: f32 = 0.1;
     let (mut s, c) = walker(false);
-    s.bodies.get_mut(&c).unwrap().strafes = true;
     let foe = s.creature(START + Vec3::new(1.5, 0.8, 0.0));
     s.w.place_mut(c).unwrap().orientation = Vec3::X;
     send(&mut s, c, START + Vec3::new(2.0, 0.0, 0.0));
@@ -1122,12 +1121,12 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
     let cases = [
         ("combat flag set, out of combat, walking, no target",   true,  false, false, 6.0, false, COMBAT),
         ("combat flag set, out of combat, running, no target",   true,  false, true,  6.0, false, COMBAT),
-        ("combat flag set, out of combat, walking, with target", true,  false, false, 6.0, true,  STRAFE),
-        ("combat flag set, out of combat, running, with target", true,  false, true,  6.0, true,  STRAFE),
+        ("combat flag set, in combat, walking, with target",     true,  true,  false, 1.0, true,  STRAFE),
+        ("combat flag set, in combat, running, with target",     true,  true,  true,  3.0, true,  STRAFE),
         ("combat flag clear, in combat, walking, no target",     false, true,  false, 1.0, false, WALK),
         ("combat flag clear, in combat, running, no target",     false, true,  true,  6.0, false, RUN),
         ("combat flag clear, in combat, walking, with target",   false, true,  false, 1.0, true,  WALK),
-        ("combat flag clear, in combat, running, with target",   false, true,  true,  6.0, true,  RUN),
+        ("combat flag clear, in combat, running, with target",   false, true,  true,  3.0, true,  RUN),
     ];
     for (case, combat_speed, in_combat, running, dist, has_target, expected) in cases {
         let goal = Vec3::new(dist, 0.0, 0.0);
@@ -1154,8 +1153,8 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
             ..Bare::default()
         };
         if has_target {
-            let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(dist, 1.0, 0.0));
-            host.controller.take_move_target(Some(foe));
+            let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(dist * 0.5, 1.0, 0.0));
+            w.creature_data_mut(c).combat.set_attack_target(Some(foe));
         }
         let mut grid = open_ground();
         for i in 0..3 {

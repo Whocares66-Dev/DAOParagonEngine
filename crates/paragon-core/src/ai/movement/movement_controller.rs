@@ -99,7 +99,7 @@ pub struct MovementController<N = ()> {
     /// The creature its controller faces and strafes toward (`MovementController` +0xD0 moveTargetId with +0xF8
     /// hasMoveTarget): set and cleared by `IsWithinCombatApproachRange` (`crate::ai::strafe::within_approach_range`)
     /// for the drive and a move's walk, cleared with the controller's idle (`SetState(0)` calls `ClearMoveTarget`,
-    /// 0x00A63841). Only a creature with the strafe clips takes one.
+    /// 0x00A63841).
     pub move_target: Option<u32>,
     /// The controller's move direction (`MovementController` +0x7C, a unit vector over the ground, zero before it has
     /// one): the path follower's blended heading (`AdvanceAlongPath` 0x00A63F40, stored by `FollowPath` 0x00A64350) or

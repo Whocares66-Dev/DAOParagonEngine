@@ -200,19 +200,14 @@ pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, l
             run,
         });
         // IsWithinCombatApproachRange uses a point just ahead, testing the facing (0x007A8EEC).
-        let target = host
-            .strafes()
-            .then(|| {
-                strafe::within_approach_range(
-                    game.world,
-                    game.tables,
-                    object,
-                    at + facing * strafe::DRIVE_AHEAD,
-                    true,
-                    host.parts().1.move_target.is_some(),
-                )
-            })
-            .flatten();
+        let target = strafe::within_approach_range(
+            game.world,
+            game.tables,
+            object,
+            at + facing * strafe::DRIVE_AHEAD,
+            true,
+            host.parts().1.move_target.is_some(),
+        );
         host.controller_mut().take_move_target(target);
     }
     // Probe along the heading even while stopping (0x007A8F3A).

@@ -7,7 +7,6 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::game::performing::{DRAWS, TRANSITIONS, UPPER};
-use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 impl Drawing<'_, '_, '_, '_> {
@@ -183,26 +182,10 @@ impl Drawing<'_, '_, '_, '_> {
             }
             _ => None,
         };
-        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's
-        // `_fem` tree where the install has it; by node name), for the moves it makes facing its target in combat
-        // (movement/walk.rs; `paragon_core::ai::strafe`).
-        let strafe_at: Option<[usize; 6]> = 'strafe: {
-            let Some(tree) = moves.combat_move_tree_file() else {
-                break 'strafe None;
-            };
-            let mut at = [0usize; 6];
-            for (slot, name) in ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
-                .into_iter()
-                .enumerate()
-            {
-                let Some(made) = install.tree_node_clip(&tree, name).as_deref().and_then(&mut make) else {
-                    break 'strafe None;
-                };
-                chosen.push(made);
-                at[slot] = chosen.len() - 1;
-            }
-            Some(at)
-        };
+        let strafe_at = StrafeClips::load(install, &moves, |file| {
+            chosen.push(make(file)?);
+            Some(chosen.len() - 1)
+        });
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
         let pause_length = pause.as_ref().map(|(_, length)| *length);
@@ -246,14 +229,6 @@ impl Drawing<'_, '_, '_, '_> {
         }
         // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
         // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
-        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
-        // itself.
-        let speed_of = |column: &str| {
-            built
-                .appearance
-                .and_then(|a| install.table_number("apr_base.gda", a, column).ok())
-                .map(|v| v as f32)
-        };
         let walk_speed = moves.walk_speed;
         let clip_speed = moves.anim_walk_speed;
         let run_speed = moves.run_speed;
@@ -320,13 +295,12 @@ impl Drawing<'_, '_, '_, '_> {
                 pause: Some(pause_node),
                 run: run_at.map(|i| nodes[i]),
                 run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
-                strafe: strafe_at
-                    .zip(speed_of("Game_CbtStrFSpeed").filter(|v| *v > 0.0))
-                    .map(|(at, speed)| StrafeClips {
-                        nodes: at.map(|i| nodes[i]),
-                        speed,
-                        clip_speed: moves.anim_strafe_speed,
-                    }),
+                strafe: StrafeClips::new(
+                    install,
+                    appearance,
+                    strafe_at.map(|at| at.map(|i| nodes[i])),
+                    moves.anim_strafe_speed,
+                ),
             },
         ));
         // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.

@@ -572,18 +572,25 @@ fn sideways_strafe_keeps_the_forward_playhead_but_silences_its_marks() {
     let leaves = std::array::from_fn(|i| AnimationNodeIndex::new(i + 1));
     let [forward, left, _, _, _, _] = leaves;
     let (mut set, mut player) = body();
-    set.play_movement(&mut player, forward, Duration::from_secs(1)).repeat();
-    player.start(left).repeat();
+    set.set.play_loops(
+        &mut set.rows,
+        &mut player,
+        &mut Default::default(),
+        &leaves.map(Some),
+        1.0,
+        Duration::from_secs(1),
+    );
     set.set_strafe_targets(strafe(90.0, -1.0));
-    set.step_strafe_shares(leaves, [1.0, 0.0], 0.25);
+    set.step_strafe_shares(leaves.map(Some), [1.0, 0.0], 0.25);
     for elapsed in [0.25, 0.5] {
         set.advance(&mut player, 0.25);
         assert!(!marks_raised(player.animation(forward).unwrap().weight()));
         assert!((player.animation(left).unwrap().weight() - elapsed).abs() < 1e-5);
     }
-    let cast = AnimationNodeIndex::new(3);
+    let cast = AnimationNodeIndex::new(7);
     set.play(&mut player, ROW_A, cast, Duration::from_secs(1));
     set.advance(&mut player, 0.1);
+    assert!((player.animation(left).unwrap().weight() - 0.4).abs() < 1e-5);
     assert!(!marks_raised(player.animation(forward).unwrap().weight()));
 }
 
@@ -600,13 +607,13 @@ fn backward_strafe_keeps_the_forward_leafs_own_mark_gate() {
     player.start(back).repeat();
     for angle in [90.0, 45.0] {
         set.set_strafe_targets(strafe(angle, -1.0));
-        set.step_strafe_shares(leaves, [1.0, 0.0], 0.25);
+        set.step_strafe_shares(leaves.map(Some), [1.0, 0.0], 0.25);
         set.set_strafe_targets(strafe(180.0, 0.0));
-        set.step_strafe_shares(leaves, [0.75, 0.25], 0.0625);
+        set.step_strafe_shares(leaves.map(Some), [0.75, 0.25], 0.0625);
         set.advance(&mut player, 0.0);
         assert_eq!(player.animation(back).unwrap().weight(), 0.25);
         assert_eq!(set.shares().iter().map(|(_, w)| w).sum::<f32>(), 1.0);
-        set.step_strafe_shares(leaves, [0.0, 1.0], 0.1875);
+        set.step_strafe_shares(leaves.map(Some), [0.0, 1.0], 0.1875);
         set.advance(&mut player, 0.0);
         assert_eq!(marks_raised(player.animation(forward).unwrap().weight()), angle < 90.0);
         assert_eq!(player.animation(back).unwrap().weight(), 1.0);

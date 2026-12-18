@@ -1,7 +1,7 @@
 use std::ops::DerefMut;
 use std::time::Duration;
 
-use crate::creature::anim::sampling::{layer_weight, marks_raised, normal_weight, share_weight};
+use crate::creature::anim::sampling::{layer_weight, normal_weight, share_weight};
 use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy::prelude::*;
 use paragon_core::ai::movement::{MoveShare, MoveWeights, WEIGHT_RATE};
@@ -39,44 +39,12 @@ impl ClipSet {
         if !self.releasing.contains(&node) {
             self.releasing.push(node);
         }
-        // A movement main's tween drives the whole tree. Fade the outgoing leaf from its own
-        // contribution so a silent walkf cannot reappear on the first frame of an attack.
-        let weight = active.weight().min(1.0);
-        if self.shares.iter().any(|s| s.node == node) {
-            let start = if marks_raised(weight) { weight } else { 0.0 };
-            self.tweens.insert(node, WeightTween::at(start));
-        }
-        self.fade_to_zero(node, weight, blend);
+        // A movement group's tween belongs to the parent, even when its first leaf is silent.
+        self.fade_to_zero(node, active.weight().min(1.0), blend);
     }
 
-    /// Records the locomotion loop leaves currently driven by the movement controller.
-    pub fn set_movement_leaves(&mut self, leaves: &[AnimationNodeIndex]) {
-        self.movement_leaves.clear();
-        for &node in leaves {
-            if !self.movement_leaves.contains(&node) {
-                self.movement_leaves.push(node);
-            }
-        }
-        // A quick return to movement can reclaim companions still fading from the previous stride.
-        self.releasing.retain(|node| !self.movement_leaves.contains(node));
-    }
-
-    /// Fades out every active companion locomotion leaf when a non-movement row or transition takes over the body.
-    pub(super) fn release_movement_leaves(
-        &mut self,
-        player: &AnimationPlayer,
-        keep: AnimationNodeIndex,
-        blend: Duration,
-    ) {
-        if !self.movement_leaves.is_empty() {
-            let leaves = std::mem::take(&mut self.movement_leaves);
-            for node in leaves {
-                if node != keep && Some(node) != self.main {
-                    self.release_active(player, node, blend);
-                }
-            }
-        }
-        // play_node_leaving clears the shares after it fades the old main.
+    pub(crate) fn movement_main(&self) -> Option<AnimationNodeIndex> {
+        self.movement_leaves.first().copied()
     }
 
     /// `MovementAnimController::StopLeafClips` (0x00A69AA0) -> `AnimBase::StopClipGroup` (0x00A60740): stops every
@@ -88,14 +56,6 @@ impl ClipSet {
                 nodes.push(node);
             }
         }
-        let playing: Vec<AnimationNodeIndex> = nodes
-            .iter()
-            .copied()
-            .filter(|&node| player.animation(node).is_some())
-            .collect();
-        if !playing.is_empty() {
-            self.stop_clip_group(player, &playing);
-        }
         self.releasing.retain(|n| !nodes.contains(n));
         for &node in &nodes {
             if let Some(tween) = self.tweens.get_mut(&node) {
@@ -105,7 +65,11 @@ impl ClipSet {
                 self.main = None;
             }
         }
+        nodes.retain(|&node| player.is_playing_animation(node));
+        self.stop_clip_group(player, &nodes);
         self.shares.clear();
+        nodes.clear();
+        self.movement_leaves = nodes;
     }
 
     /// BlendStart fades an overlay from its current share. Its marks still fire until Done stops it.
@@ -129,6 +93,7 @@ impl ClipSet {
     /// out).
     pub fn is_releasing(&self, node: AnimationNodeIndex) -> bool {
         self.releasing.contains(&node)
+            || (self.movement_leaves.contains(&node) && self.releasing.contains(&self.movement_leaves[0]))
     }
 
     /// UpdateStrafeWeights (0x00A6B9B0) changes only the selected direction's three
@@ -144,24 +109,27 @@ impl ClipSet {
 
     pub(crate) fn step_strafe_shares(
         &mut self,
-        nodes: [AnimationNodeIndex; 6],
+        nodes: [Option<AnimationNodeIndex>; 6],
         [forward, backward]: [f32; 2],
         dt: f32,
     ) {
-        let Some(weights) = &mut self.strafe_weights else {
-            return;
-        };
+        let weights = self.strafe_weights.get_or_insert_with(Box::default);
         self.shares.clear();
         // The original tree blends siblings by ratio before applying the parent.
         // Footstep events read the leaf itself, even under a silent parent.
         for (base, direction) in [(0, forward), (3, backward)] {
             let group = &mut weights[base..base + 3];
-            let sum: f32 = group.iter_mut().map(|w| w.update(dt)).sum();
+            let sum: f32 = group
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(i, w)| nodes[base + i].map(|_| w.update(dt)))
+                .sum();
             let scale = if sum > 0.0 { direction / sum } else { 0.0 };
             for (i, weight) in group.iter().enumerate() {
+                let Some(node) = nodes[base + i] else { continue };
                 let leaf = weight.weight();
                 self.shares.push(MovementShare {
-                    node: nodes[base + i],
+                    node,
                     leaf,
                     share: leaf * scale,
                 });
@@ -172,6 +140,10 @@ impl ClipSet {
     /// The movement cycles once their tweens have stepped.
     pub(crate) fn set_cycle_shares(&mut self, shares: &[(AnimationNodeIndex, MoveShare)], weights: MoveWeights) {
         self.shares.clear();
+        self.add_cycle_shares(shares, weights);
+    }
+
+    pub(crate) fn add_cycle_shares(&mut self, shares: &[(AnimationNodeIndex, MoveShare)], weights: MoveWeights) {
         self.shares.extend(shares.iter().map(|&(node, source)| MovementShare {
             node,
             leaf: source.leaf_weight(weights),
@@ -225,7 +197,10 @@ where
     S: DerefMut<Target = ClipSet>,
     P: DerefMut<Target = AnimationPlayer>,
 {
-    let shared_main = set.main.filter(|&main| set.shares.iter().any(|s| s.node == main));
+    let shared_main = set
+        .movement_main()
+        .or(set.main)
+        .filter(|&main| set.shares.iter().any(|s| s.node == main));
     let mut tree_weight = 1.0;
     let any_moving = set.tweens.values().any(|t| *t != WeightTween::at(t.weight()));
     if any_moving {
@@ -283,6 +258,13 @@ pub(crate) fn expire(
             continue;
         }
         let set = &mut *set;
+        // DeactivateWhenFaded (0x00A69DF0) stops every leaf together when the tree is out.
+        if let Some(main) = set.movement_main()
+            && set.releasing.contains(&main)
+            && set.tweens.get(&main).is_none_or(WeightTween::is_out)
+        {
+            set.stop_movement_leaves(&mut player, &[]);
+        }
         let tweens = &set.tweens;
         set.releasing.retain(|&node| {
             let runs_on = player.animation(node).is_some_and(|a| {

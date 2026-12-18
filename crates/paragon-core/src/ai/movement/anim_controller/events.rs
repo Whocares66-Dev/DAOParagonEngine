@@ -65,8 +65,8 @@ impl<N> MovementAnimController<N> {
 
     /// The phase the loops restart at (`StartLeafClips` 0x00A69AD0 with its argument 0, as every caller passes), taken:
     /// the restart uses it once.
-    pub fn restart_loops_phase(&mut self) -> f32 {
-        self.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0)
+    pub fn restart_loops_phase(&mut self, armed: bool, motion_weight: f32) -> Option<f32> {
+        self.leaf_phase.restart(armed, motion_weight, 0.0)
     }
 
     /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0): a clip event the creature's movement controller hands on
