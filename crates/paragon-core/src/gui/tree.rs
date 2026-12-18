@@ -216,8 +216,8 @@ pub struct Tree {
     pub remapping_error: String,
     /// The Controls tab's remapping messages the movie sent, for the host's input to handle.
     pub remap_messages: Vec<crate::input::bindings::RemapMessage>,
-    /// What the Options screen asks of `KeyBindings.ini`, in order, for the host to do.
-    pub key_file_asks: Vec<KeyFileAsk>,
+    /// Controls edits in the order the Options screen requested them.
+    pub key_edits: Vec<KeyEdit>,
     /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game
     /// loaded the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the
     /// game).
@@ -408,16 +408,16 @@ impl Tree {
     }
 }
 
-/// What the Options screen asks of the key bindings' file, through the client options' groups (the Controls tab is
-/// group 2).
+/// The Controls tab edits the live bindings until OK or Cancel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyFileAsk {
-    /// OK: `SaveGroupToIni` (0x005DE5B0) of the Controls tab, `SaveKeyBindings` (0x006EA970).
+pub enum KeyEdit {
+    Begin,
+    /// SaveGroupToIni (0x005DE5B0) calls SaveKeyBindings (0x006EA970).
     Save,
-    /// Every close: `RevertAll` (0x005E5F60) -> `CopyTabFrom` (0x005E49C0) of the Controls tab, `LoadKeyBindings`
-    /// (0x006EA8F0) over the keys as they are.
-    Load,
-    /// Restore Defaults on the Controls tab: `RestoreTabDefaults` (0x005E5F40) -> `ResetKeys` (0x006EA9F0).
+    /// Vanilla's RevertAll (0x005E5F60) calls CopyTabFrom (0x005E49C0) and reloads
+    /// bindings from disk. Cancel restores the opening bindings, including unsaved slots.
+    Close,
+    /// RestoreTabDefaults (0x005E5F40) calls ResetKeys (0x006EA9F0).
     Reset,
 }
 

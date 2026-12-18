@@ -72,6 +72,17 @@ impl ActionKeys {
         keys
     }
 
+    /// Undo an Options edit without rolling back mod registrations or the active input modes.
+    pub fn restore_bindings(&mut self, original: Self) {
+        self.keys = original.keys;
+        self.changed = original.changed;
+        for (current, saved) in self.custom.iter_mut().zip(original.custom) {
+            // Registration preserves order and appends new actions.
+            current.keys = saved.keys;
+            current.changed = saved.changed;
+        }
+    }
+
     /// `ResetKeys` (0x006EA9F0), as the game's start and the Controls tab's Restore Defaults (`RestoreTabDefaults`
     /// 0x005E5F40, tab 2) make it: every key cleared (`ClearKeys` 0x00893D70, the CALL at 0x006EAA36), the defaults
     /// (0x006E9510, the CALL at 0x006EAA3B), keymap.gda's rows in table order (those of `TeleportPlayer--DEBUG` passed
@@ -207,7 +218,7 @@ impl ActionKeys {
         Some((lost_builtin, lost_custom))
     }
 
-    /// `LoadFromConfig` (0x00895580, `LoadKeyBindings` 0x006EA8F0's; the Options screen's every close reads it again,
+    /// `LoadFromConfig` (0x00895580, `LoadKeyBindings` 0x006EA8F0's; vanilla reads it on every Options close,
     /// `RevertAll` 0x005E5F60 -> `CopyTabFrom` 0x005E49C0 for the Controls tab): the actions in table order (the loop
     /// over the actions vector, 0x008955E0), skipping the actions the game gives in code (the hidden byte +0x119), each
     /// action's slot 0 then slot 1 looked up as the ini names it, `<Action>_0` and `<Action>_1` in "Key Bindings"; each

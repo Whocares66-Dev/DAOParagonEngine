@@ -5,6 +5,7 @@ use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::{DisplayChange, Options};
+use paragon_core::gui::tree::KeyEdit;
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
@@ -50,7 +51,7 @@ pub(crate) fn message_with_options(
             let t = &mut *t;
             crate::ui::options::commit_message_to(&mut t.options, options_file);
             // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
-            t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Save);
+            t.key_edits.push(KeyEdit::Save);
             if let Some(world) = world {
                 let in_combat = world.game_mode_controller().mode() == paragon_core::gui::GameMode::Combat;
                 if let Some(mut registry) = world
@@ -88,11 +89,8 @@ pub(crate) fn message_with_options(
             let mut t = tree.lock();
             t.options.restore(group);
             t.mod_option_restores.push(group);
-            // `RestoreTabDefaults` (0x005E5F40): the tab copied from the defaults (`CopyTabFrom`, which reads the key
-            // bindings again for the Controls tab), then `ResetKeys` for it.
             if group == CONTROLS_GROUP {
-                use paragon_core::gui::tree::KeyFileAsk;
-                t.key_file_asks.extend([KeyFileAsk::Load, KeyFileAsk::Reset]);
+                t.key_edits.push(KeyEdit::Reset);
             }
             true
         }
@@ -102,7 +100,11 @@ pub(crate) fn message_with_options(
 
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
 pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.lock().options.backup();
+    {
+        let mut t = cx.tree.lock();
+        t.options.backup();
+        t.key_edits.push(KeyEdit::Begin);
+    }
     if let Some(mut registry) = cx
         .world
         .ecs_mut()
@@ -132,9 +134,9 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
             t.mod_options.insert(key, value);
         }
     }
-    // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
-    // `LoadKeyBindings`: the keys as the file has them, so a remap not kept by OK is undone.
-    t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Load);
+    // Vanilla's RevertAll (0x005E5F60) reloads the file. Back up the live bindings on open
+    // so Cancel works with missing slots and a failed OK can be retried without losing edits.
+    t.key_edits.push(KeyEdit::Close);
     info!("gui: options closed, {changed} changed values put back");
 }
 
@@ -387,7 +389,7 @@ pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::
 
 /// The Controls tab's side of the keys (`GroupedInputMappings`, the data tree's `InputMappings`): the movie's remapping
 /// messages handed to the input's remap (core's `Remapping::handle`), what the Options screen asked of
-/// `KeyBindings.ini` done in order (OK's save, every close's read, Restore Defaults' reset), and the tree's key list
+/// the bindings done in order (open, save, close and reset), and the tree's key list
 /// written from the keys and the remap as they now are: each action's keys as text (`InputWord::ToDisplayText`
 /// 0x00881090 over the key records `BuildKeyNames` 0x00882680 reads from the install, written again when the keys,
 /// `SwapMouseButtons` or the talk table change), its description (the talk table's text of `AddAction`'s string), its
@@ -399,21 +401,29 @@ pub fn key_remap(
     mut keys: ResMut<crate::input::ActionKeys>,
     mut remap: ResMut<crate::input::bindings::KeyRemap>,
     settings: Option<Res<crate::settings::Settings>>,
+    mut backup: Local<Option<paragon_core::input::bindings::ActionKeys>>,
     mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,
     mut shown: Local<Option<(bool, bool, usize)>>,
 ) {
-    use paragon_core::gui::tree::KeyFileAsk;
     use paragon_core::input::tables::Action;
     let mut t = tree.lock();
     for message in t.remap_messages.drain(..) {
         remap.handle(message, &mut keys);
     }
     let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
-    for ask in t.key_file_asks.drain(..) {
-        match ask {
-            KeyFileAsk::Save => keys.save_key_bindings_at(options_file),
-            KeyFileAsk::Load => keys.load_key_bindings_at(options_file),
-            KeyFileAsk::Reset => keys.reset(crate::input::bindings::keymap_rows(&install.0)),
+    for edit in t.key_edits.drain(..) {
+        match edit {
+            KeyEdit::Begin => *backup = Some(keys.0.clone()),
+            KeyEdit::Save => {
+                keys.save_key_bindings_at(options_file);
+                *backup = None;
+            }
+            KeyEdit::Close => {
+                if let Some(original) = backup.take() {
+                    keys.restore_bindings(original);
+                }
+            }
+            KeyEdit::Reset => keys.reset(crate::input::bindings::keymap_rows(&install.0)),
         }
     }
     let talk = |id: u32| talks.as_ref().and_then(|talks| talks.string(id));
@@ -647,6 +657,100 @@ mod tests {
         );
         assert_eq!(paragon_assets::texture_quality(), 3);
         paragon_assets::set_texture_quality(2);
+    }
+
+    #[test]
+    fn options_close_restores_uncommitted_keys_and_keeps_a_failed_save_for_retry() {
+        use crate::input::{ActionKeys, bindings::KeyRemap};
+        use crate::ui::gui::dispatch::Cx;
+        use paragon_core::input::{tables::Action, word::InputWord};
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("paragon-options-key-retry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options = dir.join("options.ini");
+        let file = dir.join("KeyBindings.ini");
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+        let tree = SharedTree::default();
+        let action = Action::ToggleJournal;
+        let (initial, f) = (InputWord::key(0x25), InputWord::key(0x21));
+        let mut keys = ActionKeys::default();
+        keys.set_key(action, 0, initial);
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(crate::world::level::Install(install.clone()))
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(options.clone()),
+                ..default()
+            })
+            .insert_resource(keys)
+            .init_resource::<KeyRemap>()
+            .add_systems(Update, key_remap);
+        let mut cx = Cx {
+            tree: &tree,
+            world: &mut default(),
+            install: &install,
+            cache: &mut default(),
+            talks: &default(),
+            job: &mut default(),
+            chargen: &mut default(),
+        };
+        let ok = || {
+            assert!(message_with_options(
+                "ClientOptions.CommitOptions",
+                &tree,
+                None,
+                Some(&options)
+            ));
+        };
+
+        // Cancel restores the opening value even when there is no Paragon file.
+        show(&mut cx);
+        app.update();
+        app.world_mut().resource_mut::<ActionKeys>().set_key(action, 0, f);
+        close(&mut cx);
+        app.update();
+        assert_eq!(app.world().resource::<ActionKeys>().get(action, 0), initial);
+
+        show(&mut cx);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ActionKeys>()
+            .set_keymap_active("photo_cam", true);
+        assert!(message_with_options(
+            "ClientOptions.RestoreDefaults 2",
+            &tree,
+            None,
+            Some(&options)
+        ));
+        close(&mut cx);
+        app.update();
+        let restored = app.world().resource::<ActionKeys>();
+        assert_eq!(restored.get(action, 0), initial);
+        assert!(restored.is_keymap_active("photo_cam"));
+
+        // Block the write, then make the previous file readable again before the screen closes.
+        show(&mut cx);
+        app.update();
+        app.world_mut().resource_mut::<ActionKeys>().set_key(action, 0, f);
+        fs::create_dir(&file).unwrap();
+        ok();
+        app.update();
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, "[Key Bindings]\nToggleJournal_0=Keyboard::Button_J\n").unwrap();
+        close(&mut cx);
+        app.update();
+        assert_eq!(app.world().resource::<ActionKeys>().get(action, 0), f);
+
+        show(&mut cx);
+        app.update();
+        ok();
+        close(&mut cx);
+        app.update();
+        let saved = fs::read_to_string(file).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(saved.lines().any(|line| line == "ToggleJournal_0=Keyboard::Button_F"));
     }
 
     #[test]
