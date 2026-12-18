@@ -162,7 +162,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         let owner = if named { c } else { OBJECT_INVALID };
         assert_eq!((a.owner, a.linked), (owner, false), "mode {mode}");
         assert_eq!(
-            owned_areas_of_effect(&w, c),
+            owned_areas_of_effect(&mut w, c),
             if named { vec![aoe] } else { Vec::new() },
             "mode {mode}"
         );
@@ -191,7 +191,7 @@ fn a_script_object_alone_does_not_reuse_a_loaded_area_effect() {
     let made = e.aoe_object_id.unwrap();
     assert_ne!(made, aoe);
     assert_eq!(e.script.objects(), [made]);
-    assert_eq!(owned_areas_of_effect(&w, c), [made]);
+    assert_eq!(owned_areas_of_effect(&mut w, c), [made]);
     assert_eq!(record(&w, aoe).owner, OBJECT_INVALID);
 }
 

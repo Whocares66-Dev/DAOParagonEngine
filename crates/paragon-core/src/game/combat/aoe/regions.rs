@@ -2,14 +2,14 @@ use super::{AoeData, ENTER, EXIT};
 use crate::game::combat::CreatureData;
 use crate::gui::GameMode;
 use crate::gui::sound::SoundRequest;
-use crate::math::{Vec2, Vec3};
+use crate::math::Vec2;
 use crate::scripting::events::{self, EventData};
 use crate::world::World;
 use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerClass, TriggerOutline};
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
-use bevy_ecs::query::With;
+use bevy_ecs::query::{QueryState, With};
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
 pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
@@ -229,36 +229,22 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     if world.get(c_place.area).is_none() {
         return;
     }
-    let mut scratch = take_region_scratch(world);
-    fill_regions_at(world, creature, &mut scratch.membership);
-    update_regions(world, creature, &mut scratch.membership);
-    world.ecs_mut().insert_resource(scratch);
+    with_region_scratch(world, |world, scratch| {
+        fill_regions_at(world, creature, &mut scratch.membership);
+        update_regions(world, creature, &mut scratch.membership);
+    });
 }
 
 /// The areas of effect a creature holds (its lists +0xB98 and +0x10C, which `ReattachAreasOfEffect` 0x006B3070 and
 /// `MoveLinkedObjects` 0x006969F0 walk): those whose owner it is, in the order they were attached
 /// ([`AoeData::attached`]: `AddAttachedObject` 0x00698C70 appends, a re-attach goes to the end), id order among any
 /// never attached by `AttachToObject`.
-pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
-    let mut owned = Vec::new();
-    fill_owned_areas_of_effect(world, creature, &mut owned);
-    owned
-}
-
-fn fill_owned_areas_of_effect(world: &World, creature: u32, owned: &mut Vec<u32>) {
-    owned.clear();
-    let ecs = world.ecs();
-    if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
-        let mut order = Vec::new();
-        order.extend(
-            query
-                .iter(ecs)
-                .filter(|(_, aoe)| aoe.owner == creature)
-                .map(|(id, aoe)| (aoe.attached, id.0)),
-        );
-        order.sort_unstable();
-        owned.extend(order.drain(..).map(|(_, id)| id));
-    }
+pub(crate) fn owned_areas_of_effect(world: &mut World, creature: u32) -> Vec<u32> {
+    // The caller may run scripts while walking the list. Give it its own snapshot.
+    with_region_scratch(world, |world, scratch| {
+        scratch.collect_attached(world, Some(creature));
+        scratch.attached.iter().map(|&(_, _, id)| id).collect()
+    })
 }
 
 /// `CCObject::MoveLinkedObjects` (0x006969F0), which `CCObject::OnPositionChanged` (0x00697AE0) calls first of all
@@ -272,36 +258,60 @@ fn fill_owned_areas_of_effect(world: &World, creature: u32, owned: &mut Vec<u32>
 /// through the owner's creature cast and from slot 87 (0x007E6410) for a creature owner, so a placeable or an area
 /// moves none.
 pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
-    let Some(at) = creature_position(world, owner) else {
-        return;
-    };
-    let mut scratch = take_region_scratch(world);
-    fill_owned_areas_of_effect(world, owner, &mut scratch.owned);
-    // The scans only queue events, so the buffer can stay out for the full pass.
-    for &aoe in &scratch.owned {
-        crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false); // CALL 0x00696A4C
-    }
-    world.ecs_mut().insert_resource(scratch);
+    with_region_scratch(world, |world, scratch| {
+        scratch.collect_attached(world, Some(owner));
+        scratch.move_attached(world, owner);
+    });
 }
 
-fn creature_position(world: &World, creature: u32) -> Option<Vec3> {
-    world
-        .get(creature)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .and(world.place(creature))
-        .map(|o| o.position)
-}
-
-#[derive(Default, bevy_ecs::resource::Resource)]
+#[derive(bevy_ecs::world::FromWorld, bevy_ecs::resource::Resource)]
 struct RegionScratch {
     creatures: Vec<u32>,
     membership: Vec<u32>,
+    effects: QueryState<(&'static ObjectId, &'static AoeData)>,
     attached: Vec<(u32, u64, u32)>,
-    owned: Vec<u32>,
 }
 
-fn take_region_scratch(world: &mut World) -> RegionScratch {
-    std::mem::take(world.ecs_mut().get_resource_or_init::<RegionScratch>().into_inner())
+impl RegionScratch {
+    // Reuse the ECS query, but read live owners and attachment order for each pass.
+    fn collect_attached(&mut self, world: &World, owner: Option<u32>) {
+        self.attached.clear();
+        self.attached.extend(
+            self.effects
+                .iter(world.ecs())
+                .filter(|(_, a)| owner.is_none_or(|id| id == a.owner))
+                .map(|(id, a)| (a.owner, a.attached, id.0)),
+        );
+        self.attached.sort_unstable();
+    }
+
+    fn move_attached(&self, world: &mut World, creature: u32) {
+        let first = self.attached.partition_point(|&(owner, _, _)| owner < creature);
+        let links = &self.attached[first..];
+        if links.first().is_none_or(|&(owner, _, _)| owner != creature) {
+            return;
+        }
+        let Some(at) = world
+            .get(creature)
+            .filter(|o| o.kind == ObjectType::Creature)
+            .and(world.place(creature))
+            .map(|o| o.position)
+        else {
+            return;
+        };
+        // The scans only queue events, so links stay valid throughout the pass.
+        for &(_, _, aoe) in links.iter().take_while(|&&(owner, _, _)| owner == creature) {
+            crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false); // CALL 0x00696A4C
+        }
+    }
+}
+
+fn with_region_scratch<R>(world: &mut World, run: impl FnOnce(&mut World, &mut RegionScratch) -> R) -> R {
+    let ecs = world.ecs_mut();
+    ecs.init_resource::<RegionScratch>();
+    ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
+        run(World::from_ecs_mut(ecs), &mut scratch)
+    })
 }
 
 /// The creatures' own crossings, each frame: [`enter_regions`] with [`regions_at`] for every creature. The engine diffs
@@ -312,9 +322,8 @@ fn take_region_scratch(world: &mut World) -> RegionScratch {
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
 /// gave the world (`World::trigger_outline`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
-    let ecs = world.ecs_mut();
-    ecs.init_resource::<RegionScratch>();
-    ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
+    with_region_scratch(world, |world, scratch| {
+        let ecs = world.ecs();
         if let Some(mut query) = ecs.try_query_filtered::<(&ObjectId, &Object), With<CreatureData>>() {
             scratch.creatures.extend(
                 query
@@ -323,7 +332,7 @@ pub fn creatures_moved(world: &mut World) {
                     .map(|(id, _)| id.0),
             );
         }
-        refresh_regions(World::from_ecs_mut(ecs), &mut scratch);
+        refresh_regions(world, scratch);
         scratch.creatures.clear();
     });
 }
@@ -334,12 +343,9 @@ pub fn creatures_moved_subset(world: &mut World, creatures: &[u32]) {
     if creatures.is_empty() {
         return;
     }
-    let ecs = world.ecs_mut();
-    ecs.init_resource::<RegionScratch>();
-    ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
-        scratch.creatures.clear();
+    with_region_scratch(world, |world, scratch| {
         scratch.creatures.extend_from_slice(creatures);
-        refresh_regions(World::from_ecs_mut(ecs), &mut scratch);
+        refresh_regions(world, scratch);
         scratch.creatures.clear();
     });
 }
@@ -348,40 +354,19 @@ pub fn creatures_moved_subset(world: &mut World, creatures: &[u32]) {
 /// save's load runs it while the areas' built-from-the-tree words are set, so the creatures it placed are listed in the
 /// regions they stand in with no ENTER ([`crate::save::game_load`]).
 pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
-    let mut scratch = take_region_scratch(world);
-    std::mem::swap(&mut scratch.creatures, &mut creatures);
-    refresh_regions(world, &mut scratch);
-    scratch.creatures = creatures;
-    world.ecs_mut().insert_resource(scratch);
+    with_region_scratch(world, |world, scratch| {
+        std::mem::swap(&mut scratch.creatures, &mut creatures);
+        refresh_regions(world, scratch);
+        scratch.creatures = creatures;
+    });
 }
 
 fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
     scratch.creatures.sort_unstable();
-    // These scans only queue events, so owner links stay valid for the whole pass.
-    scratch.attached.clear();
-    let ecs = world.ecs();
-    if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
-        scratch
-            .attached
-            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, aoe.attached, id.0)));
-    }
-    scratch.attached.sort_unstable();
+    scratch.collect_attached(world, None);
     for &creature in &scratch.creatures {
         // OnPositionChanged moves the owner's effects before checking its own crossings.
-        let first = scratch.attached.partition_point(|&(owner, _, _)| owner < creature);
-        if scratch
-            .attached
-            .get(first)
-            .is_some_and(|&(owner, _, _)| owner == creature)
-            && let Some(at) = creature_position(world, creature)
-        {
-            for &(_, _, aoe) in scratch.attached[first..]
-                .iter()
-                .take_while(|&&(owner, _, _)| owner == creature)
-            {
-                crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false);
-            }
-        }
+        scratch.move_attached(world, creature);
         fill_regions_at(world, creature, &mut scratch.membership);
         let same = world.creature(creature).is_some_and(|c| {
             c.regions.len() == scratch.membership.len() && scratch.membership.iter().all(|r| c.regions.contains(r))

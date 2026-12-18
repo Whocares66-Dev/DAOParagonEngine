@@ -478,8 +478,8 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             Setup::Reattached => {
                 let other = creature_at(&mut w, area, -5.0);
                 attach_to_object(&mut w, aoe, other);
-                assert!(owned_areas_of_effect(&w, owner).is_empty(), "{case}");
-                assert_eq!(owned_areas_of_effect(&w, other), [aoe], "{case}");
+                assert!(owned_areas_of_effect(&mut w, owner).is_empty(), "{case}");
+                assert_eq!(owned_areas_of_effect(&mut w, other), [aoe], "{case}");
                 w.place_mut(other).unwrap().position = v(-8.0, 0.0, 0.0);
                 move_linked_objects(&mut w, other);
             }

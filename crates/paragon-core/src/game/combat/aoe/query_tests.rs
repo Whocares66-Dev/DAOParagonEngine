@@ -10,13 +10,15 @@ use crate::{
 fn region_and_owned_queries_follow_rekeyed_ids() {
     let (mut world, area) = crate::test_support::world();
     let owner = world.hero();
+    assert!(owned_areas_of_effect(&mut world, owner).is_empty());
     let first = world.add(ObjectType::AreaOfEffect, "first", "", area, Vec3::ZERO);
     let second = world.add(ObjectType::AreaOfEffect, "second", "", area, Vec3::ZERO);
     for id in [first, second] {
         world.aoe_mut(id).unwrap().owner = owner;
     }
+    assert_eq!(owned_areas_of_effect(&mut world, owner), [first, second]);
     world.rekey(first, second + 100);
-    assert_eq!(owned_areas_of_effect(&world, owner), [second, second + 100]);
+    assert_eq!(owned_areas_of_effect(&mut world, owner), [second, second + 100]);
     assert_eq!(world.region_objects(area), [second + 100, second]);
 }
 
