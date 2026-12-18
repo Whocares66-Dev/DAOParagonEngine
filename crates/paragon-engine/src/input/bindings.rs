@@ -261,11 +261,21 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
 /// records (winit hands on the window's wheel messages, which need not be cut where the device's records are). A
 /// pixel-unit scroll (a touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame by the sign of
 /// the frame's sum, after the other records.
-fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record> {
+fn records<'a>(
+    events: impl IntoIterator<Item = &'a WindowEvent>,
+    buttons: &mut ButtonInput<MouseButton>,
+) -> Vec<Record> {
     let mut records = Vec::new();
     let mut pixels = 0.0;
+    let mut lost_focus = false;
     for event in events {
         match event {
+            // RawInputWin32::ReleaseHeldMouseButtons (0x0087EF30). A release outside
+            // the window may never arrive. Cancel the hold without generating a click.
+            WindowEvent::WindowFocused(focus) if !focus.focused => {
+                buttons.reset_all();
+                lost_focus = true;
+            }
             WindowEvent::KeyboardInput(key) if !key.repeat => {
                 if let Some(code) = scancode(key.key_code) {
                     records.push(Record::Key {
@@ -275,6 +285,14 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
                 }
             }
             WindowEvent::MouseButtonInput(button) => {
+                // Bevy already processed the whole batch. Restore any later input
+                // in case the window regained focus in this same frame.
+                if lost_focus {
+                    match button.state {
+                        ButtonState::Pressed => buttons.press(button.button),
+                        ButtonState::Released => buttons.release(button.button),
+                    }
+                }
                 if let Some(code) = mouse_code(button.button) {
                     records.push(Record::Button {
                         code,
@@ -305,7 +323,7 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
 )]
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     pads: Query<&Gamepad>,
     mut window: MessageReader<WindowEvent>,
     motion: Res<AccumulatedMouseMotion>,
@@ -339,7 +357,7 @@ pub fn read(
 
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
-    let records = records(window.read());
+    let records = records(window.read(), &mut buttons);
     // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
     let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
     let raw = &mut registered.raw;
@@ -602,7 +620,13 @@ mod tests {
     #[test]
     fn the_windows_records_keep_their_order_and_drop_a_held_keys_repeats() {
         let window = Entity::PLACEHOLDER;
+        // Bevy has processed both the old hold and the new click in this batch.
+        let mut buttons = ButtonInput::default();
+        buttons.press(MouseButton::Middle);
+        buttons.press(MouseButton::Left);
         let events = [
+            WindowEvent::WindowFocused(bevy::window::WindowFocused { window, focused: false }),
+            WindowEvent::WindowFocused(bevy::window::WindowFocused { window, focused: true }),
             WindowEvent::MouseButtonInput(bevy::input::mouse::MouseButtonInput {
                 button: MouseButton::Left,
                 state: ButtonState::Pressed,
@@ -622,7 +646,7 @@ mod tests {
         ];
         let f1 = scancode(KeyCode::F1).expect("F1 has a scancode");
         assert_eq!(
-            records(&events),
+            records(&events, &mut buttons),
             [
                 Record::Button {
                     code: mouse::LEFT,
@@ -633,6 +657,8 @@ mod tests {
                 Record::Key { code: f1, down: false },
             ]
         );
+        assert!(!buttons.pressed(MouseButton::Middle));
+        assert!(buttons.pressed(MouseButton::Left));
     }
 
     #[cfg(feature = "gui")]
