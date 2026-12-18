@@ -218,16 +218,14 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     let effects = game.world.effects_mut(id)?;
     *effects = saved.effects.clone().into();
     visuals::make_loaded(effects);
-    // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
+    // Improvement over the exe. LoadFromStruct (0x00758340) calls SetMaterialType, which
+    // recalculates cost (0x00755430 at 0x007566DC) before loading the runes (0x007588E8).
+    // Price the item once with its runes in place so a reload preserves their sale value.
     runes::fit_runes(game, id);
-    // `SetMaterialType` ends by counting the Cost again (`RecalculateCost` 0x00755430, called at 0x007566DC), after the
-    // loader has read the saved ItemCost and before it makes the runes (`CreateItemFromTemplate` at 0x007588E8): the
-    // saved cost is counted over from the base cost, the material and the properties, with no rune yet in a slot, so an
-    // item saved with runes is put back without their worth. A save without the material field keeps the saved cost.
+    runes::restore_runes(game, id, &saved.subitems);
     if saved.material.is_some() {
         worth::recalculate_cost(game.world, game.tables, id);
     }
-    runes::restore_runes(game, id, &saved.subitems);
     match holding {
         // The list's add (`ItemLocation::Add` 0x00762240) runs under the load's flag 0x40, which is not the no-merge
         // bit (0x1): with nothing at the item's own place it offers the item to each stack of the list in turn, and one

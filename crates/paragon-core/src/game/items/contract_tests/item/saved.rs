@@ -739,12 +739,10 @@ fn empty_saved_lists_clear_template_properties_before_repricing() {
     assert_eq!(b.data(id).value, 19500);
 }
 
-/// When a save that holds an item's material puts the item back, the item shall count its cost again from its base
-/// cost, its material and its properties in place of the saved cost, before its saved runes are made, so that an item
-/// saved with runes is put back without their worth. [`CCItem::LoadFromStruct` 0x00758340: `SetMaterialType` 0x00756540
-/// at 0x00758778, which ends in `RecalculateCost` 0x00755430 (0x007566DC); the runes made after it at 0x007588E8]
+/// Improvement over the exe. A load reprices the item with all its runes exactly once.
+/// Without a saved material, the recorded cost already covers the whole item.
 #[test]
-fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_made() {
+fn a_loaded_item_includes_its_runes_when_recalculating_cost() {
     const SAVED_COST: i32 = 999;
     const GEM_COST: i32 = 10;
     let mut b = bench();
@@ -770,11 +768,12 @@ fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_m
         (GEM_COST as f32 * PLAIN_MULTIPLIER) as i32,
         "the rune has a worth of its own"
     );
-    assert_eq!(
-        b.data(id).value,
-        PLAIN_VALUE,
-        "neither the saved cost nor the rune's worth"
-    );
+    let rune_value = b.data(rune).value;
+    assert_eq!(b.data(id).value, PLAIN_VALUE + rune_value);
+
+    let old = SavedItem { material: None, ..item };
+    let id = restored(&mut b, c, &old);
+    assert_eq!(b.data(id).value, SAVED_COST);
 }
 
 /// When a save puts an item back, the item shall hold the save's material, the material 0 like any other, and the

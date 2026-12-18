@@ -166,6 +166,65 @@ fn fort_drakon_reclaims_armour_and_both_quivers_after_a_reload_and_switch() {
     assert!(loaded.party_state().stored_items.is_empty());
 }
 
+/// The sword and rune are drops from urn210cr_lieutenant_3 and pre440cr_ogre.
+/// Bodahn must pay the same for the enchanted sword after saving and loading.
+#[test]
+fn bodahn_pays_for_the_socketed_rune_after_a_das_round_trip() {
+    use crate::save::savegame::world_restore::restore_inventory;
+    use crate::save::test_support::{captured, party_area, through_das, with_install_data};
+    use paragon_core::game::items::{inventory::create_items, runes};
+    use paragon_core::game::store::{Store, pays, trade};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "store_camp_bodahn";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let stock = crate::templates::store_template(&install, SHOP).unwrap();
+    let scene = || {
+        let (mut w, area) = party_area();
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+        *w.store_mut(shop).unwrap() = Store::from_fields(&stock.fields);
+        (w, shop)
+    };
+    let (mut world, shop) = scene();
+    let hero = world.hero();
+    let (sword, rune_value, quote) = with_install_data(&mut world, &install, |f| {
+        let game = &mut f.game;
+        let sword = create_items(game, "gen_im_wep_mel_lsw_arw", hero, 1, "", true);
+        let rune = create_items(game, "gen_im_upg_run_jny_chr", hero, 1, "", true);
+        let plain = pays(game.world, shop, sword, 1);
+        assert!(runes::attach_rune(game, sword, rune, 0));
+        let quote = pays(game.world, shop, sword, 1);
+        let rune_value = game.world.item(rune).unwrap().value;
+        assert!(quote > plain);
+        assert_eq!(quote - plain, rune_value / 4, "Bodahn pays 25%");
+        assert!(runes::detach_rune(game, sword, 0));
+        assert_eq!(pays(game.world, shop, sword, 1), plain);
+        assert!(runes::attach_rune(game, sword, rune, 0));
+        assert_eq!(pays(game.world, shop, sword, 1), quote);
+        (sword, rune_value, quote)
+    });
+    let save = through_das(&captured(&world));
+    let sell = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
+        let game = &mut f.game;
+        let rune = game.world.item(sword).unwrap().runes[0];
+        assert_eq!(game.world.item(rune).unwrap().value, rune_value);
+        let money = game.world.money(hero);
+        assert_eq!(trade::sell(game, shop, hero, sword, 1).refused, None);
+        game.world.money(hero) - money
+    };
+    let before = with_install_data(&mut world, &install, sell);
+    assert_eq!(before, quote);
+    let (mut loaded, _) = scene();
+    let party = loaded.party();
+    let after = with_install_data(&mut loaded, &install, |f| {
+        restore_inventory(f, party, save.party.as_ref().unwrap());
+        sell(f)
+    });
+    assert_eq!(after, before, "a reload changed the sale proceeds");
+}
+
 /// Exercise the installed merchant's full stock, including infinite supplies and
 /// the merges on CloseStoreMessage (0x007EC8B0), through a published save slot.
 #[test]
