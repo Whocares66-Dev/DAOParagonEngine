@@ -226,12 +226,7 @@ impl Index {
         if trees.iter().all(Option::is_none) {
             return None;
         }
-        // The shim answered the flags as an int: -2 for no trees, a negative one for no node.
-        match play_clip_of(animations, i64::from(animation), &trees, false).map_or(-1, |node| node.flags as i32) {
-            -2 => None,
-            flags if flags < 0 => Some(None),
-            flags => Some(Some(flags as u32)),
-        }
+        Some(play_clip_of(animations, i64::from(animation), &trees, false).map(|node| node.flags))
     }
 
     /// The flags of the node an animation's clip is in one named tree (a placeable's BlendTree): `None` where the tree
@@ -243,12 +238,7 @@ impl Index {
         let tables = super::Tables::of(self);
         let animations = tables.worksheet(self, ANIMATIONS)?;
         let trees = [Some(tree_named(self, tree)?)];
-        // The shim answered the flags as an int: -1 for a missing tree, i32::MIN for no node.
-        match clip_of(animations, i64::from(animation), &trees).map_or(i32::MIN, |node| node.flags as i32) {
-            -1 => None,
-            i32::MIN => Some(None),
-            flags => Some(Some(flags as u32)),
-        }
+        Some(clip_of(animations, i64::from(animation), &trees).map(|node| node.flags))
     }
 
     /// Whether a creature first made as apr_base row `first` can take the appearance of row `target` (core's

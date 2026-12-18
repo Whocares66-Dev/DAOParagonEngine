@@ -404,6 +404,17 @@ fn skip_to_state_loop_0x00696060() {
             "{current} {effect}"
         );
     }
+    // 0x00696089 asks the tree once for the initial row, then once for each successor.
+    let visited = std::cell::RefCell::new(Vec::new());
+    let counted = StateRows {
+        loops: &|row| {
+            visited.borrow_mut().push(row);
+            skip_loops(row)
+        },
+        ..skip_rows()
+    };
+    assert_eq!(skip_to_state_loop(&counted, 13, 10), 12);
+    assert_eq!(*visited.borrow(), [10, 11, 12]);
     // A loop one step past the fifth is not reached; one at the fourth step is.
     let rows = StateRows {
         state: &|_| 4,

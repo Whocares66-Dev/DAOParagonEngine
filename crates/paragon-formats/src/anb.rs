@@ -51,6 +51,11 @@ const PARENT: u32 = 4030;
 /// The flag of a node whose clip plays once; clear, it loops.
 pub const PLAYS_ONCE: u32 = 1;
 
+/// Looping is encoded by the absence of the play-once bit in field 4027.
+pub fn flags_loop(flags: u32) -> bool {
+    flags & PLAYS_ONCE == 0
+}
+
 /// A node of a creature's tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -71,7 +76,7 @@ pub struct Node {
 impl Node {
     /// Whether its clip loops, as `ModelAnimationTree::IsLooping` (0x00813CA0) answers it: [`PLAYS_ONCE`] is clear.
     pub fn loops(&self) -> bool {
-        self.flags & PLAYS_ONCE == 0
+        flags_loop(self.flags)
     }
 }
 
