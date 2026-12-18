@@ -1024,6 +1024,57 @@ fn dirt_footstep_folds_its_centre_after_applying_the_events_3d_pan() {
 }
 
 #[test]
+fn shipped_pan_follows_listener_distance() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let mut mixer = test_mixer();
+    mixer.bank = Arc::new(SoundBank::new(&game));
+    // Both curves reach their full 3D pan at 2.5 m (0.3125 of 8 m and 0.125 of 20 m).
+    for (path, base) in [
+        ("global_amb_glo/fire_emitter/sfx_ext_torch_lp", 1.0),
+        ("glo_fly_mv/stone_golem/smll_move", 0.7),
+    ] {
+        let mut listener = Listener {
+            placed: true,
+            ..default()
+        };
+        let at = Vec3::X * 1.25;
+        let id = crate::audio::creature_sound::start_event(
+            &mut mixer,
+            &listener,
+            path,
+            at,
+            true,
+            true,
+            EventOwner::Caller,
+            false,
+            &[],
+            "test",
+        )[0];
+        mixer.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, 5.0));
+
+        for (distance, factor) in [(1.25, 0.5), (2.5, 1.0), (0.625, 0.25)] {
+            listener.at = at - Vec3::X * distance;
+            mixer.step_events(0.016, &listener, &mut Vec::new());
+            let entry = &mixer.voices[&id];
+            entry.mix(1.0, 0.0, &listener, None);
+            let [left, right, ..] = live(&mixer, id).controls.get();
+            let pan = voice::Pan {
+                level: base * factor,
+                ..entry.spec.pan
+            };
+            let source = entry.spec.spatial.as_ref().unwrap();
+            let ([l, r, ..], ..) = spatial_gains(&listener, source, voice::SpeakerMode::Stereo, pan);
+            assert!(
+                (left - l).abs() < 1e-5 && (right - r).abs() < 1e-5,
+                "{path} at {distance} m: got {left} {right}, expected {l} {r}"
+            );
+        }
+    }
+}
+
+#[test]
 fn inverse_attenuation_holds_at_max_distance_for_both_mixing_and_occlusion() {
     let s = Spatial {
         custom_rolloff: false,
