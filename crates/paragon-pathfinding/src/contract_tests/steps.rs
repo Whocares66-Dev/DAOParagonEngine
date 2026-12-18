@@ -5,6 +5,32 @@
 
 use super::*;
 
+fn step_ok(grid: &WalkGrid, from: (i32, i32), to: (i32, i32), m: Mover, penalties: bool) -> bool {
+    grid.fine_steps(from, m, penalties)
+        .find_map(|(cell, allowed)| (cell == to).then_some(allowed))
+        .expect("all eight neighbours take a look")
+}
+
+#[test]
+fn a_refused_step_still_takes_its_place_in_the_fine_search_budget() {
+    let mut grid = open();
+    grid.set_kind(5, 6, WALL);
+    grid.set_kind(6, 5, DOOR);
+    assert_eq!(
+        grid.fine_steps(FROM_CELL, Mover::default(), true).collect::<Vec<_>>(),
+        [
+            ((5, 6), false),
+            ((5, 4), true),
+            ((6, 5), true),
+            ((4, 5), true),
+            ((4, 4), true),
+            ((4, 6), false),
+            ((6, 4), false),
+            ((6, 6), false),
+        ]
+    );
+}
+
 /// The cell the step-cost requirements price, in the middle of a 10 by 10 grid, and a goal away from it.
 const COST_CELL: (i32, i32) = (5, 5);
 const COST_GOAL: (i32, i32) = (0, 9);
@@ -131,7 +157,7 @@ fn a_straight_step_is_one_can_step_allows_and_the_ring_filter_passes() {
             set_height(&mut g, to, row.height);
             let m = if row.wide { wide_mover(&g) } else { Mover::default() };
             assert_eq!(
-                g.step_ok(FROM_CELL, to, m, row.filter),
+                step_ok(&g, FROM_CELL, to, m, row.filter),
                 row.allowed,
                 "{} at {to:?}",
                 row.name
@@ -186,7 +212,7 @@ fn a_diagonal_needs_both_cells_beside_it_steppable_and_neither_a_door() {
         }
         let m = if row.wide { wide_mover(&g) } else { Mover::default() };
         assert_eq!(
-            g.step_ok(FROM_CELL, row.diagonal, m, row.filter),
+            step_ok(&g, FROM_CELL, row.diagonal, m, row.filter),
             row.allowed,
             "{}",
             row.name
@@ -195,13 +221,13 @@ fn a_diagonal_needs_both_cells_beside_it_steppable_and_neither_a_door() {
     let mut g = open();
     g.set_kind(6, 5, WALL);
     assert!(
-        !g.step_ok((5, 5), (6, 6), Mover::default(), true),
+        !step_ok(&g, (5, 5), (6, 6), Mover::default(), true),
         "a wall beside, on the open grid"
     );
     g.set_kind(6, 5, 0);
     g.set_kind(5, 6, DOOR);
     assert!(
-        !g.step_ok((5, 5), (6, 6), Mover::default(), true),
+        !step_ok(&g, (5, 5), (6, 6), Mover::default(), true),
         "a door beside, on the open grid"
     );
 }

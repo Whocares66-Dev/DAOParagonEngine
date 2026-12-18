@@ -186,7 +186,7 @@ impl WalkGrid {
     /// - slot +8 (0x00A45AA0) is the octile distance in cells, the heuristic and the step's cost both (1 an orthogonal
     ///   step, 1.5 a diagonal); the neighbour order (0x00A461A0, which decides ties) is the one in the loop, and a
     ///   diagonal is taken only if both its orthogonal neighbours were accepted and neither is of kind 7
-    ///   ([`WalkGrid::step_ok`] and the loop).
+    ///   ([`WalkGrid::fine_steps`] and the loop).
     pub(crate) fn fine_search(
         &self,
         start: (i32, i32),
@@ -237,15 +237,12 @@ impl WalkGrid {
                 break;
             }
             let here = f32::from(current.g2) * 0.5;
-            // GetSuccessors' order (0x00A461A0; the node word's high half is the column x, the low the row y): (x+1,
-            // y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
-            // (row, column) with the row along y.
-            for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            for ((nr, nc), allowed) in self.fine_steps((r, c), m, penalties) {
                 'neighbour: {
-                    let (nr, nc) = (r + dr, c + dc);
-                    if !self.step_ok((r, c), (nr, nc), m, penalties) {
+                    if !allowed {
                         break 'neighbour;
                     }
+                    let (dr, dc) = (nr - r, nc - c);
                     let (next, inserted) = table.get_or_insert(cell_id(nr, nc), nodes.len() as u32);
                     if !inserted && open.state(next) == HeapState::Closed {
                         break 'neighbour;
