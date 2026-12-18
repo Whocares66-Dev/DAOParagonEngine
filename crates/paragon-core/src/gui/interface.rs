@@ -1,6 +1,6 @@
 use super::quickbar::Quickbar;
 use super::{FloatyRequest, GameMode, MovieMode, Popup, PregameData, mode_effects, panels, script_commands, views};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// A row of the general scoreboard (`AddGeneralScoreboardEntry` 0x00663210, scene 0x18's entry of 0xD0 bytes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +96,11 @@ pub struct Interface {
     pub selected_char: Option<u32>,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
     pub achievements: HashSet<i32>,
+    /// Newly granted records waiting for the notification scene, in grant order. Restoring a profile stays silent.
+    pub pending_achievements: VecDeque<i32>,
+    /// Local grants have a timestamp. Imported awards can have a date string only.
+    pub achievement_dates: BTreeMap<i32, u64>,
+    pub seen_achievements: BTreeSet<i32>,
     pub achievement_names: HashSet<String>,
     pub achievement_counts: HashMap<i32, i32>,
     /// Whether a cheat was used, the game's completion (0 to 100) and whether it is paused.
@@ -410,6 +415,9 @@ impl Interface {
     /// profile gave and the profile does not have is not kept (the profile was written from a world that began with
     /// them).
     pub fn set_achievements(&mut self, names: &[String], ids: &[i32], counts: &[(i32, i32)]) {
+        self.pending_achievements.clear();
+        self.achievement_dates.clear();
+        self.seen_achievements.clear();
         self.achievement_names.clear();
         self.achievement_names.extend(names.iter().cloned());
         self.achievements.clear();
@@ -433,7 +441,15 @@ impl Interface {
     /// +0x10C, which `GetHasAchievementByID` and `GetHasAchievement` both read); whether it was not yet unlocked.
     pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {
         self.achievement_names.insert(name);
-        self.achievements.insert(id)
+        let new = self.achievements.insert(id);
+        if new {
+            self.pending_achievements.push_back(id);
+            if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                self.achievement_dates.insert(id, now.as_secs());
+            }
+            self.seen_achievements.remove(&id);
+        }
+        new
     }
 }
 
@@ -459,6 +475,9 @@ impl Default for Interface {
             quickbar_cursor: HashMap::new(),
             selected_char: None,
             achievements: HashSet::new(),
+            pending_achievements: VecDeque::new(),
+            achievement_dates: BTreeMap::new(),
+            seen_achievements: BTreeSet::new(),
             achievement_names: HashSet::new(),
             achievement_counts: HashMap::new(),
             cheat_used: false,

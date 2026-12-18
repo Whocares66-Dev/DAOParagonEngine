@@ -8,12 +8,12 @@
 //! beside its saves (`Profile.json`, [`profile_file`]): the player's original profile is never written, and the blob's
 //! encoding (the online SDK's offline awards, DAOLib dev/SAVES.md "Achievements and the profile") is not Paragon's to
 //! produce. A start reads the original first (`scripting::seed_achievements`) and then this file, which has everything
-//! the original gave and what play added since, so it replaces what the original gave. The New flag and the date are
-//! not kept: only the community achievements panel reads them (`GUIAchievementInfo::Init` 0x00622A00, the online
-//! services the ledger leaves out), nor is the account name (`default`).
+//! the original gave and what play added since, so it replaces what the original gave. Player Profile uses the timestamps and seen flags of local
+//! awards. Profile files from before these fields remain readable. No account name is kept.
 
 use paragon_core::gui::Interface;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::warn;
@@ -31,13 +31,23 @@ pub struct OwnProfile {
     /// Each achievement's count by row (`IncrementAchievementCountByID`, `GetAchievementCountByID`).
     #[serde(default)]
     pub counts: Vec<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dates: BTreeMap<i32, u64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub seen: BTreeSet<i32>,
 }
 
 impl OwnProfile {
     /// What the script world holds now.
     pub fn of(ui: &Interface) -> Self {
         let (names, ids, counts) = ui.achievements_sorted();
-        Self { names, ids, counts }
+        Self {
+            names,
+            ids,
+            counts,
+            dates: ui.achievement_dates.clone(),
+            seen: ui.seen_achievements.clone(),
+        }
     }
 
     /// Gives the script world what the profile holds: the sets are the profile's, not added to it, so an achievement
@@ -45,6 +55,8 @@ impl OwnProfile {
     /// began with them).
     pub fn apply(&self, ui: &mut Interface) {
         ui.set_achievements(&self.names, &self.ids, &self.counts);
+        ui.achievement_dates.clone_from(&self.dates);
+        ui.seen_achievements.clone_from(&self.seen);
     }
 
     /// The profile in `path`; none where there is no file or it cannot be read (the original's seeds the world then).
@@ -113,7 +125,8 @@ mod tests {
         let mut ui = Interface::default();
         ui.achievement_names.insert("ACH_BEGIN".into());
         ui.achievement_names.insert("ACH_FIRST_BLOOD".into());
-        ui.achievements.insert(3);
+        assert!(ui.unlock_achievement(3, "ACH_FIRST_BLOOD".into()));
+        ui.seen_achievements.insert(3);
         ui.achievement_counts.insert(3, 12);
         OwnProfile::of(&ui).write(&path).expect("written");
         let read = OwnProfile::read(&path).expect("read");
@@ -121,6 +134,11 @@ mod tests {
         later.achievement_names.insert("FROM_THE_ORIGINAL".into());
         read.apply(&mut later);
         assert_eq!(later.achievement_names, ui.achievement_names);
+        assert!(later.pending_achievements.is_empty());
+        assert_eq!(later.achievement_dates[&3], ui.achievement_dates[&3]);
+        assert!(later.seen_achievements.contains(&3));
+        assert!(!later.unlock_achievement(3, "ACH_FIRST_BLOOD".into()));
+        assert!(later.pending_achievements.is_empty());
         assert_eq!(later.achievements, ui.achievements);
         assert_eq!(later.achievement_counts, ui.achievement_counts);
         // A second write replaces the first and leaves no staging file.
