@@ -4,7 +4,7 @@ use super::reactions::{EVADE_V1, EVADE_V2};
 use crate::animation::trees::TreeSet;
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::math::TOLERANCE;
-use crate::tables::anim_base;
+use crate::tables::{abi_base, anim_base};
 use crate::world::game::Data;
 use std::collections::{HashMap, HashSet};
 
@@ -226,16 +226,14 @@ pub fn blend_length(step_ms: i32, code: f32) -> i32 {
     step_ms.wrapping_mul(percent) / (0x14 * 0x5)
 }
 
-/// The rows a creature about to begin a command must have clips for, first of each chain the exe's sub-action follows
-/// (a PlayAnimation's row; an ability's conjure and cast rows, its CastAnim, the talents' `sw_tal_*` among them, which
-/// the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
-pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32> {
-    if play_animation {
-        vec![first]
-    } else {
-        crate::game::combat::ability::AbilityRow::read(data, first)
-            .map_or_default(|r| vec![r.conjure_anim, r.cast_anim])
-    }
+/// Animation chains to preload while an ability is current. The cast command
+/// validates its full row separately. Without the weapon set's cast clips,
+/// hurlocks stood still through Shield Bash and Assault (#304).
+pub fn ability_start_rows(data: &dyn Data, ability: i32) -> [i32; 2] {
+    [
+        abi_base::conjure_anim(data, ability).unwrap_or(0),
+        abi_base::cast_anim(data, ability).unwrap_or(0),
+    ]
 }
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts

@@ -16,7 +16,7 @@ use crate::world::game::Data;
 /// (`EndShared` 0x00746900). A use that ends in success keeps its effect until the effect's own time is out
 /// ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
 pub(crate) fn remove_conjure_visual(game: &mut Game<'_>, object: u32, ability: i32) {
-    let row = crate::game::combat::ability::AbilityRow::read(game.tables, ability).map_or(0, |r| r.conjure_vfx);
+    let row = crate::tables::abi_base::conjure_vfx(game.tables, ability).unwrap_or(0);
     if row != 0 {
         engine_adds::remove_visual_effects(game, object, row, ability);
     }

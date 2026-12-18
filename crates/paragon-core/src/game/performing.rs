@@ -15,7 +15,7 @@ mod trees;
 
 pub use clips::{
     BLEND_CODE_FIFTH, BLEND_CODE_TWENTIETH, CASTS, ClipCache, DEAD, DEATHBLOW_DEFAULT_CAST, DEATHS, DIE, PAUSE_ROW,
-    TWITCHES, blend_length, disables_look_at, own_clip, row_transition, start_rows,
+    TWITCHES, ability_start_rows, blend_length, disables_look_at, own_clip, row_transition,
 };
 pub use layers::{
     OVERLAY_BLEND, OVERLAYS, WEAPON_BLEND, fade_out_finished_animation, fade_overlay, is_animation_active,

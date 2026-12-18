@@ -8,12 +8,11 @@ use crate::world::game::Data;
 pub const MAX_RANGE: f32 = 60.0;
 
 /// The columns of an ability's abi_* row the engine reads to carry it out.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AbilityRow {
     pub id: i32,
     /// 1 talent, 2 spell, 3 skill, 4 item (`ABILITY_TYPE_*`).
     pub ability_type: i32,
-    pub cost: f32,
     pub target_type: i32,
     /// Its ranges.gda row; 0 for melee reach.
     pub range: i32,
@@ -47,7 +46,6 @@ impl AbilityRow {
         let ability_type = abi_base::ability_type(data, ability)?;
         let target_type = abi_base::target_type(data, ability)?;
         let range = abi_base::range(data, ability)?;
-        let cost = abi_base::cost(data, ability);
         let speed = abi_base::speed(data, ability);
         let conjure_anim = abi_base::conjure_anim(data, ability);
         let cast_anim = abi_base::cast_anim(data, ability);
@@ -58,7 +56,6 @@ impl AbilityRow {
             ability_type,
             target_type,
             range,
-            cost,
             speed: speed.unwrap_or(0),
             conjure_anim: conjure_anim.unwrap_or(0),
             cast_anim: cast_anim.unwrap_or(0),
