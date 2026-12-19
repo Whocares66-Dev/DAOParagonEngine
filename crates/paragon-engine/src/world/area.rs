@@ -30,7 +30,8 @@ impl KeptAreas {
     }
 }
 
-/// Resolve an arrival from the areas in memory, the saved area, or its templates, in that order.
+/// Resolve an arrival from the areas in memory, the already-overlaid background area, the saved area,
+/// or its templates, in that order.
 pub(super) fn prepare_arrival(
     In(mut area): In<Area>,
     interface: Res<Interface>,
@@ -43,13 +44,20 @@ pub(super) fn prepare_arrival(
         info!("area {} entered as the list in memory keeps it", kept.area.tag);
         return kept.area.clone();
     }
-    let detail = interface.graphics_detail_level;
-    if let Some(saved) = saves.area(&area.tag) {
-        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
-        area.saved_file = saves.raw_file().cloned();
+    // Background area prep already applied the save overlay or graphics-detail creature filter
+    // (`apply_saved_or_select` always sets `min_importance`), avoiding a second main-thread overlay pass.
+    if area.min_importance.is_some() {
+        if area.saved_id.is_some() {
+            info!("area {} built from the save tree", area.tag);
+        }
+        return area;
+    }
+    if area.apply_saved_or_select(
+        saves.area_ref(&area.tag),
+        saves.raw_file().cloned(),
+        interface.graphics_detail_level,
+    ) {
         info!("area {} built from the save tree", area.tag);
-    } else {
-        area.select_creatures(detail);
     }
     area
 }

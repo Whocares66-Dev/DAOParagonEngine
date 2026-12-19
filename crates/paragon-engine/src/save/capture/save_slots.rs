@@ -8,8 +8,9 @@ use bevy::prelude::*;
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{autosave_name, autosave_slot_of, post_campaign_name, slot_prefix};
 use paragon_core::world::World as RulesWorld;
-pub use paragon_data::save::capture::save_slots::{last_played_file, set_last_played_game};
+pub use paragon_data::save::capture::save_slots::set_last_played_game;
 use paragon_formats::save::Save;
+use std::path::{Path, PathBuf};
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
@@ -106,27 +107,36 @@ fn worker_hero_place(world: &mut World, save_kind: i32) -> Option<([f32; 3], [f3
 /// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does
 /// (`HandleMessage_SaveGameMessage` 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
+///
+/// In vanilla, kind 3 bypasses `CanSaveOrLoad()`. Because Paragon writes saves asynchronously on a background thread,
+/// if `Saving::busy()` is still true we leave `post_campaign_save_asked` set so it retries on the next frame as soon
+/// as the in-flight save completes instead of dropping the post-campaign save.
 pub fn post_campaign_save(world: &mut World) {
-    let Some(mut ui) = world.get_resource_mut::<Interface>() else {
+    if !world
+        .get_resource::<Interface>()
+        .is_some_and(|ui| ui.post_campaign_save_asked)
+    {
+        return;
+    }
+    let Some(saving) = world.get_resource::<crate::save::saving::Saving>() else {
+        world.resource_mut::<Interface>().post_campaign_save_asked = false;
         return;
     };
-    if !ui.post_campaign_save_asked {
+    if saving.busy() {
         return;
     }
-    ui.post_campaign_save_asked = false;
-    if world.contains_resource::<crate::save::saving::Saving>() {
-        let file = post_campaign_name(save_character(world));
-        // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
-        // slot.
-        crate::save::saving::ask(
-            world,
-            paragon_core::save::ask::SaveKind::PostCampaign.number(),
-            -1,
-            paragon_core::save::ask::SINGLE_SAVE_SLOT,
-            |_| file,
-            String::new(),
-        );
-    }
+    world.resource_mut::<Interface>().post_campaign_save_asked = false;
+    let file = post_campaign_name(save_character(world));
+    // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
+    // slot.
+    crate::save::saving::ask(
+        world,
+        paragon_core::save::ask::SaveKind::PostCampaign.number(),
+        -1,
+        paragon_core::save::ask::SINGLE_SAVE_SLOT,
+        |_| file,
+        String::new(),
+    );
 }
 
 /// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on,
@@ -152,12 +162,14 @@ pub fn autosave(world: &mut World) {
         return;
     }
     let character = crate::save::savewrite::current_hero_folder(world);
+    let saves_dir = crate::settings::Settings::in_world(world).saves_dir.clone();
     // The proxy's +0x7C as its listing leaves it (0x006D0A50).
     let kind = paragon_core::save::ask::SaveKind::Auto.number();
     let prefix = slot_prefix(kind);
     let slot = autosave_slot_of(|slot| {
         let folder = character.as_deref()?;
-        let file = paragon_assets::save::find_save(&format!("own:{folder}/{prefix}{slot}"))?;
+        let file =
+            paragon_data::save::savegame::save_path_in(&format!("own:{folder}/{prefix}{slot}"), saves_dir.as_deref())?;
         std::fs::metadata(file).and_then(|m| m.modified()).ok()
     });
     crate::save::saving::ask_with_file(
@@ -177,10 +189,153 @@ fn save_character(world: &World) -> &str {
         .map_or("", |hero| hero.name.text.as_deref().unwrap_or(&hero.tag))
 }
 
-/// A game saved or loaded becomes the last played (the save's and the load's own step, as the engine's):
-/// [`set_last_played_game`] on Paragon's own file, a failure logged and the save or load carried on.
-pub fn remember_played(load: &str) {
-    if let Err(e) = set_last_played_game(&last_played_file(), load) {
+/// Paragon's own saves root directory, honoring an explicit `Settings::saves_dir` override when set
+/// and falling back to [`paragon_assets::save::own_saves_dir`].
+pub(crate) fn saves_dir_from(override_dir: Option<&Path>) -> PathBuf {
+    override_dir.map_or_else(paragon_assets::save::own_saves_dir, Path::to_path_buf)
+}
+
+/// Paragon's own `Characters` directory, honoring an explicit `Settings::saves_dir` override when set.
+pub(crate) fn own_characters_dir_from(override_dir: Option<&Path>) -> PathBuf {
+    saves_dir_from(override_dir).join("Characters")
+}
+
+/// Paragon's own `Characters` directory for `world` (`Settings::saves_dir/Characters` or `own_characters_dir()`).
+#[cfg(feature = "gui")]
+pub(crate) fn own_characters_dir_in(world: &World) -> PathBuf {
+    own_characters_dir_from(crate::settings::Settings::in_world(world).saves_dir.as_deref())
+}
+
+/// Path to Paragon's `last_played` file, honoring an explicit `Settings::saves_dir` override when set.
+pub(crate) fn last_played_file_from(override_dir: Option<&Path>) -> PathBuf {
+    saves_dir_from(override_dir).join("last_played")
+}
+
+/// Path to Paragon's `last_played` file for `world`.
+#[cfg(feature = "gui")]
+pub(crate) fn last_played_file_in(world: &World) -> PathBuf {
+    last_played_file_from(crate::settings::Settings::in_world(world).saves_dir.as_deref())
+}
+
+/// Records `load` as the last played game under `saves_dir` (or Paragon's default saves dir when `None`),
+/// logging any I/O failure without interrupting the save or load.
+pub(crate) fn remember_played_in(saves_dir: Option<&Path>, load: &str) {
+    if let Err(e) = set_last_played_game(&last_played_file_from(saves_dir), load) {
         bevy::log::warn!("last played: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::save::saving::{Saving, ask};
+    use paragon_core::game_modes::game_mode_controller::GameModeController;
+    use paragon_core::game_modes::game_mode_loading::LoadingRequest;
+    use paragon_core::gui::{GameMode, ModeData};
+    use paragon_core::save::ask::SaveKind;
+
+    fn test_world() -> World {
+        let mut world = World::new();
+        let mut rules = RulesWorld::default();
+        rules
+            .ecs_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        crate::scripting::rules::rules_into(&mut world, rules);
+        world.insert_resource(crate::scripting::ScriptCache::default());
+        world.insert_resource(Saving::default());
+        world
+    }
+
+    /// INV53-D5: `post_campaign_save` must not drop a queued post-campaign save when an async save is
+    /// still in flight (`Saving::busy()`); it keeps `post_campaign_save_asked` set and schedules the
+    /// `PostCampaign` save as soon as `Saving` becomes idle.
+    #[test]
+    fn post_campaign_save_retries_once_saving_is_idle() {
+        let mut world = test_world();
+
+        // Start an ordinary manual save so `Saving::busy()` is true.
+        assert!(ask(
+            &mut world,
+            SaveKind::Manual.number(),
+            1,
+            1,
+            paragon_core::gui::panels::saves::stem,
+            "InFlight".into(),
+        ));
+        assert!(world.resource::<Saving>().busy());
+
+        // Script requests a post-campaign save while the manual save is still busy.
+        world.resource_mut::<Interface>().post_campaign_save_asked = true;
+        post_campaign_save(&mut world);
+        assert!(
+            world.resource::<Interface>().post_campaign_save_asked,
+            "post-campaign save request must stay pending while Saving is busy"
+        );
+        let pending_kind = world
+            .resource::<GameModeController>()
+            .requests()
+            .iter()
+            .filter_map(|r| match &r.data {
+                Some(ModeData::Loading(LoadingRequest::Save(asked))) => Some(asked.kind),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(pending_kind, [SaveKind::Manual]);
+
+        // Once the in-flight save finishes and `Saving` is no longer busy, the next tick schedules PostCampaign.
+        world.insert_resource(Saving::default());
+        assert!(!world.resource::<Saving>().busy());
+        post_campaign_save(&mut world);
+        assert!(
+            !world.resource::<Interface>().post_campaign_save_asked,
+            "post-campaign flag clears once scheduled"
+        );
+        assert!(world.resource::<Saving>().busy());
+        let scheduled = world
+            .resource::<GameModeController>()
+            .requests()
+            .back()
+            .and_then(|r| match &r.data {
+                Some(ModeData::Loading(LoadingRequest::Save(asked))) => Some(asked.kind),
+                _ => None,
+            });
+        assert_eq!(scheduled, Some(SaveKind::PostCampaign));
+    }
+
+    /// INV53-C9: `autosave` probes existing `AutoSave_<n>` slots under `Settings::saves_dir` when overridden,
+    /// rather than always falling back to `own_characters_dir()`.
+    #[test]
+    fn autosave_honors_settings_saves_dir_when_picking_slot() {
+        let root = std::env::temp_dir().join(format!("paragon-autosave-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let slot1 = root.join("Characters/TestHero/Saves/AutoSave_1");
+        std::fs::create_dir_all(&slot1).unwrap();
+        std::fs::write(slot1.join("savegame.das"), b"DAS").unwrap();
+
+        let mut world = test_world();
+        world.insert_resource(crate::settings::Settings {
+            saves_dir: Some(root.clone()),
+            ..Default::default()
+        });
+        world.insert_resource(crate::save::savewrite::HeroFolder(Some("TestHero".into())));
+        world.resource_mut::<Interface>().autosave_asked = true;
+
+        autosave(&mut world);
+
+        let scheduled_slot = world
+            .resource::<GameModeController>()
+            .requests()
+            .back()
+            .and_then(|r| match &r.data {
+                Some(ModeData::Loading(LoadingRequest::Save(asked))) => Some((asked.kind, asked.slot)),
+                _ => None,
+            });
+        assert_eq!(
+            scheduled_slot,
+            Some((SaveKind::Auto, 2)),
+            "AutoSave_1 exists under Settings::saves_dir, so autosave must pick AutoSave_2"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

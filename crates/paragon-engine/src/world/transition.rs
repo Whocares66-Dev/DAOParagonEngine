@@ -19,9 +19,9 @@ mod tests;
 
 use crate::movement::walk::grid_overlay::{PreparedWalkGrid, PreparsedWalkGrid};
 use crate::save::savegame::loading::{
-    LoadOutcome, LoadTracker, PendingLoad, PendingSaveName, fail_game_load, finish_save_load,
-    new_game_area_list_and_finish, new_game_module_and_player, spawn_save_background_prep, switch_campaign_if_needed,
-    teardown_and_level_from_save, validate_opened_save_module,
+    LoadOutcome, LoadTracker, PendingLoad, fail_game_load, finish_save_load, new_game_area_list_and_finish,
+    new_game_module_and_player, spawn_hero_character, spawn_prepared_level, spawn_save_background_prep,
+    switch_campaign_if_needed, teardown_and_level_from_save, validate_opened_save_module,
 };
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
@@ -34,7 +34,7 @@ use bevy::ecs::entity_disabling::Disabled;
 use bevy::ecs::query::{Allow, QueryFilter};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, Task, block_on};
-use loading::{LoadJob, LoadStep, SCREEN_WAIT_FRAMES, classify_area_transition};
+use loading::{ActiveLoadGate, LoadJob, LoadStep, SCREEN_WAIT_FRAMES, classify_area_transition};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadRoutine;
 use paragon_core::gui::mode_effects::{FAIL_BAD_SAVE, FAIL_LOAD_AREA, LoadKind};
@@ -244,13 +244,8 @@ pub(crate) fn insert_test_active_load(world: &mut World) {
     );
 }
 
-enum StepOutcome {
-    Continue,
-    Finished,
-}
-
 /// Dispatch and advance the multi-frame phased loading routines that replace the scene and its world graph.
-fn run_world_load(world: &mut World) {
+pub(crate) fn run_world_load(world: &mut World) {
     let sync = crate::settings::Settings::in_world(world).load_sync;
     if !world.contains_resource::<ActiveLoad>() {
         begin_world_load(world);
@@ -261,22 +256,6 @@ fn run_world_load(world: &mut World) {
         }
     } else if world.contains_resource::<ActiveLoad>() {
         step_active_load(world, false);
-    }
-}
-
-/// Drive a save load or new game load synchronously to completion through the unified phased state machine.
-#[cfg(test)]
-pub(crate) fn run_game_load_sync(world: &mut World) {
-    if !world.contains_resource::<ActiveLoad>() {
-        let kind = world.resource::<Interface>().loading_kind;
-        if kind == LoadKind::NewGame as i32 {
-            begin_new_game_load(world);
-        } else {
-            begin_save_load(world);
-        }
-    }
-    while world.contains_resource::<ActiveLoad>() {
-        step_active_load(world, true);
     }
 }
 
@@ -303,15 +282,9 @@ fn set_screen_next(world: &mut World, next: LoadScreenKind) {
     }
 }
 
-#[cfg(feature = "remote")]
 fn insert_active_load(world: &mut World, job: LoadJob, step: LoadStep) {
-    let gate = crate::remote::status::LoadGate::open(world);
+    let gate = ActiveLoadGate::open(world);
     world.insert_resource(ActiveLoad { job, step, gate });
-}
-
-#[cfg(not(feature = "remote"))]
-fn insert_active_load(world: &mut World, job: LoadJob, step: LoadStep) {
-    world.insert_resource(ActiveLoad { job, step });
 }
 
 /// Start an area transition (`UpdateAreaTransition` 0x006C7380): reject same-area no-ops immediately,
@@ -367,21 +340,15 @@ fn begin_save_load(world: &mut World) {
     let request_id = world
         .get_resource_mut::<LoadTracker>()
         .and_then(|mut t| t.take_pending());
-    let loaded = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take());
-    let name = loaded
-        .as_ref()
-        .map(|game| game.name.clone())
-        .or_else(|| world.get_resource_mut::<PendingSaveName>().and_then(|mut p| p.0.take()));
-    if let Some(name) = name {
+    if let Some(target) = world.remove_resource::<PendingLoad>() {
         set_screen_next(world, LoadScreenKind::Town);
-        let cosave_path = crate::save::savegame::save_path(&name);
+        let cosave_path = crate::save::savegame::save_path_in(world, target.name());
         insert_active_load(
             world,
             LoadJob::GameLoad {
                 request_id,
-                name,
                 cosave_path,
-                loaded,
+                target,
             },
             LoadStep::WaitForScreen { rendered_frames: 0 },
         );
@@ -406,7 +373,7 @@ fn begin_new_game_load(world: &mut World) {
 }
 
 fn step_active_load(world: &mut World, sync: bool) {
-    let Some(mut active) = world.remove_resource::<ActiveLoad>() else {
+    let Some(active) = world.remove_resource::<ActiveLoad>() else {
         return;
     };
     // If an interrupting mode (e.g. a request taken during `LoadPhase::NewSave`) moved the controller out of
@@ -422,13 +389,13 @@ fn step_active_load(world: &mut World, sync: bool) {
         if let Some(mut interface) = world.get_resource_mut::<Interface>() {
             interface.loading.interruptible = false;
         }
-        loading::finish_active_load(active, world);
+        ActiveLoadGate::close(active.gate, world);
         return;
     }
-    let outcome = advance_load_step(world, &mut active.job, &mut active.step, sync);
-    match outcome {
-        StepOutcome::Continue => world.insert_resource(active),
-        StepOutcome::Finished => loading::finish_active_load(active, world),
+    let ActiveLoad { job, step, gate } = active;
+    match advance_load_step(world, job, step, sync) {
+        Some((job, step)) => world.insert_resource(ActiveLoad { job, step, gate }),
+        None => ActiveLoadGate::close(gate, world),
     }
 }
 
@@ -453,73 +420,67 @@ fn switch_save_campaign(world: &mut World, request_id: Option<u64>, name: &str, 
     true
 }
 
-fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, sync: bool) -> StepOutcome {
+fn advance_load_step(world: &mut World, mut job: LoadJob, step: LoadStep, sync: bool) -> Option<(LoadJob, LoadStep)> {
     match step {
-        LoadStep::WaitForScreen { rendered_frames } => {
-            if !wait_for_screen(world, rendered_frames, sync) {
-                return StepOutcome::Continue;
+        LoadStep::WaitForScreen { mut rendered_frames } => {
+            if !wait_for_screen(world, &mut rendered_frames, sync) {
+                return Some((job, LoadStep::WaitForScreen { rendered_frames }));
             }
-            match job {
-                LoadJob::AreaTransition { tag, .. } => {
-                    *step = LoadStep::BackgroundPrep {
-                        task: spawn_area_background_prep(world, tag),
-                    };
-                    StepOutcome::Continue
-                }
-                LoadJob::GameLoad {
-                    request_id,
-                    name,
-                    loaded,
-                    ..
-                } => {
-                    let Some(loaded) = loaded.as_ref() else {
-                        let save_name = name.clone();
-                        *step = LoadStep::OpenSave {
+            let next_step = match &job {
+                LoadJob::AreaTransition { tag, .. } => LoadStep::BackgroundPrep {
+                    task: spawn_area_background_prep(world, tag),
+                },
+                LoadJob::GameLoad { request_id, target, .. } => match target {
+                    PendingLoad::ByName(save_name) => {
+                        let save_name = save_name.clone();
+                        let saves_dir = crate::settings::Settings::in_world(world).saves_dir.clone();
+                        LoadStep::OpenSave {
                             task: ComputeTaskPool::get_or_init(Default::default).spawn(async move {
-                                paragon_assets::profile::on_pool(|| crate::save::savegame::open(&save_name))
+                                paragon_assets::profile::on_pool(|| {
+                                    crate::save::savegame::open_with_saves_dir(&save_name, saves_dir.as_deref())
+                                })
                             }),
-                        };
-                        return StepOutcome::Continue;
-                    };
-                    if !switch_save_campaign(world, *request_id, name, &loaded.save.campaign.resource) {
-                        return StepOutcome::Finished;
+                        }
                     }
-                    *step = LoadStep::BackgroundPrep {
-                        task: spawn_save_background_prep(world, loaded),
-                    };
-                    StepOutcome::Continue
-                }
+                    PendingLoad::Opened(loaded) => {
+                        if !switch_save_campaign(world, *request_id, &loaded.name, &loaded.save.campaign.resource) {
+                            return None;
+                        }
+                        LoadStep::BackgroundPrep {
+                            task: spawn_save_background_prep(world, loaded),
+                        }
+                    }
+                },
                 LoadJob::NewGame => {
-                    *step = LoadStep::NewGameModuleAndPlayer;
-                    if !sync {
+                    if sync {
+                        LoadStep::NewGameModuleAndPlayer
+                    } else {
                         // Run steps 1..0xC (`LoadPhase::NewSave`) immediately after screen wait, then yield one frame
                         // before `LoadPhase::AreaList` so `interruptible` is observable across a frame boundary.
                         if !new_game_module_and_player(world) {
-                            return StepOutcome::Finished;
+                            return None;
                         }
-                        *step = LoadStep::NewGameAreaListAndFinish;
+                        LoadStep::NewGameAreaListAndFinish
                     }
-                    StepOutcome::Continue
                 }
-            }
-        }
-        LoadStep::OpenSave { task } => {
-            if !sync && !task.is_finished() {
-                return StepOutcome::Continue;
-            }
-            let opened = block_on(task);
-            let LoadJob::GameLoad {
-                request_id,
-                name,
-                loaded,
-                ..
-            } = job
-            else {
-                return StepOutcome::Finished;
             };
+            Some((job, next_step))
+        }
+        LoadStep::OpenSave { mut task } => {
+            if !sync && !task.is_finished() {
+                return Some((job, LoadStep::OpenSave { task }));
+            }
+            let opened = block_on(&mut task);
+            let LoadJob::GameLoad { request_id, target, .. } = &mut job else {
+                return None;
+            };
+            let name = target.name().to_owned();
             let opened = match opened {
                 Ok(opened) => opened,
                 Err(e) => {
+                    if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+                        interface.add_in_load.clear();
+                    }
                     if let Some(talks) = world
                         .get_resource::<crate::conversation::dialogue::talks::Talks>()
                         .cloned()
@@ -543,7 +504,7 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                         },
                     );
                     error!("save screen: loading {name}: {e}");
-                    return StepOutcome::Finished;
+                    return None;
                 }
             };
             if let Err(e) = validate_opened_save_module(world, &opened) {
@@ -559,58 +520,48 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                     },
                 );
                 error!("save screen: loading {name}: {e}");
-                return StepOutcome::Finished;
+                return None;
             }
-            if !switch_save_campaign(world, *request_id, name, &opened.save.campaign.resource) {
-                return StepOutcome::Finished;
+            if !switch_save_campaign(world, *request_id, &name, &opened.save.campaign.resource) {
+                return None;
             }
             // Flip `front_end = 2` only after `.das` parsing, module validation, and campaign switch succeed.
             #[cfg(feature = "gui")]
             crate::ui::saves::into_game(world);
             let prep_task = spawn_save_background_prep(world, &opened);
-            *loaded = Some(opened);
-            *step = LoadStep::BackgroundPrep { task: prep_task };
-            StepOutcome::Continue
+            *target = PendingLoad::Opened(opened);
+            Some((job, LoadStep::BackgroundPrep { task: prep_task }))
         }
-        LoadStep::BackgroundPrep { task } => {
+        LoadStep::BackgroundPrep { mut task } => {
             if !sync && !task.is_finished() {
-                return StepOutcome::Continue;
+                return Some((job, LoadStep::BackgroundPrep { task }));
             }
-            let prepared = block_on(task);
+            let prepared = block_on(&mut task);
             match job {
                 LoadJob::AreaTransition {
                     tag,
                     waypoint,
                     same_list,
                     started,
-                } => finish_area_transition(world, tag, waypoint, *same_list, *started, prepared),
+                } => finish_area_transition(world, &tag, &waypoint, same_list, started, prepared),
                 LoadJob::GameLoad {
                     request_id,
-                    name,
                     cosave_path,
-                    loaded,
-                } => finish_save_load_job(
-                    world,
-                    *request_id,
-                    name,
-                    cosave_path.as_deref(),
-                    loaded.take(),
-                    prepared,
-                ),
+                    target,
+                } => finish_save_load_job(world, request_id, cosave_path.as_deref(), target, prepared),
                 LoadJob::NewGame => {}
             }
-            StepOutcome::Finished
+            None
         }
         LoadStep::NewGameModuleAndPlayer => {
             if !new_game_module_and_player(world) {
-                return StepOutcome::Finished;
+                return None;
             }
-            *step = LoadStep::NewGameAreaListAndFinish;
-            StepOutcome::Continue
+            Some((job, LoadStep::NewGameAreaListAndFinish))
         }
         LoadStep::NewGameAreaListAndFinish => {
             new_game_area_list_and_finish(world);
-            StepOutcome::Finished
+            None
         }
     }
 }
@@ -671,29 +622,39 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
         .get_resource::<paragon_core::world::state::object_table::Objects>()
         .zip(world.get_resource::<crate::world::area::KeptAreas>())
         .is_some_and(|(table, kept)| kept.find(table, tag, |e| world.get(e)).is_some());
-    let saved_area = if has_kept_area {
-        None
+    let (saved_area, raw_file) = if has_kept_area {
+        (None, None)
     } else {
-        world
-            .get_resource::<crate::save::savegame::SaveTree>()
-            .and_then(|t| t.area(tag))
+        let tree = world.get_resource::<crate::save::savegame::SaveTree>();
+        (tree.and_then(|t| t.area(tag)), tree.and_then(|t| t.raw_file().cloned()))
     };
     let tag = tag.to_owned();
     let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     ComputeTaskPool::get_or_init(Default::default).spawn(async move {
         paragon_assets::profile::on_pool(move || {
-            let area = crate::world::area::Area::read(&install, &tag)?;
+            let mut area = crate::world::area::Area::read(&install, &tag)?;
+            // Overlay the saved area (or filter by graphics detail) once off-thread so `prepare_arrival`
+            // does not re-read `SaveTree` and re-overlay on the main thread. Same-list returns reuse
+            // `KeptAreas`, and if the `.are`'s internal tag differs from `tag` we leave `min_importance`
+            // unset so `prepare_arrival` resolves against `area.tag`.
+            if !has_kept_area && area.tag.eq_ignore_ascii_case(&tag) {
+                area.apply_saved_or_select(saved_area.as_ref(), raw_file, detail);
+            }
             let mut prepared =
                 PreparedAreaLoad::prepare_level(&install, definitions.as_deref(), area, collision_enabled)?;
-            // Same-list returns reuse kept ECS objects. Arrival still needs the original, unmodified area.
             if !has_kept_area && let Some(defs) = definitions.as_deref() {
-                let mut preview = prepared.area.clone();
-                if let Some(saved) = saved_area.as_ref() {
-                    crate::save::savegame::area_overlay::overlay_area(&mut preview, saved, detail);
+                if prepared.area.min_importance.is_some() {
+                    prepared.area_assets = Some(area_contents::prepare_area_assets_off_thread(
+                        &install,
+                        defs,
+                        &prepared.area,
+                    ));
                 } else {
-                    preview.select_creatures(detail);
+                    let mut preview = prepared.area.clone();
+                    preview.apply_saved_or_select(saved_area.as_ref(), None, detail);
+                    prepared.area_assets =
+                        Some(area_contents::prepare_area_assets_off_thread(&install, defs, &preview));
                 }
-                prepared.area_assets = Some(area_contents::prepare_area_assets_off_thread(&install, defs, &preview));
             }
             Ok(prepared)
         })
@@ -712,11 +673,11 @@ fn finish_area_transition(
         let mut prepared = prepared?;
         let area_assets = prepared.area_assets.take();
         // Once preparation succeeds the whole swap runs in one tick.
-        let Some(walk_grid) = area_teardown_and_level(world, tag, waypoint, same_list, prepared) else {
+        let Some(walk_grid) = area_teardown_and_level(world, tag, waypoint, same_list, prepared)? else {
             return Ok(());
         };
         let area = install_area(world, walk_grid, area_assets)?;
-        area_spawn_hero_and_place_party(world, area, tag, waypoint, same_list, started);
+        area_spawn_hero_and_place_party(world, area, tag, waypoint, same_list, started)?;
         area_contents::begin_load_steps(world);
         Ok(())
     };
@@ -729,11 +690,11 @@ fn finish_area_transition(
 fn finish_save_load_job(
     world: &mut World,
     request_id: Option<u64>,
-    name: &str,
     cosave_path: Option<&std::path::Path>,
-    loaded: Option<crate::save::savegame::LoadedGame>,
+    target: PendingLoad,
     prepared: Result<PreparedAreaLoad, String>,
 ) {
+    let name = target.name().to_owned();
     let fail = |world: &mut World, code: i32, msg: String| {
         let failure = fail_game_load(world, code);
         LoadTracker::finish_in(
@@ -753,7 +714,7 @@ fn finish_save_load_job(
             return;
         }
     };
-    let Some(loaded) = loaded else {
+    let PendingLoad::Opened(loaded) = target else {
         fail(world, FAIL_BAD_SAVE, "missing save state".into());
         return;
     };
@@ -764,10 +725,13 @@ fn finish_save_load_job(
         fail(world, code, message);
         return;
     }
+    // Unlike area transitions (which spawn the hero at `StartAt` before `party_arrives` + `begin_load_steps`),
+    // save loads run `finish_arrival` before `finish_save_load` (`spawn_character`) so `loaded_stand` draws the
+    // hero at the position left by `party_arrives` and `AREALOADSAVE_SPECIAL`.
     let install = |world: &mut World| {
         let area = install_area(world, prepared.walk_grid, prepared.area_assets)?;
         area_contents::finish_arrival(world, area);
-        finish_save_load(world, name, cosave_path)
+        finish_save_load(world, &name, cosave_path)
     };
     if let Err(e) = install(world) {
         fail(world, FAIL_LOAD_AREA, e);
@@ -791,11 +755,7 @@ fn install_area(
     if unused.is_some_and(|slot| slot.0.is_some()) {
         return Err("prepared walk grid did not match the level".into());
     }
-    if let Some(assets) = area_assets {
-        world.insert_resource(assets);
-    }
-    let built = world.run_system_cached(area_contents::build_area);
-    world.remove_resource::<PreparsedAreaAssets>();
+    let built = world.run_system_cached_with(area_contents::build_area, area_assets);
     let area = built
         .map_err(|e| format!("area: {e}"))?
         .then(|| world.resource::<crate::world::level::ShownArea>().0)
@@ -807,14 +767,14 @@ fn install_area(
     Ok(area)
 }
 
-/// Teardown and level spawn step of an area transition's atomic swap. Returns `None` if arrival acceptance failed.
+/// Teardown and level spawn step of an area transition's atomic swap. Returns `Ok(None)` if arrival acceptance failed.
 fn area_teardown_and_level(
     world: &mut World,
     tag: &str,
     waypoint: &str,
     same_list: bool,
     prepared: PreparedAreaLoad,
-) -> Option<PreparedWalkGrid> {
+) -> Result<Option<PreparedWalkGrid>, String> {
     let _phase = paragon_assets::profile::phase("change_area (self)");
     info!("area transition to {tag} at {waypoint}: level {}", prepared.area.layout);
     // A conversation's line cut let go now, its actors put back and unfrozen before the party is placed in the area
@@ -849,7 +809,7 @@ fn area_teardown_and_level(
     let failed = loading::accept_arrival(world, tag, Some(same_list));
     if let Some(failure) = failed {
         warn!("area transition to {tag}: the load failed: {:?}", failure.reason);
-        return None;
+        return Ok(None);
     }
     // The light loading's first step resets the world it leaves (`ResetWorldForLoad` 0x006C5E40, core's
     // `reset_world_for_load`): the area's own effects removed, every projectile cleared and every bark ended with its
@@ -870,14 +830,8 @@ fn area_teardown_and_level(
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
     world.insert_resource(AreaToShow(Some(area)));
-    if let Some(level_assets) = prepared.level_assets {
-        world.insert_resource(level_assets);
-    }
-    if let Err(e) = world.run_system_cached(crate::world::level::layout::spawn_level) {
-        warn!("area transition: level: {e}");
-    }
-    world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
-    Some(prepared.walk_grid)
+    spawn_prepared_level(world, prepared.level_assets)?;
+    Ok(Some(prepared.walk_grid))
 }
 
 /// For a campaign that starts directly in its `.cif` entry area without a waypoint tag (e.g. `dao_prc_lel`,
@@ -906,7 +860,7 @@ fn area_spawn_hero_and_place_party(
     waypoint: &str,
     same_list: bool,
     started: Instant,
-) {
+) -> Result<(), String> {
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
     // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: use the campaign's `.cif` entry
     // position when arriving at its `entry_area`, else the origin facing +y (0x006C7080, 0x006C7288 .. 0x006C7320:
@@ -920,11 +874,7 @@ fn area_spawn_hero_and_place_party(
     }
     let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
-    if !crate::settings::Settings::in_world(world).no_character
-        && let Err(e) = world.run_system_cached(crate::world::level::hero::spawn_character)
-    {
-        warn!("area transition: character: {e}");
-    }
+    spawn_hero_character(world)?;
     // The party placed by core's `place_party` (the engine's arrival formation, PlaceParty 0x006C73C0), the controlled
     // creature at the point and the others at their slots; the nearest safe place about each is found here, on the
     // walk grid and the ground. Each placement takes the creature out of the area it is in and puts it in this one,
@@ -973,6 +923,7 @@ fn area_spawn_hero_and_place_party(
             crate::world::level::pictures::report_pictures(stats, "after the transition");
         }
     }
+    Ok(())
 }
 
 fn despawn_matching<F: QueryFilter>(world: &mut World) {

@@ -19,7 +19,11 @@ pub fn import_hero(
         has_hero: save.hero.is_some(),
         has_party: save.party.is_some(),
     };
-    let cache = crate::scripting::ScriptCache::default();
+    let cache = world
+        .ecs()
+        .get_resource::<crate::scripting::ScriptCache>()
+        .cloned()
+        .unwrap_or_default();
     let load_hero = |w: &mut World, hero: u32| {
         let Some(hero_rec) = save.hero.as_ref() else {
             return false;

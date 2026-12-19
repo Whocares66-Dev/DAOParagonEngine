@@ -188,38 +188,6 @@ fn enable_disabled_add_ins(cx: &Cx, disabled_uids: &[String]) {
     crate::ui::content::refresh_module_info_list(&mut t, &game, profile.as_deref(), &locale);
 }
 
-/// Re-requests loading `name` after an add-in warning prompt (`0x005DAA30` answers 1 and 3), matching the sync/async
-/// dispatch in `ui::saves::jobs::run_world_jobs`.
-fn retry_pending_save_load(world: &mut World, name: &str) {
-    let sync = crate::settings::Settings::in_world(world).load_sync;
-    let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
-    if !sync && has_load_screen {
-        crate::ui::saves::close_screens(world);
-        crate::save::savegame::loading::retry_load_by_name(world, name.to_owned());
-        info!("gui: retrying async save load for {name}");
-    } else {
-        let loaded = match crate::save::savegame::open(name) {
-            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
-            Err(e) => {
-                world.resource_mut::<paragon_core::gui::Interface>().add_in_load.clear();
-                if let Some(talks) = world.get_resource::<Talks>().cloned() {
-                    world
-                        .resource_mut::<paragon_core::gui::Interface>()
-                        .load_game_from_slot_unreadable(|id| talks.string(id));
-                }
-                Err(e)
-            }
-        };
-        match loaded {
-            Ok(area) => {
-                crate::ui::saves::into_game(world);
-                info!("gui: retried load of {name} at {area}");
-            }
-            Err(e) => error!("gui: retrying load of {name}: {e}"),
-        }
-    }
-}
-
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as
 /// the engine's handler does).
 pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
@@ -232,10 +200,10 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
             GuiDialogAction::Closed | GuiDialogAction::ConfirmForceLoad => {}
             GuiDialogAction::EnableAndLoad { save, disabled_uids } => {
                 enable_disabled_add_ins(cx, &disabled_uids);
-                retry_pending_save_load(cx.world.ecs_mut(), &save);
+                crate::save::savegame::loading::dispatch_load(cx.world.ecs_mut(), save, true);
             }
             GuiDialogAction::ForceLoad { save } => {
-                retry_pending_save_load(cx.world.ecs_mut(), &save);
+                crate::save::savegame::loading::dispatch_load(cx.world.ecs_mut(), save, true);
             }
         }
         return true;
@@ -709,13 +677,10 @@ mod tests {
         let xml = std::fs::read(profile.join("Settings/AddIns.xml")).unwrap();
         let items = paragon_formats::addins::read(&xml, "en-us").unwrap();
         assert!(items.iter().find(|i| i.uid == "DAO_PRC_LEL").unwrap().enabled);
-        assert_eq!(
-            world
-                .ecs()
-                .get_resource::<crate::save::savegame::loading::PendingSaveName>()
-                .and_then(|p| p.0.as_deref()),
-            Some("own:Hero/Slot_1")
-        );
+        assert!(matches!(
+            world.ecs().get_resource::<crate::save::savegame::loading::PendingLoad>(),
+            Some(crate::save::savegame::loading::PendingLoad::ByName(name)) if name == "own:Hero/Slot_1"
+        ));
 
         let _ = std::fs::remove_dir_all(&root);
     }

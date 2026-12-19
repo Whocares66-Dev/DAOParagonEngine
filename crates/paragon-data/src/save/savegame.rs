@@ -49,7 +49,7 @@ impl SaveTree {
         self.area_ref(tag).cloned()
     }
 
-    pub(super) fn area_ref(&self, tag: &str) -> Option<&SavedArea> {
+    pub fn area_ref(&self, tag: &str) -> Option<&SavedArea> {
         self.written
             .get(&tag.to_ascii_lowercase())
             .or_else(|| self.base.as_ref()?.area(tag))
@@ -114,9 +114,33 @@ pub struct SaveFile {
     pub raw: crate::fields::SavedFile,
 }
 
+/// Resolves the on-disk `.das` file path for a save name (`<character>/<slot>` or `own:<character>/<slot>`),
+/// using `own_chars` for `own:` saves when provided instead of [`paragon_assets::save::own_characters_dir`].
+pub(crate) fn find_save_with_own_chars(name: &str, own_chars: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    if let Some(chars) = own_chars
+        && let Some(rest) = name.strip_prefix("own:")
+    {
+        let (character, slot) = rest.split_once(['/', '\\'])?;
+        if !paragon_assets::save::is_single_normal_component(character)
+            || !paragon_assets::save::is_single_normal_component(slot)
+        {
+            return None;
+        }
+        return paragon_assets::save::slot_file(&paragon_assets::save::slot_folder(chars, character, slot));
+    }
+    paragon_assets::save::find_save(name)
+}
+
+/// Resolves the on-disk `.das` file path for a save name (`<character>/<slot>` or `own:<character>/<slot>`),
+/// honoring `own_saves_dir` when set instead of [`paragon_assets::save::own_saves_dir`].
+pub fn save_path_in(name: &str, own_saves_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let own_chars = own_saves_dir.map(|dir| dir.join("Characters"));
+    find_save_with_own_chars(name, own_chars.as_deref())
+}
+
 /// Resolves the on-disk `.das` file path for a save name (`<character>/<slot>` or `own:<character>/<slot>`).
 pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
-    paragon_assets::save::find_save(name)
+    save_path_in(name, None)
 }
 
 fn parse_and_validate(
@@ -161,12 +185,18 @@ fn parse_and_validate(
     Ok((save, raw, read.picture))
 }
 
-/// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
-pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
+/// The save named by `<character>/<slot>` or `own:<character>/<slot>`, opened with an optional
+/// override for Paragon's own saves directory.
+pub fn open_in(
+    name: &str,
+    own_saves_dir: Option<&std::path::Path>,
+    remember_played: impl FnOnce(&str),
+) -> Result<SaveFile, String> {
     let _phase = paragon_assets::profile::phase("savegame::open");
-    let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let path = save_path_in(name, own_saves_dir).ok_or_else(|| format!("no save {name} in the profile"))?;
     let bytes: Arc<[u8]> = Arc::from(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
-    let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
+    let own_chars = own_saves_dir.map_or_else(paragon_assets::save::own_characters_dir, |dir| dir.join("Characters"));
+    let players = format!("{}\\", own_chars.display());
     let (save, raw, picture) = parse_and_validate(name, &path, bytes, &players)?;
     // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
     // copied to the character's, the copy's failure not looked at (0x006459A4).
@@ -179,6 +209,11 @@ pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, 
         save: Arc::new(save),
         raw,
     })
+}
+
+/// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
+pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
+    open_in(name, None, remember_played)
 }
 
 #[cfg(test)]

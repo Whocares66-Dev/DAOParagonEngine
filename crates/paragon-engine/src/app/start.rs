@@ -191,12 +191,9 @@ pub(super) fn read_area(
     };
     // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
     let detail = render::shadow::graphics_detail_from(settings.options_file.as_deref());
-    if let Some((saved, raw)) = loaded.and_then(|l| l.save.area(&area.tag).map(|s| (s, l.raw.clone()))) {
-        save::savegame::area_overlay::overlay_area(&mut area, saved, detail);
-        area.saved_file = raw;
-    } else {
-        area.select_creatures(detail);
-    }
+    let saved = loaded.and_then(|l| l.save.area(&area.tag));
+    let raw = saved.and_then(|_| loaded.and_then(|l| l.raw.clone()));
+    area.apply_saved_or_select(saved, raw, detail);
     info!(
         "area {}: level {}, {} creatures, {} placeables, {} waypoints",
         area.tag,
@@ -250,7 +247,14 @@ pub(super) fn script_world(
     let mut world = if let Some(l) = loaded {
         // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
         // built ([`super::take_the_load`]): the area's build is the load's routine, in the loading mode.
-        let mut world = l.world_with_profile(game, index, talks, (0.0, None), &profile);
+        let mut world = l.world_with_profile(
+            game,
+            index,
+            talks,
+            (0.0, None),
+            &scripting::ScriptCache::default(),
+            &profile,
+        );
         if world.interface().loading_error != 0 {
             return Err(format!("PARAGON_LOAD: failed to restore the hero of {}", l.name));
         }

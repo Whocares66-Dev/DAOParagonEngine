@@ -2,12 +2,12 @@
 //! started over from the save, its area built); the game started over for the start menu; the areas a list swap leaves.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::save::savegame::area_overlay::overlay_area;
 use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
 use crate::world::level::{GameDir, ShownArea};
 use crate::world::transition::PreparedAreaLoad;
+use bevy::ecs::system::InRef;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
@@ -124,7 +124,7 @@ impl LoadTracker {
 /// subsequent frames. Returns `(request_id, entry_area)`.
 #[cfg(feature = "remote")]
 pub fn load_game_tracked(world: &mut World, name: &str) -> Result<(u64, String), String> {
-    let loaded = super::open(name)?;
+    let loaded = super::open_in(world, name)?;
     load_opened_tracked(world, loaded)
 }
 
@@ -152,7 +152,7 @@ pub fn load_opened_tracked(world: &mut World, loaded: LoadedGame) -> Result<(u64
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct LoadValidationResources<'w> {
-    game: Res<'w, GameDir>,
+    game: Option<Res<'w, GameDir>>,
     install: Option<Res<'w, crate::world::level::Install>>,
     #[cfg(feature = "gui")]
     tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
@@ -200,10 +200,7 @@ fn installed_add_ins_for_load(
 /// 3. Clears `interface.add_in_load` on success (`CClientExoApp.cpp:2016, 2080-2083`).
 fn validate_save_for_load(
     loaded: &LoadedGame,
-    game: Option<&std::path::Path>,
-    install: Option<&paragon_assets::Index>,
-    #[cfg(feature = "gui")] tree: Option<&crate::ui::gui::SharedTree>,
-    talks: Option<&Talks>,
+    ctx: &LoadValidationResources,
     interface: &mut Interface,
 ) -> Result<(), String> {
     use paragon_core::gui::load_slot::{add_in_warning_popup, classify_add_in_files, load_add_in_names};
@@ -217,13 +214,13 @@ fn validate_save_for_load(
         )
     };
     let module = &save.campaign.resource;
-    if let Some(game) = game
+    if let Some(game) = ctx.game.as_deref()
         && !module.is_empty()
-        && !crate::scripting::module_file_opens(game, module)
+        && !crate::scripting::module_file_opens(&game.0, module)
     {
         interface.add_in_load.clear();
         let add_ins = load_names();
-        if let Some(talks) = talks {
+        if let Some(talks) = ctx.talks.as_deref() {
             interface.module_missing(module, Some(&add_ins), |id| talks.string(id));
         }
         return Err(format!("save {name}: its module {module} cannot be opened"));
@@ -232,9 +229,9 @@ fn validate_save_for_load(
     if !interface.add_in_load.warning_accepted && !saved_add_ins.is_empty() {
         let save_names = load_names();
         let records = installed_add_ins_for_load(
-            install,
+            ctx.install.as_deref().map(|i| &*i.0),
             #[cfg(feature = "gui")]
-            tree,
+            ctx.tree.as_deref(),
         );
         let classification = classify_add_in_files(&save_names, &records);
         if let Some(popup) = add_in_warning_popup(&classification) {
@@ -245,7 +242,7 @@ fn validate_save_for_load(
             } else {
                 interface.add_in_load.clear();
             }
-            if let Some(talks) = talks {
+            if let Some(talks) = ctx.talks.as_deref() {
                 let first_label = popup.notice.as_ref().map_or(0, |n| n.label);
                 interface.show_popup(popup, first_label, |id| talks.string(id));
             }
@@ -272,19 +269,10 @@ fn request_load(
     mut tracker: ResMut<LoadTracker>,
     mut commands: Commands,
 ) -> Result<(u64, String), String> {
-    validate_save_for_load(
-        &loaded,
-        Some(&ctx.game.0),
-        ctx.install.as_deref().map(|i| &*i.0),
-        #[cfg(feature = "gui")]
-        ctx.tree.as_deref(),
-        ctx.talks.as_deref(),
-        &mut interface,
-    )?;
+    validate_save_for_load(&loaded, &ctx, &mut interface)?;
     let area = loaded.save.campaign.entry_area.clone();
     let request_id = tracker.queue(loaded.name.clone(), area.clone());
-    commands.insert_resource(PendingLoad(Some(loaded)));
-    commands.insert_resource(PendingSaveName(None));
+    commands.insert_resource(PendingLoad::Opened(loaded));
     ask_loading(controller.into(), LoadingRequest::Game { from_save: true });
     Ok((request_id, area))
 }
@@ -294,36 +282,77 @@ pub(crate) fn ask_loading(mut controller: Mut<GameModeController>, request: Load
     controller.set_game_mode(GameMode::Loading, true, Some(ModeData::Loading(request)));
 }
 
-/// The saved game read and waiting for the loading mode's routine ([`load_routine`]).
-#[derive(Resource, Default)]
-pub struct PendingLoad(pub Option<LoadedGame>);
+/// A save load queued for `GameMode::Loading`: either already opened (`Opened`) or waiting for
+/// background `.das` opening (`ByName`) once the loading screen is visible.
+#[derive(Resource)]
+pub enum PendingLoad {
+    Opened(LoadedGame),
+    ByName(String),
+}
 
-/// A save slot name queued for asynchronous opening during `ActiveLoad` (`LoadStep::OpenSave`) so
-/// clicking Load in the GUI brings up the loading screen immediately without parsing `.das` on the main thread.
-#[derive(Resource, Default)]
-pub struct PendingSaveName(pub Option<String>);
+impl PendingLoad {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Opened(loaded) => &loaded.name,
+            Self::ByName(name) => name,
+        }
+    }
+}
 
-/// Queue a save load by slot name so `GameMode::Loading` opens the loading screen first and parses `.das`
-/// on the background task pool. Clears any prior add-in warning retry state.
-pub fn request_load_by_name(world: &mut World, name: String) -> u64 {
-    if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+/// Dispatches a GUI save load request consistently across async (`LoadScreen` present and `!load_sync`)
+/// and synchronous paths, clearing `Interface::add_in_load` unless `retry` is true (and on unreadable-save errors).
+#[cfg(feature = "gui")]
+pub(crate) fn dispatch_load(world: &mut World, name: String, retry: bool) {
+    if !retry && let Some(mut interface) = world.get_resource_mut::<Interface>() {
         interface.add_in_load.clear();
     }
-    queue_load_by_name(world, name)
+    let sync = crate::settings::Settings::in_world(world).load_sync;
+    let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
+    if !sync && has_load_screen {
+        crate::ui::saves::close_screens(world);
+        // Defer `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
+        // loading screen opens immediately without stalling the main thread.
+        queue_load_by_name(world, name.clone());
+        info!(
+            "save screen: {} async load for {name}",
+            if retry { "retrying" } else { "queued" }
+        );
+    } else {
+        // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) over the
+        // still-open Load screen and nothing is loaded; a module that fails to load asks for its own box
+        // (`LoadModule` 0x005D95C0, `load_opened`). Only a validated load closes the screens via `into_game`.
+        let loaded = match super::open_in(world, &name) {
+            Ok(loaded) => load_opened(world, loaded),
+            Err(e) => {
+                if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+                    interface.add_in_load.clear();
+                }
+                if let Some(talks) = world.get_resource::<Talks>().cloned() {
+                    world
+                        .resource_mut::<Interface>()
+                        .load_game_from_slot_unreadable(|id| talks.string(id));
+                }
+                Err(e)
+            }
+        };
+        match loaded {
+            Ok(area) => {
+                crate::ui::saves::into_game(world);
+                // No SetMode(0) here: the handler's call at 0x006D1FDB is behind `TEST AL, AL` / `JZ` (0x006D1FD3) on
+                // `LoadGameFromSlot`'s answer, and that function answers 0 on every path (`XOR AL, AL` at 0x005DA784,
+                // its one exit): the proxy's mode and save list are left to the screen's close (`GUISaveLoad::Close`).
+                info!("loaded {name} at {area}");
+            }
+            Err(e) => error!("save screen: loading {name}: {e}"),
+        }
+    }
 }
 
-/// Retries a save load by slot name after an add-in prompt (`HandleMessage_GUIDialogResultMessage` 0x005DAA30
-/// answers 1 and 3), keeping `interface.add_in_load.warning_accepted`.
 #[cfg(feature = "gui")]
-pub(crate) fn retry_load_by_name(world: &mut World, name: String) -> u64 {
-    queue_load_by_name(world, name)
-}
-
 fn queue_load_by_name(world: &mut World, name: String) -> u64 {
     world.init_resource::<LoadTracker>();
     let request_id = world.resource_mut::<LoadTracker>().queue(name.clone(), String::new());
-    world.insert_resource(PendingLoad(None));
-    world.insert_resource(PendingSaveName(Some(name)));
+    world.insert_resource(PendingLoad::ByName(name));
     ask_loading(
         world.resource_mut::<GameModeController>(),
         LoadingRequest::Game { from_save: true },
@@ -331,39 +360,20 @@ fn queue_load_by_name(world: &mut World, name: String) -> u64 {
     request_id
 }
 
+fn validate_opened_save_system(
+    InRef(loaded): InRef<LoadedGame>,
+    ctx: LoadValidationResources,
+    mut interface: ResMut<Interface>,
+) -> Result<(), String> {
+    validate_save_for_load(loaded, &ctx, &mut interface)
+}
+
 /// Validates that the opened save's campaign module exists on disk and its add-ins pass classification,
 /// surfacing the missing-module or add-in warning dialog if not.
 pub(crate) fn validate_opened_save_module(world: &mut World, loaded: &LoadedGame) -> Result<(), String> {
-    let game = world.get_resource::<GameDir>().map(|g| g.0.clone());
-    let install = world
-        .get_resource::<crate::world::level::Install>()
-        .map(|i| i.0.clone());
-    #[cfg(feature = "gui")]
-    let tree = world.get_resource::<crate::ui::gui::SharedTree>().cloned();
-    let talks = world.get_resource::<Talks>().cloned();
-    let mut interface = world.resource_mut::<Interface>();
-    validate_save_for_load(
-        loaded,
-        game.as_deref(),
-        install.as_deref(),
-        #[cfg(feature = "gui")]
-        tree.as_ref(),
-        talks.as_ref(),
-        &mut interface,
-    )
-}
-
-/// The saved game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0, kind 2), in the loading mode the controller
-/// entered for the request: what is shown let go, the world made again from the save with the controller and the
-/// loading mode kept (step 3's `UnloadModule` at 0x006C78CB, steps 5 to 0x10), and its area built as the first was (its
-/// level, walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot
-/// be made fails to the front end (`FailLoad` 0x006C5A60).
-///
-/// Drives the unified phased load state machine synchronously to completion for tests; normal runtime frames step the
-/// same machine across frames from `TransitionPlugin`.
-#[cfg(test)]
-pub fn load_routine(world: &mut World) {
-    crate::world::transition::run_game_load_sync(world);
+    world
+        .run_system_cached_with(validate_opened_save_system, loaded)
+        .map_err(|e| format!("save load validation: {e}"))?
 }
 
 /// A load failed with `code` (`GameModeLoading::FailLoad` 0x006C5A60, core's
@@ -607,12 +617,7 @@ pub(crate) fn spawn_save_background_prep(
         paragon_assets::profile::on_pool(move || {
             let mut area = Area::read(&install, &save.campaign.entry_area)?;
             // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-            if let Some(saved) = save.area(&area.tag) {
-                overlay_area(&mut area, saved, detail);
-                area.saved_file = raw;
-            } else {
-                area.select_creatures(detail);
-            }
+            area.apply_saved_or_select(save.area(&area.tag), raw, detail);
             let mut prepared =
                 PreparedAreaLoad::prepare_level(&install, definitions.as_deref(), area, collision_enabled)?;
             prepared.area_assets = definitions.as_deref().map(|defs| {
@@ -681,7 +686,11 @@ pub(crate) fn teardown_and_level_from_save(
     let game = &world.resource::<GameDir>().0;
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
     let profile = crate::save::profile::profile_file_in(world);
-    let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &profile);
+    let cache = world
+        .get_resource::<crate::scripting::ScriptCache>()
+        .cloned()
+        .unwrap_or_default();
+    let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &cache, &profile);
     // A failed player load (UpdateGameLoad 0x006C76F0, step 0xB) must reach the running controller and
     // the load tracker. Never install the incomplete world or advance it to the area-list step.
     let code = script.interface().loading_error;
@@ -704,17 +713,35 @@ pub(crate) fn teardown_and_level_from_save(
     // free camera left it where the viewer had it, over the level's middle.
     world.resource_mut::<crate::camera::GameCamera>().set_on(true);
     world.insert_resource(AreaToShow(Some(area)));
+    spawn_prepared_level(world, level_assets)
+        .map_err(|e| (paragon_core::gui::mode_effects::FAIL_LOAD_AREA, format!("load: {e}")))
+}
+
+/// Inserts optional off-thread [`PreparsedLevel`] assets, runs `spawn_level`, and removes any leftover
+/// [`PreparsedLevel`] resource unconditionally. Shared by save loads and area transitions.
+pub(crate) fn spawn_prepared_level(
+    world: &mut World,
+    level_assets: Option<crate::world::level::layout::PreparsedLevel>,
+) -> Result<(), String> {
     if let Some(level_assets) = level_assets {
         world.insert_resource(level_assets);
     }
-    let result = world.run_system_cached(crate::world::level::spawn_level).map_err(|e| {
-        (
-            paragon_core::gui::mode_effects::FAIL_LOAD_AREA,
-            format!("load: level: {e}"),
-        )
-    });
+    let result = world
+        .run_system_cached(crate::world::level::spawn_level)
+        .map_err(|e| format!("level: {e}"));
     world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
     result
+}
+
+/// Spawns the playable hero drawing unless `Settings::no_character` is set.
+/// Shared by save loads, area transitions, and the start-menu stage.
+pub(crate) fn spawn_hero_character(world: &mut World) -> Result<(), String> {
+    if !crate::settings::Settings::in_world(world).no_character {
+        world
+            .run_system_cached(crate::world::level::spawn_character)
+            .map_err(|e| format!("character: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Final step of a saved game load's atomic swap: spawn the hero character and load any mod cosave.
@@ -723,11 +750,7 @@ pub(crate) fn finish_save_load(
     name: &str,
     cosave_path: Option<&std::path::Path>,
 ) -> Result<(), String> {
-    if !crate::settings::Settings::in_world(world).no_character {
-        world
-            .run_system_cached(crate::world::level::spawn_character)
-            .map_err(|e| format!("load: character: {e}"))?;
-    }
+    spawn_hero_character(world).map_err(|e| format!("load: {e}"))?;
     crate::mods::cosave::load_cosave(world, cosave_path);
     let loaded = world.get_resource::<LoadedGame>();
     let area = loaded.map(|l| l.save.campaign.entry_area.as_str());
@@ -816,11 +839,7 @@ fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
     world
         .run_system_cached(crate::world::level::spawn_area)
         .map_err(|e| format!("{operation}: area: {e}"))?;
-    if !crate::settings::Settings::in_world(world).no_character {
-        world
-            .run_system_cached(crate::world::level::spawn_character)
-            .map_err(|e| format!("{operation}: character: {e}"))?;
-    }
+    spawn_hero_character(world).map_err(|e| format!("{operation}: {e}"))?;
     Ok(())
 }
 
@@ -967,6 +986,18 @@ mod tests {
     /// Fixture: the entry area of a save that no install has.
     const NO_SUCH_AREA: &str = "paragon_no_such_area";
 
+    /// Enters `GameMode::Loading` for a pending save load and drives `run_world_load` synchronously.
+    fn run_pending_save_load(world: &mut World) {
+        world.insert_resource(crate::settings::Settings {
+            load_sync: true,
+            ..Default::default()
+        });
+        let w = rules::rules_mut(world);
+        w.ask_game_load();
+        w.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        crate::world::transition::run_world_load(world);
+    }
+
     /// When a saved game's load is refused because its entry area cannot be read (`GameModeLoading::UpdateGameLoad`
     /// 0x006C76F0 failing, `FailLoad` 0x006C5A60), the world shall be the one the load found: the same objects under
     /// the same ids, the same hero, the level shown still standing; only the failure is recorded.
@@ -993,12 +1024,12 @@ mod tests {
             0,
             0,
         );
-        world.insert_resource(PendingLoad(Some(LoadedGame {
+        world.insert_resource(PendingLoad::Opened(LoadedGame {
             name: "refused".into(),
             save: Arc::new(save),
             raw: None,
-        })));
-        load_routine(&mut world);
+        }));
+        run_pending_save_load(&mut world);
         assert_eq!(world.resource::<Objects>().iter().collect::<Vec<_>>(), objects);
         assert_eq!(world.resource::<ActiveHero>().0, hero);
         assert!(world.get_entity(level).is_ok(), "the level shown stands");
@@ -1116,12 +1147,12 @@ mod tests {
         let req_id = world
             .resource_mut::<LoadTracker>()
             .queue("corrupt_grid".into(), "lot100ar_lothering".into());
-        world.insert_resource(PendingLoad(Some(LoadedGame {
+        world.insert_resource(PendingLoad::Opened(LoadedGame {
             name: "corrupt_grid".into(),
             save: Arc::new(save),
             raw: None,
-        })));
-        load_routine(&mut world);
+        }));
+        run_pending_save_load(&mut world);
 
         assert!(
             world.get_entity(level).is_ok(),
@@ -1406,12 +1437,29 @@ mod tests {
         );
         world.resource_mut::<Interface>().popup_pending = None;
 
-        // `retry_load_by_name` keeps `warning_accepted`, while fresh `request_load_by_name` clears it.
+        // `dispatch_load(..., true)` keeps `warning_accepted`, while fresh `dispatch_load(..., false)` clears it
+        // consistently on both async (`LoadScreen` present) and sync paths.
+        world.insert_resource(crate::ui::loadscreen::LoadScreen::default());
         world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
-        retry_load_by_name(&mut world, "own:Hero/Slot_2".into());
+        dispatch_load(&mut world, "own:Hero/Slot_2".into(), true);
         assert!(world.resource::<Interface>().add_in_load.warning_accepted);
-        request_load_by_name(&mut world, "own:Hero/Slot_4".into());
+        assert!(matches!(
+            world.get_resource::<PendingLoad>(),
+            Some(PendingLoad::ByName(name)) if name == "own:Hero/Slot_2"
+        ));
+        dispatch_load(&mut world, "own:Hero/Slot_4".into(), false);
         assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+        assert!(matches!(
+            world.get_resource::<PendingLoad>(),
+            Some(PendingLoad::ByName(name)) if name == "own:Hero/Slot_4"
+        ));
+
+        // Sync unreadable-save failure also clears stale `add_in_load` state cleanly.
+        world.remove_resource::<crate::ui::loadscreen::LoadScreen>();
+        world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
+        dispatch_load(&mut world, "own:NoSuchHero/NoSuchSlot".into(), true);
+        assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+        world.resource_mut::<Interface>().popup_pending = None;
 
         // Accepting the warning also lets `load_opened` (`request_load`) proceed and resets the flag.
         world.resource_mut::<Interface>().add_in_load.warning_accepted = true;

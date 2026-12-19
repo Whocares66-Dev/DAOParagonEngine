@@ -1,4 +1,5 @@
 use super::*;
+use crate::save::savegame::area_overlay;
 use crate::test_support::fixture::{F, gff3};
 use paragon_core::world::state::object::ObjectType;
 
@@ -70,7 +71,9 @@ fn trade_quarter_captive_faces_the_open_side_of_his_cage() {
     if !game.join("packages/core_ep1/data/2da.erf").exists() {
         return;
     }
-    let install = Arc::new(Index::build_for_campaign(&game, None, None, "dao_prc_ep_1").unwrap());
+    let Some(install) = crate::test_support::install_for_campaign("dao_prc_ep_1") else {
+        return;
+    };
     let mut area = Area::read(&install, "ltl400ar_kal_hirol_smith").unwrap();
     area.creatures.retain(|c| c.tag == "ltl400cr_steafan");
     let world = area_world(&install, &area);
@@ -223,14 +226,14 @@ fn changed_placement_counts_keep_geometry_but_rebuild_looks_and_models() {
     for (creatures, placeables) in [(0, 1), (1, 0)] {
         let mut world = World::new();
         world.init_resource::<AreaRenderCache>();
-        world.insert_resource(PreparsedAreaAssets {
+        let preparsed = PreparsedAreaAssets {
             area_tag: area.tag.to_ascii_uppercase(),
             creature_looks: vec![None; creatures],
             placeable_models: vec![None; placeables],
             placeables_batch: prepare_model_batch(&install, None, [(model.clone(), ModelChunkFlags::PLAIN)], true),
             creatures_batch: default(),
-        });
-        let (looks, rebuilt) = placement_assets(&mut world, &install, &area);
+        };
+        let (looks, rebuilt) = placement_assets(&mut world, &install, &area, Some(preparsed));
         assert_eq!(looks, [None]);
         assert_eq!(rebuilt, models);
         let prepared = &world.resource::<AreaRenderCache>().cache.prepared;

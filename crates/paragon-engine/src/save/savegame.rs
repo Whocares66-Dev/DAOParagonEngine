@@ -52,6 +52,7 @@ impl LoadedGame {
             install,
             talks,
             (now, frame_clock),
+            &crate::scripting::ScriptCache::default(),
             &crate::save::profile::profile_file(),
         )
     }
@@ -62,17 +63,26 @@ impl LoadedGame {
         install: &paragon_assets::Index,
         talks: &crate::conversation::dialogue::talks::Talks,
         clocks: (f64, Option<f64>),
+        cache: &crate::scripting::ScriptCache,
         profile: &std::path::Path,
     ) -> paragon_core::world::World {
-        world_restore::world_from_save_with_profile(game, install, talks, &self.save, clocks, profile)
+        world_restore::world_from_save_running(game, install, talks, &self.save, clocks, cache, profile)
     }
 }
 
 pub use paragon_data::save::savegame::save_path;
 
-pub fn open(name: &str) -> Result<LoadedGame, String> {
+/// Resolves the on-disk `.das` path for `name`, honoring `Settings::saves_dir` in `world`.
+pub(crate) fn save_path_in(world: &World, name: &str) -> Option<std::path::PathBuf> {
+    paragon_data::save::savegame::save_path_in(name, crate::settings::Settings::in_world(world).saves_dir.as_deref())
+}
+
+/// Opens `name` using `saves_dir` (from `Settings::saves_dir`) when set, falling back to Paragon's default saves dir.
+pub(crate) fn open_with_saves_dir(name: &str, saves_dir: Option<&std::path::Path>) -> Result<LoadedGame, String> {
     let started = std::time::Instant::now();
-    let file = paragon_data::save::savegame::open(name, super::capture::save_slots::remember_played)?;
+    let file = paragon_data::save::savegame::open_in(name, saves_dir, |load| {
+        super::capture::save_slots::remember_played_in(saves_dir, load);
+    })?;
     info!(
         "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
         file.save.area_tags().count(),
@@ -85,6 +95,16 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
         save: file.save,
         raw: Some(file.raw),
     })
+}
+
+/// Opens `name`, honoring `Settings::saves_dir` in `world`.
+#[cfg(any(feature = "gui", feature = "remote"))]
+pub(crate) fn open_in(world: &World, name: &str) -> Result<LoadedGame, String> {
+    open_with_saves_dir(name, crate::settings::Settings::in_world(world).saves_dir.as_deref())
+}
+
+pub fn open(name: &str) -> Result<LoadedGame, String> {
+    open_with_saves_dir(name, None)
 }
 
 #[cfg(test)]

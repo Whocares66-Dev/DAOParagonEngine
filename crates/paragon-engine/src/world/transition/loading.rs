@@ -1,5 +1,6 @@
 use crate::movement::walk::grid_overlay::PreparedWalkGrid;
 use crate::save::savegame::LoadedGame;
+use crate::save::savegame::loading::PendingLoad;
 use crate::ui::loadscreen::{Kind as LoadScreenKind, LoadScreen};
 use crate::world::area::Area;
 use crate::world::level::AreaToShow;
@@ -49,9 +50,8 @@ pub(super) enum LoadJob {
     },
     GameLoad {
         request_id: Option<u64>,
-        name: String,
         cosave_path: Option<PathBuf>,
-        loaded: Option<LoadedGame>,
+        target: PendingLoad,
     },
     NewGame,
 }
@@ -71,6 +71,36 @@ pub(super) enum LoadStep {
     NewGameAreaListAndFinish,
 }
 
+/// Holds the remote `LoadGate` for an active load (zero-sized without the `remote` feature).
+pub(super) struct ActiveLoadGate {
+    #[cfg(feature = "remote")]
+    gate: Option<crate::remote::status::LoadGate>,
+}
+
+impl ActiveLoadGate {
+    #[cfg(feature = "remote")]
+    pub(super) fn open(world: &mut World) -> Self {
+        Self {
+            gate: crate::remote::status::LoadGate::open(world),
+        }
+    }
+
+    #[cfg(not(feature = "remote"))]
+    pub(super) fn open(_world: &World) -> Self {
+        Self {}
+    }
+
+    #[cfg(feature = "remote")]
+    pub(super) fn close(gate: Self, world: &mut World) {
+        if let Some(gate) = gate.gate {
+            gate.close(world);
+        }
+    }
+
+    #[cfg(not(feature = "remote"))]
+    pub(super) fn close(_gate: Self, _world: &World) {}
+}
+
 /// Multi-frame phased world load state machine.
 ///
 /// While this resource exists in the ECS world:
@@ -83,8 +113,7 @@ pub(super) enum LoadStep {
 pub(crate) struct ActiveLoad {
     pub(super) job: LoadJob,
     pub(super) step: LoadStep,
-    #[cfg(feature = "remote")]
-    pub(super) gate: Option<crate::remote::status::LoadGate>,
+    pub(super) gate: ActiveLoadGate,
 }
 
 impl ActiveLoad {
@@ -102,19 +131,9 @@ impl ActiveLoad {
     #[cfg(test)]
     #[cfg(feature = "remote")]
     pub(crate) fn has_gate(&self) -> bool {
-        self.gate.is_some()
+        self.gate.gate.is_some()
     }
 }
-
-#[cfg(feature = "remote")]
-pub(super) fn finish_active_load(active: ActiveLoad, world: &mut World) {
-    if let Some(gate) = active.gate {
-        gate.close(world);
-    }
-}
-
-#[cfg(not(feature = "remote"))]
-pub(super) fn finish_active_load(_active: ActiveLoad, _world: &mut World) {}
 
 /// Classifies an area transition as same-list (`Light` load screen) vs list-swap (`Town` load screen).
 pub(super) fn classify_area_transition(

@@ -1,5 +1,4 @@
 use super::quirks;
-use paragon_assets::save::find_save;
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{FOLDER_KINDS, has_pc_v40_header, hero_folder, save_file_stem};
 use paragon_formats::save::{Meta, Save, Written};
@@ -267,11 +266,10 @@ pub struct Target<'a> {
     pub cosave: Option<&'a [u8]>,
     /// Optional `screen.dds` thumbnail staged with the save before publication (best-effort).
     pub screenshot: Option<&'a [u8]>,
-    /// Cached raw `.das` bytes of `base` (e.g. from `LoadedGame::base_das`), avoiding a repeat disk read when
-    /// saving over the loaded game. Falls back to reading `base` from disk (or core's blank save) when `None`.
-    pub base_bytes: Option<&'a [u8]>,
-    /// Shared owned version of `base_bytes` for zero-copy handoff to background I/O tasks.
-    pub base_bytes_arc: Option<Arc<[u8]>>,
+    /// Cached raw `.das` bytes of `base` (e.g. from `LoadedGame::raw`), avoiding a repeat disk read when
+    /// saving over the loaded game and enabling zero-copy handoff to background I/O tasks.
+    /// Falls back to reading `base` from disk (or core's blank save) when `None`.
+    pub base_bytes: Option<Arc<[u8]>>,
 }
 
 /// Owned, `Send + 'static` save payload prepared on the main thread from ECS state and ready to serialize
@@ -323,26 +321,8 @@ pub fn write_slot(
     meta: Meta,
     target: &Target,
 ) -> Result<Made, String> {
-    let mut borrowed_target = Target {
-        characters: target.characters,
-        replace: target.replace,
-        hero_folder: target.hero_folder,
-        objects: target.objects,
-        cosave: target.cosave,
-        screenshot: target.screenshot,
-        base_bytes: None,
-        base_bytes_arc: target.base_bytes_arc.clone(),
-    };
-    let prepared = prepare_slot_write(save, base, slot, name, deactivating, meta, &borrowed_target)?;
-    // Keep synchronous `write_slot` callers zero-copy when borrowing `target.base_bytes`.
-    let borrowed_base = if borrowed_target.base_bytes_arc.is_none() {
-        target.base_bytes
-    } else {
-        None
-    };
-    borrowed_target.base_bytes = target.base_bytes;
-    let _ = borrowed_target;
-    execute_slot_write_with_base(prepared, borrowed_base)
+    let prepared = prepare_slot_write(save, base, slot, name, deactivating, meta, target)?;
+    execute_slot_write(prepared)
 }
 
 /// Performs the fast ECS-dependent capture/validation portion of [`write_slot`], returning an owned
@@ -357,7 +337,10 @@ pub fn prepare_slot_write(
     target: &Target,
 ) -> Result<PreparedSlotWrite, String> {
     let base_das = match base {
-        Some(base) => Some(find_save(base).ok_or_else(|| format!("no save {base} to lay over"))?),
+        Some(base) => Some(
+            crate::save::savegame::find_save_with_own_chars(base, target.characters)
+                .ok_or_else(|| format!("no save {base} to lay over"))?,
+        ),
         None => None,
     };
     let (saves, character) = match (target.characters, &base_das) {
@@ -413,10 +396,7 @@ pub fn prepare_slot_write(
     {
         save.story = Some(world.ecs().resource::<Interface>().story_so_far.clone());
     }
-    let base_bytes = target
-        .base_bytes_arc
-        .clone()
-        .or_else(|| target.base_bytes.map(Arc::from));
+    let base_bytes = target.base_bytes.clone();
     Ok(PreparedSlotWrite {
         save,
         meta,
@@ -435,10 +415,6 @@ pub fn prepare_slot_write(
 
 /// Serializes and atomically publishes a [`PreparedSlotWrite`] to disk (safe to run on a background I/O thread).
 pub fn execute_slot_write(prepared: PreparedSlotWrite) -> Result<Made, String> {
-    execute_slot_write_with_base(prepared, None)
-}
-
-fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Option<&[u8]>) -> Result<Made, String> {
     let PreparedSlotWrite {
         save,
         mut meta,
@@ -455,9 +431,7 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     } = prepared;
     let base_folder = base_das.as_ref().and_then(|d| d.parent());
     let owned_original;
-    let original: &[u8] = if let Some(bytes) = borrowed_base {
-        bytes
-    } else if let Some(ref bytes) = base_bytes {
+    let original: &[u8] = if let Some(ref bytes) = base_bytes {
         bytes
     } else {
         owned_original = match &base_das {

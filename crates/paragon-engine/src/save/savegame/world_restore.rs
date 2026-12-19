@@ -12,27 +12,8 @@ use paragon_formats::save::Save;
 #[cfg(feature = "gui")]
 pub use party::import_hero;
 
-pub(super) fn world_from_save_with_profile(
-    game: &std::path::Path,
-    install: &paragon_assets::Index,
-    talks: &crate::conversation::dialogue::talks::Talks,
-    save: &Save,
-    clocks: (f64, Option<f64>),
-    profile: &std::path::Path,
-) -> World {
-    world_from_save_running(
-        game,
-        install,
-        talks,
-        save,
-        clocks,
-        &crate::scripting::ScriptCache::default(),
-        profile,
-    )
-}
-
 /// Restore the saved world with scripts from `cache`.
-fn world_from_save_running(
+pub(super) fn world_from_save_running(
     game: &std::path::Path,
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,

@@ -24,7 +24,8 @@ fn finalize_import_folder(
         .unwrap_or_default();
     // Clear the source folder (0x006D1A00) and reserve a name using the writer's collision check.
     // Publication of the folder itself stays with the first save.
-    let folder = crate::save::savewrite::new_hero_folder(&paragon_assets::save::own_characters_dir(), name)();
+    let own_chars = crate::save::capture::save_slots::own_characters_dir_in(world.ecs());
+    let folder = crate::save::savewrite::new_hero_folder(&own_chars, name)();
     world
         .ecs_mut()
         .insert_resource(crate::save::savewrite::HeroFolder(Some(folder.clone())));
@@ -40,7 +41,7 @@ fn read_import_slot(
     appearance_only: bool,
     preview_folder: &str,
 ) -> Option<String> {
-    let save = crate::save::savegame::open(&entry.load)
+    let save = crate::save::savegame::open_in(world.ecs(), &entry.load)
         .map_err(|e| warn!("character creation: import: {e}"))
         .ok()?
         .save;

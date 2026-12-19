@@ -10,8 +10,7 @@ use paragon_core::world::World as RulesWorld;
 #[cfg(feature = "remote")]
 pub use capture::save_own_slot;
 pub use capture::{
-    HeroFolder, PreparedOwnSave, current_hero_folder, finish_prepared_own_save, prepare_own_with_screenshot, save_own,
-    save_own_with_screenshot,
+    HeroFolder, PreparedOwnSave, current_hero_folder, finish_prepared_own_save, prepare_own_with_screenshot,
 };
 pub use paragon_data::save::savewrite::{
     Made, PreparedSlotWrite, Target, execute_slot_write, new_hero_folder, prepare_slot_write, quirks, write_slot,

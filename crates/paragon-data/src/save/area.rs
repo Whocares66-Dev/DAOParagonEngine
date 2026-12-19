@@ -311,6 +311,25 @@ impl Area {
         self.min_importance = Some(sel.area_min);
     }
 
+    /// Applies `saved` (retaining `saved_file` for O(1) placeable struct reads) when the area has a saved record,
+    /// or filters the `.are`'s own creatures by graphics `detail` when entering a fresh area.
+    /// Returns `true` if a saved area was overlaid.
+    pub fn apply_saved_or_select(
+        &mut self,
+        saved: Option<&paragon_formats::save::SavedArea>,
+        saved_file: Option<crate::fields::SavedFile>,
+        detail: i32,
+    ) -> bool {
+        if let Some(saved) = saved {
+            crate::save::savegame::area_overlay::overlay_area(self, saved, detail);
+            self.saved_file = saved_file;
+            true
+        } else {
+            self.select_creatures(detail);
+            false
+        }
+    }
+
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
     pub fn declared_locals(&self) -> paragon_core::world::state::script_variables::Locals {

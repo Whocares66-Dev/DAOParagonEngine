@@ -280,7 +280,7 @@ fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
     });
 
     let dir = scratch("bodahn");
-    let mut previous = None;
+    let mut previous: Option<std::sync::Arc<[u8]>> = None;
     for slot in ["Slot_1", "Slot_2"] {
         if previous.is_some() {
             // Change a large stock between saves. The second write must match the
@@ -302,7 +302,7 @@ fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
         assert!(world.party_backpack().len() > 15);
         let target = Target {
             characters: Some(&dir),
-            base_bytes: previous.as_deref(),
+            base_bytes: previous.clone(),
             hero_folder: Some("Hero"),
             ..Target::default()
         };
@@ -318,7 +318,7 @@ fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
         .unwrap();
         let bytes = std::fs::read(made.das).unwrap();
         let save = crate::savegame::parse(&bytes).unwrap();
-        previous = Some(bytes);
+        previous = Some(std::sync::Arc::from(bytes));
         let (mut loaded, area) = party_area();
         loaded.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
         let party = loaded.party();

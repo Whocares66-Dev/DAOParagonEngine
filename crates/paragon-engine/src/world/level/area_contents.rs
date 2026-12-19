@@ -19,7 +19,7 @@ use crate::camera::CameraTarget;
 use crate::movement::walk::{LevelGrid, install_level_grid};
 use crate::render::frame::AreaFrameEffects;
 use crate::render::grade::AreaGradeSetting;
-use crate::save::savegame::{SaveTree, area_overlay};
+use crate::save::savegame::SaveTree;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::play_rows::LoopingRows;
 use crate::scripting::{ScriptCache, with_world_functions};
@@ -46,8 +46,7 @@ use paragon_core::world::{World as RulesWorld, area as core_area};
 use std::sync::Arc;
 
 /// Area creature looks, placeable model names, and prepared model/creature batches built off-thread during
-/// `BackgroundPrep` so `spawn_area` avoids blocking the main thread while `load_town` animates.
-#[derive(Resource)]
+/// `BackgroundPrep` so `build_area` avoids blocking the main thread while `load_town` animates.
 pub(crate) struct PreparsedAreaAssets {
     area_tag: String,
     creature_looks: Vec<Option<paragon_assets::Look>>,
@@ -96,11 +95,9 @@ fn placement_assets(
     world: &mut World,
     install: &Index,
     area: &Area,
+    preparsed: Option<PreparsedAreaAssets>,
 ) -> (Vec<Option<paragon_assets::Look>>, Vec<Option<String>>) {
-    if let Some(pre) = world
-        .remove_resource::<PreparsedAreaAssets>()
-        .filter(|p| p.area_tag.eq_ignore_ascii_case(&area.tag))
-    {
+    if let Some(pre) = preparsed.filter(|p| p.area_tag.eq_ignore_ascii_case(&area.tag)) {
         // Prepared geometry remains usable even when the placement lists have changed.
         if let Some(mut cache) = world.get_resource_mut::<AreaRenderCache>() {
             cache.cache.prepared.ingest_batch(pre.placeables_batch);
@@ -152,7 +149,7 @@ pub struct AreaLoad<'w, 's> {
 /// ([`drawing::draw`]), its objects made after ([`make_area_contents`]), and the drawing then given what they are
 /// ([`drawing::attach`]). [`Pen`] holds drawing commands until the whole list has been built.
 pub fn spawn_area(load: Option<AreaLoad>, mut commands: Commands) {
-    if build_area(load, commands.reborrow()) {
+    if build_area(In(None), load, commands.reborrow()) {
         commands.queue(|world: &mut World| {
             if !world.resource::<ModuleLoaded>().held
                 && let Some(area) = world.resource::<ShownArea>().0
@@ -165,7 +162,11 @@ pub fn spawn_area(load: Option<AreaLoad>, mut commands: Commands) {
 
 /// Build the list and install its grid. Travel must place the party between this and
 /// `finish_arrival`, once the destination's waypoints and safe locations can be queried.
-pub(crate) fn build_area(load: Option<AreaLoad>, mut commands: Commands) -> bool {
+pub(crate) fn build_area(
+    In(preparsed): In<Option<PreparsedAreaAssets>>,
+    load: Option<AreaLoad>,
+    mut commands: Commands,
+) -> bool {
     let Some(mut load) = load else {
         return false;
     };
@@ -195,7 +196,15 @@ pub(crate) fn build_area(load: Option<AreaLoad>, mut commands: Commands) -> bool
     let cache = load.cache.clone();
     commands.queue(move |world: &mut World| {
         if let Some(area) = world.resource::<AreaToShow>().0.clone() {
-            load_area(RulesWorld::from_ecs_mut(world), root, &area, kept, &install, &cache);
+            load_area(
+                RulesWorld::from_ecs_mut(world),
+                root,
+                &area,
+                kept,
+                &install,
+                &cache,
+                preparsed,
+            );
         }
     });
     true
@@ -209,6 +218,7 @@ fn load_area(
     kept: Option<u32>,
     install: &Arc<Index>,
     cache: &ScriptCache,
+    preparsed: Option<PreparsedAreaAssets>,
 ) {
     let _phase = paragon_assets::profile::phase("spawn_area (self)");
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430), before any area of the list is made (the
@@ -247,7 +257,7 @@ fn load_area(
         // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files alongside
         // the area's unique placeable models made ready on the pool; the list's clips made anew: the cache's are let
         // go with the areas whose figures held them (`anim::ClipCache`).
-        let (creature_looks, models) = placement_assets(world.ecs_mut(), install, area);
+        let (creature_looks, models) = placement_assets(world.ecs_mut(), install, area, preparsed);
         let Ok(mut pen) = world
             .ecs_mut()
             .run_system_cached_with(Pen::begin, (root, area, creature_looks.as_slice(), models.as_slice()))
@@ -448,14 +458,11 @@ fn read_unshown_area(
             return None;
         }
     };
-    let detail = interface.graphics_detail_level;
-    match saves.area(&area.tag) {
-        Some(saved) => {
-            area_overlay::overlay_area(&mut area, &saved, detail); // CALL 0x0068B383
-            area.saved_file = saves.raw_file().cloned();
-        }
-        None => area.select_creatures(detail), // CALL 0x00688691
-    }
+    area.apply_saved_or_select(
+        saves.area_ref(&area.tag),
+        saves.raw_file().cloned(),
+        interface.graphics_detail_level,
+    );
     Some(area)
 }
 

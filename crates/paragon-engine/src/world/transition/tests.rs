@@ -151,36 +151,34 @@ fn minimal_loading_app(with_load_screen: bool) -> App {
 }
 
 #[test]
-fn opened_save_precedes_a_pending_slot_and_reuses_the_active_campaign() {
+fn pending_load_consumes_opened_save_and_reuses_the_active_campaign() {
     use crate::save::savegame::{LoadedGame, loading::ActiveCampaign};
     use paragon_formats::save::{Save, SavedCampaign};
 
     let mut app = minimal_loading_app(false);
     let world = app.world_mut();
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    world.insert_resource(Install(
-        paragon_assets::Index::build(&empty, None, None).unwrap().into(),
-    ));
+    world.insert_resource(Install(crate::test_support::empty_install()));
     world.init_resource::<ActiveCampaign>();
     let campaign = SavedCampaign {
         resource: "Single Player".into(),
         entry_area: "missing".into(),
         ..default()
     };
-    world.insert_resource(PendingLoad(Some(LoadedGame {
+    // A newer `PendingLoad` replaces any earlier pending save atomically.
+    world.insert_resource(PendingLoad::ByName("superseded".into()));
+    world.insert_resource(PendingLoad::Opened(LoadedGame {
         name: "opened".into(),
         save: Save::from_parts(campaign, default(), default(), vec![], 0, 0).into(),
         raw: None,
-    })));
-    world.insert_resource(PendingSaveName(Some("later".into())));
+    }));
     let id = world
         .resource_mut::<LoadTracker>()
         .queue("opened".into(), "missing".into());
     begin_save_load(world);
-    assert!(world.resource::<PendingLoad>().0.is_none());
-    assert_eq!(world.resource::<PendingSaveName>().0.as_deref(), Some("later"));
+    assert!(!world.contains_resource::<PendingLoad>());
     assert!(matches!(&world.resource::<ActiveLoad>().job,
-        LoadJob::GameLoad { name, request_id: Some(request), loaded: Some(_), .. } if name == "opened" && *request == id));
+        LoadJob::GameLoad { request_id: Some(request), target: PendingLoad::Opened(loaded), .. }
+        if loaded.name == "opened" && *request == id));
     // An unchanged campaign returns Ok(false). The next phase must still start.
     step_active_load(world, true);
     assert_eq!(world.resource::<ActiveLoad>().stage(), LoadStage::BackgroundPrep);
@@ -196,7 +194,13 @@ fn preparation_failure_takes_precedence_over_missing_save_state() {
     let world = app.world_mut();
     let id = world.resource_mut::<LoadTracker>().queue("slot".into(), "area".into());
     world.resource_mut::<LoadTracker>().take_pending();
-    finish_save_load_job(world, Some(id), "slot", None, None, Err("grid failed".into()));
+    finish_save_load_job(
+        world,
+        Some(id),
+        None,
+        PendingLoad::ByName("slot".into()),
+        Err("grid failed".into()),
+    );
     assert_eq!(world.resource::<Interface>().loading_error, FAIL_LOAD_AREA);
     assert_eq!(
         world.resource::<LoadTracker>().latest().unwrap().outcome,
@@ -216,7 +220,7 @@ fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
     let mut app = minimal_loading_app(false);
     let world = app.world_mut();
     let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let index = Arc::new(paragon_assets::Index::build(&game, None, None).unwrap());
+    let index = crate::test_support::fresh_empty_install();
     index.add_virtual_file("fixture", "destination.are", probe_area("destination"));
     index.add_virtual_file("fixture", "probe_layout.arl", paragon_formats::save::blank());
     let area = Area::read(&index, "destination").unwrap();
@@ -240,7 +244,7 @@ fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
         .resource_mut::<LoadTracker>()
         .queue("broken".into(), "destination".into());
     world.resource_mut::<LoadTracker>().take_pending();
-    finish_save_load_job(world, Some(id), "broken", None, Some(loaded), Ok(prepared));
+    finish_save_load_job(world, Some(id), None, PendingLoad::Opened(loaded), Ok(prepared));
 
     assert!(world.get_entity(old_level).is_ok());
     assert_eq!(world.resource::<Interface>().loading_error, FAIL_CHARACTER);
@@ -838,7 +842,7 @@ fn loading_a_save_in_play_sends_module_load_once_before_hero_entry() {
         raw: None,
     };
     teardown_and_level_from_save(world, loaded, area, None, None).unwrap();
-    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.run_system_cached_with(area_contents::build_area, None).unwrap());
     assert!(world.resource::<ShownArea>().0.is_some());
     assert_eq!(module_events(world), [module_load::LOAD, enter::KIND]);
 }
@@ -854,7 +858,7 @@ fn starting_directly_in_an_area_sends_hero_entry_after_module_start() {
     world.spawn(LevelRoot);
     world.insert_resource(LevelName(area.layout.clone()));
     world.insert_resource(AreaToShow(Some(area)));
-    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.run_system_cached_with(area_contents::build_area, None).unwrap());
     assert!(world.resource::<ShownArea>().0.is_some());
     assert_eq!(
         module_events(world),
@@ -964,4 +968,53 @@ fn rebuilt_new_game_arrives_in_live_stage() {
     );
     // ENTER and PRELOADEXIT; POSTLOADEXIT is made by core's frame after the load's world update (step 8).
     assert_eq!(queued_area_events(world, stage), [8, 38]);
+}
+
+/// INV53-C2: `spawn_area_background_prep` overlays the destination from `SaveTree` once off-thread
+/// (including `saved_file`), so `prepare_arrival` returns the already-overlaid area directly without
+/// re-reading `SaveTree` on the main thread.
+#[test]
+fn area_background_prep_overlays_save_tree_once_and_prepare_arrival_reuses_it() {
+    use crate::save::savegame::SaveTree;
+    use paragon_formats::save::{Save, SavedArea};
+
+    let mut app = minimal_loading_app(false);
+    let world = app.world_mut();
+    let index = crate::test_support::fresh_empty_install();
+    index.add_virtual_file("fixture", "destination.are", probe_area("destination"));
+    index.add_virtual_file("fixture", "probe_layout.arl", paragon_formats::save::blank());
+    world.insert_resource(Install(index));
+
+    let saved = SavedArea {
+        tag: "destination".into(),
+        id: 777,
+        rooms_viewed: vec![4, 9],
+        ..default()
+    };
+    let save = Save::from_parts(default(), default(), default(), vec![saved], 0, 0);
+    let raw_bytes: Arc<[u8]> = Arc::from(paragon_formats::save::write::write_save(&save));
+    let (_, raw_file) = paragon_data::savegame::parse_with_file(raw_bytes).unwrap();
+    world.insert_resource(SaveTree::of_file(Arc::new(save), raw_file));
+
+    let prepared = block_on(spawn_area_background_prep(world, "destination")).unwrap();
+    assert_eq!(prepared.area.saved_id, Some(777));
+    assert_eq!(prepared.area.saved_rooms_seen, [4, 9]);
+    assert!(prepared.area.saved_file.is_some());
+    assert!(prepared.area.min_importance.is_some());
+
+    // Mutate `SaveTree` with a different saved ID to prove `prepare_arrival` does NOT re-read/re-overlay it.
+    let mut replacement = SaveTree::default();
+    replacement.write(SavedArea {
+        tag: "destination".into(),
+        id: 999,
+        ..default()
+    });
+    world.insert_resource(replacement);
+
+    let arrived = world
+        .run_system_cached_with(crate::world::area::prepare_arrival, prepared.area)
+        .unwrap();
+    assert_eq!(arrived.saved_id, Some(777));
+    assert_eq!(arrived.saved_rooms_seen, [4, 9]);
+    assert!(arrived.saved_file.is_some());
 }

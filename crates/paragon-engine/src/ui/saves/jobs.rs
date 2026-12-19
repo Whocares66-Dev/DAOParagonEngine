@@ -1,7 +1,6 @@
 //! Save screen messages and execution of deferred save, load, and delete jobs.
 
 use super::catalog::{Choose, handle_message_refresh_heroes_for_import_message, last_played, party_listing, refresh};
-use super::into_game;
 use super::screens::close_screens;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
@@ -223,11 +222,11 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
         rules::rules_mut(world).return_to_start_menu(false);
     }
     if let Some(load) = job.delete {
-        delete_own_slot(&load);
+        delete_own_slot(world, &load);
         refresh_world(world);
     }
     if let Some(folder) = job.delete_hero {
-        delete_own_hero(&folder);
+        delete_own_hero(world, &folder);
         refresh_world(world);
     }
     if let Some((slot, open, text)) = job.save {
@@ -239,47 +238,15 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
         }
     }
     if let Some(name) = job.load {
-        let sync = crate::settings::Settings::in_world(world).load_sync;
-        let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
-        if !sync && has_load_screen {
-            close_screens(world);
-            // Defer `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
-            // loading screen opens immediately without stalling the main thread.
-            crate::save::savegame::loading::request_load_by_name(world, name.clone());
-            info!("save screen: queued async load for {name}");
-        } else {
-            // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) over the
-            // still-open Load screen and nothing is loaded; a module that fails to load asks for its own box
-            // (`LoadModule` 0x005D95C0, `load_opened`). Only a validated load closes the screens via `into_game`.
-            let loaded = match crate::save::savegame::open(&name) {
-                Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
-                Err(e) => {
-                    let talks = world.resource::<Talks>().clone();
-                    world
-                        .resource_mut::<paragon_core::gui::Interface>()
-                        .load_game_from_slot_unreadable(|id| talks.string(id));
-                    Err(e)
-                }
-            };
-            match loaded {
-                Ok(area) => {
-                    into_game(world);
-                    // No SetMode(0) here: the handler's call at 0x006D1FDB is behind `TEST AL, AL` / `JZ` (0x006D1FD3) on
-                    // `LoadGameFromSlot`'s answer, and that function answers 0 on every path (`XOR AL, AL` at 0x005DA784,
-                    // its one exit): the proxy's mode and save list are left to the screen's close (`GUISaveLoad::Close`).
-                    info!("loaded {name} at {area}");
-                }
-                Err(e) => error!("save screen: loading {name}: {e}"),
-            }
-        }
+        crate::save::savegame::loading::dispatch_load(world, name, false);
     }
 }
 
 /// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one
 /// inside Paragon's own characters folder. Also removes a stale `last_played` entry pointing at the deleted slot.
-fn delete_own_slot(load: &str) {
-    let own_chars = paragon_assets::save::own_characters_dir();
-    let last_played = crate::save::capture::save_slots::last_played_file();
+fn delete_own_slot(world: &World, load: &str) {
+    let own_chars = crate::save::capture::save_slots::own_characters_dir_in(world);
+    let last_played = crate::save::capture::save_slots::last_played_file_in(world);
     delete_own_slot_in(&own_chars, &last_played, load);
 }
 
@@ -318,9 +285,9 @@ fn delete_own_slot_in(own_chars: &std::path::Path, last_played: &std::path::Path
 
 /// An own character's folder deleted under Paragon's own characters directory; vanilla profile characters
 /// are left untouched. Also removes a stale `last_played` entry pointing at the deleted character.
-fn delete_own_hero(folder: &str) {
-    let own_chars = paragon_assets::save::own_characters_dir();
-    let last_played = crate::save::capture::save_slots::last_played_file();
+fn delete_own_hero(world: &World, folder: &str) {
+    let own_chars = crate::save::capture::save_slots::own_characters_dir_in(world);
+    let last_played = crate::save::capture::save_slots::last_played_file_in(world);
     delete_own_hero_in(&own_chars, &last_played, folder);
 }
 
