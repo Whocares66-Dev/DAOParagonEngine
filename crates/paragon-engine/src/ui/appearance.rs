@@ -48,8 +48,8 @@
 //! ApplyMorph keeps the figure and its animation; here the figure is made again).
 
 use paragon_assets::{HeadPreset, Index, Morph, MorphConfig};
-
 use paragon_core::gui::panels::appearance::*;
+use paragon_formats::{gff4, head_preset};
 
 /// The config's lists bound to a race and gender, as core's rules take them ([`Lists`]).
 pub(crate) fn lists<'a>(config: &'a MorphConfig, rg: u8) -> impl Fn(&str) -> &'a [String] + 'a {
@@ -93,14 +93,133 @@ pub(crate) fn head_bearded(head: &HeadOf) -> bool {
     bearded(head.sliders, head.moved)
 }
 
-/// An edit of core's (the editor's reset and a preset's load, [`load_preset`]) made on a parsed preset.
-pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
+trait RecipeMut {
+    fn set_part(&mut self, slot: u32, model: &str);
+    fn set_tint(&mut self, slot: u32, tint: &str);
+    fn set_value(&mut self, node: &str, parameter: &str, index: i32, value: f32);
+    fn set_texture(&mut self, node: &str, parameter: &str, texture: &str);
+    fn set_model(&mut self, model: &str, weight: f32);
+    fn model_weight(&mut self, model: &str) -> f32;
+    fn models_snapshot(&mut self) -> Vec<(String, f32)>;
+}
+
+impl RecipeMut for HeadPreset {
+    fn set_part(&mut self, slot: u32, model: &str) {
+        Self::set_part(self, slot, model);
+    }
+
+    fn set_tint(&mut self, slot: u32, tint: &str) {
+        Self::set_tint(self, slot, tint);
+    }
+
+    fn set_value(&mut self, node: &str, parameter: &str, index: i32, value: f32) {
+        Self::set_value(self, node, parameter, index, value);
+    }
+
+    fn set_texture(&mut self, node: &str, parameter: &str, texture: &str) {
+        Self::set_texture(self, node, parameter, texture);
+    }
+
+    fn set_model(&mut self, model: &str, weight: f32) {
+        Self::set_model(self, model, weight);
+    }
+
+    fn model_weight(&mut self, model: &str) -> f32 {
+        self.models()
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(model))
+            .map_or(0.0, |(_, w)| *w)
+    }
+
+    fn models_snapshot(&mut self) -> Vec<(String, f32)> {
+        self.models()
+    }
+}
+
+impl RecipeMut for head_preset::Preset {
+    fn set_part(&mut self, slot: u32, model: &str) {
+        let slot = slot as usize;
+        if self.parts.len() <= slot {
+            self.parts.resize(slot + 1, String::new());
+        }
+        model.clone_into(&mut self.parts[slot]);
+    }
+
+    fn set_tint(&mut self, slot: u32, tint: &str) {
+        let slot = slot as usize;
+        if self.tints.len() <= slot {
+            self.tints.resize(slot + 1, String::new());
+        }
+        tint.clone_into(&mut self.tints[slot]);
+    }
+
+    fn set_value(&mut self, node: &str, parameter: &str, index: i32, value: f32) {
+        if let Some(existing) = self
+            .values
+            .iter_mut()
+            .find(|v| v.node == node && v.parameter == parameter && v.index == index)
+        {
+            existing.value = value;
+        } else {
+            self.values.push(head_preset::MaterialValue {
+                node: node.to_owned(),
+                parameter: parameter.to_owned(),
+                index,
+                value,
+            });
+        }
+    }
+
+    fn set_texture(&mut self, node: &str, parameter: &str, texture: &str) {
+        if let Some(existing) = self
+            .textures
+            .iter_mut()
+            .find(|t| t.node == node && t.parameter == parameter)
+        {
+            texture.clone_into(&mut existing.texture);
+        } else {
+            self.textures.push(head_preset::Texture {
+                node: node.to_owned(),
+                parameter: parameter.to_owned(),
+                texture: texture.to_owned(),
+            });
+        }
+    }
+
+    fn set_model(&mut self, model: &str, weight: f32) {
+        self.models.retain(|m| !m.model.eq_ignore_ascii_case(model));
+        if weight.abs() > 0.001 {
+            self.models.push(head_preset::ModelWeight {
+                model: model.to_owned(),
+                weight,
+            });
+        }
+    }
+
+    fn model_weight(&mut self, model: &str) -> f32 {
+        self.models
+            .iter()
+            .find(|m| m.model.eq_ignore_ascii_case(model))
+            .map_or(0.0, |m| m.weight)
+    }
+
+    fn models_snapshot(&mut self) -> Vec<(String, f32)> {
+        self.models.iter().map(|m| (m.model.clone(), m.weight)).collect()
+    }
+}
+
+fn apply_edit_mut(edit: &Edit, p: &mut impl RecipeMut) {
     match edit {
         Edit::Part(slot, name) => p.set_part(*slot, name),
         Edit::Tint(slot, name) => p.set_tint(*slot, name),
         Edit::Value(node, parameter, index, value) => p.set_value(node, parameter, *index, *value),
         Edit::Texture(node, parameter, name) => p.set_texture(node, parameter, name),
     }
+}
+
+/// An edit of core's (the editor's reset and a preset's load, [`load_preset`]) made on a parsed preset.
+pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
+    apply_edit_mut(edit, p);
 }
 
 /// Result of loading a head preset: the reset/race edits applied on top of the file, the composed morph for reading
@@ -166,29 +285,20 @@ const HERO_MORPH_NAME: &str = "Head_Morph";
 /// mesh's base target (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument
 /// 1, 2, 0 of 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new
 /// weight (the add at 0x00808001), and the target is set (0x00808024).
-fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
+fn slider_target(p: &mut impl RecipeMut, name: &str, weight: f32) {
     let base = slider_base_of(name);
-    let weight_of = |p: &mut HeadPreset, name: &str| {
-        p.models()
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map_or(0.0, |(_, w)| *w)
-    };
-    let old = weight_of(p, name);
-    let held = weight_of(p, base);
+    let old = p.model_weight(name);
+    let held = p.model_weight(base);
     p.set_model(base, slider_base_weight(held, old, weight));
     p.set_model(name, weight);
 }
 
-/// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core, and the same head as the
-/// morph file the engine keeps in the hero and its saves.
-pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
+fn apply_head_recipe(p: &mut impl RecipeMut, head: &HeadOf) {
     let rg = race_gender(head.race, head.gender);
     let male = head.gender == 1;
     let config = head.config;
-    let mut p = HeadPreset::parse(head.preset).map_err(|e| e.to_string())?;
     for edit in head.loaded {
-        apply_edit(edit, &mut p);
+        apply_edit_mut(edit, p);
     }
     let tattoos = tattoo_list(head.race, head.background, config.list("tattoos", rg));
     let moved = |id: u8| head.moved.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
@@ -205,12 +315,16 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
             None => first(id).map(|s| s.stored),
         }
     };
-    let entry = |kind: &str, at: f32| entry_of(config.list(kind, rg), at);
+    // A list slider's entry: the value cut to its whole part, as each list setter of the editor's converts it
+    // (`SetHair` 0x008052C0, `SetBeard` 0x008055C0, `SetHairColor` 0x008056A0, `SetEyebrowColor` 0x008051E0,
+    // `SetEyeColor` 0x00804C60, `SetSkinComplexion` 0x00805800, `SetSkinTone` 0x00805A00, `SetEyeShadowColor`
+    // 0x00804D40, `SetBlushColor` 0x00805AE0, `SetLipColor` 0x00805D00: a chop-mode FISTP each).
+    let entry = |kind: &str, at: f32| entry_of(config.list(kind, rg), at.trunc());
     // The sliders' own targets out (0x0080AB30), then weighed from the values (core's apply_slider_values, 0x00808510),
     // each through SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the
     // targets.
     for (name, w) in apply_slider_values(rg, stored) {
-        slider_target(&mut p, name, w);
+        slider_target(p, name, w);
     }
     // The list sliders the movie moved, by their setters (DAOLib dev/CHARGEN.md, "Choices and colours").
     let face = "FaceM1";
@@ -240,15 +354,19 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
                 p.set_tint(3, &entry("hair_colors", v));
                 p.set_tint(11, &entry("crew_cut_colors", v));
             }
-            // The eyebrows: component n of FaceM1's g_vFacialHairWeights, the others of 0 to 3 cleared; -1 none.
+            // The eyebrows: component n of FaceM1's g_vFacialHairWeights, the others of 0 to 3 cleared; a value below 0
+            // none. n is the value cut to its whole part (`SetEyebrows` 0x00803DC0: the test at 0x00803E9F, the
+            // chop-mode FISTP at 0x00803F05).
             0x25 => {
+                let brow = (v >= 0.0).then_some(v as i32);
                 for c in 0..4 {
-                    p.set_value(face, hair_weights, c, if c == v.round() as i32 { 1.0 } else { 0.0 });
+                    p.set_value(face, hair_weights, c, if brow == Some(c) { 1.0 } else { 0.0 });
                 }
             }
-            // The stubble: components 4 to 7 by the value's bits 0 to 3.
+            // The stubble: components 4 to 7 by bits 0 to 3 of the value cut to its whole part (`SetStubble`
+            // 0x00803F60, the chop-mode FISTP at 0x00803FB7).
             0x26 => {
-                let bits = v.round() as i32;
+                let bits = v as i32;
                 for b in 0..4 {
                     p.set_value(face, hair_weights, 4 + b, if bits & (1 << b) != 0 { 1.0 } else { 0.0 });
                 }
@@ -300,7 +418,7 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
         .unwrap_or(RESET_TATTOO_INTENSITY);
     if let Some(now) = moved(0x22) {
         for edit in set_tattoo(was, now, intensity, &tattoos) {
-            apply_edit(&edit, &mut p);
+            apply_edit_mut(&edit, p);
         }
     } else if moved(0x24).is_some()
         && let Some(component) = set_tattoo_intensity(was, &tattoos)
@@ -309,7 +427,7 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     }
     // What the build takes out of the recipe and sets in it (core's build_morph_recipe, 0x00809980): a beard's jaw and
     // chin targets through `SetSliderTargetWeight` with keep false ([`slider_target`]), then the gender's setters.
-    let models = p.models();
+    let models = p.models_snapshot();
     let held = |name: &str| {
         models
             .iter()
@@ -318,14 +436,109 @@ pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>)
     };
     let (taken_out, edits) = build_morph_recipe(&beard, held, male, head.race, &lists(config, rg), stored);
     for name in taken_out {
-        slider_target(&mut p, name, 0.0);
+        slider_target(p, name, 0.0);
     }
     for edit in &edits {
-        apply_edit(edit, &mut p);
+        apply_edit_mut(edit, p);
     }
+}
+
+/// Builds the full editable head preset recipe (parts, tints, models, material values/vectors, textures) for `.chr`
+/// serialization.
+pub(crate) fn build_preset(head: &HeadOf) -> Result<head_preset::Preset, String> {
+    let file = gff4::File::parse(head.preset).map_err(|e| format!("not a head preset: {e}"))?;
+    let mut preset = file
+        .root()
+        .and_then(|root| root.child(0x3D0F4))
+        .map(|embedded| head_preset::Preset::of(&embedded))
+        .or_else(|| head_preset::from_file(&file))
+        .ok_or_else(|| "missing head preset".to_owned())?;
+    apply_head_recipe(&mut preset, head);
+    Ok(preset)
+}
+
+/// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core, and the same head as the
+/// morph file the engine keeps in the hero and its saves.
+pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
+    let mut p = HeadPreset::parse(head.preset).map_err(|e| e.to_string())?;
+    apply_head_recipe(&mut p, head);
     let base = install
         .read(HEAD_FILE_BASE)
         .map_err(|e| format!("{HEAD_FILE_BASE}: {e}"))?;
     p.compose_file(install, &base, HERO_MORPH_NAME)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A human man's recipe (race 3, gender 1) after the movie moved `moved`, on an empty preset.
+    fn recipe(moved: &[(u8, f32)]) -> head_preset::Preset {
+        let names = |prefix: &str| (0..4).map(|n| format!("{prefix}{n}")).collect::<Vec<_>>();
+        let config = MorphConfig {
+            lists: vec![
+                ("beards".to_owned(), Some(0), names("beard")),
+                ("skin_colors".to_owned(), None, names("skin")),
+            ],
+        };
+        let mut preset = head_preset::Preset::default();
+        let head = HeadOf {
+            config: &config,
+            race: 3,
+            gender: 1,
+            background: 0,
+            preset: &[],
+            loaded: &[],
+            sliders: &[],
+            moved,
+        };
+        apply_head_recipe(&mut preset, &head);
+        preset
+    }
+
+    fn facial_hair(preset: &head_preset::Preset, index: i32) -> Option<f32> {
+        preset
+            .values
+            .iter()
+            .find(|v| v.node == "FaceM1" && v.parameter == "g_vFacialHairWeights" && v.index == index)
+            .map(|v| v.value)
+    }
+
+    /// `SetEyebrows` (0x00803DC0) weighs the component the value cuts to: 1.6 is eyebrow 1, not the 2 it rounds to.
+    #[test]
+    fn eyebrows_take_the_component_the_value_cuts_to() {
+        let preset = recipe(&[(0x25, 1.6)]);
+        assert_eq!(
+            [0, 1, 2, 3].map(|c| facial_hair(&preset, c)),
+            [Some(0.0), Some(1.0), Some(0.0), Some(0.0)]
+        );
+    }
+
+    /// `SetEyebrows` (0x00803DC0) weighs no component for a value below 0, though such a value cuts to 0.
+    #[test]
+    fn eyebrows_below_zero_weigh_no_component() {
+        let preset = recipe(&[(0x25, -0.5)]);
+        assert_eq!([0, 1, 2, 3].map(|c| facial_hair(&preset, c)), [Some(0.0); 4]);
+    }
+
+    /// `SetStubble` (0x00803F60) reads the bits of the value cut to its whole part: 5.9 is bits 0 and 2 (5), not the
+    /// bits 1 and 2 of the 6 it rounds to.
+    #[test]
+    fn stubble_bits_are_those_of_the_cut_value() {
+        let preset = recipe(&[(0x26, 5.9)]);
+        assert_eq!(
+            [4, 5, 6, 7].map(|c| facial_hair(&preset, c)),
+            [Some(1.0), Some(0.0), Some(1.0), Some(0.0)]
+        );
+    }
+
+    /// The list setters index their list by the value cut to its whole part (`SetBeard` 0x008055C0, `SetSkinTone`
+    /// 0x00805A00): 1.7 is entry 1 and 2.9 entry 2, not the entries 2 and 3 they round to.
+    #[test]
+    fn list_sliders_take_the_entry_the_value_cuts_to() {
+        let preset = recipe(&[(0x2A, 1.7), (0x2D, 2.9)]);
+        assert_eq!(preset.parts.get(3).map(String::as_str), Some("beard1"));
+        assert_eq!(preset.tints.first().map(String::as_str), Some("skin2"));
+    }
 }

@@ -323,3 +323,112 @@ fn from_gfx_values_0x00524d40_reads_the_values_in_order_from_the_first() {
     ]);
     assert_eq!(from_values(&[n(1.0)]), None);
 }
+
+/// If a movie sends a message whose handler cuts its text at spaces, its string values shall be written as they are,
+/// an empty one as nothing and one with spaces unquoted: the option's value is the rest of the line after its name,
+/// as `SetClientOptionMessage::Read` (0x007757A0) takes its second string whole from the call's values
+/// (`GFxValueDataStream::ReadString` 0x005270A0). A quote written here would be part of the value.
+#[test]
+fn a_message_read_by_splitting_keeps_its_strings_unquoted() {
+    let option = "ClientOptions.SetClientOptionMessage";
+    check(&[
+        (
+            option,
+            vec![s("PlayerName"), s("Ser Bob")],
+            "ClientOptions.SetClientOptionMessage PlayerName Ser Bob",
+        ),
+        (
+            option,
+            vec![s("PlayerName"), s("")],
+            "ClientOptions.SetClientOptionMessage PlayerName ",
+        ),
+        (option, vec![s(""), s("")], "ClientOptions.SetClientOptionMessage  "),
+        ("GUI.NoSuchThing", vec![s("a\tb")], "GUI.NoSuchThing a\tb"),
+        // A GUI message whose fields are not listed is written the same way.
+        ("GUI.SetSoundSet", vec![s("ss one"), n(2.0)], "GUI.SetSoundSet ss one 2"),
+        // A name that only ends like a stream-read class's is not that class.
+        ("GUI.XSetQuickslot", vec![s("")], "GUI.XSetQuickslot "),
+        ("GUI.SetQuickslot.X", vec![s("a b")], "GUI.SetQuickslot.X a b"),
+    ]);
+    // The handler's own cut (`args.split_once(' ')`) gives each value back as it was sent.
+    for value in ["Ser Bob", ""] {
+        let text = sent(option, &[s("PlayerName"), s(value)]).unwrap();
+        let args = text.strip_prefix(option).and_then(|t| t.strip_prefix(' ')).unwrap();
+        assert_eq!(args.split_once(' '), Some(("PlayerName", value)), "{text:?}");
+    }
+}
+
+/// While a movie sends `ShowItemExamine`, whose handler reads its text by `InputStringStream`, an empty or spaced item
+/// token shall be written between quotes, with or without the class's `Message`, so the handler reads the token whole
+/// and the two flags after it in their places. [`ShowItemExamineMessage::Read` 0x0071FF60: `ReadString`, `ReadBool`,
+/// `ReadBool`; `InputStringDataStream::ReadString` 0x004EAB70]
+#[test]
+fn show_item_examine_round_trips_an_empty_or_spaced_token() {
+    use crate::gui::tree::Tree;
+
+    for name in [
+        "GUIItemExamine.ShowItemExamine",
+        "GUIItemExamine.ShowItemExamineMessage",
+    ] {
+        for (token, written) in [("", "\"\""), ("an item", "\"an item\""), ("item_7", "item_7")] {
+            let text = sent(name, &[s(token), b(true), b(false)]).unwrap();
+            assert_eq!(text, format!("{name} {written} 1 0"));
+            let mut tree = Tree::default();
+            let args = text.strip_prefix(name).unwrap();
+            crate::gui::panels::examine::show(&mut tree, args);
+            let read = |member: &str| tree.written.get(&format!("GUIItemExamine.{member}")).cloned();
+            assert_eq!(read("ItemToken").as_deref(), Some(token), "{text:?}");
+            assert_eq!(read("RightSide").as_deref(), Some("1"), "{text:?}");
+            assert_eq!(read("CheckRequirements").as_deref(), Some("0"), "{text:?}");
+        }
+    }
+}
+
+/// `GUI.SelectedChar.SetQuickslot` serializes empty and whitespace-containing string values with double quotes so
+/// `InputStringStream` (`InputStringDataStream::ReadString` 0x004EAB70) preserves positional `itemTag` and `template`.
+#[test]
+fn set_quickslot_round_trips_empty_and_spaced_tags_through_input_string_stream() {
+    use crate::gui::panels::messages::{InputStringStream, parse_set_quickslot_args};
+
+    let empty_tag = from_values(&[
+        s("GUI.SelectedChar.SetQuickslot"),
+        n(42.0),
+        n(0.0),
+        n(200_010.0),
+        s(""),
+        s("gen_im_potion_01"),
+    ])
+    .unwrap();
+    assert_eq!(
+        empty_tag,
+        "GUI.SelectedChar.SetQuickslot 42 0 200010 \"\" gen_im_potion_01"
+    );
+    let args = empty_tag.strip_prefix("GUI.SelectedChar.SetQuickslot ").unwrap();
+    assert_eq!(
+        parse_set_quickslot_args(args),
+        Some((42, 0, 200_010, "", "gen_im_potion_01"))
+    );
+
+    let spaced = from_values(&[
+        s("GUI.SelectedChar.SetQuickslot"),
+        n(7.0),
+        n(3.0),
+        n(200_010.0),
+        s("my potion"),
+        s("my template"),
+    ])
+    .unwrap();
+    let args = spaced.strip_prefix("GUI.SelectedChar.SetQuickslot ").unwrap();
+    assert_eq!(
+        parse_set_quickslot_args(args),
+        Some((7, 3, 200_010, "my potion", "my template"))
+    );
+
+    // Optional trailing arguments default to empty strings; failed reads poison subsequent stream reads.
+    assert_eq!(parse_set_quickslot_args("9 1 10001"), Some((9, 1, 10_001, "", "")));
+    let mut stream = InputStringStream::new("foo false 1");
+    assert_eq!(stream.read_string(), Some("foo"));
+    assert_eq!(stream.read_bool(), None);
+    assert!(stream.is_failed());
+    assert_eq!(stream.read_bool(), None);
+}

@@ -1,9 +1,9 @@
 use crate::world::World;
 
 /// The walk's test of one member (0x0070D760's loop body): it can level up (+0xB84) and its auto level-up setting (the
-/// party data's, `GetAutoLevelUp`) is not 0.
+/// party data's, `CCCreatureStats::GetAutoLevelUp` 0x0071A1F0, returning 0 without `CreatureAbilities`) is not 0.
 fn auto_levels_up(world: &World, o: u32) -> bool {
-    world.interface().can_level_up.contains(&o) && world.interface().auto_level_up.get(&o).is_some_and(|a| *a != 0)
+    world.interface().can_level_up.contains(&o) && world.interface().auto_level_up_of(o) != 0
 }
 
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760) as a walk the host steps: the next member to send the auto level-up

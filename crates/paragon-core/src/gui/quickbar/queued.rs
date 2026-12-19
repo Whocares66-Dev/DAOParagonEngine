@@ -84,7 +84,7 @@ pub fn refresh_queued_abilities(f: &mut Game<'_>, o: u32) {
 fn set_pending(pending: &mut Vec<(i32, String)>, ability: i32, tag: &str, ready: bool) {
     let mut existing_tag = None;
     pending.retain_mut(|(a, t)| {
-        if *a != ability || t != tag {
+        if *a != ability || !t.eq_ignore_ascii_case(tag) {
             return true;
         }
         if ready && existing_tag.is_none() {

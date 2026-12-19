@@ -65,11 +65,30 @@ pub(in crate::ui::gui) fn scene_events(
         .flatten()
         .any(|(scene, _)| !interface.gui_shown.contains(scene))
     {
+        let tree = tree.clone();
         commands.queue(move |world: &mut World| {
             for (scene, container) in up.into_iter().flatten() {
                 // An earlier GUI_OPENED script can change which scenes are marked as shown.
                 if world.resource::<Interface>().gui_shown.contains(&scene) {
                     continue;
+                }
+                // `ShowRequestedScene` (0x0060AE60) runs `scene->OnShow()` before delivering `EVENT_TYPE_GUI_OPENED`
+                // (84). `GUICharacterRecord::OnShow` (0x0073C1D0) synchronously delivers `EVENT_TYPE_CHAR_RECORD_OPENED`
+                // (95) on the module, so emit it immediately ahead of `gui_opened`.
+                if scene == paragon_core::gui::scenes::CHARACTER_RECORD {
+                    let selected = tree.lock().selected_char;
+                    rules::with_scripts(world, |rules, install, cache, talks| {
+                        if let Some(event) =
+                            paragon_core::gui::adjacent_character::gui_character_record_on_show(rules, selected)
+                        {
+                            let module = event.creator;
+                            if let Err(e) =
+                                crate::scripting::event_now_with(rules, install, cache, talks, module, event, None)
+                            {
+                                warn!("gui: CHAR_RECORD_OPENED: {e}");
+                            }
+                        }
+                    });
                 }
                 rules::with_game(world, |f| {
                     paragon_core::gui::system::gui_opened(&mut f.game, scene, container)

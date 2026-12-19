@@ -88,15 +88,31 @@ impl MovieCache {
         loaded
     }
 
-    /// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while
-    /// it is being converted waits for that conversion.
+    /// Resolves a Scaleform movie filename (`ScaleformResourceFile` 0x00523220): tries `<stem>.swf` before
+    /// `<stem>.gfx` so `.swf` mod overrides replace shipped `.gfx` files.
+    pub(super) fn resolve_movie_file(index: &paragon_assets::Index, file: &str) -> String {
+        let Some((stem, ext)) = file.rsplit_once('.') else {
+            return file.to_owned();
+        };
+        if !ext.eq_ignore_ascii_case("swf") && !ext.eq_ignore_ascii_case("gfx") {
+            return file.to_owned();
+        }
+        let swf = format!("{stem}.swf");
+        if index.has(&swf) { swf } else { format!("{stem}.gfx") }
+    }
+
+    /// The movie `file` (`quickbar.swf` / `quickbar.gfx`) as plain SWF, converted the first time it is asked for; a
+    /// second asker while it is being converted waits for that conversion. Prefers `<stem>.swf` over `<stem>.gfx`
+    /// (`ScaleformResourceFile` 0x00523220).
     pub(super) fn converted(&self, index: &Arc<paragon_assets::Index>, file: &str) -> Converted {
-        self.kept_movie_for(Some(index), file, || {
+        let resolved = Self::resolve_movie_file(index, file);
+        self.kept_movie_for(Some(index), &resolved, || {
             let _phase = paragon_assets::profile::phase("gui to_swf");
             let mut at = self.fresh_atlases(index);
-            let bytes = index.read(file).map_err(|e| e.to_string())?;
+            let bytes = index.read(&resolved).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
-            if (file.eq_ignore_ascii_case("minimap.gfx") || file.eq_ignore_ascii_case("map.gfx"))
+            let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
+            if (stem.eq_ignore_ascii_case("minimap") || stem.eq_ignore_ascii_case("map"))
                 && let Some(patched) = paragon_gui::patch::skip_empty_map_note_image(&swf)
             {
                 swf = patched;
@@ -109,7 +125,7 @@ impl MovieCache {
                 }
             }
             info!(
-                "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
+                "gui: {resolved}: {} tags, {}/{} pictures from the atlases, {} missing",
                 report.tags,
                 report.resolved,
                 report.external,
@@ -121,7 +137,7 @@ impl MovieCache {
 
     /// Converts `file` via [`Self::converted`], applies matching mod SWF patchers via `apply_movie_patches_shared`,
     /// and optionally applies bitmap-fill smoothing, caching the final `Arc<Vec<u8>>` by
-    /// `(file, smooth_bitmaps, patch_generation)` and invalidating on `Index::overlay_generation` changes.
+    /// `(resolved, smooth_bitmaps, patch_generation)` and invalidating on `Index::overlay_generation` changes.
     pub(super) fn converted_patched(
         &self,
         index: &Arc<paragon_assets::Index>,
@@ -129,8 +145,9 @@ impl MovieCache {
         scaleform: Option<&paragon_plugin::gui::ModScaleform>,
         smooth_bitmaps: bool,
     ) -> Converted {
+        let resolved = Self::resolve_movie_file(index, file);
         if let Some(sf) = scaleform
-            && let Some(child) = sf.child_swf(file)
+            && let Some(child) = sf.child_swf(file).or_else(|| sf.child_swf(&resolved))
         {
             let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
             return Ok(Arc::new(swf));
@@ -141,17 +158,14 @@ impl MovieCache {
             Self::sync_overlay(index, &mut state);
             state
                 .final_swf
-                .entry((file.to_ascii_lowercase(), smooth_bitmaps, patch_generation))
+                .entry((resolved.to_ascii_lowercase(), smooth_bitmaps, patch_generation))
                 .or_default()
                 .clone()
         };
         cell.get_or_init(|| {
-            let base = self.converted(index, file)?;
+            let base = self.converted(index, &resolved)?;
             let patched = if let Some(sf) = scaleform {
-                let movie_name = file
-                    .strip_suffix(".gfx")
-                    .or_else(|| file.strip_suffix(".swf"))
-                    .unwrap_or(file);
+                let movie_name = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
                 sf.apply_movie_patches_shared(movie_name, &base)
             } else {
                 base
@@ -266,7 +280,7 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
                     let Some(movie) = next else {
                         break;
                     };
-                    let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.gfx")));
+                    let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.swf")));
                 }
             });
         if let Err(e) = spawned {
@@ -338,8 +352,6 @@ pub(super) struct Movie {
     /// The movie's time scale (`GuiMovie` +0x30), its player's [`Hook`]'s: set by its `SetTimeScale`, its step's dt
     /// times it.
     pub(super) time_scale: Arc<Mutex<f32>>,
-    /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
-    pub(super) advances: Arc<Mutex<Vec<f32>>>,
     pub(super) started: bool,
     /// The buttons this movie was sent the double click of and not yet the release (the held mask's bit button + 4,
     /// `GuiMovie::MouseDown` 0x00518970).
@@ -480,7 +492,6 @@ impl Movie {
             own: size,
             elapsed: 0.0,
             time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
-            advances: Arc::default(),
             started: false,
             double: [false; 3],
             held: [false; 3],
@@ -634,9 +645,9 @@ pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(Str
     ]
 }
 
-/// A button pressed on a movie (`GuiMovie::MouseDown` 0x00518970): the down, numbered button + 4 for a double click, to
-/// the movie's listeners, and its bit in the held mask; the plain left one is also Ruffle's own press at the point, for
-/// its hit areas.
+/// A button pressed on a movie (`GuiMovie::MouseDown` 0x00518970): plain left goes through Ruffle's `MouseButton::Left`
+/// (which runs `ClipEvent::MouseDown`, `Mouse` listeners with `Mouse.LEFT = 1`, and `onPress` in exact Scaleform order
+/// after hover pick); right, middle, and double-click buttons (+4) notify `Mouse` listeners via `mouse_event`.
 pub(super) fn button_down(
     gui: &mut Gui,
     held: &mut [bool; 3],
@@ -646,10 +657,11 @@ pub(super) fn button_down(
     x: f64,
     y: f64,
 ) {
-    if id == 0 {
+    if id == 0 && !dbl {
         gui.mouse_button(x, y, 0, true);
+    } else {
+        gui.mouse_event("onMouseDown", if dbl { id + pointer::DOUBLE_CLICK } else { id });
     }
-    gui.mouse_event("onMouseDown", if dbl { id + pointer::DOUBLE_CLICK } else { id });
     let slot = usize::from(id);
     if dbl {
         double[slot] = true;
@@ -659,15 +671,16 @@ pub(super) fn button_down(
 }
 
 /// A button released on a movie (`GuiMovie::MouseUp` 0x00518A50): the ups [`pointer::mouse_up`] gives, in its order, a
-/// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is
-/// also Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's
-/// second event does (0x00518B87 after 0x00518B01).
+/// double click's up as button + 4 and then the plain one. Plain left up runs through Ruffle's `MouseButton::Left`
+/// (`ClipEvent::MouseUp`, `Mouse` listeners with `Mouse.LEFT = 1`, then `onRelease`/`onReleaseOutside` after hover
+/// pick); right, middle, and double-click ups go to `Mouse` listeners via `mouse_event`.
 pub(super) fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8, x: f64, y: f64) {
     for up in pointer::mouse_up(id, pointer::held_mask(*held, *double)) {
         if up == 0 {
             gui.mouse_button(x, y, 0, false);
+        } else {
+            gui.mouse_event("onMouseUp", up);
         }
-        gui.mouse_event("onMouseUp", up);
     }
     // `MouseUp` 0x00518A50 forgets every button's mask.
     (*held, *double) = pointer::after_mouse_up(*held, *double);
@@ -718,12 +731,17 @@ mod playback {
                 return;
             }
             self.held = [false; 3];
+            self.double = [false; 3];
             self.last_hit = None;
             for call in pointer::hide_movie(true) {
                 match call {
                     HideCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
                     HideCall::Step(seconds) => {
-                        gui.tick(crate::ui::gui::drive_movies::movie_ms(seconds));
+                        if seconds == 0.0 {
+                            gui.advance_zero();
+                        } else {
+                            gui.tick(crate::ui::gui::drive_movies::movie_ms(seconds));
+                        }
                         gui.process_observer_batches();
                     }
                     HideCall::Inactive => self.hid = true,
@@ -765,12 +783,27 @@ mod playback {
             // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
             // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
             // closed is dropped below.
+            let is_outro_scene = pointer::scene_b(&movie.name) & pointer::SCENE_B_OUTRO != 0;
             if closed.iter().any(|screen| screen.movie() == movie.name) {
-                if movie.started && !movie.finished {
-                    movie.stop(at);
-                }
-                if tree.lock().screen_open(&movie.name) {
-                    movie.reset_session_state(false);
+                if is_outro_scene {
+                    let reopened = tree.lock().screen_open(&movie.name);
+                    if let Some(gui) = movie.gui.as_mut() {
+                        if reopened {
+                            if movie.outro_played {
+                                gui.invoke("_root", "Rewind", &[]);
+                                movie.outro_played = false;
+                            }
+                        } else if movie.started && !movie.finished && !movie.outro_played {
+                            play_outro_now(gui, &movie.name, &mut movie.outro_played);
+                        }
+                    }
+                } else {
+                    if movie.started && !movie.finished {
+                        movie.stop(at);
+                    }
+                    if tree.lock().screen_open(&movie.name) {
+                        movie.reset_session_state(false);
+                    }
                 }
             }
             // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's
@@ -787,10 +820,24 @@ mod playback {
             // its movie told `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made
             // again when it is opened.
             let open = tree.lock().screen_open(&movie.name);
+            if open
+                && is_outro_scene
+                && movie.outro_played
+                && !matches!(movie.name.as_str(), "load_town" | "savescreen")
+            {
+                // `GuiMovie::Rewind` (0x00518E00): re-showing an outro-playing scene rewinds it.
+                if let Some(gui) = movie.gui.as_mut() {
+                    gui.invoke("_root", "Rewind", &[]);
+                }
+                movie.outro_played = false;
+            }
+            let outro_active = !open && is_outro_scene && movie.outro_played && movie.gui.is_some();
             let forced_hud_hidden = mod_hide_hud && (is_hud_movie(&movie.name) || HUD.contains(&movie.name.as_str()));
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
-            if (forced_hud_hidden || (!open && !hud_closed && hidden_not_closed(&movie.name))) && movie.gui.is_some() {
+            if (forced_hud_hidden || (!open && !outro_active && !hud_closed && hidden_not_closed(&movie.name)))
+                && movie.gui.is_some()
+            {
                 movie.hide_once();
                 // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's
                 // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
@@ -806,7 +853,7 @@ mod playback {
                 return Scene::Hidden;
             }
             movie.hid = false;
-            if !open {
+            if !open && !outro_active {
                 if movie.gui.is_some() || movie.started {
                     // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
                     // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
@@ -850,7 +897,6 @@ mod playback {
             self.outro_played = false;
             self.last_hit = None;
             *self.time_scale.lock().unwrap() = paragon_core::gui::system::GUI_MOVIE_TIME_SCALE;
-            self.advances.lock().unwrap().clear();
             if removed {
                 self.picture_bound = false;
                 self.portraits_bound.clear();
@@ -898,41 +944,79 @@ mod playback {
         }
     }
 
-    /// Whether a movie that is playing its Outro has reached its final frame and set `_root.WaitingToBeStopped`.
-    ///
-    /// DAO's outro timelines (`load_town.gfx` frame 249, `savescreen.gfx` frame 31) call `HideGuiScene` on their
-    /// final frame without a `stop()` action, so advancing even one more Flash frame wraps back to Frame 1 (which
-    /// on `load_town.gfx` is an opaque solid-black cover above the HUD).
-    pub(in crate::ui::gui) fn outro_waiting_to_be_stopped(gui: &mut Gui, outro_played: bool) -> bool {
-        outro_played
-            && matches!(
-                gui.get_variable("_root.WaitingToBeStopped"),
-                ExternalValue::String(s) if !s.is_empty()
-            )
+    fn waiting_to_be_stopped_name(gui: &mut Gui, outro_played: bool) -> Option<String> {
+        if !outro_played {
+            return None;
+        }
+        match gui.get_variable("_root.WaitingToBeStopped") {
+            ExternalValue::String(s) if !s.is_empty() => Some(s),
+            _ => None,
+        }
     }
 
-    /// Loading and Saving wait for the movie's Outro to set `_root.WaitingToBeStopped` before closing.
-    /// Returns `true` once the outro has finished so the caller stops drawing it before the timeline can wrap.
-    pub(in crate::ui::gui) fn advance_outro(gui: &mut Gui, name: &str, played: &mut bool, tree: &SharedTree) -> bool {
-        let outro = match name {
-            "load_town" => tree.lock().loading_outro,
-            "savescreen" => tree.lock().saving_outro,
-            _ => return false,
-        };
-        if outro && !*played {
-            play_outro_now(gui, name, played);
-            false
-        } else if outro_waiting_to_be_stopped(gui, *played) {
-            let mut tree = tree.lock();
-            if name == "load_town" {
-                tree.loading_closed = true;
-            } else {
-                tree.saving_closed = true;
-            }
-            true
-        } else {
-            false
+    /// Whether a movie that is playing its Outro has reached its final frame and set `_root.WaitingToBeStopped`.
+    ///
+    /// DAO's outro timelines (`load_town.gfx` frame 249, `savescreen.gfx` frame 31, `load_fade.gfx`) set
+    /// `_root.WaitingToBeStopped` on their final frame without a `stop()` action, so advancing even one more Flash
+    /// frame wraps back to Frame 1 (which on `load_town.gfx` is an opaque solid-black cover above the HUD).
+    pub(in crate::ui::gui) fn outro_waiting_to_be_stopped(gui: &mut Gui, outro_played: bool) -> bool {
+        waiting_to_be_stopped_name(gui, outro_played).is_some()
+    }
+
+    /// Outro scenes (`SCENE_B_OUTRO`: `load_town`, `savescreen`, `load_fade`) play `_root.PlayScene("Outro")`,
+    /// rewind via `_root.Rewind` if reopened mid-outro (`GuiMovie::Rewind` 0x00518E00), and close when
+    /// `_root.WaitingToBeStopped` is non-empty while not gated by a loading task (`GuiMovie::Step` 0x0051ADA0),
+    /// clearing `_root.WaitingToBeStopped`. Returns `true` once the outro has finished so the caller stops drawing
+    /// it before the timeline can wrap.
+    pub(in crate::ui::gui) fn advance_outro(
+        gui: &mut Gui,
+        name: &str,
+        played: &mut bool,
+        tree: &SharedTree,
+        loading_task: bool,
+    ) -> bool {
+        if pointer::scene_b(name) & pointer::SCENE_B_OUTRO == 0 {
+            return false;
         }
+        let outro = match name {
+            "load_town" => Some(tree.lock().loading_outro),
+            "savescreen" => Some(tree.lock().saving_outro),
+            _ => None,
+        };
+        if let Some(outro) = outro {
+            if outro && !*played {
+                play_outro_now(gui, name, played);
+                return false;
+            }
+            if !outro && *played {
+                gui.invoke("_root", "Rewind", &[]);
+                *played = false;
+                return false;
+            }
+        }
+        if loading_task {
+            return false;
+        }
+        let Some(screen) = waiting_to_be_stopped_name(gui, *played) else {
+            return false;
+        };
+        gui.set_variable_typed(
+            "_root.WaitingToBeStopped",
+            ExternalValue::Undefined,
+            paragon_gui::sticky::SetType::Pending,
+        );
+        let mut tree = tree.lock();
+        match name {
+            "load_town" => tree.loading_closed = true,
+            "savescreen" => tree.saving_closed = true,
+            _ => {
+                *played = false;
+                if let Some(s) = Screen::named(&screen) {
+                    tree.full_screens.close(s);
+                }
+            }
+        }
+        true
     }
 
     pub(in crate::ui::gui) fn sync_buttons(
@@ -1154,10 +1238,14 @@ mod tests {
         tree.lock().front_end = 2;
         for hidden in [None, Some(false)] {
             movie.held = [true; 3];
+            movie.double = [true; 3];
             movie.last_hit = Some(((2, 3), true));
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.hid && movie.gui.is_some());
-            assert_eq!((movie.held, movie.last_hit), ([false; 3], None));
+            assert_eq!(
+                (movie.held, movie.double, movie.last_hit),
+                ([false; 3], [false; 3], None)
+            );
             movie.held[0] = true;
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.held[0]);
@@ -1341,6 +1429,29 @@ mod tests {
         assert_eq!(&*t2, b"FONT_TEXT_V2");
         assert_eq!(&*h2, b"FONT_TITLE_V2");
         assert!(!Arc::ptr_eq(&t1, &t2));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn movie_cache_prefers_swf_override_over_gfx() {
+        let root = std::env::temp_dir().join(format!("paragon_movie_cache_swf_override_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let overrides = root.join("mod_override");
+        std::fs::create_dir_all(&overrides).unwrap();
+        std::fs::write(overrides.join("quickbar.gfx"), b"GFX_BASE").unwrap();
+        std::fs::write(overrides.join("other.gfx"), b"GFX_ONLY").unwrap();
+
+        let index = Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+        assert_eq!(index.add_override_folder("base", &overrides), 2);
+        assert_eq!(MovieCache::resolve_movie_file(&index, "quickbar.swf"), "quickbar.gfx");
+        assert_eq!(MovieCache::resolve_movie_file(&index, "other.gfx"), "other.gfx");
+
+        std::fs::write(overrides.join("quickbar.swf"), b"SWF_OVERRIDE").unwrap();
+        index.reload_override_folders();
+        assert_eq!(MovieCache::resolve_movie_file(&index, "quickbar.gfx"), "quickbar.swf");
+        assert_eq!(MovieCache::resolve_movie_file(&index, "quickbar.swf"), "quickbar.swf");
+        assert_eq!(MovieCache::resolve_movie_file(&index, "other.swf"), "other.gfx");
 
         let _ = std::fs::remove_dir_all(&root);
     }

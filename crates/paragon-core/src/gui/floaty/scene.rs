@@ -136,11 +136,11 @@ pub fn in_world(f: &impl Frame, id: u32) -> bool {
     w.model_state(id).is_some_and(|o| o.scene.shown()) && w.place(id).is_some_and(|at| Some(at.area) == f.area())
 }
 
-/// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or out of the
-/// world.
+/// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or in another
+/// area. Does not gate on the visible byte (+0x1AC), matching `Floaty::Update`.
 pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
     let (o, at) = (f.world().get(owner)?, f.world().place(owner)?);
-    in_world(f, owner).then(|| at.position + Vec3::Z * (height(f, o) + ABOVE))
+    (Some(at.area) == f.area()).then(|| at.position + Vec3::Z * (height(f, o) + ABOVE))
 }
 
 /// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a

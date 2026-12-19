@@ -6,7 +6,9 @@
 //!
 //! A record's `Authorized` (+0x15F) is set in the exe by the offer manager's entitlements (`AddParsedEntry` 0x005FA590,
 //! `ParseEntitlementListResponse` 0x0049E6D0), which come from BioWare's servers; Paragon has none, and stands for them
-//! with what it plays: an add-in installed, enabled and wholly readable (`Index::whole`).
+//! with what it can play: an add-in installed and wholly readable (`Index::whole`), enabled or not, as the exe's
+//! authorization is apart from a record's `enabled`. So an add-in turned off and on again in the content manager
+//! (`AddInsManager::Disable` 0x005F6190, `EnableAddIn` 0x005F5F40) keeps the authorization it had at the start.
 //! Inferred (#169): how the GOG build authorizes its add-ins with no server, to be read against the running game.
 
 use crate::conversation::dialogue::talks::Talks;
@@ -87,6 +89,9 @@ pub(crate) fn message_with_profile(
             if let Some(i) = index() {
                 let mut t = tree.lock();
                 if t.content.set_add_in_enabled(i, enabled) {
+                    // The entry's authorization is the record's, set at the load whatever its `enabled` was
+                    // (`AddParsedEntry` 0x005FA590): enabling changes the status alone, and the module list made after
+                    // it (`ApplyChanges` 0x005F4610 ends in `RefreshModuleInfoList`) lists a campaign turned back on.
                     if let Some(uid) = t.content.installed.get(i).map(|e| e.uid.clone()) {
                         t.add_ins_dirty = true;
                         if let (Some(profile), Some(game)) = (profile, game)
@@ -244,6 +249,59 @@ mod tests {
         let parsed = paragon_formats::addins::read(&std::fs::read(&xml_path).unwrap(), "en-us").unwrap();
         assert!(!parsed.iter().find(|i| i.uid == "DAO_PRC_EP_1").unwrap().enabled);
         assert!(parsed.iter().find(|i| i.uid == "DAO_PRC_LEL").unwrap().enabled);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A campaign add-in disabled at the start and authorized (its files read whole) shall be in the module list as
+    /// soon as the content manager enables it; one that needs authorization and has none shall stay out of it when
+    /// enabled, its authorization unchanged by the enabling.
+    #[test]
+    fn enabling_a_campaign_disabled_at_the_start_lists_it_by_the_authorization_it_had() {
+        let root = std::env::temp_dir().join(format!("paragon-content-reauth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+        std::fs::create_dir_all(&game).unwrap();
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.content.refresh_offline(
+                &[
+                    campaign_record("DAO_PRC_LEL", "Leliana's Song", "Prequel", false, true, true),
+                    campaign_record("DAO_PRC_DRK", "Darkspawn Chronicles", "What-if", false, true, false),
+                ],
+                &[],
+            );
+            refresh_module_info_list(&mut t, &game, Some(&profile), "en-us");
+            assert_eq!(t.count("Client.ModuleInfoList"), 0);
+        }
+
+        assert!(message_with_profile(
+            "PRCContentManager.AddInEnable 0",
+            &tree,
+            Some(&game),
+            Some(&profile)
+        ));
+        {
+            let t = tree.lock();
+            assert!(t.content.installed[0].status && t.content.installed[0].authorized);
+            assert_eq!(t.count("Client.ModuleInfoList"), 1);
+            assert_eq!(t.get("Client.ModuleInfoList.0.Name").as_deref(), Some("DAO_PRC_LEL"));
+        }
+
+        assert!(message_with_profile(
+            "PRCContentManager.AddInEnable 1",
+            &tree,
+            Some(&game),
+            Some(&profile)
+        ));
+        {
+            let t = tree.lock();
+            assert!(t.content.installed[1].status && !t.content.installed[1].authorized);
+            assert_eq!(t.count("Client.ModuleInfoList"), 1);
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

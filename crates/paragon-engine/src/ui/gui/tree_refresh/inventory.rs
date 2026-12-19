@@ -197,9 +197,9 @@ pub(super) fn refresh(
         let mut hasher = DefaultHasher::new();
         hero.hash(&mut hasher);
         talks_gen.hash(&mut hasher);
-        let party_items = w.backpack(w.party());
+        let party_items = w.party_backpack();
         party_items.len().hash(&mut hasher);
-        for &item in party_items {
+        for &item in &party_items {
             hash_item_state(w, item, &mut hasher);
         }
         inactive_ids.len().hash(&mut hasher);
@@ -211,9 +211,7 @@ pub(super) fn refresh(
         if cache.upgrade != Some(sig) || tree.upgrade.is_none() {
             let upgrade = tree.upgrade.get_or_insert_with(Default::default);
             upgrade.backpack.clear();
-            upgrade
-                .backpack
-                .extend(party_items.iter().copied().filter_map(&mut view));
+            upgrade.backpack.extend(party_items.into_iter().filter_map(&mut view));
             upgrade.inactive.clear();
             upgrade.inactive.extend(
                 inactive_ids
@@ -398,10 +396,12 @@ pub(in crate::ui::gui) fn write_back_newly_acquired(
 
 #[test]
 fn cached_lists_follow_items_sort_screens_and_store_identity() {
+    use paragon_core::game::items::ItemData;
     use paragon_core::scripting::commands::names::SET_NAME;
     use paragon_core::scripting::machine::{Machine, Op, Script};
     use paragon_core::scripting::value::Value;
     use paragon_core::world::state::object::ObjectType;
+    const COPPER_BASE_ITEM: i32 = 17;
     let install =
         paragon_assets::Index::build(&std::env::temp_dir().join("paragon-inventory-cache"), None, None).unwrap();
     let talks = Talks::from_tables(default());
@@ -415,7 +415,7 @@ fn cached_lists_follow_items_sort_screens_and_store_identity() {
     let party = w.party();
     let [a, b, plot] = ["A", "B", "Quest"].map(|tag| w.add(ObjectType::Item, tag, "", party, default()));
     for id in [a, b, plot] {
-        let mut data = paragon_core::game::items::ItemData::of(&default());
+        let mut data = ItemData::of(&default());
         data.owner = party;
         data.plot = id == plot;
         w.insert_part(id, data);
@@ -492,4 +492,20 @@ fn cached_lists_follow_items_sort_screens_and_store_identity() {
     let store = tree.store.as_ref().unwrap();
     assert_eq!(store.id, second);
     assert!(store.items.is_empty());
+
+    // GUIItemUpgrade (0x00730280) lists only party backpack items, excluding plot items and money.
+    let money = w.add(ObjectType::Item, "money", "", party, default());
+    w.insert_part(
+        money,
+        ItemData::of(&paragon_core::game::items::ItemTemplate {
+            base_item: COPPER_BASE_ITEM,
+            ..default()
+        }),
+    );
+    w.holdings_mut(party).unwrap().inventory.push(money);
+    tree.full_screens.show_only(Screen::ItemUpgrade);
+    update(&mut tree, &w, false);
+    let upgrade = tree.upgrade.as_ref().unwrap();
+    let upgrade_ids: Vec<u32> = upgrade.backpack.iter().map(|i| i.id).collect();
+    assert_eq!(upgrade_ids, [a, b]);
 }

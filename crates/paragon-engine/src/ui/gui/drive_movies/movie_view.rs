@@ -52,11 +52,15 @@ impl CreateView<'_> {
                 )
             })
             .expect("movie creation runs with the world lent");
-        let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
+        let stem = movie
+            .name
+            .strip_suffix(".gfx")
+            .or_else(|| movie.name.strip_suffix(".swf"))
+            .unwrap_or(&movie.name);
+        let file = format!("{stem}.swf");
         let mut movie_size = view;
         // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
         let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
-        let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
         let scale_mode = match movie.mod_movie.as_ref().map(|m| m.scale_mode) {
             Some(ScaleformScaleMode::ShowAll) => MovieScaleMode::ShowAll,
             _ => MovieScaleMode::NoScale,
@@ -72,7 +76,7 @@ impl CreateView<'_> {
                         return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                     }
                     cache
-                        .converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform, false)
+                        .converted_patched(&index, lib_file, scaleform, false)
                         .ok()
                         .map(|s| s.as_ref().clone())
                 });
@@ -104,16 +108,21 @@ impl CreateView<'_> {
                 None::<(u32, u32)>,
             ));
             let files = Box::new(move |url: &str| {
-                let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
+                let rest = if url.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("img://")) {
+                    Some(&url[6..])
+                } else if url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("imgps://")) {
+                    Some(&url[8..])
+                } else {
+                    None
+                };
                 if let Some(name) = rest {
                     // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
                     let named;
-                    let name = match name.strip_prefix("file/") {
-                        Some(escaped) => {
-                            named = format!("FILE:{}", unescape(escaped));
-                            named.as_str()
-                        }
-                        None => name,
+                    let name = if name.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file/")) {
+                        named = format!("FILE:{}", unescape(&name[5..]));
+                        named.as_str()
+                    } else {
+                        name
                     };
                     let trimmed = name.trim_end_matches('/');
                     if movie_name_lower == "guicommunityfeatures"
@@ -132,7 +141,11 @@ impl CreateView<'_> {
                         if w > 0 && h > 0 {
                             let mut sizes = fixed_sizes.borrow_mut();
                             sizes.0.insert(bare, (w, h));
-                            sizes.1 = Some((w, h));
+                            // In `portraits.gfx`, portrait frames (e.g. 76x76) must not overwrite the small
+                            // status-effect icon fallback (23x23) used when an icon reloads at 0x0.
+                            if movie_name_lower != "portraits" || (w <= 32 && h <= 32) {
+                                sizes.1 = Some((w, h));
+                            }
                         }
                         None
                     } else {
@@ -161,15 +174,14 @@ impl CreateView<'_> {
                 {
                     return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                 }
-                // A movie loaded into a movie (the fonts'): its pictures resolved too.
+                // A movie loaded into a movie (the fonts' or a mod SWF override): `.swf` checked before `.gfx`.
                 files_cache
-                    .converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref(), false)
+                    .converted_patched(&install, file, files_scaleform.as_ref(), false)
                     .ok()
                     .map(|s| s.as_ref().clone())
             });
             let hook = Hook {
                 time_scale: time_scale.clone(),
-                advances: advances.clone(),
                 install: index.clone(),
                 talks,
                 tree: tree.clone(),
@@ -194,7 +206,7 @@ impl CreateView<'_> {
             let mut gui = Gui::on_device_with_scale_factor(
                 device,
                 &swf,
-                &file.replace(".gfx", ".swf"),
+                &file,
                 view,
                 files,
                 Some(Box::new(hook)),
@@ -221,7 +233,6 @@ impl CreateView<'_> {
             Ok(gui) => {
                 movie.gui = Some(gui);
                 movie.time_scale = time_scale;
-                movie.advances = advances;
                 movie.size = view;
                 movie.scale = scale_factor;
                 movie.own = movie_size;

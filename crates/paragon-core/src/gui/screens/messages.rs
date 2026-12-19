@@ -25,16 +25,18 @@ impl Tree {
 
     /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED
     /// and `SetValueUnicode` 0x0051F6E0 at 0x0051F872), as its type takes text: a float by the CRT's `wcstod`, an int
-    /// by its `wcstol` (inferred: the int attribute's `SetFromText` is not read), so no digits (the NaN a layout not
-    /// yet made writes) is 0, and a string as it is. What a player's or party's attribute needs of the world is the
-    /// message returned.
+    /// by `SmartData::Attribute<int>::SetFromText` (0x004133C0 -> `wstringstream >> int` 0x004110F0, which leaves the
+    /// previous integer intact when extraction fails), and a string as it is. What a player's or party's attribute
+    /// needs of the world is the message returned.
     pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
         let path = &*crate::gui::tree::token_path(path);
         // `DragonAgeGUISystem`'s int attributes (its constructor 0x00613B40: `SelectedBookPage` +0x138, `QuickbarXMax`
         // +0x258, which Quickbar.as writes from its layout).
         let int;
         let value = if matches!(path, "GUI.SelectedBookPage" | "GUI.QuickbarXMax") {
-            int = paragon_math::parse::wcstol(value).to_string();
+            let mut rest = value;
+            let parsed = crate::game::combat::read_int(&mut rest)?;
+            int = parsed.to_string();
             int.as_str()
         } else {
             value

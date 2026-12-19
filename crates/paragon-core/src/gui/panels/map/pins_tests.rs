@@ -161,6 +161,54 @@ fn pins_list_the_plot_givers_and_the_map_notes_with_their_kept_flags() {
     );
 }
 
+/// While a map note holds a text of its own, its pin shall show that text and not the talk table's text of its strref;
+/// a note with no text of its own shall show its strref's text, and a note with neither shall show the empty text.
+/// [`TlkString::ReadFromStruct` 0x0062ED60 sets a save's own text through `LocString::SetText` 0x004D1BB0, which marks
+/// it resolved; `LocString::GetText` 0x004D1EB0 resolves only an unresolved string; `CCWayPoint::Load` 0x007C4520
+/// gives a save without the field 16714 its plain text through `SetMapNoteText` 0x007C3950, its strref none]
+#[test]
+fn a_map_note_with_its_own_text_shows_it_whatever_its_strref() {
+    let cases: [(&str, Option<i32>, &str, &str); 5] = [
+        ("an own text over a strref", Some(7), "Old Camp", "Old Camp"),
+        ("an own text with no strref", None, "Old Camp", "Old Camp"),
+        ("an own text with the strref of none", Some(-1), "Old Camp", "Old Camp"),
+        ("a strref alone", Some(7), "", "t7"),
+        ("neither", None, "", ""),
+    ];
+    for (rule, strref, own, shown) in cases {
+        let (mut w, area) = plot_world();
+        let note = waypoint(&mut w, area, 1, 1);
+        let map_note = &mut w.waypoint_mut(note).unwrap().map_note;
+        (map_note.kind, map_note.text, map_note.text_string) = (3, strref, own.to_owned());
+        let icon = |kind: i32| format!("icon{kind}");
+        let ((_, _, notes), _) = pins(&w, Some(area), (true, 1), None, &mut |o| o.tag.clone(), &icon, &text);
+        let [n] = notes.as_slice() else {
+            panic!("one note: {notes:?}")
+        };
+        assert_eq!(n.text, shown, "{rule}");
+        assert_eq!(n.at.name, format!("{shown}|icon3"), "{rule}");
+    }
+}
+
+/// A note whose strref is the id of none (-1, `LocString::Reset` 0x004D1B80) and that has no text of its own shall
+/// show the empty text: the talk table has no such string (`LocString::Resolve` 0x004D1D50 leaves the text empty).
+#[test]
+fn a_map_note_with_the_strref_of_none_shows_nothing() {
+    let (mut w, area) = plot_world();
+    let note = waypoint(&mut w, area, 1, 1);
+    w.waypoint_mut(note).unwrap().map_note.text = Some(-1);
+    let ((_, _, notes), _) = pins(
+        &w,
+        Some(area),
+        (true, 1),
+        None,
+        &mut |o| o.tag.clone(),
+        &|_| String::new(),
+        &text,
+    );
+    assert_eq!(notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), [""]);
+}
+
 fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {
     rebuild_plot_destinations(w, plot_assist, &text)
 }

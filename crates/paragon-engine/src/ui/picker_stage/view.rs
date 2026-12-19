@@ -103,6 +103,13 @@ pub(super) fn camera(
     mut game: ResMut<crate::camera::GameCamera>,
 ) {
     if *driver != crate::camera::CameraDriver::Picker {
+        if let Some((place, orientation, fov)) = stage.saved_camera.take() {
+            game.rig.clear_behaviours();
+            game.rig.place = place;
+            game.rig.orientation = orientation;
+            game.rig.fov = fov;
+            game.wrote_pose();
+        }
         return;
     }
     let Some((p, f)) = stage.hero.filter(|_| stage.made) else {
@@ -116,6 +123,7 @@ pub(super) fn camera(
     let rig = &mut game.rig;
     if !stage.placed {
         stage.placed = true;
+        stage.saved_camera.get_or_insert((rig.place, rig.orientation, rig.fov));
         // `SetStageCamera` (0x007672C0, core's `set_stage_camera`) on the hero's clone where the stage stands: the
         // view's aspect is the window's. Its `ClearBehaviours` drops a pan asked for before the stage stood.
         picker.pans.clear();
@@ -133,4 +141,51 @@ pub(super) fn camera(
         rig.update_blends(time.delta_secs());
     }
     game.wrote_pose();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{CameraDriver, GameCamera};
+    use paragon_core::gui::panels::party::PickerView;
+    use paragon_core::math::Quat as CoreQuat;
+
+    #[test]
+    fn camera_saves_and_restores_rig_pose_and_fov_on_leave() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>();
+        let tree = SharedTree::default();
+        tree.lock().picker = Some(PickerView::default());
+        app.insert_resource(tree);
+        app.insert_resource(PickerStage {
+            made: true,
+            hero: Some((Vec3::new(1.0, 2.0, 3.0), Vec3::Y)),
+            ..Default::default()
+        });
+        let saved_place = [10.0, 20.0, 5.0, 1.0];
+        let saved_orientation = CoreQuat::from_xyzw(0.0, 0.0, 0.5, 0.866_025_4);
+        let saved_fov = 60.0;
+        let mut game = GameCamera::default();
+        game.rig.place = saved_place;
+        game.rig.orientation = saved_orientation;
+        game.rig.fov = saved_fov;
+        app.insert_resource(game);
+        app.insert_resource(CameraDriver::Picker);
+        app.add_systems(Update, camera);
+
+        app.update();
+        let after_enter = app.world().resource::<GameCamera>();
+        assert_ne!(after_enter.rig.place, saved_place);
+        assert_eq!(after_enter.rig.fov, 30.0);
+        assert!(app.world().resource::<PickerStage>().saved_camera.is_some());
+
+        // Leaving Party Picker restores the exact saved rig pose and FOV.
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
+        app.update();
+        let after_leave = app.world().resource::<GameCamera>();
+        assert_eq!(after_leave.rig.place, saved_place);
+        assert_eq!(after_leave.rig.orientation, saved_orientation);
+        assert_eq!(after_leave.rig.fov, saved_fov);
+        assert!(app.world().resource::<PickerStage>().saved_camera.is_none());
+    }
 }

@@ -99,3 +99,16 @@ fn auto_level_up_party_0x0070d760_each_member_is_an_autolevel_event_on_the_modul
         assert_eq!(e.data.objects(), vec![c]);
     }
 }
+
+/// `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) returns 0 when `creatureAbilities` (party quickbar data) is absent:
+/// a member without party quickbar data does not auto-level even when its `auto_level_up` map entry is non-zero.
+#[test]
+fn auto_level_up_party_skips_member_without_party_quickbar_data() {
+    let (mut w, m) = with_members(2);
+    for &c in &m {
+        w.interface_mut().can_level_up.insert(c);
+        w.interface_mut().auto_level_up.insert(c, 1);
+    }
+    w.interface_mut().quickbars.remove(&m[0]);
+    assert_eq!(auto_level_up_party(&w), vec![m[1]]);
+}

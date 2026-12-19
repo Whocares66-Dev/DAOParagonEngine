@@ -8,13 +8,12 @@ use bevy::prelude::*;
 use paragon_assets::Clip;
 use std::collections::HashMap;
 
-/// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them,
-/// the paperdoll's own, another's as the world draws it, else its template's in what it wears).
-pub(crate) fn sitter_look(
+/// What a party picker stage clone is drawn from (`GameModePartyPicker::CreateStageClone`, 0x007662A0): reverts any
+/// active polymorph to `original_appearance` when non-zero before building the look.
+pub(crate) fn sitter_look_for_stage(
     install: &paragon_assets::Index,
     world: &paragon_core::world::World,
     member: u32,
-    paper: Option<&Paperdoll>,
 ) -> (String, Option<paragon_assets::Look>) {
     let subject = world.get(member).map(|object| {
         (
@@ -24,22 +23,37 @@ pub(crate) fn sitter_look(
             world.holdings(member),
         )
     });
-    sitter_look_from_parts(
+    sitter_look_inner(
         install,
-        member,
-        world.hero(),
+        (member, world.hero(), true),
         subject,
         || crate::creature::character::worn_items(world, member),
-        paper,
+        None,
         world.ecs().get_resource::<crate::creature::character::HeroMorphs>(),
     )
 }
 
-/// Typed-ECS counterpart to [`sitter_look`] so systems can build a portrait sitter's look without borrowing `&World`.
+/// Typed-ECS counterpart so systems can build a portrait sitter's look without borrowing `&World`.
 pub(crate) fn sitter_look_from_parts(
     install: &paragon_assets::Index,
     member: u32,
     hero: u32,
+    subject: Option<(
+        &paragon_core::world::state::object::Object,
+        Option<&paragon_core::world::state::object::model_state::ModelState>,
+        Option<&paragon_core::game::combat::CreatureData>,
+        Option<&paragon_core::game::items::list_item_location::Holdings>,
+    )>,
+    worn: impl Fn() -> Vec<paragon_assets::LookItem>,
+    paper: Option<&Paperdoll>,
+    hero_morphs: Option<&crate::creature::character::HeroMorphs>,
+) -> (String, Option<paragon_assets::Look>) {
+    sitter_look_inner(install, (member, hero, false), subject, worn, paper, hero_morphs)
+}
+
+fn sitter_look_inner(
+    install: &paragon_assets::Index,
+    (member, hero, revert_polymorph): (u32, u32, bool),
     subject: Option<(
         &paragon_core::world::state::object::Object,
         Option<&paragon_core::world::state::object::model_state::ModelState>,
@@ -63,18 +77,21 @@ pub(crate) fn sitter_look_from_parts(
         return (String::new(), None);
     };
     let resref = object.resref.clone();
+    let appearance = if revert_polymorph {
+        creature
+            .and_then(|c| c.original_appearance)
+            .filter(|&a| a != 0)
+            .unwrap_or_else(|| model.map_or(0, |m| m.appearance))
+    } else {
+        model.map_or(0, |m| m.appearance)
+    };
     let look = if member == hero {
-        creature.zip(model).and_then(|(creature, model)| {
-            crate::creature::character::hero_look_from_parts(creature, model.appearance, worn(), hero_morphs)
+        creature.zip(model).and_then(|(creature, _)| {
+            crate::creature::character::hero_look_from_parts(creature, appearance, worn(), hero_morphs)
         })
     } else {
         crate::world::level::creature_spawn::creature_look_from_parts(
-            install,
-            object,
-            creature,
-            model.map_or(0, |m| m.appearance),
-            holdings,
-            &worn,
+            install, object, creature, appearance, holdings, &worn,
         )
     }
     .or_else(|| crate::creature::character::template_look(install, &object.resref, holdings.is_some().then(&worn)));
@@ -104,21 +121,31 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
         let mut map = EntityHashMap::<Entity>::new();
         map.set_mapped(root, clone);
         let mut builder = EntityCloner::build_opt_in(world);
+        // A bundle is a tuple of at most 15: the nodes and their hierarchy, what draws them, and the model's parts.
         builder.linked_cloning(true).allow::<(
-            Transform,
-            Visibility,
-            Name,
-            bevy::animation::AnimationTargetId,
-            Mesh3d,
-            bevy::mesh::skinning::SkinnedMesh,
-            MeshMaterial3d<DaoCharacter>,
-            FaceHead,
-            MeshMaterial3d<StandardMaterial>,
-            crate::world::level::live_material::LiveMaterial,
-            crate::render::render_path::PathMaterials,
-            crate::render::render_path::AppliedMaterial,
-            ChildOf,
-            Children,
+            (
+                Transform,
+                Visibility,
+                Name,
+                bevy::animation::AnimationTargetId,
+                ChildOf,
+                Children,
+            ),
+            (
+                Mesh3d,
+                bevy::mesh::skinning::SkinnedMesh,
+                MeshMaterial3d<DaoCharacter>,
+                FaceHead,
+                MeshMaterial3d<StandardMaterial>,
+                crate::world::level::live_material::LiveMaterial,
+                crate::render::render_path::PathMaterials,
+                crate::render::render_path::AppliedMaterial,
+            ),
+            (
+                crate::creature::model_parts::CrustHook,
+                crate::creature::model_parts::WeaponHolder,
+                crate::creature::model_parts::PhysicsPart,
+            ),
         )>();
         let mut cloner = builder.finish();
         cloner.clone_entity_mapped(world, root, &mut map);
@@ -140,13 +167,22 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
                 world.despawn(copy);
             }
         }
-        // The head bone can be visited after the face, so use the completed entity map.
+        // The head bone and physics part scopes can be visited after their dependents, so use the completed entity map.
         for &copy in map.values() {
             if let Some(mut face) = world.get_mut::<FaceHead>(copy) {
                 if let Some(&head) = map.get(&face.head) {
                     face.head = head;
                 } else {
                     world.entity_mut(copy).remove::<FaceHead>();
+                }
+            }
+            if let Some(mut part) = world.get_mut::<crate::creature::model_parts::PhysicsPart>(copy) {
+                if let Some(&scope) = map.get(&part.scope) {
+                    part.scope = scope;
+                } else {
+                    world
+                        .entity_mut(copy)
+                        .remove::<crate::creature::model_parts::PhysicsPart>();
                 }
             }
         }

@@ -17,22 +17,21 @@ impl Options {
     /// `[DebugOptions] DisableMovies` (ClientOptions +0x6C4): registered false (`DebugOptions::DebugOptions`
     /// 0x006F8A80), read from the file at the start by `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60, from
     /// `CClientOptions::LoadFromDragonAgeIni` 0x005E6600), its key found whatever its case, its text taken as the bool
-    /// attribute takes it (`SetFromText` 0x00489C40, a stream's `>> bool`): 0 clears it, 1 sets it, and any other text
-    /// leaves the registered false. INFERRED: that a text beginning with a number and going on past it (`1x`) leaves
-    /// the false, as a whole-text match would (the stream's own `>> bool` is an inference listed on #169).
+    /// attribute takes it (`SmartData::Attribute<bool>::SetFromText` 0x00489C40 -> `wstringstream >> bool` 0x004887C0):
+    /// a leading decimal prefix of `0` clears it, `1` sets it (including trailing non-digits such as `"1x"`), and any
+    /// other text leaves the registered false.
     pub fn disable_movies(&self) -> bool {
         const KEY: &str = "DebugOptions.DisableMovies";
         const REGISTERED: bool = false;
-        let text = self
+        let Some(mut text) = self
             .values
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(KEY))
-            .map(|(_, v)| v.trim());
-        match text.and_then(|t| t.parse::<i64>().ok()) {
-            Some(0) => false,
-            Some(1) => true,
-            _ => REGISTERED,
-        }
+            .map(|(_, v)| v.as_str())
+        else {
+            return REGISTERED;
+        };
+        crate::gui::panels::messages::parse_istream_bool(&mut text).unwrap_or(REGISTERED)
     }
 
     /// Part of `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0)

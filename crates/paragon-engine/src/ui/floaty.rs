@@ -437,10 +437,16 @@ fn update(
     if !ready {
         return;
     }
-    let batch = layer.pass(time.delta_secs(), &FrameScene(&frame));
+    // `FloatyLayer::Update` (0x0063E5B0) advances on `worldTimer->GetDeltaSeconds()`, which freezes whenever the
+    // world clocks are stopped (pause or `GameMode::Cutscene`).
+    let batch = layer.pass(floaty_step_dt(w, time.delta_secs()), &FrameScene(&frame));
     if !batch.is_empty() {
         tree.lock().floaty.append(batch);
     }
+}
+
+fn floaty_step_dt(world: &paragon_core::world::World, frame_dt: f32) -> f32 {
+    if world.world_clocks_stopped() { 0.0 } else { frame_dt }
 }
 
 #[cfg(test)]
@@ -839,5 +845,20 @@ mod tests {
                 .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
             "second resumed frame sends UpdateStats cleanly"
         );
+    }
+
+    #[test]
+    fn floaty_step_dt_freezes_when_world_clocks_are_stopped() {
+        let mut world = paragon_core::world::World::default();
+        assert_eq!(floaty_step_dt(&world, 0.05), 0.05);
+
+        world.set_paused(true, false);
+        assert_eq!(floaty_step_dt(&world, 0.05), 0.0);
+        world.set_paused(false, false);
+        assert_eq!(floaty_step_dt(&world, 0.05), 0.05);
+
+        // Cutscene holds world clocks (`GameModeCutscene::Enter` -> `SetWorldClocksStopped(true)`).
+        world.clock_mut().set_world_clocks_stopped(true);
+        assert_eq!(floaty_step_dt(&world, 0.05), 0.0);
     }
 }

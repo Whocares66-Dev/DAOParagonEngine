@@ -31,6 +31,7 @@ pub const RETVAL: &str = "daoRetval";
 pub const RETVAL2: &str = "daoRetval2";
 pub const KEY_DOWN: &str = "daoKeyDown";
 pub const KEY_TOGGLED: &str = "daoKeyToggled";
+pub const ADVANCE_FRAME: &str = "daoAdvanceFrame";
 
 /// The compiled `as/bridge.as`: a DoAction's actions, ending with the end action.
 const SCRIPT: &[u8] = include_bytes!("bridge.bin");

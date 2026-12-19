@@ -46,7 +46,7 @@ pub fn kind(tree: &Tree) -> Option<i32> {
     match tree.full_screens.base() {
         Screen::Skills => Some(SKILL),
         Screen::SpellsTalents => {
-            let m = tree.members.iter().find(|m| m.id == tree.last_controlled)?;
+            let m = tree.creature(tree.last_controlled)?;
             Some(spells_or_talents(m))
         }
         _ => None,
@@ -62,7 +62,7 @@ pub fn spells_or_talents(creature: &Member) -> i32 {
 /// The list the movie asks for the creature its arrows select: Skills' 3, else the movie's `GetAbilityType`, the same
 /// choice as [`spells_or_talents`] for the selected creature (`Attributes.27`, the class table's `bUsesMana`).
 pub fn kind_of_selected(tree: &Tree) -> Option<(u32, i32)> {
-    let m = tree.members.get(tree.selected)?;
+    let m = tree.screens_member()?;
     match tree.full_screens.base() {
         Screen::Skills => Some((m.id, SKILL)),
         Screen::SpellsTalents => Some((m.id, spells_or_talents(m))),
@@ -151,5 +151,39 @@ mod tests {
             assert_eq!(kind(&tree), Some(controlled));
             assert_eq!(tree.get("GUI.AbilityScene"), Some(controlled.to_string()));
         }
+    }
+
+    /// `GUISpellsTalents::OnShow` (0x0072FF10) and `AbilityScene.as` resolve creatures via `GetCreatureById`, working
+    /// for controlled summons (`tree.summons`) and camp companions (`tree.outsider`), not only active `tree.members`.
+    #[test]
+    fn abilities_panel_supports_controlled_summons_and_camp_outsiders() {
+        let mut tree = Tree {
+            members: vec![member(false)],
+            last_controlled: 55,
+            selected: usize::MAX,
+            ..Tree::default()
+        };
+        tree.summons[0] = Some(Member {
+            id: 55,
+            class_has_mana: true,
+            ..Member::default()
+        });
+        tree.full_screens.show_only(Screen::SpellsTalents);
+        assert_eq!(kind(&tree), Some(SPELL));
+        assert_eq!(kind_of_selected(&tree), Some((55, SPELL)));
+
+        // Selecting a camp companion (`outsider`) while hero (7, non-mana) is controlled.
+        tree.last_controlled = 7;
+        tree.selected_char = Some(88);
+        tree.selected = usize::MAX;
+        tree.outsider = Some(Member {
+            id: 88,
+            class_has_mana: true,
+            ..Member::default()
+        });
+        assert_eq!(kind(&tree), Some(TALENT));
+        assert_eq!(kind_of_selected(&tree), Some((88, SPELL)));
+        tree.full_screens.show_only(Screen::Skills);
+        assert_eq!(kind_of_selected(&tree), Some((88, SKILL)));
     }
 }

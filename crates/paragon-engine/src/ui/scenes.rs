@@ -76,7 +76,6 @@ fn on_show(screen: Screen) -> Option<Hook> {
         Screen::CommunityFeatures => Some(Hook::Rules(crate::ui::profile::show)),
         Screen::Options => Some(Hook::Rules(crate::ui::options_menu::show)),
         Screen::PartyPicker => Some(Hook::Rules(crate::ui::party::scene::on_show)),
-        Screen::CharacterRecord => Some(Hook::Rules(crate::ui::gui::screen_messages::character_record_show)),
         Screen::Inventory => Some(Hook::Tree(crate::ui::saves::inventory_show)),
         Screen::Store => Some(Hook::Rules(crate::ui::store::on_show)),
         Screen::Chanters => Some(Hook::Rules(crate::ui::chanters::on_show)),
@@ -107,6 +106,7 @@ fn on_close(screen: Screen) -> Option<Hook> {
 pub(crate) fn hooks(
     tree: Option<Res<SharedTree>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    mut interface: Option<ResMut<paragon_core::gui::Interface>>,
     ready: Option<HookResources>,
     mut told: MessageWriter<SceneChange>,
     mut commands: Commands,
@@ -124,6 +124,9 @@ pub(crate) fn hooks(
     };
     for &(screen, up) in &changes {
         info!("gui: scene {} {}", screen.name(), if up { "shown" } else { "closed" });
+        if !up && let Some(interface) = interface.as_deref_mut() {
+            interface.gui_shown.retain(|&id| id != screen.id());
+        }
         told.write(SceneChange { screen, shown: up });
     }
     let hooks = changes

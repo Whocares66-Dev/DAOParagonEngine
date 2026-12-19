@@ -63,6 +63,8 @@ pub(crate) struct PickerStage {
     hero: Option<(Vec3, Vec3)>,
     /// The game's rig is placed on the stage (`SetStageCamera` 0x007672C0): once per opening.
     placed: bool,
+    /// Camera rig pose and FOV saved on Party Picker entry and restored on leave (`0x0076CF40` / `0x0076BEC0`).
+    saved_camera: Option<([f32; 4], paragon_core::math::Quat, f32)>,
     /// The level root the stage's set was asked for under (the set is a child of it and goes with it).
     set_for: Option<Entity>,
     /// The stage area's colour grade: char_stage's row of areadata (by its AREA_ID), none where it has none.
@@ -117,7 +119,7 @@ fn activate(
 
 pub(crate) fn register(app: &mut App) {
     let picker_active = |tree: Res<SharedTree>, stage: Res<PickerStage>| {
-        stage.made || stage.previous.is_some() || tree.lock().picker.is_some()
+        stage.made || stage.previous.is_some() || stage.saved_camera.is_some() || tree.lock().picker.is_some()
     };
     app.init_resource::<PickerStage>()
         .add_systems(

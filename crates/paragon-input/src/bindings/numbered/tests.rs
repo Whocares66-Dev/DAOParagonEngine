@@ -460,3 +460,19 @@ fn stick_axes_are_signed_and_never_count_as_buttons() {
     assert!(frame.down.is_empty());
     assert_eq!(bindings.read(&devices, |input| input == y).floats, [(y, 0.375)]);
 }
+
+/// IntValue (0x008924F0) reads the first binding's first key through the input gate and returns 0 when barred.
+#[test]
+fn int_value_0x008924f0_reads_camera_yaw_only_when_allowed() {
+    let bindings = Bindings::build(&ActionKeys::default());
+    let held = Held::default();
+    let devices = Devices {
+        motion: (-14, 7),
+        ..devices(&held, Modifiers::NONE)
+    };
+    let yaw = NumberedInput::CameraControlModeYaw;
+    let allowed = bindings.read(&devices, |input| input == yaw);
+    assert_eq!(allowed.ints, [(yaw, -14)]);
+    let barred = bindings.read(&devices, |_| false);
+    assert!(barred.ints.is_empty());
+}

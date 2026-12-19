@@ -15,40 +15,73 @@ if(_global.daoBridge != true)
 {
 _global.daoBridge = true;
 // What the host answers an empty (or blank) string with arrives from Ruffle as the string "null" in a movie of SWF 8 or
-// below (it does as Flash Player does), where the engine's own answer is the empty string: the host marks such an answer
-// with a leading character 1, which is taken off here, in every movie's calls.
+// below (it does as Flash Player does), where the engine's own answer is the empty string: the host marks such values
+// (scalars, arrays, and object fields) with a leading character 1, which is stripped recursively here.
+var daoUnmark = function(v)
+{
+   if(typeof v == "string")
+   {
+      return v.charCodeAt(0) == 1 ? v.substr(1) : v;
+   }
+   if(v instanceof Array)
+   {
+      for(var i = 0; i < v.length; i++)
+      {
+         v[i] = daoUnmark(v[i]);
+      }
+      return v;
+   }
+   if(typeof v == "object" && v != null && !(v instanceof TextField) && !(v instanceof Button))
+   {
+      for(var k in v)
+      {
+         if(v.hasOwnProperty(k))
+         {
+            v[k] = daoUnmark(v[k]);
+         }
+      }
+   }
+   return v;
+};
+// Wrap ExternalCommands.AdvanceFrame so it flushes queued actions synchronously via daoAdvanceFrame
+// (matching GuiFSCommand::AdvanceFrame 0x0051CCC0, whose count of them the player keeps). The movie's own fscommand is
+// still sent and the host does nothing with it.
+var daoWrapAdvanceFrame = function()
+{
+   var ec = _global.ExternalCommands;
+   if(ec != undefined && typeof ec.AdvanceFrame == "function" && ec.AdvanceFrame.__daoWrapped != true)
+   {
+      var nativeAdvance = ec.AdvanceFrame;
+      var wrapped = function()
+      {
+         nativeAdvance.apply(ec, arguments);
+         flash.external.ExternalInterface.call("daoAdvanceFrame");
+      };
+      wrapped.__daoWrapped = true;
+      ec.AdvanceFrame = wrapped;
+   }
+};
 ASSetPropFlags(flash.external.ExternalInterface, ["call"], 0, 4);
 var nativeCall = flash.external.ExternalInterface.call;
 flash.external.ExternalInterface.call = function()
 {
-   var r = nativeCall.apply(flash.external.ExternalInterface, arguments);
-   // The engine's GetAbilityAttributes sets this variable of the movie rather than answering it, and sets nothing for a
-   // path naming no ability (0x00714570: the Invoke of _root.ReturnedAbilityAttributes only once the path resolves).
-   if(arguments[0] == "GetAbilityAttributes" && r != undefined)
+   var r = daoUnmark(nativeCall.apply(flash.external.ExternalInterface, arguments));
+   // The engine's GetAbilityAttributes sets this variable of the movie rather than returning it, and sets nothing for a
+   // path naming no ability (0x00714570: void return, _root.ReturnedAbilityAttributes written only when resolved).
+   if(arguments[0] == "GetAbilityAttributes")
    {
-      _root.ReturnedAbilityAttributes = r;
-   }
-   if(typeof r == "string" && r.charCodeAt(0) == 1)
-   {
-      return r.substr(1);
+      if(r != undefined)
+      {
+         _root.ReturnedAbilityAttributes = r;
+      }
+      return undefined;
    }
    return r;
 };
 
 flash.external.ExternalInterface.addCallback("daoSet", null, function(p, v)
 {
-   // A blank string in a list (a token batch's values) arrives marked with a character 1: the empty string, as the engine gives it.
-   if(v instanceof Array)
-   {
-      for(var i = 0; i < v.length; i++)
-      {
-         if(typeof v[i] == "string" && v[i].charCodeAt(0) == 1)
-         {
-            v[i] = v[i].substr(1);
-         }
-      }
-   }
-   set(p, v);
+   set(p, daoUnmark(v));
 });
 flash.external.ExternalInterface.addCallback("daoGet", null, function(p)
 {
@@ -58,8 +91,17 @@ flash.external.ExternalInterface.addCallback("daoGet", null, function(p)
 // drops exactly that many: the method is applied to the arguments given, no more (a push of one appends one).
 flash.external.ExternalInterface.addCallback("daoInvoke", null, function(o, m)
 {
+   if(o == "_root" && m == "StartSceneFromGame")
+   {
+      daoWrapAdvanceFrame();
+   }
    var t = eval(o);
-   return t[m].apply(t, arguments.slice(2));
+   var args = arguments.slice(2);
+   for(var i = 0; i < args.length; i++)
+   {
+      args[i] = daoUnmark(args[i]);
+   }
+   return t[m].apply(t, args);
 });
 
 // An fscommand's answer: GuiMovie::SetFSCommandReturnValue 0x00518830 writes _root.fsc_retval (and fsc_retval2) as an
@@ -107,11 +149,11 @@ Key.isToggled = function(code)
    return flash.external.ExternalInterface.call("daoKeyToggled", code);
 };
 
-// The movies' mouse listeners (GUI.Element's) are skipped unless these are defined, and read them as the engine's
-// button numbers. Scaleform's cursor type constants match `Mouse.setCursorType` (`Element.as`).
-Mouse.LEFT = 0;
-Mouse.RIGHT = 1;
-Mouse.MIDDLE = 2;
+// Scaleform's Mouse constants (GASMouseCtorFunction::GetMember 0x009BFB40): 1-based button IDs
+// (LEFT = 1, RIGHT = 2, MIDDLE = 3; double-click adds 4 -> 5, 6, 7) and cursor shape constants.
+Mouse.LEFT = 1;
+Mouse.RIGHT = 2;
+Mouse.MIDDLE = 3;
 Mouse.ARROW = 0;
 Mouse.HAND = 1;
 Mouse.IBEAM = 2;
@@ -129,19 +171,37 @@ TextField.prototype.addProperty("restrict", function()
    this.__daoRestrict = v;
 });
 
-// Whether a clip takes the mouse: it has a handler of its own.
+// Whether a clip has any mouse button handler defined on it (ignoring `enabled`, used by `daoOver` so disabled/greyed
+// slots still block 3D world clicks, #278).
+_global.daoHasHandlers = function(mc)
+{
+   return typeof mc.onPress == "function" || typeof mc.onRelease == "function" || typeof mc.onReleaseOutside == "function" || typeof mc.onRollOver == "function" || typeof mc.onRollOut == "function" || typeof mc.onDragOver == "function" || typeof mc.onDragOut == "function";
+};
+// Whether a clip actively handles mouse input (respecting `enabled != false`, as Scaleform's IsMouseEnabled does).
 _global.daoHandles = function(mc)
 {
-   return typeof mc.onPress == "function" || typeof mc.onRelease == "function" || typeof mc.onReleaseOutside == "function" || typeof mc.onRollOver == "function" || typeof mc.onRollOut == "function" || typeof mc.onDragOver == "function";
+   if(mc instanceof Button)
+   {
+      return mc.enabled !== false;
+   }
+   if(mc instanceof TextField)
+   {
+      return mc.type == "input" || mc.selectable == true;
+   }
+   return mc.enabled !== false && _global.daoHasHandlers(mc);
+};
+_global.daoIsChild = function(c, mc, k)
+{
+   return (typeof c == "movieclip" || c instanceof TextField || c instanceof Button) && c._parent == mc && c._name == k;
 };
 
-// Every clip `mc` holds, each once. A name reaches only the lowest-depth child that bears it (Flash's and Ruffle's
-// lookup), while `for in` lists a child's name once for each child that bears it; Scaleform's pick walks the display
-// list itself and meets every child. So a name listed more than once is looked up again with the children already found
-// under it renamed for the moment, and their names are put back. The Fade map's pin (fademap.gfx, fadeButton_m) is
-// such a clip: its unlock animation places the unlocked Button_mc at depth 5 over the locked Button_mc at depth 1,
-// fading out, and stops at frame 30 with both, so a pick by name met only the faded-out locked one where Ruffle's own
-// pick (the left button's onPress) meets the unlocked one's HitArea_mc (qa/mage issue 4).
+// Every child (MovieClip, Button, TextField) `mc` holds, each once. A name reaches only the lowest-depth child that bears
+// it (Flash's and Ruffle's lookup), while `for in` lists a child's name once for each child that bears it; Scaleform's
+// pick walks the display list itself and meets every child. So a name listed more than once is looked up again with the
+// children already found under it renamed for the moment, and their names are put back. The Fade map's pin (fademap.gfx,
+// fadeButton_m) is such a clip: its unlock animation places the unlocked Button_mc at depth 5 over the locked Button_mc
+// at depth 1, fading out, and stops at frame 30 with both, so a pick by name met only the faded-out locked one where
+// Ruffle's own pick (the left button's onPress) meets the unlocked one's HitArea_mc (qa/mage issue 4).
 _global.daoChildren = function(mc)
 {
    var count = new Object();
@@ -149,7 +209,7 @@ _global.daoChildren = function(mc)
    for(var k in mc)
    {
       var c = mc[k];
-      if(typeof c == "movieclip" && c._parent == mc && c._name == k)
+      if(_global.daoIsChild(c, mc, k))
       {
          if(count["$" + k] == undefined)
          {
@@ -172,7 +232,7 @@ _global.daoChildren = function(mc)
       for(var j = 0; j < count["$" + n]; j++)
       {
          var s = mc[n];
-         if(typeof s != "movieclip" || s._parent != mc || s._name != n)
+         if(!_global.daoIsChild(s, mc, n))
          {
             break;
          }
@@ -188,6 +248,30 @@ _global.daoChildren = function(mc)
    return kids;
 };
 
+// Whether a shape of a Button is under a point (in stage pixels). A Button has no hitTest of its own, and its _x and _y are its
+// registration point, which its shapes need not start at (a centred button's lie round it): its rectangle is not _x to
+// _x + _width. Its parent's hitTest tests its shapes, with everything else the parent holds. So the button is moved in its
+// parent, to the right of all the parent holds and of the point, and the parent is asked at the point moved as far (`alone`):
+// only the button's shapes are there. A mask of the parent's does not move with the button, so one under a mask is not found
+// there; it is hit as well where the parent's answer at the point itself (`held`) is lost with the button moved away.
+_global.daoButtonHit = function(b, x, y)
+{
+   var p = b._parent;
+   var held = p.hitTest(x, y, true);
+   var pt = {x: x, y: y};
+   p.globalToLocal(pt);
+   var bounds = p.getBounds(p);
+   var shift = bounds.xMax - Math.min(pt.x, bounds.xMin) + 1;
+   var far = {x: pt.x + shift, y: pt.y};
+   p.localToGlobal(far);
+   var bx = b._x;
+   b._x = bx + shift;
+   var alone = p.hitTest(far.x, far.y, true);
+   var without = p.hitTest(x, y, true);
+   b._x = bx;
+   return alone || held && !without;
+};
+
 // The topmost clip at a point (in stage pixels) under `mc`, as Scaleform's pick finds it (HitTest_ShapesNoInvisible): only a
 // visible shape counts, of a clip that is visible and not hitTestDisable (the extension MovieUtils.HideMovie and DisableHitTest
 // set, which Flash and Ruffle do not know), nor in one that is. The answer is {top, hit}: `top` the topmost clip, its children
@@ -198,7 +282,34 @@ _global.daoChildren = function(mc)
 // `MapImage_mc` behind its circular mask).
 _global.daoPick = function(mc, all, x, y)
 {
-   if(!mc._visible || mc.hitTestDisable == true || !mc.hitTest(x, y, true))
+   if(!mc._visible || mc.hitTestDisable == true)
+   {
+      return {top: null, hit: false};
+   }
+   if(mc instanceof TextField || mc instanceof Button)
+   {
+      var leafHit;
+      if(mc instanceof Button)
+      {
+         leafHit = _global.daoButtonHit(mc, x, y);
+      }
+      else
+      {
+         // A text field's shape is its rectangle, and its _x and _y are that rectangle's corner whatever its registration
+         // point (Flash and Ruffle offset them by the text's bounds).
+         var pt = {x: x, y: y};
+         mc._parent.globalToLocal(pt);
+         leafHit = pt.x >= mc._x && pt.x <= mc._x + mc._width && pt.y >= mc._y && pt.y <= mc._y + mc._height;
+      }
+      if(leafHit && (all || _global.daoHandles(mc)))
+      {
+         return {top: mc, hit: true};
+      }
+      return {top: null, hit: leafHit};
+   }
+   var hasHitArea = mc.hitArea != null && typeof mc.hitArea.hitTest == "function";
+   var haHit = hasHitArea ? mc.hitArea.hitTest(x, y, true) : false;
+   if(!haHit && !mc.hitTest(x, y, true))
    {
       return {top: null, hit: false};
    }
@@ -224,24 +335,31 @@ _global.daoPick = function(mc, all, x, y)
    }
    if(!hit && mc != _root)
    {
-      // `mc`'s own shapes (the root's never count): Flash's hitTest counts every child's shapes, a hidden one's and one under a hidden or
-      // hitTestDisable clip deeper down included (the popup layer's empty tutorial box, whose hidden text is two levels
-      // under it, covered the start menu's lower buttons; the store's sort picker's hidden overlay took every click, #148).
-      // The children, already answered above, are moved away while `mc` is tested, then put back.
-      var moved = new Array();
-      for(var j = 0; j < kids.length; j++)
+      if(hasHitArea)
       {
-         var h = kids[j].c;
-         if(h.hitTest(x, y, true))
-         {
-            moved.push(h);
-            h._x += 1000000;
-         }
+         hit = haHit;
       }
-      hit = mc.hitTest(x, y, true);
-      for(var m = 0; m < moved.length; m++)
+      else
       {
-         moved[m]._x -= 1000000;
+         // `mc`'s own shapes (the root's never count): Flash's hitTest counts every child's shapes, a hidden one's and one under a hidden or
+         // hitTestDisable clip deeper down included (the popup layer's empty tutorial box, whose hidden text is two levels
+         // under it, covered the start menu's lower buttons; the store's sort picker's hidden overlay took every click, #148).
+         // The children, already answered above, are moved away while `mc` is tested, then put back.
+         var moved = new Array();
+         for(var j = 0; j < kids.length; j++)
+         {
+            var c = kids[j].c;
+            if(typeof c.hitTest != "function" || c.hitTest(x, y, true))
+            {
+               moved.push(c);
+               c._x += 1000000;
+            }
+         }
+         hit = mc.hitTest(x, y, true);
+         for(var m = 0; m < moved.length; m++)
+         {
+            moved[m]._x -= 1000000;
+         }
       }
    }
    if(hit && mc != _root && (all || _global.daoHandles(mc)))
@@ -253,6 +371,31 @@ _global.daoPick = function(mc, all, x, y)
 _global.daoTop = function(mc, all, x, y)
 {
    return _global.daoPick(mc, all, x, y).top;
+};
+
+// Dot-separated target path matching GFxCharacterHandle::GetNamePath (0x0097B880): "_level0.foo.bar" or null.
+_global.daoNamePath = function(t)
+{
+   if(t == null)
+   {
+      return null;
+   }
+   if(typeof t == "movieclip")
+   {
+      return String(t);
+   }
+   var p = t._target;
+   if(typeof p == "string" && p.length > 0)
+   {
+      return p == "/" ? "_level0" : "_level0" + p.split("/").join(".");
+   }
+   return String(t);
+};
+_global.daoMousePos = function()
+{
+   var pt = {x: _root._xmouse, y: _root._ymouse};
+   _root.localToGlobal(pt);
+   return {x: Math.floor(pt.x + 0.5), y: Math.floor(pt.y + 0.5)};
 };
 
 // Scaleform's: the topmost entity at the mouse, or at a point. The forms are (), (testAll), (x, y) and (x, y, testAll);
@@ -282,9 +425,10 @@ Mouse.getTopMostEntity = function(a, b, c)
    return _global.daoTop(_root, testAll, pt.x, pt.y);
 };
 
-// The engine sends a listener a button (0 left, 1 right, 2 middle; +4 for a double click); Ruffle sends the left button
-// to listeners with none. So listeners are kept behind a wrapper that passes on what has a button and the engine's
-// events are sent from the host (daoMouse), for every button.
+// Scaleform's Mouse listeners (GFxMovieRoot::Advance 0x00959590, GASMouseCtorFunction::NotifyListeners 0x009C0300):
+// Plain left down/up come through Ruffle's own queued NotifyListeners (after hover pick and BEFORE onPress/onRelease,
+// preserving #497) with button == undefined, which this wrapper promotes to Scaleform's (Mouse.LEFT, target, 0, x, y).
+// Right, middle, and double-click buttons (+4 -> 5, 6, 7) arrive through daoMouse(kind, buttonId).
 _global.daoListeners = new Array();
 var nativeAddListener = Mouse.addListener;
 var nativeRemoveListener = Mouse.removeListener;
@@ -301,25 +445,47 @@ Mouse.addListener = function(l)
    w.target = l;
    w.onMouseMove = function()
    {
-      this.target.onMouseMove();
+      var pos = _global.daoMousePos();
+      this.target.onMouseMove(0, pos.x, pos.y);
    };
    w.onMouseWheel = function(delta, target)
    {
-      this.target.onMouseWheel(delta, target);
+      var pos = _global.daoMousePos();
+      var top = _global.daoNamePath(Mouse.getTopMostEntity(true));
+      this.target.onMouseWheel(delta, top, 0, pos.x, pos.y);
    };
-   // Ruffle's own down and up carry no button: not the engine's events.
-   w.onMouseDown = function(button, target)
+   w.onMouseDown = function(button, target, mouseIndex, x, y)
    {
-      if(button != undefined)
+      if(button == undefined)
       {
-         this.target.onMouseDown(button, target);
+         var pos = _global.daoMousePos();
+         var top = _global.daoNamePath(Mouse.getTopMostEntity(true));
+         if(_global.daoTrace == true && _global.daoListeners[0] == this)
+         {
+            trace("mouse onMouseDown " + Mouse.LEFT + " on " + Mouse.getTopMostEntity(false)._target + " (any shape: " + Mouse.getTopMostEntity(true)._target + ")");
+         }
+         this.target.onMouseDown(Mouse.LEFT, top, 0, pos.x, pos.y);
+      }
+      else
+      {
+         this.target.onMouseDown(button, target, mouseIndex, x, y);
       }
    };
-   w.onMouseUp = function(button, target)
+   w.onMouseUp = function(button, target, mouseIndex, x, y)
    {
-      if(button != undefined)
+      if(button == undefined)
       {
-         this.target.onMouseUp(button, target);
+         var pos = _global.daoMousePos();
+         var top = _global.daoNamePath(Mouse.getTopMostEntity(true));
+         if(_global.daoTrace == true && _global.daoListeners[0] == this)
+         {
+            trace("mouse onMouseUp " + Mouse.LEFT + " on " + Mouse.getTopMostEntity(false)._target + " (any shape: " + Mouse.getTopMostEntity(true)._target + ")");
+         }
+         this.target.onMouseUp(Mouse.LEFT, top, 0, pos.x, pos.y);
+      }
+      else
+      {
+         this.target.onMouseUp(button, target, mouseIndex, x, y);
       }
    };
    _global.daoListeners.push(w);
@@ -338,9 +504,11 @@ Mouse.removeListener = function(l)
    }
    return false;
 };
-// kind: "onMouseDown" or "onMouseUp"; button as above.
+// kind: "onMouseDown" or "onMouseUp"; button: Scaleform 1-based button ID (1 left, 2 right, 3 middle, +4 double click).
 flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, button)
 {
+   var pos = _global.daoMousePos();
+   var top = _global.daoNamePath(Mouse.getTopMostEntity(true));
    if(_global.daoTrace == true)
    {
       trace("mouse " + kind + " " + button + " on " + Mouse.getTopMostEntity(false)._target + " (any shape: " + Mouse.getTopMostEntity(true)._target + ")");
@@ -348,7 +516,7 @@ flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, bu
    var ls = _global.daoListeners.slice();
    for(var i = 0; i < ls.length; i++)
    {
-      ls[i][kind](button, undefined);
+      ls[i][kind](button, top, 0, pos.x, pos.y);
    }
 });
 // Whether the mouse is over the movie's interface, for the host to know the click is the interface's. The engine's
@@ -360,16 +528,28 @@ flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, bu
 flash.external.ExternalInterface.addCallback("daoOver", null, function()
 {
    var t = Mouse.getTopMostEntity(true);
+   if(t instanceof Button)
+   {
+      return true;
+   }
+   if(t instanceof TextField)
+   {
+      if(t.type == "input")
+      {
+         return true;
+      }
+      t = t._parent;
+   }
    for(var n = 0; n < 2 && t != null && t != _root; n++)
    {
-      if(_global.daoHandles(t))
+      if(_global.daoHasHandlers(t))
       {
          return true;
       }
       var held = _global.daoChildren(t);
       for(var k = 0; k < held.length; k++)
       {
-         if(_global.daoHandles(held[k]))
+         if(held[k] instanceof Button || _global.daoHasHandlers(held[k]))
          {
             return true;
          }
@@ -419,24 +599,34 @@ MovieClip.prototype.gotoAndPlay = function(frame)
 {
    return nativeGotoAndPlay.call(this, scaleformFrame(frame));
 };
-// A picture of a file on disk (a save's screenshot) is named `img://FILE:<path>?...`, which is no URL Ruffle can read (the colon
-// after the host). The same name, percent-escaped into a path: `img://file/<escaped>`, which the host reads as it does the engine's.
+// A picture of a file on disk (a save's screenshot) is named `img://FILE:<path>?...` or `imgps://FILE:<path>?...`,
+// which is no URL Ruffle can read (the colon after the host). Rewrite case-insensitively with percent-escaping into
+// `img://file/<escaped>` or `imgps://file/<escaped>`, which the host reads as the engine does (0x00516A20).
+var rewriteFileUrl = function(url)
+{
+   if(typeof url == "string")
+   {
+      var low = url.toLowerCase();
+      if(low.substr(0, 11) == "img://file:")
+      {
+         return "img://file/" + escape(url.substr(11));
+      }
+      if(low.substr(0, 13) == "imgps://file:")
+      {
+         return "imgps://file/" + escape(url.substr(13));
+      }
+   }
+   return url;
+};
 var nativeLoadMovie = MovieClip.prototype.loadMovie;
 MovieClip.prototype.loadMovie = function(url, method)
 {
-   if(typeof url == "string" && url.substr(0, 11) == "img://FILE:")
-   {
-      url = "img://file/" + escape(url.substr(11));
-   }
-   return nativeLoadMovie.call(this, url, method);
+   return nativeLoadMovie.call(this, rewriteFileUrl(url), method);
 };
 var nativeLoadClip = MovieClipLoader.prototype.loadClip;
 MovieClipLoader.prototype.loadClip = function(url, target)
 {
-   if(typeof url == "string" && url.substr(0, 11) == "img://FILE:")
-   {
-      url = "img://file/" + escape(url.substr(11));
-   }
-   return nativeLoadClip.call(this, url, target);
+   return nativeLoadClip.call(this, rewriteFileUrl(url), target);
 };
+daoWrapAdvanceFrame();
 }

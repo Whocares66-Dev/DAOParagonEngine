@@ -45,10 +45,49 @@ pub fn refresh(interface: Res<paragon_core::gui::Interface>, tree: Res<SharedTre
     if t.tutorials != view {
         t.tutorials = view;
     }
+    t.sync_tutorials_popup(control.popup_generation);
 }
 
 /// `Tutorials.ConsumeTutorial <0 | 1>`: the head or the whole list, as the engine's handler (0x00693630), in the game
 /// mode of now (core's `World::consume_tutorial`, its unpause included); the tree's copy follows on the next refresh.
 pub fn consume(world: &mut paragon_core::world::World, mode: i32) {
     world.consume_tutorial(paragon_core::gui::tutorials::Consume::of(mode));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::{GameMode, full_screen::Screen, tutorials::Tutorial};
+
+    #[test]
+    fn refresh_reopens_popup_layer_when_a_tutorial_is_added() {
+        let mut app = App::new();
+        let tree = SharedTree::default();
+        app.insert_resource(tree.clone())
+            .init_resource::<Talks>()
+            .init_resource::<paragon_core::gui::Interface>()
+            .add_systems(Update, refresh);
+
+        assert!(!tree.lock().up(Screen::PopupLayer));
+        app.world_mut()
+            .resource_mut::<paragon_core::gui::Interface>()
+            .tutorials
+            .add_tutorial(
+                Tutorial {
+                    title: u32::MAX,
+                    text: u32::MAX,
+                    codex: String::new(),
+                    allow_pausing: true,
+                },
+                GameMode::Explore,
+            );
+        app.update();
+        assert!(tree.lock().up(Screen::PopupLayer));
+        assert_eq!(tree.lock().tutorials.entries.len(), 1);
+
+        // Closing the popup layer without adding another tutorial must not spuriously reopen it.
+        tree.lock().full_screens.close(Screen::PopupLayer);
+        app.update();
+        assert!(!tree.lock().up(Screen::PopupLayer));
+    }
 }

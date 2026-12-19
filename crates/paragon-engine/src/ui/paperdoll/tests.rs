@@ -433,3 +433,97 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
     assert_eq!(world_mat.params.rmp, rmp_active);
     assert_eq!(world_mat.remote_decal, crust_decal);
 }
+
+#[test]
+fn show_page_tracks_outsider_and_hides_on_container_inventory() {
+    use super::view::{View, show_page};
+    use crate::ui::gui::SharedTree;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::gui::full_screen::Screen;
+    use paragon_core::gui::tree::{ContainerView, Member};
+
+    let mut world = World::new();
+    let tree = SharedTree::default();
+    world.insert_resource(tree.clone());
+    world.init_resource::<View>();
+    // The stage draws its first twitch's wait from the world's randoms as it is made.
+    world.init_resource::<paragon_core::random::Randoms>();
+    world.init_resource::<crate::ui::stage::Stage>();
+
+    {
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.selected = usize::MAX;
+        t.outsider = Some(Member {
+            id: 77,
+            ..Default::default()
+        });
+        t.full_screens.show_only(Screen::CharacterRecord);
+    }
+    let res = world.run_system_once(show_page).unwrap();
+    assert_eq!(res, (Some(Screen::CharacterRecord), Some(77)));
+
+    {
+        let mut t = tree.lock();
+        t.full_screens.show_only(Screen::Inventory);
+        t.container = None;
+    }
+    let res = world.run_system_once(show_page).unwrap();
+    assert_eq!(res, (Some(Screen::Inventory), Some(77)));
+
+    {
+        let mut t = tree.lock();
+        t.container = Some(ContainerView::default());
+    }
+    let res = world.run_system_once(show_page).unwrap();
+    assert_eq!(res, (None, None));
+}
+
+#[test]
+fn copy_of_preserves_crust_hooks_weapon_holders_and_remaps_physics_part_scope() {
+    use crate::creature::model_parts::{CrustHook, PhysicsPart, WeaponHolder};
+    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let source = world.spawn(Transform::IDENTITY).id();
+    let body = world
+        .spawn((Name::new("GOB"), Transform::IDENTITY, ChildOf(source)))
+        .id();
+    let hook = world
+        .spawn((
+            Name::new("hook"),
+            Transform::IDENTITY,
+            CrustHook(1),
+            PhysicsPart {
+                model: "hm_arm".into(),
+                scope: body,
+                order: 2,
+                item: false,
+            },
+            ChildOf(body),
+        ))
+        .id();
+    let weapon = world
+        .spawn((Name::new("weapon"), Transform::IDENTITY, WeaponHolder, ChildOf(body)))
+        .id();
+
+    let copy = world
+        .run_system_once(
+            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
+                copy_of(&mut commands, source, &locals)
+            },
+        )
+        .unwrap();
+
+    let map = &world.get::<ClonedFrom>(copy).unwrap().0;
+    let cloned_body = *map.get(&body).unwrap();
+    let cloned_hook = *map.get(&hook).unwrap();
+    let cloned_weapon = *map.get(&weapon).unwrap();
+
+    assert_eq!(world.get::<CrustHook>(cloned_hook).unwrap().0, 1);
+    assert!(world.get::<WeaponHolder>(cloned_weapon).is_some());
+    let part = world.get::<PhysicsPart>(cloned_hook).unwrap();
+    assert_eq!(part.scope, cloned_body);
+    assert_eq!(part.model, "hm_arm");
+}

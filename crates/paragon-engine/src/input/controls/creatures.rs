@@ -13,11 +13,20 @@ pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static Glo
 /// The creatures' shapes in the physics scene, the half of `World::RaycastObjectIds` (0x00648FC0) the level's scene
 /// ([`crate::movement::ground::Ground::object_ids`]) does not hold: each creature's selection capsule
 /// ([`selection_capsule`], group 0x20000, the living's) and its model's body capsules (group 0x2, the living's and the
-/// dead's), active and drawn creatures only, as the cursor's pick takes them ([`creature_bodies`]).
+/// dead's), for every active creature whose physics actors are in the scene (`CCObject::SetVisible` 0x0069A950),
+/// regardless of render-only stealth or dark-room hiding (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CreatureShapes<'w, 's> {
     creatures: Creatures<'w, 's>,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static paragon_core::world::state::object_table::ObjectId,
+            Option<&'static paragon_core::world::state::activity::Activity>,
+            Option<&'static paragon_core::world::state::object::model_state::ModelState>,
+        ),
+    >,
     bodies: BodyCapsules<'w, 's>,
     held: Local<'s, RefCell<Arc<ShapeBuffers>>>,
 }
@@ -29,7 +38,8 @@ const BODY_GROUP: u32 = 0x2;
 
 impl CreatureShapes<'_, '_> {
     /// The shapes read out of the app's world, for a rule over the whole world that asks them within it (the
-    /// projectiles' flight, scripting/abilities.rs): each creature not hidden, its object, its place and its model's
+    /// projectiles' flight, scripting/abilities.rs): each active creature in the physics scene (including stealthed
+    /// enemies and enemies in dark/unseen rooms hidden only from rendering), its object, its place and its model's
     /// body capsules.
     pub fn held(&self) -> HeldShapes {
         let mut cached = self.held.borrow_mut();
@@ -40,13 +50,15 @@ impl CreatureShapes<'_, '_> {
         let held = Arc::get_mut(&mut cached).unwrap();
         held.creatures.clear();
         held.shapes.clear();
-        for (entity, drawn, at, visibility) in &self.creatures {
-            if *visibility == Visibility::Hidden {
-                continue;
-            }
-            let Ok(id) = self.ids.get(drawn.0) else {
+        for (entity, drawn, at, _) in &self.creatures {
+            let Ok((id, activity, model)) = self.objects.get(drawn.0) else {
                 continue;
             };
+            // `ApplyShownInRoomFlag` (0x0069A7A0) only toggles Umbra render visibility while PhysX body and
+            // coarse-selection actors remain live in the scene; gate on active + in-scene rather than `Visibility`.
+            if !activity.is_some_and(|a| a.active) || !model.is_some_and(|m| m.scene.in_scene()) {
+                continue;
+            }
             let start = held.shapes.len();
             held.shapes.extend(self.bodies.of(entity));
             held.creatures.push(HeldCreature {
@@ -147,7 +159,7 @@ impl HeldShapes {
                 w.get(id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(id).is_some_and(|a| a.active))?;
-                let model = w.model_state(id)?;
+                let model = w.model_state(id).filter(|m| m.scene.in_scene())?;
                 // The selection actor is posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = selection_mask.then(|| {
                     let (ps, height) = body_size(install, w.creature(id), model);
@@ -715,5 +727,47 @@ mod tests {
             [(id, false)],
             "{hits:?}"
         );
+    }
+
+    /// `CProjectile::SweepCollision` (0x007E8C10 -> `World::RaycastObjectIds` 0x00648FC0): active creatures whose
+    /// physics actors are in the scene remain collidable even when Bevy `Visibility::Hidden` hides their mesh for
+    /// stealth or dark/unseen rooms (`ApplyShownInRoomFlag` 0x0069A7A0), whereas inactive or out-of-scene creatures
+    /// are excluded.
+    #[test]
+    fn held_shapes_include_hidden_in_scene_creatures_and_exclude_inactive_or_gone() {
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::input::pick::SELECTION;
+        use paragon_core::world::objects::scene::Scene;
+
+        let dir = std::env::temp_dir().join(format!("paragon-held-shapes-{}", std::process::id()));
+        let index = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let (mut w, _, area) = with_hero();
+        let stealthed = w.add(ObjectType::Creature, "stealthed", "", area, Vec3::ZERO.core());
+        let inactive = w.add(ObjectType::Creature, "inactive", "", area, Vec3::ZERO.core());
+        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::ZERO.core());
+        for id in [stealthed, inactive, gone] {
+            w.creature_mut(id).unwrap().appearance_height = Some(1.75);
+        }
+        w.activity_mut(inactive).unwrap().active = false;
+        w.model_state_mut(gone).unwrap().scene = Scene::gone();
+
+        let mut app = App::new();
+        w.move_into(app.world_mut());
+        for (id, vis) in [
+            (stealthed, Visibility::Hidden),
+            (inactive, Visibility::Inherited),
+            (gone, Visibility::Inherited),
+        ] {
+            crate::scripting::objects::spawn_drawing(app.world_mut(), id, (GlobalTransform::IDENTITY, vis));
+        }
+
+        let held = app
+            .world_mut()
+            .run_system_once(|shapes: CreatureShapes| shapes.held())
+            .unwrap();
+        let rules = crate::scripting::rules::rules(app.world());
+        let hits = held.object_ids(rules, &index, [0.0, -5.0, 1.0], [0.0, 5.0, 1.0], SELECTION);
+        let hit_ids: Vec<u32> = hits.into_iter().map(|(_, id)| id).collect();
+        assert_eq!(hit_ids, [stealthed]);
     }
 }

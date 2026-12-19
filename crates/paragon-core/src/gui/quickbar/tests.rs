@@ -2230,3 +2230,37 @@ fn plot_only_item_cannot_supply_a_quickslot_template() {
         None
     );
 }
+
+/// `CreatureAbilities::FindInList` (0x0062A300): quickbar `errors` and `pending` lookups match item tags
+/// case-insensitively and let an empty tag match the ability's first item instance.
+#[test]
+fn quickbar_errors_and_pending_match_tags_case_insensitively_and_empty_tag_first_instance() {
+    let mut slot = tagged(POTION, "gen_im_potion");
+    slot.template = "gen_im_potion".into();
+    let (mut w, hero) = refresh_bar(0, &[((0, 0), slot)]);
+    // Instance stores mixed-case tag while slot uses lowercase; publish resolves to the canonical instance tag.
+    w.party_state_mut().item_abilities.insert(
+        hero,
+        vec![ItemInstance {
+            ability: POTION,
+            tag: "Gen_Im_Potion".into(),
+            item: OBJECT_INVALID,
+        }],
+    );
+    refresh_step(&mut w, hero);
+
+    let bar = &w.interface().quickbars[&hero];
+    assert_eq!(bar.error(POTION, "Gen_Im_Potion"), REASON_NO_ITEM);
+    assert_eq!(bar.error(POTION, "gen_im_potion"), REASON_NO_ITEM);
+    assert_eq!(bar.error(POTION, "GEN_IM_POTION"), REASON_NO_ITEM);
+    assert_eq!(bar.error(POTION, ""), REASON_NO_ITEM);
+    assert_eq!(bar.error(POTION, "other_potion"), -1);
+
+    let mut bar = Quickbar::default();
+    bar.pending.push((POTION, "Gen_Im_Potion".into()));
+    assert!(bar.pending(POTION, "Gen_Im_Potion"));
+    assert!(bar.pending(POTION, "gen_im_potion"));
+    assert!(bar.pending(POTION, "GEN_IM_POTION"));
+    assert!(bar.pending(POTION, ""));
+    assert!(!bar.pending(POTION, "other_potion"));
+}

@@ -232,22 +232,25 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     }
     if let Some((slot, open, text)) = job.save {
         // A save with no name of its own lists as its area (`list_name`).
-        close_screens(world);
+        // `SaveLoadProxy::HandleMessage(SaveGameMessage)` (0x006D1C60) leaves the save screen open when refused.
         let manual = paragon_core::save::ask::SaveKind::Manual.number();
-        crate::save::saving::ask(world, manual, slot, open, stem, text);
+        if crate::save::saving::ask(world, manual, slot, open, stem, text) {
+            close_screens(world);
+        }
     }
     if let Some(name) = job.load {
-        close_screens(world);
         let sync = crate::settings::Settings::in_world(world).load_sync;
         let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
         if !sync && has_load_screen {
+            close_screens(world);
             // Defer `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
             // loading screen opens immediately without stalling the main thread.
             crate::save::savegame::loading::request_load_by_name(world, name.clone());
             info!("save screen: queued async load for {name}");
         } else {
-            // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is
-            // loaded; a module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
+            // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) over the
+            // still-open Load screen and nothing is loaded; a module that fails to load asks for its own box
+            // (`LoadModule` 0x005D95C0, `load_opened`). Only a validated load closes the screens via `into_game`.
             let loaded = match crate::save::savegame::open(&name) {
                 Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
                 Err(e) => {
@@ -601,5 +604,72 @@ mod tests {
         assert_eq!(job.delete, None);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refused_save_and_failed_sync_load_keep_save_load_screen_open() {
+        use paragon_core::gui::{Interface, full_screen::Screen};
+        use paragon_core::world::World as Rules;
+        use paragon_formats::{talk_tables, tlk};
+
+        let mut world = World::new();
+        let mut rules = Rules::default();
+        rules.interface_mut().saving_flag = false;
+        rules.move_into(&mut world);
+        world.init_resource::<crate::save::saving::Saving>();
+        // `ShowPopup` (0x00606BD0) takes a box only where its button's label is in the talk tables.
+        let label = paragon_core::gui::mode_effects::FAIL_POPUP_BUTTON;
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "test".into(),
+            file: "test".into(),
+            female: false,
+            table: std::sync::Arc::new(tlk::Table::parse(tlk::encode(&[(label, Some("OK"))])).unwrap()),
+        });
+        world.insert_resource(Talks::from_tables(tables));
+        world.insert_resource(crate::settings::Settings {
+            load_sync: true,
+            ..Default::default()
+        });
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.full_screens.show_and_push(Screen::SaveLoad);
+            t.saves.mode = paragon_core::gui::panels::saves::MODE_SAVE;
+        }
+        world.insert_resource(tree.clone());
+
+        // Refused manual save must leave SaveLoad open and mode intact.
+        run_world_jobs(
+            &mut world,
+            false,
+            SaveJob {
+                save: Some((1, 1, "Attempt".into())),
+                ..Default::default()
+            },
+        );
+        {
+            let t = tree.lock();
+            assert!(t.up(Screen::SaveLoad));
+            assert_eq!(t.saves.mode, paragon_core::gui::panels::saves::MODE_SAVE);
+        }
+
+        // Failed synchronous load must leave SaveLoad open and queue the unreadable-save popup.
+        tree.lock().saves.mode = paragon_core::gui::panels::saves::MODE_LOAD;
+        run_world_jobs(
+            &mut world,
+            false,
+            SaveJob {
+                load: Some("own:NoSuchHero/NoSuchSlot".into()),
+                ..Default::default()
+            },
+        );
+        {
+            let t = tree.lock();
+            assert!(t.up(Screen::SaveLoad));
+            assert_eq!(t.saves.mode, paragon_core::gui::panels::saves::MODE_LOAD);
+        }
+        assert!(world.resource::<Interface>().popup_pending.is_some());
     }
 }

@@ -5,7 +5,7 @@ use crate::world::World;
 use crate::world::objects::waypoint::{MapNote, Waypoint};
 use crate::world::state::activity::Activity;
 use crate::world::state::object::place::Place;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::{Object, ObjectType, TlkString};
 use crate::world::state::object_table::Objects;
 use crate::world::state::standing::Standing;
 use bevy_ecs::world::EntityRef;
@@ -31,6 +31,19 @@ fn map_note_in_area(entity: EntityRef<'_>, area: u32) -> Option<(&MapNote, &Plac
     let note = &entity.get::<Waypoint>()?.map_note;
     let place = entity.get::<Place>()?;
     (note.has && note.enabled && place.area != OBJECT_INVALID && place.area == area).then_some((note, place))
+}
+
+/// A map note's text as its pin shows it: the waypoint's `MapNote` attribute (+0x44C, the member
+/// `CCWayPoint::CCWayPoint` 0x007C3A30 names), a `LocString` read by [`TlkString::get_text`]. The note's own text
+/// where it has one (a save's literal, set resolved by `LocString::SetText` 0x004D1BB0 through
+/// `TlkString::ReadFromStruct` 0x0062ED60 or `CCWayPoint::SetMapNoteText` 0x007C3950, so its strref is never looked
+/// up), else the talk table's text of its strref, `text`; empty with neither.
+fn note_text(note: &MapNote, text: &dyn Fn(u32) -> String) -> String {
+    TlkString {
+        strref: note.text,
+        text: (!note.text_string.is_empty()).then(|| note.text_string.clone()),
+    }
+    .get_text(|id| Some(text(id)))
 }
 
 /// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root`
@@ -186,7 +199,7 @@ pub fn pins(
     let mut notes = Vec::with_capacity(waypoints.len());
     for (id, note, place) in waypoints {
         let icon = icon(note.kind);
-        let text = note.text.map_or_else(String::new, |t| text(t as u32));
+        let text = note_text(note, text);
         notes.push((
             id,
             NoteView {

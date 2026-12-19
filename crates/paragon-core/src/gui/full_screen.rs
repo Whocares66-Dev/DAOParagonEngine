@@ -28,6 +28,8 @@
 mod messages;
 mod mode;
 mod screen;
+
+pub(crate) use messages::finish_full_screen_gui_for_mode;
 mod stack;
 
 pub use messages::Toggled;

@@ -186,9 +186,27 @@ impl Options {
         self.window = size;
     }
 
-    /// The resolutions listed: the stand-ins and the current one.
+    /// Sets the display resolutions enumerated from the graphics adapter (`BuildResolutionChoices` 0x005E40F0),
+    /// filtering out sizes smaller than 800 x 600, sorting ascending and deduplicating.
+    pub fn set_display_resolutions(&mut self, modes: impl IntoIterator<Item = (u32, u32)>) {
+        let (min_w, min_h) = LEAST_LISTED_SIZE;
+        let mut list: Vec<(u32, u32)> = modes.into_iter().filter(|&(w, h)| w >= min_w && h >= min_h).collect();
+        list.sort_unstable();
+        list.dedup();
+        self.display_resolutions = list;
+    }
+
+    fn base_resolutions(&self) -> &[(u32, u32)] {
+        if self.display_resolutions.is_empty() {
+            &RESOLUTIONS
+        } else {
+            &self.display_resolutions
+        }
+    }
+
+    /// The resolutions listed: the adapter's (or built-in presets) merged with the current configured size.
     fn resolutions(&self) -> impl Iterator<Item = (u32, u32)> {
-        with_current(&RESOLUTIONS, self.size())
+        with_current(self.base_resolutions(), self.size())
     }
 
     /// The size the game makes its window's client area at start: `PlatformWin32` slot 3 (0x00416760) creates the
@@ -272,10 +290,10 @@ impl Options {
     /// `ClientOptions.<rest>` as the movie reads it.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         match rest {
-            [SCREEN_RES_INDEX] => Some(self.choice_index(SCREEN_RES_INDEX, &RESOLUTIONS, || self.size())),
+            [SCREEN_RES_INDEX] => Some(self.choice_index(SCREEN_RES_INDEX, self.base_resolutions(), || self.size())),
             ["ScreenResList", n] => {
                 let (w, h) = self.resolutions().nth(index(n)?)?;
-                Some(format!("{w} x {h}"))
+                Some(format!("{w} x {h}{}", aspect_ratio_suffix(w, h)))
             }
             [ANTIALIAS_INDEX] => Some(self.choice_index(ANTIALIAS_INDEX, &SAMPLES, || self.sample_count())),
             ["AntialiasList", n] => self.samples().nth(index(n)?).map(|s| s.to_string()),
@@ -332,6 +350,30 @@ impl Options {
     pub(super) fn build_resolution_choices(&mut self) {
         self.values.remove(SCREEN_RES_INDEX);
         self.values.remove(ANTIALIAS_INDEX);
+    }
+}
+
+/// Aspect-ratio label suffix matching `CClientOptions::BuildResolutionChoices` (0x005E40F0, `MatchesAspectRatio`
+/// with tolerance `1e-6f`).
+fn aspect_ratio_suffix(w: u32, h: u32) -> &'static str {
+    if h == 0 {
+        return "";
+    }
+    let ratio = w as f32 / h as f32;
+    let matches = |target: f32| {
+        const TOLERANCE: f32 = 0.000_001_f32;
+        ratio + TOLERANCE >= target && ratio - TOLERANCE <= target
+    };
+    if matches(1.25_f32) {
+        " (5:4)"
+    } else if matches(1.333_333_4_f32) {
+        " (4:3)"
+    } else if matches(1.6_f32) {
+        " (16:10)"
+    } else if matches(1.777_777_8_f32) {
+        " (16:9)"
+    } else {
+        ""
     }
 }
 

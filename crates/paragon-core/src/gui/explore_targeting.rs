@@ -32,7 +32,7 @@ pub use ability::{
     AOE_TYPE_CIRCLE, AOE_TYPE_CONE, AimShape, Order, PerformAbility, TARGET_AREA_OF_EFFECT, TARGET_BODY,
     TARGET_FRIENDLY, TARGET_HOSTILE, TARGET_PARTY_HOSTILE, TARGET_PLACEABLE, TARGET_SELF, USE_TYPE_MODE,
     ability_target_shape, handle_message_perform_ability_message, handle_message_perform_ability_message_gui,
-    on_caster, order_off_caster, valid_target,
+    on_caster, order_off_caster, perform_ability_handled_in, valid_target,
 };
 pub use area::{AIM_QUERY_MARGIN, AimPlacement, AimedArea, mark_aimed_area, update_aim};
 pub use auto_level::auto_level_up_next;

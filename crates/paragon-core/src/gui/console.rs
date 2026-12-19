@@ -127,10 +127,16 @@ fn console_execute(game: &mut Game<'_>, line: &str, quiet: bool) -> Result<Strin
                     }
                     let result = crate::scripting::delivery::nested(game, None, |inner| {
                         let mut machine = Machine::default();
+                        // OBJECT_SELF is valid where there is a controlled creature (`objectId != -1`, RunScript's third
+                        // argument at 0x006D8409), which is the machine's own answer for a caller.
                         machine.caller = caller;
-                        machine.run(&script, inner)
+                        // Under the name as the line gave it: `RunScript` (0x00A31E70, the CALL at 0x006D8409) hands
+                        // `LoadScript` (0x00A2DC10) that string, which it keeps as the running script's name.
+                        machine.run_as(&script, name, inner)
                     });
-                    result.map_err(|e| format!("in {e}"))?;
+                    if let Err(e) = result {
+                        game.note(format!("runscript {name}: {e}"));
+                    }
                     "Success".to_owned()
                 }
             }
@@ -540,5 +546,106 @@ mod tests {
         // Echo reads the stored argument verbatim, so cutting *both* characters would be observable.
         let mut world = world_with_the_variable();
         assert_eq!(console(&mut world, "runscript echo tail\r\n").1[0], "tail\r");
+    }
+
+    /// `Console::Command_RunScript` (`0x006D8130`) discards `RunScript`'s result and unconditionally answers
+    /// `"Success"`, so a target script VM error does not abort the calling script.
+    #[test]
+    fn command_run_script_0x006d8130_answers_success_when_target_script_errors() {
+        use crate::scripting::machine::Pair;
+
+        struct Boom;
+
+        impl crate::scripting::events::Scripts for Boom {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "boom").then(|| {
+                    Arc::new(Script::assemble(
+                        "boom",
+                        vec![
+                            Op::Const(Value::Int(1)),
+                            Op::Const(Value::Int(0)),
+                            Op::Div(Pair::IntInt),
+                            Op::Retn,
+                        ],
+                    ))
+                })
+            }
+        }
+
+        let mut world = World::default();
+        let caller_script = Arc::new(Script::assemble(
+            "caller",
+            vec![
+                text("runscript boom"),
+                Op::Action {
+                    command: DEBUG_CONSOLE_COMMAND,
+                    args: 1,
+                },
+                Op::Const(Value::Int(99)),
+                Op::Retn,
+            ],
+        ));
+        let mut boom = Boom;
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut boom);
+        let mut machine = Machine::default();
+        machine.run(&caller_script, &mut functions).unwrap();
+        assert_eq!(machine.stack(), [Value::String(Arc::from("Success")), Value::Int(99)]);
+        // The failed run is a diagnostic, kept by the world apart from the print log, which holds the console's answer.
+        assert_eq!(functions.game.take_printed(), ["console: runscript boom: Success"]);
+        let notes = functions.game.world.take_notes();
+        assert!(
+            notes.iter().any(|line| line.starts_with("runscript boom:")),
+            "expected logged error note, got {notes:?}"
+        );
+    }
+
+    /// `Console::Command_RunScript` (0x006D8130) hands `RunScript` the name as the line gave it (the CALL at
+    /// 0x006D8409), and `CVirtualMachine::LoadScript` (0x00A2DC10) keeps that string as the running script's name: the
+    /// script found without case answers GetCurrentScriptName and GetCurrentScriptResource in the line's casing, not
+    /// in the casing the script is held under.
+    #[test]
+    fn command_run_script_0x006d8130_runs_the_script_under_the_name_as_the_line_gave_it() {
+        use crate::scripting::commands::names::{
+            GET_CURRENT_SCRIPT_NAME, GET_CURRENT_SCRIPT_RESOURCE, RESOURCE_TO_STRING,
+        };
+
+        /// The one script there is, found in any ASCII case as the install's resources are.
+        struct AnyCase(Arc<Script>);
+
+        impl crate::scripting::events::Scripts for AnyCase {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                name.eq_ignore_ascii_case(&self.0.name).then(|| Arc::clone(&self.0))
+            }
+        }
+
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = AnyCase(Arc::new(Script::assemble(
+            "probe",
+            vec![
+                Op::Const(Value::Int(0)),
+                action(GET_CURRENT_SCRIPT_NAME, 0),
+                action(PRINT_STRING, 2),
+                Op::Const(Value::Int(0)),
+                action(GET_CURRENT_SCRIPT_RESOURCE, 0),
+                action(RESOURCE_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let caller = Arc::new(Script::assemble(
+            "caller",
+            vec![text("runscript PrObE"), action(DEBUG_CONSOLE_COMMAND, 1), Op::Retn],
+        ));
+        let mut world = World::default();
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
+        let mut machine = Machine::default();
+        machine.run(&caller, &mut functions).unwrap();
+        assert_eq!(machine.stack(), [Value::String(Arc::from("Success"))]);
+        let mut log = functions.game.take_printed();
+        // The console's own line of the answer is the last.
+        log.pop();
+        assert_eq!(log, ["PrObE", "PrObE.ncs"]);
     }
 }

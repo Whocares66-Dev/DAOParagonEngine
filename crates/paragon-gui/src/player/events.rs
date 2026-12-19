@@ -69,8 +69,9 @@ impl Gui {
     }
 
     /// The engine's mouse event to the movie's `Mouse` listeners (`GFxMovieView::HandleEvent`'s down and up): `kind` is
-    /// `onMouseDown` or `onMouseUp`, `button` 0 left, 1 right, 2 middle, +4 for a double click. The movies' listeners
-    /// (`GUI.Element`'s) turn right and middle presses into `onPress(button)` on the topmost entity.
+    /// `onMouseDown` or `onMouseUp`, `button` is the engine's 0-based button index (0 left, 1 right, 2 middle, +4 for
+    /// a double click), converted to Scaleform's 1-based button ID (`button + 1`: `Mouse.LEFT = 1`, `Mouse.RIGHT = 2`,
+    /// `Mouse.MIDDLE = 3`, double-clicks `5`/`6`/`7`, `GFxMovieRoot::Advance` 0x00959590).
     pub fn mouse_event(&mut self, kind: &str, button: u8) {
         if !self.shared.input.borrow_mut().admit(EventKind::Mouse, 0) {
             return;
@@ -78,7 +79,10 @@ impl Gui {
         self.dirty = true;
         self.call_bridge(
             bridge::MOUSE,
-            [Value::String(kind.into()), Value::Number(f64::from(button))],
+            [
+                Value::String(kind.into()),
+                Value::Number(f64::from(button.saturating_add(1))),
+            ],
         );
     }
 
@@ -148,7 +152,7 @@ impl Gui {
                 input.key_up(event.code);
             }
         }
-        if let Some((physical, logical, location, text)) = key_of(event.code) {
+        if let Some((physical, logical, location, text)) = key_of(event.code, event.modifiers) {
             let key = KeyDescriptor {
                 physical_key: physical,
                 logical_key: logical,

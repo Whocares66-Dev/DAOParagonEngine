@@ -121,6 +121,13 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
         && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
     {
+        let controller = world.game_mode_controller();
+        if !paragon_core::gui::explore_targeting::perform_ability_handled_in(
+            controller.mode(),
+            controller.base_request_mode(),
+        ) {
+            return false;
+        }
         // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
         let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
         let force_self = world
@@ -150,7 +157,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         // In the GUI mode the order has gone to the base mode (above); core's
         // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot
         // 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects
-        // the screens' character and has the screens hidden.
+        // the screens' character and hides the screens synchronously.
         if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
             let selected_char = tree.lock().selected_char;
             let aiming = world.input().aim.is_in_targeting_mode();
@@ -160,13 +167,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 selected_char,
             );
             if hide {
-                world
-                    .ecs()
-                    .resource::<Messages>()
-                    .0
-                    .lock()
-                    .unwrap()
-                    .push("GUI.HideFullScreenGUI".into());
+                tree.lock().handle_message_hide_full_screen_gui_message(world, true);
             }
         }
     } else if let Some(id) = message
@@ -220,13 +221,9 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
         // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore
         // mode's SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.
-        let mut p = args.split_whitespace();
-        let creature = p.next().and_then(|a| a.parse::<u32>().ok());
-        let slot = p.next().and_then(|a| a.parse::<i32>().ok());
-        let ability = p.next().and_then(|a| a.parse::<i32>().ok());
-        let tag = p.next().unwrap_or_default();
-        let template = p.next().unwrap_or_default();
-        if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
+        if let Some((creature, slot, ability, tag, template)) =
+            paragon_core::gui::panels::messages::parse_set_quickslot_args(args)
+        {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
                     &mut f.game,

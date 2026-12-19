@@ -26,10 +26,12 @@ use paragon_core::gui::portrait::{
     PORTRAIT_SIZE, Pose, is_clone_bare_inventory_slot, paper_moves, refresh_clone, rendering_moves,
 };
 use paragon_core::world::ActiveHero;
+use paragon_core::world::creature::portrait::PortraitSettings;
 use paragon_core::world::state::{
     object::{Object, model_state::ModelState},
     object_table::Objects,
 };
+use paragon_formats::save::SavedPortrait;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -178,26 +180,39 @@ pub(super) enum PortraitState {
     Creature {
         appearance: i32,
         gender: i32,
-        worn: Vec<(i32, u32, Option<i32>)>,
+        /// Each worn item's slot and id with the material and the heraldry its figure shows.
+        worn: Vec<(i32, u32, Option<(i32, i32)>)>,
     },
 }
 
 impl PortraitState {
-    /// Only allocate a snapshot when the ordered equipment or the sitter changes.
+    /// Only allocate a snapshot when the ordered equipment or the sitter changes. `look` is an item's material and its
+    /// own heraldry; the heraldry tracked is the one the figure shows, the creature's appearance slot's over the item's
+    /// ([`crate::creature::character::slot_heraldry`]: `SetItemHeraldry` 0x0065D7D0 writes the slot and builds the
+    /// figure again).
     fn for_creature(
         model: Option<&ModelState>,
         creature: Option<&CreatureData>,
         holdings: Option<&Holdings>,
-        material: impl Fn(u32) -> Option<i32>,
+        look: impl Fn(u32) -> Option<(i32, i32)>,
         previous: Option<&Self>,
     ) -> Option<Self> {
         let appearance = model.map_or(0, |m| m.appearance);
         let gender = paragon_core::world::creature::appearance::gender(creature);
+        let slot_looks = creature.map(|c| &c.slot_looks);
         let worn = holdings
             .into_iter()
             .flat_map(|h| &h.equipped)
             .filter(|&(&slot, _)| !is_clone_bare_inventory_slot(slot))
-            .map(|(&slot, &item)| (slot, item, material(item)));
+            .map(|(&slot, &item)| {
+                let shown = look(item).map(|(material, heraldry)| {
+                    (
+                        material,
+                        crate::creature::character::slot_heraldry(slot_looks, slot, heraldry),
+                    )
+                });
+                (slot, item, shown)
+            });
         if let Some(Self::Creature {
             appearance: old_appearance,
             gender: old_gender,
@@ -335,7 +350,10 @@ pub(super) fn ask(
                 model,
                 creature,
                 holdings,
-                |id| Some(items.get(table.entity(id)?).ok()?.material),
+                |id| {
+                    let item = items.get(table.entity(id)?).ok()?;
+                    Some((item.material, item.heraldry))
+                },
                 previous,
             ),
             None => Some(PortraitState::Paperdoll(entity, model, count)).filter(|now| previous != Some(now)),
@@ -424,18 +442,71 @@ pub(super) struct Figures<'w, 's> {
     rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
-    loaded: Option<Res<'w, crate::save::savegame::LoadedGame>>,
     rig: Option<Res<'w, PortraitRig>>,
     tree: Res<'w, crate::ui::gui::SharedTree>,
 }
 
 /// What [`make`] reads of the rules for the portrait it begins: the subject, what it is called by, its appearance and
-/// its gender, its appearance's original type where one is kept, and its looks.
+/// its gender, its appearance's original type where one is kept, its looks, and the hero's portrait record where the
+/// subject is the hero and has one ([`hero_record`]).
 pub(super) struct Subject {
     member: u32,
     who: (String, i32, i32),
     original: Option<i32>,
     looks: (String, Option<paragon_assets::Look>),
+    record: Option<SavedPortrait>,
+}
+
+/// The hero's portrait record as a save's struct holds it, for [`subject_pose`]: the creature's own where it holds one
+/// (`held`: what character creation or an import wrote it, core's `PortraitSettings`), every float of it set; else the
+/// record of the save the game was loaded from (`loaded`), each float where that file has it. A hero with neither has
+/// none.
+///
+/// The exe keeps the two as one: the client's save game's player struct, which character creation writes
+/// (`SavePortraitSettingsToPlayerChar` 0x007FECF0) and a load reads, and which each of the hero's portrait updates
+/// copies onto the creature (`CCCreature::ApplySavedPortraitSettings` 0x006ADA50). A load here makes the rules' world
+/// anew and moves its objects' listed parts into the app's (core's `World::unload_module`); the creature's portrait
+/// record is not among those parts, so after a load the hero holds none and the loaded game's is the one read.
+///
+/// The backdrop is no part of the pose: the hero's own is the member's tint (`tree_refresh`).
+fn hero_record(held: Option<&PortraitSettings>, loaded: Option<&SavedPortrait>) -> Option<SavedPortrait> {
+    held.map(|held| SavedPortrait {
+        pitch: Some(held.pitch),
+        yaw: Some(held.yaw),
+        expression: Some(held.expression),
+        distance: Some(held.distance),
+        position_h: Some(held.move_h),
+        position_v: Some(held.move_v),
+        tint: None,
+    })
+    .or(loaded.copied())
+}
+
+/// A subject's portrait pose: its rows' ([`row_of`]), and for the hero with a portrait record ([`hero_record`]) that
+/// record's camera and expression.
+///
+/// `PortraitRenderer::Render` (0x007F46E0) reads both off the creature's record (+0x598): the five camera floats it
+/// gives `PlaceCamera` for the hero and the paper creature (0x007F499E to 0x007F4A14, which [`row_of`] takes as the
+/// record's, a forced row still over them), and the time its expression clip is held at (+0x7C, by
+/// `PortraitRenderer::RefreshClone` 0x007F4440). The hero's renderer starts that time at 0 with no row read
+/// (`ReadPortraitRow` 0x007F3740), and each of the hero's portrait updates copies the player's saved seven over the
+/// record before it renders (`ApplySavedPortraitSettings`, for the player character alone, called by
+/// `CCCreature::UpdatePortrait` 0x006AE2D0, a float the save has unset passed over): so the hero is drawn with the
+/// expression its record holds, and any other creature with its row's.
+///
+/// With no record the hero's camera is the Default row's, as character creation copies it into the paper creature's
+/// record that it then saves for the hero ([`row_of`]).
+fn subject_pose(
+    install: &paragon_assets::Index,
+    tag: &str,
+    (appearance, original): (i32, i32),
+    record: Option<SavedPortrait>,
+) -> Pose {
+    let mut pose = row_of(install, tag, appearance, original, record);
+    if let Some(expression) = record.and_then(|held| held.expression) {
+        pose.expression = expression;
+    }
+    pose
 }
 
 /// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
@@ -454,6 +525,7 @@ pub(super) fn subject(
         Option<&Holdings>,
         Option<&ItemData>,
     )>,
+    (records, loaded): (Query<&PortraitSettings>, Option<Res<crate::save::savegame::LoadedGame>>),
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
@@ -495,7 +567,7 @@ pub(super) fn subject(
         hero.0,
         subject.map(|(object, model, creature, holdings, _)| (object, model, creature, holdings)),
         || {
-            crate::creature::character::worn_items_from_parts(holdings, |id| {
+            crate::creature::character::worn_items_with_looks(holdings, creature.map(|c| &c.slot_looks), |id| {
                 let (object, _, _, _, item) = objects.get(table.entity(id)?).ok()?;
                 Some((object, item?))
             })
@@ -503,11 +575,25 @@ pub(super) fn subject(
         paper,
         hero_morphs.as_deref(),
     );
+    // The hero's record alone (`ApplySavedPortraitSettings` 0x006ADA50 is the player character's); the paper creature,
+    // no object of the rules, has the page's sliders for one ([`make`]).
+    let record = (member == hero.0)
+        .then(|| {
+            hero_record(
+                table.entity(member).and_then(|entity| records.get(entity).ok()),
+                loaded
+                    .as_deref()
+                    .and_then(|game| game.save.hero.as_ref())
+                    .and_then(|saved| saved.portrait.as_ref()),
+            )
+        })
+        .flatten();
     Some(Subject {
         member,
         who,
         original: creature.and_then(|c| c.original_appearance),
         looks,
+        record,
     })
 }
 
@@ -547,7 +633,6 @@ pub(super) fn make(
         rests,
         materials,
         standards,
-        loaded,
         rig,
         tree,
     } = figures;
@@ -725,6 +810,7 @@ pub(super) fn make(
         who: (tag, appearance, gender),
         original,
         looks: (file, mut look),
+        record,
     }) = subject
     else {
         return;
@@ -751,14 +837,10 @@ pub(super) fn make(
         None => paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender),
     };
     let female = setup.gender == GENDER_FEMALE;
-    let record = loaded
-        .as_ref()
-        .and_then(|l| l.save.hero.as_ref())
-        .and_then(|h| h.portrait);
     // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
     // (`SetAppearanceType` records one when it first changes the type).
     let original = original.unwrap_or(appearance);
-    let mut pose = row_of(&install.0, &tag, appearance, original, record);
+    let mut pose = subject_pose(&install.0, &tag, (appearance, original), record);
     if member == PAPERDOLL {
         pose.apply_moves(&paper_moves(&tree.lock()));
     }
@@ -869,6 +951,109 @@ pub(super) fn make(
 mod tests {
     use super::*;
 
+    /// Fixture: the hero's tag (`g_TagPlayer` 0x00C39060) and an appearance type that is its own original.
+    const PLAYER: &str = "player";
+    const HUMAN: (i32, i32) = (15, 15);
+
+    /// Fixture: a record character creation's sliders left the hero, each float its own and none the Default row's.
+    const CHOSEN: PortraitSettings = PortraitSettings {
+        pitch: -3.5,
+        yaw: 15.0,
+        distance: 0.65,
+        move_h: 0.01,
+        move_v: 0.04,
+        expression: 0.25,
+    };
+
+    /// Fixture: an install with no file (the portraits table has no row), with its folder to remove.
+    fn empty_install(test: &str) -> (paragon_assets::Index, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("paragon_portrait_{test}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        (install, dir)
+    }
+
+    /// The hero's portrait shall be framed by the camera its own record holds, the sideways move the other way, and
+    /// its expression clip held at the record's expression; with no record it shall be framed by the Default row with
+    /// the expression at 0. [`PortraitRenderer::Render` 0x007F46E0 gives `PlaceCamera` the record's pitch, turn,
+    /// distance, up and sideways times -1.0, 0x007F499E to 0x007F4A14; `RefreshClone` 0x007F4440 holds the clip at the
+    /// record's +0x7C; `ReadPortraitRow` 0x007F3740 starts the hero's at 0 and `ApplySavedPortraitSettings` 0x006ADA50
+    /// writes the saved one over it]
+    #[test]
+    fn the_hero_is_drawn_by_its_own_records_camera_and_expression() {
+        let (install, dir) = empty_install("hero_record");
+        let record = hero_record(Some(&CHOSEN), None);
+        let pose = subject_pose(&install, PLAYER, HUMAN, record);
+        assert_eq!(
+            (pose.pitch, pose.rotation, pose.distance, pose.x, pose.z),
+            (CHOSEN.pitch, CHOSEN.yaw, CHOSEN.distance, -CHOSEN.move_h, CHOSEN.move_v)
+        );
+        assert_eq!(pose.expression, CHOSEN.expression);
+
+        let unwritten = subject_pose(&install, PLAYER, HUMAN, hero_record(None, None));
+        let row = Pose::DEFAULT;
+        assert_eq!(
+            (
+                unwritten.pitch,
+                unwritten.rotation,
+                unwritten.distance,
+                unwritten.x,
+                unwritten.z
+            ),
+            (row.pitch, row.rotation, row.distance, -row.x, row.z)
+        );
+        assert_eq!(unwritten.expression, 0.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The hero's record shall be the creature's own where it holds one, whatever the loaded game's file holds, and
+    /// the loaded game's where the creature holds none, each float the file has; a float the file lacks shall leave
+    /// the row's camera and the expression at 0. [`SavePortraitSettingsToPlayerChar` 0x007FECF0 and a load fill the
+    /// one player struct `ApplySavedPortraitSettings` 0x006ADA50 copies from, a field it has unset passed over]
+    #[test]
+    fn the_heros_record_is_its_own_before_the_loaded_games() {
+        let file = SavedPortrait {
+            pitch: Some(1.0),
+            yaw: Some(2.0),
+            tint: Some(3.0),
+            expression: Some(0.5),
+            distance: Some(0.7),
+            position_h: Some(0.02),
+            position_v: Some(0.03),
+        };
+        let own = hero_record(Some(&CHOSEN), Some(&file)).expect("the creature's own");
+        assert_eq!(
+            (own.pitch, own.yaw, own.distance, own.position_h, own.position_v),
+            (
+                Some(CHOSEN.pitch),
+                Some(CHOSEN.yaw),
+                Some(CHOSEN.distance),
+                Some(CHOSEN.move_h),
+                Some(CHOSEN.move_v)
+            )
+        );
+        assert_eq!(own.expression, Some(CHOSEN.expression));
+        assert_eq!(hero_record(None, Some(&file)), Some(file));
+        assert_eq!(hero_record(None, None), None);
+
+        let (install, dir) = empty_install("loaded_record");
+        let loaded = subject_pose(&install, PLAYER, HUMAN, hero_record(None, Some(&file)));
+        assert_eq!(
+            (loaded.pitch, loaded.rotation, loaded.distance, loaded.x, loaded.z),
+            (1.0, 2.0, 0.7, -0.02, 0.03)
+        );
+        assert_eq!(loaded.expression, 0.5, "a loaded save's expression is the clip's time");
+        let partial = SavedPortrait {
+            yaw: Some(2.0),
+            ..Default::default()
+        };
+        let framed = subject_pose(&install, PLAYER, HUMAN, hero_record(None, Some(&partial)));
+        assert_eq!(framed.rotation, 2.0);
+        assert_eq!(framed.expression, 0.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger
     /// alpha: a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
     #[test]
@@ -944,6 +1129,88 @@ mod tests {
         let first = PortraitState::Paperdoll(paper, Some(m1), 0);
         assert_eq!(first, PortraitState::Paperdoll(paper, Some(m1), 0));
         assert_ne!(first, PortraitState::Paperdoll(paper, Some(m2), 0));
+    }
+
+    /// `SetItemHeraldry` (0x0065D7D0) writes the appearance slot's heraldry and builds the figure again, so the slot's
+    /// heraldry over a worn item's own is a change the portrait shows; the item's own under a written slot is not.
+    #[test]
+    fn the_appearance_slots_heraldry_invalidates_the_portrait() {
+        use paragon_core::game::items::SLOT_CHEST;
+        let model = ModelState {
+            appearance: 1,
+            ..Default::default()
+        };
+        let mut creature = CreatureData::default();
+        let mut holdings = Holdings::default();
+        holdings.equipped.insert(SLOT_CHEST, 200);
+        let state = |creature: &CreatureData, own: i32, before: Option<&PortraitState>| {
+            PortraitState::for_creature(
+                Some(&model),
+                Some(creature),
+                Some(&holdings),
+                |_| Some((50, own)),
+                before,
+            )
+        };
+        let initial = state(&creature, 1, None).unwrap();
+        assert!(state(&creature, 1, Some(&initial)).is_none());
+        assert!(
+            state(&creature, 2, Some(&initial)).is_some(),
+            "the item's own shows on an unwritten slot"
+        );
+
+        let slot = paragon_core::animation::character::slot_of_inventory_slot(SLOT_CHEST);
+        creature.slot_looks.set_slot_heraldry(slot, 7);
+        let written = state(&creature, 1, Some(&initial)).expect("the slot's heraldry shows");
+        assert!(
+            state(&creature, 2, Some(&written)).is_none(),
+            "the slot's hides the item's own"
+        );
+    }
+
+    /// The portrait's sitter wears what its figure does: the heraldry `SetItemHeraldry` (0x0065D7D0) wrote into the
+    /// creature's appearance slot (`CAppearance::SetSlotHeraldry` 0x00747D90), over the worn item's own.
+    #[test]
+    fn the_sitter_wears_its_appearance_slots_heraldry() {
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::game::items::{ItemTemplate, SLOT_CHEST};
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+
+        let (mut app, dir) = ask_test_app("heraldry");
+        let world = app.world_mut();
+        let w = crate::scripting::rules::rules_mut(world);
+        let hero = w.hero();
+        let armour = w.add(
+            ObjectType::Item,
+            "plate",
+            "plate",
+            OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let own = ItemTemplate {
+            heraldry: 1,
+            ..Default::default()
+        };
+        w.insert_part(armour, ItemData::of(&own));
+        w.holdings_mut(hero).unwrap().equipped.insert(SLOT_CHEST, armour);
+        w.insert_part(
+            hero,
+            ModelState {
+                appearance: 1,
+                ..Default::default()
+            },
+        );
+        let slot = paragon_core::animation::character::slot_of_inventory_slot(SLOT_CHEST);
+        w.creature_mut(hero).unwrap().slot_looks.set_slot_heraldry(slot, 7);
+        crate::scripting::objects::spawn_drawing(world, hero, ());
+        world.resource_mut::<Studio>().queue.push(hero);
+
+        let sitter = world.run_system_once(subject).unwrap().expect("the hero sits");
+        let _ = std::fs::remove_dir_all(dir);
+        let look = sitter.looks.1.expect("the hero's look");
+        let worn: Vec<_> = look.equipment.iter().map(|item| (item.slot, item.heraldry)).collect();
+        assert_eq!(worn, [(SLOT_CHEST, 7)]);
     }
 
     fn ask_test_app(tag: &str) -> (App, std::path::PathBuf) {

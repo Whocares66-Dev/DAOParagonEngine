@@ -1,11 +1,13 @@
 use super::dress::{Pair, Parts, dress};
 use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
+use crate::render::vfx::playing::VisualEffect;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
     ClonedFrom, DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
     pose_sitter, reset_to_rest, scaled_figure_size, stand_in_light,
 };
+use crate::world::level::creature_spawn::ClipTree;
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
@@ -22,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The render layer of the copy (the portraits' is 1).
-const LAYER: usize = 2;
+pub(super) const LAYER: usize = 2;
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
@@ -45,12 +47,12 @@ struct Made {
     size: (u32, u32),
 }
 
-struct Copied {
-    member: u32,
+pub(super) struct Copied {
+    pub(super) member: u32,
     source: Entity,
     /// The figure's mesh entities when it was copied: a different list detects any rebuild even when mesh count matches.
     mesh_entities: Vec<Entity>,
-    entity: Entity,
+    pub(super) entity: Entity,
     dressed: bool,
     aimed: bool,
     materials: Vec<Handle<DaoCharacter>>,
@@ -63,6 +65,47 @@ struct Copied {
     idle_time: f32,
     /// Last rig lights applied to `materials`, to avoid dirtying `Assets<DaoCharacter>` every frame.
     lit: Option<[(Vec3, f32, Vec3); 3]>,
+    /// Last gore threshold applied to the copy's character meshes.
+    gore: Option<f32>,
+    /// The effect rows the copy wears (its `PaperEffects`); none before `vfx::wear_paperdoll_effects` gave it any.
+    pub(super) effect_rows: Option<Vec<i64>>,
+}
+
+impl View {
+    pub(super) fn active_copy_mut(&mut self) -> Option<&mut Copied> {
+        self.clone.as_mut().filter(|c| c.dressed)
+    }
+
+    /// A view whose copy of `member`'s figure is `entity`, dressed and wearing no effect rows yet, as [`paperdoll`]
+    /// leaves one the frame its bones exist.
+    #[cfg(test)]
+    pub(super) fn with_dressed_copy(member: u32, entity: Entity) -> Self {
+        Self {
+            clone: Some(Copied {
+                member,
+                source: Entity::PLACEHOLDER,
+                mesh_entities: Vec::new(),
+                entity,
+                dressed: true,
+                aimed: false,
+                materials: Vec::new(),
+                bones: HashMap::new(),
+                rest: None,
+                idle_clip: None,
+                idle_time: 0.0,
+                lit: None,
+                gore: None,
+                effect_rows: None,
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+/// The copy goes, and the effects playing on it with it.
+fn despawn_copy(commands: &mut Commands, copy: Copied, playing: &Query<(Entity, &VisualEffect)>) {
+    super::vfx::end_effects_on(commands, copy.entity, playing);
+    commands.entity(copy.entity).despawn();
 }
 
 /// What the view reads of the figures (a system takes sixteen parameters).
@@ -81,12 +124,14 @@ pub(super) struct Figures<'w, 's> {
     skins: Query<'w, 's, &'static SkinnedMesh>,
     model_lods: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
     rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
-    clip_trees: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipTree>,
+    clip_trees: Query<'w, 's, &'static ClipTree>,
+    effects: Query<'w, 's, (Entity, &'static VisualEffect)>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
     defaults: Option<Res<'w, crate::render::material::DefaultTextures>>,
     real_time: Option<Res<'w, Time<Real>>>,
+    interface: Option<Res<'w, paragon_core::gui::Interface>>,
     install: Res<'w, crate::world::level::Install>,
     display_scale: DisplayScale<'w, 's>,
 }
@@ -102,12 +147,12 @@ pub(super) fn show_page(
 ) -> (Option<Screen>, Option<u32>) {
     let (screen, member) = {
         let tree = tree.lock();
-        let page =
-            tree.front_end == 2 && matches!(tree.full_screens.base(), Screen::Inventory | Screen::CharacterRecord);
-        (
-            page.then_some(tree.full_screens.base()),
-            tree.members.get(tree.selected).map(|m| m.id).filter(|_| page),
-        )
+        let base = tree.full_screens.base();
+        // `GUIInventory::OnShow` (0x00731280) skips creating the paperdoll when showing a container loot pane, and
+        // both Inventory and CharacterRecord follow `GUI.SelectedChar` (`screens_creature`) including summons/outsiders.
+        let page = tree.front_end == 2
+            && (base == Screen::CharacterRecord || (base == Screen::Inventory && tree.container.is_none()));
+        (page.then_some(base), tree.screens_creature().filter(|_| page))
     };
     if view.page != screen {
         view.page = screen;
@@ -145,7 +190,7 @@ pub(super) fn paperdoll(
                 }
             }
             if let Some(c) = view.clone.take() {
-                commands.entity(c.entity).despawn();
+                despawn_copy(&mut commands, c, &figures.effects);
             }
         }
         return;
@@ -165,11 +210,13 @@ pub(super) fn paperdoll(
         model_lods,
         rests,
         clip_trees,
+        effects,
         mut locals,
         mut rigs,
         rig,
         defaults,
         real_time,
+        interface,
         install,
         display_scale,
     } = figures;
@@ -218,14 +265,14 @@ pub(super) fn paperdoll(
     // engine's paperdoll target with nothing in it was not read).
     let Some((member, root)) = member.and_then(|m| objects.entity(m).map(|e| (m, e))) else {
         if let Some(c) = view.clone.take() {
-            commands.entity(c.entity).despawn();
+            despawn_copy(&mut commands, c, &effects);
         }
         return;
     };
     if view.clone.as_ref().is_some_and(|c| c.member != member)
         && let Some(c) = view.clone.take()
     {
-        commands.entity(c.entity).despawn();
+        despawn_copy(&mut commands, c, &effects);
     }
     let (mesh_count, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
     let mesh_entities: Vec<Entity> = children
@@ -238,7 +285,7 @@ pub(super) fn paperdoll(
         .is_none_or(|c| c.member != member || c.source != root || c.mesh_entities != mesh_entities);
     if stale && settled {
         if let Some(c) = view.clone.take() {
-            commands.entity(c.entity).despawn();
+            despawn_copy(&mut commands, c, &effects);
         }
         let entity = copy_of(&mut commands, root, &locals);
         commands.entity(entity).insert(RenderLayers::layer(LAYER));
@@ -255,6 +302,8 @@ pub(super) fn paperdoll(
             idle_clip: None,
             idle_time: 0.0,
             lit: None,
+            gore: None,
+            effect_rows: None,
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
@@ -298,6 +347,9 @@ pub(super) fn paperdoll(
             },
             |t| (t.appearance, t.gender),
         );
+        // The copy is its figure's model again: the tree the figure is drawn by is the copy's, which is where the
+        // start of the effects it wears reads its appearance (`start_paperdoll_effects`).
+        commands.entity(copy.entity).insert(ClipTree { appearance, gender });
         copy.idle_clip = install
             .0
             .anim_clip(appearance, gender, crate::creature::clipset::PAUSE_ROW)
@@ -315,6 +367,19 @@ pub(super) fn paperdoll(
             copy.idle_time = (copy.idle_time + dt) % clip.length;
         }
         pose_sitter(clip, copy.idle_time, copy.rest.as_ref(), &copy.bones, &mut locals);
+    }
+    // Mirror the creature's live gore level onto the paperdoll clone (`RefreshPaperCreature` / `ApplyGoreLevel`).
+    let show_gore = interface.as_deref().is_none_or(|i| i.show_gore);
+    let wanted_gore = paragon_core::world::creature::gore::threshold(show_gore, model.map_or(0.0, |m| m.gore));
+    if copy.gore != Some(wanted_gore) {
+        crate::creature::gore::set_model_gore_threshold(
+            &mut commands,
+            copy.entity,
+            wanted_gore,
+            &children,
+            &path_materials,
+        );
+        copy.gore = Some(wanted_gore);
     }
     // The camera in front of the figure, looking at the middle of its height; the figure's turn (the constructor's 30
     // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.

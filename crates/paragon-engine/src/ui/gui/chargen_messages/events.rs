@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::{
     AssignAbility, AssignAttribute, CharGenEndStep, Select, SelectStep,
 };
+use paragon_core::game_modes::chargen::gui_paperdoll::PortraitRecord;
 use paragon_core::game_modes::chargen::sound_set_messages;
 use paragon_core::gui::tree::Tree;
 use std::sync::MutexGuard;
@@ -106,6 +107,54 @@ fn load_head_preset(
     appearance_sliders(state, looks, tree, install, talks);
 }
 
+/// The appearance page's portrait sliders by id, as `CharGenStartAppearanceScene` (0x00739D20) adds them to group 8 (50
+/// to 57): Look Up / Down, Turn Left / Right, Camera Distance, Move Left / Right, Move Up / Down, Background and
+/// Expression, each over one float of the paper creature's portrait record.
+const LOOK_UP_DOWN: u8 = 0x32;
+const TURN_LEFT_RIGHT: u8 = 0x33;
+const CAMERA_DISTANCE: u8 = 0x34;
+const MOVE_LEFT_RIGHT: u8 = 0x35;
+const MOVE_UP_DOWN: u8 = 0x36;
+const BACKGROUND: u8 = 0x38;
+const EXPRESSION: u8 = 0x39;
+
+/// The paper creature's portrait record (its +0x598) as the appearance page stands: the Default row's values the
+/// scene's start copied into it (0x00739D20, `paper_default`) under each portrait slider the movie has moved since
+/// (the setters 0x007FF310 to 0x007FF4E0, `paper_moves`), which is the pose the studio draws its portrait by. Each
+/// float is the one its slider's getter reads back (0x007FE900 to 0x007FE9C0, `Pose::slider_value`); the backdrop is
+/// the float the Background slider was set to (`SetPortraitBackground` 0x007FF450 stores its argument), which the pose
+/// holds rounded.
+fn paper_creature_record(install: &paragon_assets::Index, tree: &Tree) -> PortraitRecord {
+    let moves = paragon_core::gui::portrait::paper_moves(tree);
+    let mut pose = crate::ui::portrait::paper_default(install);
+    pose.apply_moves(&moves);
+    let held = |slider: u8| pose.slider_value(slider).unwrap_or_default();
+    PortraitRecord {
+        pitch: held(LOOK_UP_DOWN),
+        yaw: held(TURN_LEFT_RIGHT),
+        distance: held(CAMERA_DISTANCE),
+        move_h: held(MOVE_LEFT_RIGHT),
+        move_v: held(MOVE_UP_DOWN),
+        background: moves
+            .iter()
+            .find(|(slider, _)| *slider == BACKGROUND)
+            .map_or_else(|| held(BACKGROUND), |&(_, set)| set),
+        expression: held(EXPRESSION),
+    }
+}
+
+/// Part of `GUIPaperdoll::SavePortraitSettingsToPlayerChar` (0x007FECF0): the paper creature's record, all seven
+/// floats, written for the player. The exe writes them into the player's struct of the client's save game (each under
+/// `HasField`, and the struct has all seven), from where each of the hero's portrait updates copies them onto the hero
+/// (`CCCreature::ApplySavedPortraitSettings` 0x006ADA50); the hero's record is the one kept here, so it takes them at
+/// once. The backdrop is among them: the paper creature's replaces whatever an earlier Background set left the hero
+/// (`SetPortraitBackground` 0x007FF450), as after the appearance scene is begun over, which resets the paper creature's
+/// record alone (0x00739D20). With no hero creature nothing is written.
+fn save_paper_portrait(world: &mut paragon_core::world::World, install: &paragon_assets::Index, tree: &Tree) -> bool {
+    let hero = world.hero();
+    world.set_portrait_record(hero, paper_creature_record(install, tree))
+}
+
 /// Apply the character chosen by OtherImportScene (0x007BB3A0). Reopen the listed file
 /// once for both the selections and the embedded head, then release the tree before running scripts.
 pub(super) fn update_seeded(
@@ -140,16 +189,12 @@ pub(super) fn update_seeded(
     let mut tree = shared.lock();
     super::appearance::build_sliders(state, looks, &mut tree, install, talks, Some(character));
     if let Some(portrait) = update.portrait {
+        // The seven setters (0x007BB68B to 0x007BB7BD), the Background's writing the hero's backdrop as it goes
+        // (`SetPortraitBackground` 0x007FF450 at 0x007BB78A), then the paper creature's record saved for the player
+        // (`SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x007BB7C4), which the hero takes: all seven are the
+        // hero's, the backdrop among them.
         tree.set_seeded_portrait(portrait);
-        paper::set_portrait_background(world, portrait.background);
-        if let Some(mut loaded) = world.ecs_mut().get_resource_mut::<crate::save::savegame::LoadedGame>()
-            && let Some(saved) = std::sync::Arc::make_mut(&mut loaded.save)
-                .hero
-                .as_mut()
-                .and_then(|h| h.portrait.as_mut())
-        {
-            portrait.save_portrait_settings_to_player_char(Some(saved));
-        }
+        world.set_portrait_record(hero, portrait);
     }
     let mut morphs = world
         .ecs_mut()
@@ -237,9 +282,9 @@ pub(super) fn event_message(
         // `handle_message_char_gen_select_appearance_and_sound_set`): SELECT_SOUNDSET at once on the module, object 0
         // the message's creature, string 0 the set; then the screen's paperdoll (always there) saves the portrait and
         // commits the head (`CommitHeadMorph` 0x00803000 at 0x00736EDA): the paper creature is the hero's figure
-        // (stage.rs) and the paperdoll's hero the world's. The portrait's save (0x007FECF0) writes the save's hero
-        // record, which a game made at creation has none of (a new game lets the `LoadedGame` go, savegame.rs), so it
-        // writes nothing.
+        // (stage.rs) and the paperdoll's hero the world's. The portrait's save (0x007FECF0 at 0x00736ECF) writes the
+        // player's struct of the save game the client holds from the new game's start, which the hero's portrait then
+        // takes: here the hero's own record ([`save_paper_portrait`]).
         "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
             drop(tree);
             let message = paragon_core::game_modes::chargen::gui_char_gen::SelectAppearanceAndSoundSet::parse(tokens);
@@ -254,7 +299,9 @@ pub(super) fn event_message(
                             state.report_error(format!("event {kind}: {e}"));
                         }
                     }
-                    paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
+                    paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {
+                        save_paper_portrait(world, install, &shared.lock());
+                    }
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::CommitHeadMorph => {
                         let hero = world.hero();
                         let hero = world.get(hero).map(|_| hero);
@@ -315,6 +362,28 @@ pub(super) fn event_message(
                     }
                 }
             }
+        }
+
+        // `AutoLevelUp <creature>` (`GUICharGenBase::HandleMessage(AutoLevelUpMessage)`, 0x007FCF60):
+        // delivers `EVENT_TYPE_CHARGEN_AUTOLEVEL` (56) synchronously on the module.
+        "GUICharGen.AutoLevelUp" => {
+            drop(tree);
+            let Some(creature) = tokens.first().and_then(|t| t.parse::<u32>().ok()) else {
+                return true;
+            };
+            let module = world.module();
+            let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
+                module, creature,
+            );
+            let kind = event.kind;
+            if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
+                state.report_error(format!("event {kind}: {e}"));
+            }
+        }
+        // `Reset` (`GUICharGenBase::HandleMessage(ResetMessage)`, 0x007FC540): resets the current save game state.
+        "GUICharGen.Reset" => {
+            drop(tree);
+            crate::ui::gui::screen_messages::reset_save_game(world);
         }
 
         // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
@@ -438,6 +507,19 @@ mod tests {
         assert_eq!(world.property(hero, 27, PropertyValue::Base), 2.0);
         assert_eq!(world.property(hero, 37, PropertyValue::Base), 4.0);
         assert_eq!(hero_data.portrait_background, Some(3.0));
+        // The listed record, all seven, is the hero's (`SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x007BB7C4).
+        assert_eq!(
+            world.portrait_record(hero),
+            Some(PortraitRecord {
+                pitch: -2.0,
+                yaw: 8.0,
+                distance: 0.55,
+                move_h: -0.01,
+                move_v: 0.04,
+                background: 3.0,
+                expression: 0.1,
+            })
+        );
         let morphs = world.ecs().resource::<HeroMorphs>();
         let head = morphs.made_head_morph(&morphs.made_head().unwrap()).unwrap();
         assert_eq!(head.parts[0], "custom_face");
@@ -453,6 +535,139 @@ mod tests {
         assert!(state.seeded_head);
         assert!(world.ecs().resource::<HeroMorphs>().made_head().is_some());
         assert!(paragon_core::gui::portrait::paper_moves(&shared.lock()).contains(&(0x35, -0.01)));
+    }
+
+    /// Fixture: an install with no file, so the portraits table has no row and the Default row's values are the
+    /// shipped ones ([`Pose::DEFAULT`](paragon_core::gui::portrait::Pose::DEFAULT)), with its folder to remove.
+    fn empty_install(test: &str) -> (paragon_assets::Index, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_{test}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        (install, dir)
+    }
+
+    /// Fixture: the paper creature's record as the appearance scene's start copies it from the Default row.
+    const BEGUN: PortraitRecord = {
+        let row = paragon_core::gui::portrait::Pose::DEFAULT;
+        PortraitRecord {
+            pitch: row.pitch,
+            yaw: row.rotation,
+            distance: row.distance,
+            move_h: row.x,
+            move_v: row.z,
+            background: row.tint as f32,
+            expression: row.expression,
+        }
+    };
+
+    /// Fixture: a record whose seven floats all differ from the Default row's, the backdrop with a fraction.
+    const CHOSEN: PortraitRecord = PortraitRecord {
+        pitch: -3.5,
+        yaw: 15.0,
+        distance: 0.65,
+        move_h: 0.01,
+        move_v: 0.04,
+        background: 2.75,
+        expression: 0.25,
+    };
+
+    /// A tree whose appearance page holds the seven portrait sliders as the scene's start makes them.
+    fn portrait_page(install: &paragon_assets::Index) -> Tree {
+        let begun = crate::ui::portrait::paper_default(install);
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        for id in [
+            LOOK_UP_DOWN,
+            TURN_LEFT_RIGHT,
+            CAMERA_DISTANCE,
+            MOVE_LEFT_RIGHT,
+            MOVE_UP_DOWN,
+            BACKGROUND,
+            EXPRESSION,
+        ] {
+            let value = begun.slider_value(id).expect("a portrait slider");
+            tree.appearance.sliders.push(Slider {
+                id,
+                group: 8,
+                name: String::new(),
+                stored: value,
+                value,
+                min: -100.0,
+                max: 100.0,
+                integral: false,
+            });
+        }
+        tree
+    }
+
+    /// The movie's sets of the seven portrait sliders of [`portrait_page`] to `record`.
+    fn move_sliders(tree: &mut Tree, record: PortraitRecord) {
+        for (at, value) in record.to_list().into_iter().enumerate() {
+            tree.written
+                .insert(format!("GUICharGen.AppearanceSliders.{at}.Value"), value.to_string());
+        }
+    }
+
+    /// The paper creature's portrait record shall be the Default row's values while no portrait slider is moved, and
+    /// each moved slider's value after, the backdrop unrounded. [`CharGenStartAppearanceScene` 0x00739D20 copies the
+    /// row into the record; the setters 0x007FF310 to 0x007FF4E0 store their argument]
+    #[test]
+    fn the_paper_creatures_record_is_the_default_rows_under_the_sliders_moved() {
+        let (install, dir) = empty_install("paper_record");
+        let mut tree = portrait_page(&install);
+        assert_eq!(paper_creature_record(&install, &tree), BEGUN);
+        move_sliders(&mut tree, CHOSEN);
+        assert_eq!(paper_creature_record(&install, &tree), CHOSEN);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// When the appearance page is left, the hero shall hold the paper creature's portrait record, all seven floats,
+    /// and its next save shall write them, with no save loaded; a backdrop an earlier Background set left the hero
+    /// shall give way to the paper creature's. [`SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF writes
+    /// all seven; `ApplySavedPortraitSettings` 0x006ADA50 copies them onto the hero; `SetPortraitBackground`
+    /// 0x007FF450 writes the hero's backdrop alone; 0x00739D20 resets the paper creature's record alone]
+    #[test]
+    fn leaving_the_appearance_page_gives_the_hero_the_paper_creatures_record() {
+        use paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background;
+        use paragon_core::world::creature::portrait::saved_portrait;
+        use paragon_formats::save::SavedPortrait;
+
+        let (install, dir) = empty_install("paper_save");
+        let mut world = paragon_core::world::World::default();
+        let hero = world.hero();
+        assert!(
+            world
+                .ecs()
+                .get_resource::<crate::save::savegame::LoadedGame>()
+                .is_none(),
+            "fixture: a new game holds no loaded save"
+        );
+
+        // A Background set, then the scene begun over: the page's sliders stand on the Default row again.
+        assert!(set_portrait_background(&mut world, 5.0));
+        let mut tree = portrait_page(&install);
+        assert!(save_paper_portrait(&mut world, &install, &tree));
+        assert_eq!(world.portrait_record(hero), Some(BEGUN));
+
+        move_sliders(&mut tree, CHOSEN);
+        assert!(save_paper_portrait(&mut world, &install, &tree));
+        assert_eq!(world.portrait_record(hero), Some(CHOSEN));
+        assert_eq!(
+            saved_portrait(&world, hero),
+            Some(SavedPortrait {
+                pitch: Some(CHOSEN.pitch),
+                yaw: Some(CHOSEN.yaw),
+                tint: Some(CHOSEN.background),
+                expression: Some(CHOSEN.expression),
+                distance: Some(CHOSEN.distance),
+                position_h: Some(CHOSEN.move_h),
+                position_v: Some(CHOSEN.move_v),
+            })
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

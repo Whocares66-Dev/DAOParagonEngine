@@ -32,7 +32,6 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::party::PartyData;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::party::{PickerView, StageHit, pick_entry_under_cursor};
 use paragon_core::input::pick::SELECTION;
@@ -230,7 +229,6 @@ pub(crate) struct PointerInput<'w> {
 
 #[derive(Default)]
 pub(crate) struct PointerScratch {
-    offered: Vec<u32>,
     hits: Vec<(f32, StageHit)>,
     strings: Option<Weak<paragon_assets::Strings>>,
     names: HashMap<u32, String>,
@@ -268,12 +266,10 @@ fn update_hover(
 /// stage's clones and their bodies.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct PointerRead<'w, 's> {
-    hero: Res<'w, paragon_core::world::ActiveHero>,
     tree: Res<'w, SharedTree>,
     install: Res<'w, Install>,
     talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
     portraits: Res<'w, crate::ui::portrait::PortraitNames>,
-    party: Res<'w, PartyData>,
     table: Res<'w, Objects>,
     objects: Query<
         'w,
@@ -309,12 +305,10 @@ fn pointer_over(
     scratch: &mut PointerScratch,
 ) -> Option<Option<u32>> {
     let PointerRead {
-        hero,
         tree,
         install,
         talks,
         portraits,
-        party,
         table,
         objects,
         window,
@@ -328,7 +322,6 @@ fn pointer_over(
     t.picker_status = interface.party_picker;
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let picker = t.picker.as_mut()?;
-    let hero = hero.0;
     let strings = talks.strings();
     if scratch.strings.as_ref().map(Weak::as_ptr) != strings.as_ref().map(Arc::as_ptr) {
         scratch.strings = strings.as_ref().map(Arc::downgrade);
@@ -340,17 +333,13 @@ fn pointer_over(
         scratch.hover = None;
     }
     let object = |id| objects.get(table.entity(id)?).ok();
-    scratch.offered.clear();
-    scratch.offered.extend(picker.order.iter().flat_map(|tag| {
-        party.membership.pool().iter().copied().filter(move |&id| {
-            id != hero
-                && id != paragon_core::scripting::value::OBJECT_INVALID
-                && object(id).is_some_and(|(o, _, _)| {
-                    o.kind == paragon_core::world::state::object::ObjectType::Creature && o.tag == *tag
-                })
-        })
-    }));
-    for &o in scratch.offered.iter().chain(&picker.chosen) {
+    for o in picker.entries.iter().map(|entry| entry.creature).chain(
+        picker
+            .chosen
+            .iter()
+            .copied()
+            .filter(|&id| id != paragon_core::game_modes::screens::PICKER_FREE),
+    ) {
         let Some((obj, _, _)) = object(o) else { continue };
         // Its `.ObjectID.Name` (`LocString::GetText` 0x004D1EB0 of the creature's +0xD4).
         let name = match (
@@ -407,37 +396,35 @@ fn pointer_over(
     // creature's capsule) and its model's body shapes, of which `World::Raycast` (the selection-volume flag set by
     // `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is a selection actor's, the
     // body's nearest shape as the cursor's pick takes it (controls.rs `creature_bodies`) ([`stage_buffer`]).
-    let over = ray
-        .and_then(|ray| {
-            use crate::input::controls::{body_hit, body_size, selection_capsule};
-            let met = &mut scratch.hits;
-            met.clear();
-            for (clone, o, at) in clones {
-                let owner = Some(o.0);
-                if let Some((_, Some(model), creature)) = object(o.0) {
-                    let (ps, height) = body_size(&install.0, creature, model);
-                    let (a, b, r) = selection_capsule(at.translation(), ps, height, false);
-                    if let Some(t) = body_hit(ray, a, b, r) {
-                        let groups = SELECTION;
-                        met.push((t, StageHit { owner, groups }));
-                    }
-                }
-                let body = figures
-                    .get(clone)
-                    .ok()
-                    .and_then(|f| shapes.get(f.entity()).ok())
-                    .into_iter()
-                    .flat_map(|shapes| shapes.shapes_iter(globals))
-                    .filter_map(|shape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX))
-                    .min_by(f32::total_cmp);
-                if let Some(t) = body {
-                    let groups = crate::creature::body_shapes::BODY_MASK;
+    let over = ray.and_then(|ray| {
+        use crate::input::controls::{body_hit, body_size, selection_capsule};
+        let met = &mut scratch.hits;
+        met.clear();
+        for (clone, o, at) in clones {
+            let owner = Some(o.0);
+            if let Some((_, Some(model), creature)) = object(o.0) {
+                let (ps, height) = body_size(&install.0, creature, model);
+                let (a, b, r) = selection_capsule(at.translation(), ps, height, false);
+                if let Some(t) = body_hit(ray, a, b, r) {
+                    let groups = SELECTION;
                     met.push((t, StageHit { owner, groups }));
                 }
             }
-            pick_entry_under_cursor(&stage_buffer(met), &picker.entries).map(|i| picker.entries[i].creature)
-        })
-        .filter(|o| scratch.offered.contains(o));
+            let body = figures
+                .get(clone)
+                .ok()
+                .and_then(|f| shapes.get(f.entity()).ok())
+                .into_iter()
+                .flat_map(|shapes| shapes.shapes_iter(globals))
+                .filter_map(|shape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX))
+                .min_by(f32::total_cmp);
+            if let Some(t) = body {
+                let groups = crate::creature::body_shapes::BODY_MASK;
+                met.push((t, StageHit { owner, groups }));
+            }
+        }
+        pick_entry_under_cursor(&stage_buffer(met), &picker.entries).map(|i| picker.entries[i].creature)
+    });
     Some(over)
 }
 
@@ -521,17 +508,35 @@ pub(crate) fn close_step(
     info!("party picker: closed, the party {:?}", party.membership.active());
 }
 
+/// The text of the message Escape sends ([`keys`]), as the input's gate is asked about it.
+const EXIT_PARTY_PICKER_MESSAGE: &str = "ExitPartyPickerMessage";
+
+/// Whether Escape may send `ExitPartyPickerMessage`: while the picker runs with no popup up, where the input's gate
+/// lets that message through (`AllowsText` 0x0088F430, asked about the message sent; a world with no gate has none to
+/// ask). The groups the exe registers (`RegisterInputMessages` 0x006DC900) allow the picker's mode its two
+/// `SelectPartyMemberUnderCursorMessage` texts and no exit, so with those groups alone the gate refuses it.
+fn picker_escape_allowed(
+    tree: &paragon_core::gui::tree::Tree,
+    modes: Option<&paragon_core::input::modes::InputModes>,
+) -> bool {
+    tree.picker.is_some()
+        && tree.picker_phase.runs()
+        && !tree.popup
+        && modes.is_none_or(|m| m.allows_text(EXIT_PARTY_PICKER_MESSAGE))
+}
+
 /// Escape starts the picker's closing cover without changing the party.
 pub(crate) fn keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     tree: Option<Res<SharedTree>>,
     rules: Option<Res<Objects>>,
+    input: Option<Res<paragon_core::input::InputState>>,
 ) {
     let (Some(keys), Some(tree), Some(_)) = (keys, tree, rules) else {
         return;
     };
     let mut t = tree.lock();
-    if keys.just_pressed(KeyCode::Escape) && t.picker.is_some() {
+    if keys.just_pressed(KeyCode::Escape) && picker_escape_allowed(&t, input.as_deref().map(|i| &i.modes)) {
         paragon_core::gui::panels::party::handle_message_exit_party_picker_message(&mut t);
     }
 }
@@ -558,7 +563,7 @@ mod scene_tests {
             let mut tree = tree.lock();
             tree.picker_status = PP_GUI_STATUS_USE;
             tree.picker = Some(PickerView {
-                chosen: vec![hero, PICKER_FREE, 100],
+                chosen: vec![hero, PICKER_FREE, 100, 101],
                 ..default()
             });
         }
@@ -567,7 +572,7 @@ mod scene_tests {
         app.world_mut()
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
-        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
+        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100, 101]);
         assert_eq!(
             app.world()
                 .resource::<Messages<PortraitRender>>()
@@ -582,7 +587,10 @@ mod scene_tests {
         app.world_mut()
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
-        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, PICKER_FREE, 100]);
+        assert_eq!(
+            tree.lock().picker.as_ref().unwrap().chosen,
+            [hero, PICKER_FREE, 100, 101]
+        );
         assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
 
         // `SelectEntry` 0x00766040 has `UpdatePortrait` (0x006AE2D0) render a follower that has a portrait again too:
@@ -593,7 +601,7 @@ mod scene_tests {
         app.world_mut()
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
-        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
+        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100, 101]);
         assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 2);
     }
 
@@ -756,5 +764,61 @@ mod scene_tests {
         };
         hits.push((0.5, body));
         assert_eq!(stage_buffer(&hits).first(), Some(&hits[0].1));
+    }
+
+    /// Escape's exit is asked of the gate by its own text (`AllowsText` 0x0088F430 compares the whole text): the
+    /// groups the exe registers for the picker's mode (`RegisterInputMessages` 0x006DC900) allow the stage's select
+    /// and no exit, so they refuse it; a group that allows the text lets it through while the picker runs with no
+    /// popup up, and a group on that bars it refuses it again.
+    #[test]
+    fn picker_escape_asks_the_gate_about_the_exit_message() {
+        use paragon_core::gui::mode_effects::PartyPickerPhase;
+        use paragon_core::gui::tree::Tree;
+        use paragon_core::input::{
+            modes::{InputModes, Slot},
+            tables::Group,
+        };
+
+        let mut picker_phase = PartyPickerPhase::entered();
+        picker_phase.opening = false;
+        let mut tree = Tree {
+            picker: Some(PickerView::default()),
+            picker_phase,
+            ..Tree::default()
+        };
+
+        // A world with no gate has none to ask.
+        assert!(picker_escape_allowed(&tree, None));
+
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModePartyPicker);
+        assert!(modes.allows_text("SelectPartyMemberUnderCursorMessage 0"));
+        assert!(
+            !picker_escape_allowed(&tree, Some(&modes)),
+            "the select's text is not the exit's"
+        );
+
+        let exit = modes.create("TestExitContext");
+        modes.allow_text(exit, EXIT_PARTY_PICKER_MESSAGE);
+        modes.push(exit);
+        assert!(picker_escape_allowed(&tree, Some(&modes)));
+
+        // The opening (the cover still up), a popup and no picker each refuse it whatever the gate says.
+        tree.picker_phase.opening = true;
+        assert!(!picker_escape_allowed(&tree, Some(&modes)));
+        tree.picker_phase.opening = false;
+        tree.popup = true;
+        assert!(!picker_escape_allowed(&tree, Some(&modes)));
+        tree.popup = false;
+        tree.picker = None;
+        assert!(!picker_escape_allowed(&tree, Some(&modes)));
+        tree.picker = Some(PickerView::default());
+        assert!(picker_escape_allowed(&tree, Some(&modes)));
+
+        // A bar from any group on refuses the text (0x0088F483, 0x0088F545).
+        let bar = modes.create("TestBarContext");
+        modes.bar_text(bar, EXIT_PARTY_PICKER_MESSAGE);
+        modes.push(bar);
+        assert!(!picker_escape_allowed(&tree, Some(&modes)));
     }
 }

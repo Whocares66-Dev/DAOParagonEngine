@@ -626,3 +626,30 @@ fn map_explored_grid_init_0x007c9580_measures_from_left_and_bottom() {
     assert_eq!(g.cell_to_world((10, 5)), (160.0, 230.0));
     assert_eq!(g.cell_to_clip((10, 5)), (1.0, 1.0));
 }
+
+/// `Grid::of_area` looks up linked-area explored bytes case-insensitively (`CCArea::Load` 0x0068B1B0), matching
+/// lowercased runtime entries against mixed-case tags recorded by `LinkAreaMiniMaps`.
+#[test]
+fn of_area_merges_linked_area_explored_bytes_case_insensitively() {
+    let map = crate::gui::panels::map::AreaMap {
+        left: 0.0,
+        bottom: 0.0,
+        right: 60.0,
+        top: 30.0,
+        ..Default::default()
+    };
+    let mut donor = Grid::new(map.left, map.bottom, map.right, map.top);
+    assert!(donor.mark_position(6.0, 6.0));
+    let mut world = crate::world::World::default();
+    world
+        .interface_mut()
+        .explored
+        .insert("den100ar_market".into(), donor.bytes().to_vec());
+    world
+        .interface_mut()
+        .minimap_links
+        .push(("DEN100AR_Market".into(), "DEN100AR_Night".into()));
+
+    let merged = Grid::of_area(&world, |_| None, "den100ar_night", &map).expect("non-empty grid");
+    assert!(merged.is_set((1, 1)));
+}

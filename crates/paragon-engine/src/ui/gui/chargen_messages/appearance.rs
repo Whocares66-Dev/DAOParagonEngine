@@ -370,7 +370,10 @@ pub(super) fn appearance_message(
                             .clear_player_char_morph();
                     }
                     // The portrait record's Default row camera is `paper_default`'s, which the sliders read as they are
-                    // made.
+                    // made. The record the handler writes is the paper creature's alone, all seven floats (0x00739FDB
+                    // to 0x0073A042 through its +0x598): the hero's own backdrop, which a Background set wrote
+                    // (`SetPortraitBackground` 0x007FF450), is left as it is here and replaced with the rest when the
+                    // page is left (`SavePortraitSettingsToPlayerChar` 0x007FECF0, events.rs).
                     AppearanceSceneStep::BeginOver => {
                         state.preset_at = 0.0;
                         begun_over = true;
@@ -428,12 +431,25 @@ pub(super) fn appearance_message(
                 match step {
                     ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
                     ResetCreatureStep::RefreshPaperdoll(hero) => {
+                        // A26-14: clear any morph and folder identity left over from a cancelled hero import preview.
+                        if let Some(mut morphs) = world
+                            .ecs_mut()
+                            .get_resource_mut::<crate::creature::character::HeroMorphs>()
+                        {
+                            morphs.clear_player_char_morph();
+                            morphs.reset_head();
+                        }
+                        world
+                            .ecs_mut()
+                            .insert_resource(crate::save::savewrite::HeroFolder::default());
                         super::sound_set_messages::refresh_paper_voice(world, &mut state.paper_voice);
                         state.preset_at = 0.0;
                         appearance_sliders(state, Looks::of_hero(world), tree, install, talks);
                         info!("character creation: the hero made again ({hero})");
                     }
-                    ResetCreatureStep::SetCharGenCreature(_) => {}
+                    ResetCreatureStep::SetCharGenCreature(hero) => {
+                        state.creature = Some(hero);
+                    }
                 }
             }
         }
@@ -476,6 +492,89 @@ mod tests {
         assert!(world.creature(world.hero()).is_some());
         assert_eq!(state.paper_voice.sound_set, sound_set(&world, world.hero()));
         assert_ne!(state.paper_voice.sound_set, "preview");
+    }
+
+    /// When the appearance scene is begun over, the paper creature's portrait record shall go back to the Default
+    /// row's values, every portrait slider's set let go, and the hero's own backdrop shall stay as the last Background
+    /// set left it. [`CharGenStartAppearanceScene` 0x00739D20 writes the paper creature's record alone, 0x00739FDB to
+    /// 0x0073A042; `SetPortraitBackground` 0x007FF450 wrote the hero's]
+    #[test]
+    fn beginning_the_appearance_scene_over_resets_the_paper_creatures_portrait_alone() {
+        use paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background;
+        use paragon_core::gui::portrait::paper_moves;
+
+        /// Fixture: the Background and the Expression sliders' ids.
+        const BACKGROUND_SLIDER: u8 = 0x38;
+        const EXPRESSION_SLIDER: u8 = 0x39;
+        /// Fixture: what the movie sets them to.
+        const BACKDROP: f32 = 5.0;
+        const EXPRESSION: f32 = 0.5;
+
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_begin_over_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+        let mut world = paragon_core::world::World::default();
+        let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("hero");
+        world.creature_mut(hero).unwrap().identity.race = 3;
+        world.creature_mut(hero).unwrap().identity.gender = 1;
+        let mut state = CharGenState {
+            morph_config: Some(paragon_assets::MorphConfig::load(b"<morph_config/>")),
+            ..CharGenState::default()
+        };
+        let mut tree = Tree {
+            front_end: 1,
+            ..Tree::default()
+        };
+        let begin_over = |state: &mut CharGenState, tree: &mut Tree, world: &mut paragon_core::world::World| {
+            appearance_message(
+                "GUICharGen.CharGenStartAppearanceScene",
+                &["1", "0"],
+                state,
+                tree,
+                world,
+                &install,
+                &talks,
+            )
+        };
+        assert!(begin_over(&mut state, &mut tree, &mut world));
+        assert!(paper_moves(&tree).is_empty(), "fixture: the page as begun");
+
+        // The movie sets the Background and the Expression sliders; the Background's set writes the hero's backdrop.
+        for (slider, value) in [(BACKGROUND_SLIDER, BACKDROP), (EXPRESSION_SLIDER, EXPRESSION)] {
+            let at = tree
+                .appearance
+                .sliders
+                .iter()
+                .position(|s| s.id == slider)
+                .expect("a portrait slider");
+            tree.written
+                .insert(format!("GUICharGen.AppearanceSliders.{at}.Value"), value.to_string());
+        }
+        assert!(set_portrait_background(&mut world, BACKDROP));
+        assert_eq!(
+            paper_moves(&tree),
+            [(BACKGROUND_SLIDER, BACKDROP), (EXPRESSION_SLIDER, EXPRESSION)]
+        );
+
+        assert!(begin_over(&mut state, &mut tree, &mut world));
+        assert!(
+            paper_moves(&tree).is_empty(),
+            "the paper creature's record is the row's"
+        );
+        let row = crate::ui::portrait::paper_default(&install);
+        for slider in &tree.appearance.sliders {
+            if let Some(value) = row.slider_value(slider.id) {
+                assert_eq!((slider.value, slider.stored), (value, value), "slider {:#x}", slider.id);
+            }
+        }
+        assert_eq!(
+            world.creature(hero).unwrap().portrait_background,
+            Some(BACKDROP),
+            "the hero's backdrop is not the handler's to write"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn empty_mop_preset() -> Vec<u8> {
@@ -826,6 +925,47 @@ mod tests {
         assert!(
             !app.world().resource::<ObservedChanged>().0,
             "appearance_head must not mark HeroMorphs changed on a no-op frame"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_creature_clears_imported_morph_and_hero_folder() {
+        let dir = std::env::temp_dir().join(format!("paragon_chargen_reset_morph_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let talks = Talks::default();
+        let mut world = paragon_core::world::World::default();
+        let mut morphs = crate::creature::character::HeroMorphs::default();
+        morphs.embed_morph(vec![1, 2, 3, 4]);
+        world.ecs_mut().insert_resource(morphs);
+        world
+            .ecs_mut()
+            .insert_resource(crate::save::savewrite::HeroFolder(Some("ImportedWarden".into())));
+
+        let mut state = CharGenState::default();
+        let mut tree = Tree::default();
+        assert!(appearance_message(
+            "GUICharGen.CharGenResetCreature",
+            &[],
+            &mut state,
+            &mut tree,
+            &mut world,
+            &install,
+            &talks,
+        ));
+
+        let morphs = world.ecs().resource::<crate::creature::character::HeroMorphs>();
+        assert!(
+            morphs.hero_morph_bytes().is_empty(),
+            "CharGenResetCreature must clear imported embedded morph bytes"
+        );
+        assert!(morphs.made_head().is_none());
+        assert_eq!(
+            world.ecs().resource::<crate::save::savewrite::HeroFolder>().0,
+            None,
+            "CharGenResetCreature must reset HeroFolder so a new hero does not inherit an imported folder"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

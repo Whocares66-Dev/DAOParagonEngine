@@ -17,7 +17,9 @@
 //!      tilt (0x006A7AE0); the commands are the creatures' updates after the drain.
 //! 3. After the world pass, the mode's update (`GameModeExplore::Update` 0x00712F90: the cursor's pick,
 //!    `UpdatePlayerSteering`, whose orders are first stepped next frame) and `GameMode::Update` (0x00694640:
-//!    `UpdateCamera`, the rig and its shake, then `LodManager::Update` 0x00619060): [`ModeUpdateSet`].
+//!    `UpdateCamera`, the rig and its shake, then `LodManager::Update` 0x00619060): [`ModeUpdateSet`]. The scene's
+//!    camera takes the rig's pose there too (`FrameUpdate`'s `SetPositionOrientation`, 0x005D76ED, as the mode's update
+//!    returns: `crate::camera::CameraUpdateSet`), so the interface's update projects through this frame's camera.
 //! 4. FrameUpdate's tail: the fade's scale given to the world timer and to the animation manager (`SetTimeScale`, slot
 //!    0x18), F4 `FrameStep` (0x004025C0) stepping the animation clock with it the same frame, F5 `UpdateGUI` before the
 //!    scenes' tick: the interface's update is after the mode's ([`InterfaceUpdateSet`]).
@@ -34,6 +36,12 @@
 //! taking effect at the next frame's `First`, as the timer's speed does); the frame clock and the animation manager's
 //! are two clocks of our own on Bevy's `Time<T>`, `Time<`[`Frame`]`>` and `Time<`[`Animation`]`>`, both stepped in
 //! [`FrameStepSet`], and `animation_time_in` gives the clip systems the animation's step as their `Time`.
+//!
+//! The game's pause and the world's clock: Bevy steps `Time<Virtual>` in `First`, before the frame's input is
+//! dispatched, where the exe's `Advance` follows `DispatchInput`. A pause therefore stands the clock in two places:
+//! `freeze_world_step` as the pause is made, anywhere in the frame, which takes the frame's step back out of the
+//! clock's `delta` (`SetFrozen` 0x00A359E0), and [`follow_pause`] at the next frame's head, which keeps Bevy from
+//! stepping a paused clock (0x005D757E).
 //!
 //! Not pipelined away: the exe's render is pipelined with the simulation as Bevy's is, so `PipelinedRenderingPlugin`
 //! stays on. `TickScene` (0x0052A090) waits for the render thread (`WaitForRenderThread` 0x00527840,
@@ -139,6 +147,7 @@ impl Plugin for FrameOrderPlugin {
             .init_resource::<Time<Frame>>()
             .init_resource::<Time<Animation>>()
             .init_resource::<Time<Virtual>>()
+            .add_observer(freeze_world_step)
             .configure_sets(
                 Update,
                 WorldLiveSet.run_if(not(resource_exists::<crate::world::transition::ActiveLoad>)),
@@ -203,13 +212,13 @@ impl Plugin for FrameOrderPlugin {
 }
 
 /// The world's clock follows the game's pause at the head of the frame, before Bevy steps it (`First`, before
-/// `TimeSystems`): the exe stops and starts its world timer only through `SetWorldClocksStopped` (0x005D5540) and skips
-/// its `Advance` at the next frame's head while stopped (0x005D757E), so a pause asked anywhere in a frame stops the
-/// next frame's step and none of this one's. Every reader in the frame asks the world's clock (`WorldClock::paused`),
-/// not Bevy's. The world's clock is the one part of the rules' world this reads. A cutscene's hold, which also stops
-/// the exe's clocks, is the world's `held`: the clock goes on under it so the cut's figures move, and the world's time
-/// stands by itself (core's `World::advance_clock`). A mode that runs no world (the party picker) stands nothing:
-/// `FrameUpdate` advances the world timer in every mode.
+/// `TimeSystems`): the exe skips its world timer's `Advance` at the frame's head while the game is paused
+/// (0x005D757E), so a paused frame steps nothing. A pause made in the course of a frame is `freeze_world_step`'s,
+/// which stands the clock as it is made; this keeps the clock to a pause that came with no change told (a world put in
+/// whole, a load's). The world's clock is the one part of the rules' world this reads. A cutscene's hold, which also
+/// stops the exe's clocks, is the world's `held`: the clock goes on under it so the cut's figures move, and the
+/// world's time stands by itself (core's `World::advance_clock`). A mode that runs no world (the party picker) stands
+/// nothing: `FrameUpdate` advances the world timer in every mode.
 pub fn follow_pause(
     world_clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     mut clock: ResMut<Time<Virtual>>,
@@ -226,6 +235,38 @@ pub fn follow_pause(
         } else {
             clock.unpause();
         }
+    }
+}
+
+/// Part of `CClientExoApp::SetWorldClocksStopped` (0x005D5540): the world timer's freeze and thaw where the game's
+/// pause makes them (`SetPaused` 0x005D6740), inside the call, as core tells the pause's change. Paused:
+/// `WorldTimer::Freeze` (0x00A35DE0) ends in `SetFrozen` (0x00A359E0), which zeroes the timer's step at once, so
+/// everything that asks the world's step in the rest of the frame (the world pass after a pause from the input's
+/// dispatch, the time scale's fade, the interface's floaties) is answered 0, whatever the frame had stepped;
+/// `FrameUpdate` then skips `Advance` while the pause lasts (0x005D757E). Unpaused: `Unfreeze` (0x00A35E20) only moves
+/// the timer's baseline to now, so the frame of the unpause still steps nothing and the next steps the time since.
+///
+/// The frame's step stays in the clock's total, which Bevy's `Time` does not take back: the world's time is read
+/// through core's `WorldClock::advance`, which holds `now` from this frame on. A cutscene's hold makes no pause's
+/// change and does not pass here ([`follow_pause`]). Left: the exe's step in the frame of an unpause from the input's
+/// dispatch is the microseconds between the unfreeze and `Advance`, here 0, which holds the time scale's fade for that
+/// one frame (0x005D778E).
+fn freeze_world_step(
+    change: On<paragon_core::world::state::timer::PauseChanged>,
+    mut clock: ResMut<Time<Virtual>>,
+    mut time: ResMut<Time>,
+) {
+    if !change.paused {
+        clock.unpause();
+        return;
+    }
+    // The generic `Time` is the world's except while the clips borrow it for the animation's step
+    // (`animation_time_in`), which `animation_time_out` ends by copying the world's back.
+    let worlds = time.delta() == clock.delta() && time.elapsed() == clock.elapsed();
+    clock.pause();
+    clock.advance_by(std::time::Duration::ZERO);
+    if worlds {
+        *time = clock.as_generic();
     }
 }
 

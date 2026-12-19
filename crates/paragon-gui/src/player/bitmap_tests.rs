@@ -127,11 +127,13 @@ fn movie() -> Vec<u8> {
     out
 }
 
-/// The one device the GPU tests share, Windows' software adapter (WARP) so that no GPU is needed, and where there is
-/// none (macOS) the machine's own, with the lock each test holds while it draws. One device, one test drawing at a time:
-/// the players keep one device's descriptors for the process (player.rs `descriptors`), and the tests running in
-/// parallel, each on a device of its own, crashed the test binary in wgpu's resource storage.
-fn device() -> (Device, std::sync::MutexGuard<'static, ()>) {
+/// The one device the GPU tests share: the machine's adapter first, falling back to a software adapter (WARP) where
+/// there is no GPU, with the lock each test holds while it draws. One device, one test drawing at a time: the players
+/// keep one device's descriptors for the process (player.rs `descriptors`), and the tests running in parallel, each on
+/// a device of its own, crashed the test binary in wgpu's resource storage. Every test of the crate that needs a device
+/// takes this one, the layers' (layers.rs) too: its own instance and device, dropped as it ended while a test here was
+/// on this one, ended the binary with an access violation (0xC0000005).
+pub(crate) fn device() -> (Device, std::sync::MutexGuard<'static, ()>) {
     static DEVICE: std::sync::OnceLock<Device> = std::sync::OnceLock::new();
     static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let drawing = DRAWING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -146,8 +148,9 @@ fn new_device() -> Device {
             ..Default::default()
         }))
     };
-    let adapter = adapter(true).or_else(|_| adapter(false)).expect("an adapter");
+    let adapter = adapter(false).or_else(|_| adapter(true)).expect("an adapter");
     let (device, queue) = futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
         required_limits: adapter.limits(),
         ..Default::default()
     }))

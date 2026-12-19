@@ -155,41 +155,43 @@ impl Tree {
         };
         let id: u32 = id.parse().ok()?;
         let mapped = self.mapview.creatures.get(&id);
-        let member = || self.members.iter().find(|m| m.id == id);
+        let creature = self.creature(id);
+        if mapped.is_none() && creature.is_none() {
+            return None;
+        }
+        let in_party = || self.members.iter().any(|m| m.id == id) || self.summons.iter().flatten().any(|m| m.id == id);
         match tail {
-            ["IsInParty"] => Some(u8::from(mapped.map_or_else(|| member().is_some(), |c| c.in_party)).to_string()),
+            ["IsInParty"] => Some(u8::from(mapped.map_or_else(in_party, |c| c.in_party)).to_string()),
             ["Name"] => Some(
                 mapped
                     .map(|c| c.name.clone())
-                    .or_else(|| member().map(|m| m.name.clone()))
+                    .or_else(|| creature.map(|m| m.name.clone()))
                     .unwrap_or_default(),
             ),
             ["Rank"] => Some(mapped.map_or(0, |c| c.rank).to_string()),
             ["Stats", "RaceName"] => Some(
                 mapped
                     .map(|c| c.race_name.clone())
-                    .or_else(|| member().map(|m| m.race_name.clone()))
+                    .or_else(|| creature.map(|m| m.race_name.clone()))
                     .unwrap_or_default(),
             ),
             ["Attributes", prop, field] => {
-                if let Some(m) = member()
-                    && let Ok(p) = prop.parse::<i32>()
-                    && let Some(&(cur, tot)) = m.attributes.get(&p)
-                {
-                    let val = match *field {
-                        "Current" => cur,
-                        _ => tot,
-                    };
-                    return Some((val as i32).to_string());
+                if let Some(m) = creature {
+                    let p = prop.parse::<i32>().ok()?;
+                    return Self::member_attribute(m, p, field);
                 }
                 if *prop == "15"
                     && let Some(c) = mapped
                 {
-                    return Some(c.level.to_string());
+                    return match *field {
+                        "Current" | "Total" | "Base" => Some(c.level.to_string()),
+                        "Modifier" => Some("0".into()),
+                        _ => None,
+                    };
                 }
-                Some("0".into())
+                matches!(*field, "Current" | "Total" | "Base" | "Modifier").then(|| "0".into())
             }
-            _ => None,
+            _ => creature.and_then(|m| self.member_fields(m, self.screens_creature() == Some(m.id), tail)),
         }
     }
 }

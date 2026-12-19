@@ -74,9 +74,6 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
-    /// The active party size at the start of the pending auto-level walk.
-    /// Each member is tested in turn because event 56 can change the next member.
-    pub auto_level_count: Option<usize>,
     /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's
     /// map rectangle (the exe's grid at `CCArea+0x4F8`, saved as SavegameAreaMap 16016; paragon's fog.rs says how it is
     /// laid).
@@ -160,10 +157,6 @@ pub struct Interface {
     /// The event `PlayOpenContainerSound` (0x0074C2B0) starts when the container panel opens on a placeable
     /// (placeable_types' `OpenContainerSound`): a plain event played without a position, until the host takes it.
     pub open_container_sound: Option<String>,
-    /// BeginSlideshow's conversation (its name cut at the first '.'), until the host plays it: a conversation with no
-    /// participants, built forced (0x0068CEE0(-1, -1, name, 1)), in game mode 4 even from an ambient line; one that
-    /// cannot be built (no such conversation) is dropped and nothing happens (0x0065DC30).
-    pub slideshow: Option<String>,
     /// SetPartyPickerStage's area (the party picker's stage, `.are` added) and table: the module's
     /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
     pub party_picker_area: String,
@@ -468,7 +461,6 @@ impl Default for Interface {
             camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
-            auto_level_count: None,
             explored: HashMap::new(),
             minimap_links: Vec::new(),
             quickbars: HashMap::new(),
@@ -500,7 +492,6 @@ impl Default for Interface {
             open_container: None,
             open_container_can_add: false,
             open_container_sound: None,
-            slideshow: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
             load_hint: None,

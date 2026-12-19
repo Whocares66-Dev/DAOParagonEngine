@@ -358,7 +358,10 @@ fn build_entries_0x0076c170_selects_active_members_and_locks_the_leader_and_stat
     let morrigan = member(&mut w, "morrigan", crate::game::party::membership::ACTIVE);
     member(&mut w, "leliana", crate::game::party::membership::AVAILABLE);
     let b = built(&w, &Vec::new());
-    assert_eq!(b.chosen, [w.hero(), alistair, morrigan]);
+    assert_eq!(
+        b.chosen,
+        [w.hero(), alistair, morrigan, crate::game_modes::screens::PICKER_FREE,]
+    );
     assert_eq!(b.locked, [w.hero(), alistair]);
 }
 

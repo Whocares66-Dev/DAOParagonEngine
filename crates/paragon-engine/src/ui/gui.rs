@@ -89,16 +89,15 @@ fn ability_columns(
             columns.insert(name, v);
         }
     }
-    let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
-        && chain_gui_type
-            .or_else(|| cell("GUIType").map(|n| n as i32))
-            .and_then(|gui_type| {
-                install
-                    .worksheet_cell(111, gui_type, "CombatTraining")
-                    .ok()
-                    .and_then(|c| c.number())
-            })
-            .is_some_and(|n| n as i32 != 0);
+    let requires_combat_training = chain_gui_type
+        .or_else(|| cell("GUIType").map(|n| n as i32))
+        .and_then(|gui_type| {
+            install
+                .worksheet_cell(111, gui_type, "CombatTraining")
+                .ok()
+                .and_then(|c| c.number())
+        })
+        .is_some_and(|n| n as i32 != 0);
     columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
     columns
 }
@@ -579,5 +578,40 @@ mod tests {
         app.insert_resource(install);
         app.update();
         assert_eq!(tree.lock().chains.len(), 3);
+    }
+
+    #[test]
+    fn requires_combat_training_uses_guitypes_column_regardless_of_ability_type() {
+        use crate::scripting::install_data::test_table;
+        use paragon_formats::gda::Cell::{Int, Text};
+
+        let dir = std::env::temp_dir().join(format!("paragon-gui-combat-training-{}", std::process::id()));
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(
+                &["ID", "Worksheet"],
+                &[&[Int(1), Text("abi_base".into())], &[Int(111), Text("guitypes".into())]],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "abi_base.gda",
+            test_table(
+                &["ID", "AbilityType", "GUIType"],
+                &[&[Int(10), Int(2), Int(5)], &[Int(11), Int(2), Int(6)]],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "guitypes.gda",
+            test_table(&["ID", "CombatTraining"], &[&[Int(5), Int(1)], &[Int(6), Int(0)]]),
+        );
+
+        let cols_yes = ability_columns(&install, 10, None);
+        let cols_no = ability_columns(&install, 11, None);
+        assert_eq!(cols_yes.get("RequiresCombatTraining").copied(), Some(1.0));
+        assert_eq!(cols_no.get("RequiresCombatTraining").copied(), Some(0.0));
     }
 }

@@ -2,11 +2,13 @@
 //! mode switch moves the game mode's group, the post-cutscene filter and the aim inside the world):
 //!
 //! - **The interface's** ([`interface`]): the movies' fscommands on the groups ([`ContextCommand`]), sent from their
-//!   hosts as they run and applied at the next frame's start.
+//!   hosts as they run and applied before the next frame's read.
 //! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's
 //!   ask.
-//! - **The cursor's** ([`cursor`]), each frame after the mode's update: what the pick found handed to core's
-//!   `update_cursor_input_context` (0x00710120 in explore and combat, 0x00694730 in the others).
+//! - **The cursor's** ([`cursor`], run twice): what the pick found handed to core's
+//!   `update_cursor_input_context` (0x00710120 in explore and combat, 0x00694730 in the others), before the frame's
+//!   read (picking up `Update` changes to `PointerOverGui`, targeting, and mode) and again after the frame's pick,
+//!   look latch, and drag box before cursor shape selection.
 //! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets,
 //!   at the switch (crate::modes).
 
@@ -17,10 +19,7 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::input::InputState;
-use paragon_core::input::contexts::{
-    ContextCommand, ExploreCursor, apply, explore_update_input_context, update_input_context,
-};
-use paragon_core::input::modes::Slot;
+use paragon_core::input::contexts::{ContextCommand, ExploreCursor, apply};
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object_table::Objects;
 use std::sync::{Arc, Mutex};
@@ -115,61 +114,48 @@ pub fn effect_groups(world: &mut World) {
     }
 }
 
-/// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
-/// others), from this frame's pick, the camera's look latch, the drag box and the pointer over the interface.
-pub fn cursor(
-    mut commands: Commands,
-    controller: Option<Res<GameModeController>>,
-    object_table: Option<Res<Objects>>,
-    scene: Option<CursorScene>,
-    mut access: ParamSet<(&World, ResMut<InputState>)>,
-) {
-    let (Some(controller), Some(_), Some(scene)) = (controller, object_table, scene) else {
-        return;
-    };
-    if !controller.mode().is_explore_or_combat() {
-        update_input_context(&mut access.p1().modes, scene.over.over);
+/// Post-pick cursor context refresh set, ordered in `PreUpdate` after clicks, look latch, cursor pick, and drag box,
+/// and before cursor shape selection.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CursorContext;
+
+/// The cursor's group (`UpdateInputContext`, the mode's slot 0x74: 0x00710120 in explore and combat, 0x00694730 in the
+/// other modes): what the pick found, the pointer over the interface, the look's latch and the drag box handed to
+/// core's `update_cursor_input_context`, which puts the group in the cursor's slot and clears `s_movePressed` where
+/// the group says. It runs twice a frame: in [`crate::input::InputSet::Contexts`], before the frame's read, so the
+/// last `Update`'s changes to `PointerOverGui`, the aim and the mode gate this frame's keys; and in
+/// [`CursorContext`], after this frame's pick, look latch and drag box, before the cursor's shape is chosen.
+pub fn cursor(world: &mut World) {
+    if !world.contains_resource::<Objects>() || !world.contains_resource::<GameModeController>() {
         return;
     }
-    let under = *scene.under;
-    let (context, next, armed) = {
-        let world = access.p0();
-        let input = world.resource::<InputState>();
-        let w = RulesWorld::from_ecs(world);
-        let aim = input.aim.aim().map(|aim| {
-            let record = paragon_core::gui::explore_targeting::aim_record_valid(
-                aim.target_type,
-                crate::input::aim::pointed(&under),
-            );
-            (record, aim.target_type)
-        });
-        let context = ExploreCursor {
-            look: scene.orbit.latched,
-            dragging: scene.drag.dragging(),
-            over_gui: scene.over.over,
-            object: under.object(),
-            walkable_ground: under.ground().is_some_and(|(_, can_move)| can_move),
-            aim,
-        };
-        let next = explore_update_input_context(w, &context);
-        (context, next, input.explore.move_armed())
+    let (Some(under), Some(over), Some(orbit), Some(drag)) = (
+        world.get_resource::<UnderCursor>(),
+        world.get_resource::<crate::ui::hud::PointerOverGui>(),
+        world.get_resource::<Orbit>(),
+        world.get_resource::<DragBox>(),
+    ) else {
+        return;
     };
-    if next.disarm && armed {
-        // Core's update also clears its private move-pressed state.
-        commands.queue(move |world: &mut World| RulesWorld::from_ecs_mut(world).update_cursor_input_context(&context));
-    } else {
-        access.p1().modes.activate(Slot::Cursor, next.group);
-    }
+    let pointed = crate::input::aim::pointed(under);
+    let mut found = ExploreCursor {
+        look: orbit.latched,
+        dragging: drag.dragging(),
+        over_gui: over.over,
+        object: under.object(),
+        walkable_ground: under.ground().is_some_and(|(_, can_move)| can_move),
+        aim: None,
+    };
+    let rules = RulesWorld::from_ecs_mut(world);
+    found.aim = rules.input().aim.aim().map(|aim| {
+        let record = paragon_core::gui::explore_targeting::aim_record_valid(aim.target_type, pointed);
+        (record, aim.target_type)
+    });
+    rules.update_cursor_input_context(&found);
 }
 
-/// What the cursor's group reads of the app: the pick, the pointer over the interface, the look's latch and the drag.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct CursorScene<'w> {
-    under: Res<'w, UnderCursor>,
-    over: Res<'w, crate::ui::hud::PointerOverGui>,
-    orbit: Res<'w, Orbit>,
-    drag: Res<'w, DragBox>,
-}
+// The name crate::input registers the frame's second run by, in `CursorContext`: the one system.
+pub(crate) use self::cursor as cursor_after_pick;
 
 #[cfg(test)]
 mod tests {
@@ -253,11 +239,10 @@ mod tests {
         ));
     }
 
-    /// A movie's command on the groups is applied after the frame's read, at the frame's Contexts step: the key pressed
-    /// in the frame the command is applied in passes the groups as they were, and from the next frame the new groups
-    /// gate it. [`InputMapper::Dispatch` 0x0087D690 gates a frame's events against the groups as the dispatch began;
-    /// the movies' fscommands `BlockGameMessagesByDefault` 0x0051C390 and `PushContext` 0x005205A0 change them for the
-    /// next]
+    /// A movie's command sent during frame N's `Update` is applied in frame N+1's `InputSet::Contexts` *before*
+    /// `InputSet::Read`: frame N's key passes the groups as they were, and frame N+1's key is immediately gated by the
+    /// movie's groups with zero extra frame lag (`InputMapper::Dispatch` 0x0087D690; fscommands
+    /// `BlockGameMessagesByDefault` 0x0051C390 and `PushContext` 0x005205A0).
     #[test]
     fn a_movies_context_command_gates_from_the_next_frame() {
         use crate::input::KeyMessage;
@@ -281,25 +266,150 @@ mod tests {
                 PreUpdate,
                 (|mut messages: MessageReader<KeyMessage>, mut sent: ResMut<Sent>| sent.0.extend(messages.read()))
                     .after(crate::input::InputSet::Read),
-            );
+            )
+            .add_systems(Update, |commands: Res<ContextCommands>, mut pushed: Local<bool>| {
+                if !*pushed {
+                    *pushed = true;
+                    commands.send(ContextCommand::BlockByDefault(MOVIE_GROUP.into()));
+                    commands.send(ContextCommand::Push(MOVIE_GROUP.into()));
+                }
+            });
         let first = KeyMessage::SelectPartyMember {
             index: 0,
             inclusive: false,
         };
-        let commands = app.world().resource::<ContextCommands>().clone();
-        commands.send(ContextCommand::BlockByDefault(MOVIE_GROUP.into()));
-        commands.send(ContextCommand::Push(MOVIE_GROUP.into()));
+        // Frame 1: PreUpdate reads F1 before Update pushes MOVIE_GROUP.
         key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);
         app.update();
         assert_eq!(
             app.world().resource::<Sent>().0,
             [first],
-            "the frame the commands are applied in"
+            "frame 1 passes before the movie runs in Update"
         );
-        key(&mut app, KeyCode::F1, bevy::input::ButtonState::Released);
+        // Frame 2 (the very next frame): InputSet::Contexts applies MOVIE_GROUP before InputSet::Read, barring F2.
+        key(&mut app, KeyCode::F2, bevy::input::ButtonState::Pressed);
         app.update();
-        key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);
-        app.update();
-        assert_eq!(app.world().resource::<Sent>().0, [first], "the next frames: barred");
+        assert_eq!(
+            app.world().resource::<Sent>().0,
+            [first],
+            "frame 2 bars F2 immediately without an extra frame of lag"
+        );
+    }
+
+    /// `InputSet::Contexts` runs before `InputSet::Read` (so `PointerOverGui` changes from frame N's `Update` gate
+    /// frame N+1's read immediately), and `CursorContext` disarms `move_armed` synchronously after `ClickMessages` and
+    /// `read_look` before cursor shape selection in the same `PreUpdate`.
+    #[test]
+    fn contexts_gate_before_read_and_cursor_context_disarms_synchronously() {
+        use paragon_core::input::modes::Slot;
+        use paragon_core::input::tables::{Group, NumberedInput};
+
+        #[derive(Resource, Default)]
+        struct Observed {
+            seen_slot_at_read: Option<Group>,
+            move_armed_after_cursor_context: Option<bool>,
+            slot_after_cursor_context: Option<Group>,
+        }
+
+        #[derive(Resource, Default)]
+        struct ArmAndLatch(bool);
+
+        fn cursor_slot(input: &InputState) -> Option<Group> {
+            input
+                .modes
+                .slot(Slot::Cursor)
+                .and_then(|id| Group::ALL.into_iter().find(|&g| id == g.into()))
+        }
+
+        let mut app = App::new();
+        app.set_error_handler(bevy::ecs::error::ignore);
+        RulesWorld::install(app.world_mut());
+        app.add_plugins(crate::input::InputPlugin)
+            .insert_resource(crate::input::ActionKeys(
+                paragon_core::input::bindings::ActionKeys::load(Vec::<(String, String)>::new(), None),
+            ))
+            .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+            .init_resource::<crate::ui::hud::PointerOverGui>()
+            .init_resource::<Observed>()
+            .init_resource::<ArmAndLatch>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<bevy::window::WindowEvent>()
+            .add_systems(
+                PreUpdate,
+                (|input: Res<InputState>, mut obs: ResMut<Observed>| {
+                    obs.seen_slot_at_read = cursor_slot(&input);
+                })
+                .after(crate::input::InputSet::Contexts)
+                .before(crate::input::InputSet::Read),
+            )
+            .add_systems(
+                PreUpdate,
+                (|world: &mut World| {
+                    if world.resource::<ArmAndLatch>().0 {
+                        RulesWorld::from_ecs_mut(world).pre_move_character_to_location();
+                        world.resource_mut::<Orbit>().latched = true;
+                    }
+                })
+                .after(crate::input::clicks::ClickMessages)
+                .after(crate::input::controls::read_look)
+                .before(CursorContext),
+            )
+            .add_systems(
+                PreUpdate,
+                (|input: Res<InputState>, mut obs: ResMut<Observed>| {
+                    obs.move_armed_after_cursor_context = Some(input.explore.move_armed());
+                    obs.slot_after_cursor_context = cursor_slot(&input);
+                })
+                .after(CursorContext),
+            );
+
+        // Over world (PointerOverGui false): CursorOverNull allows PreSelection on LMB.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut().run_schedule(PreUpdate);
+        assert_eq!(
+            app.world().resource::<Observed>().seen_slot_at_read,
+            Some(Group::CursorOverNull)
+        );
+        assert!(
+            app.world()
+                .resource::<crate::input::Inputs>()
+                .is_down(NumberedInput::PreSelection),
+            "CursorOverNull allows PreSelection"
+        );
+
+        // Pointer moved over GUI during the prior Update: InputSet::Contexts must switch Slot::Cursor to
+        // CursorOverGUI before InputSet::Read on this very frame, immediately barring PreSelection.
+        app.world_mut().resource_mut::<crate::ui::hud::PointerOverGui>().over = true;
+        app.world_mut().run_schedule(PreUpdate);
+        assert_eq!(
+            app.world().resource::<Observed>().seen_slot_at_read,
+            Some(Group::CursorOverGUI)
+        );
+        assert!(
+            !app.world()
+                .resource::<crate::input::Inputs>()
+                .is_down(NumberedInput::PreSelection),
+            "CursorOverGUI must already gate InputSet::Read on this frame"
+        );
+
+        // When ClickMessages arms move_pressed and read_look latches Orbit in the same PreUpdate, CursorContext must
+        // switch to CursorLookMode and disarm move_armed synchronously before cursor::choose runs.
+        app.world_mut().resource_mut::<crate::ui::hud::PointerOverGui>().over = false;
+        app.world_mut().resource_mut::<ArmAndLatch>().0 = true;
+        app.world_mut().run_schedule(PreUpdate);
+        assert_eq!(
+            app.world().resource::<Observed>().slot_after_cursor_context,
+            Some(Group::CursorLookMode)
+        );
+        assert_eq!(
+            app.world().resource::<Observed>().move_armed_after_cursor_context,
+            Some(false),
+            "CursorContext must clear move_armed synchronously before cursor::choose"
+        );
     }
 }

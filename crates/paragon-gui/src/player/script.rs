@@ -1,6 +1,7 @@
 //! Script variable access, sticky clip variables, method invocation, and per-frame token observer delivery for [`Gui`].
 
 use super::Gui;
+use super::backend::marked;
 use crate::bridge;
 use crate::sticky::{self, SetType};
 use paragon_core::gui::tokens::{self, Pending};
@@ -62,7 +63,7 @@ impl Gui {
                 [
                     Value::String(path.into()),
                     Value::String("hasOwnProperty".into()),
-                    Value::String(String::new()),
+                    marked(Value::String(String::new())),
                 ],
             ),
             Value::Bool(_)
@@ -188,12 +189,24 @@ impl Gui {
                 }
             }
         }
-        tokens::deliver_tokens(&mut pending, |ids, values, _| {
+        tokens::deliver_tokens(&mut pending, |ids, values, pending| {
             let ids: Vec<Value> = ids.iter().map(|id| Value::Number(*id as f64)).collect();
             let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
             self.set_variable("TokenManager.BatchTokenReplacementValues", Value::List(values));
             self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
+            // Callbacks may register or retarget observers directly via AddTokenObserver / AddTokenObserverWithID
+            // (0x0051A3C0 / 0x0051A4A0), which call Refresh() immediately and queue into the next round of
+            // GuiMovie::DeliverTokens (0x00519B00, up to 11 rounds).
+            let mut observers = self.shared.observers.borrow_mut();
+            if observers.list.iter().any(|o| o.token.is_unread()) {
+                let tree = lock_tree();
+                for observer in &mut observers.list {
+                    if observer.token.is_unread() && observer.token.update(walk(&tree, observer.token.path()), 0.0) {
+                        pending.queue_token_value(observer.id, token_text(observer.token.told()));
+                    }
+                }
+            }
         })
     }
 
@@ -234,7 +247,7 @@ impl Gui {
                 self.shared.sticky.borrow_mut().keep(path, value.clone(), set_type);
             }
             self.dirty = true;
-            self.call_bridge(bridge::SET, [Value::String(path.to_owned()), value]);
+            self.call_bridge(bridge::SET, [Value::String(path.to_owned()), marked(value)]);
         } else {
             if set_type == SetType::Normal {
                 self.shared
@@ -262,7 +275,7 @@ impl Gui {
             bridge::INVOKE,
             [Value::String(object.into()), Value::String(method.into())]
                 .into_iter()
-                .chain(args.iter().cloned()),
+                .chain(args.iter().cloned().map(marked)),
         )
     }
 

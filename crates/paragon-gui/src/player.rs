@@ -8,7 +8,7 @@ mod observers;
 mod script;
 
 #[cfg(test)]
-mod bitmap_tests;
+pub(crate) mod bitmap_tests;
 #[cfg(test)]
 mod floaty_tests;
 #[cfg(test)]
@@ -377,6 +377,8 @@ impl Gui {
     }
 
     /// Advances by `ms` milliseconds: runs the movie's frames and the loads it waits for.
+    /// A zero-millisecond step after preload delegates to [`Self::advance_zero`] so queued actions,
+    /// hover/roll-out transitions, and completed loads still execute (matching `GFxMovieView::Advance(0.0)`).
     pub fn tick(&mut self, ms: f64) {
         let mut player = self.player.lock().unwrap();
         if !self.preloaded {
@@ -384,14 +386,40 @@ impl Gui {
             if self.preloaded {
                 // As CreateMovieView does (Advance(0)): the first frame's scripts run before the engine calls in.
                 player.run_frame();
+                self.shared.advance_frame_count.set(0);
             }
             drop(player);
             self.executor.run();
             return;
         }
+        if ms <= 0.0 {
+            drop(player);
+            self.advance_zero();
+            return;
+        }
         player.tick(ruffle_core::FloatDuration::from_millis(ms));
+        self.shared.advance_frame_count.set(0);
         drop(player);
         self.executor.run();
+        self.sync_mouse_cursor();
+    }
+
+    /// Flushes queued ActionScript actions, hover/drag state, and completed async loads without advancing the
+    /// timeline clock: the `GuiMovie::Step(0, 0, false)` (0x0051ADA0) of `HideMovie` and `StartDragging`, whose
+    /// `GFxMovieView::Advance(0.0)` is followed, as every step's is, by the movie's `AdvanceFrame` count set to 0.
+    pub fn advance_zero(&mut self) {
+        if !self.preloaded {
+            self.tick(0.0);
+            return;
+        }
+        {
+            let mut player = self.player.lock().unwrap();
+            player.update(|_| ());
+            player.tick(ruffle_core::FloatDuration::ZERO);
+            self.shared.advance_frame_count.set(0);
+        }
+        self.executor.run();
+        self.player.lock().unwrap().update(|_| ());
         self.sync_mouse_cursor();
     }
 

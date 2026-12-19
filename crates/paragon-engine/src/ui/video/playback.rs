@@ -8,8 +8,7 @@ use bevy::window::PrimaryWindow;
 use paragon_assets::{Video, VideoInfo};
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::world::World as RulesWorld;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex};
 
@@ -291,15 +290,11 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
         let (frames_tx, frames) = sync_channel::<Frame>(6);
         let failed = Arc::new(Mutex::new(None));
         let audio_available = audio_output.as_ref().is_some_and(|o| o.available());
-        let stream = Arc::new(Stream {
-            samples: Mutex::new(VecDeque::new()),
-            skip_to: Mutex::new(0.0),
-            done: AtomicBool::new(false),
-            cancelled: AtomicBool::new(false),
-            audio_available: AtomicBool::new(audio_available),
-            rate: info.audio_rate.max(1),
-            channels: info.audio_channels.max(1) as u16,
-        });
+        let stream = Arc::new(Stream::new(
+            info.audio_rate.max(1),
+            info.audio_channels.max(1) as u16,
+            audio_available,
+        ));
         let (thread_stream, thread_failed) = (stream.clone(), failed.clone());
         if std::thread::Builder::new()
             .name("movie".into())
@@ -405,13 +400,9 @@ pub(super) fn present(
     let audio_available = audio.output.as_ref().is_some_and(|o| o.available());
     if let Some(stream) = &active.stream {
         let was_available = stream.audio_available.swap(audio_available, Ordering::Relaxed);
-        if !audio_available {
-            stream.samples.lock().unwrap().clear();
-            let mut skip_to = stream.skip_to.lock().unwrap();
-            *skip_to = skip_to.max(f64::from(active.clock));
-        } else if !was_available {
-            let mut skip_to = stream.skip_to.lock().unwrap();
-            *skip_to = skip_to.max(f64::from(active.clock));
+        // With no output, and as one is found again, the sound is the clock's from here on.
+        if !audio_available || !was_available {
+            stream.restart_at(f64::from(active.clock));
         }
     }
     let cut_t = cutscenes
@@ -421,7 +412,8 @@ pub(super) fn present(
         .map(|p| p.player.time());
     active.poll_frame();
     if active.started {
-        // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
+        // The movie's own pace (BinkWait 0x00468680), a cut's as any other. The sound keeps to it: what the device
+        // was given silence for is dropped when it comes (`Stream::late`).
         active.clock += time.delta_secs();
     } else {
         // Starts with the first frame decoded, the sound with it.
@@ -481,13 +473,7 @@ pub(super) fn present(
         {
             let at = (key - 1) as f32 * header.frame_rate_div as f32 / header.frame_rate.max(1) as f32;
             if let Some(stream) = &active.stream {
-                // What is queued begins at the movie's time; what the thread decodes after is dropped up to the key
-                // frame's.
-                *stream.skip_to.lock().unwrap() = f64::from(at);
-                let gone = ((at - active.clock).max(0.0) * stream.rate as f32) as usize * usize::from(stream.channels);
-                let mut samples = stream.samples.lock().unwrap();
-                let gone = gone.min(samples.len());
-                samples.drain(..gone);
+                stream.jump(active.clock, at);
             }
             active.next = key; // BinkGoto (0x0046874A)
             active.clock = active.clock.max(at);

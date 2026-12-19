@@ -178,7 +178,7 @@ fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
 #[test]
 fn decode_does_not_block_when_audio_output_is_unavailable() {
     use paragon_assets::{Decoded, VideoInfo};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
@@ -191,15 +191,7 @@ fn decode_does_not_block_when_audio_output_is_unavailable() {
         audio_channels: 2,
     };
     let (tx, rx) = mpsc::sync_channel(16);
-    let stream = Arc::new(stream::Stream {
-        samples: Mutex::new(VecDeque::new()),
-        skip_to: Mutex::new(0.0),
-        done: AtomicBool::new(false),
-        cancelled: AtomicBool::new(false),
-        audio_available: AtomicBool::new(false),
-        rate: info.audio_rate,
-        channels: info.audio_channels as u16,
-    });
+    let stream = Arc::new(stream::Stream::new(info.audio_rate, info.audio_channels as u16, false));
     let failed = Arc::new(Mutex::new(None));
     let thread_stream = stream.clone();
     let thread_failed = failed.clone();
@@ -247,7 +239,7 @@ fn decode_does_not_block_when_audio_output_is_unavailable() {
 #[test]
 fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
     use paragon_assets::{Decoded, VideoInfo};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
@@ -260,15 +252,7 @@ fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
         audio_channels: 1,
     };
     let (tx, rx) = mpsc::sync_channel(8);
-    let stream = Arc::new(stream::Stream {
-        samples: Mutex::new(VecDeque::new()),
-        skip_to: Mutex::new(0.0),
-        done: AtomicBool::new(false),
-        cancelled: AtomicBool::new(false),
-        audio_available: AtomicBool::new(true),
-        rate: info.audio_rate,
-        channels: 1,
-    });
+    let stream = Arc::new(stream::Stream::new(info.audio_rate, 1, true));
     let failed = Arc::new(Mutex::new(None));
     let thread_stream = stream.clone();
     let thread_failed = failed.clone();
@@ -319,6 +303,141 @@ fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
     assert!(failed.lock().unwrap().is_none());
 }
 
+/// The samples at `places` of a movie's sound, each one more than its place so that none is silence's 0.
+fn sound(places: std::ops::Range<u16>) -> impl Iterator<Item = f32> {
+    places.map(|place| f32::from(place) + 1.0)
+}
+
+/// The sound stays at the movie's clock through an underrun: the device takes samples at the clock's pace, so the
+/// sample it is given is the one of that place in the movie's sound, before the silence and after it. The frames the
+/// silence was given for are dropped when they come, not played late for the rest of the movie.
+#[test]
+fn sound_late_after_an_underrun_is_dropped_to_the_clocks_place() {
+    use bevy::audio::Decodable;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let stream = Arc::new(stream::Stream::new(1000, 2, true));
+    let mut device = MovieSound(stream.clone()).decoder();
+    stream.samples.lock().unwrap().extend(sound(0..4));
+    let mut given: Vec<f32> = device.by_ref().take(4).collect();
+    // The decoder falls behind: three frames are asked for before any more is decoded.
+    given.extend(device.by_ref().take(6));
+    assert_eq!(given[4..], [0.0; 6], "silence, in whole frames");
+    assert_eq!(
+        stream.late.load(Ordering::Relaxed),
+        3,
+        "a frame owed for each of silence"
+    );
+    // It catches up, with the frames the silence was given for first.
+    stream.samples.lock().unwrap().extend(sound(4..24));
+    given.extend(device.by_ref().take(6));
+    assert_eq!(
+        stream.late.load(Ordering::Relaxed),
+        0,
+        "nothing owed once the late frames are dropped"
+    );
+    let due: Vec<f32> = sound(0..16).collect();
+    assert_eq!(given[..4], due[..4]);
+    assert_eq!(
+        given[10..],
+        due[10..],
+        "each sample after the silence is the one due at its place"
+    );
+}
+
+/// Sound that comes short of the silence given for it is all late: it is dropped, the rest stays owed, and the device
+/// goes on with whole frames of silence until the sound due comes.
+#[test]
+fn sound_shorter_than_the_silence_given_leaves_the_rest_owed() {
+    use bevy::audio::Decodable;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let stream = Arc::new(stream::Stream::new(1000, 2, true));
+    let mut device = MovieSound(stream.clone()).decoder();
+    // Five samples asked for with nothing decoded: the third frame of silence is begun.
+    assert_eq!(device.by_ref().take(5).collect::<Vec<_>>(), [0.0; 5]);
+    assert_eq!(stream.late.load(Ordering::Relaxed), 3);
+    // Two frames come. The frame of silence begun is finished first; the two, both late, are dropped for a fourth.
+    stream.samples.lock().unwrap().extend(sound(0..4));
+    assert_eq!(device.by_ref().take(3).collect::<Vec<_>>(), [0.0; 3]);
+    assert!(stream.samples.lock().unwrap().is_empty());
+    assert_eq!(stream.late.load(Ordering::Relaxed), 2, "frames 2 and 3 are still owed");
+    // The rest comes: the fifth frame is the next given, as the fifth asked for.
+    stream.samples.lock().unwrap().extend(sound(4..12));
+    assert_eq!(
+        device.by_ref().take(4).collect::<Vec<_>>(),
+        sound(8..12).collect::<Vec<_>>()
+    );
+    assert_eq!(stream.late.load(Ordering::Relaxed), 0);
+}
+
+/// The sound is over once the decoder is done and what it left is all late: the frames owed for silence are dropped
+/// and nothing more is given, so the movie's end does not wait on them.
+#[test]
+fn sound_ends_when_what_is_left_is_all_late() {
+    use bevy::audio::Decodable;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let stream = Arc::new(stream::Stream::new(1000, 1, true));
+    let mut device = MovieSound(stream.clone()).decoder();
+    assert_eq!(device.by_ref().take(4).collect::<Vec<_>>(), [0.0; 4]);
+    stream.samples.lock().unwrap().extend(sound(0..3));
+    stream.done.store(true, Ordering::Relaxed);
+    assert_eq!(device.next(), None);
+    assert!(stream.samples.lock().unwrap().is_empty());
+}
+
+/// A jump to a key frame (`BinkGoto` at 0x0046874A) moves the sound with the picture. The queue's head is as far
+/// behind the clock as silence was given for, so the jump drops that as well as the sound between the clock and the
+/// key frame, owes nothing after, and keeps the sound decoded after from before the key frame out of the queue.
+#[test]
+fn a_jump_drops_the_sound_before_the_key_frame_and_what_was_owed() {
+    use bevy::audio::Decodable;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let stream = Arc::new(stream::Stream::new(1000, 1, true));
+    let mut device = MovieSound(stream.clone()).decoder();
+    // Two frames of silence, then the sound from the place the silence began at.
+    assert_eq!(device.by_ref().take(2).collect::<Vec<_>>(), [0.0; 2]);
+    stream.samples.lock().unwrap().extend(sound(0..600));
+    // Half a second on at 1000 frames a second is 500 frames, and the 2 owed.
+    stream.jump(1.0, 1.5);
+    assert_eq!(stream.late.load(Ordering::Relaxed), 0);
+    assert_eq!(*stream.skip_to.lock().unwrap(), 1.5);
+    assert_eq!(device.next(), sound(502..503).next());
+}
+
+/// An output lost or found again starts the sound at the movie's clock: nothing stays queued, nothing is owed for the
+/// silence given before, and the time decoded sound is kept from never goes back.
+#[test]
+fn the_sound_starts_again_at_the_clock_with_nothing_queued_or_owed() {
+    use bevy::audio::Decodable;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let stream = Arc::new(stream::Stream::new(1000, 1, true));
+    let mut device = MovieSound(stream.clone()).decoder();
+    assert_eq!(device.by_ref().take(3).collect::<Vec<_>>(), [0.0; 3]);
+    stream.samples.lock().unwrap().extend(sound(0..8));
+    stream.restart_at(2.0);
+    assert!(stream.samples.lock().unwrap().is_empty());
+    assert_eq!(stream.late.load(Ordering::Relaxed), 0);
+    assert_eq!(*stream.skip_to.lock().unwrap(), 2.0);
+    stream.restart_at(1.0);
+    assert_eq!(
+        *stream.skip_to.lock().unwrap(),
+        2.0,
+        "a key frame's jump past the clock stays"
+    );
+    // What is decoded next is played from its first sample: none of it is dropped for the old silence.
+    stream.samples.lock().unwrap().extend(sound(20..24));
+    assert_eq!(device.next(), sound(20..21).next());
+}
+
 fn present_app() -> App {
     let mut app = App::new();
     app.init_resource::<Time<Real>>()
@@ -347,8 +466,8 @@ fn blank_test_image(app: &mut App) -> Handle<Image> {
 #[test]
 fn short_movie_with_unconsumed_audio_ends_when_audio_output_is_unavailable() {
     use paragon_assets::VideoInfo;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
     let mut app = present_app();
@@ -364,15 +483,9 @@ fn short_movie_with_unconsumed_audio_ends_when_audio_output_is_unavailable() {
     .unwrap();
     drop(tx);
 
-    let stream = Arc::new(stream::Stream {
-        samples: Mutex::new(VecDeque::from(vec![0.5f32; 500])),
-        skip_to: Mutex::new(0.0),
-        done: AtomicBool::new(true),
-        cancelled: AtomicBool::new(false),
-        audio_available: AtomicBool::new(false),
-        rate: 44100,
-        channels: 2,
-    });
+    let stream = Arc::new(stream::Stream::new(44100, 2, false));
+    stream.samples.lock().unwrap().extend([0.5f32; 500]);
+    stream.done.store(true, Ordering::Relaxed);
     let info = VideoInfo {
         width: 1,
         height: 1,
@@ -458,8 +571,8 @@ fn eof_probe_preserves_newly_arrived_video_frame_instead_of_dropping_it() {
 #[test]
 fn movie_reaching_eof_before_first_picture_ends_immediately() {
     use paragon_assets::VideoInfo;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, mpsc};
 
     let mut app = present_app();
     let image = blank_test_image(&mut app);
@@ -469,15 +582,9 @@ fn movie_reaching_eof_before_first_picture_ends_immediately() {
     // Decoder hits EOF without emitting any video frame.
     drop(tx);
 
-    let stream = Arc::new(stream::Stream {
-        samples: Mutex::new(VecDeque::from(vec![0.1f32; 64])),
-        skip_to: Mutex::new(0.0),
-        done: AtomicBool::new(true),
-        cancelled: AtomicBool::new(false),
-        audio_available: AtomicBool::new(true),
-        rate: 44100,
-        channels: 2,
-    });
+    let stream = Arc::new(stream::Stream::new(44100, 2, true));
+    stream.samples.lock().unwrap().extend([0.1f32; 64]);
+    stream.done.store(true, Ordering::Relaxed);
     let info = VideoInfo {
         width: 16,
         height: 16,

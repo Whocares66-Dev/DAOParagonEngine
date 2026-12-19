@@ -167,14 +167,15 @@ pub(super) fn refresh(
             tints.insert(o.tag.clone(), tint);
             tint
         });
-        // CCCreatureStats::SetClassHasMana (0x0071A070) uses the base class; the displayed class name uses the total.
-        let base_class = w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Base) as i32;
+        // `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) passes `GetTotal(27)` to both `SetClassHasMana`
+        // and `SetClassName`.
+        let total_class = w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Total) as i32;
         member.class_has_mana = *uses_mana
-            .entry(base_class)
-            .or_insert_with(|| class_uses_mana(&data, base_class));
+            .entry(total_class)
+            .or_insert_with(|| class_uses_mana(&data, total_class));
         member.class_name.clone_from(
             class_names
-                .entry(w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Total) as i32)
+                .entry(total_class)
                 .or_insert_with_key(|class| paragon_core::tables::cla_data::display_name(&data, *class)),
         );
         Some(())
@@ -194,9 +195,13 @@ pub(super) fn refresh(
         });
     } else {
         refresh_members(&mut tree.pool_members, pool, |id, member| {
+            if member.id != id {
+                *member = Member::default();
+            }
             if let Some(source) = tree.members.iter().find(|m| m.id == id) {
                 member.id = source.id;
                 replace_text(&mut member.name, &source.name);
+                member.can_level_up = source.can_level_up;
                 if member.effects != source.effects {
                     member.effects.clone_from(&source.effects);
                 }
@@ -205,6 +210,7 @@ pub(super) fn refresh(
                 let o = w.get(id)?;
                 member.id = id;
                 replace_text(&mut member.name, names.resolve(&o.name));
+                member.can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
                 Some(())
             }
         });
@@ -215,13 +221,18 @@ pub(super) fn refresh(
     tree.selectable_members = bar.selectable;
     tree.selected_count = bar.selected;
     // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its
-    // +0x18 under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events
-    // changes at once. Its tokens are a creature's own, read live, so the pages read the points the scripts left
-    // (`Attributes.34`, `35`, `36`) and the attributes as each assignment changes them (AttributeAdjuster observes
-    // `Attributes.<n>.Total`).
+    // +0x18 under that token; DAOLib dev/CHARGEN.md, "The creature"): the requested creature (falling back to the hero),
+    // whom each of the screen's events changes at once. Its tokens are a creature's own, read live, so the pages read
+    // the points the scripts left (`Attributes.34`, `35`, `36`) and the attributes as each assignment changes them
+    // (AttributeAdjuster observes `Attributes.<n>.Total`).
+    let chargen_target = w
+        .ecs()
+        .get_resource::<crate::ui::gui::chargen_messages::CharGenState>()
+        .and_then(|c| c.creature)
+        .unwrap_or_else(|| w.hero());
     refresh_optional(
         &mut tree.chargen_creature,
-        (tree.front_end == 1).then(|| w.hero()),
+        (tree.front_end == 1).then_some(chargen_target),
         |id, member| view(id, member, names),
     );
 

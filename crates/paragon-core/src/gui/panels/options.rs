@@ -110,6 +110,19 @@ const DEFAULTS: &[(i32, &str, &str)] = &[
     (3, "AudioOptions.MusicSystemDisabled", "0"),
     (1, "OnlineOptions.EnableOnlineFeatures", "0"),
     (1, "OnlineOptions.AutoDownloadOffers", "0"),
+    // Group 5: Movies (`CClientOptions::CClientOptions` 0x005E7DD0).
+    (5, "Movies.DisableIntroMovies", "0"),
+    (5, "Movies.FirstRun", "1"),
+    (5, "Movies.0", "dragon_age_ea_logo.bik"),
+    (5, "Movies.1", "dragon_age_main.bik"),
+    (5, "Movies.2", ""),
+    (5, "Movies.3", ""),
+    (5, "Movies.4", ""),
+    (5, "Movies.5", ""),
+    (5, "Movies.6", ""),
+    (5, "Movies.7", ""),
+    (5, "Movies.8", ""),
+    (5, "Movies.9", ""),
 ];
 
 /// The game's options as the screen reads them.
@@ -123,6 +136,9 @@ pub struct Options {
     loaded: bool,
     /// The window's size, which the resolution list holds when the file does not.
     window: (u32, u32),
+    /// Display resolutions enumerated from the graphics adapter (sorted ascending, unique); falls back to built-in
+    /// presets when empty.
+    display_resolutions: Vec<(u32, u32)>,
     /// The vsync as last applied (`g_useVSync` 0x00C1EB50): [`Options::vsync`].
     use_vsync: bool,
     /// The display change an OK asked for and the app has not yet applied ([`Options::take_display_change`]).
@@ -177,7 +193,7 @@ impl Options {
         let game = game.map_or_default(load_group_from_ini);
         let mut values = game.clone();
         if let Some(own) = own {
-            values.extend(parse(own));
+            values.extend(load_group_from_ini(own));
         }
         let mut options = Self {
             game,
@@ -312,6 +328,11 @@ impl Options {
                 continue;
             }
             self.values.insert((*option).to_owned(), (*value).to_owned());
+        }
+        // `CClientOptions::CopyTabFrom` (0x005E49C0): restoring the video tab refreshes resolution and AA choices so
+        // pending `ScreenResIndex` / `AntialiasIndex` selections do not remain stale or override restored defaults.
+        if group == 4 {
+            self.build_resolution_choices();
         }
     }
 

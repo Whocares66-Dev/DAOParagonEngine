@@ -2844,13 +2844,20 @@ fn update_0x00764820_raises_the_place_by_the_height_and_a_tenth() {
     assert_eq!(at(&h), ABOVE, "a found 0 is the height");
     h.heights.insert(0, 3.0);
     assert_eq!(at(&h), 3.0 + ABOVE);
-    // Hidden: out of the world, no place.
+    // Hidden (`SetVisible(false)`): `Floaty::Update` (0x00764820) does not test the visible byte (+0x1AC), so the
+    // raised place still resolves; moving to another area or destroying the object yields `None`.
     crate::world::objects::scene::set_visible(
         &mut crate::scripting::delivery::functions(&mut h.w).game,
         ids[0],
         false,
         0.0,
     );
+    assert_eq!(at(&h), 3.0 + ABOVE);
+    h.w.place_mut(ids[0]).unwrap().area = 2;
+    assert_eq!(raised(&h, ids[0]), None);
+    h.w.place_mut(ids[0]).unwrap().area = 1;
+    assert_eq!(at(&h), 3.0 + ABOVE);
+    h.w.destroy(ids[0]);
     assert_eq!(raised(&h, ids[0]), None);
 }
 
@@ -4020,4 +4027,44 @@ fn hidden_distant_party_member_keeps_offscreen_arrow_without_churn() {
     h.w.destroy(companion);
     layer.markers(&h, false, &options);
     assert!(layer.find(companion, Kind::Offscreen).is_none());
+}
+
+/// `CCObject::SetVisible` (0x0069A950) updates plot and interaction markers without calling
+/// `FloatyLayer::RemoveFloatiesOfOwner` (0x0063DD70, called only from `~CCObject` 0x0069A140): hiding an owner by LOD
+/// clears its stats plate and plot icon, while preserving active damage/bark messages and action bars until destroyed.
+#[test]
+fn hidden_owner_clears_stats_and_plot_icon_but_preserves_messages_and_action_bar() {
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    let hero = h.w.hero();
+    h.w.put_in_area(hero, 1);
+    *h.w.layout_origin_mut() = Some(Vec3::ZERO);
+    crate::test_support::set_health(&mut h.w, c, 10.0);
+    h.w.creature_data_mut(c).seen_by_party = true;
+    h.w.standing_mut(c).unwrap().map_marker.plot_giver = true;
+    h.w.ask_and_take(GameMode::Explore, true);
+
+    let mut layer = FloatyLayer::default();
+    let options = Choices {
+        plot_assist: true,
+        ..Choices::default()
+    };
+    layer.markers(&h, true, &options);
+    let msg_id = layer.add_message_floaty(c, "25", STYLE_HIT, WHITE, 2.0, raised(&h, c));
+    layer.ensure_bar(c);
+    let bar_id = layer.find(c, Kind::ActionBar).expect("action bar created");
+    assert!(layer.find(c, Kind::Stats).is_some(), "stats plate created");
+    assert!(layer.find(c, Kind::Icon).is_some(), "plot icon created");
+
+    show(&mut h.w, c, false);
+    layer.markers(&h, true, &options);
+    assert_eq!(layer.find(c, Kind::Stats), None, "stats plate cleared on hide");
+    assert_eq!(layer.find(c, Kind::Icon), None, "plot icon cleared on hide");
+    assert_eq!(layer.find(c, Kind::Message), msg_id, "message survives hide");
+    assert_eq!(layer.find(c, Kind::ActionBar), Some(bar_id), "action bar survives hide");
+
+    h.w.destroy(c);
+    layer.markers(&h, true, &options);
+    assert_eq!(layer.find(c, Kind::Message), None, "destroyed owner loses message");
+    assert_eq!(layer.find(c, Kind::ActionBar), None, "destroyed owner loses action bar");
 }

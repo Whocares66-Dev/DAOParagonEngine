@@ -89,6 +89,155 @@ fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
     assert!(!stands(&app).0, "unpaused");
 }
 
+/// What a frame's dispatch asks of the game's pause, and the world's step each later part of the frame was answered.
+#[derive(Resource, Default)]
+struct PauseFrames {
+    ask: Option<bool>,
+    seen: Vec<(&'static str, Duration, Duration, bool)>,
+}
+
+/// The game's frame with Bevy's clocks stepping 50 ms a frame, the world's clock following the pause at the frame's
+/// head, a system of the input's dispatch that makes the pause asked, and one of the world pass and one of the
+/// interface's update that record the world's step (`Time<Virtual>`'s, the generic `Time`'s) and whether the clock
+/// is paused.
+fn pause_frames() -> App {
+    use crate::scripting::rules::{rules_into, rules_mut};
+    fn record(part: &'static str) -> impl Fn(Res<Time<Virtual>>, Res<Time>, ResMut<PauseFrames>) {
+        move |world, time, mut frames| {
+            frames.seen.push((part, world.delta(), time.delta(), world.is_paused()));
+        }
+    }
+    let mut app = App::new();
+    rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.add_plugins((bevy::time::TimePlugin, FrameOrderPlugin))
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .init_resource::<PauseFrames>()
+        .add_systems(First, follow_pause.before(bevy::time::TimeSystems))
+        .add_systems(
+            Update,
+            (
+                (|world: &mut World| {
+                    let ask = world.resource_mut::<PauseFrames>().ask.take();
+                    if let Some(paused) = ask {
+                        assert!(rules_mut(world).set_paused(paused, true));
+                    }
+                })
+                .in_set(InputDispatchSet),
+                record("world").in_set(WorldPassSet),
+                record("interface").in_set(InterfaceUpdateSet),
+            ),
+        );
+    app
+}
+
+/// One frame with the pause `ask`ed at its dispatch; answers what the world pass and the interface were answered.
+fn pause_frame(app: &mut App, ask: Option<bool>) -> Vec<(&'static str, Duration, Duration, bool)> {
+    app.world_mut().resource_mut::<PauseFrames>().ask = ask;
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<PauseFrames>().seen)
+}
+
+/// When the input's dispatch pauses the game in a frame whose world step Bevy has already made, the world's clock
+/// shall answer a step of 0 to everything after the dispatch in that same frame, and in every frame the pause lasts.
+/// [DispatchInput in EclipseGame::Update 0x00412EB0 -> CClientExoApp::SetPaused 0x005D6740 -> SetWorldClocksStopped
+/// 0x005D5540 -> WorldTimer::Freeze 0x00A35DE0 -> SetFrozen 0x00A359E0 `deltaSeconds = 0`; FrameUpdate 0x005D7560
+/// skips Advance at 0x005D757E]
+#[test]
+fn a_pause_from_the_frames_dispatch_leaves_that_frame_no_world_step() {
+    let frame = Duration::from_millis(50);
+    let mut app = pause_frames();
+    // The first frame gives the clocks their start.
+    pause_frame(&mut app, None);
+    assert_eq!(
+        pause_frame(&mut app, None),
+        [("world", frame, frame, false), ("interface", frame, frame, false)],
+        "running"
+    );
+    let stood = [
+        ("world", Duration::ZERO, Duration::ZERO, true),
+        ("interface", Duration::ZERO, Duration::ZERO, true),
+    ];
+    assert_eq!(pause_frame(&mut app, Some(true)), stood, "the frame of the pause");
+    assert_eq!(pause_frame(&mut app, None), stood, "paused");
+}
+
+/// When the input's dispatch unpauses the game, the world's clock shall be running again in that same frame with a
+/// step of 0, and shall step the whole frame from the next. [SetWorldClocksStopped 0x005D5540 -> WorldTimer::Unfreeze
+/// 0x00A35E20 -> SetFrozen 0x00A359E0: the baseline moved to now, no step given; FrameUpdate 0x005D7560's Advance
+/// 0x00A35A10 then measures from it]
+#[test]
+fn an_unpause_from_the_frames_dispatch_restarts_the_clock_with_no_step_that_frame() {
+    let frame = Duration::from_millis(50);
+    let mut app = pause_frames();
+    pause_frame(&mut app, None);
+    pause_frame(&mut app, Some(true));
+    assert_eq!(
+        pause_frame(&mut app, Some(false)),
+        [
+            ("world", Duration::ZERO, Duration::ZERO, false),
+            ("interface", Duration::ZERO, Duration::ZERO, false)
+        ],
+        "the frame of the unpause"
+    );
+    assert_eq!(
+        pause_frame(&mut app, None),
+        [("world", frame, frame, false), ("interface", frame, frame, false)],
+        "the frame after"
+    );
+}
+
+/// When the game is paused after a part of the frame has taken the world's step (a mode's enter in the world pass, a
+/// screen in the interface's update), the parts before the pause shall keep the step they were answered and the
+/// parts after it shall be answered 0. [GameModeController::SwitchMode 0x00641D30's enters call SetPaused 0x005D6740
+/// inside FrameUpdate 0x005D7560, after its Advance; SetFrozen 0x00A359E0 zeroes the step from there on]
+#[test]
+fn a_pause_made_later_in_the_frame_zeroes_the_step_from_there_on() {
+    use crate::scripting::rules::rules_mut;
+    let frame = Duration::from_millis(50);
+    let mut app = pause_frames();
+    app.add_systems(
+        Update,
+        (|world: &mut World| {
+            // The first frame that has a world step: the one after the clocks' start.
+            if !world.resource::<Time<Virtual>>().delta().is_zero() {
+                assert!(rules_mut(world).set_paused(true, false));
+            }
+        })
+        .after(WorldPassSet)
+        .before(ModeUpdateSet),
+    );
+    pause_frame(&mut app, None);
+    assert_eq!(
+        pause_frame(&mut app, None),
+        [
+            ("world", frame, frame, false),
+            ("interface", Duration::ZERO, Duration::ZERO, true)
+        ]
+    );
+}
+
+/// While the clips have the generic `Time` for the animation's step, a pause shall stand the world's clock and leave
+/// the clips' `Time` as it is: the world's is put back after them, already at 0.
+#[test]
+fn a_pause_while_the_clips_hold_the_time_leaves_them_the_animation_step() {
+    use crate::scripting::rules::{rules_into, rules_mut};
+    let step = Duration::from_millis(20);
+    let mut app = App::new();
+    rules_into(app.world_mut(), paragon_core::world::World::default());
+    app.add_plugins(FrameOrderPlugin);
+    let world = app.world_mut();
+    world
+        .resource_mut::<Time<Virtual>>()
+        .advance_by(Duration::from_millis(50));
+    world.resource_mut::<Time>().advance_by(step);
+    assert!(rules_mut(world).set_paused(true, false));
+    assert_eq!(world.resource::<Time>().delta(), step);
+    assert!(world.resource::<Time<Virtual>>().delta().is_zero());
+    assert!(world.resource::<Time<Virtual>>().is_paused());
+}
+
 /// While a frame's update runs, the frame clock shall answer the step its last update left, and after `FrameStep`
 /// has updated it, the time since that update; its first update shall step by the time since the clock was made,
 /// before which it has no step to give. [CClientExoApp::FrameUpdate 0x005D7560: the read at 0x005D759B;

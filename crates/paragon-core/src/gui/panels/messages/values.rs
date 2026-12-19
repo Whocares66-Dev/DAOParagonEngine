@@ -79,11 +79,39 @@ pub(super) fn field_text(field: Field, value: &Value) -> String {
     out
 }
 
-/// A value of a message whose fields Paragon does not list (another system's, read by its own handler as text): as the
-/// fscommand's route would write it.
-fn write_plain(value: &Value, out: &mut String) {
+/// The messages of other systems whose handlers read a string of their text as the exe's text stream reads one
+/// ([`InputStringStream::read_string`]), each by its class's name without `Message`: `SetQuickslotMessage` (its `Read`
+/// 0x0070AEA0 takes three unsigned ints, then the item's tag and its template as strings;
+/// [`parse_set_quickslot_args`]) and `ShowItemExamineMessage` (its `Read` 0x0071FF60 takes the item's token as a
+/// string, then two bools; `crate::gui::panels::examine::show`). Every other handler of a message without listed
+/// fields that takes a string cuts its text at spaces and takes a word, or the rest of the line, as it stands.
+const READ_BY_STREAM: [&str; 2] = ["SetQuickslot", "ShowItemExamine"];
+
+/// Whether the message a movie names (`<path>.<name>`, with or without the class's `Message`) is one of
+/// [`READ_BY_STREAM`].
+fn read_by_stream(name: &str) -> bool {
+    let class = name.rsplit('.').next().unwrap_or(name);
+    READ_BY_STREAM.contains(&class.strip_suffix("Message").unwrap_or(class))
+}
+
+/// A value of a message whose fields Paragon does not list (another system's, read by its own handler as text), written
+/// the way that handler reads it. In the exe a `SendMessage` call's values never pass through text: `FromGFxValues`
+/// (0x00524D40) has the message read them from the values themselves, a string field taking its value whole
+/// (`GFxValueDataStream::ReadString` 0x005270A0), empty or with spaces in it. Here the line of text stands between the
+/// call and the handler, so a string is written to come out of the handler's own reading whole:
+/// - `quoted` (a handler that reads by [`InputStringStream`], [`read_by_stream`]): between double quotes where it is
+///   empty or holds whitespace, which is what [`InputStringStream::read_string`] needs to give it back as one field and
+///   keep the fields after it in their places;
+/// - else as it is: a handler that cuts at spaces takes a quote as part of the value, and one that takes the rest of
+///   the line has a string with spaces whole already.
+fn write_plain(value: &Value, quoted: bool, out: &mut String) {
     use std::fmt::Write;
     match value {
+        Value::String(s) if quoted && (s.is_empty() || s.chars().any(char::is_whitespace)) => {
+            out.push('"');
+            out.push_str(s);
+            out.push('"');
+        }
         Value::String(s) => out.push_str(s),
         Value::Bool(b) => out.push(if *b { '1' } else { '0' }),
         Value::Number(n) => {
@@ -91,6 +119,147 @@ fn write_plain(value: &Value, out: &mut String) {
         }
         _ => {}
     }
+}
+
+/// `std::wistream::operator>>(bool &)` (0x004887C0, without `boolalpha`): skips leading whitespace and parses a
+/// base-10 signed integer prefix (stopping at the first non-digit). `0` yields `Some(false)`, `1` yields `Some(true)`,
+/// and any other number, non-numeric text (such as `"false"` or `"true"`), or overflow returns `None`.
+pub fn parse_istream_bool(rest: &mut &str) -> Option<bool> {
+    let mut cursor = *rest;
+    let value = crate::game::combat::read_int(&mut cursor)?;
+    match value {
+        0 => {
+            *rest = cursor;
+            Some(false)
+        }
+        1 => {
+            *rest = cursor;
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+/// Reader over text message arguments matching `Messages::InputStringDataStream` (`InputStringDataStream.cpp`): tracks
+/// a `failed` flag so a failed extraction suppresses subsequent reads on the same stream, as `std::wstringstream` does.
+#[derive(Clone, Debug)]
+pub struct InputStringStream<'a> {
+    rest: &'a str,
+    failed: bool,
+}
+
+impl<'a> InputStringStream<'a> {
+    pub const fn new(text: &'a str) -> Self {
+        Self {
+            rest: text,
+            failed: false,
+        }
+    }
+
+    pub const fn is_failed(&self) -> bool {
+        self.failed
+    }
+
+    /// `InputStringDataStream::ReadString` (0x004EAB70): skips leading whitespace; if the next character is `'"'`,
+    /// reads up to the matching closing `'"'` (at most 255 UTF-16 code units, matching `wchar_t buf[256]`);
+    /// otherwise reads the next whitespace-delimited token.
+    pub fn read_string(&mut self) -> Option<&'a str> {
+        if self.failed {
+            return None;
+        }
+        let s = self.rest.trim_start();
+        if s.is_empty() {
+            self.rest = s;
+            self.failed = true;
+            return None;
+        }
+        if let Some(after_open) = s.strip_prefix('"') {
+            const MAX_UNITS: usize = 255;
+            let mut units = 0;
+            let mut end_byte = after_open.len();
+            let mut closed = false;
+            let mut overflowed = false;
+            for (idx, ch) in after_open.char_indices() {
+                if ch == '"' {
+                    end_byte = idx;
+                    closed = true;
+                    break;
+                }
+                let next_units = units + ch.len_utf16();
+                if next_units > MAX_UNITS {
+                    end_byte = idx;
+                    overflowed = true;
+                    break;
+                }
+                units = next_units;
+            }
+            let token = &after_open[..end_byte];
+            if closed {
+                self.rest = &after_open[end_byte + 1..];
+            } else {
+                self.rest = &after_open[end_byte..];
+                if overflowed {
+                    self.failed = true;
+                }
+            }
+            Some(token)
+        } else {
+            let end = s.find(char::is_whitespace).unwrap_or(s.len());
+            self.rest = &s[end..];
+            Some(&s[..end])
+        }
+    }
+
+    /// `InputStringDataStream::ReadBool` (0x004EAC00): extracts a boolean via [`parse_istream_bool`], setting the
+    /// stream's failed state on parse failure so subsequent reads also fail.
+    pub fn read_bool(&mut self) -> Option<bool> {
+        if self.failed {
+            return None;
+        }
+        let Some(value) = parse_istream_bool(&mut self.rest) else {
+            self.failed = true;
+            return None;
+        };
+        Some(value)
+    }
+
+    /// `InputStringDataStream::ReadInt32` (0x004EAC30): extracts a signed 32-bit decimal integer, setting the
+    /// stream's failed state on failure.
+    pub fn read_i32(&mut self) -> Option<i32> {
+        if self.failed {
+            return None;
+        }
+        let Some(value) = crate::game::combat::read_int(&mut self.rest) else {
+            self.failed = true;
+            return None;
+        };
+        Some(value)
+    }
+
+    /// `InputStringDataStream::ReadUInt32` (0x004EAC40): extracts an unsigned 32-bit decimal integer, setting the
+    /// stream's failed state on failure.
+    pub fn read_u32(&mut self) -> Option<u32> {
+        if self.failed {
+            return None;
+        }
+        let Some(value) = crate::game::combat::read_unsigned(&mut self.rest) else {
+            self.failed = true;
+            return None;
+        };
+        Some(value)
+    }
+}
+
+/// Parses the arguments of `GUI.SelectedChar.SetQuickslot <creature> <slot> <ability> [<itemTag> <template>]` using
+/// [`InputStringStream`], preserving quoted empty or whitespace-containing tags and templates.
+pub fn parse_set_quickslot_args(args: &str) -> Option<(u32, i32, i32, &str, &str)> {
+    let mut stream = InputStringStream::new(args);
+    let creature = stream.read_u32()?;
+    let slot = stream.read_i32()?;
+    let ability = stream.read_i32()?;
+    let tag = stream.read_string().unwrap_or_default();
+    let template = stream.read_string().unwrap_or_default();
+    Some((creature, slot, ability, tag, template))
 }
 
 /// `ExternalInterface.call("SendMessage", "<path>.<name>", values...)` (0x0051C83B: the count not 0 and the first value
@@ -101,18 +270,16 @@ pub fn from_values(values: &[Value]) -> Option<String> {
     };
     let fields = find(name).and_then(|m| m.fields);
     let mut out = name.clone();
-    match fields {
-        Some(fields) => {
-            for (field, value) in fields.iter().zip(rest) {
-                out.push(' ');
-                write_field(*field, value, &mut out);
-            }
+    if let Some(fields) = fields {
+        for (field, value) in fields.iter().zip(rest) {
+            out.push(' ');
+            write_field(*field, value, &mut out);
         }
-        None => {
-            for value in rest {
-                out.push(' ');
-                write_plain(value, &mut out);
-            }
+    } else {
+        let quoted = read_by_stream(name);
+        for value in rest {
+            out.push(' ');
+            write_plain(value, quoted, &mut out);
         }
     }
     Some(out)

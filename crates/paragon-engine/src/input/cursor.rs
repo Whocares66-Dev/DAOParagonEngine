@@ -72,6 +72,8 @@ pub(crate) fn register(app: &mut App) {
             PreUpdate,
             choose::choose
                 .after(bevy::input::InputSystems)
-                .after(crate::input::controls::update_cursor),
+                .after(crate::input::controls::update_cursor)
+                .after(crate::input::InputSet::Contexts)
+                .after(crate::input::contexts::CursorContext),
         );
 }

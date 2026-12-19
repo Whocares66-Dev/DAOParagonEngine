@@ -40,6 +40,10 @@ pub(super) struct Shared {
     pub(super) mouse_cursor: Cell<Option<MouseCursor>>,
     /// The variables kept for clips not yet made (`sticky.rs`), given each clip made at their path as it is made.
     pub(super) sticky: RefCell<crate::sticky::Sticky<Value>>,
+    /// The movie's count of `AdvanceFrame`s since its last step (`GuiMovie` +0x104, compared with 2 in
+    /// `GuiFSCommand::AdvanceFrame` 0x0051CCC0; `GuiMovie::Step` 0x0051ADA0 sets it to 0 after its advance, 0x0051AE48).
+    /// The one count: the host's `AdvanceFrame` fscommand does nothing.
+    pub(super) advance_frame_count: Cell<i32>,
 }
 
 impl Default for Shared {
@@ -56,15 +60,17 @@ impl Default for Shared {
             record_commands: Cell::new(true),
             mouse_cursor: Cell::new(None),
             sticky: RefCell::default(),
+            advance_frame_count: Cell::new(0),
         }
     }
 }
 
 /// Ruffle UI backend that captures cursor type changes (`Arrow`/`Hand`/`IBeam`) so [`super::Gui`] can notify
-/// Scaleform's `Mouse.setCursorType` callback just like GFx does.
+/// Scaleform's `Mouse.setCursorType` callback just like GFx does, and backs clipboard copy/paste for text fields.
 pub(super) struct Ui {
     shared: Rc<Shared>,
     inner: NullUiBackend,
+    clipboard: String,
 }
 
 impl Ui {
@@ -72,6 +78,7 @@ impl Ui {
         Self {
             shared,
             inner: NullUiBackend::new(),
+            clipboard: String::new(),
         }
     }
 }
@@ -100,11 +107,17 @@ impl UiBackend for Ui {
     }
 
     fn clipboard_content(&mut self) -> String {
-        self.inner.clipboard_content()
+        #[cfg(all(windows, not(test)))]
+        if let Some(text) = win32_clipboard::get() {
+            self.clipboard = text;
+        }
+        self.clipboard.clone()
     }
 
     fn set_clipboard_content(&mut self, content: String) {
-        self.inner.set_clipboard_content(content);
+        #[cfg(all(windows, not(test)))]
+        win32_clipboard::set(&content);
+        self.clipboard = content;
     }
 
     fn set_fullscreen(&mut self, is_full: bool) -> Result<(), FullscreenError> {
@@ -218,14 +231,17 @@ impl FsCommandProvider for Fs {
     }
 }
 
-/// An empty or blank string, marked with a leading character 1 (the bridge takes it off): Ruffle hands a movie of SWF 8
-/// or below the string "null" for it, which is Flash Player's, not the engine's.
-fn marked(value: Value) -> Value {
+/// An empty or blank string (scalar or nested inside a list or object), marked with a leading character 1
+/// (`bridge.as` `daoUnmark` strips it): Ruffle hands a movie of SWF 8 or below the string `"null"` for it, which is
+/// Flash Player's browser-plugin behavior, not Scaleform's.
+pub(super) fn marked(value: Value) -> Value {
     match value {
         Value::String(mut s) if s.trim().is_empty() => {
             s.insert(0, char::from(1));
             Value::String(s)
         }
+        Value::List(items) => Value::List(items.into_iter().map(marked).collect()),
+        Value::Object(entries) => Value::Object(entries.into_iter().map(|(k, v)| (k, marked(v))).collect()),
         other => other,
     }
 }
@@ -233,9 +249,17 @@ fn marked(value: Value) -> Value {
 pub(super) struct External(pub(super) Rc<Shared>);
 
 impl ExternalInterfaceProvider for External {
-    fn call_method(&self, _context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+    fn call_method(&self, context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
         if !name.starts_with("dao") && debug_enabled() {
             eprintln!("gui external {name} {args:?}");
+        }
+        if name == bridge::ADVANCE_FRAME {
+            let mut count = self.0.advance_frame_count.get();
+            if paragon_core::gui::system::gui_fs_command_advance_frame(&mut count).is_some() {
+                self.0.advance_frame_count.set(count);
+                ruffle_core::Player::run_actions(context);
+            }
+            return Value::Undefined;
         }
         // The bridge's own question: the answer not yet moved into the movie's variable, undefined for none.
         if name == bridge::RETVAL {
@@ -420,6 +444,128 @@ mod tests {
                 panic!("failed to find {key}");
             };
             assert_eq!(response.url(), expected);
+        }
+    }
+
+    #[test]
+    fn marked_recursively_marks_blank_strings_in_scalars_lists_and_objects() {
+        let mut obj = std::collections::BTreeMap::new();
+        obj.insert("empty".to_owned(), Value::String(String::new()));
+        obj.insert("spaces".to_owned(), Value::String("  ".to_owned()));
+        obj.insert("text".to_owned(), Value::String("ok".to_owned()));
+        let input = Value::List(vec![
+            Value::String(String::new()),
+            Value::String("\u{0001}".to_owned()),
+            Value::Object(obj),
+            Value::Number(7.0),
+        ]);
+        let Value::List(items) = marked(input) else {
+            panic!("expected list");
+        };
+        assert_eq!(items[0], Value::String("\u{0001}".to_owned()));
+        assert_eq!(
+            items[1],
+            Value::String("\u{0001}".to_owned()),
+            "already marked stays idempotent"
+        );
+        let Value::Object(ref out_obj) = items[2] else {
+            panic!("expected object");
+        };
+        assert_eq!(out_obj.get("empty"), Some(&Value::String("\u{0001}".to_owned())));
+        assert_eq!(out_obj.get("spaces"), Some(&Value::String("\u{0001}  ".to_owned())));
+        assert_eq!(out_obj.get("text"), Some(&Value::String("ok".to_owned())));
+        assert_eq!(items[3], Value::Number(7.0));
+    }
+
+    #[test]
+    fn ui_backend_retains_clipboard_text_across_copy_and_paste() {
+        let mut ui = Ui::new(Rc::new(Shared::default()));
+        assert_eq!(ui.clipboard_content(), "");
+        ui.set_clipboard_content("Warden".to_owned());
+        assert_eq!(ui.clipboard_content(), "Warden");
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+mod win32_clipboard {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(hwnd: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn EmptyClipboard() -> i32;
+        fn GetClipboardData(format: u32) -> *mut c_void;
+        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalSize(mem: *mut c_void) -> usize;
+    }
+
+    pub(super) fn get() -> Option<String> {
+        // SAFETY: standard Win32 clipboard read; handle lock/unlock and CloseClipboard are always paired.
+        unsafe {
+            if OpenClipboard(null_mut()) == 0 {
+                return None;
+            }
+            let result = (|| {
+                let handle = GetClipboardData(CF_UNICODETEXT);
+                if handle.is_null() {
+                    return None;
+                }
+                let max_units = GlobalSize(handle) / size_of::<u16>();
+                if max_units == 0 {
+                    return Some(String::new());
+                }
+                let ptr = GlobalLock(handle).cast::<u16>();
+                if ptr.is_null() {
+                    return None;
+                }
+                let units = std::slice::from_raw_parts(ptr, max_units);
+                let len = units.iter().position(|&u| u == 0).unwrap_or(max_units);
+                let text = String::from_utf16_lossy(&units[..len]);
+                GlobalUnlock(handle);
+                Some(text)
+            })();
+            CloseClipboard();
+            result
+        }
+    }
+
+    pub(super) fn set(text: &str) {
+        let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = units.len() * size_of::<u16>();
+        // SAFETY: standard Win32 clipboard write; GlobalFree is called only if Windows does not take ownership.
+        unsafe {
+            if OpenClipboard(null_mut()) == 0 {
+                return;
+            }
+            if EmptyClipboard() != 0 {
+                let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+                if !handle.is_null() {
+                    let ptr = GlobalLock(handle).cast::<u16>();
+                    if ptr.is_null() {
+                        GlobalFree(handle);
+                    } else {
+                        std::ptr::copy_nonoverlapping(units.as_ptr(), ptr, units.len());
+                        GlobalUnlock(handle);
+                        if SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+                            GlobalFree(handle);
+                        }
+                    }
+                }
+            }
+            CloseClipboard();
         }
     }
 }

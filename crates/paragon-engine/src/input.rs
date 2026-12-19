@@ -3,18 +3,20 @@
 //! the explore mode's input state and the aim, and the mode switch moves them.
 //!
 //! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
-//! Bevy's own input, in the order of `EclipseGame::Update` (0x00412EB0: the dispatch, then the mode's update):
+//! Bevy's own input, in the order of `EclipseGame::Update` (0x00412EB0: the prior frame's contexts, then the dispatch,
+//! then the mode's update):
 //!
-//! 1. [`InputSet::Read`]: the devices' events, each event's messages through the gate, sent as [`KeyMessage`]s, and
+//! 1. [`InputSet::Contexts`]: applies the prior `Update`'s movie commands, effect-group refreshes, and cursor context
+//!    changes (`PointerOverGui`, targeting, and mode switches) before the frame's input is gated.
+//! 2. [`InputSet::Read`]: the devices' events, each event's messages through the gate, sent as [`KeyMessage`]s, and
 //!    each numbered input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's
-//!    registrations). The gate is the groups as the last frame's end left them.
-//! 2. [`clicks::ClickMessages`]: the clicks' messages handled by the explore mode (clicks.rs), on the last update's
+//!    registrations).
+//! 3. [`clicks::ClickMessages`]: the clicks' messages handled by the explore mode (clicks.rs), on the last update's
 //!    pick.
-//! 3. The mode's update reads them: the camera's look, the cursor's pick and the drag box (`GameModeExplore::Update`
+//! 4. The mode's update reads them: the camera's look, the cursor's pick and the drag box (`GameModeExplore::Update`
 //!    0x00712F90 calls `UpdateCursor` and `UpdateDragSelect`, which read `AxisPair(CursorPosition)` and `IsDown`).
-//! 4. [`InputSet::Contexts`]: the movies' commands, the tutorial's and the effects' groups, then the cursor's group
-//!    from what the pick and the drag found (contexts.rs): the next frame's gate (`GameMode::Update`'s
-//!    `UpdateInputContext`, slot 0x74, comes after the explore update's own work).
+//! 5. [`contexts::CursorContext`]: refreshes the cursor's group and disarms `s_movePressed` from this frame's pick,
+//!    look latch, and drag box before cursor shape selection (`GameMode::Update`'s `UpdateInputContext`, slot 0x74).
 //!
 //! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
 //!
@@ -41,13 +43,13 @@ use paragon_core::gui::tutorials::user_set_paused;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
-/// The input's two steps, in `PreUpdate` after Bevy's input.
+/// The input's two steps, in `PreUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InputSet {
+    /// Applies pending context updates (movies, effect groups, cursor) before the frame's input is gated.
+    Contexts,
     /// The frame's messages and numbered inputs, through the gate.
     Read,
-    /// Which groups are on, after the mode's reads.
-    Contexts,
 }
 
 /// The actions' keys are inserted by the caller ([`ActionKeys::load`], which needs the install).
@@ -71,13 +73,15 @@ impl Plugin for InputPlugin {
                     .in_set(crate::frame::InputDispatchSet)
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
-            // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read
-            // itself can't come after the mode's update, which reads it: that cycle stopped the app at start
-            // (bf81490e).
-            .configure_sets(PreUpdate, clicks::ClickMessages.after(InputSet::Read))
+            // PreUpdate order: Contexts (prior Update mutations) -> Read -> ClickMessages -> controls (read_look,
+            // update_cursor, drag_box) -> CursorContext (post-pick cursor group & disarm) -> cursor::choose.
             .configure_sets(
                 PreUpdate,
-                InputSet::Contexts
+                (InputSet::Contexts, InputSet::Read, clicks::ClickMessages).chain(),
+            )
+            .configure_sets(
+                PreUpdate,
+                contexts::CursorContext
                     .after(clicks::ClickMessages)
                     .after(controls::read_look)
                     .after(controls::update_cursor)
@@ -90,6 +94,7 @@ impl Plugin for InputPlugin {
                     .chain()
                     .in_set(InputSet::Contexts),
             )
+            .add_systems(PreUpdate, contexts::cursor_after_pick.in_set(contexts::CursorContext))
             .add_systems(
                 Update,
                 game_mode_explore::update

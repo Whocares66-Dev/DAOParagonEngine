@@ -33,12 +33,22 @@ pub fn stage_size(movie: &[u8]) -> Option<(u32, u32)> {
             bits.push((byte >> i) & 1);
         }
     }
-    let field = |n: usize| {
-        bits.get(5 + n * nbits..5 + (n + 1) * nbits)
-            .map(|b| b.iter().fold(0i64, |a, x| a * 2 + i64::from(*x)))
+    let field = |n: usize| -> Option<i64> {
+        if nbits == 0 {
+            return Some(0);
+        }
+        let slice = bits.get(5 + n * nbits..5 + (n + 1) * nbits)?;
+        let raw = slice.iter().fold(0i64, |a, x| a * 2 + i64::from(*x));
+        if slice[0] == 1 && nbits < 64 {
+            Some(raw - (1i64 << nbits))
+        } else {
+            Some(raw)
+        }
     };
     let (xmin, xmax, ymin, ymax) = (field(0)?, field(1)?, field(2)?, field(3)?);
-    Some((((xmax - xmin) / 20) as u32, ((ymax - ymin) / 20) as u32))
+    let width = u32::try_from((xmax - xmin).max(0) / 20).ok()?;
+    let height = u32::try_from((ymax - ymin).max(0) / 20).ok()?;
+    Some((width, height))
 }
 
 /// Encodes a picture as a PNG (8-bit RGBA) with fast zlib compression, suitable for writing to disk.
@@ -454,5 +464,37 @@ mod tests {
         })
         .unwrap();
         assert_eq!(requested, ["g.dds"]);
+    }
+
+    #[test]
+    fn stage_size_sign_extends_negative_rect_bounds() {
+        // SWF RECT with Nbits = 15, Xmin = -2000 twips (-100 px), Xmax = 10000 twips (500 px) -> width 600 px,
+        // Ymin = -1000 twips (-50 px), Ymax = 7000 twips (350 px) -> height 400 px.
+        const NBITS: usize = 15;
+        let fields: [i32; 4] = [-2000, 10000, -1000, 7000];
+        let mut bits = Vec::new();
+        for i in (0..5).rev() {
+            bits.push(((NBITS >> i) & 1) as u8);
+        }
+        let mask = (1u32 << NBITS) - 1;
+        for f in fields {
+            let encoded = (f as u32) & mask;
+            for i in (0..NBITS).rev() {
+                bits.push(((encoded >> i) & 1) as u8);
+            }
+        }
+        let mut swf = b"FWS\x08\0\0\0\0".to_vec();
+        for chunk in bits.chunks(8) {
+            let byte = chunk.iter().enumerate().fold(0u8, |b, (i, &bit)| b | (bit << (7 - i)));
+            swf.push(byte);
+        }
+        swf.extend_from_slice(&[0, 30, 1, 0, 0, 0]);
+        let len = swf.len() as u32;
+        swf[4..8].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(stage_size(&swf), Some((600, 400)));
+
+        // Zero-bit RECT (empty 0x0 stage) does not panic or underflow.
+        let empty_rect = b"FWS\x08\x0d\0\0\0\0\0\x1e\x01\0";
+        assert_eq!(stage_size(empty_rect), Some((0, 0)));
     }
 }

@@ -383,6 +383,109 @@ fn update_consumers_use_correct_clock_generation() {
 
 fn present() {}
 
+/// When the game's frame is built, the camera's frame shall be the mode's update's: after the world pass, the cut's
+/// step, the dialogue's update and the player's steering, and before the band pass, the roof fade's step, `FrameStep`
+/// and the interface's update, so that each reads this frame's camera and the camera steps by the frame clock's step
+/// of the frame before. [GameModeController::Update 0x00641F90: the world's update, the mode's, then the roof fade;
+/// GameModeExplore::Update 0x00712F90: UpdatePlayerSteering before GameMode::Update 0x00694640, which opens with
+/// UpdateCamera and goes on to LodManager::Update; CClientExoApp::FrameUpdate 0x005D7560: the scene camera's pose
+/// after the controller's update; EclipseGame::Update 0x00412EB0: FrameStep and UpdateGUI after FrameUpdate]
+#[test]
+fn the_cameras_frame_is_in_the_modes_update_before_what_reads_the_camera() {
+    use crate::camera::GameCameraPlugin;
+    use crate::scripting::ScriptPlugin;
+    let resolve = GameCameraPlugin::resolve_driver_system();
+    let apply = GameCameraPlugin::apply_pose_system();
+    let roofs = GameCameraPlugin::advance_roof_fade_system();
+    assert_order(
+        Update,
+        &[
+            (
+                "world_frame -> resolve_driver",
+                IntoSystem::into_system(crate::scripting::world_pass::world_frame).system_type(),
+                resolve,
+            ),
+            (
+                "timeline -> resolve_driver",
+                crate::conversation::cutscene::CutscenePlugin::update_system(),
+                resolve,
+            ),
+            (
+                "bark_on -> resolve_driver",
+                crate::conversation::dialogue::DialoguePlugin::bark_on_system(),
+                resolve,
+            ),
+            (
+                "drive_leader -> resolve_driver",
+                IntoSystem::into_system(crate::movement::steer::drive_leader).system_type(),
+                resolve,
+            ),
+            ("resolve_driver -> apply_pose", resolve, apply),
+            ("apply_pose -> lod_bands", apply, ScriptPlugin::lod_bands_system()),
+            ("apply_pose -> advance_roof_fade", apply, roofs),
+            (
+                "advance_roof_fade -> frame_step",
+                roofs,
+                IntoSystem::into_system(frame_step).system_type(),
+            ),
+            (
+                "apply_pose -> present",
+                apply,
+                IntoSystem::into_system(present).system_type(),
+            ),
+        ],
+    );
+}
+
+/// When the game's frame is built, the physics scene's clock shall step after the world pass, whose pause and mode
+/// switch stop and start the scene, and before the placeables' shapes, which the trigger report follows.
+/// [SetWorldClocksStopped 0x005D5540 from DispatchInput and SwitchMode 0x00641D30, both ahead of TickScene
+/// 0x0052A090's UpdatePhysics in EclipseGame::Update 0x00412EB0]
+#[test]
+fn the_physics_clock_steps_after_the_world_pass_and_before_the_placeables_shapes() {
+    let simulate = crate::movement::ground::PhysicsClockPlugin::simulate_system();
+    assert_order(
+        Update,
+        &[
+            (
+                "world_frame -> simulate_physics",
+                IntoSystem::into_system(crate::scripting::world_pass::world_frame).system_type(),
+                simulate,
+            ),
+            (
+                "simulate_physics -> placeable_shapes",
+                simulate,
+                IntoSystem::into_system(crate::movement::ground::placeable_shapes).system_type(),
+            ),
+        ],
+    );
+}
+
+/// When the game's frame is built, the shapes of the placeables in the physics scene shall be written as their
+/// states have them before the world pass, whose client pass and creatures read the scene, and the placeables' shapes
+/// put in and taken out after it, so that a state changed after the world pass of one frame is in the scene for the
+/// whole world pass of the next. [CCPlaceable::UpdateDoorCollision 0x0074E850 and SetCollisionBlocking 0x0074D350,
+/// called inside the change of a placeable's state, ahead of the next GameModeController::Update 0x00641F90]
+#[test]
+fn the_placeables_blocking_is_written_before_the_world_pass_and_their_shapes_after_it() {
+    let world_frame = IntoSystem::into_system(crate::scripting::world_pass::world_frame).system_type();
+    assert_order(
+        Update,
+        &[
+            (
+                "placeable_blocking -> world_frame",
+                crate::movement::ground::PhysicsClockPlugin::placeable_blocking_system(),
+                world_frame,
+            ),
+            (
+                "world_frame -> placeable_shapes",
+                world_frame,
+                IntoSystem::into_system(crate::movement::ground::placeable_shapes).system_type(),
+            ),
+        ],
+    );
+}
+
 #[test]
 fn pillarbox_tracks_switch_before_present() {
     let pass = IntoSystem::into_system(crate::scripting::world_pass::world_frame).system_type();

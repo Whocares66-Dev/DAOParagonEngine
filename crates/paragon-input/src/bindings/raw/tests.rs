@@ -190,3 +190,32 @@ fn mouse_replay_applies_the_swap_after_ordering_the_buttons() {
         }
     }
 }
+
+/// ReleaseHeldKeys (0x0087EE80) emits releases in scancode order under the held modifier mask and clears only
+/// non-modifier keys so ReleaseHeldMouseButtons (0x0087EF30) emits button releases under the same modifier mask,
+/// respecting SwapMouseButtons, and clears the button state so a second call emits nothing.
+#[test]
+fn release_held_emits_keys_and_swapped_mouse_buttons_under_held_modifiers() {
+    let mut raw = RawInput::default();
+    // Tab (0x0F), B (0x30), Left Shift (0x2A); mouse left (0x0C), right (0x0D), middle (0x0E).
+    raw.refresh_device_states([0x30, 0x0F, 0x2A, u16::MAX], [0x0D, 0x0C, 0x0E]);
+    let released: Vec<_> = raw
+        .release_held(true)
+        .into_iter()
+        .map(|event| (event.word.0, event.trigger))
+        .collect();
+    assert_eq!(
+        released,
+        [
+            (0x1010_000F, Release),
+            (0x1010_0030, Release),
+            (0x2010_000D, Release),
+            (0x2010_000C, Release),
+            (0x2010_000E, Release),
+        ]
+    );
+    assert!(
+        raw.release_held(true).is_empty(),
+        "held non-modifier keys and buttons are cleared after release"
+    );
+}

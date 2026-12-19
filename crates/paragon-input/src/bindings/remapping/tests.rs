@@ -71,3 +71,37 @@ fn strip_modifiers_0x008805f0_lets_callers_match_a_word_under_any_modifiers() {
         }
     }
 }
+
+/// Custom mod action remapping checks `InputWord::Validated` (0x00880C40) so mouse motion, wheel notches, and stick
+/// axes leave the wait active, while keyboard keys, mouse buttons, gamepad buttons, and `InputWord::NONE` are accepted.
+#[test]
+fn custom_remapping_rejects_non_validated_axes_and_accepts_buttons() {
+    let mut keys = ActionKeys::default();
+    let mut remap = Remapping::default();
+    remap.enable_custom(&mut keys, "CustomModAction".into(), 0);
+    for rejected in [
+        InputWord::mouse(mouse::MOVE_X),
+        InputWord::mouse(mouse::MOVE_Y),
+        InputWord::mouse(mouse::WHEEL_UP),
+        InputWord::mouse(mouse::WHEEL_DOWN),
+        InputWord::gamepad(32),
+        InputWord(0x3000_0000),
+    ] {
+        assert!(!remap.raw_input(&mut keys, rejected), "{:#x}", rejected.0);
+        assert!(remap.is_on(), "rejected word leaves custom remap waiting");
+        assert_eq!(remap.error, None);
+    }
+    let middle = InputWord::mouse(mouse::MIDDLE);
+    assert!(remap.raw_input(&mut keys, middle));
+    assert_eq!(keys.get_custom("CustomModAction", 0), middle);
+    assert!(!remap.is_on());
+
+    remap.enable_custom(&mut keys, "CustomModAction".into(), 1);
+    let pad_south = InputWord::gamepad(10);
+    assert!(remap.raw_input(&mut keys, pad_south));
+    assert_eq!(keys.get_custom("CustomModAction", 1), pad_south);
+
+    remap.enable_custom(&mut keys, "CustomModAction".into(), 0);
+    assert!(remap.raw_input(&mut keys, InputWord::NONE));
+    assert_eq!(keys.get_custom("CustomModAction", 0), InputWord::NONE);
+}

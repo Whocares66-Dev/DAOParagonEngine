@@ -15,7 +15,7 @@ mod navigation;
 
 pub(super) use chains::{levelup_chains, make_chains};
 pub(super) use keys::screen_keys;
-pub(crate) use levelup::character_record_show;
+pub(super) use levelup::reset_save_game;
 pub(super) use navigation::script_screen_asks;
 
 use chains::abilities_chains;

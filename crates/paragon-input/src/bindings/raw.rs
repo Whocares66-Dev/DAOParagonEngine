@@ -202,6 +202,46 @@ impl RawInput {
         }
     }
 
+    /// `ECInput::RawInputWin32::ReleaseHeldKeys` (0x0087EE80): releases every held non-modifier scancode (`0..0x100`)
+    /// in ascending scancode order under the current [`Self::modifiers`] mask, clearing each released key from the
+    /// keyboard state while leaving modifier scancodes intact for [`Self::release_held_mouse_buttons`].
+    pub fn release_held_keys(&mut self, events: &mut Vec<Event>) {
+        let mask = self.modifiers();
+        self.keys.retain(|&code| {
+            if is_replayed_key(code) {
+                events.push(Event {
+                    word: InputWord::key(code).with(mask),
+                    trigger: Trigger::Release,
+                });
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    /// `ECInput::RawInputWin32::ReleaseHeldMouseButtons` (0x0087EF30): releases every held mouse button
+    /// (`rgbButtons[0..8]`, codes `0x0C..=0x13`) in device order under the current [`Self::modifiers`] mask, applying
+    /// [`swapped_mouse_code`] for `SwapMouseButtons` and clearing the button state.
+    pub fn release_held_mouse_buttons(&mut self, swapped: bool, events: &mut Vec<Event>) {
+        let modifiers = self.modifiers();
+        for code in self.buttons.drain(..) {
+            events.push(Event {
+                word: InputWord::mouse(swapped_mouse_code(code, swapped)).with(modifiers),
+                trigger: Trigger::Release,
+            });
+        }
+    }
+
+    /// Releases every held non-modifier key and mouse button on window focus loss (calls
+    /// [`Self::release_held_keys`] then [`Self::release_held_mouse_buttons`], in `Poll`'s keyboard-then-mouse order).
+    pub fn release_held(&mut self, swapped: bool) -> Vec<Event> {
+        let mut events = Vec::new();
+        self.release_held_keys(&mut events);
+        self.release_held_mouse_buttons(swapped, &mut events);
+        events
+    }
+
     /// `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the keyboard's and the buttons' states read whole from the
     /// devices (`GetDeviceState`), the keys by scancode and the buttons by their codes before the swap. The mouse's state
     /// holds eight buttons (`rgbButtons`, the codes `InputCode::IsMouseButton` 0x00880630 names), all the replays of

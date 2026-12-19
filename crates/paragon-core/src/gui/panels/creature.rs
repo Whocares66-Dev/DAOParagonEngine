@@ -124,7 +124,7 @@ impl Tree {
 
     /// A creature attribute mirror read (`Attributes.<id>`, `HeroicStats.<offset>`, `HeroicPartyStats.<offset>`).
     /// An attribute the creature does not have reads 0.
-    fn member_attribute(m: &Member, p: i32, which: &str) -> Option<String> {
+    pub(crate) fn member_attribute(m: &Member, p: i32, which: &str) -> Option<String> {
         let (current, total) = m.attributes.get(&p).copied().unwrap_or((0.0, 0.0));
         let (base, modifier) = m.bases.get(&p).copied().unwrap_or((total, 0.0));
         match which {
@@ -179,9 +179,6 @@ impl Tree {
 
     /// How many icons the screens' creature's effect list holds.
     pub(crate) fn effect_count(&self) -> usize {
-        self.members
-            .get(self.selected)
-            .or(self.outsider.as_ref())
-            .map_or(0, |m| m.effects.len())
+        self.screens_member().map_or(0, |m| m.effects.len())
     }
 }

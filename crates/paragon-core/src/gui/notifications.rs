@@ -71,7 +71,10 @@ pub struct QuestBanner {
 #[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum AlertRequest {
     /// `Notifications::AddMoney(amount)` (0x00629690): `AddGold` 0x0066AB30 (the amount given) and `SetGold` 0x0066AA00
-    /// (the change), for a member of the active party, `bNotify` set and the amount not 0.
+    /// (the change), for a member of the active party, `bNotify` set and the amount not 0. Its loading-mode test
+    /// (`GetGameMode() == GM_LOADING` at its head, asked inside the command) is made where the command raises this, in
+    /// the mode the command runs in: one told was raised outside the loading mode, and the host's interface asks no
+    /// mode of its own when it takes it.
     Money(i32),
     /// `AddTacticsSlotAlert(creature, slots gained)` (0x00629870): `SetNumTactics` 0x0066D600 for a creature with
     /// tactics, `bSendNotification` set, when the count rose.

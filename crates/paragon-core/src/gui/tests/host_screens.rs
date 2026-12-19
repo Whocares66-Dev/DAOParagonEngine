@@ -341,13 +341,26 @@ fn begin_slideshow(world: &mut World, arg: Value) -> Result<Vec<Value>, String> 
     .map(|(_, stack)| stack)
 }
 
+/// The conversations filed with the game mode controller (`SetGameMode(4, 1, data)` 0x006414A0), in the order asked.
+fn conversations_asked(world: &World) -> Vec<crate::gui::ConversationRequest> {
+    world
+        .game_mode_controller()
+        .requests()
+        .iter()
+        .filter_map(|r| match &r.data {
+            Some(crate::gui::ModeData::Conversation(c)) => Some(c.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// BeginSlideshow (0x0065DC30): a cell that is no resource fails the command (-639 at 0x0065DC94), and no conversation
 /// is asked for.
 #[test]
 fn beginslideshow_0x0065dc30_fails_without_a_resource() {
     let mut world = World::default();
     assert!(begin_slideshow(&mut world, Value::Int(3)).is_err());
-    assert_eq!(world.interface().slideshow, None);
+    assert!(world.game_mode_controller().requests().is_empty());
 }
 
 /// BeginSlideshow (0x0065DC30): the name is cut before its first '.' (find at 0x0065DCB5, Left at 0x0065DCC4); a name
@@ -362,7 +375,8 @@ fn beginslideshow_0x0065dc30_cuts_the_name_at_its_first_dot() {
     ] {
         let mut world = World::default();
         assert_eq!(begin_slideshow(&mut world, slides(given)).unwrap(), [I(7)]);
-        assert_eq!(world.interface().slideshow.as_deref(), Some(asked), "{given}");
+        let files: Vec<String> = conversations_asked(&world).into_iter().map(|c| c.file).collect();
+        assert_eq!(files, [asked], "{given}");
     }
 }
 
@@ -374,26 +388,42 @@ fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open(
     let mut world = World::default();
     let stack = begin_slideshow(&mut world, slides("nothing_here.dlg")).unwrap();
     assert_eq!(stack, [Value::Int(7)]);
-    assert_eq!(world.interface().slideshow, None);
-    world.interface_mut().slideshow = Some("cir_slides".into());
+    assert!(world.game_mode_controller().requests().is_empty());
+    begin_slideshow(&mut world, slides("cir_slides")).unwrap();
     begin_slideshow(&mut world, slides("nothing_here")).unwrap();
-    assert_eq!(world.interface().slideshow.as_deref(), Some("cir_slides"));
+    let files: Vec<String> = conversations_asked(&world).into_iter().map(|c| c.file).collect();
+    assert_eq!(files, ["cir_slides"]);
 }
 
-/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). BeginSlideshow passes 1, so
-/// its conversation is filed as the forced slideshow request, never as an unforced BeginConversation one
-/// (`world.conversation`).
+/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). BeginSlideshow passes 1 and
+/// no participants (`Create(-1, -1, name, 1)`), and files the request itself before it returns (`SetGameMode(4, 1,
+/// data)` 0x006414A0, the CALL inside 0x0065DC30): the controller's queue holds the forced dialogue request as soon as
+/// the command has run, with no step of the host between, and a second slideshow is queued behind the first.
 #[test]
 fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
     let mut world = World::default();
     begin_slideshow(&mut world, slides("epi_slides")).unwrap();
-    assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
-    world.ask_slideshow();
-    let filed: Vec<bool> = world
+    begin_slideshow(&mut world, slides("cir_slides.dlg")).unwrap();
+    let slideshow = |file: &str| {
+        crate::gui::ModeData::Conversation(crate::gui::ConversationRequest {
+            owner: OBJECT_INVALID,
+            other: OBJECT_INVALID,
+            tag: String::new(),
+            file: file.to_owned(),
+            forced: true,
+        })
+    };
+    let filed: Vec<(GameMode, bool, Option<crate::gui::ModeData>)> = world
         .game_mode_controller()
         .requests()
         .iter()
-        .map(|r| matches!(&r.data, Some(crate::gui::ModeData::Conversation(c)) if c.forced))
+        .map(|r| (r.mode, r.force, r.data.clone()))
         .collect();
-    assert_eq!(filed, [true], "one request, forced");
+    assert_eq!(
+        filed,
+        [
+            (GameMode::Dialog, true, Some(slideshow("epi_slides"))),
+            (GameMode::Dialog, true, Some(slideshow("cir_slides"))),
+        ]
+    );
 }

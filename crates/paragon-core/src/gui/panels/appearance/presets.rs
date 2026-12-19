@@ -87,9 +87,12 @@ pub(super) const FACIAL_HAIR_COLOUR: &str = "g_vFacialHairColour";
 /// FaceM1's facial hair weights: components 0 to 3 the eyebrows, 4 to 7 the stubble.
 pub(super) const FACIAL_HAIR_WEIGHTS: &str = "g_vFacialHairWeights";
 
-/// A list's entry at a slider's value, "" past its end.
+/// A list's entry at a slider's value, "" past its end. The paperdoll's list setters index their list by the value cut
+/// toward zero, never rounded (`unsigned index = value`, the `FISTP qword` under chop mode whose low dword is kept:
+/// `SetEyeColor` 0x00804C60, `SetHair` 0x008052C0 and the rest of 0x00803DC0..0x00805D00), by [`trunc_index`]: 1.6
+/// is entry 1, a value above -1 and below 0 is entry 0, and -1 or under is an index past any list's end.
 pub fn entry_of(list: &[String], at: f32) -> String {
-    list.get(at.round().max(0.0) as usize).cloned().unwrap_or_default()
+    list.get(trunc_index(at)).cloned().unwrap_or_default()
 }
 
 /// The first material parameter with this name, using the editor's case-insensitive lookup.
@@ -109,4 +112,32 @@ pub(super) fn material_vectors<'a>(vectors: &'a [(String, Vec<[f32; 4]>)], param
 pub fn preset(lists: &Lists, at: f32) -> Option<String> {
     let name = load_head_preset(at, lists("heads"));
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The paperdoll's list setters (`SetHair` 0x008052C0, `SetEyeColor` 0x00804C60) cut the slider's value toward
+    /// zero for the list's index: a value with a fraction of a half or more stays on its entry, a value between -1 and
+    /// 0 is the first entry, and a value past the end, or -1 and under (an unsigned index past any list), is no entry.
+    #[test]
+    fn entry_of_cuts_the_sliders_value_toward_zero() {
+        let list = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        for (at, entry) in [
+            (0.0, "a"),
+            (0.999, "a"),
+            (1.5, "b"),
+            (1.6, "b"),
+            (2.999, "c"),
+            (-0.6, "a"),
+            (3.0, ""),
+            (-1.0, ""),
+            (-2.5, ""),
+            (f32::NAN, "a"),
+        ] {
+            assert_eq!(entry_of(&list, at), entry, "{at}");
+        }
+        assert_eq!(entry_of(&[], 0.0), "");
+    }
 }

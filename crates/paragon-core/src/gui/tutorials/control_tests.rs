@@ -492,3 +492,43 @@ fn leaving_explore_into_loading_asks_the_controller() {
         assert_eq!(t.enabled, on, "into {new:?}, answer {answer}");
     }
 }
+
+/// `GameModeExplore::Enter` (0x0070E820) enables tutorials unconditionally, including on forced same-mode re-entry
+/// (`Explore -> Explore` or `Combat -> Combat`) after `GUIMainMenu::OnShow` disabled them.
+#[test]
+fn mode_changed_by_re_enables_tutorials_on_same_mode_explore_or_combat_reentry() {
+    for mode in [GameMode::Explore, GameMode::Combat] {
+        let mut t = TutorialControl::default();
+        assert!(!t.enabled);
+        t.mode_changed_by(mode, mode, 0);
+        assert!(t.enabled, "{mode:?} -> {mode:?}");
+    }
+    let mut t = TutorialControl::default();
+    t.mode_changed_by(GameMode::Dialog, GameMode::Dialog, 0);
+    assert!(!t.enabled);
+}
+
+/// `TutorialControl::AddTutorial` (0x00693F10): adding a tutorial increments `popup_generation`, and
+/// `Tree::sync_tutorials_popup` reopens `Screen::PopupLayer` if closed without pushing it onto the full-screen stack.
+#[test]
+fn add_tutorial_signals_reopening_closed_popup_layer() {
+    use crate::gui::full_screen::Screen;
+
+    let mut control = TutorialControl::default();
+    let mut tree = crate::gui::tree::Tree::default();
+    assert!(!tree.up(Screen::PopupLayer));
+    assert!(!tree.sync_tutorials_popup(control.popup_generation));
+    assert!(!tree.up(Screen::PopupLayer));
+
+    control.add_tutorial(page(1, "a"), GameMode::Explore);
+    assert_eq!(control.popup_generation, 1);
+    assert!(tree.sync_tutorials_popup(control.popup_generation));
+    assert!(tree.up(Screen::PopupLayer));
+    assert!(!tree.full_screens.ids().contains(&Screen::PopupLayer));
+
+    // Syncing again with the same generation or while PopupLayer is already up does nothing.
+    assert!(!tree.sync_tutorials_popup(control.popup_generation));
+    control.add_tutorial(page(2, "a"), GameMode::Explore);
+    assert!(!tree.sync_tutorials_popup(control.popup_generation));
+    assert!(tree.up(Screen::PopupLayer));
+}

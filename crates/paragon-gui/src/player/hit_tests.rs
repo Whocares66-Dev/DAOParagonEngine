@@ -723,3 +723,525 @@ fn key_is_down_and_is_toggled_read_the_movie_roots_keyboard_state() {
     movie.set_focus(false);
     assert_eq!(ask(&mut movie, "isDown", 65), Value::Bool(false));
 }
+
+/// GuiMovie::DeliverTokens 0x00519B00 loops up to 11 rounds so an observer registered inside a
+/// callback via AddTokenObserverWithID (0x0051A4A0) receives its initial value in the same frame.
+#[test]
+fn pump_tokens_delivers_observers_registered_during_callback_in_same_frame() {
+    use crate::patch::{Op, Value as V, append_do_action, do_op, function, join, push};
+    use paragon_core::gui::tree::observer::Walk;
+
+    let root = join(&[push(&[V::text("_root")]), do_op(Op::GetVariable)]);
+    let ext_iface = join(&[
+        push(&[V::text("flash")]),
+        do_op(Op::GetVariable),
+        push(&[V::text("external")]),
+        do_op(Op::GetMember),
+        push(&[V::text("ExternalInterface")]),
+        do_op(Op::GetMember),
+    ]);
+    // Round 2 callback: _root.second = TokenManager.BatchTokenReplacementValues[0];
+    let round_two = function(&join(&[
+        root.clone(),
+        push(&[V::text("second")]),
+        root.clone(),
+        push(&[V::text("BatchTokenReplacementValues")]),
+        do_op(Op::GetMember),
+        push(&[V::Integer(0)]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+    ]));
+    // Round 1 callback: swap handler to round_two and register observer 9 ("Area.Name") via AddTokenObserverWithID.
+    let round_one = function(&join(&[
+        root.clone(),
+        push(&[V::text("PerformBatchTokenReplacements")]),
+        round_two,
+        do_op(Op::SetMember),
+        push(&[
+            V::text("Area.Name"),
+            V::Integer(9),
+            V::text("AddTokenObserverWithID"),
+            V::Integer(3),
+        ]),
+        ext_iface,
+        push(&[V::text("call")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]));
+    let actions = join(&[
+        push(&[V::text("_global")]),
+        do_op(Op::GetVariable),
+        push(&[V::text("TokenManager")]),
+        root.clone(),
+        do_op(Op::SetMember),
+        root,
+        push(&[V::text("PerformBatchTokenReplacements")]),
+        round_one,
+        do_op(Op::SetMember),
+    ]);
+    let swf = append_do_action(&empty_swf(80, 60, 1), &actions).unwrap();
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 80,
+        height: 60,
+        scale_factor: view_scale((80, 60)),
+    });
+    let mut movie = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "test",
+        (80, 60),
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    movie.tick(0.0);
+    movie.shared.observers.borrow_mut().add(7, "Party.Name".into(), 0.0);
+    let delivered = movie.pump_tokens(
+        0.0,
+        || (),
+        |_, path| Walk {
+            trail: 1,
+            text: Some(path.to_owned()),
+        },
+    );
+    assert_eq!(delivered, 2);
+    assert_eq!(movie.get_variable("_root.second"), Value::String("Area.Name".into()));
+}
+
+/// Blank and whitespace strings passed via set_variable and invoke must arrive verbatim in SWF 8
+/// rather than being coerced to `"null"`.
+#[test]
+fn blank_strings_survive_set_variable_and_invoke_in_swf8() {
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    movie.set_variable("_root.empty", Value::String(String::new()));
+    movie.set_variable("_root.spaces", Value::String("   ".into()));
+    assert_eq!(movie.get_variable("_root.empty"), Value::String(String::new()));
+    assert_eq!(movie.get_variable("_root.spaces"), Value::String("   ".into()));
+
+    movie.set_variable("_root.items", Value::List(vec![]));
+    movie.invoke(
+        "_root.items",
+        "push",
+        &[Value::String(String::new()), Value::String("  ".into())],
+    );
+    assert_eq!(movie.get_variable("_root.items.0"), Value::String(String::new()));
+    assert_eq!(movie.get_variable("_root.items.1"), Value::String("  ".into()));
+}
+
+/// GuiExternal::GetAbilityAttributes (0x00714570) writes `_root.ReturnedAbilityAttributes` and returns
+/// `undefined` to ActionScript, preserving empty icon strings inside the array.
+#[test]
+fn get_ability_attributes_sets_root_array_and_returns_undefined() {
+    struct AbilityHost;
+    impl Host for AbilityHost {
+        fn fscommand(&mut self, _: &str, _: &str) -> Option<Reply> {
+            None
+        }
+        fn external(&mut self, name: &str, _: &[Value]) -> Value {
+            if name == "GetAbilityAttributes" {
+                Value::List(vec![
+                    Value::Number(10.0),
+                    Value::Number(1.0),
+                    Value::String(String::new()),
+                    Value::Number(2.0),
+                    Value::Number(0.0),
+                    Value::Number(0.0),
+                ])
+            } else {
+                Value::Undefined
+            }
+        }
+    }
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 80,
+        height: 60,
+        scale_factor: view_scale((80, 60)),
+    });
+    let mut movie = Gui::new(
+        Box::new(renderer),
+        &empty_swf(80, 60, 1),
+        "test",
+        (80, 60),
+        Box::new(|_| None),
+        Some(Box::new(AbilityHost)),
+        &[],
+    )
+    .unwrap();
+    movie.tick(0.0);
+    let ret = movie.invoke(
+        "flash.external.ExternalInterface",
+        "call",
+        &[
+            Value::String("GetAbilityAttributes".into()),
+            Value::String("GUI.SelectedChar.Stats.TalentChains.0".into()),
+        ],
+    );
+    assert_eq!(ret, Value::Undefined);
+    assert_eq!(
+        movie.get_variable("_root.ReturnedAbilityAttributes.0"),
+        Value::Number(10.0)
+    );
+    assert_eq!(
+        movie.get_variable("_root.ReturnedAbilityAttributes.2"),
+        Value::String(String::new())
+    );
+}
+
+/// GASMouseCtorFunction::GetMember (0x009BFB40) exposes 1-based Mouse.LEFT/RIGHT/MIDDLE (1/2/3),
+/// and GFxMovieRoot::Advance (0x00959590) notifies Mouse listeners with `(buttonId, targetPath, 0, x, y)`
+/// before clip onPress/onRelease.
+#[test]
+fn mouse_constants_order_and_target_path_match_scaleform() {
+    use crate::patch::{Op, Value as V, do_op, function, join, push};
+    use ruffle_core::swf::{
+        Compression, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, Tag, Twips, write_swf,
+    };
+
+    let root = join(&[push(&[V::text("_root")]), do_op(Op::GetVariable)]);
+    let log_push = |item: Vec<u8>| {
+        join(&[
+            item,
+            push(&[V::Integer(1)]),
+            root.clone(),
+            push(&[V::text("log")]),
+            do_op(Op::GetMember),
+            push(&[V::text("push")]),
+            do_op(Op::CallMethod),
+            do_op(Op::Pop),
+        ])
+    };
+    let btn_sprite = Tag::DefineSprite(Sprite {
+        id: 2,
+        num_frames: 1,
+        tags: vec![
+            Tag::PlaceObject(Box::new(PlaceObject {
+                version: 2,
+                action: PlaceObjectAction::Place(1),
+                depth: 1,
+                matrix: None,
+                color_transform: None,
+                ratio: None,
+                name: None,
+                clip_depth: None,
+                class_name: None,
+                filters: None,
+                background_color: None,
+                blend_mode: None,
+                clip_actions: None,
+                has_image: false,
+                is_bitmap_cached: None,
+                is_visible: None,
+                amf_data: None,
+            })),
+            Tag::ShowFrame,
+        ],
+    });
+    // Record listener events (arguments[0] = button, arguments[1] = target) and button onPress/onRelease order.
+    // _root.log = []; _root.btn.onPress = fn; _root.btn.onRelease = fn; _root.listener = { onMouseDown, onMouseUp };
+    // Mouse.addListener(_root.listener);
+    // A listener reads `arguments`, which `patch::function` suppresses (its DefineFunction2 flags, 0x0029, carry
+    // SuppressArguments): a listener is a plain ActionDefineFunction, which always has them. Its record is the empty
+    // name, no parameters and the body's size; the body follows the record.
+    let function_with_arguments = |body: &[u8]| {
+        const DEFINE_FUNCTION: u8 = 0x9B;
+        let mut record = vec![0]; // the empty name's terminator
+        record.extend_from_slice(&0u16.to_le_bytes()); // no parameters
+        record.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        let mut out = vec![DEFINE_FUNCTION];
+        out.extend_from_slice(&(record.len() as u16).to_le_bytes());
+        out.extend_from_slice(&record);
+        out.extend_from_slice(body);
+        out
+    };
+    let record_arg = |label: &str, out_btn: &str, out_target: &str| {
+        function_with_arguments(&join(&[
+            log_push(push(&[V::text(label)])),
+            root.clone(),
+            push(&[V::text(out_btn), V::text("arguments")]),
+            do_op(Op::GetVariable),
+            push(&[V::Integer(0)]),
+            do_op(Op::GetMember),
+            do_op(Op::SetMember),
+            root.clone(),
+            push(&[V::text(out_target), V::text("arguments")]),
+            do_op(Op::GetVariable),
+            push(&[V::Integer(1)]),
+            do_op(Op::GetMember),
+            do_op(Op::SetMember),
+        ]))
+    };
+    let listener = join(&[root.clone(), push(&[V::text("listener")]), do_op(Op::GetMember)]);
+    let script = join(&[
+        root.clone(),
+        push(&[V::text("log"), V::Integer(0)]),
+        do_op(Op::InitArray),
+        do_op(Op::SetMember),
+        root.clone(),
+        push(&[V::text("listener"), V::Integer(0)]),
+        vec![0x43], // InitObject
+        do_op(Op::SetMember),
+        root.clone(),
+        push(&[V::text("btn")]),
+        do_op(Op::GetMember),
+        push(&[V::text("onPress")]),
+        function(&log_push(push(&[V::text("press")]))),
+        do_op(Op::SetMember),
+        root.clone(),
+        push(&[V::text("btn")]),
+        do_op(Op::GetMember),
+        push(&[V::text("onRelease")]),
+        function(&log_push(push(&[V::text("release")]))),
+        do_op(Op::SetMember),
+        listener.clone(),
+        push(&[V::text("onMouseDown")]),
+        record_arg("down", "downBtn", "downTarget"),
+        do_op(Op::SetMember),
+        listener.clone(),
+        push(&[V::text("onMouseUp")]),
+        record_arg("up", "upBtn", "upTarget"),
+        do_op(Op::SetMember),
+        listener,
+        push(&[V::Integer(1), V::text("Mouse")]),
+        do_op(Op::GetVariable),
+        push(&[V::text("addListener")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(100),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(100),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let tags = [
+        rect_shape(1, 50, 50),
+        btn_sprite,
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(2),
+            depth: 1,
+            matrix: None,
+            color_transform: None,
+            ratio: None,
+            name: Some(ruffle_core::swf::SwfStr::from_utf8_str("btn")),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        })),
+        Tag::DoAction(&script),
+        Tag::ShowFrame,
+    ];
+    let mut swf = Vec::new();
+    write_swf(&header, &tags, &mut swf).expect("write SWF");
+    let view = (100, 100);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: 1.0,
+    });
+    let mut movie = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &swf,
+        "mouse_test",
+        view,
+        Box::new(|_| None),
+        None,
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .unwrap();
+    movie.tick(0.0);
+
+    assert_eq!(movie.get_variable("Mouse.LEFT"), Value::Number(1.0));
+    assert_eq!(movie.get_variable("Mouse.RIGHT"), Value::Number(2.0));
+    assert_eq!(movie.get_variable("Mouse.MIDDLE"), Value::Number(3.0));
+
+    movie.mouse_move(20.0, 20.0);
+    movie.mouse_button(20.0, 20.0, 0, true);
+    movie.mouse_button(20.0, 20.0, 0, false);
+
+    assert_eq!(
+        movie.get_variable("_root.log"),
+        Value::List(vec![
+            Value::String("down".into()),
+            Value::String("press".into()),
+            Value::String("up".into()),
+            Value::String("release".into()),
+        ]),
+        "Mouse listeners must run before clip onPress/onRelease"
+    );
+    assert_eq!(movie.get_variable("_root.downBtn"), Value::Number(1.0));
+    assert_eq!(
+        movie.get_variable("_root.downTarget"),
+        Value::String("_level0.btn".into())
+    );
+    assert_eq!(movie.get_variable("_root.upBtn"), Value::Number(1.0));
+    assert_eq!(
+        movie.get_variable("_root.upTarget"),
+        Value::String("_level0.btn".into())
+    );
+
+    // Right click (0-based 1 -> Scaleform 2) and left double-click (0-based 4 -> Scaleform 5).
+    movie.mouse_event("onMouseDown", 1);
+    assert_eq!(movie.get_variable("_root.downBtn"), Value::Number(2.0));
+    assert_eq!(
+        movie.get_variable("_root.downTarget"),
+        Value::String("_level0.btn".into())
+    );
+    movie.mouse_event("onMouseDown", 4);
+    assert_eq!(movie.get_variable("_root.downBtn"), Value::Number(5.0));
+
+    // Disabling the button removes it from interactive picking while keeping visible shape hits.
+    movie.set_variable("_root.btn.enabled", Value::Bool(false));
+    assert_eq!(movie.top_entity(false), "");
+    assert_eq!(movie.top_entity(true), "/btn");
+}
+
+/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0 steps the movie by no time while its count of them is under 2, and every
+/// `GuiMovie::Step` 0x0051ADA0 sets the count to 0 after its advance (0x0051AE48): the `Step(0, 0, false)` of
+/// `HideMovie` and `StartDragging` (`advance_zero`) as the frame's step does.
+#[test]
+fn advance_frame_0x0051ccc0_counts_two_a_step_and_every_step_starts_the_count_again() {
+    use ruffle_core::external::ExternalInterfaceProvider;
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    let external = External(movie.shared.clone());
+    let ask = |movie: &mut Gui| {
+        movie.with_player(|p| {
+            p.mutate_with_update_context(|ctx| external.call_method(ctx, crate::bridge::ADVANCE_FRAME, &[]))
+        });
+        movie.shared.advance_frame_count.get()
+    };
+    assert_eq!([ask(&mut movie), ask(&mut movie), ask(&mut movie)], [1, 2, 2]);
+    movie.advance_zero();
+    assert_eq!(movie.shared.advance_frame_count.get(), 0);
+    assert_eq!(ask(&mut movie), 1);
+    movie.tick(33.0);
+    assert_eq!(movie.shared.advance_frame_count.get(), 0);
+}
+
+/// A 100 by 100 stage with one clip, `panel`: a 100 by 100 shape of its own and, over it, a Button, `btn`, placed at
+/// (50, 50), whose 50 by 50 shape is centred on its registration point (the record's matrix moves it 25 up and left):
+/// the button's shape covers (25, 25) to (75, 75).
+fn centred_button_swf() -> Vec<u8> {
+    use ruffle_core::swf::{
+        BlendMode, Button, ButtonRecord, ButtonState, ColorTransform, Compression, Fixed8, Header, Matrix, PlaceObject,
+        PlaceObjectAction, Rectangle, Sprite, SwfStr, Tag, Twips, write_swf,
+    };
+
+    let place = |id: u16, depth: u16, at: i32, name: Option<&'static str>| {
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(id),
+            depth,
+            matrix: Some(Matrix::translate(
+                Twips::from_pixels_i32(at),
+                Twips::from_pixels_i32(at),
+            )),
+            color_transform: None,
+            ratio: None,
+            name: name.map(SwfStr::from_utf8_str),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        }))
+    };
+    let button = Tag::DefineButton2(Box::new(Button {
+        id: 3,
+        is_track_as_menu: false,
+        records: vec![ButtonRecord {
+            states: ButtonState::UP | ButtonState::OVER | ButtonState::DOWN | ButtonState::HIT_TEST,
+            id: 2,
+            depth: 1,
+            matrix: Matrix::translate(Twips::from_pixels_i32(-25), Twips::from_pixels_i32(-25)),
+            color_transform: ColorTransform::default(),
+            filters: vec![],
+            blend_mode: BlendMode::Normal,
+        }],
+        actions: vec![],
+    }));
+    let panel = Tag::DefineSprite(Sprite {
+        id: 4,
+        num_frames: 1,
+        tags: vec![place(1, 1, 0, None), place(3, 2, 50, Some("btn")), Tag::ShowFrame],
+    });
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(100),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(100),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let tags = [
+        rect_shape(1, 100, 100),
+        rect_shape(2, 50, 50),
+        button,
+        panel,
+        place(4, 1, 0, Some("panel")),
+        Tag::ShowFrame,
+    ];
+    let mut out = Vec::new();
+    write_swf(&header, &tags, &mut out).expect("write synthetic SWF");
+    out
+}
+
+/// The pick finds a Button where its shapes are, not in a rectangle from its registration point by its size: a point
+/// on the shape up and left of the registration point is the button's, with a shape of its parent's own under it; a
+/// point in that rectangle and off the shape is the parent's. The button, moved in its parent for the test, is back
+/// where it was.
+#[test]
+fn the_pick_tests_a_buttons_shapes_not_a_rectangle_from_its_registration_point() {
+    let view = (100, 100);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: 1.0,
+    });
+    let mut movie = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &centred_button_swf(),
+        "button_test",
+        view,
+        Box::new(|_| None),
+        None,
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .unwrap();
+    movie.tick(0.0);
+    movie.mouse_move(30.0, 30.0);
+    assert_eq!(movie.top_entity(true), "/panel/btn");
+    movie.mouse_move(90.0, 90.0);
+    assert_eq!(movie.top_entity(true), "/panel");
+    assert!(movie.hit_test(90, 90));
+    assert_eq!(movie.get_variable("_root.panel.btn._x"), Value::Number(50.0));
+}

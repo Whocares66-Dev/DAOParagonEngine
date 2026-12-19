@@ -61,6 +61,13 @@ impl Grid {
         let kept = |tag: &str| {
             explored
                 .get(tag)
+                .or_else(|| explored.get(&tag.to_ascii_lowercase()))
+                .or_else(|| {
+                    explored
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(tag))
+                        .map(|(_, v)| v)
+                })
                 .map(|bytes| Cow::Borrowed(bytes.as_slice()))
                 .or_else(|| saved(tag).map(Cow::Owned))
                 .unwrap_or_default()

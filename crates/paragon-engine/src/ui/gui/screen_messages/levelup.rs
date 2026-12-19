@@ -1,5 +1,5 @@
 use crate::conversation::dialogue::talks::Talks;
-use crate::ui::gui::{SharedTree, dispatch::Cx};
+use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::{AssignAbility, AssignAttribute};
 use paragon_core::gui::{full_screen::Screen, system::levelup_target};
@@ -26,7 +26,9 @@ pub(super) fn levelup_message(
             let controlled = paragon_core::game::party::selection::controlled(world.party_state());
             let asked = n.first().and_then(|c| u32::try_from(*c).ok());
             let flagged = n.get(1).is_some_and(|f| *f != 0);
-            let can = |c: u32| tree.lock().creature(c).is_some_and(|m| m.can_level_up);
+            let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
+            let can =
+                |c: u32| world.creature(c).is_some() && paragon_core::world::properties::can_level_up(world, &data, c);
             let target = levelup_target(
                 controlled,
                 world.interface().can_level_up.contains(&controlled),
@@ -109,8 +111,12 @@ pub(super) fn levelup_message(
             };
             run_event(world, install, cache, talks, event);
         }
-        // The base's handlers with the level-up screen up (0x007FCD90, 0x007FCE60): the ability's raises nothing with no
-        // module, and the message is then not handled.
+        // The base's handlers inherited by GUILevelUp (0x007FC540, 0x007FCD90, 0x007FCE60, 0x007FCF60): accept both
+        // GUILevelUp.* and (while LevelUp is open) GUICharGen.* prefixes.
+        "GUILevelUp.CharGenAssignAttribute" => {
+            let event = AssignAttribute::parse(&words).handle_message(world.module());
+            run_event(world, install, cache, talks, event);
+        }
         "GUICharGen.CharGenAssignAttribute" if tree.lock().up(Screen::LevelUp) => {
             let event = AssignAttribute::parse(&words).handle_message(world.module());
             run_event(world, install, cache, talks, event);
@@ -121,10 +127,32 @@ pub(super) fn levelup_message(
             };
             run_event(world, install, cache, talks, event);
         }
+        "GUICharGen.AutoLevelUp" if tree.lock().up(Screen::LevelUp) => {
+            let Some(&creature) = n.first() else { return true };
+            let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
+                world.module(),
+                creature as u32,
+            );
+            run_event(world, install, cache, talks, event);
+        }
+        "GUILevelUp.Reset" => {
+            reset_save_game(world);
+        }
+        "GUICharGen.Reset" if tree.lock().up(Screen::LevelUp) => {
+            reset_save_game(world);
+        }
 
         _ => return false,
     }
     true
+}
+
+/// Resets the current save-game state for `GUICharGenBase::HandleMessage(ResetMessage)` (0x007FC540 -> `NewSaveGame`).
+pub(in crate::ui::gui) fn reset_save_game(world: &mut paragon_core::world::World) {
+    let ecs = world.ecs_mut();
+    ecs.remove_resource::<crate::save::savegame::LoadedGame>();
+    ecs.insert_resource(crate::save::savewrite::HeroFolder::default());
+    ecs.insert_resource(crate::save::savegame::SaveTree::default());
 }
 
 /// One of the level-up screen's events on the module, its errors logged.
@@ -148,14 +176,6 @@ fn run_chargen(
     ) {
         Ok(_) => info!("level-up: event {kind} [] for {creature}"),
         Err(e) => warn!("level-up: event {kind}: {e}"),
-    }
-}
-
-/// Deliver core's character record event after releasing the tree lock so scripts can access the UI.
-pub(crate) fn character_record_show(cx: &mut Cx) {
-    let selected = cx.tree.lock().selected_char;
-    if let Some(event) = paragon_core::gui::adjacent_character::gui_character_record_on_show(cx.world, selected) {
-        run_event(cx.world, cx.install, cx.cache, cx.talks, event);
     }
 }
 
@@ -209,5 +229,51 @@ mod tests {
             );
             assert!(!handled, "{name}");
         }
+    }
+
+    #[test]
+    fn inherited_levelup_assign_attribute_auto_level_up_and_reset_are_handled() {
+        let dir = std::env::temp_dir().join(format!("paragon-levelup-base-{}", std::process::id()));
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let tree = SharedTree::default();
+        tree.lock().full_screens.show_only(Screen::LevelUp);
+        let mut world = paragon_core::world::World::default();
+        world
+            .ecs_mut()
+            .insert_resource(crate::save::savewrite::HeroFolder(Some("PriorHero".into())));
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+
+        assert!(levelup_message(
+            "GUILevelUp.CharGenAssignAttribute",
+            "3 1 2",
+            &[3, 1, 2],
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(levelup_message(
+            "GUICharGen.AutoLevelUp",
+            "3",
+            &[3],
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(levelup_message(
+            "GUILevelUp.Reset",
+            "",
+            &[],
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert_eq!(world.ecs().resource::<crate::save::savewrite::HeroFolder>().0, None);
     }
 }

@@ -41,4 +41,5 @@ pub(super) struct FrontEndState<'w, 's> {
     lists: Option<Res<'w, paragon_core::world::area_list::ModuleLists>>,
     shown_area: Option<Res<'w, crate::world::level::ShownArea>>,
     active_module: Option<Res<'w, paragon_core::world::ActiveModule>>,
+    settings: Option<Res<'w, crate::settings::Settings>>,
 }

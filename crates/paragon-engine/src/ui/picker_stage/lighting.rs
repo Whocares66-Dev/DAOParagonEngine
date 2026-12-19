@@ -76,8 +76,9 @@ fn bind_room_fog(
 /// materials take it as the body's character materials do.
 pub(super) fn lighting(
     mut commands: Commands,
+    tree: Option<Res<crate::ui::gui::SharedTree>>,
     sets: Query<(Entity, Ref<crate::world::level::stage_set::StageSet>)>,
-    figures: Query<(Entity, Option<&PickerPose>), With<PickerClone>>,
+    figures: Query<(Entity, &PickerClone, Option<&PickerPose>)>,
     children: Query<&Children>,
     materials: Query<&MeshMaterial3d<DaoCharacter>>,
     mut characters: ResMut<Assets<DaoCharacter>>,
@@ -95,6 +96,9 @@ pub(super) fn lighting(
     if figures.is_empty() {
         return;
     }
+    let hovered = tree
+        .as_deref()
+        .and_then(|t| t.lock().picker.as_ref().and_then(|p| p.over.as_ref().map(|o| o.0)));
     // StageSet supplies ambient and fills through uniform_rgb, and fog through area_look.
     // Both paths decode into linear light at load time, so only the authored entry tint needs decoding here.
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
@@ -102,10 +106,11 @@ pub(super) fn lighting(
         *slot = *light;
     }
     let fog_scene = FogScene::PickerStage.uniform();
-    for (figure, pose) in &figures {
+    for (figure, clone, pose) in &figures {
         let state = pose.map_or(0, |p| p.state);
-        // RefreshTint replaces both RGB and alpha. Convert the authored RGB once for the whole clone.
-        let tint = entry_tint(state);
+        // `RedrawMouseOverTint` (0x007658E0) clears tint alpha to 0 while hovering an entry (removing the 0.85 dim on
+        // unavailable companions); otherwise `RefreshTint` sets both RGB and alpha from entry state.
+        let tint = entry_tint(state, hovered == Some(clone.0));
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(existing) = characters.get(&handle.0)
@@ -133,17 +138,19 @@ pub(super) fn lighting(
     }
 }
 
-fn entry_tint(state: i32) -> Vec4 {
-    use paragon_core::game::party::picker_entry::refresh_tint;
+fn entry_tint(state: i32, hovered: bool) -> Vec4 {
+    use paragon_core::game::party::picker_entry::{refresh_tint, set_tint};
     use paragon_core::rendering::scene_object::ObjectTint;
 
-    let mut authored = refresh_tint(
-        &mut ObjectTint {
-            rgb: [0.0; 3],
-            alpha: 0.0,
-        },
-        state,
-    );
+    let mut tint = ObjectTint {
+        rgb: [0.0; 3],
+        alpha: 0.0,
+    };
+    let mut authored = if hovered {
+        set_tint(&mut tint, [0.0; 3], 0.0)
+    } else {
+        refresh_tint(&mut tint, state)
+    };
     paragon_core::physics::object_node::set_tint_color(&mut authored);
     Vec4::from_array(authored)
 }
@@ -249,7 +256,16 @@ mod tests {
 
     #[test]
     fn entry_tint_stays_authored_srgb_for_tint_divide() {
-        let tint = entry_tint(0);
+        let tint = entry_tint(0, false);
         assert!(tint.x.is_finite() && tint.y.is_finite() && tint.z.is_finite() && tint.w.is_finite());
+
+        // Unavailable follower (state 3) dims with alpha 0.85, cleared to 0.0 when hovered (0x007658E0).
+        let dimmed = entry_tint(3, false);
+        let hovered = entry_tint(3, true);
+        assert!(
+            (dimmed.w - 0.85).abs() < 1e-5,
+            "expected unavailable dim, got {dimmed:?}"
+        );
+        assert_eq!(hovered.w, 0.0);
     }
 }

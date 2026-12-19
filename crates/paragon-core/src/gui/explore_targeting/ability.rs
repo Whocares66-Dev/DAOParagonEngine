@@ -187,6 +187,16 @@ pub fn handle_message_perform_ability_message_gui(
     true
 }
 
+/// Whether `PerformAbilityMessage` is accepted in the given `(mode, base_mode)`: only `Explore` and `Combat` handle
+/// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50), and `GameModeGUI` (0x00718110) forwards it
+/// only when its base mode is `Explore` or `Combat`. Other modes (`Dialog`, `Cutscene`, `Dead`, `Loading`,
+/// `PartyPicker`, `CharGen`, `Pregame`, etc.) have no handler.
+pub const fn perform_ability_handled_in(mode: crate::gui::GameMode, base_mode: crate::gui::GameMode) -> bool {
+    matches!(mode, crate::gui::GameMode::Explore | crate::gui::GameMode::Combat)
+        || (matches!(mode, crate::gui::GameMode::Gui)
+            && matches!(base_mode, crate::gui::GameMode::Explore | crate::gui::GameMode::Combat))
+}
+
 /// The ability's shape (`g_abilityTargetShape` 0x00C35F74).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AimShape {

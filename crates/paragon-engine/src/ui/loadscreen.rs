@@ -338,7 +338,6 @@ impl DefaultHints {
                     if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table, row)
                         && let Some(text) = talks.string(strref)
                         && !text.trim().is_empty()
-                        && !text.contains('?')
                     {
                         self.hints.push(text);
                     }
@@ -424,7 +423,7 @@ fn run(
             screen.hint = text;
             script_hint_set = true;
         }
-        // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
+        // Only the Loading scene shows the hint.
         screen.kind = std::mem::take(&mut screen.next);
         // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC, the test at 0x006C6077) and a travel under way
         // (WorldMap +0xA8 non-zero), called by `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A,
@@ -448,11 +447,7 @@ fn run(
             {
                 screen.hint = tip;
             }
-            if screen.hint.contains('?') {
-                screen.text.clear();
-            } else {
-                screen.text.clone_from(&screen.hint);
-            }
+            screen.text.clone_from(&screen.hint);
         } else {
             screen.text.clear();
         }
@@ -820,5 +815,48 @@ mod tests {
         app.world_mut().resource_mut::<LoadScreen>().wait = Some(wait);
         app.update();
         assert!(!app.world().resource::<LoadScreen>().up);
+    }
+
+    #[test]
+    fn load_screen_keeps_hints_containing_question_marks() {
+        use super::{LoadScreenPlugin, ModuleLoaded};
+        use crate::conversation::dialogue::talks::Talks;
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::{GameMode, Interface};
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::world::state::object_table::Objects;
+        use paragon_core::world::worldmap::WorldMap;
+        use paragon_formats::{talk_tables, tlk};
+        use std::sync::Arc;
+
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "core".into(),
+            file: "core".into(),
+            female: false,
+            table: Arc::new(
+                tlk::Table::parse(tlk::encode(&[(100, Some("Low on health? Drink a poultice."))])).unwrap(),
+            ),
+        });
+
+        let mut app = App::new();
+        app.add_plugins(LoadScreenPlugin)
+            .insert_resource(Talks::from_tables(tables))
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<Objects>()
+            .init_resource::<GameModeController>()
+            .init_resource::<Interface>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>();
+        app.world_mut().resource_mut::<Interface>().load_hint = Some(100);
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+
+        let screen = app.world().resource::<LoadScreen>();
+        assert!(screen.up);
+        assert_eq!(screen.text, "Low on health? Drink a poultice.");
     }
 }

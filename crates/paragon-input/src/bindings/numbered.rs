@@ -75,6 +75,8 @@ pub struct Bindings(HashMap<NumberedInput, Vec<Binding>>);
 pub struct Frame {
     /// Stick axes through the same groups and bindings as the buttons.
     pub floats: Vec<(NumberedInput, f32)>,
+    /// Non-zero integer values from the first binding's first key (`Input::IntValue` 0x008924F0).
+    pub ints: Vec<(NumberedInput, i32)>,
     /// The inputs down (`IsDown` 0x00892340).
     pub down: Vec<NumberedInput>,
     /// Each pair-bound input's `AxisPair` (0x00892670).
@@ -161,6 +163,11 @@ impl Bindings {
                 && let Some(Answer::Float(value)) = devices.state(first)
             {
                 frame.floats.push((*input, value));
+            }
+            // Input::IntValue (0x008924F0) reads only the first binding's first key as an integer (`Answer::AsInt`).
+            let int_value = devices.value(first);
+            if int_value != 0 {
+                frame.ints.push((*input, int_value));
             }
             if let Some(second) = second.filter(|s| !s.is_none()) {
                 frame

@@ -30,7 +30,10 @@ pub use module_load::{
     CAMPAIGN_ADD_IN, LoadModuleStep, NEW_GAME_SCREEN, SINGLE_PLAYER_MODULE, START_MENU_MOVIE, load_module,
 };
 pub use registry::{Field, GUI_MESSAGES, GuiMessage, SYSTEM_MESSAGES, bindable, find};
-pub use values::{INT_INDEFINITE, QWORD_INDEFINITE, Value, from_values, int, set_cursor_name, unsigned};
+pub use values::{
+    INT_INDEFINITE, InputStringStream, QWORD_INDEFINITE, Value, from_values, int, parse_istream_bool,
+    parse_set_quickslot_args, set_cursor_name, unsigned,
+};
 
 /// The first word of a message's text: `<path>.<name>`.
 pub fn name_of(message: &str) -> &str {

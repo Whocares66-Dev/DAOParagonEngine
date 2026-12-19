@@ -269,12 +269,21 @@ fn max_character_id(tags: &[Tag<'_>]) -> CharacterId {
     max_id
 }
 
-fn collect_styles_deps(styles: &ShapeStyles, out: &mut Vec<CharacterId>) {
-    for fill in &styles.fill_styles {
+fn collect_fill_and_line_deps(fill_styles: &[FillStyle], line_styles: &[swf::LineStyle], out: &mut Vec<CharacterId>) {
+    for fill in fill_styles {
         if let FillStyle::Bitmap { id, .. } = fill {
             out.push(*id);
         }
     }
+    for line in line_styles {
+        if let FillStyle::Bitmap { id, .. } = line.fill_style() {
+            out.push(*id);
+        }
+    }
+}
+
+fn collect_styles_deps(styles: &ShapeStyles, out: &mut Vec<CharacterId>) {
+    collect_fill_and_line_deps(&styles.fill_styles, &styles.line_styles, out);
 }
 
 fn collect_tag_deps(tag: &Tag<'_>, out: &mut Vec<CharacterId>) {
@@ -300,16 +309,8 @@ fn collect_tag_deps(tag: &Tag<'_>, out: &mut Vec<CharacterId>) {
             }
         }
         Tag::DefineMorphShape(morph) => {
-            for fill in &morph.start.fill_styles {
-                if let FillStyle::Bitmap { id, .. } = fill {
-                    out.push(*id);
-                }
-            }
-            for fill in &morph.end.fill_styles {
-                if let FillStyle::Bitmap { id, .. } = fill {
-                    out.push(*id);
-                }
-            }
+            collect_fill_and_line_deps(&morph.start.fill_styles, &morph.start.line_styles, out);
+            collect_fill_and_line_deps(&morph.end.fill_styles, &morph.end.line_styles, out);
         }
         Tag::DefineButton(b) | Tag::DefineButton2(b) => {
             for rec in &b.records {
@@ -344,12 +345,38 @@ fn lookup_or_alloc(
     })
 }
 
-fn remap_styles(styles: &mut ShapeStyles, map: &mut HashMap<CharacterId, CharacterId>, next_id: &mut CharacterId) {
-    for fill in &mut styles.fill_styles {
+fn remap_fill_and_line_styles(
+    fill_styles: &mut [FillStyle],
+    line_styles: &mut [swf::LineStyle],
+    map: &mut HashMap<CharacterId, CharacterId>,
+    next_id: &mut CharacterId,
+) {
+    for fill in fill_styles {
         if let FillStyle::Bitmap { id, .. } = fill {
             *id = lookup_or_alloc(*id, map, next_id);
         }
     }
+    for line in line_styles {
+        if let FillStyle::Bitmap {
+            id,
+            matrix,
+            is_smoothed,
+            is_repeating,
+        } = line.fill_style()
+        {
+            let remapped = FillStyle::Bitmap {
+                id: lookup_or_alloc(*id, map, next_id),
+                matrix: *matrix,
+                is_smoothed: *is_smoothed,
+                is_repeating: *is_repeating,
+            };
+            *line = line.clone().with_fill_style(remapped);
+        }
+    }
+}
+
+fn remap_styles(styles: &mut ShapeStyles, map: &mut HashMap<CharacterId, CharacterId>, next_id: &mut CharacterId) {
+    remap_fill_and_line_styles(&mut styles.fill_styles, &mut styles.line_styles, map, next_id);
 }
 
 fn remap_tag(
@@ -387,16 +414,8 @@ fn remap_tag(
         }
         Tag::DefineMorphShape(morph) => {
             morph.id = dst_id;
-            for fill in &mut morph.start.fill_styles {
-                if let FillStyle::Bitmap { id, .. } = fill {
-                    *id = lookup_or_alloc(*id, map, next_id);
-                }
-            }
-            for fill in &mut morph.end.fill_styles {
-                if let FillStyle::Bitmap { id, .. } = fill {
-                    *id = lookup_or_alloc(*id, map, next_id);
-                }
-            }
+            remap_fill_and_line_styles(&mut morph.start.fill_styles, &mut morph.start.line_styles, map, next_id);
+            remap_fill_and_line_styles(&mut morph.end.fill_styles, &mut morph.end.line_styles, map, next_id);
         }
         Tag::DefineButton(b) | Tag::DefineButton2(b) => {
             b.id = dst_id;
@@ -617,5 +636,78 @@ mod tests {
             !parsed.tags.iter().any(|t| matches!(t, Tag::ExportAssets(_))),
             "must not emit ExportAssets for an unemittable character"
         );
+    }
+
+    #[test]
+    fn inline_imports_collects_and_remaps_bitmap_line_styles() {
+        let bitmap_fill = FillStyle::Bitmap {
+            id: 7,
+            matrix: swf::Matrix::IDENTITY,
+            is_smoothed: false,
+            is_repeating: false,
+        };
+        let line = swf::LineStyle::new()
+            .with_width(Twips::from_pixels(2.0))
+            .with_fill_style(bitmap_fill);
+        let lib_tags = vec![
+            Tag::DefineBitsLossless(swf::DefineBitsLossless {
+                version: 2,
+                id: 7,
+                format: swf::BitmapFormat::Rgb32,
+                width: 1,
+                height: 1,
+                data: std::borrow::Cow::Borrowed(&[0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]),
+            }),
+            Tag::DefineShape(Box::new(swf::Shape {
+                version: 4,
+                id: 10,
+                shape_bounds: Rectangle::default(),
+                edge_bounds: Rectangle::default(),
+                flags: swf::ShapeFlag::empty(),
+                styles: ShapeStyles {
+                    fill_styles: vec![],
+                    line_styles: vec![line],
+                },
+                shape: vec![],
+            })),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 10,
+                name: SwfStr::from_utf8_str("stroked_shape"),
+            }]),
+            Tag::ShowFrame,
+        ];
+        let lib_bytes = build_swf(&lib_tags);
+
+        let mod_tags = vec![
+            Tag::ImportAssets {
+                url: SwfStr::from_utf8_str("lib.swf"),
+                imports: vec![ExportedAsset {
+                    id: 5,
+                    name: SwfStr::from_utf8_str("stroked_shape"),
+                }],
+            },
+            Tag::ShowFrame,
+        ];
+        let mod_bytes = build_swf(&mod_tags);
+
+        let inlined = inline_imported_assets(&mod_bytes, &mut |url| (url == "lib.swf").then(|| lib_bytes.clone()));
+        let buf = swf::decompress_swf(inlined.as_slice()).expect("decompress");
+        let parsed = swf::parse_swf(&buf).expect("parse");
+
+        let bitmap_id = parsed.tags.iter().find_map(|t| match t {
+            Tag::DefineBitsLossless(b) => Some(b.id),
+            _ => None,
+        });
+        let bitmap_id = bitmap_id.expect("bitmap referenced by LineStyle must be inlined");
+        assert_ne!(bitmap_id, 7, "dependency bitmap must receive a freshly remapped ID");
+
+        let line_bitmap_id = parsed.tags.iter().find_map(|t| match t {
+            Tag::DefineShape(s) if s.id == 5 => match s.styles.line_styles.first()?.fill_style() {
+                FillStyle::Bitmap { id, .. } => Some(*id),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(line_bitmap_id, Some(bitmap_id));
     }
 }

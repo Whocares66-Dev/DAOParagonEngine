@@ -71,6 +71,12 @@ pub(crate) struct Notices<'w, 's> {
     codex: MessageReader<'w, 's, CodexUpdate>,
 }
 
+/// The mode handed to the alert functions that test for the loading mode themselves (`Notifications::AddMoney`
+/// 0x00629690, `AddCodexAlert` 0x00629D00), for a notice whose test was made where the rules raised it, in the mode of
+/// that call (the gold commands, `update_codex_entry`): any mode but the loading one, so that the mode a frame later,
+/// when [`refresh`] takes the notice, drops none and lets none through.
+const RAISED_OUTSIDE_LOADING: paragon_core::gui::GameMode = paragon_core::gui::GameMode::Explore;
+
 /// The localized name on the level-up alert can outlive several frames.
 #[derive(Default)]
 pub(crate) struct LevelUpName {
@@ -103,7 +109,6 @@ pub(crate) fn refresh(
     table: Res<Objects>,
     objects: Query<&Object>,
     mut previous: Local<Vec<ApprovalRecord>>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
@@ -146,11 +151,12 @@ pub(crate) fn refresh(
         tree.alerts.set_level_up(creature, set);
     }
     // The exe's callers of the alert functions: `AddMoney` 0x00629690, `AddTacticsSlotAlert` 0x00629870 and
-    // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0).
-    let mode = *mode.get();
+    // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0). `AddMoney`'s loading-mode test
+    // was made by the gold command that raised the notice, in the mode it ran in (0x00629690 is called inside SETGOLD
+    // and ADDGOLD), so the mode of this later frame is not asked.
     for r in told.alerts.read() {
         match *r {
-            AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
+            AlertRequest::Money(amount) => tree.alerts.add_money(RAISED_OUTSIDE_LOADING, amount),
             AlertRequest::TacticsSlots { creature, gained } => tree.alerts.add_tactics_slot_alert(creature, gained),
             AlertRequest::UberNotification {
                 kind,
@@ -212,9 +218,13 @@ pub(crate) fn refresh(
         tree.alerts.uber_quest_alert(&b.resref, &b.name, b.priority);
     }
     // `AddCodexAlert(resref, 0)` (0x00629D00) and `AddUberCodexAlert(resref, name)` (0x006290E0).
+    // `update_codex_entry` already enforces `mode != GameMode::Loading` at raise time before emitting
+    // `CodexAlert::Entry`, so draining here must not re-gate on a later transition into `Loading`.
     for u in told.codex.read() {
         match u.alert {
-            Some(paragon_core::world::codex::CodexAlert::Entry) => tree.alerts.codex_alert(mode, &u.resref, false),
+            Some(paragon_core::world::codex::CodexAlert::Entry) => {
+                tree.alerts.codex_alert(RAISED_OUTSIDE_LOADING, &u.resref, false);
+            }
             Some(paragon_core::world::codex::CodexAlert::Banner) => {
                 info!("gui: new codex entry {}", u.resref);
                 tree.alerts
@@ -330,5 +340,71 @@ mod tests {
             (1, 0, vec![hero]),
             "only the loaded game's own level-up mark"
         );
+    }
+
+    #[test]
+    fn codex_entry_alert_raised_before_loading_is_not_dropped_by_refresh() {
+        use paragon_core::gui::GameMode;
+        use paragon_core::world::codex::CodexAlert;
+
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, crate::modes::ModesPlugin))
+            .init_resource::<SharedTree>()
+            .init_resource::<Talks>()
+            .init_resource::<crate::ui::portrait::PortraitNames>()
+            .add_systems(Update, refresh);
+        paragon_core::world::World::install(app.world_mut());
+        add_notices(&mut app);
+
+        app.world_mut()
+            .resource_mut::<NextState<GameMode>>()
+            .set(GameMode::Loading);
+        app.world_mut().write_message(CodexUpdate {
+            resref: "cod_crt_darkspawn".into(),
+            was_locked: false,
+            name: 0,
+            alert: Some(CodexAlert::Entry),
+        });
+        app.update();
+
+        // The codex alert is the one that carries the entry's resref (`Alert::SetQuest` in `AddCodexAlert` 0x00629D00).
+        let tree = app.world().resource::<SharedTree>().lock();
+        assert!(
+            tree.alerts.list.iter().any(|a| a.quest_resref == "cod_crt_darkspawn"),
+            "an already raise-time-approved CodexAlert::Entry must survive a subsequent transition into Loading"
+        );
+    }
+
+    /// `Notifications::AddMoney` (0x00629690) tests for the loading mode inside the gold command that calls it, so a
+    /// notice the rules raised (outside the loading mode, the command's own test) is shown though the mode has turned
+    /// to loading by the frame [`refresh`] takes it: the party's one money alert, new, with the amount.
+    #[test]
+    fn a_money_notice_raised_before_loading_is_not_dropped_by_refresh() {
+        use paragon_core::gui::GameMode;
+
+        const AMOUNT: i32 = 25;
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, crate::modes::ModesPlugin))
+            .init_resource::<SharedTree>()
+            .init_resource::<Talks>()
+            .init_resource::<crate::ui::portrait::PortraitNames>()
+            .add_systems(Update, refresh);
+        paragon_core::world::World::install(app.world_mut());
+        add_notices(&mut app);
+
+        app.world_mut()
+            .resource_mut::<NextState<GameMode>>()
+            .set(GameMode::Loading);
+        app.world_mut().write_message(AlertRequest::Money(AMOUNT));
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<GameMode>>().get(),
+            GameMode::Loading,
+            "fixture: the mode is loading in the frame the notice is taken"
+        );
+
+        let tree = app.world().resource::<SharedTree>().lock();
+        let shown: Vec<_> = tree.alerts.list.iter().map(|a| (a.amount, a.new)).collect();
+        assert_eq!(shown, [(AMOUNT, true)], "the money alert, the only alert raised");
     }
 }

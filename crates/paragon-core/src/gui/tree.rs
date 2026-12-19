@@ -316,6 +316,9 @@ pub struct Tree {
     /// (`PartyData::quickbar_locked`, `quickbar_expand`).
     pub quickbar_locked: bool,
     pub quickbar_expand: f32,
+    /// The party's `AutoLevelDefault` (`CCParty` +0x84, the member `CCParty::CCParty` 0x0063A3C0 names beside the
+    /// quickbar's two), as the world holds it (`PartyData::auto_level_default`): false for a new party.
+    pub auto_level_default: bool,
     /// The player's `MapZoom` and `LegendVisible` (`CCPlayer` +0x64, +0x74), as the world holds them.
     pub map_zoom: f32,
     pub legend_visible: bool,
@@ -389,6 +392,8 @@ pub struct Tree {
     /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`:
     /// each slot's argument where `HighlightGuiElement` turned it on.
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],
+    /// Last [`crate::gui::tutorials::TutorialControl::popup_generation`] observed by [`Self::sync_tutorials_popup`].
+    pub tutorials_popup_generation: u64,
 }
 
 impl Tree {
@@ -405,6 +410,21 @@ impl Tree {
         self.floaty_stage = None;
         self.floaty = super::floaty::Batch::default();
         self.floaty_generation = self.floaty_generation.wrapping_add(1);
+    }
+
+    /// Part of `TutorialControl::AddTutorial` (0x00693F10): when a tutorial has been added since the last sync,
+    /// ensures `Screen::PopupLayer` is open (`popup && !popup->shown -> popup->OnShow()`), matching vanilla's
+    /// non-stack show without pushing onto the full-screen stack. Returns whether `Screen::PopupLayer` was reopened.
+    pub fn sync_tutorials_popup(&mut self, generation: u64) -> bool {
+        if generation == self.tutorials_popup_generation {
+            return false;
+        }
+        self.tutorials_popup_generation = generation;
+        if !self.up(super::full_screen::Screen::PopupLayer) {
+            self.full_screens.show(super::full_screen::Screen::PopupLayer);
+            return true;
+        }
+        false
     }
 }
 

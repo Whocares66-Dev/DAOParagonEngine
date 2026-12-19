@@ -154,8 +154,12 @@ pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut 
                 None => log.push(format!("world map: no pin {args}")),
             }
         }
-        // The movie's `FinishScene` sends 1 where a pin's travel closed the scene, else 0, a cancel.
-        "WorldMap.WorldMapClosed" => world_map_closed(game, i32::from(args.trim() == "1")),
+        // `WorldMapClosedMessage::Read` (0x007749C0): reads a full 32-bit integer via `ReadUInt32` (0x004EAC40)
+        // and delivers it as integer 0 of `EVENT_TYPE_WORLDMAP_CLOSED` (0 on missing or unparseable input).
+        "WorldMap.WorldMapClosed" => {
+            let mut stream = crate::gui::panels::messages::InputStringStream::new(args);
+            world_map_closed(game, stream.read_u32().unwrap_or(0) as i32);
+        }
         // The movie has begun to animate the route: the leg's transition, the load waiting on the movie.
         "WorldMap.WorldMapPreTransition" => {
             clear_active_tooltips(t);
@@ -344,11 +348,10 @@ impl crate::gui::tree::Tree {
             ["GUIStatus"] => Some(w.gui_status.to_string()),
             ["GUITravelStatus"] => Some(w.travel_status.to_string()),
             ["LastClickedPinIndex"] => Some(w.last_clicked_pin.to_string()),
-            // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's toggle
-            // button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian reads it in
-            // Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11 of vftable 0x00B15494, the
-            // pointer as an integer, "0" unset) is not what the movie was seen to read once set.
-            ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
+            // `Attribute<MapObject*, PointerMemberLookup>` (WorldMap+0x78, 0x00702175, vftable 0x00B15494): formats
+            // the pointer via `IntegerToECString<T*>` (0x006BF9F0) — `"0"` when NULL, a non-zero decimal integer
+            // string when non-NULL.
+            ["SecondaryMap"] => Some(if w.other.is_some() { "1" } else { "0" }.into()),
             ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
             ["PrimaryMap", "Type"] => Some(w.kind.to_string()),
             ["PrimaryMap", "ResourceName"] => Some(w.resource.clone()),
@@ -438,5 +441,36 @@ mod tests {
         assert_eq!(tree.get("GUITooltips.TooltipText").as_deref(), Some(""));
         assert_eq!(tree.get("GUI.TooltipText").as_deref(), Some(""));
         assert_eq!(tree.get("GUI.Other").as_deref(), Some("keep"));
+    }
+
+    /// `WorldMapClosedMessage::Read` (0x007749C0) parses a full 32-bit integer via `ReadUInt32` (0x004EAC40) and
+    /// passes it directly as integer 0 of `EVENT_TYPE_WORLDMAP_CLOSED`, defaulting to `0` on missing/invalid text.
+    #[test]
+    fn world_map_closed_passes_full_i32_argument() {
+        for (msg, expected) in [
+            ("WorldMap.WorldMapClosed", 0),
+            ("WorldMap.WorldMapClosed 0", 0),
+            ("WorldMap.WorldMapClosed 1", 1),
+            ("WorldMap.WorldMapClosed 2", 2),
+            ("WorldMap.WorldMapClosed -1", -1),
+            ("WorldMap.WorldMapClosed 42", 42),
+            ("WorldMap.WorldMapClosed invalid", 0),
+        ] {
+            let (mut w, _) = campaign();
+            let mut tree = Tree::default();
+            let mut log = Vec::new();
+            assert!(message_with(
+                msg,
+                &mut tree,
+                &mut crate::game::Game::bare(&mut w),
+                &mut log
+            ));
+            let delivered = w.take_raised_now();
+            let closed = delivered
+                .iter()
+                .find(|(_, e)| e.kind == crate::scripting::event_types::world_map::CLOSED)
+                .expect("EVENT_TYPE_WORLD_MAP_CLOSED raised");
+            assert_eq!(closed.1.data.ints(), [expected], "{msg}");
+        }
     }
 }

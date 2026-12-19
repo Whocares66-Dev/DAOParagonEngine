@@ -42,6 +42,7 @@ mod screenshot;
 mod target;
 #[cfg(test)]
 mod tests;
+pub(crate) mod vfx;
 mod view;
 
 pub(crate) use screenshot::{CharGenScreenshot, char_gen_screenshot};
@@ -56,7 +57,11 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<view::View>()
         .add_systems(
             Update,
-            (crate::ui::portrait::read_rig, view::show_page.pipe(view::paperdoll))
+            (
+                crate::ui::portrait::read_rig,
+                view::show_page.pipe(view::paperdoll),
+                vfx::wear_paperdoll_effects,
+            )
                 .chain()
                 .in_set(crate::frame::InterfacePhase::Views),
         );

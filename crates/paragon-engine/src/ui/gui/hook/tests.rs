@@ -189,7 +189,6 @@ fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_ti
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advances: Arc::default(),
         scaleform: None,
     };
 
@@ -251,7 +250,6 @@ fn party_movie() -> (App, Hook, u32, u32) {
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advances: Arc::default(),
         scaleform: None,
     };
     let mut app = App::new();
@@ -971,21 +969,6 @@ fn proof_bridge_hide_gui_scene_requests_the_named_movie_close() {
     assert_eq!(hook.tree.lock().full_screens.take_closed(), [Screen::Inventory]);
 }
 
-/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0 steps the movie while its count is under 2, and `GuiMovie::Step`
-/// 0x0051ADA0 sets the count to 0 after each advance: a third ask waits for the next step, and is taken after it.
-#[test]
-fn advance_frame_allows_two_a_step() {
-    let (_, mut hook, _, _) = party_movie();
-    for _ in 0..3 {
-        hook.fscommand("AdvanceFrame", "");
-    }
-    assert_eq!(hook.advances.lock().unwrap().len(), 2);
-    // The movie's step takes the advances asked (drive_movies), which resets the count.
-    hook.advances.lock().unwrap().clear();
-    hook.fscommand("AdvanceFrame", "");
-    assert_eq!(hook.advances.lock().unwrap().len(), 1);
-}
-
 /// 0x0060ED40 invokes the movie during input dispatch. Capture the actual ActionScript send as
 /// well as the resulting aim so the no-movie fallback cannot make this test pass.
 #[test]
@@ -1222,4 +1205,275 @@ fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection
     app.update();
     let order = rules::rules(app.world()).orders(hero).unwrap().commands.back().unwrap();
     assert_eq!((order.int(0), order.object(1)), (TOME, item));
+}
+
+/// GuiFSCommand::GetGameStateValue_Float (0x00521A40) resolves a numbered input name via
+/// InputNameTable::GetId (0x005206A0, defaulting to id 0 on unknown names) and returns Input::FloatValue.
+#[test]
+fn get_game_state_value_float_returns_numbered_input_value_or_zero() {
+    let (mut app, mut hook, _, _) = party_movie();
+    app.init_resource::<crate::input::Inputs>();
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    assert_eq!(
+        hook.fscommand("GetGameStateValue_Float", "AnalogScrollValue")
+            .map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+    assert_eq!(
+        hook.fscommand("GetGameStateValue_Float", "UnknownInputName")
+            .map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+}
+
+/// GuiFSCommand::GetM2DAValue (0x00520AD0) and GetM2DAValueByIndex (0x00520870) preserve Bool cells as
+/// Flash booleans, index CellColumn::Place directly, and return type-zero defaults when a secondary M2DA
+/// part omits a column.
+#[test]
+fn get_m2da_value_preserves_bool_place_index_and_secondary_part_zero_defaults() {
+    use paragon_formats::gda::hash;
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    fn make_g2da(columns: &[(&str, u8, Type)], rows: &[Vec<(Type, i64)>]) -> Vec<u8> {
+        let mut table = Writer::new("G2DA", "V0.2");
+        let col_tpl = table.add_template(
+            "colm",
+            &[FieldSpec::scalar(10001, Type::U32), FieldSpec::scalar(10999, Type::U8)],
+        );
+        let fields: Vec<_> = columns
+            .iter()
+            .enumerate()
+            .map(|(i, (_, _, ty))| FieldSpec::scalar(10005 + i as u32, *ty))
+            .collect();
+        let row_tpl = table.add_template("rows", &fields);
+        let root = table.root(
+            "gtop",
+            &[
+                FieldSpec::of_struct(10002, col_tpl, LIST),
+                FieldSpec::of_struct(10003, row_tpl, LIST),
+            ],
+        );
+        for (i, col) in table.structs(root, 10002, columns.len()).into_iter().enumerate() {
+            table.u32(col, 10001, hash(columns[i].0));
+            table.u8(col, 10999, columns[i].1);
+        }
+        for (r_idx, r) in table.structs(root, 10003, rows.len()).into_iter().enumerate() {
+            for (c_idx, &(ty, val)) in rows[r_idx].iter().enumerate() {
+                let label = 10005 + c_idx as u32;
+                match ty {
+                    Type::S32 => table.i32(r, label, val as i32),
+                    Type::U8 => table.u8(r, label, val as u8),
+                    Type::F32 => table.f32(r, label, val as f32),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        table.save()
+    }
+
+    let dir = std::env::temp_dir().join(format!("paragon-hook-m2da-bool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let install = Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+    install.add_virtual_file(
+        "test",
+        "m2da_base.gda",
+        crate::scripting::install_data::test_table(
+            &["ID", "Worksheet"],
+            &[&[
+                paragon_formats::gda::Cell::Int(500),
+                paragon_formats::gda::Cell::Text("flags_test".into()),
+            ]],
+        ),
+    );
+    // Virtual files are listed newest first, and the worksheet's first listed part is the one its columns are found
+    // in (`M2DA::FindColumn` 0x004EC0E0): the secondary part is registered before the primary.
+    // Secondary part adds row ID 30 with only 2 columns (omits Extra).
+    install.add_virtual_file(
+        "test",
+        "flags_test_ext.gda",
+        make_g2da(
+            &[("ID", 1, Type::S32), ("Flag", 3, Type::U8)],
+            &[vec![(Type::S32, 30), (Type::U8, 1)]],
+        ),
+    );
+    // Primary part: ID (int), Flag (bool = type 3), Extra (int = type 1).
+    install.add_virtual_file(
+        "test",
+        "flags_test.gda",
+        make_g2da(
+            &[("ID", 1, Type::S32), ("Flag", 3, Type::U8), ("Extra", 1, Type::S32)],
+            &[
+                vec![(Type::S32, 10), (Type::U8, 1), (Type::S32, 99)],
+                vec![(Type::S32, 20), (Type::U8, 0), (Type::S32, 7)],
+            ],
+        ),
+    );
+
+    let (_, mut hook, _, _) = party_movie();
+    hook.install = install;
+    // `GetM2DAValue` reads its column as an unsigned hash (`input.stream >> columnHash`, 0x00520B8A), not a name.
+    let by_hash = |row: i32, column: &str| format!("500 {row} {}", hash(column));
+
+    // Typed M2DA returns Flash Bool, not Number.
+    assert_eq!(
+        hook.fscommand("GetM2DAValue", &by_hash(10, "Flag")).map(|r| r.0),
+        Some(ExternalValue::Bool(true))
+    );
+    assert_eq!(
+        hook.fscommand("GetM2DAValue", &by_hash(20, "Flag")).map(|r| r.0),
+        Some(ExternalValue::Bool(false))
+    );
+    // ByIndex indexes column place directly (place 1 = Flag, place 2 = Extra).
+    assert_eq!(
+        hook.fscommand("GetM2DAValueByIndex", "500 0 1").map(|r| r.0),
+        Some(ExternalValue::Bool(true))
+    );
+    assert_eq!(
+        hook.fscommand("GetM2DAValueByIndex", "500 1 1").map(|r| r.0),
+        Some(ExternalValue::Bool(false))
+    );
+    // Missing Extra field in secondary part (row ID 30, index 2) returns type-zero Int(0), not Null.
+    assert_eq!(
+        hook.fscommand("GetM2DAValue", &by_hash(30, "Extra")).map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+    assert_eq!(
+        hook.fscommand("GetM2DAValueByIndex", "500 2 2").map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+    // Untyped 2DA path still formats Bool as "1"/"0".
+    assert_eq!(
+        hook.fscommand("Get2DAValueByColumnName", "500 10 Flag").map(|r| r.0),
+        Some(ExternalValue::String("1".into()))
+    );
+    assert_eq!(
+        hook.fscommand("Get2DAValueByColumnName", "500 20 Flag").map(|r| r.0),
+        Some(ExternalValue::String("0".into()))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// GuiFSCommand::HideGuiScene (0x0051B840) resolves all 61 scenes via SceneIdByName (0x00523ED0),
+/// not just full-screen stack entries.
+#[test]
+fn hide_gui_scene_closes_non_stack_scenes_and_ignores_unknown_names() {
+    let (_, mut hook, _, _) = party_movie();
+    {
+        let mut t = hook.tree.lock();
+        t.bookback.back_up = true;
+        t.bookback.front_up = true;
+    }
+    hook.fscommand("HideGuiScene", "Loading");
+    assert!(hook.tree.lock().loading_closed);
+    hook.fscommand("HideGuiScene", "Saving");
+    assert!(hook.tree.lock().saving_closed);
+    hook.fscommand("HideGuiScene", "BookBack");
+    assert!(!hook.tree.lock().bookback.back_up);
+    hook.fscommand("HideGuiScene", "BookFront");
+    assert!(!hook.tree.lock().bookback.front_up);
+    hook.fscommand("HideGuiScene", "Quickbar");
+    assert_eq!(
+        hook.tree.lock().invokes.last(),
+        Some(&paragon_core::gui::tree::Invoke::new(
+            "quickbar",
+            "_root",
+            "FinishSceneFromGame"
+        ))
+    );
+    let before = hook.tree.lock().invokes.len();
+    hook.fscommand("HideGuiScene", "NoSuchScene");
+    assert_eq!(hook.tree.lock().invokes.len(), before);
+}
+
+/// GuiExternal::GetAbilityAttributes (0x00714570) resolves Party.Members, SelectedChar, QuickSlots,
+/// and PartyBackpackView AbilityInstance paths in addition to CharGenCreature/GUI.SelectedChar chains.
+#[test]
+fn get_ability_attributes_resolves_party_member_quickslot_and_backpack_paths() {
+    use paragon_core::gui::views::{ChainView, Slot};
+
+    let (_, mut hook, _, _) = party_movie();
+    {
+        let mut t = hook.tree.lock();
+        let mut chain = ChainView::default();
+        chain.entry.id = 101;
+        chain.entry.use_type = 2;
+        chain.entry.icon = "ico_spell".into();
+        chain.entry.gui_type = 5;
+        chain.entry.prereq = 100;
+        chain.entry.state = 1;
+        t.chains.insert(2, vec![chain]);
+
+        let mut slot = Slot {
+            ability: 202,
+            icon: "ico_quick".into(),
+            error: 3,
+            ..Slot::default()
+        };
+        slot.columns.insert("UseType", 1.0);
+        slot.columns.insert("GUIType", 4.0);
+        slot.columns.insert("PrereqAbility", 200.0);
+        // The fixture's refresh sized the bar's list to `QUICKSLOTS` empty slots: both lists are replaced whole.
+        t.slots = vec![slot.clone(), Slot::default()]; // empty slot -> Undefined
+        t.backpack_instances = vec![Some(slot)];
+    }
+
+    assert_eq!(
+        hook.external(
+            "GetAbilityAttributes",
+            &[ExternalValue::String("Party.Members.0.Stats.SpellChains.0".into())]
+        ),
+        ExternalValue::List(vec![
+            ExternalValue::Number(101.0),
+            ExternalValue::Number(2.0),
+            ExternalValue::String("ico_spell".into()),
+            ExternalValue::Number(5.0),
+            ExternalValue::Number(100.0),
+            ExternalValue::Number(1.0),
+        ])
+    );
+
+    let expected_slot = ExternalValue::List(vec![
+        ExternalValue::Number(202.0),
+        ExternalValue::Number(1.0),
+        ExternalValue::String("ico_quick".into()),
+        ExternalValue::Number(4.0),
+        ExternalValue::Number(200.0),
+        ExternalValue::Number(3.0),
+    ]);
+    for path in [
+        "GUI.SelectedChar.Stats.QuickSlots.0",
+        "SelectedChar.Stats.QuickSlots.0",
+        "Party.Members.0.Stats.QuickSlots.0",
+        "GUIInventory.PartyBackpackView.0.AbilityInstance",
+    ] {
+        assert_eq!(
+            hook.external("GetAbilityAttributes", &[ExternalValue::String(path.into())]),
+            expected_slot,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        hook.external(
+            "GetAbilityAttributes",
+            &[ExternalValue::String("GUI.SelectedChar.Stats.QuickSlots.1".into())]
+        ),
+        ExternalValue::Undefined
+    );
+}
+
+/// GuiFSCommand::HasAchievement (0x007163D0) tokenizes the first whitespace-delimited word and always
+/// returns a Bool (false when no world is lent).
+#[test]
+fn has_achievement_trims_token_and_always_returns_bool() {
+    let (_, mut hook, _, _) = party_movie();
+    assert_eq!(
+        hook.fscommand("HasAchievement", "  ACH_TEST  ignored_trailing  ")
+            .map(|r| r.0),
+        Some(ExternalValue::Bool(false))
+    );
 }

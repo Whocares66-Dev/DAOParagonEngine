@@ -606,3 +606,19 @@ fn perform_ability_message_gui_0x00718110_an_aim_the_order_begins_counts() {
     assert!(!gui_order(&mut w, begun(&performed), Some(friend)));
     assert_eq!(crate::game::party::selection::selection(&w), [caster, friend]);
 }
+
+/// Only `Explore`, `Combat`, and `Gui` over an `Explore`/`Combat` base mode register/forward `PerformAbilityMessage`.
+#[test]
+fn perform_ability_handled_in_accepts_only_explore_combat_and_gui_over_them() {
+    use crate::gui::GameMode::{CharGen, Combat, Cutscene, Dead, Dialog, Explore, Gui, Loading, PartyPicker, Pregame};
+
+    assert!(perform_ability_handled_in(Explore, Explore));
+    assert!(perform_ability_handled_in(Combat, Combat));
+    assert!(perform_ability_handled_in(Gui, Explore));
+    assert!(perform_ability_handled_in(Gui, Combat));
+
+    for mode in [Dialog, Cutscene, Dead, Loading, PartyPicker, CharGen, Pregame] {
+        assert!(!perform_ability_handled_in(mode, Explore), "{mode:?}");
+        assert!(!perform_ability_handled_in(Gui, mode), "Gui over {mode:?}");
+    }
+}

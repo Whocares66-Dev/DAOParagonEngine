@@ -287,7 +287,12 @@ fn unselect_scene(status: i32) -> (World, Tree, u32) {
     world.interface_mut().party_picker = status;
     let t = Tree {
         picker: Some(PickerView {
-            chosen: vec![world.hero(), follower],
+            chosen: vec![
+                world.hero(),
+                follower,
+                crate::game_modes::screens::PICKER_FREE,
+                crate::game_modes::screens::PICKER_FREE,
+            ],
             locked: vec![world.hero()],
             ..Default::default()
         }),
@@ -315,10 +320,26 @@ fn unselect_clicks_only_when_it_leaves_the_party_unchanged() {
         let chosen = &t.picker.as_ref().unwrap().chosen;
         if removed {
             assert!(t.gui_sounds.is_empty());
-            assert_eq!(chosen.as_slice(), [world.hero()]);
+            assert_eq!(
+                chosen.as_slice(),
+                [
+                    world.hero(),
+                    crate::game_modes::screens::PICKER_FREE,
+                    crate::game_modes::screens::PICKER_FREE,
+                    crate::game_modes::screens::PICKER_FREE,
+                ]
+            );
         } else {
             assert_eq!(t.gui_sounds, [0x40]);
-            assert_eq!(chosen.as_slice(), [world.hero(), follower]);
+            assert_eq!(
+                chosen.as_slice(),
+                [
+                    world.hero(),
+                    follower,
+                    crate::game_modes::screens::PICKER_FREE,
+                    crate::game_modes::screens::PICKER_FREE,
+                ]
+            );
         }
     }
 }
@@ -336,7 +357,15 @@ fn clear_party_picker_0x00767230_is_handled_and_clicks_per_slot_left_alone() {
             &mut Vec::new()
         ));
         assert_eq!(t.gui_sounds, vec![0x40; clicks]);
-        assert_eq!(t.picker.as_ref().unwrap().chosen.len(), left);
+        let chosen = &t.picker.as_ref().unwrap().chosen;
+        assert_eq!(chosen.len(), crate::game_modes::screens::PICKER_MOST);
+        assert_eq!(
+            chosen
+                .iter()
+                .filter(|&&c| c != crate::game_modes::screens::PICKER_FREE)
+                .count(),
+            left
+        );
     }
 }
 
@@ -405,4 +434,92 @@ fn nothing_is_made_current_before_the_stage_is_read() {
     assert!(previous.is_none());
     assert_eq!(frame.0, ["da_bloom"]);
     assert_eq!(frame.1, Some("cc_camp"));
+}
+
+/// `GameModePartyPicker::ApplyPartyChanges` (0x00766C10) iterates all stage entries (`picker.entries`, sorted by sort
+/// key) rather than a `partypicker.gda`-filtered subset: a pool companion absent from `partypicker.gda` (key
+/// `i32::MAX`) still receives `PARTYMEMBER_DROPPED` and `FOLLOWER_STATE_AVAILABLE` when unchosen.
+#[test]
+fn submit_drops_unchosen_pool_member_absent_from_partypicker_table() {
+    use crate::game::party::membership::{ACTIVE, AVAILABLE, follower_state, set_follower_state};
+    use crate::game_modes::screens::{PARTYMEMBER_DROPPED, PICKER_FREE};
+    use crate::world::state::object::ObjectType;
+
+    let mut world = World::default();
+    let area = world.module();
+    let hero = world.hero();
+    let unlisted = world.add(ObjectType::Creature, "custom_mod_npc", "Custom", area, Vec3::ZERO);
+    let listed = world.add(ObjectType::Creature, "alistair", "Alistair", area, Vec3::ZERO);
+    set_follower_state(&mut world, unlisted, ACTIVE);
+    set_follower_state(&mut world, listed, ACTIVE);
+
+    let mut t = Tree {
+        picker: Some(PickerView {
+            chosen: vec![hero, PICKER_FREE, PICKER_FREE, PICKER_FREE],
+            locked: vec![hero],
+            order: vec!["alistair".into()],
+            entries: vec![
+                PickerStageEntry {
+                    creature: hero,
+                    hero: true,
+                    key: 0,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+                PickerStageEntry {
+                    creature: unlisted,
+                    hero: false,
+                    key: i32::MAX,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+                PickerStageEntry {
+                    creature: listed,
+                    hero: false,
+                    key: 1,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(submit(&mut t, &mut world));
+    let dropped: Vec<u32> = world
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == PARTYMEMBER_DROPPED)
+        .filter_map(|(_, e)| e.data.objects().first().copied())
+        .collect();
+    assert_eq!(dropped, [listed, unlisted]);
+    assert_eq!(follower_state(&world, unlisted), AVAILABLE);
+    assert_eq!(follower_state(&world, listed), AVAILABLE);
+}
+
+/// `PartyPicker.SelectedPartyMember` holds four fixed slots (`0xFFFFFFFF` when empty): `PICKER_FREE` slots and
+/// indices >= 4 resolve to `None` (`g_nullAttribute`), while occupied slots return their creature fields.
+#[test]
+fn selected_party_member_empty_slots_resolve_to_none() {
+    use crate::game_modes::screens::PICKER_FREE;
+
+    let mut view = PickerView {
+        chosen: vec![10, PICKER_FREE, 20, PICKER_FREE],
+        ..Default::default()
+    };
+    view.names
+        .insert(10, ("Hero".into(), "player".into(), Some("p10".into()), 1));
+    view.names
+        .insert(20, ("Morrigan".into(), "morrigan".into(), Some("p20".into()), 2));
+
+    assert_eq!(view.get(&["SelectedPartyMember", "0", "ID"]).as_deref(), Some("10"));
+    assert_eq!(view.get(&["SelectedPartyMember", "0", "Name"]).as_deref(), Some("Hero"));
+    assert_eq!(view.get(&["SelectedPartyMember", "1", "ID"]), None);
+    assert_eq!(view.get(&["SelectedPartyMember", "1", "Portrait"]), None);
+    assert_eq!(view.get(&["SelectedPartyMember", "2", "ID"]).as_deref(), Some("20"));
+    assert_eq!(view.get(&["SelectedPartyMember", "3", "ID"]), None);
+    assert_eq!(view.get(&["SelectedPartyMember", "4", "ID"]), None);
 }

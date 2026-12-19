@@ -30,7 +30,18 @@ impl PickerView {
         use std::fmt::Write;
         match rest {
             ["SelectedPartyMember", n, tail @ ..] => {
-                let id = *self.chosen.get(index(n)?)?;
+                let idx = index(n)?;
+                if idx >= crate::game_modes::screens::PICKER_MOST {
+                    return None;
+                }
+                let id = self
+                    .chosen
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(crate::game_modes::screens::PICKER_FREE);
+                if id == crate::game_modes::screens::PICKER_FREE {
+                    return None;
+                }
                 let (name, tag, portrait, tint) = self.names.get(&id)?;
                 match tail {
                     [] | ["ID"] => Some(id.to_string()),
@@ -41,6 +52,11 @@ impl PickerView {
                     _ => None,
                 }
             }
+            // Left: the list's own text. The exe's is empty whatever the slots hold (an array attribute's `GetText`,
+            // SmartData/Attribute.h), and its observers are told of a choice by the list's notice (`NotifyObservers`
+            // after the slot's write in `SelectEntry` 0x00766040 and `DeselectEntry` 0x007661B0). The picker's lists
+            // send no notice here (they are no `crate::gui::tree::lists::List`), so the four slots' ids, a free one
+            // `PICKER_FREE`'s, are the text an observer of the list sees change.
             ["SelectedPartyMember"] => Some(join_comma(&self.chosen, |out, id| write!(out, "{id}"))),
             ["LockedPartyMembers", n] => self.locked.get(index(n)?).map(u32::to_string),
             ["LockedPartyMembers"] => Some(self.locked.len().to_string()),
@@ -118,8 +134,16 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
                 return true;
             }
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the exit.
-            let offered = crate::game_modes::screens::picker_offered(world, &picker.order);
-            crate::game_modes::screens::picker_submit(world, &offered, &picker.chosen);
+            // `GameModePartyPicker::ApplyPartyChanges` (0x00766C10) iterates all stage entries (`this->entries`,
+            // sorted by sort key in `SortAndPlaceEntries`), not a `partypicker.gda`-filtered subset.
+            let entries: Vec<u32> = if picker.entries.is_empty() {
+                crate::game_modes::screens::picker_pool(world)
+            } else {
+                let mut indices: Vec<usize> = (0..picker.entries.len()).collect();
+                indices.sort_by_key(|&i| picker.entries[i].key);
+                indices.into_iter().map(|i| picker.entries[i].creature).collect()
+            };
+            crate::game_modes::screens::picker_submit(world, &entries, &picker.chosen);
             handle_message_exit_party_picker_message(t);
         }
         // Escape raises no event at all (DAOLib PARTY.md:403).

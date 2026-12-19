@@ -1,6 +1,51 @@
 use super::super::openers::{flag, index, with_parts};
 use crate::gui::tree::Tree;
-use crate::world::plots::journal::Journal;
+use crate::gui::views::QuestView;
+use crate::world::plots::journal::{Journal, JournalEntry, TalkText};
+use crate::world::state::object::TlkString;
+
+/// The text of one of the journal's `LocString`s, kept as its string id (none where it has none) and its own text
+/// ("" for none): [`TlkString::get_text`]'s. A string with a text of its own is a literal (a save's, read whole by
+/// `TlkString::ReadFromStruct` 0x0062ED60, which sets it resolved through `LocString::SetText` 0x004D1BB0), shown as
+/// it is whatever its id; else the id's text in the talk table, `string` (empty for an id no table has); empty with
+/// neither.
+fn loc_text(strref: Option<u32>, own: &str, string: TalkText) -> String {
+    TlkString {
+        // The exe's dword, as the object's name keeps it: the id of none (0xFFFFFFFF) is -1.
+        strref: strref.map(|id| id as i32),
+        text: (!own.is_empty()).then(|| own.to_owned()),
+    }
+    .get_text(|id| Some(string(id)))
+}
+
+/// A quest as the journal's movie reads it (`Journal.PlotList.<n>.*`, `CompletedPlots` and `ActivePlot` alike): the
+/// entry's nine attributes (`JournalEntry::JournalEntry` 0x006EBD60 names them). `Name` and `Description` are the
+/// texts of the entry's two `LocString`s ([`loc_text`]): a save's own text is shown where the entry holds one, not
+/// its string id's. A name left with no text is the plot's resref, the literal `SetPlotFlag` (0x0075F7E0) gives the
+/// name of every entry it files for a plot whose name has no text (`name.SetText(resref)`, 0x0075FE83..0x0075FEAC),
+/// and the name [`Journal::complete_plot`] answers.
+pub fn quest_view(entry: &JournalEntry, string: TalkText) -> QuestView {
+    let name = loc_text(entry.title, &entry.title_string, string);
+    QuestView {
+        resref: entry.resref.clone(),
+        parent: entry.parent.clone(),
+        group: entry.group.clone(),
+        name: if name.is_empty() { entry.resref.clone() } else { name },
+        description: loc_text(entry.text, &entry.text_string, string),
+        completed: entry.completed,
+        updated: entry.updated,
+        area: entry.area.clone(),
+        offer_id: entry.offer_id.clone(),
+    }
+}
+
+/// The journal's story text as its two readers show it: a save's record of the story (`SaveGame::WriteMetadata`
+/// 0x00648110 writes `storyText.GetText()`) and the loading screen's `LoadingText`, which `Journal::ReadFromSave`
+/// (0x006F7290) hands the whole string as it ends. The `LocString` at +0x1A4 read by [`loc_text`]: a save's own text
+/// where the journal holds one, else its string id's, empty where no story was set.
+pub fn story_text(journal: &Journal, string: TalkText) -> String {
+    loc_text(Some(journal.story_text), &journal.story_text_string, string)
+}
 
 /// The journal's lists as its movie reads them below the root `Journal` (the party's journal, `CJournal`): the quests
 /// active and completed, their groups, the codex, and the conversation history. A list's own text is empty; it tells

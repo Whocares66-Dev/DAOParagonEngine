@@ -61,7 +61,7 @@ pub(in crate::ui::gui) fn script_screen_asks(
             }
             let t = tree.lock();
             needs_chains = matches!(t.full_screens.base(), Screen::Skills | Screen::SpellsTalents)
-                .then(|| t.members.get(t.selected).map(|m| m.id))
+                .then(|| t.screens_creature())
                 .flatten();
         }
     }
@@ -87,10 +87,7 @@ pub(crate) fn full_screen_shown(
     talks: &Talks,
     screen: Screen,
 ) {
-    let selected = {
-        let t = tree.lock();
-        t.members.get(t.selected).map(|m| m.id)
-    };
+    let selected = tree.lock().screens_creature();
     if let Some(creature) = selected {
         abilities_chains(tree, world, install, cache, talks, creature);
     }

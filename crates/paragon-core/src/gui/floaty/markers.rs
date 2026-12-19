@@ -1,4 +1,4 @@
-use super::{Choices, FloatyLayer, Frame, in_world, is_within_camera_range, plot_icon_of};
+use super::{Choices, FloatyLayer, Frame, is_within_camera_range, plot_icon_of};
 use crate::game::cast::wants_action_bar;
 use crate::game::party::selection;
 use crate::gui::floaty_stats;
@@ -41,20 +41,16 @@ impl FloatyLayer {
     ///   changes, and to all as the area does and as the layer is shown ([`FloatyLayer::on_show`] 0x00725200).
     pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, options: &Choices) {
         let w = f.world();
-        // Gone, or out of the world: its floaties go (`~CCObject`).
-        // Offscreen indicator arrows (`OffscreenIndicatorFloaty::Update` 0x00765210) do not depend on the
-        // object's visible byte (+0x1AC), so LOD-hidden distant party members keep their arrows until the
-        // object is actually destroyed or removed from the party (avoiding per-frame destroy/recreate churn).
+        // Gone (`~CCObject` 0x0069A140 -> `FloatyLayer::RemoveFloatiesOfOwner` 0x0063DD70): its floaties go.
+        // Visibility/LOD hide (`CCObject::SetVisible` 0x0069A950) updates only plot and interaction markers
+        // below, never destroying active damage messages, barks, action bars, or offscreen indicators.
         // Remove an owner's floaties together, in order of the owner's first floaty ID.
         let mut start = Unbounded;
-        while let Some((id, owner)) = self.floaties.range((start, Unbounded)).find_map(|(&id, x)| {
-            let gone = if x.kind == super::Kind::Offscreen {
-                w.get(x.owner).is_none()
-            } else {
-                !in_world(f, x.owner)
-            };
-            gone.then_some((id, x.owner))
-        }) {
+        while let Some((id, owner)) = self
+            .floaties
+            .range((start, Unbounded))
+            .find_map(|(&id, x)| w.get(x.owner).is_none().then_some((id, x.owner)))
+        {
             self.remove_owner(owner);
             start = Excluded(id);
         }

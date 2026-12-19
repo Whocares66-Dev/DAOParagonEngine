@@ -321,17 +321,24 @@ fn publish_quickslot_reasons(f: &mut Game<'_>, o: u32, tag: &mut SlotTag) {
     let mut errors = std::mem::take(&mut bar.errors);
     let world: &World = f.world;
     let bar = &world.interface().quickbars[&o];
-    // SetInstanceError skips item slots without a matching instance.
+    // `SetInstanceError` (0x0062AFD0) resolves via `FindInstance` / `FindInList` (0x0062A300): case-insensitive tag
+    // lookup where an empty tag matches the ability's first item instance, skipping item slots without an instance.
     for key in bar.current_slots() {
         let slot = &bar.slots[&key];
-        if slot.tag.is_empty()
-            || crate::game::party::item_abilities::instance_of(world, o, slot.ability, &slot.tag).is_some()
-        {
-            let key: &dyn ErrorKey = &(slot.ability, slot.tag.as_str());
-            if let Some(reason) = errors.get_mut(key) {
+        let resolved_tag = crate::game::party::item_abilities::instance_of(world, o, slot.ability, &slot.tag)
+            .map(|inst| inst.tag.as_str())
+            .or_else(|| slot.tag.is_empty().then_some(""));
+        if let Some(resolved_tag) = resolved_tag {
+            let exact: &dyn ErrorKey = &(slot.ability, resolved_tag);
+            if let Some(reason) = errors.get_mut(exact) {
+                *reason = slot.reason;
+            } else if let Some((_, reason)) = errors
+                .iter_mut()
+                .find(|((a, t), _)| *a == slot.ability && t.eq_ignore_ascii_case(resolved_tag))
+            {
                 *reason = slot.reason;
             } else {
-                errors.insert((slot.ability, slot.tag.clone()), slot.reason);
+                errors.insert((slot.ability, resolved_tag.to_owned()), slot.reason);
             }
         }
     }

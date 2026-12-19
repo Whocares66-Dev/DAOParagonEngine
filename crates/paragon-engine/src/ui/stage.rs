@@ -40,7 +40,6 @@ use crate::creature::clip_events::ClipEventCrossed;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{ClipCache, Performer};
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{AreaToShow, figures::Paperdoll};
@@ -272,24 +271,39 @@ fn open_creation(
     commands.queue(move |world: &mut World| start_creation(world, &install, hero));
 }
 
-/// Creation's opening on the rules' world, as [`open_creation`] has it run when the screen opens: the hero dressed as
-/// default_player and CHARGEN_START raised.
+/// Creation's opening on the rules' world, as [`open_creation`] has it run when the screen opens: ensures a brand-new
+/// hero not yet in the party pool has `default_player.utc`'s template items and state without overwriting an already
+/// customized in-game character. `EVENT_TYPE_CHARGEN_START` (44) is delivered solely when `chargen.gfx` sends
+/// `GUICharGen.CharGenStart` (0x00736680).
 pub(crate) fn start_creation(world: &mut World, install: &paragon_assets::Index, hero: u32) {
-    dress_as_default_player(paragon_core::world::World::from_ecs_mut(world), install, hero);
-    let started = rules::with_scripts(world, |rules, install, cache, talks| {
-        crate::scripting::chargen::chargen_event(
-            rules,
-            install,
-            cache,
-            talks,
-            paragon_core::game_modes::chargen::CHARGEN_START,
-            vec![0],
-            Vec::new(),
-        )
-    });
-    if let Some(Err(e)) = started {
-        warn!("character creation: {e}");
+    let rules = paragon_core::world::World::from_ecs_mut(world);
+    if !paragon_core::game::party::membership::in_pool(rules, hero) {
+        dress_as_default_player(rules, install, hero);
     }
+}
+
+/// Character creation's lists as the install has them (`chargenmorphcfg.xml`; `CharGenMorphConfig::Load` 0x00802290
+/// makes the lists even with no file, each then of one empty name).
+fn morph_config(install: &paragon_assets::Index) -> paragon_assets::MorphConfig {
+    let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
+        warn!("character creation: chargenmorphcfg.xml: {e}");
+        Vec::new()
+    });
+    paragon_assets::MorphConfig::load(&bytes)
+}
+
+/// The head preset the paperdoll's refresh loads for a hero of `race` and `gender` that has no head of its own
+/// (`GUIPaperdoll::Refresh` 0x007B8470 with its second argument set): the Preset slider put at 0 and the entry there of
+/// the `heads` list of the hero's race and gender (`cfg->headPresets[GetHeroRaceGenderIndex()]`), so a config that
+/// lists another head first gives that one. The name is a resource's, found in any letter case (`Resources::Find` in
+/// `LoadHeadPresetByName` 0x0080AB80); a name no resource has, the empty one of a list with no entries among them,
+/// loads nothing there and the head stays the model's own.
+fn first_head_preset(config: &paragon_assets::MorphConfig, race: i32, gender: i32) -> String {
+    let heads = config.list(
+        "heads",
+        paragon_core::gui::panels::appearance::race_gender(race, gender),
+    );
+    paragon_core::game_modes::chargen::gui_char_gen::preset_name(heads, 0.0).to_ascii_lowercase()
 }
 
 /// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they
@@ -304,25 +318,32 @@ fn keep_figure(
     effects: Query<&Effects>,
     figures: Query<(Entity, &Paperdoll)>,
     mut commands: Commands,
+    mut config: Local<Option<paragon_assets::MorphConfig>>,
 ) {
     if !stage.was_open {
         for (old, _) in &figures {
             commands.entity(old).despawn();
         }
+        // Read again the next time creation opens (`GUICharGen`'s paperdoll is made anew with the screen).
+        *config = None;
         return;
     }
     let world = paragon_core::world::World::from_ecs(world);
     let mut look = crate::creature::character::hero_look(world);
-    // Part of `GUIPaperdoll::Refresh` (0x007B8470): a hero with no head of its own stands in the race and gender's
-    // first preset, which the refresh builds the figure's head from.
+    // A hero with no head of its own stands in the race and gender's first preset, which the refresh builds the
+    // figure's head from.
     if let (Some(look), Some(c)) = (look.as_mut(), world.creature(world.hero()))
         && look.head_morph.is_empty()
     {
-        look.head_morph =
-            paragon_core::animation::character::hero_preset(Some(c.identity.race), Some(c.identity.gender));
+        let config = config.get_or_insert_with(|| morph_config(&install.0));
+        look.head_morph = first_head_preset(config, c.identity.race, c.identity.gender);
     }
+    let has_saved_morph = morphs.as_deref().is_some_and(|m| {
+        paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph(Some(m.hero_morph_bytes()))
+    });
     if let Some((old, figure)) = figures.iter().next() {
-        if figure.look == look && !morphs.is_some_and(|m| m.is_changed()) {
+        let morph_changed = morphs.as_ref().is_some_and(DetectChanges::is_changed);
+        if !morph_changed && (figure.look == look || has_saved_morph) {
             return;
         }
         commands.entity(old).despawn();
@@ -640,6 +661,51 @@ mod tests {
     use super::*;
     use paragon_core::gui::GameMode;
     use paragon_core::world::{World as Rules, area_list::ModuleLists};
+
+    /// When the paperdoll is refreshed for a hero with no head of its own, the paperdoll shall load entry 0 of the
+    /// `heads` list of the hero's race and gender in `chargenmorphcfg.xml`, whatever that entry is named, and nothing
+    /// where the list has no entry. [GUIPaperdoll::Refresh 0x007B8470: `headPresets[GetHeroRaceGenderIndex()]` at the
+    /// Preset slider's 0; GetRaceGenderIndex 0x007FDCA0; LoadHeadPresetByName 0x0080AB80]
+    #[test]
+    fn the_first_head_preset_is_entry_0_of_the_race_and_genders_list() {
+        const DWARF: i32 = 1;
+        const ELF: i32 = 2;
+        const HUMAN: i32 = 3;
+        const MALE: i32 = 1;
+        const FEMALE: i32 = 2;
+        let config = paragon_assets::MorphConfig::load(
+            br#"<morph_config>
+                <heads>
+                    <human_male><resource name="Mod_HM_First.mop"/><resource name="HM_CPS_P01.mop"/></human_male>
+                    <human_female><resource name="HF_CPS_P01.mop"/></human_female>
+                    <dwarf_female><resource name="DF_Mod.mop"/><resource name="DF_CPS_P01.mop"/></dwarf_female>
+                    <elf_male><resource name="EM_CPS_P02.mop"/></elf_male>
+                </heads>
+            </morph_config>"#,
+        );
+        // (race, gender, the preset loaded)
+        let cases = [
+            (HUMAN, MALE, "mod_hm_first.mop"),
+            (HUMAN, FEMALE, "hf_cps_p01.mop"),
+            (DWARF, FEMALE, "df_mod.mop"),
+            (ELF, MALE, "em_cps_p02.mop"),
+            // A list the file leaves out has the one empty name.
+            (DWARF, MALE, ""),
+            (ELF, FEMALE, ""),
+            // Any racial type but dwarf and elf reads the human lists.
+            (0, MALE, "mod_hm_first.mop"),
+        ];
+        for (race, gender, preset) in cases {
+            assert_eq!(
+                first_head_preset(&config, race, gender),
+                preset,
+                "race {race}, gender {gender}"
+            );
+        }
+        // With no file every list is of one empty name: no preset for anyone.
+        let none = paragon_assets::MorphConfig::load(&[]);
+        assert_eq!(first_head_preset(&none, HUMAN, MALE), "");
+    }
 
     #[test]
     fn a_queued_movie_closes_creation_and_releases_its_stage() {

@@ -58,7 +58,7 @@ pub(super) fn abilities_chains(
         let t = tree.lock();
         match t.full_screens.base() {
             Screen::Skills => 3,
-            Screen::SpellsTalents => match t.members.iter().find(|m| m.id == creature) {
+            Screen::SpellsTalents => match t.creature(creature) {
                 Some(m) if m.class_has_mana => 2,
                 Some(_) => 1,
                 None => return,

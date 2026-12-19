@@ -13,9 +13,9 @@
 //!
 //! The driver stands for the game mode itself: the exe has one current mode and only its update touches the rig; these
 //! screens and scenes are not each a game mode here yet. [`apply_pose`] then gives the rig's place, orientation and
-//! field of view to the camera's `Transform` and `Projection`, before the transforms are propagated, turned by the
-//! rig's shake (`CClientExoApp::FrameUpdate` 0x005D7560). Nothing else writes the camera while a driver other than
-//! [`CameraDriver::Free`] holds it.
+//! field of view to the camera's `Transform` and `Projection`, in the mode's update and so before the interface's,
+//! turned by the rig's shake (`CClientExoApp::FrameUpdate` 0x005D7560). Nothing else writes the camera while a driver
+//! other than [`CameraDriver::Free`] holds it, and [`keep_free_pose`] keeps the free camera's pose for its return.
 //!
 //! A conversation saves the rig's pose as it begins and puts it back as it ends (`GameModeDialog::Enter` 0x0068FE40,
 //! `Leave` 0x006910D0); the explore controller, back in its mode, then places the rig again. Cuts, dialogue shots and
@@ -141,37 +141,59 @@ pub(super) fn resolve_driver(
     }
 }
 
-/// Gives the rig's pose to the scene's camera, where a mode wrote one this frame. A driver that took the camera from
-/// the free one gives it back as the free one returns.
+/// A driver that takes the scene's camera from the free one keeps the pose it found, and the free one has it back as
+/// it returns. Once a frame, as the driver is resolved and before any pose of the frame is applied: the pose kept is
+/// the free camera's own.
+pub(super) fn keep_free_pose(
+    driver: Res<CameraDriver>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
+    mut before: Local<(CameraDriver, Option<Pose>)>,
+) {
+    let (was, saved) = &mut *before;
+    if *was == *driver {
+        return;
+    }
+    if driver.borrows() && !was.borrows() {
+        *saved = cameras.iter().next().and_then(|(at, projection)| match projection {
+            Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
+            _ => None,
+        });
+    } else if !driver.borrows()
+        && let Some(found) = saved.take()
+        && *driver == CameraDriver::Free
+    {
+        for (mut at, mut projection) in &mut cameras {
+            *at = found.at;
+            if let Projection::Perspective(p) = projection.as_mut() {
+                p.fov = found.fov;
+            }
+        }
+    }
+    *was = *driver;
+}
+
+/// Gives the rig's pose to the scene's camera, where a mode wrote one since the last time it was given
+/// (`CClientExoApp::FrameUpdate` 0x005D7560, after `GameModeController::Update`: `SetPositionOrientation` and
+/// `SetFieldOfView` on the scene's camera, 0x005D76ED on). It keeps nothing between runs, so it runs wherever a mode's
+/// camera work ends: after the rig's update in the mode's update, and again after the modes that place the rig once
+/// the frame's clips are posed ([`crate::camera::CameraSystems`]).
+///
+/// The scene's camera is a root entity (`app::viewer::spawn_camera`), so its place in the world is its `Transform`:
+/// the `GlobalTransform` is written with it, and what projects through the camera later in the frame (the floaties,
+/// the map's cone) reads this frame's pose, as the exe's `UpdateGUI` (0x005D5460) reads the camera `FrameUpdate` has
+/// just placed. Left to Bevy's own update, after the frame's `Update`: the camera's projection matrix, so a field of
+/// view changed this frame projects for those readers from the next.
 pub(super) fn apply_pose(
     driver: Res<CameraDriver>,
     mut game: ResMut<GameCamera>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
-    mut before: Local<(CameraDriver, Option<Pose>)>,
+    mut cameras: Query<
+        (&mut Transform, &mut GlobalTransform, &mut Projection),
+        With<crate::render::render_path::PathCamera>,
+    >,
 ) {
     let written = game.written;
     if written {
         game.written = false;
-    }
-    let (was, saved) = &mut *before;
-    if *was != *driver {
-        if driver.borrows() && !was.borrows() {
-            *saved = cameras.iter().next().and_then(|(at, projection)| match projection {
-                Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
-                _ => None,
-            });
-        } else if !driver.borrows()
-            && let Some(found) = saved.take()
-            && *driver == CameraDriver::Free
-        {
-            for (mut at, mut projection) in &mut cameras {
-                *at = found.at;
-                if let Projection::Perspective(p) = projection.as_mut() {
-                    p.fov = found.fov;
-                }
-            }
-        }
-        *was = *driver;
     }
     if *driver == CameraDriver::Free || !written {
         return;
@@ -189,8 +211,9 @@ pub(super) fn apply_pose(
     );
     // The field of view is the rig's degrees as radians (`FrameUpdate` 0x005D76EF: times 0.01745328).
     let fov = rig.fov.to_radians();
-    for (mut at, mut projection) in &mut cameras {
+    for (mut at, mut global, mut projection) in &mut cameras {
         *at = shown;
+        *global = GlobalTransform::from(shown);
         if let Projection::Perspective(p) = projection.as_mut()
             && (p.fov - fov).abs() > 1e-6
         {
@@ -220,13 +243,13 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
 
-    /// The driver, the game's camera and a scene camera at (1, 2, 3) with a field of view of 1 radian, with
-    /// `apply_pose`.
+    /// The driver, the game's camera and a scene camera at (1, 2, 3) with a field of view of 1 radian, with the free
+    /// camera's pose kept and `apply_pose`.
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<CameraDriver>()
             .init_resource::<GameCamera>()
-            .add_systems(Update, apply_pose);
+            .add_systems(Update, (keep_free_pose, apply_pose).chain());
         app.world_mut().spawn((
             crate::render::render_path::PathCamera,
             Transform::from_xyz(1.0, 2.0, 3.0),
@@ -411,6 +434,69 @@ mod tests {
         let (shown, fov) = camera(&mut app);
         assert_eq!(shown.translation, crate::coords::to_bevy(Vec3::new(7.0, 8.0, 9.0)));
         assert!((fov - 60.0 * 0.01745328).abs() < 1e-5, "{fov}");
+    }
+
+    /// When the rig's pose is given to the scene's camera, the camera's place in the world shall be that pose at once,
+    /// before the frame's transforms are propagated, so that what projects through the camera later in the same
+    /// frame's update reads this frame's pose. [CClientExoApp::FrameUpdate 0x005D7560: SetPositionOrientation at
+    /// 0x005D76ED, before UpdateGUI 0x005D5460 of the same frame]
+    #[test]
+    fn the_cameras_world_place_is_the_rigs_pose_before_the_transforms_are_propagated() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Explore;
+        let place = Vec3::new(7.0, 8.0, 9.0);
+        show(&mut app, place, 60.0);
+        // No transform propagation is in this app: only `apply_pose` can have moved the camera's world place.
+        app.update();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(&Transform, &GlobalTransform), With<crate::render::render_path::PathCamera>>();
+        let (at, global) = q.single(app.world()).unwrap();
+        assert_eq!(global.translation(), crate::coords::to_bevy(place));
+        assert_eq!(*global, GlobalTransform::from(*at));
+    }
+
+    /// When a mode writes the rig after the mode's update has given the camera its pose (a mode that places the rig
+    /// once the frame's clips are posed), the second giving shall put that pose on the camera in the same frame, and
+    /// a giving with nothing written since the last shall leave the camera as it is.
+    #[test]
+    fn a_pose_written_after_the_first_giving_is_given_by_the_second_in_the_same_frame() {
+        let mut app = App::new();
+        app.init_resource::<CameraDriver>()
+            .init_resource::<GameCamera>()
+            .add_systems(Update, (keep_free_pose, apply_pose).chain())
+            .add_systems(
+                PostUpdate,
+                (
+                    |mut game: ResMut<GameCamera>, mut wrote: Local<bool>| {
+                        if !std::mem::replace(&mut *wrote, true) {
+                            game.show_looking(Vec3::new(5.0, 6.0, 7.0).core(), Vec3::NEG_Z.core(), 30.0);
+                        }
+                    },
+                    apply_pose,
+                )
+                    .chain(),
+            );
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Cut;
+        app.world_mut().spawn((
+            crate::render::render_path::PathCamera,
+            Transform::from_xyz(1.0, 2.0, 3.0),
+            Projection::Perspective(PerspectiveProjection { fov: 1.0, ..default() }),
+        ));
+        show(&mut app, Vec3::new(4.0, 4.0, 4.0), 45.0);
+        app.update();
+        let late = crate::coords::to_bevy(Vec3::new(5.0, 6.0, 7.0));
+        assert_eq!(camera(&mut app).0.translation, late);
+        assert!((camera(&mut app).1 - 30f32.to_radians()).abs() < 1e-6);
+        // Nothing written in the next frame: neither giving moves the camera.
+        app.world_mut().resource_mut::<GameCamera>().rig.place = [0.0; 4];
+        app.update();
+        assert_eq!(camera(&mut app).0.translation, late);
+        // The free camera has its own pose back once, however many times the pose is given.
+        *app.world_mut().resource_mut::<CameraDriver>() = CameraDriver::Free;
+        app.update();
+        assert_eq!(camera(&mut app).0.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(camera(&mut app).1, 1.0);
     }
 
     /// `FrameUpdate` reads the rig (0x005D75C1 on) after `GameModeController::Update` (0x005D75BA) in the same call:

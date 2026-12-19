@@ -171,39 +171,77 @@ fn publish_input(
         .and_then(paragon_core::gui::system::targeted_player);
 }
 
-/// InvokeCallbackMessage can reach a loaded movie even when hidden. The callback may move
-/// its controls before the next hit test, including when the pointer has not moved.
+/// The loaded movie of this name that a call can be made into now: its player has run its first frame.
+/// InvokeCallbackMessage can reach a loaded movie even when hidden. The callback may move its controls before the next
+/// hit test, including when the pointer has not moved. None while the player is still loading: the exe's view is whole
+/// as it is made, where a Ruffle player preloads over the frames after, and a call into it before then is lost.
 pub(super) fn callback_target<'a>(movies: &'a mut Movies, name: &str) -> Option<&'a mut Gui> {
-    let movie = movies.list.iter_mut().find(|m| m.name == name)?;
+    let movie = movies.list.iter_mut().find(|m| m.name.eq_ignore_ascii_case(name))?;
     let gui = movie.gui.as_mut()?;
+    if !gui.is_ready() {
+        return None;
+    }
     movie.last_hit = None;
     Some(gui)
+}
+
+/// Whether a call into a movie that cannot take it now waits for the movie: its player is made and still loading
+/// (`loaded`), or its scene is open (`open`) and its player is made at the drive's next step, unless its view failed
+/// (`failed`), which is not made again. With neither, no movie of the name is there or coming, and the call comes to
+/// nothing, as the exe's does with no movie found (`ScaleformManager::FindMovie` 0x00511730, the test at 0x0060ED60).
+pub(super) fn call_waits(loaded: bool, failed: bool, open: bool) -> bool {
+    loaded || (open && !failed)
 }
 
 pub(super) fn deliver_callbacks(
     tree: &SharedTree,
     movies: &mut Movies,
     invokes: &mut Vec<paragon_core::gui::tree::Invoke>,
+    pointer: &mut paragon_core::gui::pointer::Pointer,
     at: (i32, i32),
 ) {
-    // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
-    // comes to nothing with none loaded: what the loop above has left of the callbacks.
-    invokes.extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
-    for call in invokes.drain(..) {
+    // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) and the engine's own calls find the movie by name and call it
+    // now, hidden or not. One for a movie still loading or about to be made waits for it (`call_waits`), with or
+    // without an argument; one for a movie neither loaded nor coming is dropped.
+    invokes.extend(tree.lock().invokes.extract_if(.., |call| !call.is_stop_movie()));
+    invokes.retain_mut(|call| {
         if let Some(gui) = callback_target(movies, &call.movie) {
-            let args = call.argument.map(ExternalValue::String);
+            let args = call.argument.take().map(ExternalValue::String);
             gui.invoke(&call.object, &call.method, args.as_slice());
-        } else {
+            return false;
+        }
+        let waits = movies
+            .list
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(&call.movie))
+            .is_some_and(|m| {
+                let failed = m.gui.is_none() && m.started;
+                call_waits(m.gui.is_some(), failed, tree.lock().screen_open(&m.name))
+            });
+        if !waits {
             debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
         }
+        waits
+    });
+    // Those that wait go back ahead of the calls the movies made meanwhile: the order they were asked in.
+    {
+        let mut t = tree.lock();
+        invokes.append(&mut t.invokes);
+        std::mem::swap(invokes, &mut t.invokes);
     }
-    // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI
-    // update after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none
-    // loaded.
+    // The posted stops (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in `GUISystem::Update` after the
+    // movies' step): each stops the loaded movie of its name (matched case-insensitively), hidden or not, and is
+    // dropped with none loaded.
     invokes.extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
     for stop in invokes.drain(..) {
-        if let Some(movie) = movies.list.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
+        if let Some((i, movie)) = movies
+            .list
+            .iter_mut()
+            .enumerate()
+            .find(|(_, m)| m.gui.is_some() && m.name.eq_ignore_ascii_case(&stop.movie))
+        {
             movie.stop(at);
+            pointer.forget(i);
         } else {
             debug!("gui: no movie {} to stop", stop.movie);
         }

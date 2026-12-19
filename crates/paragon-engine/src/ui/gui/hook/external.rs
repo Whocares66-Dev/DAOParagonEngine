@@ -165,40 +165,93 @@ impl Hook {
                 };
                 ExternalValue::String(text)
             }
-            // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570):
-            // [ID, UseType, Icon, GUIType, PrereqAbilityID, DisplayState], which the bridge puts in
-            // `_root.ReturnedAbilityAttributes` as the engine does.
+            // An `AbilityInstance` token path (`GuiExternal::GetAbilityAttributes` 0x00714570):
+            // [ID, UseType, Icon, GUIType, PrereqAbilityID, DisplayState/Error], which `bridge.as` writes to
+            // `_root.ReturnedAbilityAttributes` and returns `undefined` to ActionScript.
             "GetAbilityAttributes" => {
                 debug!("gui: GetAbilityAttributes {path}");
-                let mut parts = path.split('.');
-                match parts.next() {
-                    Some("CharGenCreature") => {}
-                    Some("GUI") if parts.next() == Some("SelectedChar") => {}
-                    _ => return ExternalValue::Undefined,
-                }
-                let (Some("Stats"), Some(list), Some(n), None) =
-                    (parts.next(), parts.next(), parts.next(), parts.next())
-                else {
-                    return ExternalValue::Undefined;
-                };
-                self.tree
-                    .lock()
-                    .chain(list, n.parse().unwrap_or(usize::MAX))
-                    .map_or(ExternalValue::Undefined, |c| {
-                        ExternalValue::List(vec![
-                            ExternalValue::Number(f64::from(c.entry.id)),
-                            ExternalValue::Number(f64::from(c.entry.use_type)),
-                            ExternalValue::String(c.entry.icon.clone()),
-                            ExternalValue::Number(f64::from(c.entry.gui_type)),
-                            ExternalValue::Number(f64::from(c.entry.prereq)),
-                            ExternalValue::Number(f64::from(c.entry.state)),
-                        ])
-                    })
+                self.resolve_ability_attributes(path)
+                    .unwrap_or(ExternalValue::Undefined)
             }
             _ => {
                 self.log(format!("external {name} {args:?}"));
                 ExternalValue::Undefined
             }
         }
+    }
+
+    fn resolve_ability_attributes(&self, path: &str) -> Option<ExternalValue> {
+        let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+        let tree = self.tree.lock();
+        let (stats_tail, is_selected) = match parts.as_slice() {
+            ["CharGenCreature" | "SelectedChar", "Stats", rest @ ..] | ["GUI", "SelectedChar", "Stats", rest @ ..] => {
+                (rest, true)
+            }
+            ["Party", "Members", idx, "Stats", rest @ ..] => {
+                let idx = idx.parse::<usize>().ok()?;
+                if idx >= tree.members.len() {
+                    return None;
+                }
+                (rest, idx == tree.selected)
+            }
+            ["GUIInventory", "PartyBackpackView", idx, "AbilityInstance"] => {
+                let idx = idx.parse::<usize>().ok()?;
+                let slot = tree.backpack_instances.get(idx)?.as_ref()?;
+                return self.slot_ability_attributes(slot);
+            }
+            _ => return None,
+        };
+        match stats_tail {
+            ["QuickSlots", n] if is_selected => {
+                let idx = n.parse::<usize>().ok()?;
+                let slot = tree.slots.get(idx)?;
+                self.slot_ability_attributes(slot)
+            }
+            [list, n] => {
+                let idx = n.parse::<usize>().ok()?;
+                let c = tree.chain(list, idx)?;
+                Some(ExternalValue::List(vec![
+                    ExternalValue::Number(f64::from(c.entry.id)),
+                    ExternalValue::Number(f64::from(c.entry.use_type)),
+                    ExternalValue::String(c.entry.icon.clone()),
+                    ExternalValue::Number(f64::from(c.entry.gui_type)),
+                    ExternalValue::Number(f64::from(c.entry.prereq)),
+                    ExternalValue::Number(f64::from(c.entry.state)),
+                ]))
+            }
+            _ => None,
+        }
+    }
+
+    fn slot_ability_attributes(&self, slot: &paragon_core::gui::views::Slot) -> Option<ExternalValue> {
+        if slot.ability == 0 {
+            return None;
+        }
+        let install = self.current_install();
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let use_type = slot
+            .columns
+            .get("UseType")
+            .map(|&v| v as i32)
+            .or_else(|| paragon_core::tables::abi_base::use_type(&data, slot.ability))
+            .unwrap_or(0);
+        let gui_type = slot
+            .columns
+            .get("GUIType")
+            .map(|&v| v as i32)
+            .or_else(|| paragon_core::tables::abi_base::gui_type(&data, slot.ability))
+            .unwrap_or(0);
+        let prereq = slot.columns.get("PrereqAbility").map_or_else(
+            || paragon_core::tables::abi_base::prereq_ability(&data, slot.ability),
+            |&v| v as i32,
+        );
+        Some(ExternalValue::List(vec![
+            ExternalValue::Number(f64::from(slot.ability)),
+            ExternalValue::Number(f64::from(use_type)),
+            ExternalValue::String(slot.icon.clone()),
+            ExternalValue::Number(f64::from(gui_type)),
+            ExternalValue::Number(f64::from(prereq)),
+            ExternalValue::Number(f64::from(slot.error)),
+        ]))
     }
 }

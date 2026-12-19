@@ -180,6 +180,9 @@ impl Remapping {
             return true;
         }
         if let Some(name) = self.waiting_custom.clone() {
+            if super::event::validated(word) != word {
+                return false;
+            }
             let slot = if self.flag_by_name(&name, 0) { 0 } else { 1 };
             let Some((lost_builtin, lost_custom)) = keys.set_custom_key(&name, slot, word) else {
                 return false;

@@ -1317,4 +1317,41 @@ fn set_value_reads_nan_as_a_number_only_for_a_number_attribute() {
     assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
     t.set_attribute("GUI.QuickbarXMax", "1234.5");
     assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("1234"));
+    // `SmartData::Attribute<int>::SetFromText` (0x004133C0 -> `wstringstream >> int` 0x004110F0): extraction failure
+    // leaves the previous integer value intact rather than zeroing it.
+    t.set_attribute("GUI.QuickbarXMax", "NaN");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("1234"));
+    t.set_attribute("GUI.QuickbarXMax", "99999999999999999999");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("1234"));
+    // `GUI.SelectedBookPage` defaults to `-1` and keeps `-1` on failed parse.
+    t.set_attribute("GUI.SelectedBookPage", "NaN");
+    assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("-1"));
+    t.set_attribute("GUI.SelectedBookPage", "5");
+    assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("5"));
+    t.set_attribute("GUI.SelectedBookPage", "invalid");
+    assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("5"));
+}
+
+/// `armycontrol` and `floatylayer` belong to the in-game HUD (`ShowHud` 0x00606CA0) and stay hidden whenever
+/// `front_end != IN_GAME` (start menu, character creation, or opening movie).
+#[test]
+fn armycontrol_and_floatylayer_are_hidden_outside_in_game_front_end() {
+    for front_end in [START_MENU, CREATION, 3] {
+        let t = Tree {
+            front_end,
+            game_mode: GameMode::Explore,
+            hud: Hud::Up,
+            ..Tree::default()
+        };
+        assert!(!t.screen_open("armycontrol"), "front_end={front_end}");
+        assert!(!t.screen_open("floatylayer"), "front_end={front_end}");
+    }
+    let in_game = Tree {
+        front_end: IN_GAME,
+        game_mode: GameMode::Explore,
+        hud: Hud::Up,
+        ..Tree::default()
+    };
+    assert!(in_game.screen_open("armycontrol"));
+    assert!(in_game.screen_open("floatylayer"));
 }

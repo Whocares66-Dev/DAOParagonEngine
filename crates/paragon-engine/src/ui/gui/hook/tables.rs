@@ -1,7 +1,6 @@
 use super::Hook;
 use paragon_assets::GdaTables;
 use paragon_core::gui::system::{self, CellAsk, CellColumn, M2daCell, M2daValue};
-use paragon_data::tables::Cell;
 use paragon_formats::gda;
 use paragon_gui::player::{ExternalValue, Reply};
 
@@ -19,53 +18,54 @@ impl Hook {
 
     pub(super) fn worksheet_value(&self, name: &str, args: &str) -> Option<Reply> {
         let ask = system::gui_fs_command_cell_ask(name, args)?;
-        let found = self.worksheet_cell(ask);
-        let value = match found {
-            // Both routes return text unchanged. The cell already owns it.
-            Some((Cell::Text(text), _)) => ExternalValue::String(text),
-            found if ask.typed => {
-                // The data layer exposes bool cells as integers, which the bridge returns as numbers 0 and 1.
-                let cell = found.map(|(cell, float)| {
-                    let value = cell.number().unwrap_or_default();
-                    if float {
-                        M2daCell::Float(value as f32)
-                    } else {
-                        M2daCell::Int(value as i32)
-                    }
-                });
-                match system::gui_fs_command_get_m2da_value(cell) {
-                    M2daValue::Null => ExternalValue::Null,
-                    M2daValue::Bool(b) => ExternalValue::Bool(b),
-                    M2daValue::Number(v) => ExternalValue::Number(v),
-                    M2daValue::String(s) => ExternalValue::String(s),
-                }
+        let mut text = String::new();
+        let cell = self.worksheet_cell(ask, &mut text);
+        let value = if ask.typed {
+            match system::gui_fs_command_get_m2da_value(cell) {
+                M2daValue::Null => ExternalValue::Null,
+                M2daValue::Bool(b) => ExternalValue::Bool(b),
+                M2daValue::Number(v) => ExternalValue::Number(v),
+                M2daValue::String(s) => ExternalValue::String(s),
             }
-            found => ExternalValue::String(system::gui_fs_command_get_2da_value(
-                found.map(|(cell, float)| (cell.number(), None, float)),
-            )),
+        } else {
+            let cell = cell.map(|cell| match cell {
+                M2daCell::Int(v) => (Some(f64::from(v)), None, false),
+                M2daCell::Float(v) => (Some(f64::from(v)), None, true),
+                M2daCell::Bool(b) => (Some(f64::from(u8::from(b))), None, false),
+                M2daCell::Text(text) => (None, Some(text), false),
+            });
+            ExternalValue::String(system::gui_fs_command_get_2da_value(cell))
         };
         Some(value.into())
     }
 
-    /// Resolve an index through the worksheet's stored row order and a column place through its first part.
-    fn worksheet_cell(&self, ask: CellAsk<'_>) -> Option<(Cell, bool)> {
+    /// Resolve a row (by merged row index or row ID) and column (by name, hash, or direct merged column index)
+    /// directly against `Merged` (`GetM2DAValue` 0x00520AD0, `GetM2DAValueByIndex` 0x00520870): preserves `Bool`
+    /// cells as Flash booleans and returns type-zero defaults when a secondary M2DA part omits a field. A text cell's
+    /// string is the table's to make: it is put in `text`, which the cell answered borrows.
+    fn worksheet_cell<'t>(&self, ask: CellAsk<'_>, text: &'t mut String) -> Option<M2daCell<'t>> {
         let install = self.current_install();
         let tables = GdaTables::of(&install);
         let table = tables.worksheet(&install, ask.table)?;
-        let id = if ask.row_is_index {
-            table.rows().get(usize::try_from(ask.row).ok()?)?.id
+        let row = if ask.row_is_index {
+            usize::try_from(ask.row).ok().filter(|&r| r < table.row_count())?
         } else {
-            ask.row
+            table.find_row(ask.row)?
         };
-        let hash = match ask.column {
-            CellColumn::Name(name) => gda::hash(name),
-            CellColumn::Hash(hash) => hash,
-            CellColumn::Place(place) => table.parts().first()?.columns().get(usize::try_from(place).ok()?)?.hash,
+        let column = match ask.column {
+            CellColumn::Name(name) => table.find_column(gda::hash(name))?,
+            CellColumn::Hash(hash) => table.find_column(hash)?,
+            CellColumn::Place(place) => usize::try_from(place).ok().filter(|&c| c < table.column_count())?,
         };
-        let row = table.find_row(id)?;
-        let column = table.find_column(hash)?;
-        let cell = Cell::from(table.cell(row, column)?);
-        let float = cell.number().is_some() && table.cell_type(row, column) == Some(gda::CellType::Float);
-        Some((cell, float))
+        match table.cell_type(row, column)? {
+            gda::CellType::Int => Some(M2daCell::Int(table.int(row, column).unwrap_or(0))),
+            gda::CellType::Float => Some(M2daCell::Float(table.float(row, column).unwrap_or(0.0))),
+            gda::CellType::Bool => Some(M2daCell::Bool(table.bool(row, column).unwrap_or(false))),
+            gda::CellType::String | gda::CellType::Resource => {
+                *text = table.string(row, column).unwrap_or_default();
+                Some(M2daCell::Text(text))
+            }
+            gda::CellType::Other(_) => None,
+        }
     }
 }

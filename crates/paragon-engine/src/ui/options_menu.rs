@@ -140,6 +140,16 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     info!("gui: options closed, {changed} changed values put back");
 }
 
+/// Live mouse input resources and window cursor-clip state kept in sync by [`apply_options`].
+#[derive(bevy::ecs::system::SystemParam)]
+struct LiveInputAndWindow<'w, 's> {
+    mouse_buttons: Option<ResMut<'w, crate::input::controls::MouseButtons>>,
+    mouse_options: Option<ResMut<'w, crate::input::controls::MouseOptions>>,
+    platform: Option<ResMut<'w, crate::Platform>>,
+    camera: Option<Res<'w, crate::camera::GameCamera>>,
+    cursors: Query<'w, 's, &'static mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
+}
+
 /// What [`apply`] reads and changes of the app.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct ApplyFrame<'w, 's> {
@@ -156,6 +166,7 @@ pub struct ApplyFrame<'w, 's> {
     render_resolution: Option<ResMut<'w, crate::render::render_scale::RenderResolution>>,
     msaa: crate::render::render_path::GameMsaa<'w>,
     cameras: Query<'w, 's, &'static mut Msaa, With<crate::render::render_path::PathCamera>>,
+    live: LiveInputAndWindow<'w, 's>,
 }
 
 /// What the options tell the rules ([`apply`]): the difficulty, the gore and the loot's
@@ -213,6 +224,7 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         mut render_resolution,
         msaa,
         mut cameras,
+        mut live,
     } = frame;
     let mut t = tree.lock();
     if !t.options.loaded() {
@@ -234,6 +246,38 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     ));
     if *gamma != want {
         *gamma = want;
+    }
+    // Live mouse button swap and camera/edge-panning mouse options (`RawInputWin32` 0x0087FF40,
+    // `CameraControllerBase::ReadInput` 0x007EDC60): read live from `g_ClientOptions` and revert on Cancel.
+    let swapped = t.options.number("ControlOptions.SwapMouseButtons") != 0.0;
+    let (act, select) = if swapped {
+        (MouseButton::Left, MouseButton::Right)
+    } else {
+        (MouseButton::Right, MouseButton::Left)
+    };
+    if let Some(buttons) = live.mouse_buttons.as_deref_mut()
+        && (buttons.act != act || buttons.select != select)
+    {
+        buttons.act = act;
+        buttons.select = select;
+    }
+    let sensitivity = t.options.number("ControlOptions.MouseSensitivity");
+    let invert_x = t.options.number("ControlOptions.InvertXAxis") != 0.0;
+    let invert_y = t.options.number("ControlOptions.InvertYAxis") != 0.0;
+    let zoom_sensitivity = t.options.number("ControlOptions.MouseZoomSensitivity");
+    let edge_panning = t.options.number("GameOptions.ScreenEdgePanning") != 0.0;
+    if let Some(mouse) = live.mouse_options.as_deref_mut()
+        && (mouse.sensitivity.to_bits() != sensitivity.to_bits()
+            || mouse.invert_x != invert_x
+            || mouse.invert_y != invert_y
+            || mouse.zoom_sensitivity.to_bits() != zoom_sensitivity.to_bits()
+            || mouse.edge_panning != edge_panning)
+    {
+        mouse.sensitivity = sensitivity;
+        mouse.invert_x = invert_x;
+        mouse.invert_y = invert_y;
+        mouse.zoom_sensitivity = zoom_sensitivity;
+        mouse.edge_panning = edge_panning;
     }
     // The graphics detail, chosen again where it changed: `CClientOptions::ApplyChangedOptions` (0x005E1370, GOG; the
     // option compared with the saved one, then `SetGraphicsDetailLevel` 0x00458EB0 ->
@@ -267,10 +311,33 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         for mut camera in &mut cameras {
             camera.set_if_neq(samples);
         }
-        if let DisplayChange::Mode(mode) = change
-            && let Some(res) = render_resolution.as_deref_mut()
-        {
-            res.set_selected(UVec2::new(mode.width, mode.height));
+        if let DisplayChange::Mode(mode) = change {
+            if let Some(res) = render_resolution.as_deref_mut() {
+                res.set_selected(UVec2::new(mode.width, mode.height));
+            }
+            // `PlatformWin32::SetPendingDisplayMode` (0x00413D70) & `ApplyPendingDisplayMode` (0x00413CB0):
+            // keep `Platform::full_screen` and cursor confinement in sync with runtime display mode changes.
+            if let Some(platform) = live.platform.as_deref_mut() {
+                let full_screen = !mode.windowed;
+                platform.0.full_screen = full_screen;
+                let held = live.camera.as_deref().is_some_and(|c| c.cursor_held);
+                let clip = if full_screen {
+                    platform.0.clip_cursor_to_window(held)
+                } else {
+                    platform.0.unclip_cursor(held)
+                };
+                if let Some(clip) = clip
+                    && let Ok(mut cursor) = live.cursors.single_mut()
+                {
+                    let grab = match clip {
+                        paragon_core::app::platform::CursorClip::Confined => bevy::window::CursorGrabMode::Confined,
+                        paragon_core::app::platform::CursorClip::None => bevy::window::CursorGrabMode::None,
+                    };
+                    if cursor.grab_mode != grab {
+                        cursor.grab_mode = grab;
+                    }
+                }
+            }
         }
         apply_display_change(&mut primary, change, t.options.vsync(), monitor);
     }
@@ -889,5 +956,125 @@ mod tests {
             std::collections::BTreeSet::from(["mod_a".to_owned()])
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_updates_mouse_buttons_mouse_options_and_platform_full_screen_live() {
+        use crate::input::controls::{MouseButtons, MouseOptions};
+        use bevy::window::{CursorGrabMode, CursorOptions, Monitor, PrimaryMonitor, PrimaryWindow, VideoMode};
+        use paragon_core::app::platform::Platform as CorePlatform;
+
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let mut app = App::new();
+        let tree = SharedTree::default();
+        tree.lock().options = Options::from_texts(
+            Some(
+                "[ControlOptions]\nSwapMouseButtons=0\nMouseSensitivity=0.5\nMouseZoomSensitivity=0.5\nInvertXAxis=0\nInvertYAxis=0\n[GameOptions]\nScreenEdgePanning=0\n[VideoOptions]\nFullScreen=1\nResolutionWidth=1280\nResolutionHeight=720\n",
+            ),
+            None,
+        );
+        app.insert_resource(tree.clone())
+            .init_resource::<Volumes>()
+            .init_resource::<crate::render::display_gamma::GammaOption>()
+            .insert_resource(crate::world::level::MaterialDefinitions(
+                paragon_assets::Materials::open(&game).unwrap().into(),
+            ))
+            .init_resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+            .insert_resource(crate::render::shadow::Quality(default()))
+            .init_resource::<paragon_core::gui::Interface>()
+            .insert_resource(MouseButtons {
+                act: MouseButton::Right,
+                select: MouseButton::Left,
+            })
+            .insert_resource(MouseOptions {
+                sensitivity: 0.5,
+                invert_x: false,
+                invert_y: false,
+                zoom_sensitivity: 0.5,
+                edge_panning: false,
+            })
+            .insert_resource(crate::Platform(CorePlatform {
+                full_screen: true,
+                clipped: true,
+            }))
+            .add_systems(Update, apply);
+
+        let window_entity = app
+            .world_mut()
+            .spawn((
+                Window::default(),
+                CursorOptions {
+                    grab_mode: CursorGrabMode::Confined,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut().spawn((
+            Monitor {
+                name: None,
+                physical_height: 1080,
+                physical_width: 1920,
+                physical_position: IVec2::ZERO,
+                refresh_rate_millihertz: Some(60_000),
+                scale_factor: 1.0,
+                video_modes: vec![VideoMode {
+                    physical_size: UVec2::new(1280, 720),
+                    bit_depth: 32,
+                    refresh_rate_millihertz: 60_000,
+                }],
+            },
+            PrimaryMonitor,
+        ));
+
+        // 1. Live mouse button & option edits apply immediately without restart.
+        {
+            let mut t = tree.lock();
+            t.options.set("ControlOptions.SwapMouseButtons", "1");
+            t.options.set("ControlOptions.MouseSensitivity", "0.9");
+            t.options.set("ControlOptions.MouseZoomSensitivity", "0.8");
+            t.options.set("ControlOptions.InvertXAxis", "1");
+            t.options.set("ControlOptions.InvertYAxis", "1");
+            t.options.set("GameOptions.ScreenEdgePanning", "1");
+        }
+        app.update();
+        let buttons = app.world().resource::<MouseButtons>();
+        assert_eq!((buttons.act, buttons.select), (MouseButton::Left, MouseButton::Right));
+        let mouse = app.world().resource::<MouseOptions>();
+        assert_eq!(mouse.sensitivity, 0.9);
+        assert_eq!(mouse.zoom_sensitivity, 0.8);
+        assert!(mouse.invert_x && mouse.invert_y && mouse.edge_panning);
+
+        // 2. Display mode toggle (Fullscreen -> Windowed) updates Platform::full_screen and unclips cursor.
+        {
+            let mut t = tree.lock();
+            t.options.toggle_full_screen();
+            t.options.commit_options_message();
+        }
+        app.update();
+        let platform = app.world().resource::<crate::Platform>().0;
+        assert!(!platform.full_screen);
+        assert!(!platform.clipped);
+        assert_eq!(
+            app.world().get::<CursorOptions>(window_entity).unwrap().grab_mode,
+            CursorGrabMode::None
+        );
+
+        // 3. Toggling back to Fullscreen updates Platform::full_screen and confines cursor.
+        {
+            let mut t = tree.lock();
+            t.options.toggle_full_screen();
+            t.options.commit_options_message();
+        }
+        app.update();
+        let platform = app.world().resource::<crate::Platform>().0;
+        assert!(platform.full_screen);
+        assert!(platform.clipped);
+        assert_eq!(
+            app.world().get::<CursorOptions>(window_entity).unwrap().grab_mode,
+            CursorGrabMode::Confined
+        );
     }
 }

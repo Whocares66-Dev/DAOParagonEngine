@@ -131,10 +131,10 @@ impl Tree {
                     && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
             }
             "quickbar" | "portraits" | "minimap" | "navbar" => game && tree.hud != Hud::Down,
-            "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
+            "armycontrol" => game && tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
             // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore,
             // combat, the GUI, creation, loading and the party picker's.
-            "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
+            "floatylayer" => game && tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
             // The popup layer's scene is shown for the whole run (`CClientExoApp::Initialize` 0x005DB7F0,
             // [`Tree::client_initialize_scenes`]) and again by a box where a pop closed it (0x0060BB60), whatever the
             // front end: the start menu's and character creation's boxes are its as the game's are. Up with no box, it

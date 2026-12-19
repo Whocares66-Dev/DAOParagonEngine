@@ -1,6 +1,7 @@
 //! Opening poses, animation transitions, and their sound and crust events.
 
 use super::{PickerClone, clones::Revealed, entries::entry_row};
+use crate::creature::anim::{ClipKinds, Layers};
 use crate::creature::clip_events::ClipEventCrossed;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::ClipCache;
@@ -8,6 +9,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::stage::{play_on_stage, stage_blend_start};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
+use paragon_core::animation::clip_set::Sampling;
 use paragon_core::animation::play::BLEND_AT_ONCE;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::party::{PartyData, picker_stage::crust_step};
@@ -53,6 +55,32 @@ pub(super) struct PickerPose {
     effect: Option<Entity>,
     /// Whether the entry was picked at the last effect step; none before the first (the opening poses').
     crust_picked: Option<bool>,
+    /// The graph's layers and its clips' lists, where one of the clone's clips is an override clip: [`poses`] then
+    /// keeps the override clips' node weights, which the clip set's advance keeps for a performer's graph alone.
+    overrides: Option<(Layers, ClipKinds)>,
+}
+
+/// A clone's animation graph: the layers a creature's graph has ([`Layers::new_for_creature`]) and each clip a node
+/// under the layer of its own flags, in the order given, with the lists of those that are not normal clips. The clone
+/// is the creature's model with an animation base of its own (`GameModePartyPicker::StageEntry`), whose sampler puts
+/// an additive clip on over the pose and an override clip in its place by its weight as any creature's does (the
+/// three lists of `GraphicsStructures::Object` slot 51 0x00549E30), where one flat list under the root would blend
+/// all three kinds as poses.
+fn clone_graph(
+    clips: Vec<(Handle<AnimationClip>, Sampling)>,
+) -> (AnimationGraph, Vec<AnimationNodeIndex>, Layers, ClipKinds) {
+    let mut graph = AnimationGraph::new();
+    let layers = Layers::new_for_creature(&mut graph);
+    let mut kinds = ClipKinds::default();
+    let nodes = clips
+        .into_iter()
+        .map(|(clip, sampling)| {
+            let node = graph.add_clip(clip, 1.0, layers.parent(sampling));
+            kinds.insert(node, sampling);
+            node
+        })
+        .collect();
+    (graph, nodes, layers, kinds)
 }
 
 impl PickerPose {
@@ -197,7 +225,7 @@ pub(super) fn animate(
             let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
                 return;
             };
-            handles.push(crate::creature::anim::figure_clip(
+            let handle = crate::creature::anim::figure_clip(
                 &mut clips,
                 &install.0,
                 &file,
@@ -205,7 +233,8 @@ pub(super) fn animate(
                 &rest.0,
                 rest.1,
                 crate::creature::anim::Marks::Raised,
-            ));
+            );
+            handles.push((handle, Sampling::of(clip.additive, clip.is_override)));
             rows.push((animation, clip.length, file));
         };
         // The table can also name the creature's own animations (e.g. 100 in SetOpeningPoses).
@@ -223,7 +252,8 @@ pub(super) fn animate(
         if handles.is_empty() {
             continue;
         }
-        let (graph, nodes) = AnimationGraph::from_clips(handles);
+        let has_override = handles.iter().any(|(_, sampling)| *sampling == Sampling::Override);
+        let (graph, nodes, layers, kinds) = clone_graph(handles);
         let state = object.state;
         // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
         let opening = paragon_core::game::party::picker_stage::set_opening_poses(
@@ -251,6 +281,7 @@ pub(super) fn animate(
             crust_flag: false,
             effect: None,
             crust_picked: None,
+            overrides: has_override.then_some((layers, kinds)),
         };
         let mut player = AnimationPlayer::default();
         let mut set = ClipSet::of_install(&install.0);
@@ -315,7 +346,25 @@ pub(super) fn poses(
         Query<&paragon_core::game::combat::CreatureData>,
     ),
     mut last_sound: Local<f64>,
+    (mut graphs, clips, clone_graphs): (
+        ResMut<Assets<AnimationGraph>>,
+        Res<Assets<AnimationClip>>,
+        Query<(Entity, &AnimationGraphHandle), With<PickerPose>>,
+    ),
 ) {
+    // The override clips' node weights of a clone that has override clips, from the weights the clip set's advance
+    // last gave the clips (`sync_overrides_mix`, which that advance calls for a performer's graph alone). The advance
+    // runs after this, with the animation, so the nodes follow their clips' weights a frame behind while they change.
+    // The graph's asset is reached untracked: a node's weight is read as it stands, and no change of it threads the
+    // graph again.
+    for (clone, handle) in &clone_graphs {
+        if let Ok((pose, player, ..)) = figures.get(clone)
+            && let Some((layers, kinds)) = &pose.overrides
+            && let Some(graph) = graphs.bypass_change_detection().get_mut_untracked(&handle.0)
+        {
+            crate::creature::clipset::sync_overrides_mix(graph, *layers, kinds, player, &clips);
+        }
+    }
     let Some(states) = states else {
         return;
     };
@@ -388,6 +437,8 @@ pub(super) fn crust(
     children: Query<&Children>,
     hooks: Query<&crate::creature::model_parts::CrustHook>,
     weapon_holders: Query<(), With<crate::creature::model_parts::WeaponHolder>>,
+    objects: Query<(), With<crate::scripting::Draws>>,
+    physics: crate::render::vfx::start::OwnerParts,
     mut figures: Query<(Entity, &mut PickerPose)>,
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
@@ -446,11 +497,29 @@ pub(super) fn crust(
                         scale,
                         assets.settings.as_deref(),
                     );
-                    // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); not crust-bound, it follows the
-                    // clone.
+                    // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); crust-bound effects attach to the
+                    // clone's GOB while non-crust effects follow the clone.
+                    let crust_bound = crate::render::vfx::remote::crust_attached(&effect.asset);
+                    if crust_bound {
+                        crate::render::vfx::start::bind_effect_root(
+                            &mut commands,
+                            &effect,
+                            &children,
+                            &physics.names,
+                            level_root,
+                        );
+                    }
+                    crate::render::vfx::start::bind_emitter_attachments(
+                        &mut effect,
+                        &install.0,
+                        &owner_hooks,
+                        false,
+                        &children,
+                        &objects,
+                        &physics,
+                    );
                     effect.life = crate::render::vfx::playing::life_of(&effect.asset, true);
-                    effect.follows = (!crate::render::vfx::remote::crust_attached(&effect.asset))
-                        .then_some(effect.asset.row.fixed_orientation);
+                    effect.follows = (!crust_bound).then_some(effect.asset.row.fixed_orientation);
                     placed = Some(effect);
                 }
             }
@@ -514,6 +583,45 @@ mod tests {
 
     /// SelectEntry / DeselectEntry use the companion's actual blend tree. Its loop rows have their
     /// own TransitionTo values too. Done must stay on a loop until another selection changes it.
+    /// When a clone's graph is made, each of its clips shall be a node under the layer of its own flags (a normal clip
+    /// under the base blend, an additive one under the additive blend, an override one under the override blend, beside
+    /// the base), in the order given, and the graph shall have one set of layers under its root.
+    /// [GraphicsStructures::Object slot 51 0x00549E30: the sampler's three lists]
+    #[test]
+    fn a_clones_clips_hang_under_the_layers_of_their_flags() {
+        let lists = [
+            Sampling::Normal,
+            Sampling::Additive,
+            Sampling::Override,
+            Sampling::Normal,
+        ];
+        // Which clip a node plays is not what is asked: every node plays the default handle's.
+        let clips = lists
+            .iter()
+            .map(|&list| (Handle::<AnimationClip>::default(), list))
+            .collect();
+        let (graph, nodes, layers, kinds) = clone_graph(clips);
+        assert_eq!(
+            layers.overrides_mix,
+            Some(layers.over),
+            "a creature's layers weigh their override clips by their nodes"
+        );
+        let parents = [layers.base, layers.add, layers.over, layers.base];
+        assert_eq!(nodes.len(), lists.len());
+        for ((&node, &list), parent) in nodes.iter().zip(&lists).zip(parents) {
+            assert!(graph.graph.contains_edge(parent, node), "{list:?}");
+            assert_eq!(kinds.of(node), list);
+        }
+        assert_eq!(
+            graph.graph.neighbors(graph.root).count(),
+            1,
+            "one additive blend under the root"
+        );
+        assert!(graph.graph.contains_edge(graph.root, layers.add));
+        assert!(graph.graph.contains_edge(layers.add, layers.over));
+        assert!(graph.graph.contains_edge(layers.over, layers.base));
+    }
+
     #[test]
     fn a_shipped_companions_picker_poses_hand_to_their_loops() {
         use paragon_core::gui::panels::party::STAGE_BLEND_TREE_COLUMN;

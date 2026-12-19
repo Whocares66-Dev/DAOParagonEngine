@@ -431,3 +431,85 @@ fn paused_cut_hides_cursor_on_switch_and_after_motion() {
         [Some(3), Some(1), Some(1), Some(3)]
     );
 }
+
+/// Object cursor `_pressed` resolution (0x0070CDA0) reads gated input 0x49 (`Pre_PerformAction`) rather than the raw
+/// mouse button state.
+#[test]
+fn object_cursor_pressed_reads_gated_pre_perform_action_input() {
+    use bevy::window::{CursorIcon, CustomCursor, PrimaryWindow};
+    use paragon_core::input::tables::NumberedInput;
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut app = App::new();
+    paragon_core::world::World::install(app.world_mut());
+    register(&mut app);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+    let install = paragon_assets::Index::build(&path, None, None).unwrap();
+    let mut cursors = two_cursors();
+    for (name, spot) in [("attack", 4), ("attack_pressed", 5)] {
+        cursors.by_name.insert(
+            name.into(),
+            CustomCursorImage {
+                hotspot: (spot, spot),
+                ..default()
+            },
+        );
+    }
+    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(cursors)
+        .init_resource::<crate::input::Inputs>()
+        .init_resource::<crate::input::controls::UnderCursor>()
+        .init_resource::<crate::ui::hud::PointerOverGui>()
+        .init_resource::<Time<crate::frame::Frame>>()
+        .init_resource::<ButtonInput<MouseButton>>();
+
+    let world = app.world_mut();
+    let rules = paragon_core::world::World::from_ecs_mut(world);
+    let hero = rules.hero();
+    let area = rules.place(hero).map_or(0, |p| p.area);
+    let group = rules.standing(hero).unwrap().allegiance.group;
+    paragon_core::world::objects::script_commands::set_health(
+        &mut paragon_core::scripting::delivery::functions(rules).game,
+        hero,
+        10,
+    );
+    // The installed world's hero joined the empty party, which selected it (`CCParty::Add` 0x006376A3).
+    assert_eq!(paragon_core::game::party::selection::selection(rules), [hero]);
+    let enemy = rules.add(ObjectType::Creature, "foe", "foe", area, CoreVec3::new(3.0, 0.0, 0.0));
+    rules.standing_mut(enemy).unwrap().allegiance.group = group + 1;
+    paragon_core::world::objects::script_commands::set_health(
+        &mut paragon_core::scripting::delivery::functions(rules).game,
+        enemy,
+        10,
+    );
+    rules.set_group_hostility(group, group + 1, 1);
+    paragon_core::game::combat::perception::cache_hostility(rules, enemy);
+
+    let window = world.spawn((PrimaryWindow, Window::default())).id();
+    world
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::splat(50.0)));
+    *world.resource_mut::<crate::input::controls::UnderCursor>() = crate::input::controls::UnderCursor::Object(enemy);
+
+    let hotspot = |world: &World| match world.get::<CursorIcon>(window) {
+        Some(CursorIcon::Custom(CustomCursor::Image(image))) => Some(image.hotspot.0),
+        _ => None,
+    };
+
+    // Raw RMB pressed while PrePerformAction is not in Inputs (barred by context): must stay "attack".
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    world.run_schedule(PreUpdate);
+    assert_eq!(hotspot(world), Some(4));
+
+    // Gated PrePerformAction held in Inputs (without raw RMB): must resolve "attack_pressed".
+    world.resource_mut::<ButtonInput<MouseButton>>().clear();
+    world
+        .resource_mut::<crate::input::Inputs>()
+        .hold(NumberedInput::PrePerformAction);
+    world.run_schedule(PreUpdate);
+    assert_eq!(hotspot(world), Some(5));
+}

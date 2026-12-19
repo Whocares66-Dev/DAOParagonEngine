@@ -253,7 +253,11 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
         Some("first".to_owned())
     );
     told(&mut world);
-    world.interface_mut().auto_level_count = None;
+    // The hero would be auto levelled by an explore entered from here on (`AutoLevelUpParty` 0x0070D760 delivers
+    // CHARGEN_AUTOLEVEL on the module inside the enter), so an explore between the cuts would show among the events.
+    let hero = world.hero();
+    world.interface_mut().can_level_up.insert(hero);
+    world.interface_mut().auto_level_up.insert(hero, 1);
     world.load_cutscene("second".into(), Vec::new());
     world.tick(world.clock().now);
     assert!(
@@ -272,10 +276,10 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     );
     assert_eq!(
         told(&mut world),
-        [(change, GameMode::Cutscene, vec![GameMode::Cutscene])]
+        [(change, GameMode::Cutscene, vec![GameMode::Cutscene])],
+        "the one mode change, and no auto level-up before it"
     );
     assert!(world.world_held());
-    assert!(world.interface().auto_level_count.is_none());
 }
 
 /// PlayMovie (0x0065ECB0) pops its name with StackPopResource (0x0065ECFB): a top cell that is no resource (a string's

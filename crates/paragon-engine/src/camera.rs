@@ -242,6 +242,34 @@ impl Plugin for GameCameraPlugin {
             .add_message::<CameraZoomedIn>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
             .add_message::<paragon_core::game_modes::game_mode_controller::CutsceneMarkedFinished>()
+            // The camera's frame is the mode's update's (`GameModeExplore::Update` 0x00712F90 steers the player, then
+            // `GameMode::Update` 0x00694640 opens with `UpdateCamera`, before `LodManager::Update`), and `FrameUpdate`
+            // (0x005D7560) gives the scene's camera the rig's pose as that update returns, before `FrameStep` and the
+            // interface's update: after the world pass has placed the frame's creatures, the cut's step and the
+            // dialogue's update have said whose camera work it is, and the steering has read the view it steers by.
+            .configure_sets(
+                Update,
+                CameraUpdateSet
+                    .in_set(crate::frame::ModeUpdateSet)
+                    .after(crate::conversation::cutscene::CutsceneStepSet)
+                    .after(crate::conversation::dialogue::DialogueUpdate)
+                    .after(crate::movement::steer::drive_leader),
+            )
+            .configure_sets(
+                Update,
+                (
+                    CameraSystems::Resolve,
+                    CameraSystems::Write,
+                    CameraSystems::Update,
+                    CameraSystems::Apply,
+                )
+                    .chain()
+                    .in_set(CameraUpdateSet),
+            )
+            // A mode that places the rig from the frame's posed clips does so after the animation, and the scene's
+            // camera is given that pose before the transforms are propagated and Bevy reads the projection. The four
+            // sets keep their order there, whichever of them holds systems, so what is ordered against one of them
+            // in `PostUpdate` stands where it stood.
             .configure_sets(
                 PostUpdate,
                 (
@@ -254,26 +282,25 @@ impl Plugin for GameCameraPlugin {
                     .before(TransformSystems::Propagate)
                     .before(bevy::camera::CameraUpdateSystems),
             )
-            // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
-            // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
-            .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
-            .add_systems(Update, start_told_shakes.in_set(CameraUpdateSet))
-            // The frame's camera, once the frame's creatures are where they are drawn: a switch of mode clears the rig,
-            // the mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the
-            // rig themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is
-            // updated, with the explore controller before it in the explore and combat modes; the scene's camera takes
-            // the rig's pose and clip planes.
             .add_systems(
-                PostUpdate,
+                Update,
                 (
+                    // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0),
+                    // where the player's steering runs too (`GameModeExplore::Update` 0x00712F90), before the rig's
+                    // update steps them.
+                    start_told_shakes.in_set(CameraUpdateSet).before(CameraSystems::Update),
+                    // A switch of mode clears the rig, the mode that drives it is resolved and a conversation's pose
+                    // kept or put back.
                     (
                         rig::hold_finished_cut,
                         explore::switch_mode,
                         rig::resolve_driver,
+                        rig::keep_free_pose,
                         rig::keep_conversation_pose,
                     )
                         .chain()
                         .in_set(CameraSystems::Resolve),
+                    // The rig is updated, with the explore controller before it in the explore and combat modes.
                     (
                         explore::take_script_zoom
                             .pipe(explore::camera_rules)
@@ -282,6 +309,7 @@ impl Plugin for GameCameraPlugin {
                     )
                         .chain()
                         .in_set(CameraSystems::Update),
+                    // The scene's camera takes the rig's pose and clip planes.
                     (
                         rig::apply_pose,
                         projection::apply_clip,
@@ -289,19 +317,45 @@ impl Plugin for GameCameraPlugin {
                     )
                         .chain()
                         .in_set(CameraSystems::Apply),
+                    // The controller's fade follows the mode's update (`GameModeController::Update` 0x00641F90).
+                    cutoff::advance_roof_fade
+                        .in_set(CameraUpdateSet)
+                        .after(CameraSystems::Apply),
                 ),
-            );
+            )
+            .add_systems(PostUpdate, rig::apply_pose.in_set(CameraSystems::Apply));
         register_fade(app);
     }
 }
 
-/// The camera's share of the mode's update in `Update` ([`crate::frame::ModeUpdateSet`]): the shakes started. What
-/// reads the camera after the mode's update (`LodManager::Update`) runs after it.
+#[cfg(test)]
+impl GameCameraPlugin {
+    /// The system that resolves whose camera work moves the rig, the first of the camera's frame.
+    pub(crate) fn resolve_driver_system() -> std::any::TypeId {
+        IntoSystem::into_system(rig::resolve_driver).system_type()
+    }
+    /// The system that gives the rig's pose to the scene's camera.
+    pub(crate) fn apply_pose_system() -> std::any::TypeId {
+        IntoSystem::into_system(rig::apply_pose).system_type()
+    }
+    /// The system that steps the controller's roof fade, the last of the camera's share of the mode's update.
+    pub(crate) fn advance_roof_fade_system() -> std::any::TypeId {
+        IntoSystem::into_system(cutoff::advance_roof_fade).system_type()
+    }
+}
+
+/// The camera's share of the mode's update in `Update` ([`crate::frame::ModeUpdateSet`]): the shakes started, the
+/// frame's camera ([`CameraSystems`]) and the roofs' fade stepped. What reads the camera after the mode's update
+/// (`LodManager::Update`, the interface's views) runs after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraUpdateSet;
 
-/// The frame's camera in four steps, before the transforms are propagated: the mode that drives the camera resolved,
-/// that mode's system placing the rig, the rig's update, the rig's pose applied to the scene's camera.
+/// The frame's camera in four steps, in the mode's update ([`CameraUpdateSet`]): the mode that drives the camera
+/// resolved, that mode's system placing the rig, the rig's update, the rig's pose applied to the scene's camera.
+///
+/// The same four are sets of `PostUpdate` in the same order, after the animation and before the transforms are
+/// propagated: a mode whose placing reads the frame's posed clips puts its system in `PostUpdate`'s `Write`, and the
+/// pose it writes is applied by `PostUpdate`'s `Apply` the same frame.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CameraSystems {
     Resolve,
@@ -481,37 +535,80 @@ mod tests {
         assert!(!shake(&mut app).running(), "the first's 1 s, not the second's 2 s");
     }
 
-    /// Changing the camera projection inside `CameraSystems::Apply` (e.g. switching from Explore 60° FOV to a
-    /// dialog's 19.71° FOV) or `projection::apply_clip` must run before Bevy's `CameraUpdateSystems`, so
-    /// `Camera::clip_from_view()` reflects the new FOV on the very same frame rather than rendering one frame with
-    /// stale explore FOV.
-    #[test]
-    fn camera_apply_runs_before_bevy_camera_update_systems() {
-        use crate::conversation::schedule_order::{id_of, order_of};
-        fn camera_update_probe() {}
+    /// The game's camera plugin beside Bevy's transform and camera plugins, as the schedule tests build it.
+    fn scheduled() -> App {
         let mut app = App::new();
         app.add_plugins((
             bevy::asset::AssetPlugin::default(),
             bevy::transform::TransformPlugin,
             bevy::camera::CameraPlugin,
             GameCameraPlugin,
-        ))
-        .add_systems(
+        ));
+        app
+    }
+
+    /// A pose a mode writes in `PostUpdate`'s `CameraSystems::Write` (e.g. a cut from Explore's 60° FOV to a dialog's
+    /// 19.71° FOV) must be applied before Bevy's `CameraUpdateSystems`, so `Camera::clip_from_view()` reflects the new
+    /// FOV on the very same frame rather than rendering one frame with stale explore FOV, and after the systems that
+    /// write it.
+    #[test]
+    fn the_late_pose_is_applied_after_its_writers_and_before_bevy_camera_update_systems() {
+        use crate::conversation::schedule_order::{id_of, order_of};
+        fn camera_update_probe() {}
+        fn late_writer_probe() {}
+        let mut app = scheduled();
+        app.add_systems(
             PostUpdate,
-            camera_update_probe.in_set(bevy::camera::CameraUpdateSystems),
+            (
+                camera_update_probe.in_set(bevy::camera::CameraUpdateSystems),
+                late_writer_probe.in_set(CameraSystems::Write),
+            ),
         );
         let order = order_of(&mut app, PostUpdate);
         let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered in PostUpdate");
         let apply_pose = at(id_of(rig::apply_pose));
-        let apply_clip = at(id_of(projection::apply_clip));
         let camera_update = at(id_of(camera_update_probe));
+        let writer = at(id_of(late_writer_probe));
+        assert!(
+            writer < apply_pose,
+            "a late writer ({writer}) must run before rig::apply_pose ({apply_pose})"
+        );
         assert!(
             apply_pose < camera_update,
             "rig::apply_pose ({apply_pose}) must run before CameraUpdateSystems ({camera_update})"
         );
+    }
+
+    /// When the camera's frame is built, its steps shall all be systems of `Update`, in the order of the mode's
+    /// update: the shakes started and the driver resolved, the rig updated, the rig's pose and clip planes given to
+    /// the scene's camera, then the controller's roof fade. [GameMode::Update 0x00694640: UpdateCamera first;
+    /// CClientExoApp::FrameUpdate 0x005D7560: the camera's pose after GameModeController::Update; that update's
+    /// tail 0x00641F90: the roof fade advanced after the mode's update]
+    #[test]
+    fn the_cameras_frame_runs_in_update_in_the_modes_order() {
+        use crate::conversation::schedule_order::{id_of, order_of};
+        let mut app = scheduled();
+        let order = order_of(&mut app, Update);
+        let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered in Update");
+        let steps = [
+            ("resolve_driver", at(id_of(rig::resolve_driver))),
+            ("keep_free_pose", at(id_of(rig::keep_free_pose))),
+            ("on_zoom_changed", at(id_of(explore::on_zoom_changed))),
+            ("apply_pose", at(id_of(rig::apply_pose))),
+            ("apply_clip", at(id_of(projection::apply_clip))),
+            (
+                "frame_update_split_blend",
+                at(id_of(projection::frame_update_split_blend)),
+            ),
+            ("advance_roof_fade", at(id_of(cutoff::advance_roof_fade))),
+        ];
+        for pair in steps.windows(2) {
+            assert!(pair[0].1 < pair[1].1, "{} must run before {}", pair[0].0, pair[1].0);
+        }
+        let shakes = at(id_of(start_told_shakes));
         assert!(
-            apply_clip < camera_update,
-            "projection::apply_clip ({apply_clip}) must run before CameraUpdateSystems ({camera_update})"
+            shakes < steps[2].1,
+            "the shakes start before the rig's update steps them"
         );
     }
 }

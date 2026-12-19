@@ -785,3 +785,80 @@ fn close_0x0072ef40_changes_only_show_black() {
         }
     );
 }
+
+#[test]
+fn character_record_opened_fires_synchronously_before_gui_opened() {
+    use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_LOCAL_INT, SET_LOCAL_INT};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+
+    let mut rules_world = paragon_core::world::World::default();
+    let module = rules_world.module();
+    let state = rules_world.script_state_mut(module).unwrap();
+    state.script = "mod_rec".into();
+    state.locals.ints.declare("prev".into(), 0);
+    state.locals.ints.declare("last".into(), 0);
+
+    // On each module event: prev = last; last = GetEventType(GetCurrentEvent()).
+    let code = vec![
+        Op::Const(Value::String("last".into())),
+        Op::Const(Value::Object(module)),
+        Op::Action {
+            command: GET_LOCAL_INT,
+            args: 2,
+        },
+        Op::Const(Value::String("prev".into())),
+        Op::Const(Value::Object(module)),
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
+        Op::Const(Value::String("last".into())),
+        Op::Const(Value::Object(module)),
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let cache = crate::scripting::ScriptCache::holding(Script::assemble("mod_rec", code));
+    let dir = std::env::temp_dir().join(format!("paragon-char-rec-order-{}", std::process::id()));
+    let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+
+    let tree = SharedTree::default();
+    {
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.full_screens.show_only(Screen::CharacterRecord);
+    }
+    // The game's other scenes are up with the record and each raises its own GUI_OPENED after the record's: they are
+    // shown already here, so the record's two events are the last two the script hears.
+    let others = scene_snapshot(&tree.lock())
+        .into_iter()
+        .flatten()
+        .map(|(scene, _)| scene)
+        .filter(|&scene| scene != paragon_core::gui::scenes::CHARACTER_RECORD);
+    rules_world.interface_mut().gui_shown.extend(others);
+
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), rules_world);
+    app.insert_resource(tree)
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(cache)
+        .init_resource::<Talks>()
+        .add_systems(Update, scene_events);
+
+    app.update();
+
+    let locals = &rules::rules(app.world()).script_state(module).unwrap().locals.ints;
+    assert_eq!(locals.get("prev").copied(), Some(95));
+    assert_eq!(locals.get("last").copied(), Some(84));
+}

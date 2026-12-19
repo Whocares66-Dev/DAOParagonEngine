@@ -61,7 +61,7 @@ fn is_gamepad_button(code: u16) -> bool {
 
 /// `InputWord::Validated` (0x00880C40): the word itself where it is a key a binding can hold, a keyboard key, a mouse
 /// button or a gamepad button (or no word); else none.
-fn validated(word: InputWord) -> InputWord {
+pub(super) fn validated(word: InputWord) -> InputWord {
     let valid = word.is_none()
         || match word.0 & DEVICE_MASK {
             KEYBOARD_DEVICE => true,

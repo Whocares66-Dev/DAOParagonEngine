@@ -116,12 +116,14 @@ impl Cutoff {
 #[derive(Resource, Default, Deref, DerefMut)]
 pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 
-/// The cutoff: the explore controller's tests as its update made them (`UpdateRoofFade` 0x0076F5A0, before the rig's
-/// update: [`crate::camera::RoofTest`]) and the game-mode controller's fade, given to the cut-away meshes. The fade
-/// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame
-/// +0xB4), not the world timer.
-pub(super) fn fade_roofs(
-    mut commands: Commands,
+/// The game-mode controller's fade for the frame: the explore controller's tests as its update made them
+/// (`UpdateRoofFade` 0x0076F5A0, before the rig's update: [`crate::camera::RoofTest`]), then the fade's step, which
+/// the controller's update makes after the mode's (core's `RoofFade::update`, the tail of `GameModeController::Update`
+/// 0x00641F90). It runs after the camera's update in the mode's update, on the step `FrameUpdate` gives the
+/// controller (0x005D75BA: the frame clock's, EclipseGame +0xB4, as it stands before `FrameStep` updates it), not the
+/// world timer's. What it leaves is the value the scene's cutoff is given ([`SceneCutoff`]); [`fade_roofs`] gives it
+/// to the cut-away meshes.
+pub(super) fn advance_roof_fade(
     time: Res<Time<crate::frame::Frame>>,
     game: Res<crate::camera::GameCamera>,
     mut tests: MessageReader<crate::camera::RoofTest>,
@@ -130,9 +132,6 @@ pub(super) fn fade_roofs(
     cutoff: Res<Cutoff>,
     mut fade: ResMut<RoofFade>,
     mut scene_cutoff: ResMut<SceneCutoff>,
-    mut meshes: Query<(Entity, &mut PathMaterials, &mut Visibility), With<CutAway>>,
-    added: Query<Entity, Added<CutAway>>,
-    mut assets: FadeAssets,
     mut was_released: Local<bool>,
 ) {
     // The frame's tests (`IsCameraAboveRoofCutoff` 0x0076F6E0 against the area's height): a reset's and the update's
@@ -162,7 +161,7 @@ pub(super) fn fade_roofs(
             fade.set_changed();
         }
     } else if fade.is_changed() || !*was_released || fade.above || fade.value != 1.0 {
-        // Another camera: the fade let go, the meshes shown again below.
+        // Another camera: the fade let go, and the meshes are shown again as they are given its value.
         *fade = RoofFade(paragon_core::game_modes::roof_fade::RoofFade::released(fade.shown));
         *was_released = true;
     }
@@ -170,7 +169,20 @@ pub(super) fn fade_roofs(
     if scene_cutoff.0 != given {
         scene_cutoff.0 = given;
     }
-    let shown = if cutoff.enabled { given } else { 1.0 };
+}
+
+/// The scene's cutoff given to the cut-away meshes (0x004670C0, then `ApplyCutoffToMesh` 0x00466930 on each): the
+/// fade's value as [`advance_roof_fade`] left it this frame, held at 1 while the level's cutoff system is off, and
+/// walked over the meshes only where it differs from the value they were last given, or for a mesh newly cut away.
+pub(super) fn fade_roofs(
+    mut commands: Commands,
+    cutoff: Res<Cutoff>,
+    mut fade: ResMut<RoofFade>,
+    mut meshes: Query<(Entity, &mut PathMaterials, &mut Visibility), With<CutAway>>,
+    added: Query<Entity, Added<CutAway>>,
+    mut assets: FadeAssets,
+) {
+    let shown = if cutoff.enabled { fade.value } else { 1.0 };
     let shown_changed = shown != fade.shown;
     if !shown_changed && added.is_empty() {
         return;
@@ -264,8 +276,21 @@ mod tests {
             .id()
     }
 
+    /// A frame's cutoff: the fade's step in the mode's update, then its value given to the meshes.
     fn fade(world: &mut World) {
+        world.run_system_once(advance_roof_fade).unwrap();
         world.run_system_once(fade_roofs).unwrap();
+    }
+
+    /// [`fade`] as two systems kept between frames, so each remembers what it has already seen (the meshes newly cut
+    /// away, the messages read).
+    fn kept_fade(world: &mut World) -> impl Fn(&mut World) + use<> {
+        let advance = world.register_system(advance_roof_fade);
+        let give = world.register_system(fade_roofs);
+        move |world| {
+            world.run_system(advance).unwrap();
+            world.run_system(give).unwrap();
+        }
     }
 
     /// A cut-away mesh, shown, whose static material's own mml_fOpacityMultiplier is 1.
@@ -485,12 +510,12 @@ mod tests {
     fn an_unchanged_cutoff_walks_nothing() {
         let mut world = world();
         let (roof, _) = roof(&mut world);
-        let system = world.register_system(fade_roofs);
-        world.run_system(system).unwrap();
+        let frame = kept_fade(&mut world);
+        frame(&mut world);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
         *world.get_mut::<Visibility>(roof).unwrap() = Visibility::Inherited;
         view(&mut world, OVER, false);
-        world.run_system(system).unwrap();
+        frame(&mut world);
         assert_eq!(world.resource::<RoofFade>().shown, 0.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
     }
@@ -499,8 +524,8 @@ mod tests {
     fn an_unchanged_cutoff_only_hides_the_new_roof() {
         let mut world = world();
         let (existing, _) = roof(&mut world);
-        let system = world.register_system(fade_roofs);
-        world.run_system(system).unwrap();
+        let frame = kept_fade(&mut world);
+        frame(&mut world);
         let ticks = |world: &World, entity: Entity| {
             let mesh = world.entity(entity);
             (
@@ -512,7 +537,7 @@ mod tests {
         let (added, _) = roof(&mut world);
         let material = ticks(&world, added).0;
         view(&mut world, OVER, false);
-        world.run_system(system).unwrap();
+        frame(&mut world);
         assert_eq!(world.get::<Visibility>(added), Some(&Visibility::Hidden));
         assert_eq!(ticks(&world, added).0, material);
         assert_eq!(ticks(&world, existing), before);

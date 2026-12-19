@@ -345,6 +345,25 @@ fn the_quickbars_settings_are_the_partys() {
     assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
 }
 
+/// While the party's auto-level default is set, a movie shall read `Party.AutoLevelDefault` as "1", and as "0" while
+/// it is clear, as a new party's is; a member the party does not name shall read as nothing, and the party's other
+/// members shall read as before. [`CCParty::CCParty` 0x0063A3C0 names the bool at +0x84 `AutoLevelDefault` beside
+/// `QuickbarLocked` and makes it false; `GetAutoLevelFollowers` 0x00666300 pushes the same byte]
+#[test]
+fn the_auto_level_default_is_the_partys() {
+    let mut t = tree();
+    assert_eq!(t.get("Party.AutoLevelDefault").as_deref(), Some("0"), "a new party's");
+    t.auto_level_default = true;
+    assert_eq!(t.get("Party.AutoLevelDefault").as_deref(), Some("1"));
+    assert_eq!(t.get("Party.AutoLevelDefault.Value"), None, "a bool has no members");
+    assert_eq!(t.get("Party.AutoLevelDefaults"), None);
+    assert_eq!(
+        t.get("Party.QuickbarLocked").as_deref(),
+        Some("0"),
+        "the HUD's members still read"
+    );
+}
+
 /// `CharacterRecord.as` reads `GUI.SelectedChar.HeroicStats.<offset>.Total` (property id `1000 + offset`) and
 /// `GUI.SelectedChar.HeroicPartyStats.<offset>.Total` (property id `2000 + offset`). Unwritten rows default to 0.
 #[test]

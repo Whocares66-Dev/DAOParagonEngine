@@ -67,7 +67,7 @@ impl Tree {
             }
             "GUI" => Self::gui_path,
             "SelectedChar" => Self::selected_member,
-            "Party" => Self::party_path,
+            "Party" => Self::party_value,
             "Objects" => Self::objects_path,
             "Journal" => Self::journal_value,
             "GUIJournal" => |tree, rest| tree.journal_scene.get(rest),
@@ -93,6 +93,16 @@ impl Tree {
             _ => return self.system_path(root, tail),
         };
         with_tail(tail, |rest| lookup(self, rest))
+    }
+
+    /// A path below `Party`: `AutoLevelDefault`, the bool attribute `CCParty::CCParty` (0x0063A3C0) names (+0x84, the
+    /// byte `GetAutoLevelFollowers` 0x00666300 pushes), as a bool attribute's text, "1" or "0"; every other member is
+    /// the HUD's ([`Self::party_path`]).
+    fn party_value(&self, rest: &[&str]) -> Option<String> {
+        match rest {
+            ["AutoLevelDefault"] => Some(u8::from(self.auto_level_default).to_string()),
+            _ => self.party_path(rest),
+        }
     }
 
     fn journal_value(&self, rest: &[&str]) -> Option<String> {

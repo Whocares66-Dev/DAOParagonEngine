@@ -104,7 +104,7 @@ pub(super) fn refresh_tree(
         Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
     ),
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    time: Res<Time>,
+    time: Option<Res<Time<crate::frame::Frame>>>,
     load_screen: Res<crate::ui::loadscreen::LoadScreen>,
     under_cursor: Option<Res<crate::input::controls::UnderCursor>>,
     mut cache: Local<RefreshCache>,
@@ -140,7 +140,8 @@ pub(super) fn refresh_tree(
     // The area's display name: the .are's own Name field, a strref in the talk table (lib-agent-2); -1, 0 or a failed
     // lookup is "", with no fallback to the tag.
     // (A level shown alone has the hero in no area: the last one made is the area shown.)
-    let hero_area = w.get(w.place(w.hero()).map_or(0, |h| h.area));
+    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
+    let hero_area = w.get(w.place(controlled).or_else(|| w.place(w.hero())).map_or(0, |h| h.area));
     let area = hero_area.or_else(|| {
         w.objects()
             .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
@@ -193,7 +194,11 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
-    tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
+    // The dialogue's instant is the frame clock's, the one its mode's update counts its timers on (`GameModeDialog::Update`
+    // 0x0068DDD0 takes the frame timer's step from `CClientExoApp::FrameUpdate` 0x005D7560), which a pause does not
+    // stop and the time scale does not stretch.
+    let now = time.as_deref().map_or(0.0, Time::elapsed_secs);
+    tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, now);
     // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
     // ready flag, whatever the two now hold.
     for _ in responses_shown.read() {
@@ -340,6 +345,30 @@ mod tests {
         world.clear_trackers();
         refresh(&mut world, true, true);
         assert!(!world.resource_ref::<LoadScreen>().is_changed());
+    }
+
+    /// The dialogue's instant is read from the frame clock (`GameModeDialog::Update` 0x0068DDD0 counts on the frame
+    /// timer's step), so the refresh runs in a world that holds no world clock (`Time`) at all, and a world with only
+    /// that clock's default leaves the conversation as the dialogue has it.
+    #[test]
+    fn refresh_reads_the_frame_clock_not_the_worlds() {
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.insert_resource(SharedTree::default())
+            .insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(Talks::default())
+            .init_resource::<crate::ui::portrait::PortraitNames>()
+            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
+            .init_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
+            .init_resource::<crate::conversation::cutscene::Cutscenes>()
+            .init_resource::<LoadScreen>()
+            .init_resource::<Time<crate::frame::Frame>>()
+            .add_systems(Update, refresh_tree.map(drop));
+        assert!(!app.world().contains_resource::<Time>());
+        app.update();
+        assert!(app.world().resource::<SharedTree>().lock().conversation.is_none());
     }
 
     #[test]

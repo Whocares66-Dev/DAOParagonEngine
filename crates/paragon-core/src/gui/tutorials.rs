@@ -87,6 +87,9 @@ pub struct TutorialControl {
     /// BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
     /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
     pub waiting: Waiting,
+    /// Monotonic counter bumped on each [`Self::add_tutorial`] call (`TutorialControl::AddTutorial` 0x00693F10) so the
+    /// host/tree knows to reopen `Screen::PopupLayer` if closed.
+    pub popup_generation: u64,
 }
 
 /// What `TutorialControl::SendEvent` waits for: all 0 until a step is begun, an event of type 0 then counting.
@@ -114,6 +117,7 @@ impl Default for TutorialControl {
             paused: false,
             show: true,
             waiting: Waiting::default(),
+            popup_generation: 0,
         }
     }
 }
@@ -125,10 +129,11 @@ impl TutorialControl {
         self.waiting.step
     }
 
-    /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else
-    /// last (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and
-    /// only then the pause test: the entry allows it and `mode` is explore or combat. The answer is whether it pauses
-    /// the game (`SetPaused(1, 0)` after +0x84 is set, at 0x006940EC), which the world's caller makes
+    /// `TutorialControl::AddTutorial` (0x00693F10): the entry goes before the first with another codex resref
+    /// (`0x006CE860`), else last (`0x006F1340`); then the change notice and the popup's open (`PopupLayer` reopened if
+    /// closed, signaled via [`Self::popup_generation`] and [`crate::gui::tree::Tree::sync_tutorials_popup`]), and only
+    /// then the pause test: the entry allows it and `mode` is explore or combat. The answer is whether it pauses the
+    /// game (`SetPaused(1, 0)` after +0x84 is set, at 0x006940EC), which the world's caller makes
     /// ([`crate::world::World::set_paused`]).
     pub fn add_tutorial(&mut self, entry: Tutorial, mode: GameMode) -> bool {
         let allows = entry.allow_pausing;
@@ -138,7 +143,7 @@ impl TutorialControl {
             .position(|e| e.codex != entry.codex)
             .unwrap_or(self.entries.len());
         self.entries.insert(at, entry);
-        // The notice and the popup's open come here, in the host's drawing of `entries`; then the pause test.
+        self.popup_generation = self.popup_generation.wrapping_add(1);
         let pauses = allows && mode.is_explore_or_combat();
         if pauses {
             self.paused = true;
@@ -168,9 +173,6 @@ impl TutorialControl {
     /// answers 3, else off. Leaving combat is the same leave: `GameModeCombat::Leave` (0x0076E630) runs explore's (the
     /// CALL at 0x0076E69C).
     pub fn mode_changed_by(&mut self, old: GameMode, new: GameMode, answer: i32) {
-        if old == new {
-            return;
-        }
         if new.is_explore_or_combat() {
             self.enabled = true;
         } else if old.is_explore_or_combat() && new != GameMode::Gui && (new != GameMode::Loading || answer != 3) {

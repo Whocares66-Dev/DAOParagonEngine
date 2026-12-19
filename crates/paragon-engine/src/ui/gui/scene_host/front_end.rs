@@ -56,6 +56,7 @@ pub(in crate::ui::gui) fn front_end(
         lists,
         shown_area,
         active_module,
+        settings,
     } = p;
     let (Some(object_table), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
         (object_table, install, talks, mode, interface, party, chargen)
@@ -80,15 +81,16 @@ pub(in crate::ui::gui) fn front_end(
                 Some(ModeData::Loading(LoadingRequest::Game { from_save: false })),
             );
         }
+        let skip_chargen = settings.as_deref().is_some_and(|s| s.startup.new_game.is_some());
         match request {
-            Some((_, 0)) if t.front_end == 3 => {
+            Some((creature, 0)) if !skip_chargen && t.front_end != 0 => {
                 t.front_end = 1;
                 t.chargen_import = interface.chargen_import_enabled;
-                *chargen = CharGenState::default();
+                *chargen = CharGenState::for_creature(creature);
                 if let Some(morphs) = hero_morphs.as_deref_mut() {
                     morphs.make_head(None);
                 }
-                info!("front end: character creation");
+                info!("front end: character creation ({creature})");
             }
             // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing):
             // scene 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at 0x0066B32B), is given the
@@ -287,5 +289,30 @@ mod tests {
                 .requests()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn start_chargen_mode_zero_works_in_game_and_records_target_creature() {
+        let (mut app, tree) = front_end_test_app("lel100ar_market", false);
+        tree.lock().front_end = 2;
+        app.world_mut().resource_mut::<Interface>().start_chargen = Some((42, 0));
+        app.update();
+
+        assert_eq!(tree.lock().front_end, 1);
+        assert_eq!(app.world().resource::<CharGenState>().creature, Some(42));
+    }
+
+    #[test]
+    fn start_chargen_mode_zero_is_skipped_under_new_game_cli_override() {
+        let (mut app, tree) = front_end_test_app("lel100ar_market", false);
+        tree.lock().front_end = 2;
+        let mut settings = crate::settings::Settings::default();
+        settings.startup.new_game = Some("human_noble".into());
+        app.insert_resource(settings);
+        app.world_mut().resource_mut::<Interface>().start_chargen = Some((42, 0));
+        app.update();
+
+        assert_eq!(tree.lock().front_end, 2);
+        assert_eq!(app.world().resource::<CharGenState>().creature, None);
     }
 }

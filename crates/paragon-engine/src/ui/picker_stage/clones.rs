@@ -97,18 +97,22 @@ pub(super) fn clone_looks(
         // (0x007672C0) reads the hero's vector.
         let (at, forward) = (at.glam(), forward.glam());
         let yaw = f32::atan2(-forward.x, forward.y);
-        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte,
-        // 0x007663DA) and its visual effects where it has a model (0x007664B7).
-        let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, world, id, None);
+        // The source's looks (reverted to `originalAppearanceType` when polymorphed, 0x007662A0) and its visual
+        // effects where it has a model (0x007664B7).
+        let (file, mut look) = crate::ui::portrait::sitter_look_for_stage(&install.0, world, id);
         let held = effects.filter(|_| drawings.entity(id).is_some_and(|e| sources.contains(e)));
         let worn = look.as_mut().map_or_default(|l| std::mem::take(&mut l.equipment));
+        let fallback_appearance = world
+            .creature(id)
+            .and_then(|c| c.original_appearance)
+            .filter(|&a| a != 0)
+            .unwrap_or_else(|| model.map_or(0, |m| m.appearance));
         let made = create_stage_clone(
             worn,
             |item: &paragon_assets::LookItem| item.slot,
             held.map(|effects| &effects.0),
             |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
-            look.as_ref()
-                .map_or_else(|| model.map_or(0, |m| m.appearance), |l| l.appearance),
+            look.as_ref().map_or(fallback_appearance, |l| l.appearance),
         );
         if let Some(look) = look.as_mut() {
             look.equipment = made.wears;

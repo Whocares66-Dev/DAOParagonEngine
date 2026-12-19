@@ -5,8 +5,24 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{ChainView, ItemView};
 
 impl Tree {
-    /// How many members a list or an object has (`GetNumMembers` 0x0051BE40, the attribute's `GetMemberCount`): an
-    /// object's whose members the tree models ([`Tree::member_names`]), else a list's; 0 for a path that is neither.
+    /// What `GetNumMembers` (0x0051BE40) answers for `path`: [`Tree::count`] of the attribute `TokenManager::Find`
+    /// (0x005C6E80) answers, and none where it answers no attribute at all (the null pointer the command tests,
+    /// `TEST ESI, ESI` at 0x0051BEA0), which leaves the movie's `fsc_retval` as it was. That is a path of no segment:
+    /// `ResolvePath` (0x005C6C80) looks nothing up with `TokenPath`'s count 0. A path the tree lacks is not that case:
+    /// the exe's lookups answer the shared null attribute (0x00BF99E0) for a root or a member they lack
+    /// (`NamedMemberLookup::FindMember` 0x004072F0), whose `GetMemberCount` is 0 (the slot +0x40 of its vtable
+    /// 0x00AFFC5C, 0x004137B0), and the command sets that 0.
+    ///
+    /// Left: a list of attribute pointers that holds a null one in a slot it has (`IndexedPointerMemberLookup`'s
+    /// `FindMemberPolicy` hands the slot's pointer on as it is), the other way `Find` answers no attribute; the tree
+    /// keeps no such slot apart from a path it lacks.
+    pub fn member_count(&self, path: &str) -> Option<usize> {
+        crate::gui::tree::with_parts(path, |parts| !parts.is_empty()).then(|| self.count(path))
+    }
+
+    /// How many members a list or an object has (the attribute's `GetMemberCount`, which `GetNumMembers` 0x0051BE40
+    /// answers through [`Tree::member_count`]): an object's whose members the tree models ([`Tree::member_names`]),
+    /// else a list's; 0 for a path that is neither.
     pub fn count(&self, path: &str) -> usize {
         let path = &*crate::gui::tree::token_path(path);
         if let Some(names) = self.member_names(path) {
@@ -50,7 +66,13 @@ impl Tree {
             })
             .or_else(|| match path {
                 "PartyPicker.LockedPartyMembers" => Some(self.picker.as_ref().map_or(0, |p| p.locked.len())),
-                "PartyPicker.SelectedPartyMember" => Some(self.picker.as_ref().map_or(0, |p| p.chosen.len())),
+                // `GameModePartyPicker::GameModePartyPicker` (0x0076BAB0): `selectedPartyMember.Resize(4)` holds four
+                // fixed slots (`0xFFFFFFFF` when empty).
+                "PartyPicker.SelectedPartyMember" => Some(
+                    self.picker
+                        .as_ref()
+                        .map_or(0, |_| crate::game_modes::screens::PICKER_MOST),
+                ),
                 // RebuildBar (0x00635B60) keeps all four slots, including empty members and summons.
                 "Party.Members" => Some(BAR_SLOTS),
                 "Party.Summons" => Some(self.summons.len()),
@@ -155,5 +177,32 @@ impl Tree {
                     .flat_map(|u| u.backpack.iter().chain(u.inactive.iter().map(|(item, _)| item))),
             )
             .find(|i| i.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::party::party_bar::BAR_SLOTS;
+    use crate::gui::tree::Tree;
+
+    /// `GetNumMembers` 0x0051BE40 sets its answer whenever `TokenManager::Find` 0x005C6E80 answers an attribute, the
+    /// shared null attribute (0x00BF99E0) included, whose member count is 0 (0x004137B0). It sets none for the null
+    /// pointer alone, which `ResolvePath` 0x005C6C80 answers for a path `SplitText` 0x005C8070 cuts no segment from.
+    #[test]
+    fn get_num_members_answers_nothing_only_for_a_path_of_no_segment() {
+        let tree = Tree::default();
+        for path in ["", ".", "..."] {
+            assert_eq!(tree.member_count(path), None, "{path:?}");
+        }
+        // A root or a member the tree lacks, and a segment of blanks (a root no one registered): the null attribute's 0.
+        for path in ["NoSuchRoot", "NoSuchRoot.NoSuchMember", " "] {
+            assert_eq!(tree.member_count(path), Some(0), "{path:?}");
+        }
+        // A list the tree has with nothing in it is 0 as well, and one with members its count.
+        assert_eq!(tree.member_count("Client.ModuleInfoList"), Some(0));
+        assert_eq!(tree.member_count("Scaleform"), Some(2));
+        assert_eq!(tree.member_count("Party.Members"), Some(BAR_SLOTS));
+        // The empty segments are passed over, as in any token path.
+        assert_eq!(tree.member_count(".Party..Members."), Some(BAR_SLOTS));
     }
 }

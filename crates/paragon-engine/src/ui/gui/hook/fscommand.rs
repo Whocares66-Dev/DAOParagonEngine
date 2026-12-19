@@ -72,17 +72,36 @@ impl Hook {
                 Some(ExternalValue::Number(f64::from(stat)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName`
-            // 0x0047A610: the name exact, its record's +0x10C; a name not listed is false), core's
-            // `Interface::has_achievement_by_name` asked of the script world's records, which start from the player's
-            // profile (scripting.rs `seed_achievements`; see core's `world::properties::can_level_up`). Nothing lent,
-            // no answer.
+            // 0x0047A610: reads the first whitespace-delimited token via `WideStringStream::ReadFrom` and always
+            // writes `_root.fsc_retval` as a bool).
             "HasAchievement" => {
+                let key = args.split_whitespace().next().unwrap_or("");
                 let install = self.current_install();
                 let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
                 let has = self
                     .lend
-                    .with(|lent| lent.world.interface().has_achievement_by_name(Some(&data), args))?;
+                    .with(|lent| lent.world.interface().has_achievement_by_name(Some(&data), key))
+                    .unwrap_or(false);
                 Some(ExternalValue::Bool(has).into())
+            }
+            // `GuiFSCommand::GetGameStateValue_Float` 0x00521A40: resolves the numbered input name via
+            // `InputNameTable::GetId` (0x005206A0; unknown names map to id 0, `AccelerateCharacterLateral`) and
+            // returns `Input::FloatValue` (0x008925B0) as a number.
+            "GetGameStateValue_Float" => {
+                let input = paragon_core::input::tables::NumberedInput::ALL
+                    .into_iter()
+                    .find(|n| n.name() == args)
+                    .unwrap_or(paragon_core::input::tables::NumberedInput::AccelerateCharacterLateral);
+                let value = self
+                    .lend
+                    .with(|lent| {
+                        lent.world
+                            .ecs()
+                            .get_resource::<crate::input::Inputs>()
+                            .map_or(0.0, |inputs| inputs.float_value(input))
+                    })
+                    .unwrap_or(0.0);
+                Some(ExternalValue::Number(f64::from(value)).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
             // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no
@@ -200,9 +219,14 @@ impl Hook {
             "GetValue" => self
                 .tree_value(name, args)
                 .map(|text| ExternalValue::String(text).into()),
-            // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
-            // sets no answer and the movie keeps its preset; here 0).
-            "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
+            // `GuiFSCommand::GetNumMembers` 0x0051BE40: the member count of the attribute the argument names, as it is
+            // given (`TokenManager::Find` 0x005C6E80), into `fsc_retval`. A path the tree lacks counts 0, as the exe's
+            // shared null attribute does; an argument of no segment names no attribute, so nothing is set and the
+            // movie keeps its preset (`Tree::member_count`).
+            "GetNumMembers" => {
+                let count = self.tree.lock().member_count(args)?;
+                Some(ExternalValue::Number(count as f64).into())
+            }
             // `GuiFSCommand::ListMemberNames` 0x00520340: the names of the attribute's members into `fsc_retval`;
             // nothing for a path whose members the tree does not model (the exe's empty list sets nothing either).
             "ListMemberNames" => {
@@ -328,11 +352,38 @@ impl Hook {
                 None
             }
             // "<scene>": `GuiFSCommand::HideGuiScene` 0x0051B840 hands the name to `GUISystem::CloseScreen` 0x00523FF0,
-            // which closes the scene it names (`SceneIdByName` 0x00523ED0) and nothing for a name of none: the stack's
-            // close, whose movie the host stops and drops. No shipped movie sends it (DAOLib dev/GUI.md).
+            // which resolves any of the 61 scenes (`SceneIdByName` 0x00523ED0) and closes it (ignoring unknown names).
             "HideGuiScene" => {
                 if let Some(screen) = paragon_core::gui::full_screen::Screen::named(args) {
                     self.tree.lock().full_screens.close(screen);
+                } else if let Some(scene) = paragon_core::gui::scenes::by_name(args) {
+                    let mut tree = self.tree.lock();
+                    match scene.id {
+                        paragon_core::gui::scenes::LOADING | paragon_core::gui::scenes::LIGHT_LOADING => {
+                            tree.loading_closed = true;
+                        }
+                        paragon_core::gui::scenes::SAVING => {
+                            tree.saving_closed = true;
+                        }
+                        paragon_core::gui::scenes::CHARGEN => {
+                            tree.close_creation();
+                        }
+                        paragon_core::gui::scenes::BOOK_BACK => {
+                            tree.bookback.back_up = false;
+                        }
+                        paragon_core::gui::scenes::BOOK_FRONT => {
+                            tree.bookback.front_up = false;
+                        }
+                        // A scene the tree shows by the game's state alone (the HUD's seven, the conversation, the
+                        // death screen): the `StopMovie` of `CloseScreen` is posted for its movie. Left: its
+                        // `RemoveMovie` (0x00523FF0's second call). The tree has no mark of one such scene closed,
+                        // so the stopped movie stays loaded and stepped until the state that shows its scene closes
+                        // it.
+                        _ => {
+                            tree.invokes
+                                .push(Invoke::new(scene.movie, "_root", "FinishSceneFromGame"));
+                        }
+                    }
                 }
                 None
             }
@@ -342,18 +393,11 @@ impl Hook {
                 *self.time_scale.lock().unwrap() = paragon_core::gui::system::gui_fs_command_set_time_scale(args);
                 None
             }
-            // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two
-            // since its last step (`GuiMovie::Step` 0x0051ADA0 resets the count) are each a step of it by no time. The
-            // exe advances the view inside the call; Ruffle's player cannot be stepped from within its own call, so the
-            // step waits in `advances`, taken straight after the movie's step, and the ones waiting are the count.
-            "AdvanceFrame" => {
-                let mut advances = self.advances.lock().unwrap();
-                let mut count = advances.len() as i32;
-                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut count) {
-                    advances.push(dt);
-                }
-                None
-            }
+            // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 advances the view inside the movie's call, which only the player
+            // can do: the bridge's wrapper of the movies' `ExternalCommands.AdvanceFrame` asks it of the player in the
+            // same call (`daoAdvanceFrame`, paragon-gui's `External::call_method`, where the movie's count of them is
+            // kept and core's `gui_fs_command_advance_frame` is called). Nothing is left for the fscommand itself.
+            "AdvanceFrame" => None,
             // Nothing the shipped movies need: `Warning` 0x0051B3A0 (the exe's own is empty) and `MoveToFront`
             // (registered by no one).
             "MoveToFront" | "Warning" => None,
@@ -362,5 +406,45 @@ impl Hook {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+
+    fn hook() -> Hook {
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        Hook {
+            install: Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap()),
+            talks: Talks::default(),
+            tree: SharedTree::default(),
+            calls: Arc::default(),
+            messages: Arc::default(),
+            sounds: Default::default(),
+            contexts: Default::default(),
+            movie: "characterrecord".into(),
+            tags: Vec::new(),
+            lend: Lend::default(),
+            time_scale: Arc::new(Mutex::new(1.0)),
+            scaleform: None,
+        }
+    }
+
+    /// `GuiFSCommand::GetNumMembers` 0x0051BE40 sets `fsc_retval` for every attribute `TokenManager::Find` 0x005C6E80
+    /// answers: a list's count, and 0 for a path no one registered, which resolves to the shared null attribute
+    /// (0x00BF99E0, member count 0). Only the null pointer (`TEST ESI, ESI` at 0x0051BEA0), which an argument of no
+    /// segment gets, sets nothing: the movie keeps what it preset.
+    #[test]
+    fn get_num_members_sets_no_answer_only_for_an_argument_of_no_segment() {
+        let hook = hook();
+        let answer = |args: &str| hook.handle_fscommand("GetNumMembers", args).map(|reply| reply.0);
+        assert_eq!(answer(""), None);
+        assert_eq!(answer("."), None);
+        assert_eq!(answer("NoSuchRoot.NoSuchList"), Some(ExternalValue::Number(0.0)));
+        assert_eq!(answer("Client.ModuleInfoList"), Some(ExternalValue::Number(0.0)));
+        assert_eq!(answer("Scaleform"), Some(ExternalValue::Number(2.0)));
+        // The argument is the path as it is given: blanks are part of a segment, and name no list.
+        assert_eq!(answer(" Scaleform"), Some(ExternalValue::Number(0.0)));
     }
 }

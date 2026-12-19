@@ -20,8 +20,6 @@ pub(super) struct ChooseFrame<'w, 's> {
     time: Res<'w, Time<crate::frame::Frame>>,
     under: Res<'w, UnderCursor>,
     over: ResMut<'w, crate::ui::hud::PointerOverGui>,
-    buttons: Res<'w, crate::input::controls::MouseButtons>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
     inputs: Res<'w, crate::input::Inputs>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     install: Res<'w, crate::world::level::Install>,
@@ -84,7 +82,7 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
         selecting: f.inputs.is_down(NumberedInput::PreSelection),
         pressed: f.inputs.is_down(NumberedInput::PrePerformAbility),
         secondary: f.inputs.is_down(NumberedInput::ShowSecondaryInteraction),
-        act_down: f.mouse.pressed(f.buttons.act),
+        act_down: f.inputs.is_down(NumberedInput::PrePerformAction),
     };
     let request = match shape {
         ModeCursor::Pick => pick_cursor(&f, &inputs, in_client && !held),

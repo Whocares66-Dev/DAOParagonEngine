@@ -24,58 +24,32 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::save::savegame::SaveTree;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
+use crate::world::level::area_contents::area_minimap;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use paragon_assets::atlas::{Image, decode_dds};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
-use paragon_formats::gff4;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
-    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapCreatureInfo, MiniMapInfo,
-    SharedMapBatches, area_load_minimap, camera_orientation, layout_bounds, pins, update_shared_map_creatures,
+    AreaMap, Built, MAP_ON_SHOW_DT, MapCreatureInfo, SharedMapBatches, camera_orientation, pins,
+    update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
 use paragon_core::world::worldmap::maps::map_image_name;
 
-/// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
-/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture
-/// chosen (0 by 0 where the install has no such picture).
+/// Returns the controlled party member's `Place`, falling back to the hero when nobody is controlled.
+fn controlled_place(world: &paragon_core::world::World) -> Option<&paragon_core::world::state::object::place::Place> {
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+    world.place(controlled).or_else(|| world.place(world.hero()))
+}
+
+/// A level's map as the area's load sets it ([`area_minimap`], `CCArea::Load` 0x0068B1B0), and the picture's size read
+/// from the texture chosen (0 by 0 where the install has no such picture).
 fn area_map(install: &paragon_assets::Index, layout: &str, resref: &str) -> Option<AreaMap> {
-    let fields = install.read(&format!("{layout}_mmi.gff")).ok().and_then(|b| {
-        let file = gff4::File::parse(&b).ok()?;
-        let r = file.root()?;
-        Some((
-            r.floats(MMI_TEXTURE_COORDS),
-            r.floats(MMI_LOWER_LEFT),
-            r.floats(MMI_UPPER_RIGHT),
-        ))
-    });
-    let info = fields.as_ref().map(|(c, lo, hi)| MiniMapInfo {
-        texture_coords: c.as_deref().unwrap_or_default(),
-        lower_left: lo.as_deref().unwrap_or_default(),
-        upper_right: hi.as_deref().unwrap_or_default(),
-    });
-    // The layout's bounds (core's `layout_bounds`) from its rooms in the .arl: 3016 the rooms, 3140 and 3141 a room's
-    // corners.
-    let bounds = || {
-        let bytes = install.read(&format!("{layout}.arl")).ok()?;
-        let file = gff4::File::parse(&bytes).ok()?;
-        let rooms: Vec<_> = file
-            .root()?
-            .structs(3016)
-            .into_iter()
-            .map(|room| (room.floats(3140), room.floats(3141)))
-            .collect();
-        layout_bounds(
-            rooms
-                .iter()
-                .map(|(lo, hi)| (lo.as_deref().unwrap_or_default(), hi.as_deref().unwrap_or_default())),
-        )
-    };
-    let mut map = area_load_minimap(layout, resref, info, |name| install.has(name), bounds)?;
+    let mut map = area_minimap(install, layout, resref)?;
     // The load sets the map whether or not its picture is there (no test of it but the `_mmap_ph` one): a picture not
     // found leaves the map without a size.
     let size = install
@@ -162,7 +136,7 @@ impl Fog {
             layout.clone_into(&mut self.layout);
             self.version += 1;
         }
-        let area = world.place(world.hero()).map(|h| h.area);
+        let area = controlled_place(world).map(|h| h.area);
         if let Some(grid) = self.grid.as_mut() {
             // Only the controlled creature marks, and only its own area's map (core's `marking_place`).
             let place = area.and_then(|a| paragon_core::gui::panels::fog::marking_place(world, a));
@@ -203,6 +177,8 @@ pub struct Batch {
     waypoint_icons: std::cell::RefCell<HashMap<i32, String>>,
     /// Last area & plot-assist parameters for which pins were built.
     pins_key: Option<(Option<u32>, bool, i32)>,
+    /// Cached committed `GameOptions.PlotAssist` keyed by `Options::kept_generation`.
+    plot_assist_cache: Option<(u64, bool, i32)>,
 }
 
 /// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the
@@ -250,15 +226,26 @@ pub fn map_view(
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
         let t = tree.lock();
-        let plot_assist = t.options.get(&["GameOptions", "PlotAssist"]);
+        let kept_gen = t.options.kept_generation();
+        let (plot_assist, plot_assist_level) = match batch.plot_assist_cache {
+            Some((cached_gen, enabled, level)) if cached_gen == kept_gen => (enabled, level),
+            _ => {
+                let saved = t.options.saved();
+                let raw = saved.get(&["GameOptions", "PlotAssist"]);
+                let enabled = raw.as_deref() != Some("0");
+                let level = raw.and_then(|v| v.parse::<i32>().ok()).unwrap_or(1);
+                batch.plot_assist_cache = Some((kept_gen, enabled, level));
+                (enabled, level)
+            }
+        };
         (
             // FadeMap.StartScene reads its pins from FadeMap, but places the player marker
             // from WorldMap.PrimaryMap.PlayerLocation.AreaTag on that same frame.
             t.up(Screen::Map) || t.up(Screen::WorldMap) || t.up(Screen::FadeMap),
             t.up(Screen::Map),
             t.front_end,
-            plot_assist.as_deref() != Some("0"),
-            plot_assist.and_then(|v| v.parse::<i32>().ok()).unwrap_or(1),
+            plot_assist,
+            plot_assist_level,
         )
     };
     if front_end != 2 {
@@ -274,10 +261,10 @@ pub fn map_view(
         }
         return told;
     }
-    let hero = world.place(world.hero());
-    let hero_area = hero.and_then(|h| world.get(h.area));
+    let subject = controlled_place(world);
+    let subject_area = subject.and_then(|h| world.get(h.area));
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
-    let resref = hero_area.map_or("", |a| a.resref.as_str());
+    let resref = subject_area.map_or("", |a| a.resref.as_str());
     if cache.as_ref().is_none_or(|(l, r, _)| *l != layout || *r != resref) {
         let map = area_map(&install.0, layout, resref);
         *cache = Some((layout.to_owned(), resref.to_owned(), map));
@@ -285,8 +272,8 @@ pub fn map_view(
     let empty_map = AreaMap::default();
     let map = cache.as_ref().and_then(|(_, _, m)| m.as_ref()).unwrap_or(&empty_map);
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
-    let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
-    let area = hero.map(|h| h.area);
+    let tag = subject_area.map_or_default(|a| a.tag.to_ascii_lowercase());
+    let area = subject.map(|h| h.area);
     // Skip fog marking while a level transition is still loading so transient coordinates never mark the map.
     if world.game_mode_controller().mode() != paragon_core::gui::GameMode::Loading {
         // The save tree's record of an area is what it kept before this session.
@@ -376,7 +363,7 @@ pub fn map_view(
         }
     }
     fog.fogged = fogged;
-    let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
+    let (hx, hy) = subject.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
     // The area's `North` (`CCArea::ReadAreaFields` 0x00682A70 reads it from the .are), read once for each area.
     if batch.north.as_ref().is_none_or(|(t, _)| *t != tag) {
         let north = install
@@ -608,7 +595,10 @@ pub struct TravelGate {
 pub fn travel(
     tree: Option<Res<SharedTree>>,
     world_map: Option<Res<paragon_core::world::worldmap::WorldMap>>,
-    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    (hero, party): (
+        Option<Res<paragon_core::world::ActiveHero>>,
+        Option<Res<paragon_core::game::party::PartyData>>,
+    ),
     objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
     places: Query<&paragon_core::world::state::object::place::Place>,
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
@@ -637,9 +627,13 @@ pub fn travel(
         (t.map_movie, t.map_leg)
     };
     let should_run = if map_movie {
+        let controlled = party
+            .as_deref()
+            .map_or(hero.0, paragon_core::game::party::selection::controlled);
         let here = objects
-            .entity(hero.0)
+            .entity(controlled)
             .and_then(|entity| places.get(entity).ok())
+            .or_else(|| objects.entity(hero.0).and_then(|entity| places.get(entity).ok()))
             .map_or(0, |place| place.area);
         let area_changed = std::mem::replace(&mut gate.last_area, here) != here;
         area_changed || map_leg != Leg::None
@@ -906,5 +900,58 @@ mod tests {
             "reloaded same-area save must contain only its own explored cells, with zero leak from the later session"
         );
         assert_ne!(explored2, explored1);
+    }
+
+    #[test]
+    fn map_view_uses_controlled_creature_area_and_committed_plot_assist() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut w = paragon_core::world::World::default();
+        let area_hero = w.add(ObjectType::Area, "area_hero", "area_hero", w.module(), CoreVec3::ZERO);
+        let area_ctrl = w.add(ObjectType::Area, "area_ctrl", "area_ctrl", w.module(), CoreVec3::ZERO);
+        let hero = w.hero();
+        let follower = w.add(ObjectType::Creature, "follower", "follower", area_ctrl, CoreVec3::ZERO);
+        w.put_in_area(hero, area_hero);
+        w.place_mut(hero).unwrap().position = CoreVec3::new(1.0, 1.0, 0.0);
+        w.put_in_area(follower, area_ctrl);
+        w.place_mut(follower).unwrap().position = CoreVec3::new(10.0, 12.0, 0.0);
+        paragon_core::game::party::selection::restore_selected(&mut w, follower, follower);
+
+        let mut world = World::new();
+        rules::rules_into(&mut world, w);
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.options =
+                paragon_core::gui::panels::options::Options::from_texts(Some("[GameOptions]\nPlotAssist=1\n"), None);
+            // Live uncommitted change must not take effect until OK commits options.
+            t.options.set("GameOptions.PlotAssist", "0");
+            t.full_screens.show_only(Screen::Map);
+        }
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+        // The level's minimap, from the origin to (60, 60): an area with no map rectangle has no explored grid to mark.
+        let mmi = crate::world::level::area_contents::tests::yard_mmi();
+        install.add_virtual_file("test", "area_ctrl_mmi.gff", mmi);
+        world.insert_resource(Install(std::sync::Arc::new(install)));
+        world.insert_resource(tree.clone());
+        world.insert_resource(LevelName("area_ctrl".into()));
+        world.init_resource::<Talks>();
+        world.init_resource::<crate::ui::portrait::Registered>();
+        let mut time = Time::<Real>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        world.insert_resource(time);
+
+        let told = world.run_system_once(map_view).unwrap();
+        assert_eq!(told.explored.as_ref().map(|(t, _)| t.as_str()), Some("area_ctrl"));
+        assert!(
+            tree.lock()
+                .options
+                .saved()
+                .get(&["GameOptions", "PlotAssist"])
+                .as_deref()
+                == Some("1")
+        );
     }
 }

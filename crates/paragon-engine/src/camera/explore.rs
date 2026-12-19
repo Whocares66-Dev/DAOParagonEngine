@@ -296,6 +296,9 @@ pub(super) fn update_camera(
             // alone: the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update`
             // and updates the rig itself, in its running phase alone (ui/picker_stage.rs).
             game.rig.update_around(dt, &around);
+            if game.placed {
+                game.written = true;
+            }
         }
         return;
     }
@@ -489,6 +492,9 @@ pub(super) fn update_camera(
         // the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and
         // updates the rig itself, in its running phase alone (ui/picker_stage.rs).
         game.rig.update_around(dt, &frame.around);
+        if game.placed {
+            game.written = true;
+        }
     }
 }
 
@@ -843,5 +849,94 @@ mod tests {
             .set_attack_target(Some(neutral));
         let (_, read) = app.world_mut().run_system_once_with(camera_rules, None).unwrap();
         assert!(read.hostile.is_empty());
+    }
+
+    /// Non-explore rig updates (`GameMode::UpdateCamera` 0x006942C0 -> `FrameUpdate` 0x005D7560) must mark the pose
+    /// written once the camera has been placed so active shakes and FOV blends push to `PathCamera` instead of
+    /// freezing on screen, while leaving `PathCamera` untouched before placement.
+    #[test]
+    fn non_explore_rig_update_pushes_shakes_and_fov_blends_only_when_placed() {
+        let start = Instant::now();
+        let mut app = paused_app();
+        app.insert_resource(super::super::rig::CameraDriver::Explore)
+            .add_systems(PostUpdate, super::super::rig::apply_pose);
+        let initial_fov = 60.0_f32.to_radians();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(10.0, 20.0, 30.0),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: initial_fov,
+                    ..default()
+                }),
+                crate::render::render_path::PathCamera,
+            ))
+            .id();
+        let pose = |app: &App| {
+            let at = *app.world().get::<Transform>(camera).unwrap();
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else {
+                panic!("expected perspective projection");
+            };
+            (at, p.fov)
+        };
+
+        // Before placement (`game.placed == false`), non-explore rig updates must leave PathCamera untouched.
+        frame_step_at(&mut app, start);
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            assert!(!game.placed);
+            assert!(game.rig.shake.start([5.0, 7.0], [1.0, 1.0], 2.0));
+            game.rig.set_fov(40.0, 0.2, 0);
+        }
+        frame_step_at(&mut app, start + FRAME);
+        app.update();
+        let (unplaced_at, unplaced_fov) = pose(&app);
+        assert_eq!(unplaced_at.translation, Vec3::new(10.0, 20.0, 30.0));
+        assert!((unplaced_fov - initial_fov).abs() < 1e-6);
+
+        // Once placed (`game.placed == true`), Gui mode's fast-path rig update pushes shakes and FOV blends each frame.
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            game.put_eye(Vec3::new(0.0, -5.0, 2.0));
+            game.rig.fov = 60.0;
+            game.rig.set_fov(40.0, 0.2, 0);
+            game.rig.shake = default();
+            assert!(game.rig.shake.start([5.0, 7.0], [1.0, 1.0], 2.0));
+        }
+        frame_step_at(&mut app, start + FRAME * 2);
+        app.update();
+        let (gui_at_1, gui_fov_1) = pose(&app);
+        assert!(gui_fov_1 < initial_fov, "FOV blend must apply on frame 1 in Gui mode");
+        frame_step_at(&mut app, start + FRAME * 3);
+        app.update();
+        let (gui_at_2, gui_fov_2) = pose(&app);
+        assert!(gui_fov_2 < gui_fov_1, "FOV blend must keep advancing in Gui mode");
+        assert_ne!(
+            gui_at_2.rotation, gui_at_1.rotation,
+            "camera shake must keep updating PathCamera rotation in Gui mode"
+        );
+
+        // Non-explore branch with a pending CameraTarget message (Dead + ClearPullIn) must also push rig updates.
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dead);
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            game.rig.shake = default();
+            assert!(game.rig.shake.start([6.0, 4.0], [1.0, 1.0], 2.0));
+        }
+        app.world_mut().write_message(CameraTarget::ClearPullIn);
+        frame_step_at(&mut app, start + FRAME * 4);
+        app.update();
+        let (dead_at_1, _) = pose(&app);
+        app.world_mut().write_message(CameraTarget::ClearPullIn);
+        frame_step_at(&mut app, start + FRAME * 5);
+        app.update();
+        let (dead_at_2, _) = pose(&app);
+        assert_ne!(
+            dead_at_2.rotation, dead_at_1.rotation,
+            "camera shake must push to PathCamera through the non-explore CameraTarget branch"
+        );
     }
 }

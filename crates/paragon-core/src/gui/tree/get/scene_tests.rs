@@ -37,7 +37,7 @@ fn fixed_list_counts_include_empty_bar_slots_and_both_container_aliases() {
         ("Journal.PlotDestinations", 5),
         ("MapNoteList.MapNotes", 6),
         ("PartyPicker.LockedPartyMembers", 1),
-        ("PartyPicker.SelectedPartyMember", 2),
+        ("PartyPicker.SelectedPartyMember", 4),
         ("Party.Members", 4),
         ("Party.Summons", 4),
         ("Party.Approval", 1),
@@ -282,13 +282,14 @@ fn gui_system_0x00524240_files_its_test_and_debug_attributes() {
 
 #[test]
 fn the_secondary_map_enables_the_toggle_and_names_its_type() {
-    // No secondary: 0, which disables worldmap.gfx's toggle button; a secondary: no value of its own, and its Type.
+    // `Attribute<MapObject*, PointerMemberLookup>` (vftable 0x00B15494): `"0"` when NULL, non-zero integer string when
+    // set, plus its `.Type` child.
     let mut t = tree();
     t.worldmap.kind = 2;
     assert_eq!(t.get("WorldMap.SecondaryMap").as_deref(), Some("0"));
     assert_eq!(t.get("WorldMap.SecondaryMap.Type"), None);
     t.worldmap.other = Some(1);
-    assert_eq!(t.get("WorldMap.SecondaryMap"), None);
+    assert_eq!(t.get("WorldMap.SecondaryMap").as_deref(), Some("1"));
     assert_eq!(t.get("WorldMap.SecondaryMap.Type").as_deref(), Some("1"));
     assert_eq!(t.get("WorldMap.PrimaryMap.Type").as_deref(), Some("2"));
 }
@@ -623,4 +624,63 @@ fn online_features_login_tokens_stripped_and_prc_content_manager_opens_over_star
     assert!(!t.screen_open("prccontentmanager"));
     assert!(t.handle_message_push_gui_screen_message("PRCContentManager"));
     assert!(t.screen_open("prccontentmanager"));
+}
+
+/// `GUI.SelectedChar.EffectList` counts effects on `Tree::screens_member()`, including controlled summons.
+#[test]
+fn selected_char_effect_list_counts_controlled_summon_effects() {
+    use crate::gui::views::{EffectIcon, Member};
+
+    let mut t = Tree {
+        last_controlled: 99,
+        selected: usize::MAX,
+        ..Tree::default()
+    };
+    t.summons[0] = Some(Member {
+        id: 99,
+        effects: vec![EffectIcon::default(), EffectIcon::default()],
+        ..Member::default()
+    });
+    assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
+    assert_eq!(t.count("SelectedChar.EffectList"), 2);
+}
+
+/// `Objects.<id>.*` returns `None` for unknown IDs, resolves creatures across summons/pool/outsider, and formats
+/// attributes via `member_attribute` (`Current`, `Total`, `Base`, `Modifier` as floats rather than truncated ints).
+#[test]
+fn objects_path_resolves_all_creatures_formats_attributes_and_rejects_unknown_ids() {
+    use crate::gui::views::Member;
+
+    let mut t = Tree::default();
+    assert_eq!(t.get("Objects.9999.Name"), None);
+    assert_eq!(t.get("Objects.9999.IsInParty"), None);
+    assert_eq!(t.get("Objects.9999.Attributes.15.Total"), None);
+
+    let mut summon = Member {
+        id: 71,
+        name: "Blight Wolf".into(),
+        race_name: "Animal".into(),
+        ..Member::default()
+    };
+    summon.attributes.insert(2, (42.5, 50.25));
+    summon.bases.insert(2, (40.0, 10.25));
+    t.summons[0] = Some(summon);
+
+    assert_eq!(t.get("Objects.71.IsInParty").as_deref(), Some("1"));
+    assert_eq!(t.get("Objects.71.Name").as_deref(), Some("Blight Wolf"));
+    assert_eq!(t.get("Objects.71.Stats.RaceName").as_deref(), Some("Animal"));
+    assert_eq!(t.get("Objects.71.Attributes.2.Current").as_deref(), Some("42.5"));
+    assert_eq!(t.get("Objects.71.Attributes.2.Total").as_deref(), Some("50.25"));
+    assert_eq!(t.get("Objects.71.Attributes.2.Base").as_deref(), Some("40"));
+    assert_eq!(t.get("Objects.71.Attributes.2.Modifier").as_deref(), Some("10.25"));
+    assert_eq!(t.get("Objects.71.Attributes.2.InvalidField"), None);
+
+    t.outsider = Some(Member {
+        id: 82,
+        name: "Sten".into(),
+        race_name: "Qunari".into(),
+        ..Member::default()
+    });
+    assert_eq!(t.get("Objects.82.IsInParty").as_deref(), Some("0"));
+    assert_eq!(t.get("Objects.82.Name").as_deref(), Some("Sten"));
 }

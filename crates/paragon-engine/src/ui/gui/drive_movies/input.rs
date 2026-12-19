@@ -213,13 +213,21 @@ pub(super) fn external_drag(tree: &SharedTree, name: &str, gui: &mut Gui, cursor
             for call in paragon_core::gui::views::handle_message_start_dragging_message(drag_at) {
                 match call {
                     StartDraggingCall::Press(button) => {
-                        // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
-                        let _ = gui.mouse_button(x, y, button, true);
-                        gui.mouse_event("onMouseDown", button);
+                        if button == 0 {
+                            // Plain left press runs Ruffle's ClipEvent::MouseDown, Mouse listeners (Mouse.LEFT = 1),
+                            // and onPress in exact Scaleform order.
+                            let _ = gui.mouse_button(x, y, 0, true);
+                        } else {
+                            gui.mouse_event("onMouseDown", button);
+                        }
                     }
                     StartDraggingCall::Move => gui.mouse_move(x, y),
                     StartDraggingCall::Step(dt) => {
-                        gui.tick(super::movie_ms(dt));
+                        if dt == 0.0 {
+                            gui.advance_zero();
+                        } else {
+                            gui.tick(super::movie_ms(dt));
+                        }
                         gui.process_observer_batches();
                     }
                     StartDraggingCall::Invoke([a, b]) => {

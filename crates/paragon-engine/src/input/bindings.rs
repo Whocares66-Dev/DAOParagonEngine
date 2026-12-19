@@ -15,7 +15,7 @@ use paragon_core::input::bindings::{
     held_cursor_point, swapped_mouse_code,
 };
 use paragon_core::input::tables::{NumberedInput, Trigger};
-use paragon_core::input::word::InputWord;
+use paragon_core::input::word::{InputWord, Modifiers};
 use paragon_data::tables::Tables;
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
@@ -26,20 +26,47 @@ pub struct ActionKeys(pub paragon_core::input::bindings::ActionKeys);
 /// settings folder).
 const KEY_BINDINGS_FILE: &str = "KeyBindings.ini";
 
-/// keymap.gda's rows (table 292), each row's `Label` and its `en-us` text; a row with no label is passed over.
-pub fn keymap_rows(install: &paragon_assets::Index) -> Vec<(String, String)> {
+fn active_locale(options_file: Option<&std::path::Path>) -> String {
+    let locale = crate::ui::options::load_from(options_file).locale().trim().to_owned();
+    if locale.is_empty() {
+        paragon_assets::language()
+    } else {
+        locale
+    }
+}
+
+/// keymap.gda's rows (table 292) for `locale` (matched case-insensitively by GDA column hash), falling back to `EN-US`
+/// when `locale` has no column in the worksheet (as `ResetKeys` 0x006EA9F0 queries `GameOptions.Locale`). Rows missing
+/// either `Label` or the selected key column cell are skipped.
+pub fn keymap_rows_for_locale(install: &paragon_assets::Index, locale: &str) -> Vec<(String, String)> {
+    let columns = install.worksheet_columns(292).unwrap_or_default();
+    let locale_hash = paragon_formats::gda::hash(locale);
+    let key_column = if columns.contains(&locale_hash) && !locale.is_empty() {
+        locale_hash
+    } else {
+        paragon_formats::gda::hash("EN-US")
+    };
+    let label_column = paragon_formats::gda::hash("Label");
     let rows = install.worksheet_rows(292).unwrap_or_default();
     rows.into_iter()
         .filter_map(|row| {
-            let cell = |column: &str| {
+            let cell = |column: u32| {
                 install
-                    .worksheet_cell(292, row, column)
+                    .worksheet_cell_hashed(292, row, column)
                     .ok()
                     .and_then(|c| c.text().map(str::to_owned))
             };
-            Some((cell("Label")?, cell("en-us").unwrap_or_default()))
+            Some((cell(label_column)?, cell(key_column)?))
         })
         .collect()
+}
+
+/// keymap.gda's rows (table 292) for the active `GameOptions.Locale`, falling back to `EN-US`.
+pub fn keymap_rows(install: &paragon_assets::Index) -> Vec<(String, String)> {
+    keymap_rows_for_locale(
+        install,
+        &active_locale(crate::ui::options::env_options_file().as_deref()),
+    )
 }
 
 /// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written),
@@ -62,8 +89,9 @@ impl ActionKeys {
     }
 
     pub(crate) fn load_with_options(install: &paragon_assets::Index, options_file: Option<&std::path::Path>) -> Self {
+        let locale = active_locale(options_file);
         let mut keys = Self(paragon_core::input::bindings::ActionKeys::load(
-            keymap_rows(install),
+            keymap_rows_for_locale(install, &locale),
             None,
         ));
         keys.load_key_bindings_at(options_file);
@@ -147,6 +175,8 @@ struct Held<'a> {
     pad: Option<&'a Gamepad>,
     /// `SwapMouseButtons`.
     swapped: bool,
+    /// False on a focus-loss frame after `ReleaseHeldKeys`/`ReleaseHeldMouseButtons` cleared the device states.
+    focused: bool,
 }
 
 impl Pressed for Held<'_> {
@@ -167,12 +197,14 @@ impl Pressed for Held<'_> {
     }
 
     fn key_down(&self, code: u16) -> bool {
-        self.keys.get_pressed().any(|k| scancode(*k) == Some(code))
+        self.focused && self.keys.get_pressed().any(|k| scancode(*k) == Some(code))
     }
     fn button_down(&self, code: u16) -> bool {
-        self.buttons
-            .get_pressed()
-            .any(|b| engine_mouse_code(*b, self.swapped) == Some(code))
+        self.focused
+            && self
+                .buttons
+                .get_pressed()
+                .any(|b| engine_mouse_code(*b, self.swapped) == Some(code))
     }
 }
 
@@ -180,6 +212,7 @@ impl Pressed for Held<'_> {
 #[derive(Resource, Debug, Default)]
 pub struct Inputs {
     down: HashSet<NumberedInput>,
+    ints: Vec<(NumberedInput, i32)>,
     floats: Vec<(NumberedInput, f32)>,
     /// Each pair-bound input's `AxisPair` this frame.
     pairs: HashMap<NumberedInput, (i32, i32)>,
@@ -191,6 +224,12 @@ impl Inputs {
     /// `IsDown` (0x00892340).
     pub fn is_down(&self, input: NumberedInput) -> bool {
         self.down.contains(&input)
+    }
+
+    /// `Input::IntValue` (0x008924F0): the input's first binding's value as an int; 0 when the groups on bar the input
+    /// (`AllowsInput`) or the input has no binding.
+    pub fn int_value(&self, input: NumberedInput) -> i32 {
+        self.ints.iter().find(|(i, _)| *i == input).map_or(0, |&(_, v)| v)
     }
 
     pub fn float_value(&self, input: NumberedInput) -> f32 {
@@ -305,7 +344,7 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
 )]
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     pads: Query<&Gamepad>,
     mut window: MessageReader<WindowEvent>,
     motion: Res<AccumulatedMouseMotion>,
@@ -339,14 +378,28 @@ pub fn read(
 
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
-    let records = records(window.read());
-    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
-    let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
+    let mut focus_lost = false;
+    let mut window_events = Vec::new();
+    for event in window.read() {
+        if matches!(event, WindowEvent::WindowFocused(focused) if !focused.focused) {
+            focus_lost = true;
+        }
+        window_events.push(event);
+    }
     let raw = &mut registered.raw;
-    let mut events = raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32);
+    let mut events = if focus_lost {
+        // `ReleaseHeldKeys` (0x0087EE80) and `ReleaseHeldMouseButtons` (0x0087EF30) run on acquisition loss so held
+        // keys (such as Tab glow) and mouse buttons emit synthetic releases instead of sticking across Alt+Tab.
+        raw.release_held(swapped)
+    } else {
+        let records = records(window_events);
+        // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
+        let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
+        raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32)
+    };
     // The Win32 poll has no gamepad. Supply stick axes and gameplay buttons
     // from one Bevy device, with Bevy's dead zones applied, only while the game owns focus.
-    let pad = if pointer.focused() {
+    let pad = if pointer.focused() && !focus_lost {
         pads.iter().find(|pad| {
             pad.left_stick() != Vec2::ZERO
                 || pad.right_stick() != Vec2::ZERO
@@ -373,11 +426,19 @@ pub fn read(
         }
     }
     // `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the state as Bevy's keys and buttons hold it after the frame's.
-    raw.refresh_device_states(
-        keys.get_pressed().filter_map(|k| scancode(*k)),
-        buttons.get_pressed().filter_map(|b| mouse_code(*b)),
-    );
-    let modifiers = held(&keys);
+    if focus_lost {
+        // Bevy lets go of its keys as the window loses the keyboard (`keyboard_input_system`, on `KeyboardFocusLost`)
+        // and keeps its mouse buttons, whose releases go to the window that took the focus. Let go here too, no frame
+        // that follows takes them as held again, here or in the state query.
+        buttons.release_all();
+        raw.refresh_device_states([], []);
+    } else {
+        raw.refresh_device_states(
+            keys.get_pressed().filter_map(|k| scancode(*k)),
+            buttons.get_pressed().filter_map(|b| mouse_code(*b)),
+        );
+    }
+    let modifiers = if focus_lost { Modifiers::NONE } else { held(&keys) };
     let modes = &input.modes;
     let dispatched = registered.mapper.dispatch(
         &events,
@@ -401,8 +462,13 @@ pub fn read(
         buttons: &buttons,
         pad,
         swapped,
+        focused: !focus_lost,
     };
-    let moved = motion.delta.as_ivec2();
+    let moved = if focus_lost {
+        IVec2::ZERO
+    } else {
+        motion.delta.round().as_ivec2()
+    };
     let devices = Devices {
         pressed: &pressed,
         modifiers,
@@ -448,6 +514,7 @@ pub fn read(
         }
         modes.allows_input(input)
     });
+    inputs.ints = frame.ints;
     inputs.floats = frame.floats;
     inputs.down = frame.down.into_iter().collect();
     inputs.pairs = frame.pairs.into_iter().collect();
@@ -457,7 +524,7 @@ pub fn read(
 mod tests {
     use super::*;
     use paragon_core::input::bindings::{Answer, NO_CURSOR_POINT};
-    use paragon_core::input::word::{InputWord, Modifiers, mouse};
+    use paragon_core::input::word::mouse;
 
     /// RegisterActions (0x006E30D0) binds Gamepad::LeftAction on release. The same button
     /// confirms a valid target, skips a cutscene or skips a movie according to the active groups.
@@ -557,6 +624,7 @@ mod tests {
                 buttons: &buttons,
                 pad: None,
                 swapped,
+                focused: true,
             };
             Devices {
                 pressed: &pressed,
@@ -668,6 +736,169 @@ mod tests {
             contents.contains("QuickSave_0="),
             "retry must persist the pending keybinding change, got: {contents}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Losing window focus (Alt+Tab) releases held keys and mouse buttons (`ReleaseHeldKeys` 0x0087EE80,
+    /// `ReleaseHeldMouseButtons` 0x0087EF30) so Tab object glow and held mouse actions do not stick.
+    #[test]
+    fn window_focus_loss_releases_held_tab_glow_and_mouse_buttons() {
+        use paragon_core::input::{InputState, modes::Slot, tables::Group};
+
+        let mut app = App::new();
+        test_bindings(&mut app);
+        app.insert_resource(ActionKeys(paragon_core::input::bindings::ActionKeys::load(
+            Vec::<(String, String)>::new(),
+            None,
+        )));
+        let world = app.world_mut();
+        world
+            .resource_mut::<InputState>()
+            .modes
+            .activate(Slot::Cursor, Group::CursorOverStaticGeometry);
+
+        // Frame 1: hold Tab (HighlightObjects) and RMB (PreMoveCharacterToLocation).
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        world.write_message(key(KeyCode::Tab, ButtonState::Pressed, false));
+        world.write_message(WindowEvent::MouseButtonInput(bevy::input::mouse::MouseButtonInput {
+            button: MouseButton::Right,
+            state: ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        }));
+        world.run_schedule(PreUpdate);
+        let pressed: Vec<KeyMessage> = world.resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(pressed.contains(&KeyMessage::ObjectGlow(true)));
+        assert!(pressed.contains(&KeyMessage::PreMoveCharacterToLocation));
+        assert!(world.resource::<Inputs>().is_down(NumberedInput::ObjectGlowEnabled));
+
+        // Frame 2: Alt+Tab focus loss without key/button release records must emit synthetic releases.
+        world.write_message(WindowEvent::WindowFocused(bevy::window::WindowFocused {
+            window: Entity::PLACEHOLDER,
+            focused: false,
+        }));
+        world.run_schedule(PreUpdate);
+        let released: Vec<KeyMessage> = world.resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(released.contains(&KeyMessage::ObjectGlow(false)));
+        assert!(released.contains(&KeyMessage::MoveCharacterToLocation));
+        assert!(!world.resource::<Inputs>().is_down(NumberedInput::ObjectGlowEnabled));
+        // The button's own release went to the window that took the focus: the read lets go of it, as Bevy's keyboard
+        // system lets go of the keys on `KeyboardFocusLost` (that system is not in this schedule, so the test does it).
+        assert_eq!(world.resource::<ButtonInput<MouseButton>>().get_pressed().count(), 0);
+        world.resource_mut::<ButtonInput<KeyCode>>().release_all();
+
+        // Frame 3: nothing is held, so no release is sent twice and no input reads as down again.
+        world.run_schedule(PreUpdate);
+        let next: Vec<KeyMessage> = world.resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(next.is_empty());
+        assert!(!world.resource::<Inputs>().is_down(NumberedInput::ObjectGlowEnabled));
+        assert_eq!(world.resource::<ButtonInput<MouseButton>>().get_pressed().count(), 0);
+    }
+
+    /// `Inputs::int_value` (0x008924F0) returns rounded mouse delta for `CameraControlModeYaw` when allowed and 0 when
+    /// barred by an active blocking group.
+    #[test]
+    fn inputs_int_value_reads_camera_yaw_only_when_allowed() {
+        use paragon_core::input::{InputState, tables::Group};
+
+        let mut app = App::new();
+        test_bindings(&mut app);
+        let world = app.world_mut();
+        world.resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(11.6, -4.0);
+        world.run_schedule(PreUpdate);
+        assert_eq!(
+            world
+                .resource::<Inputs>()
+                .int_value(NumberedInput::CameraControlModeYaw),
+            12
+        );
+
+        world.resource_mut::<InputState>().modes.push(Group::Console);
+        world.run_schedule(PreUpdate);
+        assert_eq!(
+            world
+                .resource::<Inputs>()
+                .int_value(NumberedInput::CameraControlModeYaw),
+            0
+        );
+    }
+
+    /// `keymap_rows_for_locale` selects the active `GameOptions.Locale` column (matched case-insensitively by GDA
+    /// column hash) and falls back to `EN-US` when the locale column is missing or empty (0x006EA9F0).
+    #[test]
+    fn keymap_rows_for_locale_uses_active_locale_with_en_us_fallback() {
+        use crate::scripting::install_data::test_table;
+        use paragon_core::input::tables::Action;
+        use paragon_formats::gda::Cell::{Int, Text};
+
+        let dir = std::env::temp_dir().join(format!("paragon-keymap-locale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(&["ID", "Worksheet"], &[&[Int(292), Text("keymap".into())]]),
+        );
+        install.add_virtual_file(
+            "test",
+            "keymap.gda",
+            test_table(
+                &["ID", "Label", "EN-US", "FR-FR"],
+                &[
+                    &[
+                        Int(0),
+                        Text("RunCharacterForward_0".into()),
+                        Text("Keyboard::Button_W".into()),
+                        Text("Keyboard::Button_Z".into()),
+                    ],
+                    &[
+                        Int(1),
+                        Text("RunCharacterLeft_0".into()),
+                        Text("Keyboard::Button_Q".into()),
+                        Text("Keyboard::Button_A".into()),
+                    ],
+                ],
+            ),
+        );
+
+        assert_eq!(
+            keymap_rows_for_locale(&install, "fr-fr"),
+            [
+                ("RunCharacterForward_0".into(), "Keyboard::Button_Z".into()),
+                ("RunCharacterLeft_0".into(), "Keyboard::Button_A".into()),
+            ]
+        );
+        assert_eq!(
+            keymap_rows_for_locale(&install, "FR-FR"),
+            [
+                ("RunCharacterForward_0".into(), "Keyboard::Button_Z".into()),
+                ("RunCharacterLeft_0".into(), "Keyboard::Button_A".into()),
+            ]
+        );
+        assert_eq!(
+            keymap_rows_for_locale(&install, "ja-jp"),
+            [
+                ("RunCharacterForward_0".into(), "Keyboard::Button_W".into()),
+                ("RunCharacterLeft_0".into(), "Keyboard::Button_Q".into()),
+            ]
+        );
+        assert_eq!(
+            keymap_rows_for_locale(&install, ""),
+            [
+                ("RunCharacterForward_0".into(), "Keyboard::Button_W".into()),
+                ("RunCharacterLeft_0".into(), "Keyboard::Button_Q".into()),
+            ]
+        );
+
+        let options_file = dir.join("options.ini");
+        std::fs::write(&options_file, "[GameOptions]\nLocale=fr-fr\n").unwrap();
+        let locale = active_locale(Some(&options_file));
+        assert_eq!(locale, "fr-fr");
+        let keys = paragon_core::input::bindings::ActionKeys::load(keymap_rows_for_locale(&install, &locale), None);
+        assert_eq!(keys.get(Action::RunCharacterForward, 0), InputWord::key(0x2C));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

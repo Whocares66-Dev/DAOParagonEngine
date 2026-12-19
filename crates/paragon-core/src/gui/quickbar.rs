@@ -89,15 +89,51 @@ impl Quickbar {
     }
 
     /// The `Error` the instance of `ability` used from the item of `tag` shows: the last published, else -1 (none).
+    /// Matches `CreatureAbilities::FindInList` (0x0062A300): compares item tags case-insensitively and lets an empty
+    /// tag match the first matching instance of `ability`.
     pub fn error(&self, ability: i32, tag: &str) -> i32 {
         let key: &dyn ErrorKey = &(ability, tag);
-        self.errors.get(key).copied().unwrap_or(-1)
+        if let Some(&err) = self.errors.get(key) {
+            return err;
+        }
+        if tag.is_empty() {
+            for slot_key in self.current_slots() {
+                let slot = &self.slots[&slot_key];
+                if slot.ability != ability {
+                    continue;
+                }
+                if let Some(&err) = self.errors.get(&(ability, slot.tag.as_str()) as &dyn ErrorKey) {
+                    return err;
+                }
+                if let Some((_, &err)) = self
+                    .errors
+                    .iter()
+                    .find(|((a, t), _)| *a == ability && t.eq_ignore_ascii_case(&slot.tag))
+                {
+                    return err;
+                }
+            }
+            return self
+                .errors
+                .iter()
+                .filter(|((a, _), _)| *a == ability)
+                .min_by(|((_, a), _), ((_, b), _)| a.cmp(b))
+                .map_or(-1, |(_, &err)| err);
+        }
+        self.errors
+            .iter()
+            .find(|((a, t), _)| *a == ability && t.eq_ignore_ascii_case(tag))
+            .map_or(-1, |(_, &err)| err)
     }
 
     /// Whether the instance of `ability` used from the item of `tag` shows `PendingActivation`: as the party's pass
-    /// last left it ([`refresh_queued_abilities`]), not pending where no pass set it.
+    /// last left it ([`refresh_queued_abilities`]), not pending where no pass set it. Matches
+    /// `CreatureAbilities::FindInList` (0x0062A300): case-insensitive tag comparison, with an empty tag matching the
+    /// first pending instance of `ability`.
     pub fn pending(&self, ability: i32, tag: &str) -> bool {
-        self.pending.iter().any(|(a, t)| *a == ability && t == tag)
+        self.pending
+            .iter()
+            .any(|(a, t)| *a == ability && (tag.is_empty() || t.eq_ignore_ascii_case(tag)))
     }
 
     /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh

@@ -40,6 +40,8 @@ pub(crate) fn request_module(
 /// GUICharGen sends each to the module as the CHARGEN_* events).
 #[derive(Resource, Default)]
 pub(crate) struct CharGenState {
+    /// What character creation is working on (from `StartCharGen(creature, 0)`), falling back to the party hero.
+    pub(crate) creature: Option<u32>,
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
     picks: paragon_core::game_modes::chargen::Picks,
     /// The paper figure's own preview. Event 48 alone commits a voice to the hero.
@@ -97,6 +99,65 @@ impl CharGenState {
             });
             paragon_assets::MorphConfig::load(&bytes)
         });
+    }
+
+    pub(crate) const fn picks(&self) -> &paragon_core::game_modes::chargen::Picks {
+        &self.picks
+    }
+
+    /// Builds the editable head preset recipe and preset filename for `WriteCharFile` (`.chr`), falling back to the
+    /// race and gender's default preset when the appearance page has not loaded one yet.
+    pub(crate) fn for_creature(creature: u32) -> Self {
+        Self {
+            creature: Some(creature),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn head_recipe_and_preset(
+        &self,
+        install: &paragon_assets::Index,
+        tree: &paragon_core::gui::tree::Tree,
+        race: i32,
+        gender: i32,
+        background: i32,
+    ) -> Option<(paragon_formats::head_preset::Preset, String)> {
+        use paragon_core::game_modes::chargen::gui_char_gen::preset_name;
+        use paragon_core::gui::panels::appearance as core_appearance;
+
+        let loaded_config;
+        let config = if let Some(config) = self.morph_config.as_ref() {
+            config
+        } else {
+            let bytes = install.read("chargenmorphcfg.xml").unwrap_or_default();
+            loaded_config = paragon_assets::MorphConfig::load(&bytes);
+            &loaded_config
+        };
+        let rg = core_appearance::race_gender(race, gender);
+        let head_name = preset_name(config.list("heads", rg), self.preset_at).to_owned();
+        let fallback_bytes;
+        let preset_bytes: &[u8] = if self.preset.is_empty() {
+            if head_name.is_empty() {
+                return None;
+            }
+            fallback_bytes = install.read(&head_name.to_ascii_lowercase()).ok()?;
+            &fallback_bytes
+        } else {
+            &self.preset
+        };
+        let moved = core_appearance::moved(&tree.appearance.sliders, &tree.written);
+        let head = crate::ui::appearance::HeadOf {
+            config,
+            race,
+            gender,
+            background,
+            preset: preset_bytes,
+            loaded: &self.loaded,
+            sliders: &tree.appearance.sliders,
+            moved: &moved,
+        };
+        let recipe = crate::ui::appearance::build_preset(&head).ok()?;
+        Some((recipe, head_name))
     }
 
     #[cfg(any(feature = "remote", test))]
@@ -159,13 +220,14 @@ pub(super) fn chargen_message(
                 use paragon_core::gui::panels::messages::{LoadModuleStep, load_module};
                 let (movie, module) = args.split_once(' ').unwrap_or((args, ""));
                 let addin_enabled = |uid: &str| {
-                    let content_enabled = tree
-                        .content
+                    tree.content
                         .installed
                         .iter()
                         .find(|e| e.uid.eq_ignore_ascii_case(uid))
-                        .is_none_or(|e| e.status);
-                    content_enabled && install.whole(uid)
+                        .map_or_else(
+                            || install.whole(uid),
+                            |e| e.status && (!e.requires_authorization || e.authorized),
+                        )
                 };
                 let module = match load_module(movie, module.trim(), addin_enabled) {
                     LoadModuleStep::PushGuiScreen(screen) => {

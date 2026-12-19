@@ -5,16 +5,22 @@ use crate::gui::tree::Tree;
 
 use crate::gui::full_screen::Screen;
 
-/// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>` (0x00720010): the three attributes
-/// written, a missing argument as the message's default (0x0071FD60: empty, false), and the scene always shown and
-/// pushed over the one up (`ShowAndPushScene` 0x00610CE0), again if it is up.
+/// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>` (0x00720010): reads `ItemToken` via
+/// `InputStringDataStream::ReadString` (0x004EAB70) and the two booleans via `ReadBool` (0x004EAC00; `"0"` -> false,
+/// `"1"` -> true, non-numeric tokens such as `"false"` fail and leave default false), writes the three attributes, and
+/// pushes the scene over the one up (`ShowAndPushScene` 0x00610CE0), again if it is up.
 pub fn show(tree: &mut Tree, args: &str) {
-    let mut parts = args.split_whitespace();
-    let token = parts.next().unwrap_or_default().to_owned();
-    let mut flag = || u8::from(parts.next().is_some_and(|v| v != "0")).to_string();
+    let mut stream = crate::gui::panels::messages::InputStringStream::new(args);
+    let token = stream.read_string().unwrap_or_default().to_owned();
+    let right_side = stream.read_bool().unwrap_or(false);
+    let check_requirements = stream.read_bool().unwrap_or(false);
     tree.written.insert("GUIItemExamine.ItemToken".into(), token);
-    tree.written.insert("GUIItemExamine.RightSide".into(), flag());
-    tree.written.insert("GUIItemExamine.CheckRequirements".into(), flag());
+    tree.written
+        .insert("GUIItemExamine.RightSide".into(), u8::from(right_side).to_string());
+    tree.written.insert(
+        "GUIItemExamine.CheckRequirements".into(),
+        u8::from(check_requirements).to_string(),
+    );
     tree.full_screens.show_and_push(Screen::ItemExamine);
 }
 
@@ -119,5 +125,30 @@ mod tests {
         assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("0".into()));
         assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("0".into()));
         assert_eq!(tree.top(), Screen::ItemExamine);
+    }
+
+    /// `ShowItemExamineMessage::Read` (0x0071FF60) reads `ItemToken` with `ReadString` (0x004EAB70) and both flags
+    /// with `ReadBool` (0x004EAC00, `wstringstream >> bool`): non-numeric text like `"false"` or `"2"` fails extraction
+    /// (leaving false and poisoning later reads on the same stream), while `"1x"` parses `true` and stops at `'x'`.
+    #[test]
+    fn show_reads_bools_and_quoted_tokens_with_input_string_data_stream() {
+        let mut tree = Tree::default();
+        for (args, token, right, check) in [
+            ("17 false 1", "17", "0", "0"),
+            ("17 0 false", "17", "0", "0"),
+            ("17 2 1", "17", "0", "0"),
+            ("17 1x 1", "17", "1", "0"),
+            ("\"my item\" 1 0", "my item", "1", "0"),
+            ("\"\" 0 1", "", "0", "1"),
+        ] {
+            show(&mut tree, args);
+            assert_eq!(tree.get("GUIItemExamine.ItemToken").as_deref(), Some(token), "{args}");
+            assert_eq!(tree.get("GUIItemExamine.RightSide").as_deref(), Some(right), "{args}");
+            assert_eq!(
+                tree.get("GUIItemExamine.CheckRequirements").as_deref(),
+                Some(check),
+                "{args}"
+            );
+        }
     }
 }

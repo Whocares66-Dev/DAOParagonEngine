@@ -16,6 +16,7 @@ fn game(text: &str) -> Options {
 fn listed(o: &Options, n: usize) -> (u32, u32) {
     let text = o.get(&["ScreenResList", &n.to_string()]).unwrap();
     let (w, h) = text.split_once(" x ").unwrap();
+    let h = h.split_whitespace().next().unwrap();
     (w.parse().unwrap(), h.parse().unwrap())
 }
 
@@ -83,7 +84,7 @@ fn the_resolution_is_a_list_with_the_configured_size_in_it() {
     let at = o.get(&["ScreenResIndex"]).unwrap().parse::<usize>().unwrap();
     assert_eq!(
         o.get(&["ScreenResList", &at.to_string()]).as_deref(),
-        Some("1920 x 1200")
+        Some("1920 x 1200 (16:10)")
     );
     o.set("ScreenResIndex", "1");
     // The choice is made the resolution by OK (`ApplyVideoSelections` 0x005DEE10, from the save).
@@ -303,11 +304,16 @@ fn startup_movies_are_the_inis_names_in_index_order_without_the_empty_ones() {
     let o = game("[Movies]\n2=c.bik\n0=a.bik\n1=b.bik\n");
     assert_eq!(o.startup_movies(), ["a.bik", "b.bik", "c.bik"]);
     let o = game("[Movies]\n0=a.bik\n10=x.bik\n");
-    assert_eq!(o.startup_movies(), ["a.bik"]);
-    assert!(game("[GameOptions]\nDifficultyLevel=2\n").startup_movies().is_empty());
+    assert_eq!(o.startup_movies(), ["a.bik", "dragon_age_main.bik"]);
+    // `CClientOptions::CClientOptions` (0x005E7DD0) defaults `Movies.0` and `Movies.1`.
+    assert_eq!(
+        game("[GameOptions]\nDifficultyLevel=2\n").startup_movies(),
+        ["dragon_age_ea_logo.bik", "dragon_age_main.bik"]
+    );
+    // An empty value (`0=`) fails `ReadIniString` and keeps the default; `(UNASSIGNED)` clears it to `""`.
     let o = game("[Movies]\n0=\n1=(UNASSIGNED)\n3=d.bik\n9=e.bik\n");
-    assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
-    let o = game("[Movies]\n0=\n1=(UNASSIGNED)\n2=\n");
+    assert_eq!(o.startup_movies(), ["dragon_age_ea_logo.bik", "d.bik", "e.bik"]);
+    let o = game("[Movies]\n0=(UNASSIGNED)\n1=(UNASSIGNED)\n2=\n");
     assert!(o.startup_movies().is_empty());
     // A name, then an unassigned one, then a name, then an empty last entry; and the same with the intro disabled.
     let ini = "[Movies]\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\n";
@@ -328,7 +334,13 @@ fn disable_movies_is_the_debug_options_bool() {
     assert!(game("[DebugOptions]\nDisableMovies=1\n").disable_movies());
     assert!(game("[debugoptions]\ndisablemovies = 1\n").disable_movies());
     assert!(!game("[DebugOptions]\nDisableMovies=0\n").disable_movies());
+    assert!(!game("[DebugOptions]\nDisableMovies=-0\n").disable_movies());
+    assert!(!game("[DebugOptions]\nDisableMovies=0x\n").disable_movies());
+    assert!(game("[DebugOptions]\nDisableMovies=1x\n").disable_movies());
+    assert!(game("[DebugOptions]\nDisableMovies=+1x\n").disable_movies());
+    assert!(game("[DebugOptions]\nDisableMovies=01x\n").disable_movies());
     assert!(!game("[DebugOptions]\nDisableMovies=2\n").disable_movies());
+    assert!(!game("[DebugOptions]\nDisableMovies=-1\n").disable_movies());
     assert!(!game("[DebugOptions]\nDisableMovies=true\n").disable_movies());
     assert!(
         !game("[Movies]\nDisableMovies=1\n").disable_movies(),
@@ -890,4 +902,69 @@ fn plot_assist_reaches_the_floaties_only_at_ok() {
     o.set("GameOptions.PlotAssist", "0");
     o.commit_options_message();
     assert!(!o.floaty_choices().plot_assist, "kept at OK");
+}
+
+/// `CClientOptions::CopyTabFrom` (0x005E49C0): restoring the Video tab (group 4) rebuilds resolution and MSAA
+/// choices so pending `ScreenResIndex` and `AntialiasIndex` selections do not remain stale or overwrite restored
+/// defaults on OK.
+#[test]
+fn restore_video_defaults_rebuilds_resolution_and_antialias_choices() {
+    let mut o = options();
+    o.set("VideoOptions.AntialiasingLevel", "4");
+    o.commit();
+    let current_res_index = place_of(&o, (1920, 1200));
+    o.set(SCREEN_RES_INDEX, "0");
+    o.set(ANTIALIAS_INDEX, "3");
+    o.restore(4);
+    assert_eq!(o.get(&[SCREEN_RES_INDEX]), Some(current_res_index));
+    assert_eq!(o.get(&[ANTIALIAS_INDEX]).as_deref(), Some("0"));
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 0.0);
+    o.commit();
+    assert_eq!(o.resolution(), (1920, 1200));
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 0.0);
+}
+
+/// `Options::from_texts` parses Paragon's overlay file through `load_group_from_ini` (0x005DE2B0): case-insensitive
+/// section/key matching, quote stripping, and `(UNASSIGNED)` round-tripping through `commit()`.
+#[test]
+fn own_ini_uses_load_group_from_ini_and_round_trips_empty_values() {
+    let base = "[GameOptions]\nDifficultyLevel=2\n[Movies]\n0=a.bik\n";
+    let own = "[gameoptions]\ndifficultylevel=\"3\"\n[movies]\n0=(UNASSIGNED)\n";
+    let mut o = Options::from_texts(Some(base), Some(own));
+    assert_eq!(o.difficulty(), 3);
+    assert_eq!(o.get(&["Movies", "0"]).as_deref(), Some(""));
+    let saved = o.commit();
+    assert!(saved.contains("0=(UNASSIGNED)\n"), "{saved}");
+    let reloaded = Options::from_texts(Some(base), Some(&saved));
+    assert_eq!(reloaded.difficulty(), 3);
+    assert_eq!(reloaded.get(&["Movies", "0"]).as_deref(), Some(""));
+}
+
+/// `CClientOptions::BuildResolutionChoices` (0x005E40F0): `ScreenResList` appends standard aspect-ratio suffixes
+/// (`(5:4)`, `(4:3)`, `(16:10)`, `(16:9)`) within tolerance `1e-6f`, omitting the suffix for non-standard ratios.
+#[test]
+fn screen_res_list_formats_aspect_ratio_suffixes_and_adapter_modes() {
+    let mut o = options();
+    o.set_display_resolutions([
+        (640, 480),
+        (1280, 1024),
+        (1024, 768),
+        (1920, 1200),
+        (1920, 1080),
+        (1366, 768),
+        (1920, 1080),
+    ]);
+    let labels: Vec<String> = (0..o.count("ScreenResList").unwrap())
+        .map(|i| o.get(&["ScreenResList", &i.to_string()]).unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "1024 x 768 (4:3)",
+            "1280 x 1024 (5:4)",
+            "1366 x 768",
+            "1920 x 1080 (16:9)",
+            "1920 x 1200 (16:10)",
+        ]
+    );
 }

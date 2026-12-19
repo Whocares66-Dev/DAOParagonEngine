@@ -108,7 +108,10 @@ impl Options {
                 section = s;
                 let _ = writeln!(text, "[{s}]");
             }
-            let _ = writeln!(text, "{name}={v}");
+            // `IniFile::WriteIniString` (0x004E1CD0): empty string values are written as `(UNASSIGNED)` so
+            // `ReadIniString` (0x004E1BF0) reads them back as empty instead of treating length 0 as missing.
+            let written = if v.is_empty() { UNASSIGNED } else { v.as_str() };
+            let _ = writeln!(text, "{name}={written}");
         }
         text
     }

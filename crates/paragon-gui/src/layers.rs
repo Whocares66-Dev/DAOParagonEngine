@@ -677,11 +677,10 @@ mod tests {
     /// movies too. The render world must still submit off-screen texture updates.
     #[test]
     fn blanking_the_world_or_the_whole_frame_preserves_required_buffers() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) = futures::executor::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let (device, _queue) = futures::executor::block_on(adapter.request_device(&Default::default())).unwrap();
+        // The GPU tests' one device, under their lock (`bitmap_tests::device`): an instance and a device of this
+        // test's own were made and dropped on its thread while theirs was in use on another.
+        let (shared, _drawing) = crate::player::bitmap_tests::device();
+        let device = shared.device;
         let layers = Layers::default();
         layers.set(true, false, &device, (16, 16), 0);
         let blend = layers.blend(&device);
