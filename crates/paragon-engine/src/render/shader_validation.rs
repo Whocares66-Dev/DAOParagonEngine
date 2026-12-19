@@ -90,6 +90,53 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+fn check_no_binding_array_call_args(
+    name: &str,
+    module: &naga::Module,
+    func_name: &str,
+    expressions: &naga::Arena<naga::Expression>,
+    block: &naga::Block,
+) {
+    for stmt in block.iter() {
+        match stmt {
+            naga::Statement::Call { arguments, .. } => {
+                for &arg in arguments {
+                    if let naga::Expression::Access { base, .. } | naga::Expression::AccessIndex { base, .. } =
+                        expressions[arg]
+                        && let naga::Expression::GlobalVariable(global) = expressions[base]
+                        && matches!(
+                            module.types[module.global_variables[global].ty].inner,
+                            naga::TypeInner::BindingArray { .. }
+                        )
+                    {
+                        panic!(
+                            "{name}: function {func_name:?} passes a binding_array element into a helper call; \
+                             sample bindless textures/samplers directly to avoid Naga SPIR-V OpFunctionCall mismatch"
+                        );
+                    }
+                }
+            }
+            naga::Statement::Block(inner) => {
+                check_no_binding_array_call_args(name, module, func_name, expressions, inner);
+            }
+            naga::Statement::If { accept, reject, .. } => {
+                check_no_binding_array_call_args(name, module, func_name, expressions, accept);
+                check_no_binding_array_call_args(name, module, func_name, expressions, reject);
+            }
+            naga::Statement::Switch { cases, .. } => {
+                for case in cases {
+                    check_no_binding_array_call_args(name, module, func_name, expressions, &case.body);
+                }
+            }
+            naga::Statement::Loop { body, continuing, .. } => {
+                check_no_binding_array_call_args(name, module, func_name, expressions, body);
+                check_no_binding_array_call_args(name, module, func_name, expressions, continuing);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn validate_and_lower(name: &str, source: &str) {
     validate_and_lower_with_msl(name, source, msl::Options::default());
 }
@@ -132,6 +179,28 @@ fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Optio
     let words = spv::write_vec(&module, &info, &spv::Options::default(), None)
         .unwrap_or_else(|e| panic!("{name}: Vulkan SPIR-V lowering failed: {e}"));
     assert_eq!(words.first(), Some(&0x0723_0203), "{name}: missing SPIR-V magic word");
+
+    // Reject Naga's SPIR-V `OpFunctionCall` bug where passing a runtime-indexed `binding_array`
+    // handle into a user-defined function emits mismatched parameter types
+    // (`VUID-VkShaderModuleCreateInfo-pCode-08737`).
+    for (_, func) in module.functions.iter() {
+        check_no_binding_array_call_args(
+            name,
+            &module,
+            func.name.as_deref().unwrap_or("<anon>"),
+            &func.expressions,
+            &func.body,
+        );
+    }
+    for entry in &module.entry_points {
+        check_no_binding_array_call_args(
+            name,
+            &module,
+            &entry.name,
+            &entry.function.expressions,
+            &entry.function.body,
+        );
+    }
 
     let (metal, translation) = msl::write_string(&module, &info, &msl_options, &msl::PipelineOptions::default())
         .unwrap_or_else(|e| panic!("{name}: Metal MSL lowering failed: {e}"));
@@ -775,12 +844,20 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         ShaderDefVal::Bool("BINDLESS".into(), true),
         ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
     ];
+    let bindless_relief_defs = vec![
+        mat_group.clone(),
+        ShaderDefVal::Bool("BINDLESS".into(), true),
+        ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true),
+        ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true),
+        ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
+    ];
 
     for (name, id, defs) in [
         ("dao_shadow_caller", shadow_caller, base_defs.clone()),
         ("dao_static", dao_static, base_defs.clone()),
         ("dao_static_relief_a2c", dao_static, relief_a2c_defs.clone()),
         ("dao_static_bindless", dao_static, bindless_defs.clone()),
+        ("dao_static_bindless_relief", dao_static, bindless_relief_defs.clone()),
         (
             "dao_static_no_discard",
             dao_static,
@@ -802,6 +879,7 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         ("dao_character", dao_character, base_defs.clone()),
         ("dao_character_relief_a2c", dao_character, relief_a2c_defs),
         ("dao_character_bindless", dao_character, bindless_defs.clone()),
+        ("dao_character_bindless_relief", dao_character, bindless_relief_defs),
         (
             "dao_character_no_discard",
             dao_character,

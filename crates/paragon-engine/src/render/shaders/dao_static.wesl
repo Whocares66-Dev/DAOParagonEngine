@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -259,13 +259,29 @@ fn sample_decal_bias(slot: u32, uv: vec2<f32>, bias: f32) -> vec4<f32> {
 
 fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f32> {
     @if(BINDLESS) {
+        // Sample `bindless_textures_2d[...]` directly rather than passing a `binding_array`
+        // element into `dao_sample_lightmap`: Naga 30's SPIR-V backend emits a mismatched
+        // `OpFunctionCall` argument type for runtime-indexed descriptor arrays
+        // (`VUID-VkShaderModuleCreateInfo-pCode-08737`).
         let b = material_indices[slot];
-        return dao_sample_lightmap(
-            bindless_textures_2d[b.lightmap_texture],
-            bindless_samplers_filtering[b.lightmap_sampler],
-            uv,
-            offset_scale,
-        );
+        @if(ENHANCED_RELIEF) {
+            let ddx_lm = dpdx(uv);
+            let ddy_lm = dpdy(uv);
+            let tex_size = vec2<f32>(textureDimensions(bindless_textures_2d[b.lightmap_texture]));
+            let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+            let s00 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s10 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s01 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+            let s11 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+            return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+        }
+        @else {
+            return textureSample(
+                bindless_textures_2d[b.lightmap_texture],
+                bindless_samplers_filtering[b.lightmap_sampler],
+                uv,
+            );
+        }
     }
     @else {
         return dao_sample_lightmap(lightmap_texture, lightmap_sampler, uv, offset_scale);
