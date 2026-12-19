@@ -479,3 +479,75 @@ fn proof_kinematic_actors_differing_in_case_move_independently() {
     let other = met_along_x(&scene, 0.0, 0.0);
     assert!(is_near(other, -0.5), "{other:?}");
 }
+
+/// Kinematic `Kind::Mesh` placeables (`MMHNodeCollisionObjType == 1`) follow animated node poses in rays, sweeps,
+/// live `ControllerScene` moves, and root `set_prop_pose` updates, while sharing cooked meshes across instances.
+#[test]
+fn kinematic_triangle_mesh_placeable_follows_node_pose_in_rays_sweeps_and_controller() {
+    use paragon_formats::collision::{Kind, Shape, TriangleMesh};
+
+    let wall_mesh = TriangleMesh {
+        id: String::new(),
+        points: vec![[0.0, -2.0, -2.0], [0.0, -2.0, 2.0], [0.0, 2.0, 2.0], [0.0, 2.0, -2.0]],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+    };
+    let shapes = [
+        Shape {
+            kind: Kind::Mesh,
+            mask: PLACEABLES,
+            mesh: wall_mesh,
+            object_type: KINEMATIC,
+            node: "blade02".into(),
+            ..Shape::default()
+        },
+        Shape {
+            kind: Kind::Mesh,
+            mask: PLACEABLES,
+            object_type: KINEMATIC,
+            node: "empty_mesh".into(),
+            ..Shape::default()
+        },
+    ];
+
+    let mut scene = Collision::new();
+    let prop = scene
+        .add_prop_parsed(&shapes, Some(0), 0x1234, [0.0; 3], UNTURNED)
+        .expect("kinematic mesh prop");
+    let sibling = scene
+        .add_prop_parsed(&shapes, Some(0), 0x1234, [0.0, 20.0, 0.0], UNTURNED)
+        .expect("cached sibling prop");
+    assert_eq!(scene.prop_nodes(prop), ["blade02"]);
+
+    // Move out of the way first and initialize the live controller scene.
+    scene.set_prop_node_pose(prop, "blade02", UNTURNED, [10.0, 0.0, 0.0]);
+    scene.set_prop_node_pose(sibling, "blade02", UNTURNED, [12.0, 0.0, 0.0]);
+    assert!(walk_along_x(&mut scene) > 2.9);
+    assert!(is_near(met_along_x(&scene, 0.0, 0.0), 10.0));
+    assert!(is_near(met_along_x(&scene, 20.0, 0.0), 12.0));
+
+    // Move into the controller's path without rebuilding the scene.
+    scene.set_prop_node_pose(prop, "blade02", UNTURNED, [1.5, 0.0, 0.0]);
+    let stopped = walk_along_x(&mut scene);
+    assert!(
+        stopped > 0.8 && stopped < 1.3,
+        "kinematic mesh wall at x = 1.5 blocks controller: {stopped}"
+    );
+    assert!(is_near(met_along_x(&scene, 0.0, 0.0), 1.5));
+    let swept = scene
+        .sweep_first([0.0; 3], 0.9, 0.3, [3.0, 0.0, 0.0], PLACEABLES, &[])
+        .expect("sweep meets moved kinematic mesh");
+    assert!(near(swept.t, 0.4), "{swept:?}");
+    assert!(is_near(met_along_x(&scene, 20.0, 0.0), 12.0), "sibling unchanged");
+
+    // Move away again: path clears immediately.
+    scene.set_prop_node_pose(prop, "blade02", UNTURNED, [10.0, 0.0, 0.0]);
+    assert!(walk_along_x(&mut scene) > 2.9);
+
+    // Moving the root preserves the kinematic mesh's node pose relative to the new root.
+    scene.set_prop_pose(prop, [20.0, 0.0, 0.0], QUARTER_Z);
+    assert!(met_along_x(&scene, 0.0, 0.0).is_none());
+    let rotated = scene
+        .cast([20.0, 0.0, 0.0], [20.0, 20.0, 0.0], PLACEABLES)
+        .expect("rotated kinematic mesh");
+    assert!(near(rotated.point[1], 10.0), "{rotated:?}");
+}

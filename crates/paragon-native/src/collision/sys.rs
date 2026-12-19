@@ -171,6 +171,14 @@ unsafe extern "C" {
         hits: *mut DlCollisionHit,
         capacity: u32,
     ) -> u32;
+    pub fn dl_collision_cast_all_ray(
+        collision: *const DlCollision,
+        from: *const f32,
+        to: *const f32,
+        mask: u32,
+        hits: *mut DlCollisionHit,
+        capacity: u32,
+    ) -> u32;
     pub fn dl_collision_room_hits(collision: *const DlCollision, at: *const f32, rooms: *mut i32, capacity: u32)
     -> u32;
     pub fn dl_collision_room_at(collision: *const DlCollision, at: *const f32) -> i32;

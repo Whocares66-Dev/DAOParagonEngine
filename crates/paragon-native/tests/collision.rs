@@ -362,8 +362,13 @@ fn an_asset_capsules_local_y_axis_is_converted_to_modern_physx() {
     assert!((hit.t - 0.675).abs() < 0.001, "{hit:?}");
 }
 
+/// A capsule swept at a cooked mesh meets only the faces it moves against: PhysX 2.8.1's
+/// `TriangleMeshShape::sweepCapsule` (PhysXCore.dll 0x100EDF70) hands `sweepCapsuleTriangle` (0x100E8670) the flags 7,
+/// whose clear bit 3 culls every triangle whose normal does not oppose the motion. The wall here is wound to face +x:
+/// a sweep toward -x meets it, one toward +x passes through its back, and a mask that does not share its bit meets
+/// nothing from the front either.
 #[test]
-fn cooked_mesh_sweeps_are_two_sided_and_filtered() {
+fn cooked_mesh_sweeps_cull_back_faces_and_are_filtered() {
     let scene = level(
         r#"<NxTriangleMeshDesc id="wall"><NxSimpleTriangleMesh>
         <points>2 -2 -2 2 2 -2 2 2 3 2 -2 3</points>
@@ -373,18 +378,22 @@ fn cooked_mesh_sweeps_are_two_sided_and_filtered() {
         <NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#,
         IDENTITY,
     );
-    for (x, dx, normal) in [(0.0, 2.0, -1.0), (4.0, -2.0, 1.0)] {
-        let hit = scene
-            .sweep_first([x, 0.0, 0.0], HEIGHT, RADIUS, [dx, 0.0, 0.0], 32, &[])
-            .expect("wall from either side");
-        assert!((hit.t - 0.8).abs() < 0.001, "{hit:?}");
-        assert!((hit.normal[0] - normal).abs() < 0.001, "{hit:?}");
-        assert_eq!(hit.bits0, 32);
-    }
+    let (front, toward_front) = ([4.0, 0.0, 0.0], [-2.0, 0.0, 0.0]);
+    let hit = scene
+        .sweep_first(front, HEIGHT, RADIUS, toward_front, 32, &[])
+        .expect("the wall's front face");
+    assert!((hit.t - 0.8).abs() < 0.001, "{hit:?}");
+    assert!((hit.normal[0] - 1.0).abs() < 0.001, "{hit:?}");
+    assert_eq!(hit.bits0, 32);
     assert!(
         scene
-            .sweep_first([0.0; 3], HEIGHT, RADIUS, [2.0, 0.0, 0.0], 4, &[])
-            .is_none()
+            .sweep_first([0.0; 3], HEIGHT, RADIUS, [2.0, 0.0, 0.0], 32, &[])
+            .is_none(),
+        "the back face is culled"
+    );
+    assert!(
+        scene.sweep_first(front, HEIGHT, RADIUS, toward_front, 4, &[]).is_none(),
+        "the front face under a mask without its bit"
     );
 }
 
@@ -825,36 +834,63 @@ fn the_capsules_inner_pose_is_taken_from_the_objects_place() {
     );
 }
 
+/// The all-shapes ray asks each shape once: PhysX 2.8.1's `Scene::raycastAllShapes` callback (PhysXCore.dll
+/// 0x100CCE20) calls the shape's raycast with one `NxRaycastHit` and hands that one hit to the report, so a triangle
+/// mesh shape answers with its nearest front face alone however many of its faces the ray crosses, and two mesh shapes
+/// answer once each.
+///
+/// The walls stand across x: one at 2 facing +x (its back to a ray along +x), one 0.2 mm behind it facing -x, and one
+/// at 6 facing -x.
 #[test]
-fn cast_all_reports_multiple_walls_in_one_cooked_mesh_and_back_face_does_not_hide_front_face() {
-    // Single cooked triangle mesh containing two parallel walls along x:
-    // wall 1 at x = 2 faces +x (back face to a +x ray); wall 2 at x = 2.0002 faces -x (front face to a +x ray);
-    // wall 3 at x = 6 faces -x (second front face in the same mesh).
-    let scene = level(
-        r#"<NxTriangleMeshDesc id="walls"><NxSimpleTriangleMesh>
-        <points>
-            2 -2 -2  2 2 -2  2 2 3  2 -2 3
-            2.0002 -2 -2  2.0002 2 -2  2.0002 2 3  2.0002 -2 3
-            6 -2 -2  6 2 -2  6 2 3  6 -2 3
-        </points>
-        <triangles>
-            0 1 2  0 2 3
-            4 6 5  4 7 6
-            8 10 9  8 11 10
-        </triangles>
-        </NxSimpleTriangleMesh></NxTriangleMeshDesc>"#,
-        r#"<NxTriangleMeshShapeDesc meshData="walls"><NxShapeDesc>
-        <NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#,
+fn cast_all_reports_the_nearest_front_face_of_each_mesh_shape_once() {
+    const NEAR_WALLS: &str = "2 -2 -2  2 2 -2  2 2 3  2 -2 3  2.0002 -2 -2  2.0002 2 -2  2.0002 2 3  2.0002 -2 3";
+    const NEAR_FACES: &str = "0 1 2  0 2 3  4 6 5  4 7 6";
+    const FAR_WALL: &str = "6 -2 -2  6 2 -2  6 2 3  6 -2 3";
+    let mesh = |id: &str, points: &str, triangles: &str| {
+        format!(
+            r#"<NxTriangleMeshDesc id="{id}"><NxSimpleTriangleMesh><points>{points}</points>
+            <triangles>{triangles}</triangles></NxSimpleTriangleMesh></NxTriangleMeshDesc>"#
+        )
+    };
+    let shape = |id: &str| {
+        format!(
+            r#"<NxTriangleMeshShapeDesc meshData="{id}"><NxShapeDesc>
+            <NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#
+        )
+    };
+    let (from, to) = ([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]);
+
+    // One shape of all three walls: the back face ahead does not hide the front face 0.2 mm on, and the front face
+    // at 6 is the same shape's second, which is not reported.
+    let one = level(
+        &mesh(
+            "walls",
+            &format!("{NEAR_WALLS}  {FAR_WALL}"),
+            &format!("{NEAR_FACES}  8 10 9  8 11 10"),
+        ),
+        &shape("walls"),
         IDENTITY,
     );
-    let front = scene.cast_all([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
-    assert_eq!(
-        front.len(),
-        2,
-        "both front-facing walls reported despite back-face 0.2 mm ahead: {front:?}"
+    for hits in [one.cast_all(from, to, 32, 8), one.cast_all_ray(from, to, 32, 8)] {
+        assert_eq!(hits.len(), 1, "one mesh shape, its nearest front face: {hits:?}");
+        assert!((hits[0].distance - 2.0002).abs() < 1e-3, "{hits:?}");
+    }
+
+    // The same walls as two shapes of one actor: each reports its own nearest front face, nearest first.
+    let two = level(
+        &format!(
+            "{}{}",
+            mesh("near", NEAR_WALLS, NEAR_FACES),
+            mesh("far", FAR_WALL, "0 2 1  0 3 2")
+        ),
+        &format!("{}{}", shape("near"), shape("far")),
+        IDENTITY,
     );
-    assert!((front[0].distance - 2.0002).abs() < 1e-3, "{front:?}");
-    assert!((front[1].distance - 6.0).abs() < 1e-3, "{front:?}");
+    for hits in [two.cast_all(from, to, 32, 8), two.cast_all_ray(from, to, 32, 8)] {
+        assert_eq!(hits.len(), 2, "two mesh shapes, one hit each: {hits:?}");
+        assert!((hits[0].distance - 2.0002).abs() < 1e-3, "{hits:?}");
+        assert!((hits[1].distance - 6.0).abs() < 1e-3, "{hits:?}");
+    }
 }
 
 #[test]

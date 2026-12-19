@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -93,13 +94,32 @@ Pose PoseFrom(const float rotation[9], const float translation[3])
     return pose;
 }
 
-// Cooked PhysX meshes, one for each distinct (bits0, room, sound, double-sided): the room and sound are the level's
-// actor record's that the shape's actor points at (-1 and 0 for a placeable's shapes and an actor without a record).
+// Cooked PhysX meshes, one for each distinct (bits0, room, sound, double-sided) and more where its shapes share a
+// triangle (pending): the room and sound are the level's actor record's that the shape's actor points at (-1 and 0 for
+// a placeable's shapes and an actor without a record).
 struct MaskedMeshes
 {
     using Key = std::tuple<std::uint32_t, std::int32_t, std::int32_t, bool, std::uint32_t, bool>;
-    // Each key's triangles and the level shape each came from.
-    std::map<Key, std::pair<std::vector<Tri>, std::vector<std::uint32_t>>> pending;
+    // One mesh to cook: its triangles, the level shape each came from, and the triangles again as a set.
+    struct Pending
+    {
+        // Two triangles are one to the cooker where their points are equal in order.
+        struct ByPoints
+        {
+            bool operator()(const Tri &l, const Tri &r) const
+            {
+                return std::tie(l.a, l.b, l.c) < std::tie(r.a, r.b, r.c);
+            }
+        };
+        std::vector<Tri> triangles;
+        std::vector<std::uint32_t> shapes;
+        std::set<Tri, ByPoints> met;
+    };
+    // Each key's meshes to cook. PhysX 5's cooker keeps the first alone of the triangles on the same three points
+    // (MeshCleaner's second pass, GuMeshCleaner.cpp), and each NxTriangleMeshShape answers a ray for itself
+    // (Scene::raycastAllShapes, PhysXCore.dll 2.8.1.21 0x100CCE20: two shapes of one mesh at one place both report).
+    // So a shape that has a triangle of another shape of its key is cooked in the key's next mesh, whole.
+    std::map<Key, std::vector<Pending>> pending;
     struct Entry
     {
         std::uint32_t bits0;
@@ -127,10 +147,19 @@ struct MaskedMeshes
     void Add(std::uint32_t bits0, std::int32_t room, std::int32_t sound, bool doubleSided, std::uint32_t flags,
              bool recorded, std::uint32_t shape, const std::vector<Tri> &local, const Pose &pose)
     {
-        auto &[to, shapes] = pending[{bits0, room, sound, doubleSided, flags, recorded}];
+        std::vector<Tri> posed;
+        posed.reserve(local.size());
         for (const auto &t : local)
-            to.push_back({physics::Apply(pose, t.a), physics::Apply(pose, t.b), physics::Apply(pose, t.c)});
-        shapes.resize(to.size(), shape);
+            posed.push_back({physics::Apply(pose, t.a), physics::Apply(pose, t.b), physics::Apply(pose, t.c)});
+        auto &meshes = pending[{bits0, room, sound, doubleSided, flags, recorded}];
+        auto to = std::ranges::find_if(meshes, [&](const Pending &mesh) {
+            return std::ranges::none_of(posed, [&](const Tri &t) { return mesh.met.contains(t); });
+        });
+        if (to == meshes.end())
+            to = meshes.emplace(meshes.end());
+        to->triangles.insert(to->triangles.end(), posed.begin(), posed.end());
+        to->shapes.resize(to->triangles.size(), shape);
+        to->met.insert(posed.begin(), posed.end());
     }
 
     void AddShared(std::uint32_t bits0, std::shared_ptr<const physics::Mesh> mesh, const Pose &pose,
@@ -141,11 +170,12 @@ struct MaskedMeshes
 
     void Build()
     {
-        for (auto &[key, made] : pending)
-            if (!made.first.empty())
-                entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
-                                   std::make_shared<const physics::Mesh>(made.first), Pose{}, Pose{}, std::get<3>(key),
-                                   std::get<4>(key), std::get<5>(key), std::move(made.second)});
+        for (auto &[key, meshes] : pending)
+            for (auto &made : meshes)
+                if (!made.triangles.empty())
+                    entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
+                                       std::make_shared<const physics::Mesh>(made.triangles), Pose{}, Pose{},
+                                       std::get<3>(key), std::get<4>(key), std::get<5>(key), std::move(made.shapes)});
         pending.clear();
     }
 };
@@ -174,14 +204,18 @@ enum class Query
     Overlap,
     Sweep,
     CameraSweep,
+    Controller,
 };
 
 // Whether a kind of query meets a shape, by its NxShapeFlag and whether it has a user record (a level shape whose
-// userProperties token is -1 has none, UserDataEncoder::NXU_notifyActor 0x0082A6F0), as PhysXCore.dll 2.8.1.21 and the
-// exe's reports pass over shapes: every ray over NX_SF_DISABLE_RAYCASTING (`testb $0x40` at 0x100D0DCB), the sweeps
-// and the controller over a trigger (`testb $0x7` at 0x100CD0FB; nxcharacter.dll 0x10008999); the all-hits report
-// (RaycastReportAll::onHit 0x00828400) and the camera's sweep (PhysicsScene::SweepCapsule 0x0082F600) keep a shape
-// with a user record alone. The overlaps read neither.
+// userProperties token is -1 has none, UserDataEncoder::NXU_notifyActor 0x0082A6F0), as PhysXCore.dll 2.8.1.21,
+// nxcharacter.dll and the exe's reports pass over shapes: every ray over NX_SF_DISABLE_RAYCASTING (`testb $0x40` at
+// 0x100D0DCB); the linear sweeps over a trigger (NX_TRIGGER_ENABLE, `testb $0x7` at 0x100CD0FB); the character
+// controller over a trigger and over a shape with its collision disabled besides (nxcharacter.dll's gathering of the
+// touched shapes skips `getFlag(NX_SF_DISABLE_COLLISION)`, 0x10, at 0x10008986 and `getFlag(NX_TRIGGER_ENABLE)`, 0x7,
+// at 0x10008999); the segment all-hits report (RaycastReportAll::onHit 0x00828400) and the camera's sweep
+// (PhysicsScene::SweepCapsule 0x0082F600) keep a shape with a user record alone, while RaycastReportRay::onHit
+// (0x00829900) does not check userData. Overlaps read neither.
 template <class Shape> bool Asks(Query query, const Shape &shape)
 {
     const bool ray = (shape.flags & 0x40U) == 0, sweep = (shape.flags & 0x7U) == 0;
@@ -195,6 +229,8 @@ template <class Shape> bool Asks(Query query, const Shape &shape)
         return sweep;
     case Query::CameraSweep:
         return sweep && shape.recorded;
+    case Query::Controller:
+        return (shape.flags & 0x17U) == 0;
     default:
         return true;
     }
@@ -295,7 +331,8 @@ struct dl_collision
         Pose placed;
         struct Follower
         {
-            std::size_t solid = 0;
+            std::size_t index = 0;
+            bool isMesh = false;
             std::string node;
             Pose inner;
         };
@@ -361,15 +398,20 @@ void AttachPropToControllerScene(physics::ControllerScene &scene, dl_collision::
     const auto bits = [&](std::uint32_t own) { return prop.mask.value_or(own); };
     prop.meshActors.clear();
     prop.meshActors.reserve(prop.meshes.entries.size());
-    for (const auto &entry : prop.meshes.entries)
-        prop.meshActors.push_back(scene.Add(*entry.mesh, bits(entry.bits0), entry.pose, prop.enabled));
+    for (std::size_t i = 0; i < prop.meshes.entries.size(); ++i)
+    {
+        const auto &entry = prop.meshes.entries[i];
+        const bool kinematic = std::ranges::any_of(
+            prop.followers, [&](const auto &f) { return f.isMesh && f.index == i; });
+        prop.meshActors.push_back(scene.Add(*entry.mesh, bits(entry.bits0), entry.pose, kinematic, prop.enabled));
+    }
     prop.solidActors.clear();
     prop.solidActors.reserve(prop.solids.size());
     for (std::size_t i = 0; i < prop.solids.size(); ++i)
     {
         const auto &s = prop.solids[i];
-        const bool kinematic =
-            std::ranges::find(prop.followers, i, &dl_collision::Prop::Follower::solid) != prop.followers.end();
+        const bool kinematic = std::ranges::any_of(
+            prop.followers, [&](const auto &f) { return !f.isMesh && f.index == i; });
         prop.solidActors.push_back(
             scene.Add(s.kind, s.dimensions, s.radius, s.height, s.pose, bits(s.bits0), kinematic, prop.enabled));
     }
@@ -548,7 +590,11 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
     float best = most;
     auto keep = [&](const std::optional<physics::RayHit> &h, std::uint32_t bits, std::int32_t room,
                     std::int32_t sound, std::int32_t prop, const Solid *solid = nullptr) {
-        if (!h || h->distance > best)
+        // A shape met at the segment's end itself is met: PhysicsScene::RaycastClosestSegment (0x0082DEB0) answers
+        // `shape != 0` for the SDK's closest shape within `len`. The exe writes its result only for a hit short of the
+        // end (`hit.distance < len`); dl_collision_hit has no mask of written fields, so the hit at the end is written
+        // too, where it is.
+        if (!h || !(h->distance <= best))
             return;
         best = h->distance;
         hit.distance = h->distance;
@@ -607,7 +653,7 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
 }
 
 uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
-                 dl_collision_hit *hits, uint32_t capacity)
+                 dl_collision_hit *hits, uint32_t capacity, Query query, bool segment)
 {
     return Guard(
         [&]() -> uint32_t {
@@ -615,7 +661,11 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                 return 0;
             const Point a{from[0], from[1], from[2]};
             const Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
-            const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const float length2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            // RaycastAllSegment (0x0082E420) rejects segments with len2 <= Math::EPSILON (1e-6f).
+            if (segment && !(length2 > 1e-6F))
+                return 0;
+            const float length = std::sqrt(length2);
             if (!(length > 0.0F) || !std::isfinite(length))
                 return 0;
             const Point unit{d[0] / length, d[1] / length, d[2] / length};
@@ -633,8 +683,9 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
             auto record = [&](const physics::RayHit &h, std::uint32_t bits, std::int32_t room, std::int32_t sound,
                               std::int32_t prop, const Solid *solid, std::uint8_t isSolid, std::size_t shape,
                               std::uint32_t sub) {
-                // The report keeps a hit short of the segment's end alone (RaycastReportAll::onHit 0x00828400).
-                if (!(h.distance < length))
+                // RaycastReportAll::onHit (0x00828400) keeps hits strictly short of the segment end;
+                // RaycastReportRay::onHit (0x00829900) accepts any hit within maxDist.
+                if (segment ? !(h.distance < length) : !(h.distance <= length))
                     return;
                 dl_collision_hit out{};
                 out.distance = h.distance;
@@ -656,11 +707,11 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                 {
                     const auto &entry = meshes.entries[i];
                     const std::uint32_t b = bits(entry.bits0);
-                    if (!physics::Meets(b, mask) || !Asks(Query::Report, entry))
+                    if (!physics::Meets(b, mask) || !Asks(query, entry))
                         continue;
                     const std::int32_t snd = sound(entry.sound);
                     entry.mesh->RayAll(
-                        a, unit, length, entry.doubleSided,
+                        a, unit, length, entry.doubleSided, entry.shapeOf,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             record(h, b, entry.room, snd, prop, nullptr, 0, i, sub);
                         },
@@ -671,7 +722,7 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                     index->Ray(a, unit, length, [&](std::uint32_t at, float &) -> bool {
                         const auto &shape = solids[at];
                         const std::uint32_t b = bits(shape.bits0);
-                        if (!physics::Meets(b, mask) || !Asks(Query::Report, shape))
+                        if (!physics::Meets(b, mask) || !Asks(query, shape))
                             return true;
                         const std::int32_t snd = sound(shape.sound);
                         if (const auto h = physics::Ray(a, unit, length, shape.kind, shape.dimensions,
@@ -851,6 +902,14 @@ extern "C"
                             cooked = std::make_shared<const physics::Mesh>(local);
                             c->triangles += local.size();
                         }
+                        if (shape.is_kinematic != 0 && shape.node != nullptr && shape.node[0] != '\0')
+                        {
+                            std::string node(shape.node);
+                            if (std::ranges::find(prop.nodes, node) == prop.nodes.end())
+                                prop.nodes.push_back(node);
+                            const auto inner = PoseFrom(shape.inner_rotation, shape.inner_translation);
+                            prop.followers.push_back({prop.meshes.entries.size(), true, std::move(node), inner});
+                        }
                         prop.meshes.AddShared(shape.mask, std::move(cooked), pose, localPose);
                         continue;
                     }
@@ -862,7 +921,7 @@ extern "C"
                         if (std::ranges::find(prop.nodes, node) == prop.nodes.end())
                             prop.nodes.push_back(node);
                         const auto inner = PoseFrom(shape.inner_rotation, shape.inner_translation);
-                        prop.followers.push_back({prop.solids.size(), std::move(node), inner});
+                        prop.followers.push_back({prop.solids.size(), false, std::move(node), inner});
                     }
                     prop.solids.push_back({shape.mask, kind,
                                            {shape.dimensions[0], shape.dimensions[1], shape.dimensions[2]},
@@ -1065,20 +1124,31 @@ extern "C"
                     return;
             auto &p = c->props[prop];
             const auto nodePose = physics::PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
-            bool moved = false;
+            bool movedSolid = false;
             for (const auto &follower : p.followers)
             {
                 if (follower.node != node)
                     continue;
-                auto &solid = p.solids[follower.solid];
-                solid.localPose = physics::Compose(nodePose, follower.inner);
-                solid.pose = physics::Compose(p.placed, solid.localPose);
-                if (c->controllerScene && follower.solid < p.solidActors.size() && p.solidActors[follower.solid])
-                    c->controllerScene->SetPose(*p.solidActors[follower.solid], solid.kind, solid.dimensions,
-                                                solid.radius, solid.height, solid.pose);
-                moved = true;
+                if (follower.isMesh)
+                {
+                    auto &entry = p.meshes.entries[follower.index];
+                    entry.localPose = physics::Compose(nodePose, follower.inner);
+                    entry.pose = physics::Compose(p.placed, entry.localPose);
+                    if (c->controllerScene && follower.index < p.meshActors.size() && p.meshActors[follower.index])
+                        c->controllerScene->SetPose(*p.meshActors[follower.index], entry.pose);
+                }
+                else
+                {
+                    auto &solid = p.solids[follower.index];
+                    solid.localPose = physics::Compose(nodePose, follower.inner);
+                    solid.pose = physics::Compose(p.placed, solid.localPose);
+                    if (c->controllerScene && follower.index < p.solidActors.size() && p.solidActors[follower.index])
+                        c->controllerScene->SetPose(*p.solidActors[follower.index], solid.kind, solid.dimensions,
+                                                    solid.radius, solid.height, solid.pose);
+                    movedSolid = true;
+                }
             }
-            if (moved)
+            if (movedSolid)
                 p.solidIndex.dirty.store(true, std::memory_order_release);
         });
     }
@@ -1124,7 +1194,8 @@ extern "C"
                 const Point a{from[0], from[1], from[2]};
                 const Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
                 const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-                if (!(length > 0.0F) || !std::isfinite(length))
+                // RaycastClosestSegment (0x0082DEB0) returns false when len <= Math::EPSILON (1e-6f).
+                if (!(length > 1e-6F) || !std::isfinite(length))
                     return 0;
                 const Point unit{d[0] / length, d[1] / length, d[2] / length};
                 return NearestHit(*c, a, unit, mask, length, *hit) ? 1 : 0;
@@ -1180,7 +1251,7 @@ extern "C"
                     auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                     for (const auto &tree : trees.entries)
                         if (physics::Meets(bits(tree.bits0), mask) && Asks(Query::CameraSweep, tree))
-                            keep(tree.mesh->Sweep(capsule, motion, tree.pose));
+                            keep(tree.mesh->Sweep(capsule, motion, tree.pose, tree.doubleSided));
                     if (index)
                     {
                         index->Sweep(capsule, motion, [&](std::uint32_t at, float &) -> bool {
@@ -1235,7 +1306,7 @@ extern "C"
                 auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                 for (const auto &tree : trees.entries)
                     if (tree.mesh && physics::Meets(bits(tree.bits0), mask) && Asks(Query::Sweep, tree))
-                        keep(tree.mesh->Sweep(capsule, move, tree.pose), bits(tree.bits0), -1);
+                        keep(tree.mesh->Sweep(capsule, move, tree.pose, tree.doubleSided), bits(tree.bits0), -1);
                 if (index)
                 {
                     index->Sweep(capsule, move, [&](std::uint32_t at, float &) -> bool {
@@ -1324,7 +1395,7 @@ extern "C"
                 };
                 for (const auto &tree : c->level.entries)
                     if (tree.mesh && Asks(Query::Sweep, tree))
-                        keep(tree.mesh->Sweep(sphere, move, tree.pose));
+                        keep(tree.mesh->Sweep(sphere, move, tree.pose, tree.doubleSided));
                 if (c->solidIndex)
                 {
                     c->solidIndex->Sweep(sphere, move, [&](std::uint32_t at, float &) -> bool {
@@ -1382,10 +1453,10 @@ extern "C"
             {
                 auto scene = std::make_unique<physics::ControllerScene>();
                 for (const auto &mesh : c->level.entries)
-                    if (Asks(Query::Sweep, mesh))
+                    if (Asks(Query::Controller, mesh))
                         scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
                 for (const auto &s : c->solids)
-                    if (Asks(Query::Sweep, s))
+                    if (Asks(Query::Controller, s))
                         scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0);
                 for (auto &prop : c->props)
                     AttachPropToControllerScene(*scene, prop);
@@ -1443,7 +1514,7 @@ extern "C"
                     if (!isRoomShape(entry))
                         continue;
                     entry.mesh->RayAll(
-                        from, down, kMost, entry.doubleSided,
+                        from, down, kMost, entry.doubleSided, entry.shapeOf,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             record({h.distance, entry.room, 0, i, sub});
                         },
@@ -1490,7 +1561,13 @@ extern "C"
     uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
                                    dl_collision_hit *hits, uint32_t capacity)
     {
-        return CastAll(c, from, to, mask, hits, capacity);
+        return CastAll(c, from, to, mask, hits, capacity, Query::Report, true);
+    }
+
+    uint32_t dl_collision_cast_all_ray(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                                       dl_collision_hit *hits, uint32_t capacity)
+    {
+        return CastAll(c, from, to, mask, hits, capacity, Query::Ray, false);
     }
 
 } // extern "C"

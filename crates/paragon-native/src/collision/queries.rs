@@ -177,12 +177,26 @@ impl Collision {
     }
 
     /// Every hit along the segment, nearest first, up to `capacity` (`usize::MAX`: every one, as the engine's report
-    /// vector holds them): each shape as [`Collision::cast`] answers it (the all-shapes ray asks the same shapes,
-    /// `PhysicsScene::RaycastAllSegment` 0x0082E420), a mesh by each front face it crosses.
+    /// vector holds them): each shape as [`Collision::cast`] answers it (at most one closest hit per mesh shape,
+    /// behind `PhysicsScene::RaycastAllSegment` 0x0082E420 / `RaycastReportAll::onHit` 0x00828400), rejecting segments
+    /// with squared length `<= 1e-6`, skipping shapes without a user record, and keeping hits strictly short of `to`.
     pub fn cast_all(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
         // SAFETY: the endpoints and room for `room` hits live through the call (`every`).
         every(capacity, |hits, room| unsafe {
             sys::dl_collision_cast_all(self.0, from.as_ptr(), to.as_ptr(), mask, hits, room) as usize
+        })
+        .into_iter()
+        .map(Hit::from)
+        .collect()
+    }
+
+    /// Every hit along the ray from `from` toward `to`, nearest first, up to `capacity`, matching
+    /// `PhysicsScene::RaycastAllRay` (0x0082E830) and `RaycastReportRay::onHit` (0x00829900): at most one closest hit
+    /// per shape, including shapes that lack a `userData` record (`recorded == false`).
+    pub fn cast_all_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
+        // SAFETY: the endpoints and room for `room` hits live through the call (`every`).
+        every(capacity, |hits, room| unsafe {
+            sys::dl_collision_cast_all_ray(self.0, from.as_ptr(), to.as_ptr(), mask, hits, room) as usize
         })
         .into_iter()
         .map(Hit::from)

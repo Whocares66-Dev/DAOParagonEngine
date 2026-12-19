@@ -20,6 +20,7 @@ extern "C"
 #include <deque>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -416,8 +417,9 @@ namespace
 
 dl_video *Opened(const char *path)
 {
+    static std::once_flag logLevelOnce;
+    std::call_once(logLevelOnce, [] { av_log_set_level(AV_LOG_ERROR); });
     auto v = std::make_unique<dl_video>();
-    av_log_set_level(AV_LOG_ERROR);
     v->format = avformat_alloc_context();
     if (!v->format)
     {
@@ -467,7 +469,10 @@ extern "C"
         return VideoGuard(
             [&]() -> int {
                 if (!video || !video->video || !video->format || !out)
+                {
+                    Fail("cannot read movie info");
                     return 0;
+                }
                 out->width = video->video->width > 0 ? static_cast<uint32_t>(video->video->width) : 0;
                 out->height = video->video->height > 0 ? static_cast<uint32_t>(video->video->height) : 0;
                 const AVRational rate =

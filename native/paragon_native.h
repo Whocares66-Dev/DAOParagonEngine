@@ -248,8 +248,13 @@ extern "C"
     int dl_collision_cast(const dl_collision *collision, const float from[3], const float to[3], uint32_t mask,
                           dl_collision_hit *hit);
     // Writes the nearest `capacity` hits and answers how many there are (dl_collision_room_hits likewise).
+    // `dl_collision_cast_all` matches RaycastAllSegment (0x0082E420, RaycastReportAll 0x00828400: requires a user
+    // record and segment length^2 > 1e-6); `dl_collision_cast_all_ray` matches RaycastAllRay (0x0082E830,
+    // RaycastReportRay 0x00829900: includes shapes without a user record).
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
                                    uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
+    uint32_t dl_collision_cast_all_ray(const dl_collision *collision, const float from[3], const float to[3],
+                                       uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
     uint32_t dl_collision_room_hits(const dl_collision *collision, const float at[3], int32_t *rooms,
                                     uint32_t capacity);
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);

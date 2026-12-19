@@ -92,7 +92,8 @@ class Mesh
     Mesh(const Mesh &) = delete;
     Mesh &operator=(const Mesh &) = delete;
     // Each query takes the mesh's pose: a cooked mesh is kept in its own frame and shared by every placement.
-    std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Pose &pose = {}) const;
+    std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Pose &pose = {},
+                                  bool doubleSided = false) const;
     bool Overlaps(const Capsule &capsule, const Pose &pose = {}) const;
     // Whether one of the mesh's shapes meets both the capsule and an axis-aligned box of the level, given by its centre
     // and half sizes: PhysicsScene::OverlapCapsule (0x0082EC20) asks each mesh shape the capsule overlaps whether a
@@ -103,20 +104,22 @@ class Mesh
                             std::span<const std::uint32_t> shapeOf, const Pose &pose = {}) const;
     // A ray's answer for this mesh as a shape, its back faces culled unless the shape is double-sided
     // (NX_MESH_DOUBLE_SIDED; TriangleMeshShape::raycast, PhysXCore.dll 2.8.1.21 0x100F7CF0): the nearest triangle, or
-    // every one.
+    // at most one closest hit per original NxTriangleMeshShape (`shapeOf`, empty when the mesh is one shape), matching
+    // Scene::raycastAllShapes (0x100CCE20).
     std::optional<RayHit> Ray(const Point &from, const Point &unit, float most, bool doubleSided,
                               const Pose &pose = {}) const;
     void RayAll(const Point &from, const Point &unit, float most, bool doubleSided,
+                std::span<const std::uint32_t> shapeOf,
                 void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx,
                 const Pose &pose = {}) const;
 
     template <class F>
-    void RayAll(const Point &from, const Point &unit, float most, bool doubleSided, F &&visit,
-                const Pose &pose = {}) const
+    void RayAll(const Point &from, const Point &unit, float most, bool doubleSided,
+                std::span<const std::uint32_t> shapeOf, F &&visit, const Pose &pose = {}) const
     {
         auto *fn = &visit;
         RayAll(
-            from, unit, most, doubleSided,
+            from, unit, most, doubleSided, shapeOf,
             [](const RayHit &hit, std::uint32_t sub, void *ctx) {
                 (*static_cast<std::remove_reference_t<F> *>(ctx))(hit, sub);
             },
@@ -140,7 +143,8 @@ class ControllerScene
     ~ControllerScene();
     ControllerScene(const ControllerScene &) = delete;
     ControllerScene &operator=(const ControllerScene &) = delete;
-    std::size_t Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {}, bool enabled = true);
+    std::size_t Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {}, bool kinematic = false,
+                    bool enabled = true);
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,

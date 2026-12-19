@@ -86,7 +86,15 @@ impl Video {
             return Err(error());
         }
         let mut info = RawInfo::default();
-        unsafe { dl_video_info(raw, &mut info) };
+        if unsafe { dl_video_info(raw, &mut info) } == 0 {
+            let err = error();
+            unsafe { dl_video_free(raw) };
+            return Err(if err.is_empty() {
+                "cannot read movie info".into()
+            } else {
+                err
+            });
+        }
         Ok(Self {
             raw,
             info: VideoInfo {

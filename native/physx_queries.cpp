@@ -252,11 +252,18 @@ std::optional<RayHit> Raycast(const Point &from, const Point &unit, float most,
     return RayHit{hit.distance, ToPoint(origin + direction * hit.distance), ToPoint(normal)};
 }
 
-// Every triangle of a mesh shape a ray meets, each as Raycast answers it.
+// At most one closest valid hit per original NxTriangleMeshShape (`shapeOf`, empty for a single shape), matching
+// PhysX 2.8.1 Scene::raycastAllShapes (0x100CCE20) calling shape->raycast() once per NxShape.
 void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSided,
-                 const PxTriangleMeshGeometry &geometry, const PxTransform &pose,
-                 void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx)
+                 std::span<const std::uint32_t> shapeOf, const PxTriangleMeshGeometry &geometry,
+                 const PxTransform &pose, void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx)
 {
+    if (shapeOf.empty())
+    {
+        if (const auto hit = Raycast(from, unit, most, geometry, pose, doubleSided))
+            visit(*hit, 0, ctx);
+        return;
+    }
     const auto runtime = GetRuntime();
     const auto origin = Vector(from), direction = Vector(unit);
     if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || !(most > 0))
@@ -284,27 +291,38 @@ void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSi
         }
         raw = overflow.data();
     }
-    // PhysX's eMESH_MULTIPLE tests triangles independently, so a ray grazing a shared edge or vertex of one mesh
-    // reports both adjacent triangles at the same distance. Sort in-place and collapse same-side seam duplicates
-    // within this mesh while keeping distinct walls and opposite-side faces.
-    std::sort(raw, raw + count, [](const PxGeomRaycastHit &a, const PxGeomRaycastHit &b) {
+    const auto *remap = geometry.triangleMesh->getTrianglesRemap();
+    const auto shapeOfFace = [&](PxU32 face) -> std::uint32_t {
+        const std::uint32_t orig = remap ? remap[face] : face;
+        return orig < shapeOf.size() ? shapeOf[orig] : 0U;
+    };
+    // Group by original NxTriangleMeshShape ID, nearest face first within each shape, so each original shape
+    // emits strictly its closest valid hit (never multiple triangles of one shape, and never collapsing two
+    // distinct coplanar shapes merged into the same cooked mesh).
+    std::sort(raw, raw + count, [&](const PxGeomRaycastHit &a, const PxGeomRaycastHit &b) {
+        const std::uint32_t sa = shapeOfFace(a.faceIndex);
+        const std::uint32_t sb = shapeOfFace(b.faceIndex);
+        if (sa != sb)
+            return sa < sb;
         return a.distance != b.distance ? a.distance < b.distance : a.faceIndex < b.faceIndex;
     });
-    bool hasLast[2] = {false, false};
-    float lastDist[2] = {0.0F, 0.0F};
+    bool hasEmitted = false;
+    std::uint32_t emittedShape = 0;
     for (PxU32 i = 0; i < count; ++i)
     {
+        const PxU32 face = raw[i].faceIndex;
+        const std::uint32_t shapeId = shapeOfFace(face);
+        if (hasEmitted && shapeId == emittedShape)
+            continue;
         const float distance = raw[i].distance;
-        auto [normal, back] = TriangleNormal(geometry, pose, raw[i].faceIndex, direction);
-        if (distance > most || (back && !doubleSided))
+        if (distance > most)
             continue;
-        const int side = back ? 1 : 0;
-        const float tol = 1e-5F * std::max(1.0F, distance);
-        if (hasLast[side] && distance - lastDist[side] <= tol)
+        auto [normal, back] = TriangleNormal(geometry, pose, face, direction);
+        if (back && !doubleSided)
             continue;
-        hasLast[side] = true;
-        lastDist[side] = distance;
-        visit(RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal)}, raw[i].faceIndex, ctx);
+        emittedShape = shapeId;
+        hasEmitted = true;
+        visit(RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal)}, shapeId, ctx);
     }
 }
 
@@ -575,17 +593,30 @@ struct ControllerScene::Impl
         double stepTop = 0.0;
         float slope = 0.0F;
         bool falling = false;
-        // Whether the last down pass's touch makes the move one the capsule may not walk.
-        bool nonWalkable = false;
+        // Whether any down-pass touch exceeded constrained climbing height (`stepTop`).
+        bool climbBlocked = false;
+        // Whether any down-pass touch hit a steep non-static surface (sphere, capsule, kinematic shape) that
+        // PhysX 5's own slope check leaves alone.
+        bool steepBlocked = false;
+        // Whether a down-pass touch occurred in the current move pass; a later side-pass touch means PhysX 5
+        // restarted internally for its own STF_WALK_EXPERIMENT Pass 2.
+        bool sawDown = false;
         // The side passes' touches' normals, summed level: the upright walls of the walk experiment (Move).
         float sideNormalX = 0.0F;
         float sideNormalY = 0.0F;
+        // Fallback horizontal normal from steep down-pass touches when the side pass touched nothing.
+        float steepNormalX = 0.0F;
+        float steepNormalY = 0.0F;
 
         void Reset()
         {
-            nonWalkable = false;
+            climbBlocked = false;
+            steepBlocked = false;
+            sawDown = false;
             sideNormalX = 0.0F;
             sideNormalY = 0.0F;
+            steepNormalX = 0.0F;
+            steepNormalY = 0.0F;
         }
 
         // moveCharacter moves straight up by the step, then level, then straight down, so a sweep is the down pass's
@@ -597,10 +628,21 @@ struct ControllerScene::Impl
             if (StraightUpOrDown(hit.dir))
             {
                 if (hit.dir.z < 0.0F)
-                    nonWalkable = hit.worldPos.z > stepTop ||
-                                  (normalZ && falling && *normalZ >= 0.0F && *normalZ < slope);
+                {
+                    sawDown = true;
+                    if (hit.worldPos.z > stepTop)
+                        climbBlocked = true;
+                    if (normalZ && falling && *normalZ >= 0.0F && *normalZ < slope)
+                    {
+                        steepBlocked = true;
+                        steepNormalX += hit.worldNormal.x;
+                        steepNormalY += hit.worldNormal.y;
+                    }
+                }
                 return;
             }
+            if (sawDown)
+                Reset();
             sideNormalX += hit.worldNormal.x;
             sideNormalY += hit.worldNormal.y;
         }
@@ -677,12 +719,11 @@ ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
 
 ControllerScene::~ControllerScene() = default;
 
-std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose, bool enabled)
+std::size_t ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose, bool kinematic, bool enabled)
 {
-    const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
-                                                 physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
+    const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh);
     const std::lock_guard lock(ControllerLock());
-    return impl_->Add(geometry, Transform(pose), mask, false, enabled);
+    return impl_->Add(geometry, Transform(pose), mask, kinematic, enabled);
 }
 
 std::optional<std::size_t> ControllerScene::Add(Kind kind, const Point &dimensions, float radius, float height,
@@ -820,14 +861,20 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
     report.Reset();
     auto flags = mover.move(Vector(motion), minDistance, dt, filters);
     auto at = mover.getPosition();
-    if (report.nonWalkable)
+    const auto rose = [&] { return at.z > static_cast<double>(centre[2]) + minDistance; };
+    if (report.steepBlocked || (report.climbBlocked && rose()))
     {
         // 2.8's walk experiment (moveCharacter run again from the move's start, the touched surfaces' normals laid
         // level and no up pass): the side pass slides along what it meets as along an upright wall and cannot climb
-        // it, so the capsule ends no higher than it began. PhysX 5 is asked for the move again with no step; where
-        // its side pass still rode up a touched surface, for the move with the motion into the touched surfaces taken
-        // off, level, and where even that rode up, for the fall alone. A rise under the least distance a move takes
-        // is none.
+        // it, so the capsule ends no higher than it began. Static-triangle cases already resolved by PhysX 5's own
+        // STF_WALK_EXPERIMENT do not rise and leave `steepBlocked` false, so their result and flags stay intact.
+        // Otherwise PhysX 5 is asked for the move again with no step. That move's side pass first advances to what it
+        // meets, the skin short (SweepTest::doSweepTest, CctCharacterController.cpp), as the walk experiment's does
+        // (DoSweepTest, nxcharacter.dll 0x10005010), and that advance is the capsule's whatever the tilt of the
+        // surface it then slides along: a capsule a long move short of a log has to come up to it before a later move
+        // can step onto it. Only where the move rose, or came down on a steep non-static surface again, is it rerun
+        // with the motion into the touched surfaces taken off, level, and where even that rose, for the fall alone.
+        // A rise under the least distance a move takes is none.
         const auto again = [&](const Point &move) {
             mover.setPosition(position(centre));
             mover.invalidateCache();
@@ -836,21 +883,32 @@ std::uint32_t ControllerScene::Move(const Point &centre, float radius, float hei
             flags = mover.move(Vector(move), minDistance, dt, filters);
             at = mover.getPosition();
         };
-        const auto rose = [&] { return at.z > static_cast<double>(centre[2]) + minDistance; };
         if (step > 0.0F)
             again(motion);
-        if (rose())
+        const bool hadSides = flags.isSet(physx::PxControllerCollisionFlag::eCOLLISION_SIDES);
+        if (rose() || report.steepBlocked)
         {
             const physx::PxVec3 level(motion[0], motion[1], 0.0F);
             physx::PxVec3 wall(report.sideNormalX, report.sideNormalY, 0.0F);
-            const float into = wall.normalizeSafe() > 0.0F ? level.dot(wall) : 0.0F;
+            if (!(wall.normalizeSafe() > 0.0F) && report.steepBlocked)
+            {
+                wall = physx::PxVec3(report.steepNormalX, report.steepNormalY, 0.0F);
+                wall.normalizeSafe();
+            }
+            const float into = wall.magnitudeSquared() > 0.0F ? level.dot(wall) : 0.0F;
             if (into < 0.0F)
             {
                 const physx::PxVec3 along = level - wall * into;
                 again({along.x, along.y, motion[2]});
+                if (hadSides)
+                    flags.raise(physx::PxControllerCollisionFlag::eCOLLISION_SIDES);
             }
             if (rose())
+            {
                 again({0.0F, 0.0F, motion[2]});
+                if (hadSides)
+                    flags.raise(physx::PxControllerCollisionFlag::eCOLLISION_SIDES);
+            }
         }
     }
     out = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
@@ -907,20 +965,20 @@ std::optional<RayHit> Mesh::Ray(const Point &from, const Point &unit, float most
 }
 
 void Mesh::RayAll(const Point &from, const Point &unit, float most, bool doubleSided,
+                  std::span<const std::uint32_t> shapeOf,
                   void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx,
                   const Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
-    RaycastMesh(from, unit, most, doubleSided, geometry, Transform(pose), visit, ctx);
+    RaycastMesh(from, unit, most, doubleSided, shapeOf, geometry, Transform(pose), visit, ctx);
 }
 
-std::optional<SweepHit> Mesh::Sweep(const Capsule &capsule, const Point &motion,
-                                         const Pose &pose) const
+std::optional<SweepHit> Mesh::Sweep(const Capsule &capsule, const Point &motion, const Pose &pose,
+                                    bool doubleSided) const
 {
-    // The controller and camera mesh sweeps are two-sided. Ray backface policy
-    // is separate: Ray() recovers authored winding from the SDK's hit triangle.
-    const physx::PxTriangleMeshGeometry geometry(impl_->mesh, physx::PxMeshScale(),
-                                                 physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
+    const physx::PxMeshGeometryFlags flags =
+        doubleSided ? physx::PxMeshGeometryFlag::eDOUBLE_SIDED : physx::PxMeshGeometryFlags();
+    const physx::PxTriangleMeshGeometry geometry(impl_->mesh, physx::PxMeshScale(), flags);
     return Cast(capsule, motion, geometry, Transform(pose));
 }
 

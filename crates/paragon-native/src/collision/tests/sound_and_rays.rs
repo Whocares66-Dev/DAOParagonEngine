@@ -566,7 +566,8 @@ fn proof_room_ray_keeps_every_qualifying_shape() {
 #[test]
 fn proof_recordless_shape_is_only_visible_to_closest_ray() {
     // NXU_notifyActor 0x0082A6F0 leaves the shape's userData null for -1. RaycastReportAll
-    // 0x00828400 and SweepCapsule 0x0082F600 skip it. RaycastClosestSegment 0x0082DEB0 still hits.
+    // 0x00828400 (cast_all) and SweepCapsule 0x0082F600 skip it. RaycastClosestSegment
+    // 0x0082DEB0 (cast) and RaycastAllRay 0x0082E830 / RaycastReportRay 0x00829900 (cast_all_ray) hit it.
     let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
         <NxSceneDesc><NxActorDesc hasBody="false" userProperties="-1,-1">
         <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
@@ -579,9 +580,133 @@ fn proof_recordless_shape_is_only_visible_to_closest_ray() {
     assert_eq!(scene.add_level(&bytes).unwrap(), 1);
     let (a, b) = ([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
     assert!(scene.cast(a, b, STATIC_GEOMETRY).is_some());
+    let ray_all = scene.cast_all_ray(a, b, STATIC_GEOMETRY, 8);
+    assert_eq!(ray_all.len(), 1, "RaycastAllRay includes shapes without userData");
     let sound = scene.cast_all(a, b, STATIC_GEOMETRY, 8);
     let camera = scene.sweep_capsule(a, b, 0.2, 0.1, STATIC_GEOMETRY);
     assert_eq!((sound.len(), camera), (0, None));
+}
+
+#[test]
+fn proof_cast_all_and_cast_enforce_vanilla_segment_epsilons_and_endpoint() {
+    // RaycastAllSegment 0x0082E420 rejects len^2 <= 1e-6 (len <= 1e-3).
+    // RaycastClosestSegment 0x0082DEB0 rejects len <= 1e-6 and answers `shape != 0`: a shape met at distance == len
+    // is met (only the writes of its result are gated on `hit.distance < len`).
+    let scene = level(Some([-1, 0, 7, 9]));
+    let short_seg_from = [-1.0005, 0.0, 0.0];
+    let short_seg_to = [-0.9995, 0.0, 0.0];
+    assert!(
+        scene
+            .cast_all(short_seg_from, short_seg_to, STATIC_GEOMETRY, 8)
+            .is_empty(),
+        "len 1e-3 (len^2 == 1e-6) is rejected by RaycastAllSegment"
+    );
+    assert!(
+        scene.cast(short_seg_from, short_seg_to, STATIC_GEOMETRY).is_some(),
+        "len 1e-3 > 1e-6 is accepted by RaycastClosestSegment"
+    );
+    assert_eq!(
+        scene
+            .cast_all([-1.001, 0.0, 0.0], [-0.999, 0.0, 0.0], STATIC_GEOMETRY, 8)
+            .len(),
+        1
+    );
+    assert!(
+        scene
+            .cast([-1.000_000_4, 0.0, 0.0], [-0.999_999_7, 0.0, 0.0], STATIC_GEOMETRY)
+            .is_none(),
+        "len <= 1e-6 is rejected by RaycastClosestSegment"
+    );
+    let (from, end) = ([-2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+    let at_end = scene.cast(from, end, STATIC_GEOMETRY);
+    assert!(
+        at_end.is_some_and(|hit| (hit.distance - 1.0).abs() < 1e-6),
+        "a shape met at the segment's end itself blocks the segment: {at_end:?}"
+    );
+    assert!(
+        scene.cast_all(from, end, STATIC_GEOMETRY, 8).is_empty(),
+        "RaycastReportAll keeps hits short of the end alone"
+    );
+    assert!(
+        scene.cast(from, [-1.001, 0.0, 0.0], STATIC_GEOMETRY).is_none(),
+        "a segment that ends short of the shape is clear"
+    );
+}
+
+#[test]
+fn proof_mesh_ray_all_reports_at_most_one_hit_per_shape_and_preserves_coplanar_shapes() {
+    // PhysX 2.8.1 Scene::raycastAllShapes (0x100CCE20) calls shape->raycast() once per NxShape:
+    // one NxTriangleMeshShape emits at most 1 closest hit, while two distinct coplanar shapes merged
+    // into one MaskedMeshes entry both report.
+    let pack = |xml: &str| {
+        let mut bytes = ((xml.len() + 28) as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        for word in [0_u32, 1, 0, 0, 0] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    };
+
+    // Single NxTriangleMeshShape with back-face at x=2, front-face at x=2.0002, second front-face at x=6.
+    let single_shape_xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxTriangleMeshDesc id="walls"><NxSimpleTriangleMesh>
+        <points>
+          2 -2 -2  2 2 -2  2 2 3  2 -2 3
+          2.0002 -2 -2  2.0002 2 -2  2.0002 2 3  2.0002 -2 3
+          6 -2 -2  6 2 -2  6 2 3  6 -2 3
+        </points>
+        <triangles>0 1 2  0 2 3  4 6 5  4 7 6  8 10 9  8 11 10</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxSceneDesc><NxActorDesc hasBody="false" userProperties="-1,0">
+        <NxTriangleMeshShapeDesc meshData="walls"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut single = Collision::new();
+    assert_eq!(single.add_level(&pack(single_shape_xml)).unwrap(), 1);
+    for hits in [
+        single.cast_all([0.0; 3], [10.0, 0.0, 0.0], STATIC_GEOMETRY, 8),
+        single.cast_all_ray([0.0; 3], [10.0, 0.0, 0.0], STATIC_GEOMETRY, 8),
+    ] {
+        assert_eq!(hits.len(), 1, "at most one closest hit per mesh shape: {hits:?}");
+        assert!((hits[0].distance - 2.0002).abs() < 1e-3, "{hits:?}");
+    }
+
+    // Single double-sided mesh shape with two parallel walls at x=2 and x=6 still emits only the nearest hit.
+    let double_sided_xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxTriangleMeshDesc id="pair"><NxSimpleTriangleMesh>
+        <points>2 -2 -2  2 2 -2  2 2 3  2 -2 3  6 -2 -2  6 2 -2  6 2 3  6 -2 3</points>
+        <triangles>0 1 2  0 2 3  4 5 6  4 6 7</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxSceneDesc><NxActorDesc hasBody="false" userProperties="-1,0">
+        <NxTriangleMeshShapeDesc meshData="pair"><NxMeshShapeFlag id="meshFlags">
+          <NX_MESH_DOUBLE_SIDED>true</NX_MESH_DOUBLE_SIDED></NxMeshShapeFlag>
+          <NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc>
+        </NxTriangleMeshShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut dbl = Collision::new();
+    assert_eq!(dbl.add_level(&pack(double_sided_xml)).unwrap(), 1);
+    let dbl_hits = dbl.cast_all([0.0; 3], [10.0, 0.0, 0.0], STATIC_GEOMETRY, 8);
+    assert_eq!(dbl_hits.len(), 1, "{dbl_hits:?}");
+    assert!((dbl_hits[0].distance - 2.0).abs() < 1e-3, "{dbl_hits:?}");
+
+    // Two distinct level mesh shapes at the exact same x=2 merged into one MaskedMeshes entry both report.
+    let coplanar_xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxTriangleMeshDesc id="wall"><NxSimpleTriangleMesh>
+        <points>2 -2 -2  2 2 -2  2 2 3  2 -2 3</points>
+        <triangles>0 2 1  0 3 2</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxSceneDesc><NxActorDesc hasBody="false" userProperties="-1,0,0">
+        <NxTriangleMeshShapeDesc meshData="wall"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+        <NxTriangleMeshShapeDesc meshData="wall"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut coplanar = Collision::new();
+    assert_eq!(coplanar.add_level(&pack(coplanar_xml)).unwrap(), 2);
+    let both = coplanar.cast_all([0.0; 3], [10.0, 0.0, 0.0], STATIC_GEOMETRY, 8);
+    assert_eq!(both.len(), 2, "two distinct coplanar mesh shapes both report: {both:?}");
+    assert!((both[0].distance - 2.0).abs() < 1e-3 && (both[1].distance - 2.0).abs() < 1e-3);
 }
 
 #[test]
@@ -633,6 +758,8 @@ fn proof_binary_nxu_query_flags_survive_loading() {
     // PhysicsScene::RaycastClosestSegment 0x0082DEB0, OverlapSphere 0x0082E980 and
     // SweepCapsule 0x0082F600. PhysX 2.8.1.21 tests NX_SF_DISABLE_RAYCASTING at
     // 0x100D0DCB and NX_TRIGGER_ENABLE at 0x100CD0FB. Overlaps include triggers.
+    // The character controller alone passes over NX_SF_DISABLE_COLLISION (0x10) too:
+    // nxcharacter.dll skips `getFlag(0x10)` at 0x10008986 and `getFlag(7)` at 0x10008999.
     let words = |v: &[u32]| v.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
     let block = |kind, body: Vec<u8>| {
         let mut bytes = words(&[0x00AB_CDEF, kind, body.len() as u32 + 16, 0x0123_4567]);
@@ -667,8 +794,30 @@ fn proof_binary_nxu_query_flags_survive_loading() {
         assert!(scene.overlaps_sphere([0.0; 3], 0.1, STATIC_GEOMETRY));
         let ray = scene.cast(a, b, STATIC_GEOMETRY);
         let sweep = scene.sweep_capsule(a, b, 0.2, 0.1, STATIC_GEOMETRY);
-        (ray.is_some(), sweep.is_some())
+        // A controller walked from `a` at the cube, whose near face is at x = -1: stopped short of it, or through.
+        let walked = scene
+            .move_controller(
+                super::super::ControllerMove {
+                    centre: a,
+                    radius: 0.2,
+                    height: 0.2,
+                    motion: [3.0, 0.0, 0.0],
+                    step_offset: 0.0,
+                    contact_offset: 0.01,
+                    slope_limit: 0.5,
+                    min_distance: 0.001,
+                    elapsed: 1.0 / 30.0,
+                    mask: STATIC_GEOMETRY,
+                },
+                &[],
+            )
+            .expect("the controller moves")
+            .centre[0];
+        (ray.is_some(), sweep.is_some(), walked < -1.0)
     };
-    assert_eq!(query(0), (true, true));
-    assert_eq!((query(0x40), query(7)), ((false, true), (true, false)));
+    assert_eq!(query(0), (true, true, true));
+    assert_eq!(
+        (query(0x40), query(7), query(0x10)),
+        ((false, true, true), (true, false, false), (true, true, false))
+    );
 }

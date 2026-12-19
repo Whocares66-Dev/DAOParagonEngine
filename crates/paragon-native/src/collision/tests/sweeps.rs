@@ -174,3 +174,226 @@ fn proof_capsule_overlap_needs_both_tests_on_the_same_mesh_shape() {
     assert_eq!(scene.add_level(&bytes).unwrap(), 2);
     assert!(!scene.overlaps_capsule([0.0; 3], 1.0, 0.1, 0.0, STATIC_GEOMETRY));
 }
+
+/// PhysX 2.8.1 `TriangleMeshShape::sweepCapsule` (0x100edf70 -> `sweepCapsuleTriangle` 0x100e8670, flags = 7)
+/// unconditionally culls backfaces (`dot(N, motion) >= 0`). Sweeping into a single-sided wall hits from the front
+/// and passes cleanly through from the back across `sweep_capsule`, `sweep_first`, and `sweep_static`.
+#[test]
+fn mesh_sweeps_cull_backfaces_like_physx_2_8() {
+    let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxTriangleMeshDesc id="wall"><NxSimpleTriangleMesh>
+        <points>2 -2 -2  2 2 -2  2 2 3  2 -2 3</points>
+        <triangles>0 2 1  0 3 2</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxSceneDesc><NxActorDesc hasBody="false" userProperties="0,0">
+        <NxTriangleMeshShapeDesc meshData="wall"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut bytes = ((xml.len() + 28) as u32).to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(xml.as_bytes());
+    for word in [0_u32, 1, 0, 0, 0] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut scene = Collision::new();
+    assert_eq!(scene.add_level(&bytes).unwrap(), 1);
+
+    // Front face (normal -X): all three sweep queries hit when moving +X.
+    let cam = scene
+        .sweep_capsule(
+            [0.0; 3],
+            [4.0, 0.0, 0.0],
+            SWEEP_RADIUS,
+            SWEEP_CAPSULE_HEIGHT,
+            STATIC_GEOMETRY,
+        )
+        .expect("front-facing wall stops camera sweep");
+    assert!(near3(cam, [1.75, 0.0, 0.0]), "{cam:?}");
+    let first = scene
+        .sweep_first([0.0; 3], 1.0, 0.4, [4.0, 0.0, 0.0], STATIC_GEOMETRY, &[])
+        .expect("front-facing wall stops sweep_first");
+    assert!(
+        (first.point[0] - 2.0).abs() < 0.01 && first.normal[0] < -0.99,
+        "{first:?}"
+    );
+    let particle = scene
+        .sweep_static([0.0; 3], 0.2, [4.0, 0.0, 0.0])
+        .expect("front-facing wall stops sweep_static");
+    assert!(
+        (particle.t - 0.45).abs() < 0.01 && particle.normal[0] < -0.99,
+        "{particle:?}"
+    );
+
+    // Back face (moving -X along the normal): all three sweep queries pass cleanly through.
+    assert!(
+        scene
+            .sweep_capsule(
+                [4.0, 0.0, 0.0],
+                [0.0; 3],
+                SWEEP_RADIUS,
+                SWEEP_CAPSULE_HEIGHT,
+                STATIC_GEOMETRY
+            )
+            .is_none(),
+        "backface culled in sweep_capsule"
+    );
+    assert!(
+        scene
+            .sweep_first([4.0, 0.0, 0.0], 1.0, 0.4, [-4.0, 0.0, 0.0], STATIC_GEOMETRY, &[])
+            .is_none(),
+        "backface culled in sweep_first"
+    );
+    assert!(
+        scene.sweep_static([4.0, 0.0, 0.0], 0.2, [-4.0, 0.0, 0.0]).is_none(),
+        "backface culled in sweep_static"
+    );
+}
+
+/// Controller walk-experiment parity:
+/// - Static steep wall already resolved by PhysX 5's internal pass slides cleanly and preserves collision flags.
+/// - Non-rising steep sphere slides cleanly along Y when walked into diagonally without getting stuck or climbing.
+/// - Kinematic mesh ramp blocks climbing when steep (> 60 deg) and becomes walkable when rotated flat.
+#[test]
+fn controller_move_preserves_static_wall_slide_and_slides_along_steep_non_static_obstacles() {
+    use super::super::ControllerMove;
+    use super::KINEMATIC;
+    use paragon_formats::collision::{Kind, Shape, TriangleMesh};
+
+    let move_at = |centre: [f32; 3], motion: [f32; 3], mask: u32| ControllerMove {
+        centre,
+        radius: 0.3,
+        height: 0.9,
+        motion,
+        step_offset: 0.5,
+        contact_offset: 0.1,
+        slope_limit: 0.500_001_7,
+        min_distance: 0.001,
+        elapsed: 1.0 / 30.0,
+        mask,
+    };
+
+    let pack_level = |body: &str| {
+        let xml = format!(
+            r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">{body}</NxuPhysicsCollection></NXUSTREAM2>"#
+        );
+        let mut bytes = ((xml.len() + 16) as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let mut scene = Collision::new();
+        assert!(scene.add_level(&bytes).unwrap() > 0);
+        scene
+    };
+
+    // Static floor + tall vertical static mesh wall at x = 1.0 facing -X.
+    let mut wall_scene = pack_level(
+        r#"<NxTriangleMeshDesc id="wall"><NxSimpleTriangleMesh>
+          <points>1 -5 0  1 5 0  1 5 3  1 -5 3</points>
+          <triangles>0 2 1  0 3 2</triangles>
+        </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+        <NxSceneDesc><NxActorDesc hasBody="false">
+          <NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc>
+            <localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="32"/>
+          </NxShapeDesc></NxBoxShapeDesc>
+          <NxTriangleMeshShapeDesc meshData="wall"><NxShapeDesc><NxGroupsMask bits0="32"/>
+          </NxShapeDesc></NxTriangleMeshShapeDesc>
+        </NxActorDesc></NxSceneDesc>"#,
+    );
+    // The side pass stops the contact offset short of the wall along its own motion, not along the wall's normal
+    // (PhysX 5.9 `SweepTest::doSweepTest` advances `C.mDistance - mContactOffset` along the sweep, as nxcharacter.dll's
+    // `DoSweepTest` 0x10005010 advances to the touch less the skin), so the gap it leaves to the wall is the offset
+    // times the motion's share across the wall, and the slide along the wall keeps that x.
+    let (motion, wall_x) = ([0.5_f32, 0.4, -9.81], 1.0);
+    let moving = move_at([0.55, 0.0, 0.85], motion, STATIC_GEOMETRY);
+    let across = motion[0] / motion[0].hypot(motion[1]);
+    let stop = wall_x - moving.radius - moving.contact_offset * across;
+    let slid = wall_scene.move_controller(moving, &[]).unwrap();
+    assert!(
+        (slid.centre[0] - stop).abs() < 1e-3 && slid.centre[1] > 0.35,
+        "stops at {stop}: {slid:?}"
+    );
+    assert!((slid.centre[2] - 0.85).abs() < 0.02, "{slid:?}");
+    assert_ne!(slid.flags & 1, 0, "side collision flag kept: {slid:?}");
+    assert_ne!(slid.flags & 4, 0, "down collision flag kept: {slid:?}");
+
+    // Static floor + steep sphere whose equator lies below the capsule's centre (z = 0.5 vs 0.85).
+    let mut sphere_scene = pack_level(
+        r#"<NxSceneDesc><NxActorDesc hasBody="false">
+          <NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc>
+            <localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="32"/>
+          </NxShapeDesc></NxBoxShapeDesc>
+          <NxSphereShapeDesc radius="0.8"><NxShapeDesc>
+            <localPose>1 0 0 0 1 0 0 0 1 1.5 0 0.5</localPose><NxGroupsMask bits0="32"/>
+          </NxShapeDesc></NxSphereShapeDesc>
+        </NxActorDesc></NxSceneDesc>"#,
+    );
+    let mut centre = [0.3, 0.0, 0.85];
+    for _ in 0..4 {
+        centre = sphere_scene
+            .move_controller(move_at(centre, [0.2, 0.2, -9.81], STATIC_GEOMETRY), &[])
+            .unwrap()
+            .centre;
+    }
+    assert!(
+        centre[1] > 0.5 && (centre[2] - 0.85).abs() < 0.04,
+        "diagonal walk against steep sphere slides cleanly without climbing: {centre:?}"
+    );
+
+    // Kinematic mesh ramp: blocks climbing at 70 deg, walkable once lowered flat to a 0.25 m bridge.
+    let mut ramp_scene = pack_level(
+        r#"<NxSceneDesc><NxActorDesc hasBody="false">
+          <NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc>
+            <localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="32"/>
+          </NxShapeDesc></NxBoxShapeDesc>
+        </NxActorDesc></NxSceneDesc>"#,
+    );
+    let deck = TriangleMesh {
+        id: String::new(),
+        points: vec![[-2.0, -2.0, 0.0], [2.0, -2.0, 0.0], [2.0, 2.0, 0.0], [-2.0, 2.0, 0.0]],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+    };
+    let prop = ramp_scene
+        .add_prop_parsed(
+            &[Shape {
+                kind: Kind::Mesh,
+                mask: PLACEABLES,
+                mesh: deck,
+                object_type: KINEMATIC,
+                node: "bridge".into(),
+                ..Shape::default()
+            }],
+            Some(0),
+            0,
+            [0.0; 3],
+            UNTURNED,
+        )
+        .unwrap();
+    let half = (-70.0_f32).to_radians() * 0.5;
+    let steep_turn = [0.0, half.sin(), 0.0, half.cos()];
+    ramp_scene.set_prop_node_pose(prop, "bridge", steep_turn, [1.5, 0.0, 0.5]);
+    let mut centre = [0.0, 0.0, 0.85];
+    for _ in 0..15 {
+        centre = ramp_scene
+            .move_controller(move_at(centre, [0.15, 0.0, -9.81], STATIC_GEOMETRY | PLACEABLES), &[])
+            .unwrap()
+            .centre;
+    }
+    assert!(
+        centre[0] < 1.3 && centre[2] < 0.95,
+        "70 deg kinematic mesh ramp blocks climbing: {centre:?}"
+    );
+
+    // Lower bridge flat to z = 0.25 (spanning x in [1, 5]): capsule steps onto it and crosses.
+    ramp_scene.set_prop_node_pose(prop, "bridge", UNTURNED, [3.0, 0.0, 0.25]);
+    let mut centre = [0.0, 0.0, 0.85];
+    for _ in 0..15 {
+        centre = ramp_scene
+            .move_controller(move_at(centre, [0.15, 0.0, -9.81], STATIC_GEOMETRY | PLACEABLES), &[])
+            .unwrap()
+            .centre;
+    }
+    assert!(
+        centre[0] > 1.8 && (centre[2] - 1.10).abs() < 0.04,
+        "flat kinematic mesh bridge is walked onto: {centre:?}"
+    );
+}

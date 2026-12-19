@@ -14,12 +14,14 @@
 //
 // The calls are the engine's (DAOLib dev/TREES.md, read by lib-agent-2; checked here in the exe's
 // decompilation, 2026-10-18): SpeedTreeLibrary's constructor (0x0053674C) sets the texture flip
-// (SetTextureFlip(true): v is 1 - v, as Direct3D's textures run) before any tree; AddTree (0x00536D30) loads the file from memory
-// (0x00531C56), the level's model (0x00537400 -> 0x00533DA0) sets every lighting method to
-// dynamic (0) and every wind method to the GPU's (0), SetTreeSize(-1, -1) (the file's own size;
-// the DLL refuses sizes of 0 or less), Compute(NULL, seed 1, true), leaf rocking on and drop to
-// billboard on, then GetGeometry once per kind (0x005339E0: 1 branches, 2 fronds, 4 leaves,
-// 8 billboards). With the seed fixed, every instance of a tree shares this one geometry.
+// (SetTextureFlip(true): v is 1 - v, as Direct3D's textures run) before any tree; LoadTree
+// (0x00531B80) sets the wind matrix count (SetNumWindMatrices(6), matching LoadWinds 0x005369C0)
+// before loading the file from memory (0x00531C56); the level's model (0x00537400 -> 0x00533DA0)
+// sets every lighting method to dynamic (0) and every wind method to the GPU's (0),
+// SetTreeSize(-1, -1) (the file's own size; the DLL refuses sizes of 0 or less),
+// Compute(NULL, seed 1, true), leaf rocking on and drop to billboard on, then GetGeometry once per
+// kind (0x005339E0: 1 branches, 2 fronds, 4 leaves, 8 billboards). With the seed fixed, every
+// instance of a tree shares this one geometry.
 //
 // SGeometry's layout has no public header; it was read by dumping what GetGeometry fills, with
 // the exe's readers (0x005339E0, 0x0052C0A0) to confirm (scratch probe, 2026-10-18). In 32-bit
@@ -52,7 +54,7 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (7)
+//   "PTRE", u32 version (8)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -60,15 +62,14 @@
 //   2 indexed sets, branches then fronds, each:
 //     f32 alpha test value; u32 vertices n; f32 position[3n], normal[3n], binormal[3n],
 //     tangent[3n], uv diffuse[2n], uv detail[2n], wind weight[2n]; u8 wind matrix[2n];
-//     u32 levels; per level u32 index count, u32 indices (a triangle list, each triangle turned
-//     so that its corners go anticlockwise seen from the side its vertices' normals face)
+//     u32 levels; per level u32 index count, u32 indices (a triangle list preserving D3D9
+//     PrimitiveTriangleStrip parity, 0x00536E80)
 //   the leaves: u32 levels; per level u32 leaves n, f32 centre[3n], normal[12n] (four corners), binormal[3n],
 //     tangent[3n] (corner 0), dimming[n], wind weight[2n]; u32 colour[n] (RGBA bytes); u8 map[n], card[n],
-//     wind matrix[2n]
+//     wind matrix[2n] (padded to 4); then that level's own SCard table (SLeaf[lod].m_pCards, 0x0052C5B0):
+//     u32 card count; per card f32 width, height, pivot[2], angles[2], uv[8], u32 mesh vertices m
+//     (0 for a card), and where m > 0 f32 position[3m], normal[3m], uv[2m], u32 index count, u32 indices
 //   f32 SLeaf[0]'s rock and rustle scalars
-//   the cards: u32 count; each f32 width, height, pivot[2], angles[2], uv[8], corners[12]
-//     (x y z of each), u32 mesh vertices m (0 for a card), and where m > 0 f32 position[3m],
-//     normal[3m], uv[2m], u32 index count, u32 indices
 //   the billboard: f32 width, height; u32 images k; f32 uv[8k]; f32 its images' cross-fade (token 75005); f32[2] the
 //     lighting scalars of the billboards' vertices (spt_billboards0.vsh's v3.x, v3.y: GetLightShaderParams' floats 0 x 5
 //     and 4 x 0, the model's +0x19C x +0x1B4 and +0x1B0 x +0x19C, stored at 0x00530B16 and 0x00530B25)
@@ -86,6 +87,8 @@
 // asked here over the range, once.
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -105,6 +108,7 @@ using GetBox = void(__thiscall *)(const void *, float *);
 using GetSize = void(__thiscall *)(const void *, float &, float &);
 using GetBank = void(__thiscall *)(const void *, void *);
 using SetStatic = void(__cdecl *)(bool);
+using SetStaticInt = void(__cdecl *)(int);
 using CurrentError = const char *(__cdecl *)();
 using GetLodValues = void(__thiscall *)(void *, void *, float);
 using Count = int(__thiscall *)(void *);
@@ -126,6 +130,7 @@ struct SpeedTree
     SetFlag leafRocking = nullptr;
     SetStatic dropToBillboard = nullptr;
     SetStatic textureFlip = nullptr;
+    SetStaticInt setNumWindMatrices = nullptr;
     GetBox box = nullptr;
     GetSize size = nullptr;
     GetBank bank = nullptr;
@@ -161,6 +166,7 @@ struct SpeedTree
         get(leafRocking, "?SetLeafRockingState@CSpeedTreeRT@@QAEX_N@Z");
         get(dropToBillboard, "?SetDropToBillboard@CSpeedTreeRT@@SAX_N@Z");
         get(textureFlip, "?SetTextureFlip@CSpeedTreeRT@@SAX_N@Z");
+        get(setNumWindMatrices, "?SetNumWindMatrices@CSpeedTreeRT@@SAXH@Z");
         get(box, "?GetBoundingBox@CSpeedTreeRT@@QBEXPAM@Z");
         get(size, "?GetTreeSize@CSpeedTreeRT@@QBEXAAM0@Z");
         get(bank, "?GetMapBank@CSpeedTreeRT@@QBEXAAUSMapBank@1@@Z");
@@ -254,8 +260,8 @@ template <typename T> std::vector<T> Interleave(const T *a, const T *b, size_t n
     return out;
 }
 
-// A level's strips as a triangle list, each triangle turned to agree with its normals.
-std::vector<uint32_t> Triangles(Words set, int lod, const float *xyz, const float *normals, uint32_t vertices)
+// A level's strips as a triangle list, preserving D3D9 PrimitiveTriangleStrip parity (0x00536E80).
+std::vector<uint32_t> Triangles(Words set, int lod, uint32_t vertices)
 {
     std::vector<uint32_t> out;
     const int *strips = At<int>(set, 1);
@@ -273,22 +279,6 @@ std::vector<uint32_t> Triangles(Words set, int lod, const float *xyz, const floa
                 continue;
             if (i % 2)
                 std::swap(a, b);
-            if (normals)
-            {
-                float e1[3], e2[3], n[3], sum = 0;
-                for (int k = 0; k < 3; ++k)
-                {
-                    e1[k] = xyz[b * 3 + k] - xyz[a * 3 + k];
-                    e2[k] = xyz[c * 3 + k] - xyz[a * 3 + k];
-                }
-                n[0] = e1[1] * e2[2] - e1[2] * e2[1];
-                n[1] = e1[2] * e2[0] - e1[0] * e2[2];
-                n[2] = e1[0] * e2[1] - e1[1] * e2[0];
-                for (int k = 0; k < 3; ++k)
-                    sum += n[k] * (normals[a * 3 + k] + normals[b * 3 + k] + normals[c * 3 + k]);
-                if (sum < 0)
-                    std::swap(b, c);
-            }
             out.insert(out.end(), {a, b, c});
         }
     }
@@ -319,7 +309,7 @@ void WriteIndexed(Out &out, Words set)
     out.U32(lods);
     for (uint32_t lod = 0; lod < lods; ++lod)
     {
-        auto triangles = Triangles(set, static_cast<int>(lod), xyz, normals, n);
+        auto triangles = Triangles(set, static_cast<int>(lod), n);
         out.U32(static_cast<uint32_t>(triangles.size()));
         out.Raw(triangles.data(), triangles.size() * 4);
     }
@@ -335,8 +325,7 @@ void WriteLeaves(Out &out, Words geometry)
     if (!leaves)
         lods = 0;
     out.U32(lods);
-    int cards = 0;
-    Words cardTable = nullptr;
+    bool countedMesh = false;
     for (uint32_t lod = 0; lod < lods; ++lod)
     {
         auto leaf = reinterpret_cast<Words>(leaves + lod * 0x48);
@@ -362,40 +351,44 @@ void WriteLeaves(Out &out, Words geometry)
         auto matrices = Interleave(At<uint8_t>(leaf, 15), At<uint8_t>(leaf, 16), n);
         out.Bytes(matrices.data(), n * 2);
         out.Pad();
+
+        // Each leaf LOD owns its own SCard table (SLeaf[lod].m_pCards, 0x0052C5B0), carrying per-LOD scaling.
+        int lodCards = 0;
         for (uint32_t i = 0; card && i < n; ++i)
-            cards = card[i] + 1 > cards ? card[i] + 1 : cards;
-        if (n && !cardTable)
-            cardTable = At<uint32_t>(leaf, 17);
+            lodCards = card[i] + 1 > lodCards ? card[i] + 1 : lodCards;
+        Words cardTable = n ? At<uint32_t>(leaf, 17) : nullptr;
+        if (!cardTable)
+            lodCards = 0;
+        out.U32(static_cast<uint32_t>(lodCards));
+        for (int c = 0; c < lodCards; ++c)
+        {
+            Words scard = cardTable + c * 9;
+            for (int k = 0; k < 6; ++k)
+                out.F32(FloatAt(scard, k));
+            out.Floats(At<float>(scard, 6), 4, 2);
+            // SCard::m_pCoords (word 7) is omitted: the runtime builds the planar card rectangle directly
+            // from (width, height, pivot) matching spt_leafcards.vsh (0x0052C5B0).
+            Words mesh = At<uint32_t>(scard, 8);
+            bool isMesh = mesh && static_cast<int>(mesh[6]) >= 3 && mesh[0] > 0;
+            uint32_t m = isMesh ? mesh[0] : 0;
+            out.U32(m);
+            if (!countedMesh && m)
+                ++g_meshCards;
+            if (m)
+            {
+                out.Floats(At<float>(mesh, 1), m, 3);
+                out.Floats(At<float>(mesh, 3), m, 3);
+                out.Floats(At<float>(mesh, 2), m, 2);
+                out.U32(mesh[6]);
+                out.Raw(At<int>(mesh, 7), mesh[6] * 4);
+            }
+        }
+        if (lodCards > 0)
+            countedMesh = true;
     }
-    if (!cardTable)
-        cards = 0;
     // SLeaf[0]'s rock and rustle scalars (tokens 21000, 21001), which the exe binds as g_vLeafAngleScalars (0x00531316).
     out.F32(lods ? FloatAt(reinterpret_cast<Words>(leaves), 3) : 0.0F);
     out.F32(lods ? FloatAt(reinterpret_cast<Words>(leaves), 4) : 0.0F);
-    out.U32(static_cast<uint32_t>(cards));
-    for (int c = 0; c < cards; ++c)
-    {
-        Words card = cardTable + c * 9;
-        for (int k = 0; k < 6; ++k)
-            out.F32(FloatAt(card, k));
-        out.Floats(At<float>(card, 6), 4, 2);
-        const float *corners = At<float>(card, 7);
-        for (int k = 0; k < 4; ++k)
-            out.Floats(corners ? corners + k * 4 : nullptr, 1, 3);
-        Words mesh = At<uint32_t>(card, 8);
-        bool isMesh = mesh && static_cast<int>(mesh[6]) >= 3 && mesh[0] > 0;
-        uint32_t m = isMesh ? mesh[0] : 0;
-        out.U32(m);
-        g_meshCards += m ? 1 : 0;
-        if (m)
-        {
-            out.Floats(At<float>(mesh, 1), m, 3);
-            out.Floats(At<float>(mesh, 3), m, 3);
-            out.Floats(At<float>(mesh, 2), m, 2);
-            out.U32(mesh[6]);
-            out.Raw(At<int>(mesh, 7), mesh[6] * 4);
-        }
-    }
 }
 
 void WriteBillboard(Out &out, Words geometry)
@@ -467,7 +460,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(7);
+    out.U32(8);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -613,9 +606,116 @@ using WindMatrix = const float *(__thiscall *)(const void *, unsigned int);
 using WindAngles = bool(__thiscall *)(const void *, float *);
 
 constexpr int kWinds = 5;
+constexpr int kWindMatrices = 6;
 constexpr int kWindSamples = 1800; // the loop: 60 s at 30 Hz
 constexpr int kWindBlend = 60;     // the seconds blended: the raw samples run this far past the loop
 constexpr int kWindTexels = 28;
+
+struct Quat
+{
+    float x, y, z, w;
+};
+
+Quat NormalizeQuat(Quat q)
+{
+    const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (len > 0.0F)
+    {
+        const float inv = 1.0F / len;
+        return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+    }
+    return {0.0F, 0.0F, 0.0F, 1.0F};
+}
+
+// Extracts the unit quaternion of a 4x4 matrix's upper-left 3x3 rotation block (Shepperd's method).
+Quat MatToQuat(const float *m)
+{
+    const float m00 = m[0], m01 = m[1], m02 = m[2];
+    const float m10 = m[4], m11 = m[5], m12 = m[6];
+    const float m20 = m[8], m21 = m[9], m22 = m[10];
+    const float trace = m00 + m11 + m22;
+    Quat q;
+    if (trace > 0.0F)
+    {
+        const float s = 2.0F * std::sqrt(trace + 1.0F);
+        const float inv = 1.0F / s;
+        q = {(m21 - m12) * inv, (m02 - m20) * inv, (m10 - m01) * inv, 0.25F * s};
+    }
+    else if (m00 > m11 && m00 > m22)
+    {
+        const float s = 2.0F * std::sqrt(1.0F + m00 - m11 - m22);
+        const float inv = 1.0F / s;
+        q = {0.25F * s, (m01 + m10) * inv, (m02 + m20) * inv, (m21 - m12) * inv};
+    }
+    else if (m11 > m22)
+    {
+        const float s = 2.0F * std::sqrt(1.0F + m11 - m00 - m22);
+        const float inv = 1.0F / s;
+        q = {(m01 + m10) * inv, 0.25F * s, (m12 + m21) * inv, (m02 - m20) * inv};
+    }
+    else
+    {
+        const float s = 2.0F * std::sqrt(1.0F + m22 - m00 - m11);
+        const float inv = 1.0F / s;
+        q = {(m02 + m20) * inv, (m12 + m21) * inv, 0.25F * s, (m10 - m01) * inv};
+    }
+    return NormalizeQuat(q);
+}
+
+// Shortest-arc spherical linear interpolation between two unit quaternions.
+Quat SlerpQuat(Quat b, Quat a, float t)
+{
+    float dot = b.x * a.x + b.y * a.y + b.z * a.z + b.w * a.w;
+    if (dot < 0.0F)
+    {
+        a = {-a.x, -a.y, -a.z, -a.w};
+        dot = -dot;
+    }
+    if (dot > 0.9995F)
+    {
+        return NormalizeQuat({
+            b.x + (a.x - b.x) * t,
+            b.y + (a.y - b.y) * t,
+            b.z + (a.z - b.z) * t,
+            b.w + (a.w - b.w) * t,
+        });
+    }
+    const float theta = std::acos((std::min)(dot, 1.0F));
+    const float invSin = 1.0F / std::sin(theta);
+    const float wb = std::sin((1.0F - t) * theta) * invSin;
+    const float wa = std::sin(t * theta) * invSin;
+    return NormalizeQuat({
+        b.x * wb + a.x * wa,
+        b.y * wb + a.y * wa,
+        b.z * wb + a.z * wa,
+        b.w * wb + a.w * wa,
+    });
+}
+
+// Blends two 4x4 wind rotation matrices via quaternion SLERP so the 3x3 stays orthonormal (det == 1).
+void BlendWindMatrix(const float *b, const float *a, float t, float out[16])
+{
+    const Quat q = SlerpQuat(MatToQuat(b), MatToQuat(a), t);
+    const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+    const float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+    const float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+    out[0] = 1.0F - 2.0F * (yy + zz);
+    out[1] = 2.0F * (xy - wz);
+    out[2] = 2.0F * (xz + wy);
+    out[3] = b[3] + (a[3] - b[3]) * t;
+    out[4] = 2.0F * (xy + wz);
+    out[5] = 1.0F - 2.0F * (xx + zz);
+    out[6] = 2.0F * (yz - wx);
+    out[7] = b[7] + (a[7] - b[7]) * t;
+    out[8] = 2.0F * (xz - wy);
+    out[9] = 2.0F * (yz + wx);
+    out[10] = 1.0F - 2.0F * (xx + yy);
+    out[11] = b[11] + (a[11] - b[11]) * t;
+    out[12] = b[12] + (a[12] - b[12]) * t;
+    out[13] = b[13] + (a[13] - b[13]) * t;
+    out[14] = b[14] + (a[14] - b[14]) * t;
+    out[15] = b[15] + (a[15] - b[15]) * t;
+}
 
 bool BakeWind(HMODULE dll, const std::wstring &path, const float v[9])
 {
@@ -689,9 +789,24 @@ bool BakeWind(HMODULE dll, const std::wstring &path, const float v[9])
             const float *a = &raw[(static_cast<size_t>(k) * samples + i) * per];
             const float *b = &raw[(static_cast<size_t>(k) * samples + i + kWindSamples) * per];
             // The first seconds run toward what the raw samples do past the loop's end, so the end meets the start.
-            const float t = i < kWindBlend ? static_cast<float>(i) / static_cast<float>(kWindBlend) : 1.0F;
-            for (size_t j = 0; j < per; ++j)
-                out.F32(i < kWindBlend ? b[j] + (a[j] - b[j]) * t : a[j]);
+            // Blend the six 4x4 rotation matrices via quaternion SLERP (preserving det == 1) and the scalar leaf
+            // angles (texels 24..27) linearly.
+            if (i < kWindBlend)
+            {
+                const float t = static_cast<float>(i) / static_cast<float>(kWindBlend);
+                for (int m = 0; m < kWindMatrices; ++m)
+                {
+                    float blended[16];
+                    BlendWindMatrix(b + m * 16, a + m * 16, t, blended);
+                    out.Raw(blended, sizeof blended);
+                }
+                for (size_t j = static_cast<size_t>(kWindMatrices) * 16; j < per; ++j)
+                    out.F32(b[j] + (a[j] - b[j]) * t);
+            }
+            else
+            {
+                out.Raw(a, per * sizeof(float));
+            }
         }
     return WriteFile(path, out.bytes);
 }
@@ -733,6 +848,9 @@ int wmain(int argc, wchar_t **argv)
         return 2;
     }
     st.textureFlip(true);
+    // SpeedTreeModel::LoadTree (0x00531B80) calls SetNumWindMatrices(speedWind->GetNumWindMatrices()) = 6 before
+    // LoadTree so branch, frond, and leaf vertices sample all 6 wind matrices (0..5) instead of the DLL's default 4.
+    st.setNumWindMatrices(kWindMatrices);
     std::wstring outDir = argv[2];
     int failed = 0;
     for (int i = 3; i < argc; ++i)

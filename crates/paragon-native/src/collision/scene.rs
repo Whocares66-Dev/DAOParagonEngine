@@ -22,7 +22,10 @@ fn has_triangles(mesh: &formats::TriangleMesh) -> bool {
 
 /// Whether a placeable shape follows a kinematic model node.
 fn is_kinematic_shape(has_hierarchy: bool, shape: &formats::Shape) -> bool {
-    has_hierarchy && primitive(shape.kind) && shape.object_type == 1 && !shape.node.is_empty()
+    has_hierarchy
+        && (primitive(shape.kind) || (shape.kind == formats::Kind::Mesh && has_triangles(&shape.mesh)))
+        && shape.object_type == 1
+        && !shape.node.is_empty()
 }
 
 /// Builds one FFI prop shape descriptor without modifying the cached model.
@@ -210,7 +213,8 @@ impl Collision {
         let sound_material = model_sound.unwrap_or_default();
         let has_hierarchy = model_sound.is_some();
         // A kinematic shape (cobj MMHNodeCollisionObjType 1 under a model node) follows its node; the native layer
-        // lower-cases the name. Pack NUL-terminated names into one flat buffer so static props allocate nothing.
+        // matches the node name verbatim. Pack NUL-terminated names into one flat buffer so static props allocate
+        // nothing.
         let mut node_names = Vec::new();
         if has_hierarchy {
             for shape in shapes {
