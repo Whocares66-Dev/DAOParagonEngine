@@ -131,7 +131,12 @@ impl Ground {
 
     /// Ask for the full ray report only if the nearest hit names an unknown room.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
-        use paragon_core::world::rooms::room_from_hits;
+        use paragon_core::world::rooms::{LAYOUT_CHUNK, room_from_hits};
+        // In degraded no-physics mode (`PARAGON_NO_GROUND` or missing/unreadable `.arl`/`.opf` collision),
+        // rays cannot hit static room geometry, so keep the scene open in the layout chunk.
+        if !self.0.static_physics {
+            return Some(LAYOUT_CHUNK);
+        }
         let collision = self.0.collision.read().ok()?;
         let hits = collision.first_room_hit(at).into_iter().flat_map(|first| {
             let remaining = std::iter::once_with(|| collision.room_hits(at)).flatten().skip(1);

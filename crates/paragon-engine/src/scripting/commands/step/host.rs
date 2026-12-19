@@ -1,7 +1,6 @@
 //! Answer the command rules with the creature’s body and the level scene.
 
 mod carrier;
-use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::Performer;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
@@ -41,26 +40,9 @@ pub(super) struct CommandBody<'a> {
     pub(super) show_gore: bool,
 }
 
-/// Borrow the animation components from their drawing and the rows from their holder.
-type Playback<'w> = (
-    Mut<'w, Performer>,
-    Mut<'w, AnimationPlayer>,
-    Mut<'w, ClipSet>,
-    Mut<'w, PlayingRows>,
-);
-
 impl CommandBody<'_> {
     fn performer<'w>(&self, world: &'w RulesWorld) -> Option<&'w Performer> {
         world.ecs().get::<Performer>(self.entity?)
-    }
-
-    fn playback<'w>(&self, world: &'w mut RulesWorld) -> Option<Playback<'w>> {
-        let [drawing, holder] = world.ecs_mut().get_entity_mut([self.entity?, self.holder]).ok()?;
-        let (performer, player, transitions) = drawing
-            .into_components_mut::<(&mut Performer, &mut AnimationPlayer, &mut ClipSet)>()
-            .ok()?;
-        let rows = holder.into_mut::<PlayingRows>()?;
-        Some((performer, player, transitions, rows))
     }
 }
 
@@ -98,10 +80,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn posed(&self, world: &RulesWorld) -> bool {
         self.performer(world).is_some_and(|performer| performer.pose.is_some())
-    }
-
-    fn strafes(&self) -> bool {
-        self.walker.strafe.is_some()
     }
 
     fn combat_speed(&self, world: &RulesWorld) -> bool {
@@ -188,18 +166,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
-    }
-
-    fn begin_move(&mut self, world: &mut RulesWorld) {
-        if self.walker.motion != paragon_core::ai::movement::Motion::Moving || self.walker.anim.held().is_some() {
-            return;
-        }
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && let Some((cycle, _)) = performer.cycle(self.walker.running)
-            && transitions.main() != Some(cycle)
-        {
-            performer.begin_move(&self.walker, &mut player, &mut transitions, &mut rows);
-        }
     }
 
     fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32) {

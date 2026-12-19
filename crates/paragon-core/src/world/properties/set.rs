@@ -347,24 +347,14 @@ impl CreatureProperties {
     /// rate property for the combat state given, through `AddCurrent`.
     pub(crate) fn regenerate_all(&mut self, in_combat: bool) {
         let count = self.definitions.depletable_own_ids().len();
-        if count == 0 && !self.own.is_empty() && self.definitions.list(List::Own).is_empty() {
-            for id in 0..self.own.len() as i32 {
-                self.regenerate_one_id(id, in_combat);
-            }
-            return;
-        }
         for idx in 0..count {
             let id = self.definitions.depletable_own_ids()[idx];
-            self.regenerate_one_id(id, in_combat);
+            let Some(rate) = self.property(id).and_then(|p| p.regeneration_rate(in_combat)) else {
+                continue;
+            };
+            let gain = self.total(rate);
+            self.add(id, PropertyValue::Current, gain);
         }
-    }
-
-    fn regenerate_one_id(&mut self, id: i32, in_combat: bool) {
-        let Some(rate) = self.property(id).and_then(|p| p.regeneration_rate(in_combat)) else {
-            return;
-        };
-        let gain = self.total(rate);
-        self.add(id, PropertyValue::Current, gain);
     }
 
     /// `DeleteHeroicStatList` (0x00796FF0): the heroic properties dropped; a later join makes them anew.

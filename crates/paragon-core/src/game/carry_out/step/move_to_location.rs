@@ -38,6 +38,7 @@ use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walked, Walking, grow_path, step_search};
 use crate::game::combat::attack::reach;
 use crate::game::combat::melee_ring;
+use crate::game::combat::modal;
 use crate::game::commands::CommandData;
 use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::commands::Subaction;
@@ -198,9 +199,24 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return arrived(cx, host, &mut step.walk);
     }
     host.set_weapon_state(cx.game.world, object, step.mode);
-    step.walk.searching = Some(Searching::new(Search::First, place, (most, least)));
-    let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
+    let walked = begin_walk(cx, host, &mut step.walk, Walking::ToGoal, place, (most, least));
     answer(cx, walked)
+}
+
+/// The first run cancels auto modes (0x007A9B96, 0x007AA4AB, 0x007AA786) then runs the full
+/// MoveUpdate. A direct path can already be in band, so check arrival before FilterMoveResult
+/// decides whether Hold Position forbids the approach (0x007A964C, 0x007A9894).
+pub(super) fn begin_walk<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    walk: &mut Walk,
+    walking: Walking,
+    goal: Vec3,
+    range: (f32, f32),
+) -> Walked {
+    modal::cancel_auto_modals(cx.game, cx.object);
+    walk.searching = Some(Searching::new(Search::First, goal, range));
+    move_update(cx, host, walk, walking, MOVE_WALK)
 }
 
 /// Queue a replacement search even when the original path is still pending.
@@ -261,7 +277,24 @@ pub(super) fn move_update<N>(
     // nothing searched, nothing walks, no standing is counted, no arrival.
     let blocked = host.parts().0.blocked;
     if matches!(blocked, Blocked::Waiting(_)) {
+        // A waiting first run must redo setup once the way clears (0x007A9190).
+        if walk
+            .searching
+            .as_ref()
+            .is_some_and(|s| s.kind == Search::First && s.calls == 0)
+        {
+            walk.searching = None;
+            walk.begun = false;
+        }
         return Walked::GoingOn;
+    }
+    // State 2 requests a new path to the same goal and keeps the standing count (0x007A9240).
+    if blocked == Blocked::Repath
+        && walk.searching.is_none()
+        && let Some(goal) = walk.goal.or_else(|| host.parts().1.path.last().copied())
+    {
+        host.say(format!("{now:.2} s: object {object} searches its way again"));
+        walk.searching = Some(Searching::new(Search::Repath, goal, (0.0, 0.0)));
     }
     // A 4 waits for another call. As soon as a path comes back, even after a 4, walk it in this update
     // (0x007A935F to 0x007A93D5). A door opened between calls is open to that search (#259, #263).
@@ -270,29 +303,8 @@ pub(super) fn move_update<N>(
         if walked != Walked::GoingOn || walk.searching.is_some() {
             return walked;
         }
-    } else {
-        // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing count
-        // kept (0x007A9250 resets it only for another state). Neither an empty path nor an idle controller
-        // requests a new search.
-        let mut repathed = false;
-        if blocked == Blocked::Repath {
-            let goal = walk.goal.or_else(|| host.parts().1.path.last().copied());
-            if let Some(goal) = goal {
-                host.say(format!("{now:.2} s: object {object} searches its way again"));
-                walk.searching = Some(Searching::new(Search::Repath, goal, (0.0, 0.0)));
-                let walked = step_search(cx, host, walk, walking);
-                if walked != Walked::GoingOn || walk.searching.is_some() {
-                    return walked;
-                }
-                repathed = true;
-            }
-        }
-        // A path the search is still making longer takes this update's call of RequestPath (flag 4, the move update's
-        // search block after its waiting and re-path tests and before its walk part, 0x007A9240-0x007A93D5); a 4 or a
-        // failure returns before the walk part.
-        if !repathed && let Some(walked) = grow_path(cx, host, walk) {
-            return walked;
-        }
+    } else if let Some(walked) = grow_path(cx, host, walk) {
+        return walked;
     }
     // The walk part, with bit 2 alone (0x007A93D5), sets flag 0: the look-ahead's search (9) neither walks nor ends.
     if flags & WALK_PART == 0 {

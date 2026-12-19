@@ -35,7 +35,7 @@ pub(super) fn scene_model(
         // Out-of-scene entities are already hidden by `show_active` (`Visibility::Hidden`). Skip cloning
         // materials at alpha 0.0 and release any prior fade override so distant/inactive creatures do not hold
         // thousands of cloned `DaoCharacter` assets and `CameraFaded`/`FadeoutObject` components.
-        let alpha = if !model.scene.in_scene() {
+        let alpha = if !model.scene.listed() {
             1.0
         } else if creature.is_some_and(|c| c.decay.fade.is_some()) {
             // The corpse fade owns the materials while its alpha is stored.

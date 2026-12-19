@@ -136,8 +136,6 @@ pub trait CommandHost<N> {
     fn forward(&self) -> Vec3;
     /// Whether it stands in an effect's pose: nothing else is done until that ends.
     fn posed(&self, world: &World) -> bool;
-    /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
-    fn strafes(&self) -> bool;
     /// Whether the movement controller's combat-speed flag is set (`MovementController::SetCombatSpeed` 0x00A631D0,
     /// +0xF9, set with the combat trees by `CCCreature::SetCombatTrees` 0x006A7F30): `GetSpeed` (0x00A63120) and
     /// `SlopeFactor` (0x00A63450) read this flag rather than `CCCreature::IsInCombat`.
@@ -179,8 +177,6 @@ pub trait CommandHost<N> {
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
-    /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
-    fn begin_move(&mut self, world: &mut World);
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, as a
     /// walk's first run calls it with its int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing,
     /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the

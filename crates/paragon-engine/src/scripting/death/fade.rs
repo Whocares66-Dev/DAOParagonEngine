@@ -278,12 +278,13 @@ mod tests {
         check(&app, false);
         assert_eq!(app.world().resource::<Assets<DaoCharacter>>().len(), 1);
 
+        rules_mut(app.world_mut()).model_state_mut(id).unwrap().scene = scene::Scene::default();
         scene::set_fade(rules_mut(app.world_mut()), id, 0.5);
         app.update();
         check(&app, true);
         assert_eq!(app.world().resource::<Assets<DaoCharacter>>().len(), 2);
 
-        scene::set_fade(rules_mut(app.world_mut()), id, 0.0);
+        rules_mut(app.world_mut()).model_state_mut(id).unwrap().scene = scene::Scene::gone();
         app.update();
         check(&app, false);
         assert_eq!(handle(app.world(), mesh), original);

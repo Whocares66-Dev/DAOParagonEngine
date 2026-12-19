@@ -71,32 +71,46 @@ fn install_data_reads_seen_and_own_masks_from_the_worlds_ground() {
     assert_eq!(data.room_masks(&w, b).seen, RoomMask(0b10));
 }
 
-/// An empty room array builds no masks (0x005C87FF); in an interior (`LoadInteriorRooms` 0x005C8F90 clears
-/// `layoutChunk` to null), `RoomAt` answers no room so the area query refuses every pair (0x00685B50). On a chunked
-/// exterior, `RoomAt` falls back to the layout chunk whose masks are all ones.
+/// An empty room array builds no masks (0x005C87FF); with static physics loaded in an interior
+/// (`LoadInteriorRooms` 0x005C8F90 clears `layoutChunk` to null), `RoomAt` answers no room so the area query refuses
+/// every pair (0x00685B50). On a chunked exterior (or in degraded no-physics mode such as `PARAGON_NO_GROUND`),
+/// `RoomAt` falls back to the layout chunk whose masks are all ones.
 #[test]
 fn build_room_masks_builds_nothing_for_no_rooms() {
     let (w, a, b) = two();
-    let interior_none = scene_of(false, &[]);
-    assert_eq!(interior_none.room_at([0.0; 3]), None);
-    assert!(!interior_none.views(&w, a, b));
-    assert!(!interior_none.views(&w, b, a));
+    let interior_static = Ground::empty_static();
+    assert_eq!(interior_static.room_at([0.0; 3]), None);
+    assert!(!interior_static.views(&w, a, b));
+    assert!(!interior_static.views(&w, b, a));
 
-    let exterior_none = scene_of(true, &[]);
-    assert_eq!(exterior_none.room_at([0.0; 3]), Some(LAYOUT_CHUNK));
-    assert!(exterior_none.views(&w, a, b));
-    assert!(exterior_none.views(&w, b, a));
+    let exterior_static = Ground::of(Collision::new(), true, true, &[], Default::default(), None);
+    assert_eq!(exterior_static.room_at([0.0; 3]), Some(LAYOUT_CHUNK));
+    assert!(exterior_static.views(&w, a, b));
+    assert!(exterior_static.views(&w, b, a));
+
+    // Degraded no-physics mode (`!static_physics`, e.g. `PARAGON_NO_GROUND`) keeps perception open.
+    let interior_degraded = scene_of(false, &[]);
+    assert_eq!(interior_degraded.room_at([0.0; 3]), Some(LAYOUT_CHUNK));
+    assert!(interior_degraded.views(&w, a, b));
+    assert!(interior_degraded.views(&w, b, a));
 }
 
 /// A layout of no rooms makes none, builds no masks, and sets `layoutChunk = 0` (`LoadInteriorRooms` 0x005C8F90 at
-/// 0x005C9018): `RoomAt` answers no room, `rooms_seen` is empty, and `views` refuses every pair.
+/// 0x005C9018): with static physics loaded, `RoomAt` answers no room, `rooms_seen` is empty, and `views` refuses every
+/// pair. When static physics is unavailable (`!static_physics`, e.g. `PARAGON_NO_GROUND`), `RoomAt` degrades to
+/// `LAYOUT_CHUNK` so perception and combat stay functional.
 #[test]
 fn load_interior_rooms_makes_nothing_for_a_layout_of_no_rooms() {
     let (w, a, b) = two();
-    let g = interior(&[], &[]);
+    let g = Ground::empty_static();
     assert_eq!(g.room_of(&w, a), None);
     assert!(!g.views(&w, a, b));
     assert_eq!(g.rooms_seen(&w, a), RoomMask::default());
+
+    let degraded = interior(&[], &[]);
+    assert_eq!(degraded.room_of(&w, a), Some(LAYOUT_CHUNK));
+    assert!(degraded.views(&w, a, b));
+    assert_eq!(degraded.rooms_seen(&w, a), RoomMask::ALL);
 }
 
 /// A room whose `.rml` is missing keeps its place (after `LoadRml` the caller tests the room's load state alone
@@ -189,43 +203,50 @@ fn a_room_with_no_index_is_viewed_by_no_one() {
 
 /// `IRoomLayout::BuildVisibilityMasks` 0x00A28FC0 with no layout (0x00A28FC3 to 0x00A29097) writes -1 over both
 /// halves: a terrain chunk and an exterior's layout chunk see every room and are seen by every one.
-/// An interior has no layout chunk (`LoadInteriorRooms` 0x005C8F90 clears `layoutChunk` to null), so `RoomAt` answers
-/// `None` when static physics or the room list is empty, whereas a chunked exterior answers `LAYOUT_CHUNK`.
+/// With static physics loaded, an interior has no layout chunk (`LoadInteriorRooms` 0x005C8F90 clears `layoutChunk` to
+/// null), so `RoomAt` answers `None` on a miss or empty room list whereas a chunked exterior answers `LAYOUT_CHUNK`.
+/// In degraded no-physics mode (`!static_physics`, e.g. `PARAGON_NO_GROUND`), `RoomAt` falls back to `LAYOUT_CHUNK`.
 #[test]
 fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
-    let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
+    let chunks = Ground::of(Collision::new(), true, true, &[65546, 65547], Default::default(), None);
     assert_eq!(chunks.own_of(65546), RoomMask::ALL);
     assert_eq!(chunks.seen_from(65546), RoomMask::ALL);
     assert_eq!(
         chunks.room_at([0.0; 3]),
         Some(LAYOUT_CHUNK),
-        "a chunked exterior with no static physics falls back to the layout chunk"
+        "a chunked exterior whose ray misses static physics falls back to the layout chunk"
     );
-    let rooms = scene_of(false, &[(1101, &[]), (1103, &[])]);
+    let rooms = Ground::of(Collision::new(), true, false, &[1101, 1103], Default::default(), None);
     let chunk = LAYOUT_CHUNK;
     assert_eq!(rooms.own_of(chunk), RoomMask::ALL);
     assert_eq!(rooms.seen_from(chunk), RoomMask::ALL);
     assert_eq!(
         rooms.room_at([0.0; 3]),
         None,
-        "an interior with no static physics has no layout chunk"
+        "an interior with static physics has no layout chunk when the ray misses"
     );
-    let none = scene_of(false, &[]);
+    let none = Ground::empty_static();
     assert_eq!(
         none.room_at([0.0; 3]),
         None,
-        "an interior whose list has no rooms has no layout chunk"
+        "an interior with static physics and an empty room list has no layout chunk"
     );
     assert_eq!(
         none.own_of(1101),
         RoomMask::default(),
         "a room the layout does not hold"
     );
-    let exterior_none = scene_of(true, &[]);
+    let exterior_none = Ground::of(Collision::new(), true, true, &[], Default::default(), None);
     assert_eq!(
         exterior_none.room_at([0.0; 3]),
         Some(chunk),
-        "a chunked exterior whose list has no rooms falls back to the layout chunk"
+        "a chunked exterior with static physics and no rooms falls back to the layout chunk"
+    );
+    let degraded = scene_of(false, &[(1101, &[]), (1103, &[])]);
+    assert_eq!(
+        degraded.room_at([0.0; 3]),
+        Some(chunk),
+        "degraded no-physics mode (`!static_physics`) falls back to the layout chunk"
     );
 }
 

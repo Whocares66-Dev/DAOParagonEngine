@@ -258,8 +258,8 @@ fn why_not(game: &mut Game<'_>, creature: u32, ability: i32) -> String {
     );
     let level =
         crate::world::creature::life::property(game.world, game.tables, creature, 15, crate::world::properties::TOTAL)
-            .unwrap_or(0.0);
-    if level < level_needed as f32 {
+            .unwrap_or(0.0) as i32;
+    if level < level_needed {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
     if needs != 0 && !game.world.abilities(creature).is_some_and(|c| c.holds(needs)) {
@@ -271,7 +271,7 @@ fn why_not(game: &mut Game<'_>, creature: u32, ability: i32) -> String {
             game.tables,
             creature,
             attribute,
-            crate::world::properties::TOTAL,
+            crate::world::properties::BASE,
         )
         .unwrap_or(0.0);
         if have < value as f32 {
@@ -434,5 +434,44 @@ mod tests {
                 assert!(why.contains(reason), "{spend:?}: {why}");
             }
         }
+    }
+
+    /// `IsAbilityAvailable` (0x0071BEF0) checks base attribute (ignoring modifiers) and integer-truncated level.
+    /// `why_not` must report the exact same unmet prerequisite rather than falling through to a generic message.
+    #[test]
+    fn why_not_matches_is_ability_available_base_attribute_and_int_level() {
+        let (mut world, c) = scene();
+        let data = rows();
+        // Equipment/buff modifier raises total strength to 16, while base strength remains 12 (< 14).
+        world
+            .properties_mut(c)
+            .unwrap()
+            .store(1, crate::world::properties::MODIFIER, 4.0);
+        let spend = Spending {
+            abilities: vec![500, 501],
+            ..Default::default()
+        };
+        let why = {
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = &data;
+            plan(&mut f.game, c, &spend).unwrap_err()
+        };
+        assert!(why.contains("attribute 1 at 14") && why.contains("12"), "{why}");
+
+        // Fractional level 4.9 truncates to 4 (< 5 required for spell 700).
+        world
+            .properties_mut(c)
+            .unwrap()
+            .store(15, crate::world::properties::BASE, 4.9);
+        let spend = Spending {
+            abilities: vec![700],
+            ..Default::default()
+        };
+        let why = {
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = &data;
+            plan(&mut f.game, c, &spend).unwrap_err()
+        };
+        assert!(why.contains("needs level 5") && why.contains("level 4"), "{why}");
     }
 }

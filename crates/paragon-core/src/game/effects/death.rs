@@ -371,11 +371,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         }
         2 => {
             // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
-            let has = game.world.effects(o).is_some_and(|c| {
-                c.valid()
-                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && e.engine.get(SPAWNED_DEAD_MARK) == 1)
-            });
-            if !has {
+            if !is_spawned_dead(game.world, o) {
                 let mut e = super::record::new_effect(game.world, game.tables, TYPE_SIMULATE_DEATH, o);
                 e.duration_type = DURATION_PERMANENT;
                 e.engine.set(SPAWNED_DEAD_MARK, 1);

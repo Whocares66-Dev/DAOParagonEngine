@@ -113,11 +113,17 @@ impl Scene {
         self.alpha = alpha;
     }
 
+    /// A deactivated model stays listed until its fade ends. Setting opacity alone
+    /// (e.g. loading a placeable's body-bag flag) cannot add it to the scene.
+    pub fn drawn(&self, active: bool) -> bool {
+        self.listed && (active || !self.shown)
+    }
+
     /// Whether its model is in the scene: on the client master's list (a hide's fade at nothing stays there until the
-    /// next update's end branch, 0x00695A90), or off it but still drawn at some alpha (a creature hidden while nobody
-    /// is controlled).
+    /// next update's end branch, 0x00695A90). Setting opacity alone cannot add an unregistered model to the scene
+    /// (`ResetVisualState` 0x00696F50).
     pub fn in_scene(&self) -> bool {
-        self.listed || self.alpha > 0.0
+        self.listed
     }
 
     /// The creature's movement controller drawn byte (+0xAA4 / +0x74), as `SetVisible` last stored it.
@@ -137,15 +143,13 @@ impl Scene {
 /// Whether an object's model is drawn: active (or hidden by a deactivation and still fading out) and in the scene.
 pub fn drawn(world: &World, o: u32) -> bool {
     let active = world.activity(o).is_some_and(|a| a.active);
-    world
-        .model_state(o)
-        .is_some_and(|c| (active || !c.scene.shown) && c.scene.in_scene())
+    world.model_state(o).is_some_and(|c| c.scene.drawn(active))
 }
 
 /// Whether an object's model is in the scene, so animated: shown, or hidden and not yet faded out. An object out of it
 /// raises no animation event.
 pub fn in_scene(world: &World, o: u32) -> bool {
-    world.model_state(o).is_none_or(|c| c.scene.in_scene())
+    world.model_state(o).is_none_or(|c| c.scene.listed())
 }
 
 /// Whether an object is on `ClientAIMaster`'s id list (app+0xC4): shown, or hidden and not yet faded out (`SetVisible`

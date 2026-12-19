@@ -252,9 +252,6 @@ mod tests {
         fn posed(&self, world: &World) -> bool {
             self.bare.posed(world)
         }
-        fn strafes(&self) -> bool {
-            self.bare.strafes()
-        }
         fn combat_speed(&self, world: &World) -> bool {
             self.bare.combat_speed(world)
         }
@@ -295,9 +292,6 @@ mod tests {
         }
         fn views(&self, world: &World, a: u32, b: u32) -> bool {
             self.bare.views(world, a, b)
-        }
-        fn begin_move(&mut self, world: &mut World) {
-            self.bare.begin_move(world);
         }
         fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32) {
             self.bare.set_weapon_state(world, object, mode);
