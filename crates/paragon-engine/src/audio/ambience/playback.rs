@@ -281,7 +281,7 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
         spec.pitch = part.pitch + props.pitch;
         spec.reverb_path = event.path().to_owned();
         spec.reverb_preset = o.reverb.clone();
-        spec.category = event.event().category.to_ascii_lowercase();
+        spec.category = event.event().category_name().to_ascii_lowercase();
         // The object's own fades replace the resolved ones as they are (0x007C23D0): no load minimum again.
         spec.fade_out = props.fade_out_ms.max(0) as f32 / 1000.0;
         spec.looping = part.repeat == Repeat::Loop;
@@ -349,4 +349,34 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     assert_eq!(gains.len(), 2);
     assert!(gains[0] > 0.0);
     assert_eq!(gains[1], 0.0);
+}
+
+#[cfg(test)]
+#[test]
+fn ambient_sound_object_resolves_child_category_path_to_leaf_name() {
+    use crate::audio::mixer::tests::{is_voice_held, loop_event, test_mixer};
+    let mut mixer = test_mixer();
+    mixer.categories.add("vfxambient", "vfxamb_combat");
+    let listener = Listener {
+        at: Vec3::ZERO,
+        placed: true,
+        ..Default::default()
+    };
+    let mut event = loop_event("ambient/torch");
+    Arc::make_mut(&mut event.fev).events[0].event.category = "vfxambient/vfxamb_combat".into();
+    let mut obj = super::tests::object("torch", None);
+    obj.event = Some(ObjectEvent::new(event, &obj.sound, false));
+    play_object(&mut obj, &mut mixer, &listener);
+    let id = obj.instance.expect("torch sound object started");
+    mixer.set_category_paused("vfxamb_combat", true);
+    assert!(
+        is_voice_held(&mixer, id),
+        "leaf pause must hold child-path sound object"
+    );
+    mixer.set_category_paused("vfxamb_combat", false);
+    mixer.set_category_paused("vfxambient", true);
+    assert!(
+        is_voice_held(&mixer, id),
+        "parent pause must hold child-path sound object"
+    );
 }

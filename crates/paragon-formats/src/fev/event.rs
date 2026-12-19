@@ -127,7 +127,8 @@ pub struct Event {
     pub guid: [u8; 16],
     /// Linear.
     pub volume: f32,
-    /// Octaves.
+    /// Raw FMOD pitch units (`FMOD_EVENT_PITCHUNITS_RAW`: `1.0 = 4.0` octaves; `fmod_event.dll` `0x1000f850`,
+    /// `0x10011b7f..0x10011bad`; `CContent_FMOD::ApplyVolumeAndPitch` `0x005C3D10`).
     pub pitch: f32,
     pub pitch_randomization: f32,
     pub volume_randomization: f32,
@@ -169,7 +170,8 @@ pub struct Event {
     pub properties: Vec<Property>,
     /// 1.
     pub unknown_tail: u32,
-    /// The category it is mixed under, by name.
+    /// The category path stored in the FEV file (e.g. `"vfxambient/vfxamb_combat"`). Call [`Self::category_name`]
+    /// for the leaf name returned by FMOD's `EventCategory::getInfo`.
     pub category: String,
 }
 
@@ -177,6 +179,12 @@ impl Event {
     /// The user property of that name.
     pub fn property(&self, name: &str) -> Option<&Property> {
         self.properties.iter().find(|p| p.name == name)
+    }
+
+    /// Leaf category name returned by FMOD's `EventCategory::getInfo` (`CContent_FMOD::LoadEvent` `0x005C3390`,
+    /// `DAODecomp/src/Audio/CContent_FMOD.cpp:2647`): strips any parent path prefix (`parent/child` -> `child`).
+    pub fn category_name(&self) -> &str {
+        self.category.rsplit('/').next().unwrap_or(&self.category)
     }
 }
 
@@ -409,4 +417,68 @@ pub(super) fn read_group(input: &mut Cursor<'_>, depth: usize) -> Result<Group, 
         groups,
         events,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event_with_category(category: &str) -> Event {
+        Event {
+            simple: true,
+            name: "test".into(),
+            guid: [0; 16],
+            volume: 1.0,
+            pitch: 0.0,
+            pitch_randomization: 0.0,
+            volume_randomization: 0.0,
+            priority: 128,
+            max_playbacks: 1,
+            unknown24: 10000,
+            mode: 0,
+            min_distance: 1.0,
+            max_distance: 10.0,
+            flags2: 0,
+            speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            cone_inside: 360.0,
+            cone_outside: 360.0,
+            cone_outside_volume: 1.0,
+            max_playbacks_behaviour: 0,
+            doppler: 0.0,
+            reverb_dry: 0.0,
+            reverb_wet: 0.0,
+            spread: 0.0,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            spawn_intensity: 0.0,
+            spawn_intensity_randomization: 0.0,
+            pan_level: 0.0,
+            position_randomization: 0,
+            layers: Vec::new(),
+            parameters: Vec::new(),
+            properties: Vec::new(),
+            unknown_tail: 1,
+            category: category.into(),
+        }
+    }
+
+    /// `CContent_FMOD::LoadEvent` (`0x005C3390`, `DAODecomp/src/Audio/CContent_FMOD.cpp:2647`):
+    /// `EventCategory::getInfo` returns the leaf category name, stripping any FEV parent path prefix.
+    #[test]
+    fn category_name_returns_leaf_for_child_category_paths() {
+        assert_eq!(
+            event_with_category("vfxambient/vfxamb_combat").category_name(),
+            "vfxamb_combat"
+        );
+        assert_eq!(
+            event_with_category("dog_main/dog_ambient").category_name(),
+            "dog_ambient"
+        );
+        assert_eq!(
+            event_with_category("CRambient_ss/rat_ambient").category_name(),
+            "rat_ambient"
+        );
+        assert_eq!(event_with_category("ambient").category_name(), "ambient");
+        assert_eq!(event_with_category("").category_name(), "");
+    }
 }

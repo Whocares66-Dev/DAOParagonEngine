@@ -446,6 +446,7 @@ fn combat_death_replaces_a_dialogue_voice_waiting_for_its_face() {
         keep_previous: Some(false),
         face_level: Speak::VOICE_LEVEL,
         actor_entity: None,
+        cut_emitter: None,
     });
     app.world_mut().write_message(SoundRequest::SoundSet {
         creature,
@@ -495,6 +496,7 @@ fn failed_replacement_answers_has_voice_after_stopping_the_speaker() {
             keep_previous: Some(keep),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.update();
         let world = app.world();

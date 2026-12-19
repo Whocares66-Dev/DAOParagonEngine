@@ -331,6 +331,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
     } else if speaks && !l.no_vo_in_game {
         // ShowLine still calls PlayVoice for a missing clip (0x0068E916).

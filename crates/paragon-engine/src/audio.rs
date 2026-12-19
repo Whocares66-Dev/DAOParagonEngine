@@ -222,14 +222,54 @@ impl Voices {
     }
 }
 
-/// Who a voice belongs to: the conversation playing, or a bark (its entity). A slot holds one
-/// voice; a new one replaces it.
+/// Who a voice belongs to: the conversation playing, a cutscene actor's spoken line (keyed by actor index so
+/// overlapping `ActionSpeakLine` speakers play concurrently, `DAODecomp/src/Conversation/Cutscene.cpp:1660-1772`),
+/// or a bark (its entity). A slot holds one voice; a new one replaces it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VoiceSlot {
     Conversation,
-    /// A script cutscene's spoken lines (ASLN).
-    Cutscene,
+    /// A script cutscene's spoken lines (ASLN), keyed by actor index.
+    Cutscene(usize),
+    /// A dialogue line cut's spoken lines (ASLN), keyed by actor index.
+    LineCut(usize),
     Bark(Entity),
+}
+
+impl VoiceSlot {
+    /// The voice slot for a cutscene actor's spoken line (`ActionSpeakLine::Update` `0x007CF840`).
+    pub fn cutscene_actor(is_line_cut: bool, actor: usize) -> Self {
+        if is_line_cut {
+            Self::LineCut(actor)
+        } else {
+            Self::Cutscene(actor)
+        }
+    }
+
+    /// The cutscene actor index for a script cutscene or dialogue line-cut voice slot.
+    pub fn cutscene_actor_index(self) -> Option<usize> {
+        match self {
+            Self::Cutscene(actor) | Self::LineCut(actor) => Some(actor),
+            Self::Conversation | Self::Bark(_) => None,
+        }
+    }
+
+    /// Whether this slot belongs to a script cutscene's spoken line.
+    pub fn is_cutscene(self) -> bool {
+        matches!(self, Self::Cutscene(_))
+    }
+
+    /// Whether this slot belongs to a dialogue line cut's spoken line.
+    pub fn is_line_cut(self) -> bool {
+        matches!(self, Self::LineCut(_))
+    }
+
+    /// The slot reported on [`VoiceBegan`]: dialogue mode tracks line-cut voice timing under [`Self::Conversation`].
+    fn began_slot(self) -> Self {
+        match self {
+            Self::LineCut(_) => Self::Conversation,
+            other => other,
+        }
+    }
 }
 
 /// Plays a voice in its slot, the slot's voice before it stopped.
@@ -256,6 +296,10 @@ pub struct Speak {
     /// (`Actor::GetFacialAnimationPlayer`, asked by `ActionSpeakLine::Update` 0x007CF840 of the actor's own model,
     /// mapped to a script object or a figure of the cut's). None where the face is the `speaker`'s drawing.
     pub actor_entity: Option<Entity>,
+    /// Initial transform of the cutscene actor's `soundEmitter` (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0,
+    /// `Actor::SetModelPlace` 0x007CF450, `Actor::SetOrientation` 0x007CDDE0), paired with the actor index in
+    /// [`VoiceSlot::cutscene_actor_index`]. None for `AnimBase::PlayVoice` voices.
+    pub cut_emitter: Option<CutsceneLineEmitter>,
 }
 
 impl Speak {
@@ -334,6 +378,22 @@ pub struct MixerVoice {
     pub at_listener: bool,
 }
 
+/// Initial emitter transform for a cutscene actor's spoken [`Speak`]
+/// (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0 attaches `voiceEvent` to `actor->soundEmitter`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CutsceneLineEmitter {
+    pub position: Vec3,
+    pub facing: Option<Vec3>,
+}
+
+/// Marks a mixer voice entity whose 3-D position and facing are driven by a cutscene actor's
+/// `EC::Cutscene::Actor::soundEmitter` (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0,
+/// `SoundEmitter::FlushTransformToInstances` 0x005B7710), rather than `AnimBase::voiceEmitter`.
+/// Cleared to `None` on cutscene release (`SoundEmitter::~SoundEmitter` 0x005B9490) so a tailing
+/// line neither follows the next cutscene's actor nor falls back to [`follow_speakers`].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CutsceneVoiceActor(pub Option<usize>);
+
 /// IsVoicePlaying (0x00A5C9EC) and PlayVoice (0x00A5DABE) ask IsPlaying(1):
 /// the event needs an active channel (0x005C05CE). A tone has its own player.
 fn voice_playing(voice: Option<&MixerVoice>, mixer: &mixer::Mixer) -> bool {
@@ -402,6 +462,11 @@ pub(crate) struct SpeakScratch {
     sounding: Vec<Speak>,
     due: Vec<Speak>,
     stopped: Vec<Entity>,
+    /// Cutscene voice slots currently in `parked`/`due`/`sounding` whose cutscene was already
+    /// released (`CutsceneSound::Release` or `Cutscenes::playing == None`), so when they start
+    /// (or restart) they stay stationary at their initial `cut_emitter` with
+    /// `CutsceneVoiceActor(None)` instead of attaching to a later cutscene's actor.
+    detached_cutscene: Vec<VoiceSlot>,
 }
 
 impl SpeakScratch {
@@ -410,11 +475,48 @@ impl SpeakScratch {
         self.parked.iter().any(|p| p.speaker == Some(speaker))
     }
 
+    /// Whether any script-cutscene line voice is parked waiting for its face's first tick.
+    pub(crate) fn has_parked_cutscene(&self) -> bool {
+        self.parked.iter().any(|p| p.slot.is_cutscene())
+    }
+
+    /// Marks every cutscene line voice already tracked in [`SpeakScratch`] (`parked`, `due`, `sounding`)
+    /// as detached from its cutscene (`CutsceneSound::Release`), so a delayed voice waiting on its face
+    /// or restarting never attaches to a subsequent cutscene's actor of the same index.
+    pub(crate) fn detach_cutscene_voices(&mut self) {
+        for p in self.parked.iter().chain(&self.due).chain(&self.sounding) {
+            if p.slot.cutscene_actor_index().is_some()
+                && p.cut_emitter.is_some()
+                && !self.detached_cutscene.contains(&p.slot)
+            {
+                self.detached_cutscene.push(p.slot);
+            }
+        }
+    }
+
+    fn mark_cutscene_detached(&mut self, slot: VoiceSlot) {
+        if !self.detached_cutscene.contains(&slot) {
+            self.detached_cutscene.push(slot);
+        }
+    }
+
+    fn prune_detached_cutscene(&mut self) {
+        if self.detached_cutscene.is_empty() {
+            return;
+        }
+        let parked = &self.parked;
+        let due = &self.due;
+        let sounding = &self.sounding;
+        self.detached_cutscene
+            .retain(|slot| parked.iter().chain(due).chain(sounding).any(|p| p.slot == *slot));
+    }
+
     fn clear(&mut self) {
         self.parked.clear();
         self.sounding.clear();
         self.due.clear();
         self.stopped.clear();
+        self.detached_cutscene.clear();
     }
 }
 
@@ -476,8 +578,9 @@ pub(crate) fn speak(
     playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     speakers: SpeakerEntities,
-    (rules_replaced, alive, faces): (
+    (rules_replaced, cutscenes, alive, faces): (
         Option<Res<crate::scripting::rules::RulesReplaced>>,
+        Option<Res<crate::conversation::cutscene::Cutscenes>>,
         Query<()>,
         Query<(), With<crate::creature::face::FacePlay>>,
     ),
@@ -505,6 +608,7 @@ pub(crate) fn speak(
                 .sounding
                 .retain(|p| playing.iter().any(|(_, s, _, _)| s.0 == p.slot));
         }
+        state.prune_detached_cutscene();
         return;
     }
     for Hush(slot) in hushes.read() {
@@ -591,12 +695,20 @@ pub(crate) fn speak(
         if !order.start {
             continue;
         }
+        state.detached_cutscene.retain(|&slot| slot != s.slot);
+        if s.slot.cutscene_actor_index().is_some()
+            && s.cut_emitter.is_some()
+            && cutscenes.as_deref().is_some_and(|c| c.playing.is_none())
+        {
+            state.mark_cutscene_detached(s.slot);
+        }
         if s.has_face_owner() {
             state.parked.push(s.clone());
         } else {
             state.due.push(s.clone());
         }
     }
+    state.prune_detached_cutscene();
 }
 
 /// The voices `speak` let through, sounded: a face's restart stops its voice to start it again, a face's start (or
@@ -612,11 +724,12 @@ pub(crate) fn sound_voices(
     ),
     mut state: ResMut<SpeakScratch>,
     playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
-    (mut pcm, volumes, mut mixer, listener): (
+    (mut pcm, volumes, mut mixer, listener, cutscenes): (
         ResMut<Assets<Pcm>>,
         Option<Res<crate::audio::mixer::Volumes>>,
         Option<ResMut<crate::audio::mixer::Mixer>>,
         Option<Res<crate::audio::mixer::Listener>>,
+        Option<Res<crate::conversation::cutscene::Cutscenes>>,
     ),
     positions: Query<&GlobalTransform>,
     speakers: SpeakerEntities,
@@ -645,7 +758,7 @@ pub(crate) fn sound_voices(
     for s in state.due.drain(..) {
         debug!("voice {} ({:.2} s)", s.clip.line, s.clip.seconds);
         began.write(VoiceBegan {
-            slot: s.slot,
+            slot: s.slot.began_slot(),
             speaker: s.speaker,
             seconds: s.clip.seconds,
         });
@@ -654,25 +767,54 @@ pub(crate) fn sound_voices(
         // where the event is, with the event's volume and category. A line whose event does not resolve is not heard
         // (`PlayVoice` starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
         if let (Some(mixer), Some(listener)) = (mixer.as_mut(), listener.as_ref()) {
-            // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no
-            // model gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its
-            // `voiceAtListener` byte (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice
-            // is at the listener.
-            let at_listener = paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener(
-                s.speaker,
-                paper_creature,
-            );
-            let position = s
-                .speaker
-                .and_then(|o| positions.get(speaker_entity(o)?).ok())
-                .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
-            let at =
-                paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
-                    .glam();
+            let cut_emitter = s.slot.cutscene_actor_index().zip(s.cut_emitter);
+            let detached = cut_emitter.is_some()
+                && (state.detached_cutscene.contains(&s.slot)
+                    || cutscenes.as_deref().is_some_and(|c| c.playing.is_none()));
+            let (at_listener, at, facing, cut_actor) = if let Some((actor, cut)) = cut_emitter {
+                // `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) attaches `voiceEvent` to `actor->soundEmitter`
+                // (`Actor::SetModelPlace` 0x007CF450, `Actor::SetOrientation` 0x007CDDE0), not `AnimBase::PlayVoice`.
+                // If its cutscene was already released, stay stationary at its snapshotted initial transform with
+                // `CutsceneVoiceActor(None)` so it never attaches to a subsequent cutscene's actor.
+                if detached {
+                    (false, cut.position, cut.facing, Some(None))
+                } else {
+                    let (at, facing) = cutscenes
+                        .as_deref()
+                        .and_then(|c| c.playing.as_ref())
+                        .map_or((cut.position, cut.facing), |playing| {
+                            (playing.emitter_position(actor), playing.emitter_facing(actor))
+                        });
+                    (false, at, facing, Some(Some(actor)))
+                }
+            } else {
+                // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with
+                // no model gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its
+                // `voiceAtListener` byte (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its
+                // voice is at the listener.
+                let at_listener = paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener(
+                    s.speaker,
+                    paper_creature,
+                );
+                let position = s
+                    .speaker
+                    .and_then(|o| positions.get(speaker_entity(o)?).ok())
+                    .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
+                let at = paragon_core::audio::voice_play::play_voice_emitter(
+                    position.core(),
+                    at_listener,
+                    listener.at.core(),
+                )
+                .glam();
+                (at_listener, at, None, None)
+            };
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
             let started =
                 crate::audio::creature_sound::start_voice(mixer, listener, s.clip.event.as_deref(), at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
+                if let (Some(&id), Some(facing)) = (ids.first(), facing) {
+                    mixer.place_event(id, at, Some(facing));
+                }
                 let mut entity = commands.spawn((
                     Speaking(s.slot),
                     MixerVoice {
@@ -683,6 +825,12 @@ pub(crate) fn sound_voices(
                 ));
                 if let Some(who) = s.speaker {
                     entity.insert(VoiceSpeaker(who));
+                }
+                if let Some(actor) = cut_actor {
+                    entity.insert(CutsceneVoiceActor(actor));
+                }
+                if detached && !state.detached_cutscene.contains(&s.slot) {
+                    state.detached_cutscene.push(s.slot);
                 }
                 state.sounding.push(s);
                 continue;
@@ -703,9 +851,11 @@ pub(crate) fn sound_voices(
 }
 
 /// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position
-/// plus 1.8 in z into the emitter whenever it changes.
+/// plus 1.8 in z into the emitter whenever it changes. Cutscene spoken lines (`CutsceneVoiceActor`) are attached to
+/// `EC::Cutscene::Actor::soundEmitter` (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0) and updated by
+/// `gamesound::cutscene::cutscene_sounds`.
 fn follow_speakers(
-    voices: Query<&MixerVoice>,
+    voices: Query<&MixerVoice, Without<CutsceneVoiceActor>>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
     #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
@@ -869,6 +1019,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_a),
@@ -881,6 +1032,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_b),
@@ -906,6 +1058,7 @@ mod tests {
             keep_previous: Some(false),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Conversation,
@@ -928,6 +1081,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_a2),
@@ -954,7 +1108,7 @@ mod tests {
             .add_systems(Update, speak);
         let cry = app
             .world_mut()
-            .spawn((Speaking(VoiceSlot::Cutscene), VoiceSpeaker(7)))
+            .spawn((Speaking(VoiceSlot::Cutscene(0)), VoiceSpeaker(7)))
             .id();
         let other = app
             .world_mut()
@@ -987,7 +1141,7 @@ mod tests {
             .init_resource::<SpeakScratch>()
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
         let line = |actor_entity: Option<Entity>| Speak {
-            slot: VoiceSlot::Cutscene,
+            slot: VoiceSlot::Cutscene(0),
             clip: VoiceClip {
                 line: "bank/1_m.wav".to_owned(),
                 event: None,
@@ -999,6 +1153,7 @@ mod tests {
             keep_previous: None,
             face_level: 1,
             actor_entity,
+            cut_emitter: None,
         };
         let sounding = |app: &mut App| app.world_mut().query::<&Speaking>().iter(app.world()).count();
 
@@ -1015,19 +1170,19 @@ mod tests {
         assert_eq!(answers, [(1, Some(figure))], "asked at the line's level on the figure");
         // No face was put on the figure: the voice it held is dropped with it.
         app.world_mut().write_message(StartVoice {
-            slot: VoiceSlot::Cutscene,
+            slot: VoiceSlot::Cutscene(0),
         });
         app.update();
         assert_eq!(sounding(&mut app), 0);
         // The face's first tick in the frame the line is asked starts it.
         app.world_mut().write_message(line(Some(figure)));
         app.world_mut().write_message(StartVoice {
-            slot: VoiceSlot::Cutscene,
+            slot: VoiceSlot::Cutscene(0),
         });
         app.update();
         assert_eq!(sounding(&mut app), 1);
 
-        app.world_mut().write_message(Hush(VoiceSlot::Cutscene));
+        app.world_mut().write_message(Hush(VoiceSlot::Cutscene(0)));
         app.update();
         app.world_mut().write_message(line(None));
         app.update();
@@ -1073,6 +1228,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.update();
         assert!(active_slots(&mut app).is_empty());
@@ -1089,6 +1245,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(next_bark),
@@ -1110,6 +1267,7 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.update();
 
@@ -1125,12 +1283,155 @@ mod tests {
             keep_previous: Some(true),
             face_level: Speak::VOICE_LEVEL,
             actor_entity: None,
+            cut_emitter: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(post_reload_bark),
         });
         app.update();
         assert_eq!(active_slots(&mut app), [VoiceSlot::Bark(post_reload_bark)]);
+    }
+
+    /// `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) attaches `voiceEvent` to `actor->soundEmitter`
+    /// (`Actor::SetModelPlace` 0x007CF450, `Actor::SetOrientation` 0x007CDDE0), not `AnimBase::PlayVoice`
+    /// (0x00A5DA60): an unmapped cutscene line (`speaker: None`) starts at its actor's emitter position and
+    /// facing instead of `(0, 0, 1.8)`, and a mapped actor's cutscene line is not overwritten by
+    /// `follow_speakers` with `AnimBase`'s `+ 1.8` lift.
+    #[test]
+    fn cutscene_line_starts_at_actor_emitter_and_bypasses_follow_speakers() {
+        use crate::audio::mixer::{
+            Listener, Mixer, Volumes,
+            tests::{loop_event, test_mixer},
+        };
+        use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+        use paragon_core::audio::voice;
+
+        let voice_event = |path: &str| {
+            let mut event = loop_event(path);
+            let e = &mut Arc::make_mut(&mut event.fev).events[0].event;
+            e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+            e.cone_inside = 30.0;
+            e.cone_outside = 60.0;
+            e.cone_outside_volume = 0.0;
+            Arc::new(event)
+        };
+
+        let mut app = App::new();
+        let rules = paragon_core::world::World::default();
+        let mapped_creature = rules.hero();
+        crate::scripting::rules::rules_into(app.world_mut(), rules);
+        app.init_resource::<Assets<Pcm>>()
+            .insert_resource(test_mixer())
+            .init_resource::<Listener>()
+            .add_message::<Speak>()
+            .add_message::<Hush>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
+            .add_message::<VoiceAnswered>()
+            .init_resource::<SpeakScratch>()
+            .add_systems(
+                Update,
+                (speak, paper_creature.pipe(sound_voices), follow_speakers).chain(),
+            );
+
+        let spatial_voices = |app: &mut App| -> Vec<(Vec3, paragon_core::math::Vec3)> {
+            let mut out = Vec::new();
+            app.world_mut()
+                .resource_mut::<Mixer>()
+                .each_spatial(&Volumes::default(), |s, _, _| {
+                    out.push((s.at, s.cone.direction));
+                });
+            out
+        };
+
+        // 1. Unmapped cutscene actor (`speaker: None`, no drawing) starts at its emitter, not (0, 0, 1.8).
+        let unmapped_pos = Vec3::new(100.0, 200.0, 5.0);
+        let unmapped_facing = Vec3::NEG_X;
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::Cutscene(2),
+            clip: VoiceClip {
+                line: "100_m".into(),
+                event: Some(voice_event("cut/VO/100_m")),
+                seconds: 2.0,
+                tone: None,
+            },
+            speaker: None,
+            reverb: String::new(),
+            keep_previous: None,
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
+            cut_emitter: Some(CutsceneLineEmitter {
+                position: unmapped_pos,
+                facing: Some(unmapped_facing),
+            }),
+        });
+        app.update();
+
+        let voices = spatial_voices(&mut app);
+        assert_eq!(voices.len(), 1);
+        assert!(
+            voices[0].0.abs_diff_eq(unmapped_pos, 1e-4),
+            "expected {unmapped_pos}, got {}",
+            voices[0].0
+        );
+        assert!(
+            (voices[0].1.glam() - voice::cone_direction(unmapped_facing.core()).glam()).length() < 1e-4,
+            "expected facing {unmapped_facing}, got {:?}",
+            voices[0].1
+        );
+        let cut_actors: Vec<Option<usize>> = app
+            .world_mut()
+            .query::<&CutsceneVoiceActor>()
+            .iter(app.world())
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(cut_actors, [Some(2)]);
+
+        // 2. Mapped cutscene actor (`speaker: Some`) keeps its cutscene emitter height (0.9) and is skipped by
+        //    `follow_speakers` instead of being lifted by `AnimBase`'s 1.8 m.
+        let body_pos = Vec3::new(10.0, 20.0, 3.0);
+        let cut_emitter_pos = body_pos + Vec3::Z * 0.9;
+        crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            mapped_creature,
+            GlobalTransform::from_translation(crate::coords::to_bevy(body_pos)),
+        );
+        app.world_mut().write_message(Hush(VoiceSlot::Cutscene(2)));
+        app.world_mut().write_message(Speak {
+            slot: VoiceSlot::LineCut(0),
+            clip: VoiceClip {
+                line: "101_m".into(),
+                event: Some(voice_event("cut/VO/101_m")),
+                seconds: 2.0,
+                tone: None,
+            },
+            speaker: Some(mapped_creature),
+            reverb: String::new(),
+            keep_previous: None,
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
+            cut_emitter: Some(CutsceneLineEmitter {
+                position: cut_emitter_pos,
+                facing: Some(Vec3::X),
+            }),
+        });
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::LineCut(0),
+        });
+        app.update();
+
+        let voices = spatial_voices(&mut app);
+        assert!(
+            voices.iter().any(|(at, _)| at.abs_diff_eq(cut_emitter_pos, 1e-4)),
+            "expected mapped cut line at {cut_emitter_pos}, got {voices:?}"
+        );
+        assert!(
+            !voices
+                .iter()
+                .any(|(at, _)| at.abs_diff_eq(body_pos + Vec3::Z * 1.8, 1e-4)),
+            "follow_speakers must not overwrite CutsceneVoiceActor with +1.8m: {voices:?}"
+        );
     }
 }
 

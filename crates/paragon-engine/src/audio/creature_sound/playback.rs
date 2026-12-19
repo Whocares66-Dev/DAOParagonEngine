@@ -49,7 +49,7 @@ pub fn resolve_event(mixer: &Mixer, path: &str, what: &str) -> Option<crate::aud
 /// chosen event without resolving its project or template again.
 pub fn event_allowed(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, what: &str) -> bool {
     let path = &event.asked;
-    if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), &event.event().category) {
+    if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), event.event().category_name()) {
         debug!("sound: {what} {path} refused, a music event outside a cutscene");
         return false;
     }
@@ -90,11 +90,12 @@ pub fn start_event(
     // from the nearest, which fades but does not end (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
     let mode = event.event().mode;
     let attenuated = attenuated && mode & MODE_3D != 0;
-    // The start's cutscene block (0x005BAD48..0x005BADF9), on the category as the event names it.
+    // The start's cutscene block (0x005BAD48..0x005BADF9), on the leaf category name (`EventCategory::getInfo`,
+    // `DAODecomp/src/Audio/CContent_FMOD.cpp:2647`, `SoundManager.cpp:2033`).
     let block = paragon_core::audio::sound_manager::cutscene_start(
         cutscene_scale,
         mixer.mode,
-        &event.event().category,
+        event.event().category_name(),
         1.0,
         mixer.settings.conversation_scale,
     );
@@ -133,7 +134,7 @@ fn play_parts(
 ) -> Vec<VoiceId> {
     let e = event.event();
     let (what, path) = label;
-    let category = e.category.to_ascii_lowercase();
+    let category = e.category_name().to_ascii_lowercase();
     let occludable = paragon_core::audio::occlusion::occludable_category(&category);
     // The instance's properties as its load and resolve leave them, ms (`EventRef::properties`).
     let props = event.properties();

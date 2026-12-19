@@ -224,7 +224,7 @@ impl Mixer {
             return;
         };
         if !instance.started {
-            self.category_ducking.started(&instance.event.event().category);
+            self.category_ducking.started(instance.event.event().category_name());
             instance.started = true;
         }
         for category in instance.pauses.clone() {
@@ -240,7 +240,7 @@ impl Mixer {
         };
         // Stop (0x005B93D0) releases the count once, even if a fade ends after an explicit stop.
         if instance.started {
-            self.category_ducking.stopped(&instance.event.event().category);
+            self.category_ducking.stopped(instance.event.event().category_name());
             instance.started = false;
         }
         for category in std::mem::take(&mut instance.pauses) {

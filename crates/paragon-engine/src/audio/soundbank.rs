@@ -116,10 +116,11 @@ impl EventRef {
         paragon_core::audio::music_ducks::get_event_path(self.loaded(), self.line.as_ref().map(|l| l.line.as_str()))
     }
 
-    /// The event's own category where it is the asked path's own event, what `IsAmbientVO` (0x005C32D0) reads before
-    /// the resolve: none for a template's line, whose path loads no event (`GetEventFromSystem` 0x005C1C20 fails).
+    /// The event's own leaf category name where it is the asked path's own event, what `IsAmbientVO` (0x005C32D0)
+    /// reads before the resolve: none for a template's line, whose path loads no event (`GetEventFromSystem`
+    /// 0x005C1C20 fails).
     pub fn own_category(&self) -> Option<&str> {
-        self.line.is_none().then(|| self.event().category.as_str())
+        self.line.is_none().then(|| self.event().category_name())
     }
 }
 
@@ -134,7 +135,8 @@ pub struct Part {
     pub play_mode: u32,
     /// The event's and the definition's volumes, multiplied (linear).
     pub gain: f32,
-    /// The definition's pitch plus the event's, in octaves.
+    /// The definition's pitch plus the event's, in raw FMOD pitch units (`FMOD_EVENT_PITCHUNITS_RAW`: `1.0 = 4.0`
+    /// octaves; `fmod_event.dll` `0x1000f850`, `0x1002eb1e..0x1002eb71`).
     pub pitch: f32,
     pub repeat: Repeat,
 }

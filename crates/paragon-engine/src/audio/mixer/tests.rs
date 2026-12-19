@@ -147,6 +147,10 @@ pub(crate) fn make_voice_live(m: &mut Mixer, id: VoiceId, seconds: f32) {
     m.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, seconds));
 }
 
+pub(crate) fn is_voice_held(m: &Mixer, id: VoiceId) -> bool {
+    m.is_held(id)
+}
+
 pub(crate) fn stop_delay(mixer: &Mixer, id: VoiceId) -> Option<f32> {
     mixer.voices[&id].stop_after
 }
@@ -2446,8 +2450,9 @@ fn authored_category_child_inherits_controls() {
     );
 }
 
-/// TestDuck's sixth field (ParseEventParameters 0x005B9750) reaches the playing instance
-/// through SoundDuck::Update (0x005B6270) and ApplyVolumeAndPitch (0x005C3D10).
+/// TestDuck's sixth field (`ParseEventParameters` `0x005B9750`) is in raw FMOD pitch units
+/// (`FMOD_EVENT_PITCHUNITS_RAW`: `1.0 = 4.0` octaves; `fmod_event.dll` `0x1000f850`) and reaches the playing instance
+/// through `SoundDuck::Update` (`0x005B6270`) and `ApplyVolumeAndPitch` (`0x005C3D10`).
 #[test]
 fn testduck_changes_footstep_pitch() {
     let root = category("master", 1.0, vec![category("footsteps", 1.0, vec![])]);
@@ -2455,11 +2460,10 @@ fn testduck_changes_footstep_pitch() {
     let id = sounding_in(&mut app, "footsteps", 60.0);
     app.update();
     assert_eq!(gains(&app, id), [0.1; 2]);
-    let age = live(app.world().resource::<Mixer>(), id).age;
-    assert_eq!(
-        age,
-        Duration::from_millis(16).as_secs_f32() * f64::from(-0.2_f32).exp2() as f32
-    );
+    let expected_speed = f64::from(-0.2_f32 * paragon_core::audio::event::OCTAVES_PER_PITCH_UNIT).exp2() as f32;
+    let live_voice = live(app.world().resource::<Mixer>(), id);
+    assert!((live_voice.controls.speed() - expected_speed).abs() < 1e-6);
+    assert_eq!(live_voice.age, Duration::from_millis(16).as_secs_f32() * expected_speed);
 }
 
 /// Authored FEV `reverb_wet` (`FMOD_EVENTPROPERTY_REVERBWETLEVEL`) scales the wet reverb send while leaving dry
@@ -2846,4 +2850,189 @@ fn sound_frame_dt_uses_snapshot_or_falls_back_to_frame_time() {
     assert!((SoundFrameDt::delta_secs(None, &time) - 0.025).abs() < 1e-6);
     assert!((SoundFrameDt::delta_secs(Some(&SoundFrameDt(None)), &time) - 0.025).abs() < 1e-6);
     assert!((SoundFrameDt::delta_secs(Some(&SoundFrameDt(Some(0.04))), &time) - 0.04).abs() < 1e-6);
+}
+
+/// `CContent_FMOD::LoadEvent` (`0x005C3390`, `DAODecomp/src/Audio/CContent_FMOD.cpp:2647`) and
+/// `SoundManager::Start` (`SoundManager.cpp:2033`): child FEV categories stored as `"parent/child"` resolve to their
+/// leaf names so child and parent ducks, pauses, and `cutscene_start` exclusions match.
+#[test]
+fn child_category_paths_resolve_to_leaf_names_for_ducks_pauses_and_cutscene_start() {
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+
+    let tree = category(
+        "master",
+        1.0,
+        vec![
+            category("vfxambient", 1.0, vec![category("vfxamb_combat", 1.0, vec![])]),
+            category("dog_main", 1.0, vec![category("dog_ambient", 1.0, vec![])]),
+        ],
+    );
+
+    // 1. `"vfxambient/vfxamb_combat"` resolves to `"vfxamb_combat"`: ducked by OnCombatMusic (`vfxamb_combat`) and by
+    //    parent `vfxambient` ducks, paused by both, and widened by `cutscene_start`.
+    for duck_order in ["#duck:vfxamb_combat,1,1,1,-20", "#duck:vfxambient,1,1,1,-20"] {
+        let mut app = category_app(tree.clone(), &[duck_order]);
+        let id = {
+            let mut mixer = app.world_mut().resource_mut::<Mixer>();
+            mixer.mode = GameMode::Cutscene;
+            mixer.settings.conversation_scale = Some(2.0);
+            let mut ev = loop_event("fx/torch");
+            {
+                let e = &mut Arc::make_mut(&mut ev.fev).events[0].event;
+                e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+                e.category = "vfxambient/vfxamb_combat".into();
+            }
+            mixer.bank.cache_test_project("fx", ev.fev);
+            let id = crate::audio::creature_sound::start_event(
+                &mut mixer,
+                &Listener::default(),
+                "fx/torch",
+                Vec3::ZERO,
+                true,
+                true,
+                EventOwner::Manager,
+                true,
+                &[],
+                "test",
+            )[0];
+            assert_eq!(mixer.voices[&id].spec.category, "vfxamb_combat");
+            assert_eq!(mixer.voices[&id].spec.spatial.as_ref().unwrap().scale, 2.0);
+            mixer.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, 60.0));
+            id
+        };
+        app.update();
+        assert_eq!(gains(&app, id), [0.1; 2], "duck order {duck_order} must reach leaf");
+    }
+
+    // 2. `"dog_main/dog_ambient"` resolves to `"dog_ambient"`: ducked by OnCutscene (`dog_ambient` and parent
+    //    `dog_main`) and NOT widened by `cutscene_start` (`SoundManager.cpp:2033`).
+    for duck_order in ["#duck:dog_ambient,1,1,1,-20", "#duck:dog_main,1,1,1,-20"] {
+        let mut app = category_app(tree.clone(), &[duck_order]);
+        let id = {
+            let mut mixer = app.world_mut().resource_mut::<Mixer>();
+            mixer.mode = GameMode::Cutscene;
+            mixer.settings.conversation_scale = Some(2.0);
+            let mut ev = loop_event("dog/pant");
+            {
+                let e = &mut Arc::make_mut(&mut ev.fev).events[0].event;
+                e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+                e.category = "dog_main/dog_ambient".into();
+            }
+            mixer.bank.cache_test_project("dog", ev.fev);
+            let id = crate::audio::creature_sound::start_event(
+                &mut mixer,
+                &Listener::default(),
+                "dog/pant",
+                Vec3::ZERO,
+                true,
+                true,
+                EventOwner::Manager,
+                true,
+                &[],
+                "test",
+            )[0];
+            assert_eq!(mixer.voices[&id].spec.category, "dog_ambient");
+            assert_eq!(
+                mixer.voices[&id].spec.spatial.as_ref().unwrap().scale,
+                1.0,
+                "dog_ambient must not be widened by cutscene_start"
+            );
+            mixer.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, 60.0));
+            id
+        };
+        app.update();
+        assert_eq!(
+            gains(&app, id),
+            [0.1; 2],
+            "duck order {duck_order} must reach dog_ambient"
+        );
+    }
+}
+
+/// `CContent_FMOD::ApplyVolumeAndPitch` (`0x005C3D10`) and `fmod_event.dll` (`0x1000f850`, `0x10011b7f..0x10011bad`,
+/// `0x1002eb1e..0x1002eb71`): `spec.pitch` and `duck_pitch` are in raw FMOD pitch units (`1.0 = 4.0` octaves), while
+/// `random_pitch` is already stored in octaves and must not be multiplied by `4.0` a second time.
+#[test]
+fn raw_fmod_pitch_scales_four_octaves_per_unit_without_double_scaling_randomization() {
+    // 1. Raw `spec.pitch = +0.25` (+1 octave) yields 2.0x playback speed.
+    let mut mixer = test_mixer();
+    let mut ev = loop_event("pitch/plus_octave");
+    Arc::make_mut(&mut ev.fev).events[0].event.pitch = 0.25;
+    mixer.bank.cache_test_project("pitch", ev.fev);
+    let id = crate::audio::creature_sound::start_event(
+        &mut mixer,
+        &Listener::default(),
+        "pitch/plus_octave",
+        Vec3::ZERO,
+        false,
+        true,
+        EventOwner::Manager,
+        false,
+        &[],
+        "test",
+    )[0];
+    assert_eq!(mixer.voices[&id].spec.pitch, 0.25);
+    let mut app = driven(mixer);
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(Entity::PLACEHOLDER, 60.0));
+    app.update();
+    let speed = live(app.world().resource::<Mixer>(), id).controls.speed();
+    assert!(
+        (speed - 2.0).abs() < 1e-6,
+        "raw +0.25 pitch must be 2.0x speed, got {speed}"
+    );
+
+    // 2. Event + template raw pitch (+0.125 + +0.125 = +0.25 raw = +1.0 octave) combined with `random_pitch` (+0.5
+    //    octaves) yields 2^1.5, proving `random_pitch` is not multiplied by 4 a second time.
+    let mut mixer = test_mixer();
+    let mut ev = loop_event("pitch/event_plus_template");
+    {
+        let proj = Arc::make_mut(&mut ev.fev);
+        proj.events[0].event.pitch = 0.125;
+        proj.project.templates[0].pitch = 0.125;
+    }
+    mixer.bank.cache_test_project("pitch", ev.fev);
+    let id = crate::audio::creature_sound::start_event(
+        &mut mixer,
+        &Listener::default(),
+        "pitch/event_plus_template",
+        Vec3::ZERO,
+        false,
+        true,
+        EventOwner::Manager,
+        false,
+        &[],
+        "test",
+    )[0];
+    mixer.voices.get_mut(&id).unwrap().random_pitch = 0.5;
+    let mut app = driven(mixer);
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(Entity::PLACEHOLDER, 60.0));
+    app.update();
+    let speed = live(app.world().resource::<Mixer>(), id).controls.speed();
+    let expected = 2.0_f32.powf(1.5);
+    assert!(
+        (speed - expected).abs() < 1e-5,
+        "raw 0.25 (+1 oct) + random 0.5 oct must be {expected}, got {speed}"
+    );
+
+    // 3. Raw duck pitch `-0.2` yields `2^(-0.8)` speed (Storm of the Century pitch duck).
+    let root = category("master", 1.0, vec![category("vfx", 1.0, vec![])]);
+    let mut app = category_app(root, &["#duck:vfx,1,1,1,0,-0.2"]);
+    let id = sounding_in(&mut app, "vfx", 60.0);
+    app.update();
+    let speed = live(app.world().resource::<Mixer>(), id).controls.speed();
+    let expected = 2.0_f32.powf(-0.8);
+    assert!(
+        (speed - expected).abs() < 1e-6,
+        "raw -0.2 duck pitch must yield 2^(-0.8) = {expected}, got {speed}"
+    );
 }

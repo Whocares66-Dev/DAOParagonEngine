@@ -55,7 +55,7 @@ fn skipping_a_line_to_the_end_releases_its_voice_even_without_a_face() {
             .iter_current_update_messages()
             .map(|h| h.0)
             .collect();
-        assert_eq!(stops, voiced.map(|_| VoiceSlot::Conversation).as_slice());
+        assert_eq!(stops, voiced.map(|_| VoiceSlot::LineCut(0)).as_slice());
     }
 }
 
@@ -521,6 +521,6 @@ fn unskipped_no_vo_line_cut_release_lets_sounds_and_voice_play_out() {
             .iter_current_update_messages()
             .map(|h| h.0)
             .collect();
-        assert_eq!(hushes, skipped.then_some(VoiceSlot::Conversation).as_slice());
+        assert_eq!(hushes, skipped.then_some(VoiceSlot::LineCut(0)).as_slice());
     }
 }

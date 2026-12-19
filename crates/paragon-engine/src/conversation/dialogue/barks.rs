@@ -280,6 +280,7 @@ fn play_events(
                         keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
                         face_level: Speak::VOICE_LEVEL,
                         actor_entity: None,
+                        cut_emitter: None,
                     });
                 }
                 if let Some(row) = play.animation {

@@ -1,6 +1,7 @@
-//! Cutscene sound actions (ACSP) tracked against their actors' emitters.
+//! Cutscene sound actions (ACSP) and spoken lines (ASLN) tracked against their actors' emitters.
 
 use crate::audio::mixer::{Mixer, VoiceId};
+use crate::audio::{CutsceneVoiceActor, MixerVoice};
 use crate::conversation::cutscene::CutsceneSound;
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -15,15 +16,11 @@ pub(super) fn cutscene_sounds(
     listener: Res<crate::audio::mixer::Listener>,
     mut kept: ResMut<CutsceneVoices>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    mut voices: Query<(&MixerVoice, &mut CutsceneVoiceActor)>,
+    mut speak_scratch: Option<ResMut<crate::audio::SpeakScratch>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::cutscene_sounds");
     kept.0.retain(|_, id| mixer.alive(*id));
-    if let Some(playing) = &cutscenes.playing {
-        // `FlushTransformToInstances` (0x005B7710): the actor's emitter's place and facing.
-        for (&(actor, _), &id) in &kept.0 {
-            mixer.place_event(id, playing.emitter_position(actor), playing.emitter_facing(actor));
-        }
-    }
     for a in asked.read() {
         match a {
             CutsceneSound::Curves { actor, action, values } => {
@@ -69,15 +66,40 @@ pub(super) fn cutscene_sounds(
             }
             // A seek's `ActionSound::Stop` (0x007CD2D0) is `Stop(1)`, at once; the destructor's delete
             // (`~SoundEventInstance` 0x005BA350) is `Stop(false)`, by the event's fade.
-            CutsceneSound::StopAll | CutsceneSound::Release { stop: true } => {
+            CutsceneSound::StopAll => {
                 for (_, id) in kept.0.drain() {
-                    mixer.stop_event(id, matches!(a, CutsceneSound::StopAll));
+                    mixer.stop_event(id, true);
                 }
             }
-            CutsceneSound::Release { stop: false } => {
+            CutsceneSound::Release { stop } => {
                 for (_, id) in kept.0.drain() {
-                    mixer.pin_event(id);
+                    if *stop {
+                        mixer.stop_event(id, false);
+                    } else {
+                        mixer.pin_event(id);
+                    }
                 }
+                // `SoundEmitter::~SoundEmitter` (0x005B9490) unregisters `actor->soundEmitter`: detach any
+                // tailing or pending cutscene line voice so it never follows the next cutscene's actor of
+                // the same index.
+                for (_, mut cut_actor) in &mut voices {
+                    cut_actor.0 = None;
+                }
+                if let Some(scratch) = speak_scratch.as_deref_mut() {
+                    scratch.detach_cutscene_voices();
+                }
+            }
+        }
+    }
+    if let Some(playing) = &cutscenes.playing {
+        // `SoundEmitter::FlushTransformToInstances` (0x005B7710): the actor's emitter's place and facing,
+        // shared by `ACSP` (`ActionSound` 0x007DA7C1) and `ASLN` (`ActionSpeakLine` 0x007DC0D0).
+        for (&(actor, _), &id) in &kept.0 {
+            mixer.place_event(id, playing.emitter_position(actor), playing.emitter_facing(actor));
+        }
+        for (voice, cut_actor) in &voices {
+            if let (Some(actor), Some(&id)) = (cut_actor.0, voice.voices.first()) {
+                mixer.place_event(id, playing.emitter_position(actor), playing.emitter_facing(actor));
             }
         }
     }

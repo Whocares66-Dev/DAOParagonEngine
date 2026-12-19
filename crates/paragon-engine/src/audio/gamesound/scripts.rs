@@ -264,6 +264,7 @@ fn play_sound_set_request(
         keep_previous: Some(true), // the 1 pushed at 0x0069FF40
         face_level: Speak::VOICE_LEVEL,
         actor_entity: None,
+        cut_emitter: None,
     });
 }
 

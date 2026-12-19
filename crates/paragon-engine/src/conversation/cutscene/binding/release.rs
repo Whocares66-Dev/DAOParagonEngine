@@ -92,14 +92,14 @@ pub(in super::super) fn release(
         playing.player.skipped_to_end(),
     );
     if speak_line_stop.stop_voice && playing.voiced.is_some() {
-        let slot = if playing.line.is_some() {
-            crate::audio::VoiceSlot::Conversation
-        } else {
-            crate::audio::VoiceSlot::Cutscene
-        };
-        queue.push(move |w: &mut World| {
-            w.write_message(crate::audio::Hush(slot));
-        });
+        let slots = playing.speak_line_slots();
+        if !slots.is_empty() {
+            queue.push(move |w: &mut World| {
+                for slot in slots {
+                    w.write_message(crate::audio::Hush(slot));
+                }
+            });
+        }
     }
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
         let Some(entity) = acted.entity else { continue };

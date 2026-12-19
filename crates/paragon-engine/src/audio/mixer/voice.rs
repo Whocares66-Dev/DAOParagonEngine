@@ -23,7 +23,8 @@ pub struct VoiceSpec {
     pub gain: f32,
     /// The authored FEV event's channel priority, independent of the sound object's Priority field.
     pub priority: u32,
-    /// Octaves.
+    /// Raw FMOD pitch units (`FMOD_EVENT_PITCHUNITS_RAW`: `1.0 = 4.0` octaves; `ApplyVolumeAndPitch` `0x005C3D10`,
+    /// `fmod_event.dll` `0x1000f850`).
     pub pitch: f32,
     pub looping: bool,
     pub fade_in: f32,
@@ -158,8 +159,14 @@ pub(super) enum Step {
 
 impl Entry {
     fn playback_modulation(&self) -> super::timeline::Modulation {
+        // `self.spec.pitch` is in raw FMOD pitch units (`FMOD_EVENT_PITCHUNITS_RAW`, 1.0 = 4 octaves;
+        // `fmod_event.dll` `0x1000f850`, `0x10011b7f..0x10011bad`, `0x1002eb1e..0x1002eb71`);
+        // `self.random_pitch` is already converted to octaves by `event_pitch_randomization_octaves` /
+        // `template_pitch_randomization_octaves`.
         super::timeline::Modulation {
-            speed: f64::from(self.spec.pitch + self.random_pitch).exp2() as f32 * self.modulation.speed,
+            speed: f64::from(self.spec.pitch * paragon_core::audio::event::OCTAVES_PER_PITCH_UNIT + self.random_pitch)
+                .exp2() as f32
+                * self.modulation.speed,
             ..self.modulation
         }
     }
@@ -272,10 +279,11 @@ impl Entry {
         let category = self.category_gain(volumes, c) * self.volume;
         let held_by_category = self.category_held(c);
         let mut modulation = self.playback_modulation();
-        // The category's duck pitch, added to the event's (`ApplyVolumeAndPitch` 0x005C3D10).
+        // The category's duck pitch, added to the event's in raw FMOD pitch units (`ApplyVolumeAndPitch` 0x005C3D10,
+        // `fmod_event.dll` `0x1000f850`).
         let own = &self.spec.category;
-        modulation.speed *=
-            f64::from(paragon_core::audio::categories::duck_pitch(own, c.pitches, c.tree)).exp2() as f32;
+        let duck_pitch = paragon_core::audio::categories::duck_pitch(own, c.pitches, c.tree);
+        modulation.speed *= f64::from(duck_pitch * paragon_core::audio::event::OCTAVES_PER_PITCH_UNIT).exp2() as f32;
         let State::Live(live) = &mut self.state else {
             return Step::Dormant;
         };

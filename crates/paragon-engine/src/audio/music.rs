@@ -285,7 +285,7 @@ impl MusicHost for ThemePlayer<'_> {
             |piece, i| {
                 let (wave, _, file) = &piece.entries[i];
                 let mut spec = VoiceSpec::new(format!("music {} [{file}]", event.path()), wave.clone(), piece.gain);
-                spec.category = design.category.to_ascii_lowercase();
+                spec.category = design.category_name().to_ascii_lowercase();
                 spec.looping = repeat && piece.repeat == Repeat::Loop;
                 if !track {
                     spec.fade_in = design.fade_in_ms as f32 / 1000.0;

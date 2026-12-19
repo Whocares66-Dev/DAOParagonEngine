@@ -478,10 +478,7 @@ fn seek_clears_line_voice_wait_before_cut_completion() {
     );
     let sounding = |s: &mut Stage| {
         let world = s.app.world_mut();
-        world
-            .query::<&audio::Speaking>()
-            .iter(world)
-            .any(|v| v.0 == VoiceSlot::Conversation)
+        world.query::<&audio::Speaking>().iter(world).any(|v| v.0.is_line_cut())
     };
     s.tick(12);
     assert!(sounding(&mut s));
@@ -658,7 +655,7 @@ fn voice_started_by_choice_cut_keeps_its_deadline() {
     for _ in 0..3 {
         if speaks
             .read(s.app.world().resource::<Messages<Speak>>())
-            .any(|s| s.slot == VoiceSlot::Conversation)
+            .any(|s| s.slot.is_line_cut())
         {
             let now = s.app.world().resource::<Time<crate::frame::Frame>>().elapsed_secs();
             assert!(s.mode().voice_speaking(now));
@@ -753,6 +750,7 @@ fn dialogue_wait_ends_when_its_pending_voice_is_stopped_or_replaced() {
                 keep_previous: Some(true),
                 face_level: Speak::VOICE_LEVEL,
                 actor_entity: None,
+                cut_emitter: None,
             });
             world.write_message(audio::StartVoice { slot });
         }
@@ -862,7 +860,7 @@ fn line_cut_speak_line_ignores_dlg_no_vo_in_game_and_honors_action_flag() {
             s.tick(1);
             count += speaks
                 .read(s.app.world().resource::<Messages<Speak>>())
-                .filter(|m| m.slot == VoiceSlot::Conversation)
+                .filter(|m| m.slot.is_line_cut())
                 .count();
         }
         count
@@ -951,7 +949,7 @@ fn skipping_line_cut_with_lone_continue_releases_cut_before_update_and_does_not_
     assert!(s.app.world().resource::<Cutscenes>().playing.is_none());
     let late_cut_speaks = speaks
         .read(s.app.world().resource::<Messages<Speak>>())
-        .filter(|m| m.slot == VoiceSlot::Conversation)
+        .filter(|m| m.slot.is_line_cut() || m.slot == VoiceSlot::Conversation)
         .count();
     assert_eq!(late_cut_speaks, 0, "skipped line cut must not step an extra frame");
     // Advanced to line 2 (ordinary NPC line) and NOT double-skipped on the same frame.

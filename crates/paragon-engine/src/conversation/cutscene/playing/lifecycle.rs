@@ -219,29 +219,48 @@ impl Playing {
         update
     }
 
+    /// Voice slots owned by this cut's speaking actors (`ActionSpeakLine::Stop` `0x007CE660`, `~ActionSpeakLine`
+    /// `0x007D9760`), falling back to actor 0 when a cut has no `SPEAK_LINE` action.
+    pub(in super::super) fn speak_line_slots(&self) -> Vec<crate::audio::VoiceSlot> {
+        let is_line_cut = self.is_line_cut();
+        let mut slots: Vec<_> = self
+            .cut
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| {
+                crate::conversation::cutscene::has_action(actor, crate::conversation::cutscene::SPEAK_LINE)
+            })
+            .map(|(i, _)| crate::audio::VoiceSlot::cutscene_actor(is_line_cut, i))
+            .collect();
+        if slots.is_empty() {
+            slots.push(crate::audio::VoiceSlot::cutscene_actor(is_line_cut, 0));
+        }
+        slots
+    }
+
     /// Part of `CutscenePlayer::Update` (0x007E3D30): a jump runs every actor's `Actor::StopActions` (0x007D0B20, at
     /// 0x007E4354 and 0x007E4365) and clears the speaking count (+0xE8, 0x007E4377): each movie action's and sound
-    /// action's `Stop` (0x007CE880, 0x007CD2D0), the speak line's voice and face (0x007CE660: the cut's voice slot, a
-    /// line cut's the conversation's, whose wait for it ends now) and every sound the cut started.
+    /// action's `Stop` (0x007CE880, 0x007CD2D0), each speaking actor's voice and face (`ActionSpeakLine::Stop`
+    /// `0x007CE660`, ending a line cut's voice wait) and every sound the cut started.
     fn stop_actions(&mut self, world: &mut paragon_core::world::World) {
         self.stop_movies();
         self.stop_sounds();
+        let slots = self.speak_line_slots();
         let ecs = world.ecs_mut();
-        let slot = match self.line {
-            Some(line) => {
-                let now = ecs
-                    .get_resource::<Time<crate::frame::Frame>>()
-                    .map_or(0.0, Time::elapsed_secs);
-                if let Some(mut dialogue) =
-                    ecs.get_resource_mut::<crate::conversation::dialogue::open_conversation::Dialogue>()
-                {
-                    dialogue.mode.cut_voice_until(line, now);
-                }
-                crate::audio::VoiceSlot::Conversation
+        if let Some(line) = self.line {
+            let now = ecs
+                .get_resource::<Time<crate::frame::Frame>>()
+                .map_or(0.0, Time::elapsed_secs);
+            if let Some(mut dialogue) =
+                ecs.get_resource_mut::<crate::conversation::dialogue::open_conversation::Dialogue>()
+            {
+                dialogue.mode.cut_voice_until(line, now);
             }
-            None => crate::audio::VoiceSlot::Cutscene,
-        };
-        ecs.write_message(crate::audio::Hush(slot));
+        }
+        for slot in slots {
+            ecs.write_message(crate::audio::Hush(slot));
+        }
         ecs.write_message(crate::conversation::cutscene::CutsceneSound::StopAll);
         for (actor, acted) in self.cut.actors.iter().zip(&self.actors) {
             if acted.object.is_none()
