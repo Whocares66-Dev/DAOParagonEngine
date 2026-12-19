@@ -47,6 +47,22 @@ const LOAD_INTRO_STEP_MS: f64 = 1000.0 / 30.0;
 /// Frame 1 (an opaque black cover on `load_town.gfx`) inside the same tick.
 const OUTRO_STEP_SLICE_MS: f64 = 1000.0 / 60.0;
 
+/// Token-observer pump and observer-batch poll cadence: matches DAO's 30 Hz Flash movie frame rate so high-FPS
+/// host frames (60–240 Hz) do not redundantly walk observers or read `TokenManager` arrays between Flash frames.
+pub(super) const TOKEN_PUMP_INTERVAL_SECS: f32 = 1.0 / 30.0;
+
+/// Accumulates `delta` into `accum` and returns `Some(pump_dt)` (resetting `accum` to `0.0`) whenever token
+/// observers should pump this frame: immediately when `immediate` is set or once `accum` reaches
+/// [`TOKEN_PUMP_INTERVAL_SECS`], preserving exact observer delay timing across skipped sub-30 Hz frames.
+pub(super) fn take_token_pump_dt(accum: &mut f32, delta: f32, immediate: bool) -> Option<f32> {
+    *accum += delta;
+    if immediate || *accum >= TOKEN_PUMP_INTERVAL_SECS {
+        Some(std::mem::take(accum))
+    } else {
+        None
+    }
+}
+
 /// Steps `total_ms` in increments of at most `slice_ms`, stopping immediately once `tick_and_check` returns `true`.
 fn tick_until_stopped(total_ms: f64, slice_ms: f64, mut tick_and_check: impl FnMut(f64) -> bool) {
     if total_ms <= 0.0 || slice_ms <= 0.0 {
@@ -167,6 +183,8 @@ pub(super) struct Kept {
     just_started: Vec<bool>,
     view_updated: Vec<bool>,
     outro_done: Vec<bool>,
+    touched: Vec<bool>,
+    stepped_frame: Vec<bool>,
     invokes: Vec<Invoke>,
     portraits: PortraitTargets,
 }
@@ -213,19 +231,21 @@ fn apply_focus(gui: &mut Gui, focus_events: &[bool], window_unfocused: bool, rem
 pub(super) struct PortraitTargets {
     drawn: MessageCursor<crate::ui::portrait::PortraitDrawn>,
     next_generation: u64,
-    textures: std::collections::HashMap<String, (u64, paragon_gui::player::wgpu::Texture)>,
+    next_draw_rev: u64,
+    textures: std::collections::HashMap<String, (u64, u64, paragon_gui::player::wgpu::Texture)>,
 }
 
 /// Synchronizes a loaded movie's Ruffle `img://` portrait URL bindings with [`PortraitTargets`]:
 /// always unbinds portrait names that left `targets.textures` or were recreated with a new generation
-/// (even on hidden movies so resized textures drop immediately), and binds active portraits when `bind_active` is set.
+/// (even on hidden movies so resized textures drop immediately), binds active portraits when `bind_active` is set,
+/// and notifies Ruffle via [`Gui::mark_bitmaps_changed`] whenever a bound portrait texture receives a fresh draw.
 fn sync_movie_portraits(movie: &mut crate::ui::gui::movies::Movie, targets: &PortraitTargets, bind_active: bool) {
     let Some(gui) = movie.gui.as_mut() else {
         movie.portraits_bound.clear();
         return;
     };
-    movie.portraits_bound.retain(|name, &mut bound_gen| {
-        if targets.textures.get(name).map(|(generation, _)| *generation) == Some(bound_gen) {
+    movie.portraits_bound.retain(|name, (bound_gen, _)| {
+        if targets.textures.get(name).map(|(generation, _, _)| *generation) == Some(*bound_gen) {
             true
         } else {
             gui.unbind_url_bitmap(&format!("img://{name}"));
@@ -233,12 +253,19 @@ fn sync_movie_portraits(movie: &mut crate::ui::gui::movies::Movie, targets: &Por
         }
     });
     if bind_active {
-        for (name, (generation, texture)) in &targets.textures {
-            if movie.portraits_bound.get(name) != Some(generation)
-                && gui.bind_url_bitmap(&format!("img://{name}"), texture.clone())
-            {
-                movie.portraits_bound.insert(name.clone(), *generation);
+        let mut updated = false;
+        for (name, (generation, draw_rev, texture)) in &targets.textures {
+            if let Some((_, bound_rev)) = movie.portraits_bound.get_mut(name) {
+                if *bound_rev != *draw_rev {
+                    *bound_rev = *draw_rev;
+                    updated = true;
+                }
+            } else if gui.bind_url_bitmap(&format!("img://{name}"), texture.clone()) {
+                movie.portraits_bound.insert(name.clone(), (*generation, *draw_rev));
             }
+        }
+        if updated {
+            gui.mark_bitmaps_changed();
         }
     }
 }
@@ -270,7 +297,7 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
         let needs_create = targets
             .textures
             .get(&drawn.name)
-            .is_none_or(|(_, texture)| texture.size() != size);
+            .is_none_or(|(_, _, texture)| texture.size() != size);
         if needs_create {
             targets.next_generation = targets.next_generation.wrapping_add(1);
             let generation = targets.next_generation;
@@ -287,9 +314,9 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
                         | paragon_gui::player::wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
-            targets.textures.insert(drawn.name.clone(), (generation, texture));
+            targets.textures.insert(drawn.name.clone(), (generation, 0, texture));
         }
-        let Some((_, texture)) = targets.textures.get(&drawn.name) else {
+        let Some((_, draw_rev, texture)) = targets.textures.get_mut(&drawn.name) else {
             continue;
         };
         device.queue.write_texture(
@@ -302,6 +329,8 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
             },
             size,
         );
+        targets.next_draw_rev = targets.next_draw_rev.wrapping_add(1);
+        *draw_rev = targets.next_draw_rev;
     }
     targets
         .textures
@@ -408,7 +437,8 @@ fn takes_input<'a>(movies: &'a mut Movies, open: &[bool], i: usize) -> Option<&'
 
 /// Resolves the `Call::Sync` target and button state for `SendMouseMoves` (0x00515680).
 /// Open movies take full sync; a hidden movie that is still `IsShown()` and holding a button
-/// receives button releases only so capture clears without dispatching presses while hidden.
+/// receives `[false; 3]` once any held button is released so `pointer::sync_buttons` releases and
+/// clears the held mask without re-pressing another still-down button on the hidden movie.
 fn sync_call_target<'a>(
     movies: &'a mut Movies,
     open: &[bool],
@@ -422,16 +452,15 @@ fn sync_call_target<'a>(
     if open.get(i) == Some(&true) {
         return Some((movie, down));
     }
-    if !movie.hid || movie.finished || pointer::held_mask(movie.held, movie.double) == 0 {
+    if !movie.hid || movie.finished {
         return None;
     }
-    // `down` is in manager order `[left(0), middle(2), right(1)]`.
-    let release_only = [
-        down[0] && (movie.held[0] || movie.double[0]),
-        down[1] && (movie.held[2] || movie.double[2]),
-        down[2] && (movie.held[1] || movie.double[1]),
-    ];
-    Some((movie, release_only))
+    // `down` is in manager order `[left(0), middle(2), right(1)]`; `held`/`double` are indexed by
+    // engine button ID `[left(0), right(1), middle(2)]`.
+    let any_released = [(0, 0), (1, 2), (2, 1)]
+        .into_iter()
+        .any(|(slot, idx)| !down[slot] && (movie.held[idx] || movie.double[idx]));
+    any_released.then_some((movie, [false; 3]))
 }
 
 /// Returns the active editable text field's viewport position `(x, y)` across open ready movies,
@@ -737,10 +766,15 @@ fn drive_movies(
     let stepped = 'step: {
         // The scenes shown, hidden and closed and the views made (`CreateMovieView` 0x00514940): the movies that take
         // the frame's input and are stepped.
-        let open = &mut keep.open;
-        open.clear();
-        open.resize(movies.list.len(), false);
+        let movie_count = movies.list.len();
+        keep.open.clear();
+        keep.open.resize(movie_count, false);
+        keep.touched.clear();
+        keep.touched.resize(movie_count, false);
+        keep.stepped_frame.clear();
+        keep.stepped_frame.resize(movie_count, false);
         for (i, movie) in movies.list.iter_mut().enumerate() {
+            let was_hid = movie.hid;
             let mod_visible = mod_movie_open(movie);
             match movie.scene(
                 &closed,
@@ -754,7 +788,11 @@ fn drive_movies(
                 mod_visible,
                 mod_hide_hud,
             ) {
-                Scene::Open => {}
+                Scene::Open => {
+                    if was_hid {
+                        keep.touched[i] = true;
+                    }
+                }
                 Scene::Hidden => {
                     // Focus transitions must still reach hidden loaded movies so Alt-Tab out/in while hidden
                     // never leaves a movie permanently unfocused when it reopens.
@@ -799,7 +837,7 @@ fn drive_movies(
             // remote control at the window is the movie's focus, whatever the system's (`GuiInput::attend`): SetFocus
             // where the window's KillFocus took the flag, before the frame's input.
             apply_focus(gui, focus_events, window_unfocused, remote_focus, created);
-            open[i] = true;
+            keep.open[i] = true;
         }
         // The frame's input in the exe's order: the input's messages, each handled as the input sent it (the external
         // drag's settled with the movie in front, `DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 to
@@ -837,6 +875,7 @@ fn drive_movies(
                     continue;
                 };
                 let Some(gui) = movie.gui.as_mut() else { continue };
+                keep.touched[target] = true;
                 gui.mouse_move(x, y);
                 match event {
                     input::Cursor::Wheel(delta) => gui.mouse_wheel(delta),
@@ -861,17 +900,25 @@ fn drive_movies(
                 }
             }
         }
-        if let Some(movie) = keys_to.and_then(|front| takes_input(movies, &keep.open, front))
+        if let Some(front) = keys_to
+            && let Some(movie) = takes_input(movies, &keep.open, front)
             && let Some(gui) = movie.gui.as_mut()
         {
+            let mut sent = false;
             for (message, result) in ime_messages.drain(..) {
                 gui.ime(message, layout, result);
+                sent = true;
             }
             for c in keys::typed_characters(typed, illegal) {
                 gui.text_input(c);
+                sent = true;
             }
             for event in keys::key_events(records) {
                 gui.key(event);
+                sent = true;
+            }
+            if sent {
+                keep.touched[front] = true;
             }
         }
         calls.extend(
@@ -882,14 +929,23 @@ fn drive_movies(
             match call {
                 Call::Move { movie, to } => {
                     if let Some(gui) = takes_input(movies, &keep.open, movie).and_then(|m| m.gui.as_mut()) {
+                        let before = gui.needs_render();
                         gui.mouse_move(f64::from(to.0), f64::from(to.1));
+                        if gui.needs_render() && !before {
+                            keep.touched[movie] = true;
+                        }
                     }
                 }
                 Call::Sync { movie, down } => {
-                    if let Some((movie, down)) = sync_call_target(movies, &keep.open, movie, down)
+                    let index = movie;
+                    if let Some((movie, down)) = sync_call_target(movies, &keep.open, index, down)
                         && let Some(gui) = movie.gui.as_mut()
                     {
+                        let before = (movie.held, movie.double);
                         sync_buttons(gui, &mut movie.held, &mut movie.double, down, (x, y));
+                        if (movie.held, movie.double) != before {
+                            keep.touched[index] = true;
+                        }
                     }
                 }
             }
@@ -898,7 +954,6 @@ fn drive_movies(
         // 1) `ScaleformManager::Update` (0x00516760): step & start every open movie;
         // 2) `MessageRegistry::DeliverPosted` (0x004D8380): deliver posted invokes & stops across all loaded movies;
         // 3) `ScaleformManager::DeliverAllTokens`: pump token observers, push host updates, and render visible movies.
-        let movie_count = movies.list.len();
         keep.just_started.clear();
         keep.just_started.resize(movie_count, false);
         keep.view_updated.clear();
@@ -922,9 +977,21 @@ fn drive_movies(
             } else if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
                 let scale = *movie.time_scale.lock().unwrap();
+                let before = gui.needs_render();
                 step(gui, &movie.name, movie.outro_played, scale, dt);
-                // StartSceneFromGame below registers and collects the first batch. Scan once per step.
-                if movie.started {
+                let ran_flash_frame = gui.needs_render() && !before;
+                keep.stepped_frame[i] = ran_flash_frame;
+                if before {
+                    keep.touched[i] = true;
+                }
+                // StartSceneFromGame below registers and collects the first batch. Poll batches on Flash's 30 Hz
+                // cadence or immediately when input, callbacks, or loading-cover updates touched the movie.
+                if movie.started
+                    && (ran_flash_frame
+                        || keep.touched[i]
+                        || is_loading_cover_movie(&movie.name)
+                        || movie.token_accum + delta >= TOKEN_PUMP_INTERVAL_SECS)
+                {
                     gui.process_observer_batches();
                 }
             }
@@ -1028,6 +1095,7 @@ fn drive_movies(
                     .map(crate::ui::gui::hook::scaleform_to_external)
                     .collect();
                 gui.invoke(&call.target, &call.method, &args);
+                keep.touched[i] = true;
             }
             keep.outro_done[i] = advance_outro(gui, &movie.name, &mut movie.outro_played, &tree, loading_task);
             // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
@@ -1041,7 +1109,14 @@ fn drive_movies(
         for row in tree.lock().gui_sounds.drain(..) {
             sounds.push(row, "Click");
         }
-        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, &mut keep.pointer, at);
+        updates::deliver_callbacks(
+            &tree,
+            movies,
+            &mut keep.invokes,
+            &mut keep.pointer,
+            at,
+            &mut keep.touched,
+        );
 
         // Phase 3: deliver token updates (`DeliverAllTokens`), host batches, external drag, and draw visible movies.
         tree.lock().resolution = size;
@@ -1051,17 +1126,26 @@ fn drive_movies(
             };
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
             // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
+            let mut paperdoll_refresh = keep.stepped_frame[i];
             if runs {
-                let _span = bevy::log::info_span!("gui pump_tokens").entered();
-                gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
-                if movie.name == "quickbar" {
-                    keep.quickbar.refresh(&tree, gui, keep.pointer.front() == Some(i));
-                }
-                if keep.just_started[i] && is_loading_cover_movie(&movie.name) {
-                    for _ in 0..LOAD_INTRO_WARMUP_STEPS {
-                        gui.tick(LOAD_INTRO_STEP_MS);
+                let immediate = keep.just_started[i]
+                    || keep.view_updated[i]
+                    || keep.touched[i]
+                    || keep.stepped_frame[i]
+                    || is_loading_cover_movie(&movie.name);
+                if let Some(pump_dt) = take_token_pump_dt(&mut movie.token_accum, delta, immediate) {
+                    let _span = bevy::log::info_span!("gui pump_tokens").entered();
+                    gui.pump_tokens(pump_dt, || tree.lock(), |t, path| t.walk(path));
+                    if movie.name == "quickbar" {
+                        keep.quickbar.refresh(&tree, gui, keep.pointer.front() == Some(i));
                     }
-                    gui.pump_tokens(0.0, || tree.lock(), |t, path| t.walk(path));
+                    if keep.just_started[i] && is_loading_cover_movie(&movie.name) {
+                        for _ in 0..LOAD_INTRO_WARMUP_STEPS {
+                            gui.tick(LOAD_INTRO_STEP_MS);
+                        }
+                        gui.pump_tokens(0.0, || tree.lock(), |t, path| t.walk(path));
+                    }
+                    paperdoll_refresh = true;
                 }
             }
             {
@@ -1094,7 +1178,7 @@ fn drive_movies(
                 debug!("gui {} trace: {line}", movie.name);
             }
             if !keep.outro_done[i] && drawn_in_loading(&movie.name, loading_task, loading_cover) {
-                movie.draw(&shared, i, keep.view_updated[i]);
+                movie.draw(&shared, i, keep.view_updated[i], paperdoll_refresh);
             } else {
                 shared.0.frames.lock().unwrap()[i] = None;
             }
@@ -1103,7 +1187,7 @@ fn drive_movies(
         for row in tree.lock().gui_sounds.drain(..) {
             sounds.push(row, "Click");
         }
-        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, &mut keep.pointer, at);
+        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, &mut keep.pointer, at, &mut []);
         true
     };
     drop(lending);
@@ -1333,6 +1417,7 @@ mod tests {
     #[test]
     fn hidden_shown_movie_receives_sync_button_releases_without_new_presses() {
         use crate::ui::gui::movies::{Movie, Movies, sync_buttons};
+        use paragon_core::gui::pointer::{ButtonCall, held_mask};
         use paragon_gui::player::Gui;
 
         let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
@@ -1376,6 +1461,7 @@ mod tests {
             held: [true, false, false],
             picture_bound: false,
             portraits_bound: Default::default(),
+            token_accum: 0.0,
             drawn: false,
             drawn_over: false,
             outro_played: false,
@@ -1385,25 +1471,75 @@ mod tests {
             mod_movie: None,
         });
 
-        // While left stays down and right presses, the hidden movie keeps left held without pressing right.
-        let (movie, down) = super::sync_call_target(&mut movies, &[false], 0, [true, false, true]).unwrap();
-        assert_eq!(down, [true, false, false]);
-        let gui = movie.gui.as_mut().unwrap();
-        sync_buttons(gui, &mut movie.held, &mut movie.double, down, (12.0, 14.0));
-        assert_eq!(movie.held, [true, false, false]);
+        // 1 button still held (even while another button presses): no release yet -> returns None.
+        assert!(super::sync_call_target(&mut movies, &[false], 0, [true, false, true]).is_none());
+        assert_eq!(movies.list[0].held, [true, false, false]);
 
-        // Releasing left delivers the release at the real pointer point and clears held buttons.
+        // 1 button released -> returns [false; 3] and clears held/double.
         let (movie, down) = super::sync_call_target(&mut movies, &[false], 0, [false, false, false]).unwrap();
         assert_eq!(down, [false; 3]);
         let gui = movie.gui.as_mut().unwrap();
         sync_buttons(gui, &mut movie.held, &mut movie.double, down, (12.0, 14.0));
         assert_eq!((movie.held, movie.double), ([false; 3], [false; 3]));
 
+        // 2 buttons held (left + right) and 1 released (left released while right stays down):
+        // must return [false; 3] so `pointer::sync_buttons` releases left without emitting a spurious
+        // `Down(right)` after zeroing `held_mask`.
+        movies.list[0].held = [true, true, false];
+        let (movie, down) = super::sync_call_target(&mut movies, &[false], 0, [false, false, true]).unwrap();
+        assert_eq!(down, [false; 3]);
+        let mask = held_mask(movie.held, movie.double);
+        assert_eq!(
+            paragon_core::gui::pointer::sync_buttons(mask, down),
+            vec![ButtonCall::Up(0)],
+            "releasing left on a hidden movie holding left+right must not emit a spurious Down(right)"
+        );
+        let gui = movie.gui.as_mut().unwrap();
+        sync_buttons(gui, &mut movie.held, &mut movie.double, down, (12.0, 14.0));
+        assert_eq!((movie.held, movie.double), ([false; 3], [false; 3]));
+
+        // Double-click button held (middle) and released while left+right are down -> returns [false; 3].
+        movies.list[0].double = [false, false, true];
+        assert!(super::sync_call_target(&mut movies, &[false], 0, [true, true, true]).is_none());
+        let (_, down) = super::sync_call_target(&mut movies, &[false], 0, [true, false, true]).unwrap();
+        assert_eq!(down, [false; 3]);
+        movies.list[0].double = [false; 3];
+
+        // Open movies receive the full `down` state untouched.
+        let (_, down) = super::sync_call_target(&mut movies, &[true], 0, [false, false, true]).unwrap();
+        assert_eq!(down, [false, false, true]);
+
         // Once no buttons are held (or if finished), hidden movies are skipped.
         assert!(super::sync_call_target(&mut movies, &[false], 0, [true, false, false]).is_none());
         movies.list[0].held[0] = true;
         movies.list[0].finished = true;
         assert!(super::sync_call_target(&mut movies, &[false], 0, [false; 3]).is_none());
+    }
+
+    #[test]
+    fn token_pump_accumulator_sums_sub_30hz_frames_and_flushes_immediately_on_events() {
+        use super::{TOKEN_PUMP_INTERVAL_SECS, take_token_pump_dt};
+
+        // 60 Hz idle frames accumulate dt and flush once reaching the 30 Hz interval.
+        let mut accum = 0.0;
+        assert_eq!(take_token_pump_dt(&mut accum, 0.016, false), None);
+        assert!((accum - 0.016).abs() < 1e-6);
+        assert_eq!(take_token_pump_dt(&mut accum, 0.016, false), None);
+        assert!((accum - 0.032).abs() < 1e-6);
+        let pumped = take_token_pump_dt(&mut accum, 0.016, false).expect("flushes once >= 1/30 s");
+        assert!(pumped >= TOKEN_PUMP_INTERVAL_SECS);
+        assert!((pumped - 0.048).abs() < 1e-6);
+        assert_eq!(accum, 0.0);
+
+        // Immediate event (just_started / touched / stepped_frame) flushes accumulated + current dt at once.
+        assert_eq!(take_token_pump_dt(&mut accum, 0.008, false), None);
+        let flushed = take_token_pump_dt(&mut accum, 0.008, true).expect("immediate flush on event");
+        assert!((flushed - 0.016).abs() < 1e-6);
+        assert_eq!(accum, 0.0);
+
+        // Immediate flush with zero dt still pumps (e.g. start_scene_from_game on frame 0).
+        assert_eq!(take_token_pump_dt(&mut accum, 0.0, true), Some(0.0));
+        assert_eq!(accum, 0.0);
     }
 
     /// A call without an argument and a posted stop for a name no movie bears are dropped rather than kept in
@@ -1424,7 +1560,7 @@ mod tests {
         let mut movies = Movies::default();
         let mut scratch = Vec::new();
         let mut pointer = Pointer::default();
-        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0));
+        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0), &mut []);
         assert!(tree.lock().invokes.is_empty());
     }
 
@@ -1472,6 +1608,7 @@ mod tests {
             held: [false; 3],
             picture_bound: false,
             portraits_bound: Default::default(),
+            token_accum: 0.0,
             drawn: false,
             drawn_over: false,
             outro_played: false,
@@ -1495,12 +1632,12 @@ mod tests {
         let mut pointer = Pointer::default();
         let waiting =
             |tree: &SharedTree| -> Vec<String> { tree.lock().invokes.iter().map(|call| call.method.clone()).collect() };
-        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0));
+        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0), &mut []);
         assert_eq!(waiting(&tree), ["First", "Second"]);
         assert!(scratch.is_empty());
         // `CreateView::make` marks a movie whose view failed as started with no player.
         movies.list[0].started = true;
-        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0));
+        super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0), &mut []);
         assert!(waiting(&tree).is_empty());
     }
 
@@ -1539,23 +1676,23 @@ mod tests {
         };
         let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
         let mut nodes = bevy::prelude::World::new();
+        let mut gui = paragon_gui::player::Gui::on_device(
+            device.clone(),
+            &swf,
+            "portraits",
+            (32, 32),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
         let mut movie = Movie {
             name: "portraits".into(),
             node: nodes.spawn_empty().id(),
             image: None,
-            gui: Some(
-                paragon_gui::player::Gui::on_device(
-                    device.clone(),
-                    &swf,
-                    "portraits",
-                    (32, 32),
-                    Box::new(|_| None),
-                    None,
-                    &[],
-                    (shared.0.layers.clone(), 0),
-                )
-                .unwrap(),
-            ),
+            gui: Some(gui),
             size: (32, 32),
             scale: 1.0,
             own: (32, 32),
@@ -1566,6 +1703,7 @@ mod tests {
             held: [false; 3],
             picture_bound: false,
             portraits_bound: Default::default(),
+            token_accum: 0.0,
             drawn: false,
             drawn_over: false,
             outro_played: false,
@@ -1575,13 +1713,13 @@ mod tests {
             mod_movie: None,
         };
         let mut targets = PortraitTargets::default();
-        targets.textures.insert("portrait_a0".into(), (1, make_tex(64)));
+        targets.textures.insert("portrait_a0".into(), (1, 1, make_tex(64)));
         sync_movie_portraits(&mut movie, &targets, true);
-        assert_eq!(movie.portraits_bound.get("portrait_a0"), Some(&1));
+        assert_eq!(movie.portraits_bound.get("portrait_a0"), Some(&(1, 1)));
 
         // Simulate window resize dropping portrait_a0 and adding portrait_a4 while movie is hidden.
         targets.textures.remove("portrait_a0");
-        targets.textures.insert("portrait_a4".into(), (2, make_tex(128)));
+        targets.textures.insert("portrait_a4".into(), (2, 2, make_tex(128)));
         sync_movie_portraits(&mut movie, &targets, false);
         assert!(
             !movie.portraits_bound.contains_key("portrait_a0"),
@@ -1594,10 +1732,26 @@ mod tests {
 
         // Opening the movie binds the new resized portrait and rebinds if its generation changes.
         sync_movie_portraits(&mut movie, &targets, true);
-        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&2));
-        targets.textures.insert("portrait_a4".into(), (3, make_tex(192)));
+        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&(2, 2)));
+        targets.textures.insert("portrait_a4".into(), (3, 3, make_tex(192)));
         sync_movie_portraits(&mut movie, &targets, true);
-        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&3));
+        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&(3, 3)));
+
+        // Rewriting pixels in-place (same generation, bumped draw_rev) notifies Ruffle to redraw.
+        movie.gui.as_mut().unwrap().render();
+        assert!(!movie.gui.as_ref().unwrap().needs_render());
+        sync_movie_portraits(&mut movie, &targets, true);
+        assert!(
+            !movie.gui.as_ref().unwrap().needs_render(),
+            "unchanged draw_rev must not dirty the movie"
+        );
+        targets.textures.get_mut("portrait_a4").unwrap().1 = 4;
+        sync_movie_portraits(&mut movie, &targets, true);
+        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&(3, 4)));
+        assert!(
+            movie.gui.as_ref().unwrap().needs_render(),
+            "bumped draw_rev must call mark_bitmaps_changed and dirty the movie"
+        );
     }
 
     #[test]
@@ -1747,6 +1901,7 @@ mod tests {
             held: [false; 3],
             picture_bound: false,
             portraits_bound: Default::default(),
+            token_accum: 0.0,
             drawn: false,
             drawn_over: false,
             outro_played: false,

@@ -267,12 +267,13 @@ impl FrameEncoding {
     }
 }
 
-/// Whether the HDR movie pass can keep the 3D scene out of Ruffle's 8-bit target and overlay the
-/// premultiplied movie layer onto the float frame. Disabled whenever an active `Layer::Replay` movie
-/// blends against the 3D scene (`BlendMode::Multiply` blood splatters in `notifications.gfx` and
-/// `gameover.gfx`), which requires an opaque (`dst.a = 1.0`) encoded scene backdrop.
-fn use_hdr_overlay(encoding: FrameEncoding, hdr_output: bool, blank: bool, has_scene_blend: bool) -> bool {
-    encoding == FrameEncoding::LinearHdr && hdr_output && !blank && !has_scene_blend
+/// Whether the linear-float movie pass can keep the 3D scene out of Ruffle's 8-bit target and overlay the
+/// premultiplied movie layer onto the float frame in a single pass (for both SDR and HDR `Rgba16Float` targets).
+/// Disabled when the backdrop is blanked or whenever an active `Layer::Replay` movie blends against the 3D scene
+/// (`BlendMode::Multiply` blood splatters in `notifications.gfx` and `gameover.gfx`), which requires an opaque
+/// (`dst.a = 1.0`) encoded scene backdrop.
+fn use_hdr_overlay(encoding: FrameEncoding, blank: bool, has_scene_blend: bool) -> bool {
+    encoding == FrameEncoding::LinearHdr && !blank && !has_scene_blend
 }
 
 /// After tonemapping and Bevy UI, draw the movies in gamma space over the game's frame. Ruffle's replay and kept
@@ -286,7 +287,6 @@ pub(crate) fn interface_over_frame(
     mut copy_opaque: Local<Option<SrgbBlit>>,
     mut decode: Local<Option<SrgbBlit>>,
     mut overlay: Local<Option<SrgbBlit>>,
-    output: Res<crate::render::hdr_output::HdrOutputState>,
     mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
 ) {
     let target = view.into_inner();
@@ -326,13 +326,14 @@ pub(crate) fn interface_over_frame(
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
-    // Keep the scene out of Ruffle's 8-bit target on HDR unless a replayed movie blends against the
-    // scene (`BlendMode::Multiply` blood splatters in `notifications.gfx` / `gameover.gfx`). Only the
-    // premultiplied movie layer goes through sRGB decoding. White is 1 in this shared linear space.
+    // Keep the scene out of Ruffle's 8-bit target on linear-float frames (both SDR and HDR) unless the
+    // backdrop is blanked or a replayed movie blends against the scene (`BlendMode::Multiply` blood splatters
+    // in `notifications.gfx` / `gameover.gfx`). Only UI pixels go through sRGB blending, eliminating the
+    // full-screen scene encode pass while preserving SDR translucent blending and HDR highlights above 1.0.
     // DisplayGamma applies the output reference white once, after this blend.
     let has_scene_blend = !over.hide_movies && over.buffers.iter().any(|(_, layer)| matches!(layer, Layer::Replay(_)));
-    let hdr = use_hdr_overlay(encoding, output.is_active(), over.blank, has_scene_blend);
-    if over.blank || hdr {
+    let use_overlay = use_hdr_overlay(encoding, over.blank, has_scene_blend);
+    if over.blank || use_overlay {
         ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("paragon interface: clear movie backdrop"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -340,7 +341,7 @@ pub(crate) fn interface_over_frame(
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(if hdr {
+                    load: wgpu::LoadOp::Clear(if use_overlay {
                         wgpu::Color::TRANSPARENT
                     } else {
                         wgpu::Color::BLACK
@@ -414,7 +415,7 @@ pub(crate) fn interface_over_frame(
                 .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
         }
         FrameEncoding::LinearHdr => {
-            if hdr {
+            if use_overlay {
                 let post = target.post_process_write();
                 overlay
                     .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
@@ -749,24 +750,29 @@ pub(crate) mod tests {
     }
 
     pub(in crate::ui::gui) fn movie_device() -> Option<Device> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) = block_on(instance.request_adapter(&Default::default())) else {
-            eprintln!("Skipping GPU assertions because wgpu found no adapter");
-            return None;
-        };
-        // Ruffle picks its sample count from the adapter's format capabilities. Enable those counts
-        // on the test device too, so an adapter advertising 8x MSAA can create the movie pipeline.
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
-            ..default()
-        }))
-        .unwrap();
-        Some(Device {
-            instance,
-            adapter,
-            device,
-            queue,
-        })
+        static DEVICE: std::sync::OnceLock<Option<Device>> = std::sync::OnceLock::new();
+        DEVICE
+            .get_or_init(|| {
+                let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+                let Ok(adapter) = block_on(instance.request_adapter(&Default::default())) else {
+                    eprintln!("Skipping GPU assertions because wgpu found no adapter");
+                    return None;
+                };
+                // Ruffle picks its sample count from the adapter's format capabilities. Enable those counts
+                // on the test device too, so an adapter advertising 8x MSAA can create the movie pipeline.
+                let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    required_features: adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+                    ..default()
+                }))
+                .unwrap();
+                Some(Device {
+                    instance,
+                    adapter,
+                    device,
+                    queue,
+                })
+            })
+            .clone()
     }
 
     pub(crate) fn submit(device: &RenderDevice, queue: &wgpu::Queue, mut schedule: Schedule) -> World {
@@ -801,11 +807,11 @@ pub(crate) mod tests {
 
     #[test]
     fn hdr_overlay_seeds_opaque_backdrop_when_replayed_movie_blends_with_scene() {
-        assert!(use_hdr_overlay(FrameEncoding::LinearHdr, true, false, false));
-        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, false, true));
-        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, true, false));
-        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, false, false, false));
-        assert!(!use_hdr_overlay(FrameEncoding::SrgbBytes, true, false, false));
+        assert!(use_hdr_overlay(FrameEncoding::LinearHdr, false, false));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, false, true));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, false));
+        assert!(!use_hdr_overlay(FrameEncoding::LinearHdr, true, true));
+        assert!(!use_hdr_overlay(FrameEncoding::SrgbBytes, false, false));
     }
 
     #[test]

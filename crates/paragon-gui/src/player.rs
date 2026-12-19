@@ -550,6 +550,13 @@ impl Gui {
         removed
     }
 
+    /// Marks host-owned GPU textures (portraits, paperdoll) as updated so the next [`Self::render`] redraws
+    /// even when the movie's display list fingerprint is unchanged.
+    pub fn mark_bitmaps_changed(&mut self) {
+        self.dirty = true;
+        self.with_backend(|b| b.mark_bitmaps_changed());
+    }
+
     /// Installs a direct decoded-RGBA image loader for HTML `<img src="img://...">` tags so decoded DDS/atlas
     /// textures bypass PNG encode→decode round-trips and stage-sized SWF wrappers.
     pub fn set_html_images(&mut self, loader: HtmlImages) {

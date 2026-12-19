@@ -28,9 +28,17 @@ pub(super) fn deliver(
     // 5 s after.
     if name == paragon_core::gui::views::CONVERSATION_MOVIE {
         let over = tree.lock().conversation.as_ref().is_some_and(|c| c.voice_over);
-        // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own
-        // `m_bDoCallback` lets the first call do its work (Conversation.as's OnNPCLineFinished).
-        if over && let Some(call) = paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[name]) {
+        // The exe invokes `Conversation.OnNPCLineFinished` every frame while voice is over (0x0068DDD0 ->
+        // 0x0068CC60), where `Conversation.as` returns immediately when `Conversation.m_bDoCallback == false`.
+        // Pre-checking `m_bDoCallback` via read-only `get_variable` avoids setting `Gui::dirty` and forcing
+        // redundant full-stage re-renders once the callback has already run (or when subtitles are enabled).
+        if over
+            && let Some(call) = paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[name])
+            && !matches!(
+                gui.get_variable("Conversation.m_bDoCallback"),
+                ExternalValue::Bool(false)
+            )
+        {
             gui.invoke(&call.object, &call.method, &[]);
         }
     }
@@ -176,18 +184,26 @@ fn publish_input(
         .and_then(paragon_core::gui::system::targeted_player);
 }
 
-/// The loaded movie of this name that a call can be made into now: its player has run its first frame.
-/// InvokeCallbackMessage can reach a loaded movie even when hidden. The callback may move its controls before the next
-/// hit test, including when the pointer has not moved. None while the player is still loading: the exe's view is whole
-/// as it is made, where a Ruffle player preloads over the frames after, and a call into it before then is lost.
-pub(super) fn callback_target<'a>(movies: &'a mut Movies, name: &str) -> Option<&'a mut Gui> {
-    let movie = movies.list.iter_mut().find(|m| m.name.eq_ignore_ascii_case(name))?;
+fn callback_target_indexed<'a>(movies: &'a mut Movies, name: &str) -> Option<(usize, &'a mut Gui)> {
+    let (idx, movie) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(_, m)| m.name.eq_ignore_ascii_case(name))?;
     let gui = movie.gui.as_mut()?;
     if !gui.is_ready() {
         return None;
     }
     movie.last_hit = None;
-    Some(gui)
+    Some((idx, gui))
+}
+
+/// The loaded movie of this name that a call can be made into now: its player has run its first frame.
+/// InvokeCallbackMessage can reach a loaded movie even when hidden. The callback may move its controls before the next
+/// hit test, including when the pointer has not moved. None while the player is still loading: the exe's view is whole
+/// as it is made, where a Ruffle player preloads over the frames after, and a call into it before then is lost.
+pub(super) fn callback_target<'a>(movies: &'a mut Movies, name: &str) -> Option<&'a mut Gui> {
+    callback_target_indexed(movies, name).map(|(_, gui)| gui)
 }
 
 /// Whether a call into a movie that cannot take it now waits for the movie: its player is made and still loading
@@ -204,15 +220,19 @@ pub(super) fn deliver_callbacks(
     invokes: &mut Vec<paragon_core::gui::tree::Invoke>,
     pointer: &mut paragon_core::gui::pointer::Pointer,
     at: (i32, i32),
+    touched: &mut [bool],
 ) {
     // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) and the engine's own calls find the movie by name and call it
     // now, hidden or not. One for a movie still loading or about to be made waits for it (`call_waits`), with or
     // without an argument; one for a movie neither loaded nor coming is dropped.
     invokes.extend(tree.lock().invokes.extract_if(.., |call| !call.is_stop_movie()));
     invokes.retain_mut(|call| {
-        if let Some(gui) = callback_target(movies, &call.movie) {
+        if let Some((idx, gui)) = callback_target_indexed(movies, &call.movie) {
             let args = call.argument.take().map(ExternalValue::String);
             gui.invoke(&call.object, &call.method, args.as_slice());
+            if let Some(flag) = touched.get_mut(idx) {
+                *flag = true;
+            }
             return false;
         }
         let waits = movies
@@ -265,5 +285,94 @@ fn scripted(movies: &Movies, at: f32) -> Option<&'static str> {
         Some("release")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deliver;
+    use crate::ui::gui::{Shared, SharedTree};
+    use paragon_core::gui::views::ConversationView;
+    use paragon_gui::player::{ExternalValue, Gui};
+
+    #[test]
+    fn conversation_npc_line_finished_skips_invoke_when_do_callback_is_false() {
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = Shared::default();
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let mut gui = Gui::on_device(
+            device,
+            &swf,
+            "conversation",
+            (32, 32),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
+        assert!(gui.is_ready());
+        gui.invoke(
+            "_root",
+            "createEmptyMovieClip",
+            &[ExternalValue::String("Conversation".into()), ExternalValue::Number(1.0)],
+        );
+
+        let tree = SharedTree::default();
+        tree.lock().conversation = Some(ConversationView {
+            voice_over: true,
+            ..ConversationView::default()
+        });
+        let mut map_batch = (0, 0);
+
+        // `m_bDoCallback == false`: skip `Conversation.OnNPCLineFinished` so the movie stays clean.
+        assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Bool(false)));
+        assert_eq!(
+            gui.get_variable("Conversation.m_bDoCallback"),
+            ExternalValue::Bool(false)
+        );
+        gui.render();
+        assert!(!gui.needs_render());
+        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        assert!(
+            !gui.needs_render(),
+            "must not invoke OnNPCLineFinished or dirty stage when Conversation.m_bDoCallback is false"
+        );
+
+        // `m_bDoCallback == true`: invoke `Conversation.OnNPCLineFinished` (marks stage dirty).
+        assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Bool(true)));
+        gui.render();
+        assert!(!gui.needs_render());
+        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        assert!(
+            gui.needs_render(),
+            "must invoke OnNPCLineFinished when Conversation.m_bDoCallback is true"
+        );
+
+        // `m_bDoCallback == undefined` (e.g. custom/mod movie): still invoke, matching AS2 `!= false`.
+        assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Undefined));
+        gui.render();
+        assert!(!gui.needs_render());
+        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        assert!(
+            gui.needs_render(),
+            "must invoke OnNPCLineFinished when Conversation.m_bDoCallback is undefined"
+        );
+
+        // `voice_over == false`: never invoke even when `m_bDoCallback == true`.
+        tree.lock().conversation.as_mut().unwrap().voice_over = false;
+        assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Bool(true)));
+        gui.render();
+        assert!(!gui.needs_render());
+        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        assert!(!gui.needs_render());
     }
 }

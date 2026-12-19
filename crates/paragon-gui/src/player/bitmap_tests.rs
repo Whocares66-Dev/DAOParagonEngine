@@ -769,3 +769,83 @@ fn html_img_uses_direct_rgba_provider_without_calling_files() {
         "direct RGBA HTML image loader must bypass Files/PNG round-trip"
     );
 }
+
+/// A kept over-the-frame movie with a bound host texture skips GPU re-encoding when its display list is
+/// unchanged, and re-renders immediately once the host calls `Gui::mark_bitmaps_changed`.
+#[test]
+fn kept_movie_with_bound_host_texture_skips_unchanged_frames_until_marked_changed() {
+    use crate::layers::Layer;
+    let (device, _drawing) = device();
+    let layers = Layers::default();
+    layers.set(true, false, &device.device, STAGE, 0);
+    let requested = "img://portrait_a0";
+    let files: Files = Box::new(move |url| {
+        (url == requested).then(|| {
+            Arc::from(crate::smooth::image_as_swf(
+                &paragon_assets::atlas::Image {
+                    width: 2,
+                    height: 2,
+                    rgba: vec![0xFF; 16],
+                },
+                64,
+                64,
+            ))
+        })
+    });
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "kept_host_skip",
+        STAGE,
+        files,
+        None,
+        &[],
+        (layers.clone(), 0),
+    )
+    .unwrap();
+    g.tick(0.0);
+    let target = solid(&device, [0xFF, 0, 0, 0xFF]);
+    assert!(g.bind_url_bitmap(requested, target.clone()));
+    g.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[ExternalValue::String("c".into()), ExternalValue::Number(5.0)],
+    );
+    g.invoke("_root.c", "loadMovie", &[ExternalValue::String(requested.into())]);
+    for _ in 0..3 {
+        g.tick(33.0);
+    }
+
+    let step_frame = |gui: &mut Gui| -> bool {
+        gui.render();
+        assert!(gui.show_kept());
+        layers.extract();
+        let over = layers.take().expect("extracted over-frame");
+        let mut recorded_cmd = false;
+        for (_, layer) in over.buffers {
+            if let Layer::Kept { buffer: Some(buf), .. } = layer {
+                device.queue.submit([buf]);
+                recorded_cmd = true;
+            }
+        }
+        layers.finish_frame();
+        recorded_cmd
+    };
+
+    // Frame 1 draws into the kept texture.
+    assert!(step_frame(&mut g), "initial frame must record GPU commands");
+    // Frame 2: Flash advances an idle frame (`needs_render` becomes true), but commands and host texture are unchanged.
+    g.tick(33.0);
+    assert!(g.needs_render());
+    assert!(
+        !step_frame(&mut g),
+        "unchanged kept movie with bound host texture must skip GPU re-encoding"
+    );
+    // Frame 3: host writes new pixels into the bound texture and notifies the movie.
+    fill(&device, &target, [0, 0, 0xFF, 0xFF]);
+    g.mark_bitmaps_changed();
+    assert!(
+        step_frame(&mut g),
+        "mark_bitmaps_changed must force GPU re-encoding on next render"
+    );
+}

@@ -441,8 +441,10 @@ pub(super) struct Movie {
     pub(super) held: [bool; 3],
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     pub(super) picture_bound: bool,
-    /// The portraits' targets the movie has been given, mapped to each target's texture generation (drive_movies.rs).
-    pub(super) portraits_bound: HashMap<String, u64>,
+    /// The portraits' targets the movie has been given, mapped to each target's `(generation, draw_rev)` (drive_movies.rs).
+    pub(super) portraits_bound: HashMap<String, (u64, u64)>,
+    /// Accumulated real-time seconds since the last token observer pump, flushed at 30 Hz or on immediate events.
+    pub(super) token_accum: f32,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     pub(super) drawn: bool,
     /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
@@ -580,6 +582,7 @@ impl Movie {
             held: [false; 3],
             picture_bound: false,
             portraits_bound: Default::default(),
+            token_accum: 0.0,
             drawn: false,
             drawn_over: false,
             outro_played: false,
@@ -946,8 +949,10 @@ mod playback {
                 // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
                 if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
                     && let Some(gui) = movie.gui.as_mut()
+                    && let Some(pump_dt) =
+                        crate::ui::gui::drive_movies::take_token_pump_dt(&mut movie.token_accum, delta, false)
                 {
-                    gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
+                    gui.pump_tokens(pump_dt, || tree.lock(), |t, path| t.walk(path));
                 }
                 if movie.name == "floatylayer" {
                     tree.lock().floaty_hidden();
@@ -999,6 +1004,7 @@ mod playback {
             self.held = [false; 3];
             self.outro_played = false;
             self.last_hit = None;
+            self.token_accum = 0.0;
             *self.time_scale.lock().unwrap() = paragon_core::gui::system::GUI_MOVIE_TIME_SCALE;
             if removed {
                 self.picture_bound = false;
@@ -1007,12 +1013,14 @@ mod playback {
             }
         }
 
-        pub(in crate::ui::gui) fn draw(&mut self, shared: &Shared, i: usize, resized: bool) {
+        pub(in crate::ui::gui) fn draw(&mut self, shared: &Shared, i: usize, resized: bool, paperdoll_refresh: bool) {
             let movie = self;
             let Some(gui) = movie.gui.as_mut() else { return };
             // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call,
             // and nine movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the
-            // engine's own (the paperdoll's figure, drawn by the world) changes without the movie knowing.
+            // engine's own (the paperdoll's figure, drawn by the world) changes without the movie knowing, so it
+            // refreshes on the movie's 30 Hz cadence (and immediately on input, resize, or first draw) rather than
+            // every 60–240 Hz host frame.
             //
             // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under
             // it keeps its picture in a texture of its own, laid over the scene each frame, and is drawn again only
@@ -1021,9 +1029,16 @@ mod playback {
             // that frame (the conversation's bars and text alternated with the bare scene, #400).
             let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
             let over = shared.0.layers.is_on();
-            let stage_changed = !movie.drawn || resized || outside || movie.drawn_over != over || gui.needs_render();
+            let stage_changed = !movie.drawn
+                || resized
+                || (outside && paperdoll_refresh)
+                || movie.drawn_over != over
+                || gui.needs_render();
             if stage_changed || (over && gui.replays()) {
                 let _span = bevy::log::info_span!("gui render", name = movie.name.as_str()).entered();
+                if outside {
+                    gui.mark_bitmaps_changed();
+                }
                 gui.render();
                 movie.drawn = true;
                 movie.drawn_over = over;
@@ -1761,5 +1776,67 @@ mod tests {
         assert_eq!(cache.0.state.lock().unwrap().mod_swf.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paperdoll_movie_skips_idle_sub_cadence_renders_and_marks_bitmaps_changed_on_refresh() {
+        use paragon_gui::layers::Layer;
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().push(None);
+        shared.0.layers.set(true, false, &device.device, (32, 32), 0);
+
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let mut gui = Gui::on_device(
+            device.clone(),
+            &swf,
+            "inventory",
+            (32, 32),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
+        assert!(gui.is_ready());
+
+        let mut movie = test_movie("inventory", true);
+        movie.gui = Some(gui);
+
+        let draw_and_take_submitted = |movie: &mut Movie, refresh: bool| -> bool {
+            movie.draw(&shared, 0, false, refresh);
+            shared.0.layers.extract();
+            let over = shared.0.layers.take().expect("extracted over-frame");
+            let mut recorded_cmd = false;
+            for (_, layer) in over.buffers {
+                if let Layer::Kept {
+                    buffer: Some(buffer), ..
+                } = layer
+                {
+                    device.queue.submit([buffer]);
+                    recorded_cmd = true;
+                }
+            }
+            shared.0.layers.finish_frame();
+            recorded_cmd
+        };
+
+        // First draw encodes the movie even when paperdoll_refresh is false.
+        assert!(draw_and_take_submitted(&mut movie, false));
+        // Idle sub-30Hz frame skips rendering completely and reuses the kept picture.
+        assert!(!draw_and_take_submitted(&mut movie, false));
+        // 30Hz paperdoll refresh marks bitmaps changed and encodes new GPU work despite identical display list.
+        assert!(draw_and_take_submitted(&mut movie, true));
+        // Following idle sub-30Hz frame skips rendering again.
+        assert!(!draw_and_take_submitted(&mut movie, false));
     }
 }
