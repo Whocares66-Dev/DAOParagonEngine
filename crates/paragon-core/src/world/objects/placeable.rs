@@ -109,6 +109,15 @@ pub struct Placeable {
     /// answers one (`CCObject::GetAnimation` 0x0069A000, the `CALL EAX` of slot 0x60 at 0x00697F4A in `SaveToStruct`
     /// 0x00697EE0). Off as made; set by the host that draws it, which reads the appearance.
     pub no_model: bool,
+    /// Its model has been made ready (+0x6D4, a byte: 0 as made, 0x00750CE0), as `OnModelReady` (0x00751FB0) stores
+    /// it last ([`crate::world::objects::placeables::on_model_ready`]). The exe calls that once for a model's load,
+    /// whichever areas of its list are shown after; the host draws a kept area's placeables again each time the area
+    /// is shown, and reads this so as not to make such a model ready a second time (which would set a door's or a
+    /// lever's state at once again, over a transition a script started since). The exe reads the byte nowhere but the
+    /// copy (0x007525A4), and writes it in two more places that are not kept: 1 where a load ends with no model
+    /// (`FinishLoad` 0x007528D0) and 0 where `LoadModel` (0x00752600) lets a model of another name go
+    /// (`ReleaseAnimationState` 0x0074BB90). So a body bag's stays off until its corpse's model is made ready.
+    pub(crate) load_finished: bool,
     /// Its use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was made
     /// (`CCPlaceable::CollectNodePoints` 0x00751EA0,
     /// [`collect_node_points`](super::placeables::collect_node_points)), in the model's order; none as made. Nothing
@@ -135,6 +144,11 @@ impl Placeable {
     /// Whether a door's state change is under way (+0x6B0).
     pub fn door_moving(&self) -> bool {
         self.door_moving
+    }
+
+    /// Whether its model has been made ready (+0x6D4 as `OnModelReady` 0x00751FB0 stores it).
+    pub fn load_finished(&self) -> bool {
+        self.load_finished
     }
 
     /// The door's moving word stored (+0x6B0): the state change sets it, the animation's end clears it.

@@ -58,6 +58,10 @@ pub struct Machine {
     state: Option<StoredState>,
     /// The object the script runs for: what `OBJECT_SELF` is.
     pub caller: u32,
+    /// Override for `CVirtualMachine`'s `selfValid` flag (VM +0x16E8): `None` derives it from
+    /// `caller != OBJECT_INVALID`; callers that pass `valid = 1` or `0` explicitly set `Some(...)`
+    /// via [`Self::set_self_valid`].
+    self_valid: Option<bool>,
     /// The script running (`GetCurrentScriptName`).
     pub script: String,
     /// The run's delay flag, the byte at VM +0x1758 that `RunLoadedScript` sets to 1 (0x00A31D59) and a DELAY the
@@ -73,6 +77,7 @@ impl Default for Machine {
             calls: Vec::new(),
             state: None,
             caller: OBJECT_INVALID,
+            self_valid: None,
             script: String::new(),
             delayed: false,
         }

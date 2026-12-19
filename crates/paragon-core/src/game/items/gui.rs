@@ -22,9 +22,10 @@ pub fn clear_newly_acquired(world: &mut World, item: u32) {
     let Some(i) = world.item(item) else {
         return;
     };
-    let (group, own_list) = (i.props.stacking_group, InventoryList::of(i));
     let party = world.party();
-    let in_party_lists = i.owner == party && own_list != InventoryList::Money;
+    let is_party = i.owner == party;
+    let (group, own_list) = (i.props.stacking_group, InventoryList::of(i, is_party));
+    let in_party_lists = is_party && own_list != InventoryList::Money;
     if let Some(i) = world.item_mut(item) {
         i.newly_acquired = false;
     }
@@ -38,7 +39,7 @@ pub fn clear_newly_acquired(world: &mut World, item: u32) {
         };
         if id != item
             && let Some(i) = world.item_mut(id)
-            && InventoryList::of(i) == own_list
+            && InventoryList::of(i, true) == own_list
             && i.props.stacking_group == group
         {
             i.newly_acquired = false;

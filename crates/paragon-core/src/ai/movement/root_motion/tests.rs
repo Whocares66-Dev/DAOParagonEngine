@@ -340,7 +340,8 @@ fn start_root_motion_lunge_0x006a3c50_reaches_the_target_by_its_500_ms_end() {
 }
 
 /// `CCCreature::ClearRootMotionFlags` (0x006A3CD0, 0x006A3CE1-0x006A3CED): the three flags +0x68..+0x6A zeroed, so
-/// a lunge under way runs no more and gives no place.
+/// a lunge under way runs no more and its update answers false, writing no place and no orientation
+/// (`RootMotion::Update` 0x00A65ED0 with no clip and the no-clip byte off).
 #[test]
 fn clear_root_motion_flags_0x006a3cd0_stops_a_lunge() {
     let target = Vec3::new(1.0, 0.0, 0.0);
@@ -348,9 +349,7 @@ fn clear_root_motion_flags_0x006a3cd0_stops_a_lunge() {
     lunge.update(FRAME_MS);
     lunge.clear_root_motion_flags();
     assert!(!lunge.runs(), "the no-clip byte +0x6A is off");
-    let pose = lunge.update(FRAME_MS).expect("a step");
-    assert_eq!(pose.place, None, "no ease of the place (+0x68)");
-    assert_eq!(pose.orientation, None);
+    assert_eq!(lunge.update(FRAME_MS), None, "no ease of the place (+0x68)");
 }
 
 /// `ClearRootMotionFlags` (0x006A3CF3): the placement's end time (+0xE4 of the animation, +0x64 here) is zeroed.
@@ -465,8 +464,7 @@ fn root_motion_update_0x00a65ed0_takes_the_pose_from_the_place_eased_this_frame(
 fn root_motion_update_0x00a65ed0_adds_the_step_to_the_time_of_one_that_does_not_run() {
     let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0);
     lunge.clear_flags();
-    let pose = lunge.update(40).expect("a step");
-    assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+    assert_eq!(lunge.update(40), None);
     assert_eq!(lunge.time_ms, 40);
 }
 
@@ -533,8 +531,7 @@ fn root_motion_start_0x00a65bd0_without_a_gob_clip_turns_nothing_for_a_placement
     motion.play(None, Vec3::ZERO, Vec3::Y, 1.0);
     motion.place_toward(None, Some(90.0), 2 * FRAME_MS);
     assert!(!motion.runs());
-    let pose = motion.update(FRAME_MS).expect("a step");
-    assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+    assert_eq!(motion.update(FRAME_MS), None);
 }
 
 /// `RootMotion::Update` (0x00A65ED0, `Reset` 0x00A65CF0 called at 0x00A66178 after the two outputs are written):
@@ -549,8 +546,7 @@ fn root_motion_update_0x00a65ed0_resets_after_the_pose_of_a_clip_run_out() {
         "{last:?}"
     );
     assert!(!motion.runs());
-    let after = motion.update(FRAME_MS).expect("a step");
-    assert_eq!((after.place, after.orientation, after.ended), (None, None, false));
+    assert_eq!(motion.update(FRAME_MS), None);
 }
 
 /// `RootMotion::RootMotion` (0x00A65B70) stores the play rate 0.0, so a record no play started (`Start` 0x00A65BD0
@@ -585,8 +581,7 @@ fn root_motion_update_0x00a65ed0_answers_with_no_clip_only_what_its_flags_ease()
 
     let mut neither: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
     neither.target = None;
-    let pose = neither.update(50).expect("a step");
-    assert_eq!((pose.place, pose.orientation), (None, None));
+    assert_eq!(neither.update(50), None);
 }
 
 /// Fixture: a held clip's row, and its `AnimName` as the Animations table gives it (padded, as `LoadAnimNames`
@@ -660,8 +655,7 @@ fn reset_0x00a65cf0_clears_the_flags_so_nothing_runs() {
     motion.update(FRAME_MS);
     motion.reset();
     assert!(!motion.runs());
-    let pose = motion.update(FRAME_MS).expect("a step");
-    assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+    assert_eq!(motion.update(FRAME_MS), None);
 }
 
 /// `RootMotion::Reset` (0x00A65CF0) makes only its six stores: the place (+0), the base (+0x10), the frame (+0x20),

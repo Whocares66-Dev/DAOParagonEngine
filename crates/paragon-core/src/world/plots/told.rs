@@ -82,7 +82,7 @@ pub(crate) fn point_the_map(game: &mut Game<'_>, guid: &str, assists: &[(String,
 /// journal text, changed or not (0x0075FBB7..0x0075FC40): what a save's record shows as its story.
 fn tell_story(game: &mut Game<'_>, plot: &PlotData, flag: &PlotFlagData) {
     if plot.entry_type == STORY_TYPE && plot.resref == game.world.plots().journal.story_plot {
-        game.world.plots_mut().journal.story_text = flag.journal;
+        game.world.plots_mut().journal.set_story_text(flag.journal);
     }
 }
 
@@ -119,15 +119,14 @@ fn tell_journal(game: &mut Game<'_>, plot: &PlotData, flag: &PlotFlagData) {
         banner = true;
     } else if !top && !game.world.plots().journal.is_in_plot_list(&plot.parent) {
         if text {
-            game.world.plots_mut().journal.add_entry(entry_of(plot, flag));
+            let entry = entry_of(game.tables, plot, flag);
+            game.world.plots_mut().journal.add_entry(entry);
         }
         return;
     }
     if text {
-        game.world
-            .plots_mut()
-            .journal
-            .update_entry(entry_of(plot, flag), &talk(game.tables));
+        let entry = entry_of(game.tables, plot, flag);
+        game.world.plots_mut().journal.update_entry(entry, &talk(game.tables));
         if !banner && !ends && !game.world.plots().journal.is_in_completed_plots(&resref) {
             game.world.tell(QuestNotice {
                 resref: resref.clone(),
@@ -246,16 +245,73 @@ fn tell_module_completed(game: &mut Game<'_>, name: String) {
 }
 
 /// The entry a flag files (the arguments `SetPlotFlag` gives `UpdateEntry` and `AddEntry`): the plot's resref, name and
-/// parent, the flag's text, area tag and offer, marked updated (0x0075FFE8).
-fn entry_of(plot: &PlotData, flag: &PlotFlagData) -> JournalEntry {
+/// parent, the flag's text, area tag and offer, marked updated (0x0075FFE8). A plot whose name has no text is filed
+/// under a literal one, its resref (`name.SetText(resref)`, PlotManager.cpp:1017, 0x0075FE83..0x0075FEAC): the name
+/// keeps its string id and takes the resref for the text of its own, which a save then writes beside the id.
+fn entry_of(data: &dyn Data, plot: &PlotData, flag: &PlotFlagData) -> JournalEntry {
+    let title_string = if has_text(data, plot.name) {
+        String::new()
+    } else {
+        plot.resref.clone()
+    };
     JournalEntry {
         resref: plot.resref.clone(),
         parent: plot.parent.clone(),
         title: Some(plot.name).filter(|n| *n != u32::MAX),
+        title_string,
         text: Some(flag.journal),
         area: flag.area_location_tag.clone(),
         offer_id: flag.offer_id.clone(),
         updated: true,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Strings;
+
+    /// When a flag files a quest whose plot's name has no text (no string id, one the talk table lacks, or one whose
+    /// text is empty), the entry shall keep the name's string id and carry the plot's resref as the text of the name's
+    /// own; an entry of a plot whose name has text shall carry no text of its own.
+    /// [SetPlotFlag 0x0075F7E0: `name.SetText(resref)` at 0x0075FE83..0x0075FEAC, PlotManager.cpp:1017;
+    /// LocString::SetText keeps the string id, LocString.cpp:33]
+    #[test]
+    fn a_nameless_plots_entry_is_named_by_its_resref() {
+        const NAMED: u32 = 50;
+        const EMPTY: u32 = 51;
+        const MISSING: u32 = 52;
+        const JOURNAL: u32 = 10;
+        let talk = Strings::default()
+            .string(NAMED as i32, "A Quest")
+            .string(EMPTY as i32, "")
+            .string(JOURNAL as i32, "Find the cave.");
+        let flag = PlotFlagData {
+            journal: JOURNAL,
+            ..Default::default()
+        };
+        for (name, title, title_string) in [
+            (NAMED, Some(NAMED), ""),
+            (EMPTY, Some(EMPTY), "quest_resref"),
+            (MISSING, Some(MISSING), "quest_resref"),
+            (u32::MAX, None, "quest_resref"),
+        ] {
+            let plot = PlotData {
+                resref: "quest_resref".into(),
+                name,
+                ..Default::default()
+            };
+            let entry = entry_of(&talk, &plot, &flag);
+            assert_eq!(
+                (entry.title, entry.title_string.as_str()),
+                (title, title_string),
+                "name {name}"
+            );
+            assert_eq!(
+                (entry.resref.as_str(), entry.text, entry.updated),
+                ("quest_resref", Some(JOURNAL), true)
+            );
+        }
     }
 }

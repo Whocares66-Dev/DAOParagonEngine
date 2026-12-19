@@ -391,3 +391,20 @@ fn a_group_sale_wraps_the_total_copper_received() {
     assert_eq!(s.purse(), PURSE.wrapping_add(-1_294_967_296));
     assert_eq!(s.b.w.backpack(store).len(), 2);
 }
+
+#[test]
+fn selling_multiple_non_stackable_items_counts_each_lot_as_one_regardless_of_stack() {
+    let mut s = paying_store(-1);
+    let (store, hero) = (s.store, s.hero);
+    let made = swords(&mut s, hero, &[7.0, 7.0, 7.0]);
+    for &id in &made {
+        s.b.w.item_mut(id).unwrap().stack = 0;
+    }
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 2)),
+        TradeOutcome::completed(2, 2 * SWORD_COST)
+    );
+    assert_eq!(s.b.w.backpack(store).len(), 2);
+    assert_eq!(s.b.w.backpack(hero).len(), 1);
+    assert_eq!(s.purse(), PURSE + 2 * SWORD_COST);
+}

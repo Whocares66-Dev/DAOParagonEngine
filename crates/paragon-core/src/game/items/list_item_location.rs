@@ -149,10 +149,10 @@ impl World {
         }
         let mut slots = 0;
         for (id, data) in self.inventory_items(self.party()) {
-            match InventoryList::of(data) {
+            match InventoryList::of(data, true) {
                 InventoryList::Backpack => {
                     backpack.push(id);
-                    slots += usize::from(data.takes_backpack_slot());
+                    slots += usize::from(data.takes_backpack_slot(true));
                 }
                 InventoryList::PlotItems => {
                     if let Some(ids) = &mut plot {
@@ -173,8 +173,9 @@ impl World {
 
     /// One location in inventory order, with the item data used to identify its location.
     pub(crate) fn inventory_entries(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = (u32, &ItemData)> {
+        let is_party = self.is_party_inventory(owner);
         self.inventory_items(owner)
-            .filter(move |&(_, data)| InventoryList::of(data) == list)
+            .filter(move |&(_, data)| InventoryList::of(data, is_party) == list)
     }
 
     /// The item IDs in one location, in inventory order.
@@ -197,6 +198,12 @@ impl World {
             .map_or(crate::game::items::loot::BACKPACK_MAX as i32, |p| p.purse.max_slots)
     }
 
+    /// Whether `o`'s inventory is the party's shared inventory (`IsPartyInventory(ownerId)` in `Inventory::Add`
+    /// 0x00740950): the party object itself and every member of the party pool.
+    pub(crate) fn is_party_inventory(&self, o: u32) -> bool {
+        self.pack_of(o) == self.party()
+    }
+
     /// Whether an object's items are kept in an `Inventory` (a creature's, the party's: with the plot items' and the
     /// money's locations apart, and recipes) rather than a plain `ItemRepository` (a placeable's, a store's).
     pub fn is_inventory(&self, o: u32) -> bool {
@@ -204,13 +211,13 @@ impl World {
             .is_some_and(|p| matches!(p.kind, ObjectType::Creature | ObjectType::Party))
     }
 
-    /// The entries of an object's backpack that count against the limit: an `Inventory` keeps plot items and copper in
-    /// locations of their own (+0x18, +0x28), a repository has none.
+    /// The entries of an object's backpack that count against the limit: an `Inventory` keeps plot items (and party
+    /// copper) in locations of their own (+0x18, +0x28), a repository has none.
     pub fn backpack_entries(&self, o: u32) -> usize {
         let inventory = self.is_inventory(o);
         self.backpack(o)
             .iter()
-            .filter(|&&i| !inventory || super::inventory::in_backpack(self, i))
+            .filter(|&&i| !inventory || super::inventory::in_backpack(self, o, i))
             .count()
     }
 }

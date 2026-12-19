@@ -197,22 +197,31 @@ fn entering_a_mode_sets_clears_or_leaves_the_saving_flag() {
     }
 }
 
-/// When Explore is entered, the explore mode shall immediately send each party member set to auto-level its level-up;
-/// Combat's enter shall never. [GameModeExplore::Enter 0x0070E820: AutoLevelUpParty 0x0070D760 unless 1, at 0x0070E95E]
+/// When Explore is entered, the explore mode shall immediately deliver CHARGEN_AUTOLEVEL synchronously for each party
+/// member set to auto-level (before GAMEMODE_CHANGE); Combat's enter shall never.
+/// [GameModeExplore::Enter 0x0070E820: AutoLevelUpParty 0x0070D760 unless 1, at 0x0070E95E;
+/// GUICharGenBase::HandleMessage 0x007FCF60]
 #[test]
 fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
+    const CHARGEN_AUTOLEVEL: i32 = 56;
     let mut w = world();
+    let module = w.module();
     let hero = w.hero();
     w.interface_mut().can_level_up.insert(hero);
     w.interface_mut().auto_level_up.insert(hero, 1);
     enter(&mut w, GameMode::Combat);
-    assert!(w.interface().auto_level_count.is_none(), "combat");
-    enter(&mut w, GameMode::Explore);
-    assert_eq!(
-        w.interface().auto_level_count,
-        Some(w.party_state().membership.active().len()),
-        "explore"
+    let combat_events: Vec<_> = std::iter::from_fn(|| w.next_given_to()).collect();
+    assert!(
+        !combat_events.iter().any(|(_, q)| q.event.kind == CHARGEN_AUTOLEVEL),
+        "combat must not deliver CHARGEN_AUTOLEVEL"
     );
+    enter(&mut w, GameMode::Explore);
+    let explore_events: Vec<_> = std::iter::from_fn(|| w.next_given_to()).collect();
+    assert_eq!(explore_events.len(), 2, "CHARGEN_AUTOLEVEL then GAMEMODE_CHANGE");
+    let (to, auto_level) = &explore_events[0];
+    assert_eq!((*to, auto_level.event.kind), (module, CHARGEN_AUTOLEVEL));
+    assert_eq!(auto_level.event.data.objects(), [hero]);
+    assert_eq!(explore_events[1].1.event.kind, GAMEMODE_CHANGE);
 }
 
 /// When Explore or Combat is entered, the camera's retarget shall set the steering's reset, which nothing clears.

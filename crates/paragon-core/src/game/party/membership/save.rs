@@ -65,7 +65,7 @@ pub fn write_to_save(world: &World) -> PartyWritten {
         .collect();
     let newly_acquired = |plot: bool| {
         world
-            .backpack(hero)
+            .backpack(world.party())
             .iter()
             .copied()
             .filter(move |&i| world.item(i).is_some_and(|d| d.plot == plot && d.newly_acquired))

@@ -49,8 +49,11 @@ pub fn ability_pending(
         return Err(NOT_A_CREATURE);
     }
     // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left
-    // from an earlier command stands where the script gives none.
-    let e = crate::scripting::event_types::command_pending::ability(caster, ability, target, item, at);
+    // from an earlier command stands where the script gives none. Object 2 is the item only for an item ability
+    // (`SetItemObjectForAbility` 0x006A0DA0, AbilityType 4), else invalid.
+    let item_ability = is_item_ability(game.tables, ability);
+    let item_object = if item_ability { item } else { OBJECT_INVALID };
+    let e = crate::scripting::event_types::command_pending::ability(caster, ability, target, item_object, at);
     combat::run_object_event(
         game,
         caster,
@@ -64,7 +67,7 @@ pub fn ability_pending(
     // refusal leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails
     // the use.
     let answer = game.world.orders(caster).map(|o| o.command_result);
-    if is_item_ability(game.tables, ability) && !can_use::reserve_for_use(game.world, caster, item) {
+    if item_ability && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
     }
     match answer {
@@ -183,14 +186,12 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let e =
         crate::scripting::event_types::ability_cast_impact::direct(cast_event_payload(caster, &record, item_object));
     let item_active = item_ability && membership::is_active_party_member(game.world, caster);
-    if !item_active || game.scripts.is_none() {
-        queue_impact(game.world, caster, e);
-    } else {
+    if item_active {
         let name = events::event_script(game.world, game.tables, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
         deliver_ability_event(game, caster, e, &name, "ABILITY_CAST_IMPACT", record.ability);
-    }
-    if item_active {
         can_use::release_for_use(game.world, caster, record.item);
+    } else {
+        queue_impact(game.world, caster, e);
     }
 }
 
@@ -327,4 +328,192 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
     queue_impact(world, creature, e);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::{
+        ABILITY_CAST_IMPACT, ABILITY_CORE, CastRecord, ITEM_TYPE, RESULT_SUCCESS, ability_pending, cast_impact,
+    };
+    use crate::game::Game;
+    use crate::game::items::{ItemData, ItemTemplate};
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_COMMAND_RESULT, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+    };
+    use crate::scripting::contract_tests::{Book, action, i, s};
+    use crate::scripting::delivery::ScriptHost;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::tables::{abi_base, engineevents};
+    use crate::test_support::{TableRows, creature, world};
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
+
+    struct TestHost {
+        scripts: HashMap<String, Arc<Script>>,
+        tables: TableRows,
+    }
+
+    impl ScriptHost for TestHost {
+        fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+            let mut book = Book(self.scripts.clone());
+            run(&mut book, &self.tables);
+        }
+    }
+
+    /// `CSSubActionHandler::UseAbilityPending` (`0x007A83F0`) calls `SetItemObjectForAbility` (`0x006A0DA0`)
+    /// so object slot 2 carries the item only for `AbilityType == 4`, and `OBJECT_INVALID` for any other ability.
+    #[test]
+    fn ability_pending_0x007a83f0_masks_item_object_for_non_item_ability() {
+        const SPELL: i32 = 100;
+        const ITEM_ABILITY: i32 = 200;
+
+        let (mut w, area) = world();
+        let caster = creature(&mut w, area, 0, Vec3::ZERO);
+        let target = creature(&mut w, area, 0, Vec3::X);
+        let item = w.add(ObjectType::Item, "pot", "pot", OBJECT_INVALID, Vec3::ZERO);
+        w.insert_part(
+            item,
+            ItemData::of(&ItemTemplate {
+                stack: 2,
+                ..Default::default()
+            }),
+        );
+        w.item_mut(item).unwrap().owner = caster;
+        w.script_state_mut(caster).unwrap().script = "caster_core".into();
+        w.script_state_mut(caster)
+            .unwrap()
+            .locals
+            .objects
+            .declare("item_slot".into(), 0);
+
+        let tables = TableRows::default().int(abi_base::ID, "AbilityType", SPELL, 2).int(
+            abi_base::ID,
+            "AbilityType",
+            ITEM_ABILITY,
+            ITEM_TYPE,
+        );
+        let mut scripts = Book::default().with(
+            "caster_core",
+            vec![
+                i(2),
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_OBJECT, 2),
+                s("item_slot"),
+                Op::SelfObject,
+                action(SET_LOCAL_OBJECT, 3),
+                i(RESULT_SUCCESS),
+                Op::SelfObject,
+                action(SET_COMMAND_RESULT, 2),
+                Op::Retn,
+            ],
+        );
+
+        let mut game = Game::new(&mut w, &tables, Some(&mut scripts));
+        assert_eq!(
+            ability_pending(&mut game, caster, SPELL, target, item, Vec3::ZERO),
+            Ok(())
+        );
+        assert_eq!(
+            game.world
+                .script_state(caster)
+                .unwrap()
+                .locals
+                .objects
+                .get("item_slot")
+                .copied(),
+            Some(OBJECT_INVALID),
+            "non-item ability must mask object slot 2 to OBJECT_INVALID"
+        );
+
+        assert_eq!(
+            ability_pending(&mut game, caster, ITEM_ABILITY, target, item, Vec3::ZERO),
+            Ok(())
+        );
+        assert_eq!(
+            game.world
+                .script_state(caster)
+                .unwrap()
+                .locals
+                .objects
+                .get("item_slot")
+                .copied(),
+            Some(item),
+            "item ability (AbilityType 4) must keep item in object slot 2"
+        );
+    }
+
+    /// `CSSubActionHandler::UseAbility` (`0x007A7440`): an active party member's instant item ability delivers
+    /// `ABILITY_CAST_IMPACT` synchronously via `World::with_script_host` even when `game.scripts` is `None`,
+    /// preserving `engineevents.gda` precedence and releasing the item reservation.
+    #[test]
+    fn cast_impact_delivers_synchronously_via_script_host_for_active_party_item_ability() {
+        const ITEM_ABILITY: i32 = 200;
+
+        for (case, table_override, expected) in [
+            ("ability_core default", None, 1),
+            ("engineevents override", Some("override_core"), 2),
+        ] {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let item = w.add(ObjectType::Item, "pot", "pot", OBJECT_INVALID, Vec3::ZERO);
+            w.insert_part(
+                item,
+                ItemData::of(&ItemTemplate {
+                    stack: 1,
+                    ..Default::default()
+                }),
+            );
+            w.item_mut(item).unwrap().reservations.push(hero);
+            w.script_state_mut(hero)
+                .unwrap()
+                .locals
+                .ints
+                .declare("impact_ran".into(), 0);
+            w.creature_data_mut(hero).cast = CastRecord {
+                ability: ITEM_ABILITY,
+                target: hero,
+                item,
+                ..CastRecord::RESET
+            };
+
+            let write_ran = |value: i32| {
+                vec![
+                    i(value),
+                    s("impact_ran"),
+                    Op::SelfObject,
+                    action(SET_LOCAL_INT, 3),
+                    Op::Retn,
+                ]
+            };
+            let book = Book::default()
+                .with(ABILITY_CORE, write_ran(1))
+                .with("override_core", write_ran(2));
+            let mut tables = TableRows::default().int(abi_base::ID, "AbilityType", ITEM_ABILITY, ITEM_TYPE);
+            if let Some(script) = table_override {
+                tables = tables.text(engineevents::ID, "Script", ABILITY_CAST_IMPACT, script);
+            }
+            w.set_script_host(Arc::new(TestHost {
+                scripts: book.0,
+                tables,
+            }));
+
+            w.with_installed_tables(|game| cast_impact(game, hero));
+            assert_eq!(w.queue_len(), 0, "{case}: must deliver synchronously, not queue");
+            assert_eq!(
+                w.script_state(hero).unwrap().locals.ints.get("impact_ran").copied(),
+                Some(expected),
+                "{case}"
+            );
+            assert!(
+                w.item(item).unwrap().reservations.is_empty(),
+                "{case}: reservation released"
+            );
+        }
+    }
 }

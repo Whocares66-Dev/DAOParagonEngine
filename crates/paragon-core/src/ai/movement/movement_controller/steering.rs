@@ -29,8 +29,9 @@ impl<N> MovementController<N> {
     /// the stop ends in. The state is read as [`Self::motion`] reads +0xB20: a drive given and not yet stepped is the
     /// exe's state 1 or 2 (`SetMoving` sets it at once) and goes to 3 as they do, so the stop's end clears its drive
     /// flag; left idle, the flag would outlive the drive. Paragon's bookkeeping of state 3, as [`Self::stop_movement`]
-    /// keeps it: the drive's direction and the waypoints are dropped, the speed is 0 as that update makes it,
-    /// and the stop clip is asked of the walk system (`stop_pending`) where no clip is held.
+    /// keeps it: the drive's direction and the waypoints are dropped, `target_speed` is zeroed (`SetState(3)`
+    /// 0x00A63800 leaves `speed` until the next `Update` 0x00A644E0 in state 3), and the stop clip is asked of the
+    /// walk system (`stop_pending`) where no clip is held.
     pub fn stop_moving(&mut self) {
         if !matches!(self.motion, Motion::Moving | Motion::Turning) {
             return; // JZ at 0x00763820 (state 0) and at 0x00763825 (state 3)

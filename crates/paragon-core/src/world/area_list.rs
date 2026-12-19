@@ -146,16 +146,23 @@ impl World {
     /// The party entered an area: its list becomes the current one (none for an area of no known
     /// list, and then `by_tag` searches everything).
     pub fn enter(&mut self, area: u32) {
-        let (current, stage) = match self.get(area) {
-            Some(a) => (
-                (!a.list.is_empty()).then(|| a.list.clone()),
-                crate::scripting::list_scripts::is_shared_stage(&a.tag),
-            ),
-            None => (None, false),
-        };
-        // A list other than the one the party was in is a new `CSAreaList`, whose scripts run once (list_scripts.rs);
-        // the shared character stage is none.
-        let list = if stage { None } else { current.clone() };
+        // The area's list by name, "" where the campaign's tree names none for it, and whether the area is the
+        // module's shared character stage; nothing for an id that names no object.
+        let entered = self.get(area).map(|a| {
+            (
+                a.list.clone(),
+                crate::scripting::list_scripts::is_shared_stage(self, &a.tag),
+            )
+        });
+        let current = entered
+            .as_ref()
+            .map(|(list, _)| list)
+            .filter(|list| !list.is_empty())
+            .cloned();
+        // A list other than the one the party was in is a new `CSAreaList`, whose scripts run once (list_scripts.rs):
+        // the list of no name too, which collects the rows of "any" (`CSAreaList::ReadAreas` 0x006FBFF0 collects before
+        // it reads a `.lst`). The shared character stage is none.
+        let list = entered.and_then(|(list, stage)| (!stage).then_some(list));
         let lists = self.module_lists_mut();
         lists.current_list = current;
         // A new list's step starts at its first entry: the constructor 0x006FBE50 zeroes the cursor +0xC4 (0x006FBEA7),

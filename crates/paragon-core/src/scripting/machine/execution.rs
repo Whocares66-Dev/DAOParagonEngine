@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::bytecode::DecodedInstruction;
 use super::operators::{Arith, shift_right};
 use super::{Error, Host, Machine, Op, SavedState, Script, StoredState};
-use crate::scripting::value::{Engine, Kind, Value, element_kind};
+use crate::scripting::value::{Engine, Kind, OBJECT_INVALID, Value, element_kind};
 
 /// How many instructions the outermost run and every run nested in it may count together: the exe's loop adds one to
 /// the machine's count before each instruction and fails the run when the count has reached 0x20000 (`ADD [ESI+0x60],1;
@@ -81,35 +81,49 @@ fn array_index(index: i32) -> Result<usize, String> {
 impl Machine {
     /// Runs a script from its first instruction until it returns from its outermost call.
     pub fn run(&mut self, script: &Arc<Script>, host: &mut dyn Host) -> Result<(), Error> {
+        self.run_as(script, &script.name, host)
+    }
+
+    /// Runs `script` under `name` (preserving the caller's casing for `GetCurrentScriptName` and
+    /// `GetCurrentScriptResource`, as `LoadScript` stores `*scriptName` at 0x00A2DC10) until it returns from its
+    /// outermost call or stops via `Op::AbortScript`.
+    pub fn run_as(&mut self, script: &Arc<Script>, name: &str, host: &mut dyn Host) -> Result<(), Error> {
         self.stack.clear();
         self.bp = 0;
         self.calls.clear();
         self.delayed = false;
-        let result = nested(&script.name, || {
+        let mut unbalanced = false;
+        let result = nested(name, || {
             // The -1 that ends the run is a return address like any other, pushed with no test (0x00A31D66).
-            RETURNS.set(RETURNS.get() + 1);
-            self.execute(script, 0, host)
+            let base_returns = RETURNS.get();
+            RETURNS.set(base_returns + 1);
+            let res = self.execute(script, name, 0, host);
+            unbalanced = RETURNS.get() != base_returns;
+            res
         });
-        self.run_loaded_script(0, 0, &result); // 0x00A31FAE, RunScript's call
+        self.run_loaded_script(0, 0, &result, unbalanced); // 0x00A31FAE, RunScript's call
         result
     }
 
     /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size as the run began
-    /// (`entry_len`, 0x00A31D34): where the run failed (a negative result, 0x00A31DA8) or its delay flag was cleared
-    /// (0x00A31E25), the stack goes back to its size at the start (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42,
-    /// which write the stack's count and the return depth at +0x1750 and nothing else). The exe does not write the base
-    /// pointer there; this machine also puts it back (`entry_bp`), which nothing can tell apart while each run has a
-    /// machine of its own: the next run begins with its own base. The failure itself is the `Error` the run returns,
-    /// which the caller logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The other test there, the
-    /// depth at +0x1750 against the one `RunScript` set at +0x1754 (0x00A31DB9, 0x00A31DBF), is the call depth: JSR
-    /// pushes its return address on that stack with `PushReturnAddress` (0x00A2D180, from 0x00A30A6E) and RETN pops it
-    /// with `PopReturnAddress` (0x00A2D140, from 0x00A30A26), `RunLoadedScript` having pushed the -1 that ends the run
-    /// (0x00A31D64). SAVEBP and RESTOREBP keep the value stack's base (+0x173c), not that depth. A run here ends when
-    /// RETN finds `calls` empty, which is that -1, so the depth is the one it began at and the test never fires. The
-    /// pair at +0x58/+0x5C that `RunLoadedScript` zeroes (0x00A31D53, 0x00A31D56) is `RunScript`'s to fill
-    /// (0x00A3202F), and [`Machine::return_integer`] reads it off the stack.
-    pub(super) fn run_loaded_script(&mut self, entry_len: usize, entry_bp: usize, result: &Result<(), Error>) {
-        if result.is_err() || self.delayed {
+    /// (`entry_len`, 0x00A31D34): where the run failed (a negative result, 0x00A31DA8), left the return stack
+    /// unbalanced (`balancedRun == 1 && levelBaseDepth != returnDepth`, 0x00A31DB9..0x00A31DBF — triggered by
+    /// `Op::AbortScript` 0x35 returning 0 without popping the -1 sentinel), or its delay flag was cleared (0x00A31E25),
+    /// the stack goes back to its size at the start (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42, which write the
+    /// stack's count and the return depth at +0x1750 and nothing else). The exe does not write the base pointer there;
+    /// this machine also puts it back (`entry_bp`), which nothing can tell apart while each run has a machine of its
+    /// own: the next run begins with its own base. The failure itself is the `Error` the run returns, which the caller
+    /// logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The pair at +0x58/+0x5C that
+    /// `RunLoadedScript` zeroes (0x00A31D53, 0x00A31D56) is `RunScript`'s to fill (0x00A3202F), and
+    /// [`Machine::return_integer`] reads it off the stack.
+    pub(super) fn run_loaded_script(
+        &mut self,
+        entry_len: usize,
+        entry_bp: usize,
+        result: &Result<(), Error>,
+        unbalanced: bool,
+    ) {
+        if result.is_err() || self.delayed || unbalanced {
             self.stack.truncate(entry_len);
             self.bp = entry_bp;
         }
@@ -123,28 +137,28 @@ impl Machine {
         self.delayed = false;
         let script = saved.script;
         let (entry_len, entry_bp) = (self.stack.len(), self.bp);
+        let mut unbalanced = false;
         let result = nested(&script.name, || {
             // `RunScriptSituation` 0x00A320B0 begins a new instruction count (0x00A32114) and takes the state's return
             // addresses for the machine's (0x00A32146), the -1 of the run the state was cut from among them.
             SPENT.set(0);
             RETURNS.set(self.calls.len() + 1);
-            self.execute(&script, saved.resume, host)
+            let res = self.execute(&script, &script.name, saved.resume, host);
+            unbalanced = RETURNS.get() != 0;
+            res
         });
-        self.run_loaded_script(entry_len, entry_bp, &result); // 0x00A321ED, RunScriptSituation's call
+        self.run_loaded_script(entry_len, entry_bp, &result, unbalanced); // 0x00A321ED, RunScriptSituation's call
         result
     }
 
-    fn execute(&mut self, script: &Arc<Script>, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
-        self.script.clone_from(&script.name);
+    fn execute(&mut self, script: &Arc<Script>, name: &str, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
+        self.script.clear();
+        self.script.push_str(name);
         let mut spent = SPENT.get();
         loop {
             let Some(instruction) = script.code.get(at) else {
                 SPENT.set(spent);
-                return Err(Self::fail(
-                    script,
-                    script.code.last().map_or(0, |c| c.offset),
-                    "ran off the end",
-                ));
+                return Err(self.fail(script.code.last().map_or(0, |c| c.offset), "ran off the end"));
             };
             // One count for the outermost run and all inside it, added before the instruction and tested at once
             // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves
@@ -152,11 +166,7 @@ impl Machine {
             spent += 1;
             if spent >= BUDGET {
                 SPENT.set(spent);
-                return Err(Self::fail(
-                    script,
-                    instruction.offset,
-                    "out of instructions (a loop?) (-632)",
-                ));
+                return Err(self.fail(instruction.offset, "out of instructions (a loop?) (-632)"));
             }
             match self.step(script, at + 1, instruction, &mut spent, host) {
                 Ok(Some(next)) => at = next,
@@ -166,15 +176,15 @@ impl Machine {
                 }
                 Err(what) => {
                     SPENT.set(spent);
-                    return Err(Self::fail(script, instruction.offset, what));
+                    return Err(self.fail(instruction.offset, what));
                 }
             }
         }
     }
 
-    fn fail(script: &Script, offset: u32, what: impl Into<String>) -> Error {
+    fn fail(&self, offset: u32, what: impl Into<String>) -> Error {
         Error {
-            script: script.name.clone(),
+            script: self.script.clone(),
             offset,
             what: what.into(),
         }
@@ -199,10 +209,14 @@ impl Machine {
                 let from = self.cell_from_top(*offset)?;
                 self.copy_top(from, *size, "CPTOPSP")?;
             }
-            // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object, -1 with
-            // none. The decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so an
-            // id may be 0 or 1's).
-            Op::SelfObject => self.stack.push(Value::Object(self.caller)),
+            // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object where the
+            // run was given it as valid (`selfValid[nestingLevel] == 1`, [`Machine::self_valid`]), else -1 whatever
+            // the id. The decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so
+            // an id may be 0 or 1's).
+            Op::SelfObject => {
+                let own = if self.self_valid() { self.caller } else { OBJECT_INVALID };
+                self.stack.push(Value::Object(own));
+            }
             Op::Const(value) => self.stack.push(value.clone()),
             Op::Action { command, args } => {
                 SPENT.set(*spent);

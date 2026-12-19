@@ -9,7 +9,7 @@
 //! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
 
 use crate::game::data_arrays::{put, put_at};
-use crate::math::{Vec2, Vec3};
+use crate::math::{Quat, Vec2, Vec3};
 use crate::world::World;
 pub mod animation;
 pub mod interact;
@@ -257,6 +257,11 @@ pub struct CommandData {
     /// where a move `QueueMoveToLocation` (0x0069EF30) builds has vector 0 alone ([`Self::location`]); an ability's
     /// point in vector 0; a move through places' places from vector [`POINTS_FIRST_VECTOR`] on ([`Self::points`]).
     pub vectors: Vec<Vec3>,
+    /// The data's quaternions (`CDataArrays` +0x1C). No command's maker sets one (the class has no setter for the
+    /// list), so they are a save's alone: read whole with the rest of the block (`CDataArrays::ReadFromSave`
+    /// 0x00A5BAD0, the list `SavegameDataarrayQuaternion`), written back as they are (`WriteToSave` 0x00A5AA60), and
+    /// the last list `CDataArrays::Equals` (0x00A5A3A0) compares.
+    pub quaternions: Vec<Quat>,
 }
 
 /// The first of a move through places' places among its vectors: vector 5 + i is place i, its position alone
@@ -362,20 +367,43 @@ pub const PLAYER_COMMAND_ADDED: i32 = crate::scripting::event_types::player_comm
 pub(crate) const FLAG_DEACTIVATE: usize = 10;
 
 impl CommandData {
-    /// Whether two commands are equal as the script's EQUAL finds them (`Command::operator==`, daodecomp
-    /// `src/Game/Command.cpp:80`): the same type, sequence number and static flag, then the same data as
+    /// Whether two commands are equal as the script's EQUAL finds them (`Command::operator==`, 0x007420A0): the same
+    /// type, sequence number and static flag, then the same data in the exe's canonical layout ([`Self::to_saved`]) as
     /// `CDataArrays::Equals` (0x00A5A3A0) finds it, list by list ([`crate::game::data_arrays::script_lists_equal`]).
     pub(crate) fn script_equals(&self, other: &Self) -> bool {
         use crate::game::data_arrays::script_lists_equal as same;
+        const PLAY_ANIM_FLAG_CLEAR: [bool; 5] = [false, false, false, false, false];
+        const PLAY_ANIM_FLAG_SET: [bool; 5] = [false, false, false, false, true];
+        const USE_ABILITY_DEFAULT_VECTORS: [Vec3; 1] = [Vec3::ZERO];
+
+        fn saved_flags(c: &CommandData) -> &[bool] {
+            if c.kind == PLAY_ANIMATION {
+                if c.int(2) != 0 {
+                    &PLAY_ANIM_FLAG_SET
+                } else {
+                    &PLAY_ANIM_FLAG_CLEAR
+                }
+            } else {
+                &c.flags
+            }
+        }
+        fn saved_vectors(c: &CommandData) -> &[Vec3] {
+            if c.kind == USE_ABILITY && c.vectors.is_empty() {
+                &USE_ABILITY_DEFAULT_VECTORS
+            } else {
+                &c.vectors
+            }
+        }
         self.kind == other.kind
             && self.id == other.id
             && self.is_static == other.is_static
-            && same(&self.flags, &other.flags)
-            && same(&self.floats, &other.floats)
-            && same(&self.ints, &other.ints)
+            && same(saved_flags(self), saved_flags(other))
+            && same(self.saved_floats(), other.saved_floats())
+            && self.with_saved_ints(|a| other.with_saved_ints(|b| same(a, b)))
             && same(&self.objects, &other.objects)
             && same(&self.strings, &other.strings)
-            && same(&self.vectors, &other.vectors)
+            && same(saved_vectors(self), saved_vectors(other))
+            && same(&self.quaternions, &other.quaternions)
     }
 
     /// Its place, vector 0 the position and vector 1 the orientation vector as it is kept
@@ -457,3 +485,68 @@ impl CommandData {
 /// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.
 pub(crate) const LOOPING: i32 = 2;
 pub(crate) const INVALID_DATA: i32 = -3;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Command::operator==` (0x007420A0) compares the exe's canonical `CDataArrays` layout: a freshly constructed
+    /// `PLAY_ANIMATION` compares equal to its `to_saved`/`from_saved` round-trip and across non-1 truthy `useDefault`
+    /// values, while distinct animation flags or `useDefault == 0` compare unequal.
+    #[test]
+    fn script_equals_compares_canonical_exe_layout() {
+        let play = |anim: i32, opt: i32, flag: i32, use_default: i32| CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![anim, opt, flag, use_default],
+            ..CommandData::default()
+        };
+
+        for (flag, use_default) in [(0, 1), (1, 1), (0, 0), (1, 0)] {
+            let fresh = play(640, 2, flag, use_default);
+            let restored = CommandData::from_saved(&fresh.to_saved());
+            assert!(
+                fresh.script_equals(&restored),
+                "round-trip mismatch for flag={flag} use_default={use_default}"
+            );
+        }
+
+        assert!(play(640, 2, 0, 1).script_equals(&play(640, 2, 0, 2)));
+        assert!(!play(640, 2, 0, 1).script_equals(&play(640, 2, 0, 0)));
+        assert!(!play(640, 2, 0, 1).script_equals(&play(640, 2, 1, 1)));
+
+        let bare_ability = CommandData {
+            kind: USE_ABILITY,
+            ..CommandData::default()
+        };
+        let restored_ability = CommandData::from_saved(&bare_ability.to_saved());
+        assert!(bare_ability.script_equals(&restored_ability));
+    }
+
+    /// `Command::operator==` (0x007420A0) hands the two data blocks to `CDataArrays::Equals` (0x00A5A3A0), whose last
+    /// list is the quaternions (+0x1C): a list one command has and the other lacks makes them unequal, two of one
+    /// length are equal component by component, and two of different lengths are passed over as equal, as every list
+    /// of the block is.
+    #[test]
+    fn script_equals_compares_the_quaternions_as_the_blocks_last_list() {
+        let turned = |quaternions: &[[f32; 4]]| CommandData {
+            kind: WAIT,
+            quaternions: quaternions.iter().copied().map(Quat::from_array).collect(),
+            ..CommandData::default()
+        };
+        let identity = [0.0, 0.0, 0.0, 1.0];
+        let half_turn = [0.0, 0.0, 1.0, 0.0];
+        assert!(turned(&[identity]).script_equals(&turned(&[identity])));
+        assert!(
+            !turned(&[identity]).script_equals(&turned(&[half_turn])),
+            "the same length, another quaternion"
+        );
+        assert!(
+            !turned(&[identity]).script_equals(&turned(&[])),
+            "one has the list, the other none"
+        );
+        assert!(
+            turned(&[identity]).script_equals(&turned(&[half_turn, identity])),
+            "lists of different lengths are not compared"
+        );
+    }
+}

@@ -359,11 +359,11 @@ impl<N> MovementController<N> {
         self.motion == Motion::Moving
     }
 
-    /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the
-    /// speed 0; the desired facing (+0x8C) stays, which the fast turn turns to while it stops.
+    /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4):
+    /// `target_speed` is zeroed while `speed` stays until the next `MovementController::Update` (0x00A644E0) in state
+    /// 3; the desired facing (+0x8C) stays, which the fast turn turns to while it stops.
     pub fn stop_at_end(&mut self) {
         self.set_state(Motion::Stopping);
-        self.speed = 0.0;
     }
 
     /// Whether the stop is over (`MovementController::Update` 0x00A644E0, state 3, 0x00A64575..0x00A6458D), after the

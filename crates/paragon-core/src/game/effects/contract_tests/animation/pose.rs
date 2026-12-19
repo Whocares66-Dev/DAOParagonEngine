@@ -108,9 +108,11 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
 
 /// A pose clip of the tests, begun at 10.0 s.
 /// When a save writes a creature's execute-effect command, the execute-effect sub-action shall write its sub-action 51
-/// as ints [type, 0, 0, 0, 0, ability], object 3 the creator, flags 1 and 3 set for a raised death, and none with
-/// nothing shown. [SubAction::Write 0x00743C70; CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AB3D4, 0x007AB3F8; a
-/// vanilla save of the elven ruins' skeletons]
+/// as ints [type, 0, 0, 0, 0, ability], object 3 the creator, flag 1 set for a raised death and flag 3 for a sync
+/// effect (a death whose script integer 0, its row, is above 0: a deathblow's), each on its own, and none with nothing
+/// shown. [SubAction::Write 0x00743C70; CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AAF4C..0x007AAF7F
+/// (`SetFlag(3, IsSync())`), 0x007AB3D4, 0x007AB3F8; CGameEffect::IsSync 0x00A653D0; a vanilla save of the elven ruins'
+/// skeletons]
 #[test]
 fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     let mut w = World::default();
@@ -127,7 +129,8 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     assert_eq!(sub.data.ints(), [FEIGN_DEATH, 0, 0, 0, 0, CONE_USE]);
     assert_eq!(sub.data.flags().iter().map(|f| *f != 0).collect::<Vec<_>>(), [false; 4]);
     assert_eq!(sub.data.objects()[3], c);
-    // A death: its flags clear until DEATH is raised, then [0, 1, 0, 1].
+    // A death that is no sync death (its script integer 0, the row, is 0): its flags clear until DEATH is raised, then
+    // flag 1 alone, [0, 1, 0, 0]. A sync death, a deathblow's (the row above 0), has flag 3 too, raised or not.
     let mut w = World::default();
     let c = idle(&mut w);
     let death = EffectData {
@@ -136,27 +139,26 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         ..ranked(1, 999, 0)
     };
     w.effects_mut(c).unwrap().push(death);
-    assert_eq!(
-        execute_effect_subaction(&w, c)
+    let flags = |w: &World| {
+        execute_effect_subaction(w, c)
             .unwrap()
             .data
             .flags()
             .iter()
             .map(|f| *f != 0)
-            .collect::<Vec<_>>(),
-        [false; 4],
-        "a death not raised yet"
-    );
-    let e = &mut w.effects_mut(c).unwrap()[0];
-    e.engine.set(crate::game::effects::death::DEATH_RAISED_MARK, 1);
-    let raised = execute_effect_subaction(&w, c)
-        .unwrap()
-        .data
-        .flags()
-        .iter()
-        .map(|f| *f != 0)
-        .collect::<Vec<_>>();
-    assert_eq!(raised, [false, true, false, true], "a raised death");
+            .collect::<Vec<_>>()
+    };
+    for (row, raised, written, case) in [
+        (0, 0, [false; 4], "a death not raised yet"),
+        (0, 1, [false, true, false, false], "a raised death"),
+        (1, 0, [false, false, false, true], "a sync death not raised yet"),
+        (1, 1, [false, true, false, true], "a raised sync death"),
+    ] {
+        let e = &mut w.effects_mut(c).unwrap()[0];
+        e.script.set(crate::game::effects::death::DEATH_ROW, row);
+        e.engine.set(crate::game::effects::death::DEATH_RAISED_MARK, raised);
+        assert_eq!(flags(&w), written, "{case}");
+    }
     // A command begun: its record takes the shown effect's type in int 0, whatever the command's own int 0
     // (`Commands::ExecuteEffectStart` 0x00742B70, `SetInteger(0, 0)` at 0x00742BE4).
     let mut w = World::default();

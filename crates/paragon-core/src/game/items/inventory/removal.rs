@@ -62,13 +62,16 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 /// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
     let (stack, infinite, owner) = game.world.item(item).map(|i| (i.stack, i.props.infinite, i.owner))?;
+    // `ItemLocation::RemoveItemFromItsLocation` (0x00762100): an unowned item has no location, so it is returned whole
+    // without splitting (0x00762127..0x00762140).
+    if owner == OBJECT_INVALID {
+        return Some((Some(item), stack));
+    }
     if let Removal::Part(n) = Removal::of(stack, infinite, n) {
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
         let set = equipment::set_of(game.world, owner, item);
         let copy = stacking::split_off(game, item, n);
-        if let Some(copy) = copy
-            && owner != OBJECT_INVALID
-        {
+        if let Some(copy) = copy {
             // The location's remove callback with the copy and the record's split byte (+0x30, 0x00761AB6; CALL EDX
             // at 0x00761AE4): the equipment's runs no on-unequip, the stack staying worn, only its ammunition step.
             equipment::equipment_on_item_removed(game, owner, copy, None, set);

@@ -632,3 +632,70 @@ fn an_equip_or_unequip_steps_the_quickbar_done_or_not() {
         assert_eq!(b.quickbar_cursor(hero), before + 1, "{name}");
     }
 }
+
+#[test]
+fn equip_move_respects_no_wrapper_check_and_displaces_occupant_after_equip_event() {
+    use std::sync::Arc;
+
+    use crate::game::items::NO_WRAPPER_CHECK;
+    use crate::scripting::commands::names::{COUNT_ITEMS_BY_TAG, INT_TO_STRING, PRINT_STRING};
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::Value::String as S;
+
+    // Without NO_WRAPPER_CHECK, equipping a sword into CHEST is refused; with NO_WRAPPER_CHECK it is allowed.
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let sword = b.loose("sword");
+    assert!(
+        b.with(|f| crate::game::items::equipment::equip_move(&mut f.game, c, sword, CHEST, ACTIVE))
+            .is_none()
+    );
+    let moved = b.with(|f| {
+        crate::game::items::inventory::with_flags(&mut f.game, NO_WRAPPER_CHECK, |game| {
+            crate::game::items::equipment::equip_move(game, c, sword, CHEST, ACTIVE)
+        })
+    });
+    assert_eq!(moved, Some(CHEST));
+    assert_eq!(b.slot(c, CHEST), Some(sword));
+
+    // When equipping over an occupant, the displaced item stays out of the backpack during EQUIP and lands there after.
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let old = b.loose("sword");
+    b.w.get_mut(old).unwrap().tag = "old".into();
+    let replacement = b.loose("sword");
+    b.w.get_mut(replacement).unwrap().tag = "new".into();
+    assert!(b.equip(c, old, MAIN, ACTIVE));
+    b.scripts.add(
+        "rec",
+        vec![
+            Op::Const(I(0)),
+            Op::Const(S(Arc::from("old"))),
+            Op::Const(O(c)),
+            Op::Action {
+                command: COUNT_ITEMS_BY_TAG,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+        ],
+    );
+    b.printed();
+    assert!(b.equip(c, replacement, MAIN, ACTIVE));
+    assert_eq!(
+        b.printed(),
+        ["0", "0"],
+        "displaced occupant not in backpack during UNEQUIP or EQUIP"
+    );
+    assert_eq!(b.slot(c, MAIN), Some(replacement));
+    assert!(
+        b.in_pack(c, old),
+        "displaced occupant placed in backpack after EQUIP returns"
+    );
+}

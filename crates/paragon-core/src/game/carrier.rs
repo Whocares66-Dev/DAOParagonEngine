@@ -28,6 +28,14 @@ pub trait CarrierHost {
     fn orientation(&self) -> Vec3;
     /// The length of an animation row's clip, where the creature has one loaded.
     fn clip(&self, world: &World, row: i32) -> Option<f32>;
+    /// Part of `CCObject::AnimationLength` (0x00694E50): the host's own nodes handed to
+    /// [`crate::animation::animation_length`] for a row on the creature, in seconds. The exe always has that length, 0
+    /// for a creature with no model (the test at 0x00694E56), which is what a host with no trees of its own answers.
+    /// A use times its conjure by it (`Commands::UseAbilityStart` 0x00743F50) and an attack its aim
+    /// (`QueueAimFireIfSeen` 0x007A4DD0).
+    fn animation_length(&self, _world: &World, _object: u32, _row: i32) -> f32 {
+        0.0
+    }
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
     /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
     /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
@@ -40,10 +48,12 @@ pub trait CarrierHost {
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32>;
     /// What is left of the stop clip's travel (`StopClipTravelLeft` 0x00A636B0), for the approach's goal tests.
     fn stop_left(&self, world: &World, object: u32) -> f32;
-    /// The movement controller given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at 0x007A5336, the
-    /// move target at 0x007A5345 and, for a creature not drawn, the step at 0x007A53D6), `drawn` and `ms` the
-    /// creature's.
-    fn turn_toward(&mut self, way: Vec3, drawn: bool, ms: f32);
+    /// The movement controller of `object` given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at
+    /// 0x007A5336 and, for a creature not drawn, the step at 0x007A53D6, on the frame read from `game`: the
+    /// controller's [`turn_toward_step`]), `drawn` and `ms` the creature's.
+    ///
+    /// [`turn_toward_step`]: crate::ai::movement::movement_controller::MovementController::turn_toward_step
+    fn turn_toward(&mut self, game: &Game<'_>, object: u32, way: Vec3, drawn: bool, ms: f32);
     /// The turn's goal let go (`ClearMoveTarget` at 0x007A53FC and `RequestStop` at 0x007A5403).
     fn turn_done(&mut self);
 
@@ -82,7 +92,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
         orientation.to_angle(),
         turning,
         |drawn, done| {
-            host.turn_toward(way, drawn, f.world.update_ms(object, host.ms()));
+            host.turn_toward(&*f, object, way, drawn, f.world.update_ms(object, host.ms()));
             if done {
                 host.turn_done();
             }
@@ -172,9 +182,6 @@ pub(crate) mod recorded {
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
             crate::game::cast::cast_command_seconds(self.step_ms)
         }
-        fn animation_length(&self, world: &World, _object: u32, row: i32) -> f32 {
-            self.clip(world, row).unwrap_or(0.0)
-        }
     }
 
     impl CarrierHost for Recorded {
@@ -196,6 +203,9 @@ pub(crate) mod recorded {
         fn clip(&self, _world: &World, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
         }
+        fn animation_length(&self, world: &World, _object: u32, row: i32) -> f32 {
+            self.clip(world, row).unwrap_or(0.0)
+        }
         fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {
             // The plays made before it are heard first, so the order asked is the order made.
             self.hear_plays(world, object);
@@ -207,7 +217,7 @@ pub(crate) mod recorded {
         fn stop_left(&self, _world: &World, _object: u32) -> f32 {
             0.0
         }
-        fn turn_toward(&mut self, way: Vec3, _drawn: bool, _ms: f32) {
+        fn turn_toward(&mut self, _game: &Game<'_>, _object: u32, way: Vec3, _drawn: bool, _ms: f32) {
             self.asked.push("turn_toward");
             // The controller's step, taken whole: the body faces the way asked.
             self.orientation = Some(Vec3::new(way.x, way.y, 0.0).normalized());

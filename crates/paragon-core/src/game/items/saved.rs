@@ -1,6 +1,6 @@
 //! An item as a save keeps it (issue #20), and an item restored from a save.
 
-use super::{ItemData, ItemProps, WEAPON_SLOTS, active_set};
+use super::{ItemData, ItemProps, WEAPON_SLOTS, active_set, resolve_set};
 use crate::game::Game;
 use crate::game::crafting;
 use crate::game::effects::visuals;
@@ -9,6 +9,7 @@ use crate::game::items::inventory;
 use crate::game::items::runes;
 use crate::game::items::stacking;
 use crate::game::items::worth;
+use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -99,8 +100,8 @@ fn merge_vars<T: Clone>(dst: &mut Vars<T>, src: &Vars<T>) {
 ///
 /// An item whose template of the exact saved name cannot be read (`CCItem::LoadTemplate` 0x00755820 failing, the
 /// cross-campaign lookup of the tables included) is deleted and nothing takes its place (0x007626C0); an empty name
-/// makes nothing. Left: the import-item-issues flag the exe raises then in character creation
-/// (`SaveLoadProxy::SetFlag_0x170` 0x006CBA90), which no import of Paragon's sets yet.
+/// makes nothing. A named item so lost in character creation raises the import page's warning (the exe's
+/// `SaveLoadProxy::SetFlag_0x170` 0x006CBA90 at 0x00762880, [`World::take_import_item_issues`]).
 pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
     let base_resref = saved.resref.to_ascii_lowercase();
     // `CCObject::LoadFromStruct` (0x00698ED0): the saved tag, the saved TemplateResRef where it is empty.
@@ -116,6 +117,9 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     } else {
         let Some(t) = game.tables.item_template(&base_resref) else {
             game.note(format!("restore: no template for item {}", saved.resref));
+            if !saved.resref.is_empty() {
+                mark_import_item_issue(game.world);
+            }
             return None;
         };
         let id = game.world.add_as(
@@ -212,6 +216,9 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     if let Some(damage) = saved.damaged {
         inventory::set_damaged(game, id, i32::from(damage));
     }
+    if let Some(standing) = game.world.standing_mut(id) {
+        standing.protection.plot = saved.plot;
+    }
     let s = game.world.script_state_mut(id)?;
     s.script = script;
     s.locals = locals;
@@ -237,6 +244,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             }
         }
         Holding::Slot { slot, set } => {
+            let set = resolve_set(game.world, owner, set);
             let in_active = set == active_set(game.world, owner) || !WEAPON_SLOTS.contains(&slot);
             let Some(c) = game.world.holdings_mut(owner) else {
                 return Some(id);
@@ -276,6 +284,35 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         }
     }
     Some(id)
+}
+
+/// The import page's item warning, raised and not yet shown: an item list's load lost a named item in character
+/// creation ([`mark_import_item_issue`]). The warning itself is the save and load proxy's ImportItemIssues (+0x170,
+/// [`crate::gui::views::SaveView::set_flag_0x170`]), which the interface holds outside the rules' world, so the load
+/// leaves this for the import's host to take ([`World::take_import_item_issues`]).
+#[derive(bevy_ecs::resource::Resource)]
+struct ImportItemIssue;
+
+/// What the item list's load does once a named item's template has failed to load and the item made for it is deleted
+/// (`ItemLocation::LoadItemList` 0x007626C0, the delete at 0x0076285E). In character creation
+/// (`CClientExoApp::GetGameMode` 0x005D5E70 at 0x00762868 answering 11, the `CMP EAX, 0xb` at 0x0076286D) the proxy's
+/// ImportItemIssues is raised (`SaveLoadProxy::SetFlag_0x170` 0x006CBA90 with 1 at 0x00762880); in any other mode
+/// nothing. An empty name never comes here: no item is made for it (the `size() > 0` before the `new`, which
+/// [`restore_item`] tests).
+fn mark_import_item_issue(world: &mut World) {
+    if world.game_mode_controller().mode() == GameMode::CharGen {
+        world.ecs_mut().insert_resource(ImportItemIssue);
+    }
+}
+
+impl World {
+    /// Whether an item list's load has lost a named item in character creation since this was last asked (the
+    /// template of its saved name failed to load, [`restore_item`]): asked once, it answers false until the next such
+    /// loss. An import's host asks after the import and raises the page's warning
+    /// ([`crate::gui::views::SaveView::set_flag_0x170`]).
+    pub fn take_import_item_issues(&mut self) -> bool {
+        self.ecs_mut().remove_resource::<ImportItemIssue>().is_some()
+    }
 }
 
 /// What a save keeps of the party's `Inventory` (the struct `Inventory::Load` 0x00740790 reads).
@@ -364,4 +401,62 @@ pub fn saved_property_vfx(effects: &[i32], properties: usize) -> Vec<i32> {
 /// exact `wstring::compare`), so a tag differing from the resref only in case is written as it is.
 pub fn tag_of(tag: &str, template: &str) -> String {
     if tag == template { String::new() } else { tag.to_owned() }
+}
+
+#[cfg(test)]
+mod import_item_issue_tests {
+    use super::{Holding, SavedItem, restore_item};
+    use crate::game::Game;
+    use crate::game_modes::game_mode_controller::NoHost;
+    use crate::gui::GameMode;
+    use crate::world::World;
+
+    /// Fixture: a saved item of a template no table holds (`Game::bare`'s tables hold none).
+    fn lost(resref: &str) -> SavedItem {
+        SavedItem {
+            resref: resref.into(),
+            stack: 1,
+            ..SavedItem::default()
+        }
+    }
+
+    /// A world in `mode` whose hero has had `saved` put back into its pack, and whether an item was made.
+    fn restored_in(mode: GameMode, saved: &SavedItem) -> (World, bool) {
+        let mut world = World::default();
+        world.set_game_mode(mode, false);
+        world.update_game_mode(&mut NoHost);
+        assert_eq!(world.game_mode_controller().mode(), mode, "fixture: the mode entered");
+        let hero = world.hero();
+        let made = restore_item(&mut Game::bare(&mut world), hero, saved, Holding::Pack).is_some();
+        (world, made)
+    }
+
+    /// When a named item's template fails to load in character creation, the item list's load shall raise the import
+    /// page's item warning, which is taken once. [`ItemLocation::LoadItemList` 0x007626C0: the delete at 0x0076285E,
+    /// `GetGameMode` answering 11 at 0x0076286D, `SaveLoadProxy::SetFlag_0x170` with 1 at 0x00762880]
+    #[test]
+    fn a_named_item_lost_in_character_creation_raises_the_import_warning_once() {
+        let (mut world, made) = restored_in(GameMode::CharGen, &lost("gone_item"));
+        assert!(!made, "no item takes the lost one's place");
+        assert!(world.take_import_item_issues());
+        assert!(!world.take_import_item_issues(), "taken: not raised again");
+    }
+
+    /// When a named item's template fails to load in any other mode, the load shall raise no warning. [the `JNZ` at
+    /// 0x00762870 past `SetFlag_0x170`]
+    #[test]
+    fn a_named_item_lost_outside_character_creation_raises_no_warning() {
+        let (mut world, made) = restored_in(GameMode::Explore, &lost("gone_item"));
+        assert!(!made);
+        assert!(!world.take_import_item_issues());
+    }
+
+    /// An entry with no template name makes no item and loads no template, so the load shall raise no warning even in
+    /// character creation. [0x007626C0: `name.size() > 0` before the item is made]
+    #[test]
+    fn an_entry_with_no_template_name_raises_no_warning() {
+        let (mut world, made) = restored_in(GameMode::CharGen, &lost(""));
+        assert!(!made);
+        assert!(!world.take_import_item_issues());
+    }
 }

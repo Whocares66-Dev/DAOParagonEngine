@@ -35,6 +35,7 @@ use crate::game::commands::Subaction;
 use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
 use crate::game::data_arrays::Object;
 use crate::math::Vec3;
+use crate::world::state::object::place::Place;
 
 /// Sub-action 42's type, the turn to a facing (`TurnStart` 0x00742200; a move to a location's last step too).
 pub(crate) const SUBACTION_TURN_FACING: u32 = 42;
@@ -107,13 +108,24 @@ pub(in crate::game::carry_out) fn turn_start(command: &CommandData) -> Vec<Entry
 
 /// One run of a turn step (`CSSubActionHandler::TurnToward` 0x007A51F0 behind 39, 40 or 42), the order the file's head
 /// gives: done within a degree, -8 for a creature forbidden to turn, else going on with the controller turning. A turn
-/// to an object gone, or of an owner that is no live creature, fails with -1 (`TurnToObject` 0x007A69E0 at 0x007A6A44).
+/// to an object gone, or of an owner that is dead (or no live creature for 39 and 40), fails with -1 (`TurnToObject`
+/// 0x007A69E0, `TurnToPoint` 0x007A6AF0, `Turn` 0x007A6BA0).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, turning: &mut Turning) -> Answer {
     let object = cx.object;
     let here = host.here();
     let way = match turning.toward {
-        Toward::Facing(way) => way,
-        Toward::Point(point) => turn_to_point_way(point, here),
+        Toward::Facing(way) => {
+            if cx.game.world.is_dead(object) {
+                return Answer::Failed(FAILED);
+            }
+            way
+        }
+        Toward::Point(point) => {
+            if cx.game.world.creature(object).is_none() || cx.game.world.creature_dead(object) {
+                return Answer::Failed(FAILED);
+            }
+            turn_to_point_way(point, here)
+        }
         Toward::Object(target) => match crate::game::combat::attack::turn_toward::turn_goal(cx.game, object, target) {
             Some(goal) => turn_to_object_way(goal, here),
             None => return Answer::Failed(FAILED),
@@ -125,8 +137,10 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
         Toward::Facing(_) | Toward::Point(_) => None,
     };
     let facing = host.parts().1.orientation.to_angle();
+    let combat_speed = host.combat_speed(cx.game.world);
     let ms = cx.update_ms as i32;
-    match crate::game::combat::attack::turn_toward::turn_toward(
+    let mut turned_orientation = None;
+    let result = crate::game::combat::attack::turn_toward::turn_toward(
         cx.game.world,
         cx.game.tables,
         object,
@@ -135,20 +149,210 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
         &mut turning.begun,
         |drawn, done| {
             let w = host.controller_mut();
+            // `SetMoveTarget` (the call at 0x007A5345, which the exe makes after the ask; the ask reads no move target,
+            // so the order between the two changes nothing).
             if target.is_some() {
                 w.take_move_target(target);
             }
-            w.turn_toward_update(drawn, way, ms);
+            turned_orientation = w.turn_toward_step(&*cx.game, object, way, drawn, ms, combat_speed);
             if done {
-                w.clear_move_target();
-                w.turning = None;
-            } else {
-                w.running = false;
+                w.turn_toward_done();
             }
         },
-    ) {
+    );
+    if let Some(orientation) = turned_orientation
+        && let Some(o) = cx.game.world.place_mut(object)
+    {
+        o.orientation = orientation;
+    }
+    match result {
         TurnRun::Disabled => Answer::Failed(TURN_DISABLED),
         TurnRun::Done => Answer::Done,
         TurnRun::Turning => Answer::GoingOn,
+    }
+}
+
+/// One run of a turn step for an object with no creature body (`Turn` 0x007A6BA0 and `TurnToward` 0x007A51F0's
+/// non-creature branch): sub-actions 39 and 40 require a creature and fail with -1; sub-action 42 checks
+/// `ForScript_IsDead`, calls `SetFacingAngle` (`CCPlaceable::SetFacingAngle` 0x0074BB10 for placeables,
+/// `CCObject::SetFacingAngle` 0x00699EB0 otherwise), and completes once within a degree.
+pub(super) fn run_object(game: &mut crate::game::Game<'_>, object: u32, turning: &mut Turning) -> Answer {
+    let Toward::Facing(way) = turning.toward else {
+        return Answer::Failed(FAILED);
+    };
+    if game.world.is_dead(object) {
+        return Answer::Failed(FAILED);
+    }
+    let Some(facing) = game.world.place(object).map(Place::facing) else {
+        return Answer::Failed(FAILED);
+    };
+    let mut set_angle = None;
+    let result = crate::game::combat::attack::turn_toward::turn_toward(
+        game.world,
+        game.tables,
+        object,
+        way,
+        facing,
+        &mut turning.begun,
+        |_, _| {
+            set_angle = Some(Vec3::new(way.x, way.y, 0.0).normalized().to_angle());
+        },
+    );
+    if let Some(angle) = set_angle {
+        if game.world.placeable(object).is_some() {
+            crate::world::objects::placeables::placeable_set_facing_angle(game.world, object, angle);
+        } else if let Some(place) = game.world.place_mut(object) {
+            place.set_facing(angle);
+        }
+    }
+    match result {
+        TurnRun::Disabled => Answer::Failed(TURN_DISABLED),
+        TurnRun::Done => Answer::Done,
+        TurnRun::Turning => Answer::GoingOn,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::movement::Motion;
+    use crate::game::carry_out::tests::Bare;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    fn step_turn(w: &mut World, host: &mut Bare, object: u32, turning: &mut Turning, ms: f32) -> Answer {
+        let mut f = crate::scripting::delivery::functions(w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object,
+            now: 0.0,
+            frame_ms: ms,
+            update_ms: ms,
+        };
+        run(&mut cx, host, turning)
+    }
+
+    /// An undrawn creature left in `Motion::Stopping` (after a banded walk) must finish its `Turn` cleanly instead
+    /// of deadlocking, write its new orientation to the world, clear its move target, and stop the controller.
+    #[test]
+    fn undrawn_turn_exits_stopping_and_stops_on_completion() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.0,
+        );
+        crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
+
+        let mut host = Bare::default();
+        host.controller.orientation = Vec3::Y;
+        host.controller.set_state(Motion::Stopping);
+        host.controller.take_move_target(Some(c));
+
+        let mut turning = Turning::facing(Vec3::X);
+        let mut done = false;
+        for _ in 0..40 {
+            if step_turn(&mut w, &mut host, c, &mut turning, 50.0) == Answer::Done {
+                done = true;
+                break;
+            }
+        }
+        assert!(done, "undrawn turn from Motion::Stopping must complete");
+        assert!(
+            host.controller.orientation.angle_between_unit_degrees(Vec3::X) <= 1.0,
+            "controller faced target: {:?}",
+            host.controller.orientation
+        );
+        assert_eq!(w.place(c).unwrap().orientation, host.controller.orientation);
+        assert_eq!(host.controller.move_target, None);
+        assert_eq!(host.controller.motion, Motion::Idle);
+        assert_eq!(host.controller.turning, None);
+    }
+
+    /// Dead creatures fail `Turn` (0x007A6BA0) and `TurnToPoint` (0x007A6AF0) with -1 instead of stalling.
+    #[test]
+    fn dead_creature_fails_turn_and_turn_to_point() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, true);
+        let mut host = Bare::default();
+        assert_eq!(
+            step_turn(&mut w, &mut host, c, &mut Turning::facing(Vec3::X), 50.0),
+            Answer::Failed(FAILED)
+        );
+        assert_eq!(
+            step_turn(&mut w, &mut host, c, &mut Turning::new(Toward::Point(Vec3::X)), 50.0),
+            Answer::Failed(FAILED)
+        );
+    }
+
+    /// Non-creature `Turn` calls `SetFacingAngle` (`CCPlaceable::SetFacingAngle` for placeables, immediate
+    /// `CCObject::SetFacingAngle` for other living objects) and rejects non-facing turns and dead owners.
+    #[test]
+    fn non_creature_turn_sets_facing_angle_and_completes() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        // Health 0 placeable is dead -> fails with -1.
+        assert_eq!(
+            run_object(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                p,
+                &mut Turning::facing(Vec3::X)
+            ),
+            Answer::Failed(FAILED)
+        );
+        w.placeable_mut(p).unwrap().durability.health = 10;
+        // TurnToPoint / TurnToObject fail with -1 on non-creatures.
+        assert_eq!(
+            run_object(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                p,
+                &mut Turning::new(Toward::Point(Vec3::X))
+            ),
+            Answer::Failed(FAILED)
+        );
+        let mut turning = Turning::facing(Vec3::X);
+        assert_eq!(
+            run_object(&mut crate::scripting::delivery::functions(&mut w).game, p, &mut turning),
+            Answer::GoingOn
+        );
+        assert!(w.placeable(p).unwrap().turning);
+        assert!((w.placeable(p).unwrap().turn_target - (-90.0)).abs() < 1e-3);
+        crate::world::objects::placeables::placeable_update_turn(&mut w, &crate::game::NoTables, p, 0.1);
+        assert_eq!(
+            run_object(&mut crate::scripting::delivery::functions(&mut w).game, p, &mut turning),
+            Answer::Done
+        );
+
+        // A waypoint (non-placeable living object: GetHealth() == 1) takes facing immediately and completes next step.
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let mut wp_turn = Turning::facing(Vec3::X);
+        assert_eq!(
+            run_object(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                wp,
+                &mut wp_turn
+            ),
+            Answer::GoingOn
+        );
+        assert!((w.place(wp).unwrap().facing() - (-90.0)).abs() < 1e-3);
+        assert_eq!(
+            run_object(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                wp,
+                &mut wp_turn
+            ),
+            Answer::Done
+        );
     }
 }

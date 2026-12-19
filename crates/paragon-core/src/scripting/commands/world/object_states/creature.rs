@@ -16,15 +16,13 @@ use crate::world::state::object::ObjectType;
 impl Functions<'_> {
     pub(crate) fn get_background_defaults_index(&self, m: &mut Machine) -> Result<(), String> {
         // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
-        // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
+        // party's hero set-up computes it (party/names.rs); -1 for anything not a creature or lacking stats.
         let o = m.pop_object()?;
-        // A creature without a stats object (no properties, the convention `set_hero` uses) leaves the result -1
-        // (`JZ` at 0x0066C548, the +0x7C4 attribute's Get answering null).
+        // Every `CCCreature` constructs `CCCreatureStats` (`CCCreature::InitMembers`); `CreatureProperties` starts
+        // empty until mutated, so check ECS component presence rather than `!is_empty()`.
         let world = &*self.game.world;
-        let v = if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
-            && world.properties(o).is_some_and(|p| !p.is_empty())
-        {
-            names::background_defaults_index(self.game.world, o)
+        let v = if world.creature(o).is_some() && world.properties(o).is_some() {
+            names::background_defaults_index(world, o)
         } else {
             -1
         };
@@ -146,5 +144,46 @@ impl Functions<'_> {
         );
         m.push(Value::Int(v));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::GET_BACKGROUND_DEFAULTS_INDEX;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::{call, world};
+    use crate::world::properties::set::CreatureProperties;
+    use crate::world::state::object::ObjectType;
+
+    /// `GetBackgroundDefaultsIndex` (0x0066C500) returns `race * 1000 + class * 100 + background` for a creature even
+    /// when its lazy `CreatureProperties` has never been mutated (`is_empty()`), and `-1` when the creature lacks
+    /// `CreatureProperties` or is not a creature.
+    #[test]
+    fn get_background_defaults_index_handles_unwritten_creature_properties() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let fresh = w.add(ObjectType::Creature, "fresh", "fresh", area, Vec3::ZERO);
+        assert!(w.properties(fresh).unwrap().is_empty());
+        assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(fresh)]), [I(0)]);
+
+        w.creature_mut(fresh).unwrap().identity.race = 3;
+        assert!(w.properties(fresh).unwrap().is_empty());
+        assert_eq!(
+            call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(fresh)]),
+            [I(3_000)]
+        );
+
+        let entity = w.entity_of(fresh).unwrap();
+        w.ecs_mut().entity_mut(entity).remove::<CreatureProperties>();
+        assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(fresh)]), [I(-1)]);
+
+        let plc = w.add(ObjectType::Placeable, "plc", "plc", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(plc)]), [I(-1)]);
+        assert_eq!(
+            call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(OBJECT_INVALID)]),
+            [I(-1)]
+        );
     }
 }

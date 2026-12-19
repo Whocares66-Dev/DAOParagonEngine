@@ -335,8 +335,8 @@ impl<'a> Offers<'a> {
                 if tacticsconditions::follower_ai(self.data, condition) == 0 {
                     return None;
                 }
-                let show_on_self = tacticsconditions::show_on_self_raw(self.data, condition)?;
-                if target == TARGET_SELF && show_on_self != 1 {
+                let show_on_self = tacticsconditions::show_on_self(self.data, condition)?;
+                if target == TARGET_SELF && !show_on_self {
                     return None;
                 }
                 let per_follower = tacticsconditions::generate_per_follower(self.data, condition)?;
@@ -351,10 +351,10 @@ impl<'a> Offers<'a> {
         if per_follower && !has_follower {
             return false;
         }
-        let Some(show_on_self) = tacticsconditions::show_on_self_raw(self.data, condition) else {
+        let Some(show_on_self) = tacticsconditions::show_on_self(self.data, condition) else {
             return false;
         };
-        target != TARGET_SELF || show_on_self == 1
+        target != TARGET_SELF || show_on_self
     }
 
     /// `PartyTactics::ListBaseConditions` (0x007AF570): each base condition of table 139 the follower AI may use, valid
@@ -653,5 +653,138 @@ mod tests {
         assert!(offers.commands(a, 3, 0).is_empty());
         assert!(!offers.command_valid(a, 3, 0, 19, 0, None));
         assert!(offers.targets(a).is_empty());
+    }
+
+    /// Build a V0.2 `.gda` matching shipped `tacticsconditions.gda`'s packed layout: 1-byte `U8` bool columns at
+    /// offsets 12 and 13 of a 16-byte row struct, followed by two `0xFF` alignment padding bytes.
+    fn packed_conditions_gda(rows: &[(i32, i32, i32, u8, u8)]) -> paragon_formats::gda::Table {
+        use paragon_formats::{gda, gff4};
+
+        let columns: [(&str, u16, u8, u32); 5] = [
+            ("ID", gff4::Type::S32 as u16, 1, 0),
+            ("FollowerAI", gff4::Type::S32 as u16, 1, 4),
+            ("ConditionBase", gff4::Type::S32 as u16, 1, 8),
+            ("GeneratePerFollower", gff4::Type::U8 as u16, 3, 12),
+            ("ShowOnSelf", gff4::Type::U8 as u16, 3, 13),
+        ];
+        let n = columns.len();
+        let row_size: u32 = 16;
+        let fields_at = 28 + 3 * 16;
+        let data_at = fields_at + (4 + n) * 12;
+
+        let mut out = Vec::new();
+        out.extend_from_slice(b"GFF V4.0PC  G2DAV0.2");
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&(data_at as u32).to_le_bytes());
+        let put_template = |buf: &mut Vec<u8>, label: &[u8; 4], count: usize, at: usize, size: u32| {
+            buf.extend_from_slice(label);
+            buf.extend_from_slice(&(count as u32).to_le_bytes());
+            buf.extend_from_slice(&(at as u32).to_le_bytes());
+            buf.extend_from_slice(&size.to_le_bytes());
+        };
+        put_template(&mut out, b"gtop", 2, fields_at, 8);
+        put_template(&mut out, b"colm", 2, fields_at + 24, 8);
+        put_template(&mut out, b"rows", n, fields_at + 48, row_size);
+
+        let put_field = |buf: &mut Vec<u8>, label: u32, kind: u16, flags: u16, offset: u32| {
+            buf.extend_from_slice(&label.to_le_bytes());
+            buf.extend_from_slice(&(u32::from(kind) | (u32::from(flags) << 16)).to_le_bytes());
+            buf.extend_from_slice(&offset.to_le_bytes());
+        };
+        let list_of = gff4::LIST | gff4::STRUCT;
+        put_field(&mut out, 10002, 1, list_of, 0);
+        put_field(&mut out, 10003, 2, list_of, 4);
+        put_field(&mut out, 10001, gff4::Type::U32 as u16, 0, 0);
+        put_field(&mut out, 10999, gff4::Type::U8 as u16, 0, 4);
+        for (i, &(_, kind, _, offset)) in columns.iter().enumerate() {
+            put_field(&mut out, gda::FIRST_CELL + i as u32, kind, 0, offset);
+        }
+
+        let columns_at = 8u32;
+        let rows_at = columns_at + 4 + 8 * n as u32;
+        out.extend_from_slice(&columns_at.to_le_bytes());
+        out.extend_from_slice(&rows_at.to_le_bytes());
+        out.extend_from_slice(&(n as u32).to_le_bytes());
+        for &(name, _, type_byte, _) in &columns {
+            out.extend_from_slice(&gda::hash(name).to_le_bytes());
+            out.extend_from_slice(&[type_byte, 0xFF, 0xFF, 0xFF]);
+        }
+        out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        for &(id, follower_ai, base, per_follower, show_on_self) in rows {
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&follower_ai.to_le_bytes());
+            out.extend_from_slice(&base.to_le_bytes());
+            out.extend_from_slice(&[per_follower, show_on_self, 0xFF, 0xFF]);
+        }
+        gda::Table::parse(out).expect("valid packed V0.2 GDA")
+    }
+
+    /// `PartyTactics::ListConditions` (0x007AEB50) reads `ShowOnSelf` through `GetBoolByRowId` (1-byte `u8` at a
+    /// non-4-byte-aligned struct offset in shipped `tacticsconditions.gda`). Reading 4 bytes via `m2da_int` sweeps in
+    /// `0xFF 0xFF` padding and the next row's `ID` (and runs past the buffer on the last row), breaking all Self rows.
+    #[test]
+    fn show_on_self_reads_single_byte_bool_at_unaligned_gda_offset() {
+        use crate::world::game::Data;
+        use paragon_formats::gda;
+
+        struct PackedData {
+            conditions: gda::Table,
+            fallback: crate::test_support::TableRows,
+        }
+
+        impl Data for PackedData {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+                if table == 137 {
+                    self.conditions.int_by_id(row, gda::hash(column))
+                } else {
+                    self.fallback.m2da_int(table, column, row, file)
+                }
+            }
+
+            fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+                if table == 137 {
+                    self.conditions.bool_by_id(row, gda::hash(column))
+                } else {
+                    self.fallback.m2da_bool(table, column, row)
+                }
+            }
+
+            fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+                if table == 137 {
+                    Some(self.conditions.row_count() as i32)
+                } else {
+                    self.fallback.m2da_rows(table, file)
+                }
+            }
+
+            fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+                if table == 137 {
+                    usize::try_from(index).ok().and_then(|i| self.conditions.int(i, 0))
+                } else {
+                    self.fallback.m2da_row_id(table, index, file)
+                }
+            }
+        }
+
+        // Row 1: ShowOnSelf = 1 (eligible on Self); Row 2: ShowOnSelf = 0 (hidden on Self);
+        // Row 3: final row with ShowOnSelf = 2 (non-zero byte normalizes to true, and 4-byte read reaches past EOF).
+        let gda = packed_conditions_gda(&[(1, 1, 1, 0, 1), (2, 1, 1, 0, 0), (3, 1, 4, 0, 2)]);
+        // Confirm the raw 4-byte int read suffers padding + next-row-ID bleed on row 1 and OOB on row 3.
+        assert_eq!(gda.int_by_id(1, gda::hash("ShowOnSelf")), Some(0x02FF_FF01));
+        assert_eq!(gda.int_by_id(3, gda::hash("ShowOnSelf")), None);
+
+        let (w, _, _, _) = party();
+        let data = PackedData {
+            conditions: gda,
+            fallback: tables(),
+        };
+        let offers = Offers::new(&w, &data);
+        assert_eq!(offers.conditions(1, 1), [(1, NamedFollower::NoFollower)]);
+        assert_eq!(
+            offers.conditions(1, 3),
+            [(1, NamedFollower::NoFollower), (2, NamedFollower::NoFollower)]
+        );
+        assert_eq!(offers.conditions(4, 1), [(3, NamedFollower::NoFollower)]);
+        assert_eq!(offers.base_conditions(1), [1, 4]);
     }
 }

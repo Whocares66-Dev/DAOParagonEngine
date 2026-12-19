@@ -502,7 +502,14 @@ fn activity_change(object: u32, active: bool) -> crate::world::state::effect_pic
 }
 
 /// When an object's activity changes, the world shall immediately hand the host the change, and hand nothing when it is
-/// set to what it is. [SetActive 0x00698CD0: 0x00698DE9; RemoveVisualEffects 0x006978C0: 0x006978D3]
+/// set to what it is. A deactivation hides the object (`SetVisible(0)`, 0x00698D87), and a hide that takes the object
+/// out of the scene resets its visual state (`ResetVisualState` 0x00696F50 from `SetVisible` 0x0069A950 and from
+/// `UpdateFade` 0x00695A90's hidden end): every visual effect held against it is destroyed, not stopped gracefully
+/// (`RemoveEffectsOfObject(id, false)` 0x0079EC20). In explore, with the hero controlled as a new world has it, the
+/// hide fades and that reset waits for the fade's end: the call hands the change of activity alone, by which the host
+/// ends the object's client effects at once (the deactivation's own `RemoveVisualEffects`). With nobody controlled the
+/// hidden creature's fade has nowhere to go (`GetFadeTargetAlpha` 0x00695A60 answers 1) and the hide's own fade step
+/// ends it, inside the call. [SetActive 0x00698CD0: 0x00698DE9; RemoveVisualEffects 0x006978C0: 0x006978D3]
 #[test]
 fn an_objects_change_of_activity_is_handed_to_the_host() {
     let mut w = World::default();
@@ -515,7 +522,7 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
     assert_eq!(w.visuals().activity(), [activity_change(c, false)], "made inactive");
     assert!(
         w.visuals().removals().is_empty(),
-        "its client effects end at once, not as a destroyed object's"
+        "its hide fades: its client effects end by the change of activity, its visual state reset at the fade's end"
     );
     assert_eq!(
         crate::rendering::lod_band::band(&w, c),
@@ -537,6 +544,18 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
     assert!(
         !w.visuals().activity().iter().any(|a| a.object == other),
         "another object's left alone"
+    );
+    // Nobody controlled: the hide's own fade step takes the creature out of the scene.
+    w.party_state_mut().selection.put(&[]);
+    w.set_active(other, false);
+    let reset = crate::world::state::effect_pictures::VfxRemoval {
+        object: other,
+        gracefully: false,
+    };
+    assert_eq!(
+        w.visuals().removals(),
+        [reset],
+        "out of the scene at once: its visual effects are destroyed, none stopped gracefully"
     );
 }
 

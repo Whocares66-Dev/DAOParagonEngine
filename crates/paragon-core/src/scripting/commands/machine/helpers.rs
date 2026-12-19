@@ -136,18 +136,22 @@ impl Functions<'_> {
     }
 
     /// Pops an event handle and a script name (resource or string), resolves empty names to `OBJECT_SELF`'s own script,
-    /// and dispatches the event via [`Self::hand_on`].
+    /// and dispatches the event via [`Self::hand_on`]. A null event handle returns without running scripts or
+    /// listeners (`CCObject::DeliverEventScript` 0x006985F0 returns at `if (!ev)`).
     pub(in crate::scripting::commands) fn dispatch_handle_event(
         &mut self,
         m: &mut Machine,
         resource: bool,
         label: &str,
     ) -> Result<(), String> {
-        let e = Self::pop_event(m)?;
+        let e = Self::pop_event_or_null(m)?;
         let raw = if resource {
             m.stack_pop_resource()?
         } else {
             m.pop_string()?
+        };
+        let Some(e) = e else {
+            return Ok(());
         };
         let stem = if resource {
             raw.split_once('.').map_or(&*raw, |(stem, _)| stem)

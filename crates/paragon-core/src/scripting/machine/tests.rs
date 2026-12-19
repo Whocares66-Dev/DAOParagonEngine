@@ -749,3 +749,193 @@ fn vector_operations_without_an_answer_pop_their_operands_and_go_on() {
         );
     }
 }
+
+/// `Op::AbortScript` (`0x35`, `VMOpcode::Stop` in `RunScriptChunk` `0x00A301B0`) returns 0 without popping the
+/// `-1` return sentinel, so `RunLoadedScript` (`0x00A31D00`) sees `levelBaseDepth != returnDepth` (`0x00A31DB9`)
+/// and truncates the stack back to entry height, keeping `left_balanced()` true and `return_integer()` none.
+#[test]
+fn abort_script_truncates_stack_and_preserves_balance() {
+    let mut host = TestHost::default();
+
+    // Case 1: multiple locals + SaveBp + nested JSR frame active when AbortScript executes.
+    let sub = [Op::Const(Value::Int(77)), Op::AbortScript, Op::Retn];
+    let mut ops = vec![
+        Op::Const(Value::Int(1)),
+        Op::SaveBp,
+        Op::Const(Value::Int(2)),
+        Op::Const(Value::Int(3)),
+        Op::Jsr(8), // jump over Jsr(6) + Retn(2) into `sub`
+        Op::Retn,
+    ];
+    ops.extend(sub);
+    let mut m = Machine::default();
+    m.run(&Arc::new(Script::assemble("aborts_nested", ops)), &mut host)
+        .unwrap();
+    assert!(m.stack().is_empty(), "stack truncated to entry height");
+    assert!(m.left_balanced());
+    assert_eq!(m.return_integer(), None);
+
+    // Case 2: single int on stack before AbortScript must NOT leak as return_integer().
+    let mut m = Machine::default();
+    m.run(
+        &Arc::new(Script::assemble(
+            "aborts_one_int",
+            vec![Op::Const(Value::Int(42)), Op::AbortScript, Op::Retn],
+        )),
+        &mut host,
+    )
+    .unwrap();
+    assert!(m.stack().is_empty());
+    assert!(m.left_balanced());
+    assert_eq!(m.return_integer(), None);
+
+    // Case 3: AbortScript inside a resumed STORE_STATE closure truncates back to the saved entry height.
+    let closure = [Op::Const(Value::Int(99)), Op::AbortScript, Op::Retn];
+    let closure_bytes: i32 = closure.iter().map(Op::encoded_size).sum::<u32>() as i32;
+    let mut ops_resume = vec![
+        Op::Const(Value::Int(10)),
+        Op::SaveBp,
+        Op::Const(Value::Int(20)),
+        Op::StoreState {
+            resume: 0x10,
+            bp: 4,
+            sp: 4,
+        },
+        Op::Jmp(6 + closure_bytes),
+    ];
+    ops_resume.extend(closure);
+    ops_resume.extend([Op::Action { command: 2, args: 0 }, Op::Retn]);
+    let mut m = Machine::default();
+    m.run(&Arc::new(Script::assemble("aborts_resume", ops_resume)), &mut host)
+        .unwrap();
+    let saved = host.saved.pop().unwrap();
+    let saved_len = saved.stack.len();
+    m.resume(saved, &mut host).unwrap();
+    assert_eq!(m.stack().len(), saved_len);
+}
+
+/// `Machine::run_as` preserves the caller's script name casing (`CVirtualMachine::LoadScript` `0x00A2DC10`) in
+/// both `Machine::script` and any reported `Error::script`, even when the cached `Script::name` is lowercased.
+#[test]
+fn run_as_preserves_caller_script_name_casing() {
+    let mut host = TestHost::default();
+    let ok_script = Arc::new(Script::assemble("lower_script", vec![Op::Retn]));
+    let mut m = Machine::default();
+    m.run_as(&ok_script, "Mixed_Script", &mut host).unwrap();
+    assert_eq!(m.script, "Mixed_Script");
+
+    let err_script = Arc::new(Script::assemble(
+        "lower_script",
+        vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(0)),
+            Op::Div(Pair::IntInt),
+            Op::Retn,
+        ],
+    ));
+    let err = m.run_as(&err_script, "Mixed_Script", &mut host).unwrap_err();
+    assert_eq!(err.script, "Mixed_Script");
+}
+
+/// `Machine::self_valid` defaults to `caller != OBJECT_INVALID` and supports explicit `set_self_valid` overrides
+/// matching `CVirtualMachine`'s separate `selfValid` flag (`0x00A31E70`).
+#[test]
+fn self_valid_defaults_to_caller_validity_and_respects_override() {
+    let mut m = Machine::default();
+    assert!(!m.self_valid());
+    m.caller = 7;
+    assert!(m.self_valid());
+    m.set_self_valid(false);
+    assert!(!m.self_valid());
+    m.caller = crate::scripting::value::OBJECT_INVALID;
+    m.set_self_valid(true);
+    assert!(m.self_valid());
+}
+
+/// OBJECT_SELF (CONST of an object, operand 0) pushes the run's object only where the run was given it as valid
+/// (`RunScriptChunk` 0x00A301B0: `val == 0 && selfValid[nestingLevel] == 1`), else -1 whatever the id.
+#[test]
+fn self_object_pushes_the_caller_only_while_self_is_valid() {
+    use crate::scripting::value::OBJECT_INVALID;
+
+    let script = Arc::new(Script::assemble("own", vec![Op::SelfObject, Op::Retn]));
+    let own = |caller: u32, valid: Option<bool>| {
+        let mut m = Machine {
+            caller,
+            ..Machine::default()
+        };
+        if let Some(valid) = valid {
+            m.set_self_valid(valid);
+        }
+        m.run(&script, &mut TestHost::default()).unwrap();
+        m.stack().to_vec()
+    };
+    assert_eq!(own(7, None), [Value::Object(7)]);
+    assert_eq!(own(7, Some(true)), [Value::Object(7)]);
+    assert_eq!(own(7, Some(false)), [Value::Object(OBJECT_INVALID)]);
+    assert_eq!(own(OBJECT_INVALID, Some(true)), [Value::Object(OBJECT_INVALID)]);
+}
+
+/// Vector/float division multiplies by `1.0f / s` (`Vector3::DivideScalar` `0x004D47E0`), and `EQUAL`/`NEQUAL`
+/// (`0x00A30A85..0x00A30C65`) reject invalid aux codes (`-636`), the vectors' 0x3A among them, and cleared tag-0 cells
+/// (`-648`).
+#[test]
+fn vector_divide_and_equality_aux_and_tag_zero_match_exe() {
+    let s = 49.0_f32;
+    let inv = 1.0_f32 / s;
+    let expected = [7.0_f32 * inv, 11.0_f32 * inv, 13.0_f32 * inv];
+    assert_ne!(
+        (7.0_f32 / s).to_bits(),
+        expected[0].to_bits(),
+        "test pair differs by 1 ULP"
+    );
+
+    let vf = run_ops(vec![
+        Op::Const(Value::Float(7.0)),
+        Op::Const(Value::Float(11.0)),
+        Op::Const(Value::Float(13.0)),
+        Op::Const(Value::Float(s)),
+        Op::Div(Pair::VectorFloat),
+        Op::Retn,
+    ])
+    .unwrap();
+    let fv = run_ops(vec![
+        Op::Const(Value::Float(s)),
+        Op::Const(Value::Float(7.0)),
+        Op::Const(Value::Float(11.0)),
+        Op::Const(Value::Float(13.0)),
+        Op::Div(Pair::FloatVector),
+        Op::Retn,
+    ])
+    .unwrap();
+    for (case, out) in [("vf", vf), ("fv", fv)] {
+        let bits: Vec<u32> = out.iter().map(|v| v.float().unwrap().to_bits()).collect();
+        assert_eq!(bits, expected.map(f32::to_bits), "{case}");
+    }
+
+    for bad_pair in [
+        Pair::IntFloat,
+        Pair::FloatInt,
+        Pair::VectorVector,
+        Pair::VectorFloat,
+        Pair::FloatVector,
+    ] {
+        let err = run_ops(vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(1)),
+            Op::Equal(bad_pair),
+            Op::Retn,
+        ])
+        .unwrap_err();
+        assert!(err.what.contains("-636"), "{bad_pair:?}: {err}");
+    }
+
+    let err = run_ops(vec![
+        Op::Const(Value::Engine(Engine::null(0))),
+        Op::Const(Value::Engine(Engine::null(0))),
+        Op::Equal(Pair::Structs(4)),
+        Op::Retn,
+    ])
+    .unwrap_err();
+    assert!(err.what.contains("-648"), "{err}");
+}

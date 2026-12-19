@@ -5,7 +5,6 @@ use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::sub_action_begin;
 use crate::game::commands::SUBACTION_ANIMATION;
 use crate::game::commands::animation::Blend;
-use crate::game::performing::CASTS;
 
 impl Casting {
     /// `CSSubActionHandler::UseAbility` (0x007A7440): one run of the use, sub-action 8. Its first, ABILITY_CAST_START
@@ -99,36 +98,27 @@ impl Casting {
         // PlayAnimation cancels the approach stop on its first run (0x007A4636).
         // Otherwise the stop clip can take the main slot back from this cast.
         host.drop_walk();
-        let clip = host.clip(game.world, cast_anim);
-        // The impact comes from the cast animation's own events (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
-        // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
-        // no projectile and no cooldown (Eluvian: Arcane Bolt as a mouse or a stone golem). Other rows
-        // load on demand and use the actor's step length below.
-        if clip.is_none() && host.plays_clips() && CASTS.contains(&cast_anim) {
-            host.say(format!(
-                "{now:.2} s: object {object} has no cast clip (row {cast_anim}) for ability {ability}: no impact"
-            ));
-            // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            self.phase = CastPhase::Done;
-            return Answer::Done;
-        }
-        // Use the actor's step length for both preloaded and on-demand clips (#304).
-        // Only the playing clip can deliver hits, including a mark at time zero.
+        // The impact comes from the cast animation's own events (0x007A7440, DAOLib dev/ABILITIES.md). The use adds
+        // sub-action 37 for any cast row but 0 (0x007A781A) and asks nothing of what the creature has loaded: the step
+        // length is the row's over the creature's own trees (#304), and the play is made whatever that length is
+        // (`PlayAnimation` 0x007A4390: `AnimationStepLength`, then `owner->Play`), so a clip no earlier play has loaded
+        // is loaded by this one and its marks are raised from it. A body whose trees have no node for the row has a
+        // step of -1 s: `Play` shows nothing (or the row's Replacement, `CCObject::Play` 0x0069B3D0) and the use ends
+        // below in this run with the cost paid and no impact, no projectile and no cooldown (Eluvian: Arcane Bolt as a
+        // mouse or a stone golem).
         let command = host.cast_command_seconds(game.world, object, cast_anim);
         *length_ms = (command * MS_PER_SECOND).round() as i32;
-        if clip.is_some() {
-            // PlayAnimation (0x007A45AA) follows any pause AttackEnd issued in this frame.
-            // Play starts root motion and records TransitionTo on the same body.
-            crate::animation::play::played(
-                game.world,
-                game.tables,
-                object,
-                cast_anim,
-                1.0,
-                Blend::DEFAULT.code(),
-                true,
-            );
-        }
+        // PlayAnimation (0x007A45AA) follows any pause AttackEnd issued in this frame.
+        // Play starts root motion and records TransitionTo on the same body.
+        crate::animation::play::played(
+            game.world,
+            game.tables,
+            object,
+            cast_anim,
+            1.0,
+            Blend::DEFAULT.code(),
+            true,
+        );
         host.say(format!(
             "{now:.2} s: object {object} casts ability {ability} for {command:.2} s"
         ));
@@ -143,5 +133,116 @@ impl Casting {
         // Whatever the creature has loaded: the use adds sub-action 37 with flag 3 for any cast row but 0 (0x007A781A),
         // and its time is the row's step length's.
         self.cast_phase(*length_ms <= 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::play::Played;
+    use crate::game::carrier::recorded::Recorded;
+    use crate::game::cast::MISSING_NODE_MS;
+    use crate::game::combat::ability::{AbilityRow, UseMoves};
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: a talent's cast row, one no figure loads when it is built (`performing::CASTS` has the spells' and the
+    /// shots' rows alone).
+    const TALENT_CAST_ROW: i32 = 2017;
+    /// Fixture: the row's step length over the caster's trees, and the same less its truncated fifth (0x007A44AE).
+    const STEP_MS: i32 = 1267;
+    const COMMAND_MS: i32 = 1014;
+
+    /// A caster in an area and its use past CAST_START and its stance, its cast row `TALENT_CAST_ROW`.
+    fn use_at_its_cast_clip(world: &mut World) -> (u32, Casting) {
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let caster = world.add(ObjectType::Creature, "caster", "", area, Vec3::ZERO);
+        let state = Casting {
+            command: 0,
+            ability: 1,
+            target: caster,
+            point: Vec3::ZERO,
+            vector: Vec3::ZERO,
+            item: OBJECT_INVALID,
+            row: AbilityRow {
+                cast_anim: TALENT_CAST_ROW,
+                ..AbilityRow::default()
+            },
+            reach: None,
+            melee: false,
+            moves: UseMoves {
+                approach: false,
+                turn: false,
+            },
+            conjure: 0.0,
+            conjure_effect: 0,
+            conjure_speed: 1.0,
+            stance: None,
+            turning: false,
+            aim_fire: false,
+            timeout: None,
+            phase: CastPhase::Stance,
+        };
+        (caster, state)
+    }
+
+    /// The rows core played on `object`, in order.
+    fn rows_played(world: &World, object: u32) -> Vec<i32> {
+        world
+            .told_iter::<Played>()
+            .filter(|p| p.object == object)
+            .map(|p| p.row)
+            .collect()
+    }
+
+    /// When a use reaches its cast clip, the use-ability command shall immediately play the cast row and time it by the
+    /// row's step length, whether or not the body has the row's clip loaded. [UseAbility 0x007A7440: sub-action 37
+    /// added for any row but 0 at 0x007A781A; PlayAnimation 0x007A4390: `owner->Play` after `AnimationStepLength`]
+    #[test]
+    fn a_cast_row_is_played_whether_or_not_its_clip_is_loaded() {
+        for loaded in [true, false] {
+            let mut world = World::default();
+            let (caster, mut state) = use_at_its_cast_clip(&mut world);
+            let mut host = Recorded {
+                clips: loaded.then_some((TALENT_CAST_ROW, 5.0)).into_iter().collect(),
+                step_ms: STEP_MS,
+                ..Recorded::default()
+            };
+            let mut length_ms = 0;
+            let answer = {
+                let mut f = crate::scripting::delivery::functions(&mut world);
+                state.cast_run(&mut f.game, &mut host, caster, 0, &mut length_ms)
+            };
+            assert_eq!(answer, Answer::GoingOn, "loaded {loaded}");
+            assert!(matches!(state.phase, CastPhase::Cast), "loaded {loaded}");
+            assert_eq!(length_ms, COMMAND_MS, "loaded {loaded}");
+            assert_eq!(rows_played(&world, caster), [TALENT_CAST_ROW], "loaded {loaded}");
+            assert!(host.asked.contains(&"drop_walk"), "loaded {loaded}");
+        }
+    }
+
+    /// If the caster's trees have no node for the cast row, then the use-ability command shall still hand the row to
+    /// the play call and end the use's step in that run. [PlayAnimation 0x007A4390: the play is not tested on the
+    /// length; RemainingMs 0x007A1AE0 answers 0 for a duration of 0 or less]
+    #[test]
+    fn a_cast_row_the_trees_lack_is_handed_to_the_play_and_ends_at_once() {
+        let mut world = World::default();
+        let (caster, mut state) = use_at_its_cast_clip(&mut world);
+        let mut host = Recorded {
+            step_ms: MISSING_NODE_MS,
+            ..Recorded::default()
+        };
+        let mut length_ms = 0;
+        let answer = {
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            state.cast_run(&mut f.game, &mut host, caster, 0, &mut length_ms)
+        };
+        assert_eq!(answer, Answer::Done);
+        assert!(matches!(state.phase, CastPhase::Done));
+        assert!(length_ms <= 0);
+        // With no host to say the body lacks the row, the play call takes it as had (`played`).
+        assert_eq!(rows_played(&world, caster), [TALENT_CAST_ROW]);
     }
 }

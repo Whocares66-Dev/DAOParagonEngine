@@ -56,8 +56,7 @@
 //! `f32` (`GetFloat` over an `f32` column), [`Kind::Bool`] a `bool` (`GetBool` over a `u8` column, true where the byte
 //! is not 0, 0x004EC4D0), [`Kind::Text`] a `String` (`GetString` over a `string` column). A column the exe reads with
 //! another getter than its file's type is read in the exe before it is declared (#169).
-//! `Bool via Float` keeps a port's float lookup and tests it for nonzero. `Int via HashedInt` keeps an integer
-//! lookup by hash. The install test checks the declared storage type in both cases.
+//! `Int via HashedInt` keeps an integer lookup by hash. The install test checks the declared storage type.
 //!
 //! **What a read answers where the cell is absent: the exe's, stated once.** A line says one of:
 //! - `absent V`: every exe reader of the column holds V where its getter answers false, by the value it stored first or
@@ -74,7 +73,7 @@
 //!
 //! **The trait under it.** The getters read through the [`Data`] trait's merged worksheet readers by ID (`ID`), so
 //! every expansion and DLC extension table is merged automatically. A declaration can use `via hash` / `via HashedInt`
-//! for a hashed lookup, or `via Float` for a float-stored boolean.
+//! for a hashed lookup.
 
 use crate::world::game::Data;
 
@@ -471,9 +470,6 @@ macro_rules! table {
     (@read Text $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_string(ID, $name, $row, "") };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, HashedInt) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
-    };
-    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident, Float) => {
-        $tables.m2da_float(ID, $name, $row, "").map(|v| v != 0.0)
     };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, hash) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)

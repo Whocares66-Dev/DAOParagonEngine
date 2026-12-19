@@ -27,6 +27,7 @@ use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::area_grids::AreaGrids;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::combat::CreatureData;
+use crate::math::Vec2;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{health_from_properties, set::CreatureProperties};
@@ -96,18 +97,22 @@ impl<'a, 's> StampComponentsItem<'a, 's> {
         })
     }
 
-    // SimulateDeath lifts the stamp in the death hook (0x006B3620). Inferred (#169): a later move
-    // while the effect is held also places none.
-    fn lying(&self) -> bool {
+    // Whether the creature is dead (`CCCreature::IsDead` 0x006A3660: `health <= 0` alone, independent of
+    // `SimulateDeath`). `CCCreature::PlaceObstacle` (0x006A3BC0) gates only on `!IsDead() && active`.
+    fn is_dead(&self) -> bool {
         health_from_properties(self.properties) <= 0
-            || self
-                .effects
-                .is_some_and(|e| crate::game::effects::death::has_simulate_death(e))
+    }
+
+    // Whether the creature holds a valid `EFFECT_TYPE_SIMULATE_DEATH` effect (`HasSimulateDeath` 0x0079FD80).
+    // `SEffectsHolder::OnDeath` (0x006B3620) lifts the obstacle once when applied (unless `DecayBehaviour == 2`).
+    fn has_simulate_death(&self) -> bool {
+        self.effects
+            .is_some_and(|e| crate::game::effects::death::has_simulate_death(e))
     }
 
     fn stamp(&self, personal_space: f32, soft: bool) -> Option<CreatureStamp> {
         CreatureStamp::place_obstacle(
-            self.lying(),
+            self.is_dead(),
             self.activity.is_some_and(|a| a.active),
             CreatureStamp {
                 position: self.place.position.xy(),
@@ -158,6 +163,10 @@ pub struct StampSync {
     rows: HashMap<i32, Row>,
     seen: HashSet<u32>,
     gone: Vec<u32>,
+    /// Living active creatures currently holding `SimulateDeath` (`0x0079FD80`), with their last observed
+    /// `(position, ghost)`. Preserves the one-shot lift performed by `SEffectsHolder::OnDeath` (`0x006B3620`) while
+    /// they stay put, while letting a subsequent move, ghost change, or stop run `PlaceObstacle` (`0x006A3BC0`).
+    simulated_death: HashMap<u32, (Vec2, bool)>,
 }
 
 impl StampSync {
@@ -210,17 +219,38 @@ pub fn sync_stamps<'a, 's>(
         let want = body.stamp(row.personal_space, soft);
         let placed = grid.creature_stamp(id).copied();
         let Some(want) = want else {
+            sync.simulated_death.remove(&id);
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts
-            // anyway and the IsDead gate refuses the new stamp. SetActive off lifts. The hook's DecayBehaviour test
-            // (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
+            // anyway and the IsDead gate refuses the new stamp. SetActive off lifts.
             let kept = row.decay == DECAY_KEPT
-                && body.lying()
+                && body.is_dead()
                 && placed.is_some_and(|p| p.position == body.place.position.xy());
             if placed.is_some() && !kept {
                 grid.lift_creature(id);
             }
             continue;
         };
+        if body.has_simulate_death() {
+            // `SEffectsHolder::OnDeath` (0x006B3620) lifts the obstacle once when `SimulateDeath` is applied, while
+            // `CCCreature::PlaceObstacle` (0x006A3BC0) gates only on `!IsDead() && active`: keep an unstamped
+            // creature unstamped while it stays put, and re-place it if a subsequent move, ghost change, or stop runs.
+            let state = (want.position, want.ghost);
+            let prev = sync.simulated_death.insert(id, state);
+            let re_place = stopped || prev.is_some_and(|p| p != state);
+            if placed.is_some() {
+                if CreatureStamp::placed_again(placed.as_ref(), &want, stopped) {
+                    grid.place_creature(id, want);
+                    placed_now += 1;
+                } else if grid.set_radius(id, row.personal_space) {
+                    placed_now += 1;
+                }
+            } else if re_place {
+                grid.place_creature(id, want);
+                placed_now += 1;
+            }
+            continue;
+        }
+        sync.simulated_death.remove(&id);
         // Placed again by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
         // When only PersonalSpace changed (e.g. shapeshift), `set_radius` cleanly lifts the old footprint and
         // re-stamps at the new radius without corrupting overlapping creatures' cells (fixing vanilla 0x00A62730,
@@ -232,6 +262,7 @@ pub fn sync_stamps<'a, 's>(
             placed_now += 1;
         }
     }
+    sync.simulated_death.retain(|id, _| sync.seen.contains(id));
     sync.gone
         .extend(grid.stamped_creatures().filter(|id| !sync.seen.contains(id)));
     for id in sync.gone.drain(..) {

@@ -38,6 +38,11 @@ pub struct MoveTweens {
     /// ([`Self::set_backward`]).
     forward: WeightTween,
     backward: WeightTween,
+    /// Exploring `walkb` leaf weight (`UpdateMotionWeights` 0x00A6B7A0 sets `walkb` to 1.0 when backing up).
+    walk_backward_leaf: WeightTween,
+    /// Combat strafe leaf weights (`UpdateStrafeWeights` 0x00A6B9B0: `[walkf, walkfl, walkfr, walkb, walkbl, walkbr]`),
+    /// each tweened at [`WEIGHT_RATE`].
+    strafe: [WeightTween; 6],
 }
 
 impl MoveTweens {
@@ -57,6 +62,24 @@ impl MoveTweens {
             right: WeightTween::at(w.right),
             forward: WeightTween::at(forward_weight),
             backward: WeightTween::at(backward_weight),
+            walk_backward_leaf: WeightTween::at(if backward { 1.0 } else { 0.0 }),
+            strafe: [WeightTween::default(); 6],
+        }
+    }
+
+    /// Initial strafe weights standing at `targets` (`UpdateStrafeWeights` 0x00A6B9B0 with `paramWalk = 1`,
+    /// `paramRun = 0`).
+    pub fn at_strafe(backward: bool, targets: [f32; 6]) -> Self {
+        let (forward_weight, backward_weight) = walk_direction_targets(backward);
+        Self {
+            run: WeightTween::at(0.0),
+            straight: WeightTween::at(targets[0]),
+            left: WeightTween::at(0.0),
+            right: WeightTween::at(0.0),
+            forward: WeightTween::at(forward_weight),
+            backward: WeightTween::at(backward_weight),
+            walk_backward_leaf: WeightTween::at(targets[3]),
+            strafe: targets.map(WeightTween::at),
         }
     }
 
@@ -74,6 +97,35 @@ impl MoveTweens {
     /// `paramWalkForward` and `paramWalkBackward` as the tree has them now.
     pub fn walk_direction(&self) -> (f32, f32) {
         (self.forward.weight(), self.backward.weight())
+    }
+
+    /// Part of `MovementAnimController::UpdateMotionWeights` (0x00A6B7A0): sets the exploring `walkb` leaf weight at
+    /// [`WEIGHT_RATE`].
+    pub fn set_walk_backward_leaf(&mut self, weight: f32) {
+        self.walk_backward_leaf.set_weight(weight, WEIGHT_RATE);
+    }
+
+    /// Current exploring `walkb` leaf weight.
+    pub fn walk_backward_leaf(&self) -> f32 {
+        self.walk_backward_leaf.weight()
+    }
+
+    /// `MovementAnimController::UpdateStrafeWeights` (0x00A6B9B0): tweens only the active direction's three strafe
+    /// leaves (`0..3` forward, `3..6` backward), `paramWalk` to 1 (`paramRun` to 0), and
+    /// `paramWalkForward`/`paramWalkBackward`, all at [`WEIGHT_RATE`]. Leaves of the opposite direction hold their
+    /// existing weights under their fading parent group.
+    pub fn set_strafe(&mut self, backward: bool, targets: [f32; 6]) {
+        self.run.set_weight(0.0, WEIGHT_RATE);
+        self.set_backward(backward);
+        let range = if backward { 3..6 } else { 0..3 };
+        for i in range {
+            self.strafe[i].set_weight(targets[i], WEIGHT_RATE);
+        }
+    }
+
+    /// Current tweened strafe leaf weights `[walkf, walkfl, walkfr, walkb, walkbl, walkbr]`.
+    pub fn strafe_weights(&self) -> [f32; 6] {
+        self.strafe.map(|t| t.weight())
     }
 
     /// The controller's `SetNodeWeight`s of a frame at [`WEIGHT_RATE`]: `paramRun` always, `runf` where the move is
@@ -99,6 +151,10 @@ impl MoveTweens {
         self.right.update(dt);
         self.forward.update(dt);
         self.backward.update(dt);
+        self.walk_backward_leaf.update(dt);
+        for leaf in &mut self.strafe {
+            leaf.update(dt);
+        }
         self.weights()
     }
 
@@ -191,6 +247,9 @@ impl<N> MovementAnimController<N> {
         if let Some(w) = self.weights.as_mut() {
             w.set(run, straight, lean);
             w.set_backward(backward);
+            if backward {
+                w.set_walk_backward_leaf(1.0);
+            }
         } else {
             let (left, right) = lean.unwrap_or((NO_LEAN, NO_LEAN));
             self.weights = Some(MoveTweens::at_facing(
@@ -203,6 +262,31 @@ impl<N> MovementAnimController<N> {
                 backward,
             ));
         }
+    }
+
+    /// Part of `MovementAnimController::UpdateStrafeWeights` (0x00A6B9B0): updates the active direction's strafe leaf
+    /// tweens and parent walk-direction tweens at [`WEIGHT_RATE`].
+    pub fn set_strafe_weights(&mut self, backward: bool, targets: [f32; 6]) {
+        if let Some(w) = self.weights.as_mut() {
+            w.set_strafe(backward, targets);
+        } else {
+            self.weights = Some(MoveTweens::at_strafe(backward, targets));
+        }
+    }
+
+    /// Current tweened strafe leaf weights `[walkf, walkfl, walkfr, walkb, walkbl, walkbr]`.
+    pub fn strafe_weights(&self) -> [f32; 6] {
+        self.weights.as_ref().map_or([0.0; 6], MoveTweens::strafe_weights)
+    }
+
+    /// Current exploring `walkb` leaf weight.
+    pub fn walk_backward_leaf(&self) -> f32 {
+        self.weights.as_ref().map_or(0.0, MoveTweens::walk_backward_leaf)
+    }
+
+    /// Current `(paramWalkForward, paramWalkBackward)` group weights.
+    pub fn walk_direction(&self) -> (f32, f32) {
+        self.weights.as_ref().map_or((1.0, 0.0), MoveTweens::walk_direction)
     }
 
     /// The movement tree's weights now, none while zeroed.

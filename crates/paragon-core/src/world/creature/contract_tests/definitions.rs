@@ -119,6 +119,7 @@ fn a_depletables_regeneration_ids_are_its_rows() {
     assert_eq!(rate_ids(&w, c, 4), (Some(0), Some(0)), "a row with none");
     let (mut w, area) = world_from_tables(&heroic_stats(), true);
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+    crate::gui::quickbar::ensure_party_data(&mut w, c);
     set(&mut w, c, 1002, BASE, 3.0);
     assert_eq!(
         rate_ids(&w, c, 1002),
@@ -150,7 +151,15 @@ fn heroic_stats_are_properties_from_1000_and_the_party_wide_set_from_2000() {
     for case in cases {
         let (mut w, area) = world_from_tables(&heroic_stats(), case.hero == SetUp);
         let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+        crate::gui::quickbar::ensure_party_data(&mut w, c);
         assert_eq!(class(&mut w, c, case.id), case.class, "{}", case.name);
+    }
+
+    // Outside the pool, heroic ids 1000..1999 are absent (`GetCreaturePropertyType` answers 0).
+    let (mut w, area) = world_from_tables(&heroic_stats(), true);
+    let npc = template_creature(&mut w, area, 0, Vec3::ZERO);
+    for id in 1000..=1002 {
+        assert_eq!(class(&mut w, npc, id), 0, "non-party creature has no heroic stat {id}");
     }
 
     // The hero set up after the tables were read: the party-wide rows read at the next read of the tables.
@@ -177,6 +186,7 @@ fn heroic_and_party_wide_properties_take_their_rows_limits_and_link() {
     for case in cases {
         let (mut w, area) = world_from_tables(&heroic_stats(), true);
         let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+        crate::gui::quickbar::ensure_party_data(&mut w, c);
         set(&mut w, c, case.written.0, BASE, case.written.1);
         assert_eq!(get(&mut w, c, case.read, TOTAL), case.total, "{}", case.name);
     }
@@ -259,6 +269,7 @@ fn clearing_the_properties_puts_each_own_one_back_to_its_default() {
     for case in cases {
         let (mut w, area) = defaults_world();
         let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+        crate::gui::quickbar::ensure_party_data(&mut w, c);
         for (kind, v) in [BASE, MODIFIER, CURRENT].into_iter().zip(case.written) {
             set(&mut w, c, case.id, kind, v);
         }
@@ -266,4 +277,27 @@ fn clearing_the_properties_puts_each_own_one_back_to_its_default() {
         let after = [BASE, MODIFIER, CURRENT].map(|kind| get(&mut w, c, case.id, kind));
         assert_eq!(after, case.after, "{}", case.name);
     }
+}
+
+/// When `properties.gda` definitions are installed after a creature already modified one property under the
+/// tableless defaults, untouched properties keep their new row's default while explicitly modified properties keep
+/// their written values.
+#[test]
+fn installing_property_definitions_preserves_defaults_for_unmodified_properties() {
+    let mut w = World::default();
+    let hero = w.hero();
+    w.set_property_value(hero, STR, crate::world::properties::BASE, 15.0);
+    w.set_property_rows(
+        [
+            (STR, row(Kind::Attribute, 10.0, 100.0, 0)),
+            (DEX, row(Kind::Attribute, 10.0, 100.0, 0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    assert_eq!(w.property(hero, STR, crate::world::properties::BASE), 15.0);
+    assert_eq!(w.property(hero, DEX, crate::world::properties::BASE), 10.0);
+    let saved = write_to_save(&w, w.properties(hero).unwrap(), true);
+    let own_ids: Vec<i32> = saved.own.iter().map(|s| s.index).collect();
+    assert_eq!(own_ids, [STR]);
 }

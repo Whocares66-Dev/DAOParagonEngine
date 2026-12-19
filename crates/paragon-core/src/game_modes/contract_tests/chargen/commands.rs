@@ -25,9 +25,11 @@ fn start_char_gen_asks_for_creation_only_for_a_creature() {
 }
 
 /// When a script asks a creature's background defaults row, the script commands shall immediately answer race * 1000 +
-/// class * 100 + background, or -1 for a creature without stats or an id of no creature. [GetBackgroundDefaultsIndex
-/// 0x0066C500: 0x0066C50C, GetCreatureById 0x005D58C0, 0x0066C539, 0x0066C548, ForScript_GetBackgroundDefaultsIndex
-/// 0x0071BE90 at 0x0066C54C, 0x0066C55A]
+/// class * 100 + background, or -1 for a creature without stats or an id of no creature. Every creature is made with
+/// its stats (`CCCreature::InitMembers` news its `CCCreatureStats`), so one whose stats nothing has written yet answers
+/// its row of zeroes, 0, and only one with no stats object at all answers -1. [GetBackgroundDefaultsIndex 0x0066C500:
+/// 0x0066C50C, GetCreatureById 0x005D58C0, 0x0066C539, 0x0066C548, ForScript_GetBackgroundDefaultsIndex 0x0071BE90 at
+/// 0x0066C54C, 0x0066C55A]
 #[test]
 fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
     struct Case<'a> {
@@ -42,7 +44,13 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
     let mut w = world();
     let hero = w.hero();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let fresh = w.add(ObjectType::Creature, "fresh", "fresh", area, Vec3::ZERO);
     let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
+    // The creature's stats object taken away: the null `CCCreatureStats*` the command tests at 0x0066C548.
+    assert!(
+        w.remove_part::<crate::world::properties::set::CreatureProperties>(bare)
+            .is_some()
+    );
     let made = w.add(ObjectType::Creature, "made", "made", area, Vec3::ZERO);
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [made, thing] {
@@ -56,6 +64,7 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
 
     let cases = [
         row("a creature with stats", made, 3_205),
+        row("a creature whose stats nothing has written", fresh, 0),
         row("a creature without stats", bare, -1),
         row("a placeable with the properties", thing, -1),
         row("no object", OBJECT_INVALID, -1),

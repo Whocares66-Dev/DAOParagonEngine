@@ -128,7 +128,7 @@ pub fn controlled(party: &crate::game::party::PartyData) -> u32 {
 /// `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), the GUI system's, is told the host
 /// ([`SelectionChanged`]), which carries it out on the screens' creature in the order told. The selected flags (+0xB70)
 /// it writes are read from the selection; the `SelectedChar` token (0x00637420) is the controlled creature, read live.
-fn on_selection_changed(world: &mut World) {
+pub(crate) fn on_selection_changed(world: &mut World) {
     let current = selection(world);
     let first = current.first().copied().unwrap_or(OBJECT_INVALID);
     set_controlled(world, first);

@@ -145,6 +145,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
 /// occupied slot is left in no place, lost; here it goes into the follower's backpack as `Equip`'s does.
 pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
     // [`equip`] has found the item.
+    let bypass = game.world.inventory_flags().0 & NO_WRAPPER_CHECK != 0;
     let mask = bitm_base::equippable_slots(game.tables, game.world.item(item)?.base_item);
     let active = active_set(game.world, creature);
     let (slot, set) = if slot == SLOT_INVALID {
@@ -152,7 +153,7 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
         // record carries the equipment's active set (0x00797F2B), not the set asked for.
         find_location_for(game, creature, item)?
     } else {
-        if !(0..32).contains(&slot) || mask & (1 << slot) == 0 {
+        if !(0..32).contains(&slot) || (!bypass && mask & (1 << slot) == 0) {
             return None;
         }
         // Improvement over the exe. EquipmentSet (0x0080D390) has only the three weapon slots.
@@ -173,25 +174,24 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
     // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
     // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
     // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
-    if game.world.inventory_flags().0 & NO_WRAPPER_CHECK == 0
-        && can_equip_item_in_slot(game, creature, item, slot) != EQUIP_OK
-    {
+    if !bypass && can_equip_item_in_slot(game, creature, item, slot) != EQUIP_OK {
         return None;
     }
     inventory::take_item(game, item); // RemoveItemFromItsLocation, CALL at 0x00762AC5
+    // Displaced occupant or partial-merge remainder; moved to backpack after `OnItemAdded` and `EQUIP` return
+    // (`MoveItemsTo(backpack)` at 0x006BCA5D).
+    let mut displaced = None;
     // The item the add ends with is either a stack it merged into or the item placed.
     let added = 'add: {
         if let Some(occupant) = in_slot(game.world, creature, slot, set) {
-            if merged_into_occupant(game, creature, item, occupant) {
+            if let Some(remainder) = merged_into_occupant(game, item, occupant) {
+                displaced = remainder;
                 break 'add occupant;
             }
-            // The occupant taken out whole and put out (`Remove(occupant, -1)`, 0x007624EB..0x00762539).
+            // The occupant taken out whole and put on the move's displaced list (`Remove(occupant, -1)`,
+            // 0x007624EB..0x00762539).
             inventory::take_item(game, occupant);
-            if is_made(game.world, occupant) {
-                inventory::for_script_destroy_object(game, occupant, 0);
-            } else {
-                inventory::add_to_location(game, occupant, creature);
-            }
+            displaced = Some(occupant);
         }
         let in_active = set == active;
         let o = game.world.holdings_mut(creature)?;
@@ -231,6 +231,15 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
     // slot 7 (0x00762589).
     equipment_on_item_added_ammunition(game, creature, added, set);
     owner_told::creature_item_added(game, creature, added);
+    if let Some(occupant) = displaced
+        && game.world.item(occupant).is_some_and(|i| i.owner == OBJECT_INVALID)
+    {
+        if is_made(game.world, occupant) {
+            inventory::for_script_destroy_object(game, occupant, 0);
+        } else {
+            inventory::add_to_location(game, occupant, creature);
+        }
+    }
     Some(slot)
 }
 
@@ -238,21 +247,21 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
 /// an arriving item that stacks onto what the slot holds (`CanStack` 0x0076232E, `MergeStack` 0x0076233E), arrows
 /// equipped onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is asked its
 /// destroy (its slot 0x198 with 0 at 0x00762354); merged in part, the rest goes on the move's list of items put out
-/// (0x007623E1), which goes into the wearer's backpack. Either way the equipment's hook is told of the stack with the
-/// record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the stack is worn already)
-/// and only its ammunition step. Whether the item merged.
-fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant: u32) -> bool {
+/// (0x007623E1), which goes into the wearer's backpack after `OnItemAdded`. Either way the equipment's hook is told of
+/// the stack with the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the stack
+/// is worn already) and only its ammunition step. Answers `Some(remainder)` when merged, `None` when refused.
+fn merged_into_occupant(game: &mut Game<'_>, item: u32, occupant: u32) -> Option<Option<u32>> {
     if game.world.inventory_flags().0 & NO_MERGE != 0 {
-        return false;
+        return None;
     }
     match stacking::merge_stack(game.world, game.tables, occupant, item) {
-        Merge::Refused => return false,
+        Merge::Refused => None,
         Merge::Whole => {
             inventory::for_script_destroy_object(game, item, 0); // 0x00762354
+            Some(None)
         }
-        Merge::Part => _ = inventory::move_into(game, item, creature),
+        Merge::Part => Some(Some(item)),
     }
-    true
 }
 
 /// `CCCreature::Unequip(item)` (0x006B7690) on `creature`, under the global flags 0x42 for the call (no inventory
@@ -328,11 +337,21 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
         let Some(item) = game.world.holdings_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
             continue;
         };
+        // `RemoveItemFromItsLocation` (0x00762100) detaches the weapon and runs `OnItemUnequipped`
+        // before `TryAddItem` stows it into the previous weapon set (0x007978A8..0x0079791D).
         remove_stats(game, creature, item);
-        if let Some(o) = game.world.holdings_mut(creature) {
-            o.weapon_sets.insert((now, slot), item);
+        if let Some(i) = game.world.item_mut(item) {
+            i.owner = OBJECT_INVALID;
         }
         equip_event(game, EVENT_UNEQUIP, creature, item, slot);
+        if game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
+            if let Some(o) = game.world.holdings_mut(creature) {
+                o.weapon_sets.insert((now, slot), item);
+            }
+            if let Some(i) = game.world.item_mut(item) {
+                i.owner = creature;
+            }
+        }
     }
     for slot in WEAPON_SLOTS {
         let Some(item) = game

@@ -38,50 +38,38 @@ impl Functions<'_> {
         let Some(kind) = self.game.world.object(o).map(|x| x.kind) else {
             return Ok(());
         };
-        if kind == ObjectType::Creature {
+        if kind == ObjectType::Creature && safe {
             // The safe form of a creature in no area does nothing (`CCObject::Area` null, 0x0065558E).
-            if safe && self.game.world.area(o).is_none() {
+            let Some(area) = self.game.world.area(o) else {
                 return Ok(());
-            }
-            if safe {
-                p = follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
-            }
+            };
+            p = follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
             // GetSafeLocation within 5 m, reachable 1, snap 1, creatureCheck 1, from radius 0; only its answer 1 places
-            // the creature, before RemoveSyncEffects (0x00655643).
-            let found = safe
-                .then(|| {
-                    let grid = self
-                        .game
-                        .world
-                        .area(o)
-                        .and_then(|area| self.game.world.area_grids().get(area));
-                    let ask = SafeLocationAsk {
-                        min_radius: 0.0,
-                        max_radius: SAFE_POSITION_REACH,
-                        reachable: true,
-                        snap: true,
-                    };
-                    let probe = placement::safe_probe(self.game.world, self.game.tables, o, true);
-                    self.game.tables.get_safe_location(grid, p, ask, &probe)
-                })
-                .flatten();
-            match found {
-                Some(placement::SafeSearch::Found(spot)) => {
-                    p = spot;
-                    // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
-                    sync_pair::remove_sync_effects(&mut self.game, o);
-                    // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and
-                    // `StopPartnerRate` at 0x0065565D, before `RootMotion::Reset`.
-                    sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
-                    sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
-                    // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
-                    // every other SetPosition do not.
-                    if let Some(c) = self.game.world.creature_mut(o) {
-                        c.root_motion.reset();
-                    }
-                }
-                Some(_) => return Ok(()),
-                None => {}
+            // the creature, before RemoveSyncEffects (0x00655643). Without a walk grid (`None`), `GetSafeLocation`
+            // answers 0 and leaves the creature unmoved.
+            let grid = self.game.world.area_grids().get(area);
+            let ask = SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: SAFE_POSITION_REACH,
+                reachable: true,
+                snap: true,
+            };
+            let probe = placement::safe_probe(self.game.world, self.game.tables, o, true);
+            let Some(placement::SafeSearch::Found(spot)) = self.game.tables.get_safe_location(grid, p, ask, &probe)
+            else {
+                return Ok(());
+            };
+            p = spot;
+            // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
+            sync_pair::remove_sync_effects(&mut self.game, o);
+            // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and
+            // `StopPartnerRate` at 0x0065565D, before `RootMotion::Reset`.
+            sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
+            sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
+            // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
+            // every other SetPosition do not.
+            if let Some(c) = self.game.world.creature_mut(o) {
+                c.root_motion.reset();
             }
         }
         // Both SetPosition calls pass force 0 (PUSH 0x0 at 0x00655676 and 0x0065568F; CALL 0x0065567F and
@@ -239,5 +227,44 @@ impl Functions<'_> {
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::SET_POSITION;
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::{call_counted, world};
+    use crate::world::state::object::ObjectType;
+
+    /// `SetPosition` (0x006554B0) with `bSafePosition = TRUE` leaves the creature unmoved (and preserves root motion
+    /// and sync rates) when `Data::get_safe_location` returns `None` (missing walk grid), rather than falling through
+    /// to unsafe placement.
+    #[test]
+    fn safe_set_position_does_not_move_when_get_safe_location_returns_none() {
+        let (mut w, area) = world();
+        let start = Vec3::new(2.0, 2.0, 0.0);
+        let target = Vec3::new(9.0, 9.0, 1.0);
+        let c = w.add(ObjectType::Creature, "c", "c", area, start);
+        let partner = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(3.0, 2.0, 0.0));
+        w.creature_mut(c).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
+        for (owner, other) in [(c, partner), (partner, c)] {
+            let record = w.sync_align_mut(owner).unwrap().record_mut();
+            record.creature = Some(other);
+            record.rate = 1.0;
+        }
+        w.sync_align_mut(c).unwrap().partner = Some(partner);
+
+        let safe_cells = [O(c), F(target.z), F(target.y), F(target.x), I(1)];
+        call_counted(&mut w, c, SET_POSITION, &safe_cells, 3);
+        assert_eq!(w.place(c).unwrap().position, start);
+        assert!(w.creature(c).unwrap().root_motion.is_root_motion_clip_held());
+        assert!(w.sync_rate_runs(c));
+        assert!(w.sync_rate_runs(partner));
+
+        let plain_cells = [O(c), F(target.z), F(target.y), F(target.x), I(0)];
+        call_counted(&mut w, c, SET_POSITION, &plain_cells, 3);
+        assert_eq!(w.place(c).unwrap().position, target);
     }
 }

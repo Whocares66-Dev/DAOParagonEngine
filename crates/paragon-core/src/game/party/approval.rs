@@ -14,7 +14,11 @@ pub(crate) const APPROVAL: i32 = 100;
 pub struct ApprovalRecord {
     pub follower: u32,
     pub approval: i32,
-    /// The description's string reference, none until `SetFollowerApprovalDescription` gives one.
+    /// The description's string reference, none until `SetFollowerApprovalDescription` gives one. The exe's `Desc` is
+    /// a whole `LocString`, a string reference with a text of its own beside it; a script gives a reference alone
+    /// (0x00631290 is handed one made from a string id), so only a save's record can have the text. It is not held
+    /// here: a save written over the one loaded keeps it beside the reference it came with (`paragon_formats::save`'s
+    /// `approval_desc_text`).
     pub description: Option<u32>,
 }
 

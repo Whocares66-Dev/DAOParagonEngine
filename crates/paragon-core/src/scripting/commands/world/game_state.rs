@@ -3,8 +3,10 @@
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings::{msvc_fixed, string_left};
 use crate::scripting::value::Value;
 use crate::world::game::SCRIPT_LOG_CHANNEL;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 /// The microseconds of a millisecond, by which the real clock's reading is made `GetTickCount`'s unit.
@@ -20,18 +22,19 @@ const MICROSECONDS_PER_MS: i64 = 1000;
 )]
 impl Functions<'_> {
     pub(crate) fn command_to_string(&self, m: &mut Machine) -> Result<(), String> {
-        // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters;
-        // `ForScript_FloatToString` 0x004C2B80), an object as its tag (the `CCObject`'s +0xB8 string, read at
+        // ToString 0x00668F30: an int as "%ld", a float as MSVC CRT "%f" (six decimals, cut at 30 UTF-16 units;
+        // `ECString::FloatToWide` 0x004C2B80), an object as its tag (the `CCObject`'s +0xB8 string, read at
         // 0x00669037); any other type, a string too, is the text below. An id `GetGameObjectById` (0x005D5840) finds no
-        // object for leaves the empty string (the JZ at 0x0066901F skips the assign); one it finds that is no
-        // `CCObject` (the slot +0x18 cast null at 0x0066902C: the module, an area, the party) is "OBJECT_INVALID"
-        // (0x00B082C0).
+        // object for — including `Party`, which is not in `CGameObjectArray` — leaves the empty string (the JZ at
+        // 0x0066901F skips the assign); one it finds that is no `CCObject` (the slot +0x18 cast null at 0x0066902C:
+        // the module, an area, a map or a pin) is "OBJECT_INVALID" (0x00B082C0).
         let v = m.pop()?;
         let s = match v {
             Value::Int(i) => i.to_string(),
-            Value::Float(f) => format!("{f:.6}").chars().take(30).collect(),
+            Value::Float(f) => string_left(&msvc_fixed(f), 30),
             Value::Object(o) => match self.game.world.get(o) {
                 None => String::new(),
+                Some(x) if x.kind == ObjectType::Party => String::new(),
                 Some(x) if x.kind.is_object() => x.tag.clone(),
                 Some(_) => "OBJECT_INVALID".to_string(),
             },
@@ -74,8 +77,8 @@ impl Functions<'_> {
     // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_array_size(&self, m: &mut Machine) -> Result<(), String> {
         let size = match m.pop()? {
-            Value::Array(_, elements) => elements.len() as i32,
-            // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
+            Value::Array(0x40..=0x44 | 0x50..=0x59, elements) => elements.len() as i32,
+            // A value that is not a let-through array type has size 0, pushed as the command's answer (0x006609AD).
             _ => 0,
         };
         m.push(Value::Int(size));
@@ -107,5 +110,68 @@ impl Functions<'_> {
         let ms = self.game.world.slice().now_us().div_euclid(MICROSECONDS_PER_MS);
         m.push(Value::Int(ms as u32 as i32));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::{GET_ARRAY_SIZE, TO_STRING};
+    use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O, String as S};
+    use crate::test_support::{call, world};
+    use crate::world::state::object::ObjectType;
+    use std::sync::Arc;
+
+    /// `ToString` (0x00668F30) returns `""` for `Party` (absent from `CGameObjectArray`), `"OBJECT_INVALID"` for
+    /// non-`CCObject` game objects (`Module`/`Area`), and MSVC CRT `%f` truncated to 30 units for floats.
+    #[test]
+    fn to_string_returns_empty_for_party_and_formats_floats_with_msvc_crt() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = w.add(ObjectType::Creature, "guard_01", "guard", area, Vec3::ZERO);
+
+        let party = w.party();
+        let module = w.module();
+        assert_eq!(call(&mut w, hero, TO_STRING, &[O(party)]), [S(Arc::from(""))]);
+        assert_eq!(
+            call(&mut w, hero, TO_STRING, &[O(module)]),
+            [S(Arc::from("OBJECT_INVALID"))]
+        );
+        assert_eq!(
+            call(&mut w, hero, TO_STRING, &[O(area)]),
+            [S(Arc::from("OBJECT_INVALID"))]
+        );
+        assert_eq!(call(&mut w, hero, TO_STRING, &[O(c)]), [S(Arc::from("guard_01"))]);
+
+        for (value, expected) in [
+            (0.007_812_5_f32, "0.007813"),
+            (-0.007_812_5_f32, "-0.007813"),
+            (f32::INFINITY, "1.#INF00"),
+            (f32::NEG_INFINITY, "-1.#INF00"),
+            (f32::NAN, "1.#QNAN0"),
+            (-f32::NAN, "-1.#IND00"),
+        ] {
+            assert_eq!(
+                call(&mut w, hero, TO_STRING, &[F(value)]),
+                [S(Arc::from(expected))],
+                "{value:?}"
+            );
+        }
+    }
+
+    /// `GetArraySize` (0x006608F0) only reads the length of array tags `0x40..=0x44` and `0x50..=0x59`; non-empty
+    /// arrays with tags outside those ranges return `0`.
+    #[test]
+    fn get_array_size_enforces_allowed_tag_ranges_for_nonempty_arrays() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        for tag in [0x40, 0x44, 0x50, 0x59] {
+            let arr = Value::array(tag, vec![I(1), I(2), I(3)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[arr]), [I(3)], "tag {tag:#x}");
+        }
+        for tag in [0x45, 0x4A, 0x4F, 0x5A] {
+            let arr = Value::array(tag, vec![I(1), I(2), I(3)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[arr]), [I(0)], "tag {tag:#x}");
+        }
     }
 }

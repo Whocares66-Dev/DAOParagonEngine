@@ -121,7 +121,8 @@ pub fn picker_pool(world: &World) -> Vec<u32> {
 /// stays above four until two are let go; here it is no chosen. The active party is four at most (the hero and three).
 pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
     let leader = crate::game::party::membership::leader(world.party_state());
-    let mut chosen = Vec::new();
+    let mut chosen = vec![PICKER_FREE; PICKER_MOST];
+    let mut slot = 0;
     let mut locked = Vec::new();
     for o in picker_pool(world) {
         let state = crate::game::party::membership::follower_state(world, o);
@@ -129,8 +130,9 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
         if (state == LOCKED_ACTIVE || hero) && !locked.contains(&o) {
             locked.push(o);
         }
-        if (matches!(state, ACTIVE | LOCKED_ACTIVE) || hero) && chosen.len() < PICKER_MOST {
-            chosen.push(o);
+        if (matches!(state, ACTIVE | LOCKED_ACTIVE) || hero) && slot < PICKER_MOST {
+            chosen[slot] = o;
+            slot += 1;
         }
     }
     (chosen, locked)
@@ -143,9 +145,18 @@ fn is_active_or_available(world: &World, who: u32) -> bool {
     )
 }
 
-/// Whether an entry can be toggled: not the hero, and in follower state ACTIVE (1) or AVAILABLE (2); 3, 5 and 7 never.
-fn togglable(world: &World, who: u32) -> bool {
-    who != world.hero() && is_active_or_available(world, who)
+/// Effective picker entry state (`StageEntry::state`, +8) at submit time (`GameModePartyPicker::ApplyPartyChanges`
+/// 0x00766C10): non-leader entries that started `ACTIVE` or `AVAILABLE` reflect their toggled choice (`ACTIVE` if in
+/// `chosen`, else `AVAILABLE`); the party leader (`party->leader`) and non-togglable entries (`UNAVAILABLE`,
+/// `SUSPENDED`, `LOCKED_ACTIVE`) keep their original follower state.
+fn submit_state(world: &World, chosen: &[u32], who: u32) -> i32 {
+    let state = crate::game::party::membership::follower_state(world, who);
+    let leader = crate::game::party::membership::leader(world.party_state());
+    if who != leader && matches!(state, ACTIVE | AVAILABLE) {
+        if chosen.contains(&who) { ACTIVE } else { AVAILABLE }
+    } else {
+        state
+    }
 }
 
 /// A free slot of the picker's four (the slot array's -1, +0x124): `chosen` keeps a deselected entry's place as this,
@@ -209,17 +220,14 @@ pub fn handle_message_select_party_member_under_cursor_message(
 }
 
 /// `GameModePartyPicker::DeselectEntry` (0x007661B0): a chosen entry (its +8 of 1, 0x007661CE) made available (2), its
-/// slot of the four given -1 ([`PICKER_FREE`]; the slots after it do not move, and free slots at the end are past the
-/// chosen list's end) and the count (+0xA2) one less. Whether it was chosen. The pose, the sound set and the tint
-/// follow the entry's state on the host's stage.
-fn deselect_entry(chosen: &mut Vec<u32>, who: u32) -> bool {
+/// slot of the four given -1 ([`PICKER_FREE`]; the four-slot array does not shrink and the other slots do not move)
+/// and the count (+0xA2) one less. Whether it was chosen. The pose, the sound set and the tint follow the entry's
+/// state on the host's stage.
+fn deselect_entry(chosen: &mut [u32], who: u32) -> bool {
     let Some(at) = chosen.iter().position(|&c| c == who) else {
         return false;
     };
     chosen[at] = PICKER_FREE;
-    while chosen.last() == Some(&PICKER_FREE) {
-        chosen.pop();
-    }
     true
 }
 
@@ -227,10 +235,12 @@ fn deselect_entry(chosen: &mut Vec<u32>, who: u32) -> bool {
 /// 0x00766050); else the entry chosen (its +8 := 1, 0x0076605D), its creature's portrait rendered again unless the
 /// party is in camp (`CCParty::IsInCamp` 0x0062F250 at 0x00766071, `CCCreature::UpdatePortrait` 0x006AE2D0 at
 /// 0x0076608A: a [`crate::gui::PortraitRender`] told), and the first free slot of the four (the loop at 0x00766111, the
-/// first -1) given it (0x00766173, the entry's +0x24 at 0x0076618A); a chosen list shorter than four has its free slots
-/// past its end. Whether it was chosen. The pose (the clone's AddAnimation at blend -2.0, 0x007660B2), the AddSound at
-/// most once in 0.1 s (0x007660F2), the crust effect (`PlaceEffect` 0x00765F90) and the tint (`RefreshTint` 0x00765830)
-/// follow the entry's state on the host's stage.
+/// first -1) given it (0x00766173, the entry's +0x24 at 0x0076618A). `chosen` is the mode's four slots as
+/// [`picker_start`] makes them, each free one [`PICKER_FREE`], so a count below four always finds a free slot there;
+/// only a list handed in shorter than four (none the picker makes) has the entry put after its end. Whether it was
+/// chosen. The pose (the clone's AddAnimation at blend -2.0, 0x007660B2), the AddSound at most once in 0.1 s
+/// (0x007660F2), the crust effect (`PlaceEffect` 0x00765F90) and the tint (`RefreshTint` 0x00765830) follow the
+/// entry's state on the host's stage.
 pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool {
     if chosen.iter().filter(|&&c| c != PICKER_FREE).count() >= PICKER_MOST {
         return false;
@@ -255,7 +265,7 @@ pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool 
 /// 0x00767214).
 pub fn handle_message_unselect_party_member_message(
     world: &World,
-    chosen: &mut Vec<u32>,
+    chosen: &mut [u32],
     locked: &[u32],
     status: i32,
     slot: usize,
@@ -282,7 +292,7 @@ pub const PICKER_CLICK: i32 = 0x40;
 /// Remove All (`HandleMessage_ClearPartyPickerMessage` 0x00767230): the unselect of slots 0 to 3 in turn; the hero and
 /// the locked stay, and the others' slots are left free. Answers how many slots deselected nothing, each of which plays
 /// [`PICKER_CLICK`] (the unselect handler's, called per slot at 0x00767284).
-pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, locked: &[u32], status: i32) -> usize {
+pub fn picker_clear(world: &World, chosen: &mut [u32], locked: &[u32], status: i32) -> usize {
     (0..PICKER_MOST)
         .filter(|&slot| !handle_message_unselect_party_member_message(world, chosen, locked, status, slot))
         .count()
@@ -298,10 +308,10 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     world.add_event_now(module, e);
 }
 
-/// `GameModePartyPicker::ApplyPartyChanges` (0x00766C10), over the picker's own entry states (an entry is 1 if chosen,
-/// else 2, for the followers in world state 1 or 2): each entry (`offered`, in its order) in state 2 is set AVAILABLE
-/// (SetFollowerState) and DROPPED queued; each chosen (the slots, the hero too) in state 1 has ADDED queued, in slot
-/// order; then PARTYPICKER_CLOSED. The slots order the ADDED events alone: a member already active keeps its place, and
+/// `GameModePartyPicker::ApplyPartyChanges` (0x00766C10), over the picker's own entry states (`StageEntry::state`):
+/// each entry (`offered`, in its order) in state 2 is set AVAILABLE (`SetFollowerState`) and DROPPED queued; each
+/// chosen slot (0..4) whose entry is in state 1 (`ACTIVE`, never `LOCKED_ACTIVE` 7) has ADDED queued in slot order;
+/// then PARTYPICKER_CLOSED. The slots order the ADDED events alone: a member already active keeps its place, and
 /// where a joining one goes is `CCParty::Add`'s (0x00637560, by rank).
 /// Nothing is set on the picked: the scripts make them ACTIVE (module_core's 66 sets IN_PARTY, whose plot script runs
 /// WR_SetFollowerState(ACTIVE)); the dropped are AVAILABLE here, and 67's IN_CAMP case puts them in camp. Each dropped
@@ -309,7 +319,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
 /// `CCCreature::ReleasePortrait` 0x0069F470: a [`crate::gui::PortraitRelease`] told). Escape raises nothing.
 pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     for &o in offered {
-        if togglable(world, o) && !chosen.contains(&o) {
+        if submit_state(world, chosen, o) == AVAILABLE {
             if !crate::game::party::membership::in_camp(world) {
                 world.tell(crate::gui::PortraitRelease { creature: o });
             }
@@ -317,9 +327,8 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
-    let hero = world.hero();
-    for &o in chosen {
-        if o != PICKER_FREE && (o == hero || togglable(world, o)) {
+    for &o in chosen.iter().take(PICKER_MOST) {
+        if o != PICKER_FREE && submit_state(world, chosen, o) == ACTIVE {
             queue_event(world, PARTYMEMBER_ADDED, Some(o));
         }
     }

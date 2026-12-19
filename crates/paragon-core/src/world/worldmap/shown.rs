@@ -43,6 +43,18 @@ impl WorldMap {
         self.screen_requests.push_back(false);
     }
 
+    /// Marks the screen down without enqueuing a synthetic `ClosePrimaryWorldMap` host request
+    /// (`WorldMap::HandleMessage_WorldMapClosedMessage` 0x00700610 does not send `HideFullScreenGUIMessage`).
+    pub(super) fn mark_screen_closed(&mut self) {
+        self.screen_asked = false;
+    }
+
+    /// Marks the screen open without enqueuing a redundant `OpenPrimaryWorldMap` host request when
+    /// `Screen::WorldMap` is already shown (`WorldMap::StartTravelling` 0x00700990 checks `!ui->shown`).
+    pub(super) fn mark_screen_shown(&mut self) {
+        self.screen_asked = true;
+    }
+
     /// The map of an id, none where the id is not a map (`CClientExoApp::GetMapObjectById` 0x005D5A00 tests the type).
     fn map_id(&self, id: u32) -> Option<u32> {
         self.maps.contains_key(&id).then_some(id)

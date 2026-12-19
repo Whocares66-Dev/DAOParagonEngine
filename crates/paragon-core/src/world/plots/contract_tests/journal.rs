@@ -242,6 +242,8 @@ fn a_new_entry_sweeps_its_waiting_parts_after_it() {
         completed: true,
         title: Some(5),
         text: Some(6),
+        title_string: String::new(),
+        text_string: String::new(),
         updated: false,
         area: "area".into(),
         offer_id: "offer".into(),

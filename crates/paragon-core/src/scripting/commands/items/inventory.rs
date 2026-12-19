@@ -37,21 +37,22 @@ fn carried_items(world: &World, owner: u32) -> &[u32] {
 fn inventory_items(world: &World, owner: u32, ignore_plot: bool) -> impl Iterator<Item = u32> + '_ {
     let carried = carried_items(world, owner);
     let inventory = world.is_inventory(owner);
+    let is_party = world.is_party_inventory(owner);
     let backpack = carried.iter().copied().filter(move |&item| {
         (!inventory && !ignore_plot)
             || world
                 .item(item)
-                .is_none_or(|data| InventoryList::of(data) == InventoryList::Backpack)
+                .is_none_or(|data| InventoryList::of(data, is_party) == InventoryList::Backpack)
     });
     let plot = (inventory && !ignore_plot)
         .then_some(carried)
         .into_iter()
         .flatten()
         .copied()
-        .filter(|&item| {
+        .filter(move |&item| {
             world
                 .item(item)
-                .is_some_and(|data| InventoryList::of(data) == InventoryList::PlotItems)
+                .is_some_and(|data| InventoryList::of(data, is_party) == InventoryList::PlotItems)
         });
     backpack.chain(plot)
 }
@@ -311,7 +312,7 @@ impl Functions<'_> {
             self.game
                 .world
                 .item(i)
-                .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
+                .is_some_and(|d| InventoryList::of(d, true) == InventoryList::Backpack)
         });
         // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.
         for &item in &items {

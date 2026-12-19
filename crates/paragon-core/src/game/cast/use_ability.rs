@@ -48,10 +48,6 @@ pub trait UseHost: CarrierHost {
     /// `PlayAnimation` 0x007A4390): 0 for a creature with no model (the test at 0x006957A6), so the host always
     /// answers.
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32;
-    /// Part of `CCObject::AnimationLength` (0x00694E50): the host's own nodes handed to
-    /// [`crate::animation::animation_length`] for a row on the creature, in seconds. The exe always has that length, 0
-    /// for a creature with no model (the test at 0x00694E56), so the host always answers.
-    fn animation_length(&self, world: &World, object: u32, row: i32) -> f32;
 }
 
 /// A creature's use-ability command under way.

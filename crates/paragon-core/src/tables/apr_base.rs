@@ -63,8 +63,8 @@ table! { apr_base = 2 {
     melee_ring_disabled_start: Float "MeleeRingDisabledStart" 0x6B668B36, absent 0.0;
     /// CreateMeleeRings (0x006AC2A0) ends the first ring's disabled arc at 0 where absent.
     melee_ring_disabled_end: Float "MeleeRingDisabledEnd" 0x126D9F8A, absent 0.0;
-    /// CreateMeleeRings (0x006AC2A0) starts with the first ring's update flag clear.
-    melee_ring_update_always: Bool via Float "MeleeRingUpdateAlways" 0x7ACD13EE, absent false;
+    /// CreateMeleeRings (0x006AC2A0) starts with the first ring's update flag clear (`CRules::GetBool` 0x00A2CD00).
+    melee_ring_update_always: Bool "MeleeRingUpdateAlways" 0x7ACD13EE, absent false;
     /// DeathblowStart (0x00745E10) requires a neck model for the parts-based animation.
     neck_model: Text "Neck_Model" 0xDC9C928D, absent "";
     /// DeathblowStart (0x00745E10) refuses a nonhumanoid target where the cell is missing.

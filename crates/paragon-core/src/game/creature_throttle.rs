@@ -90,8 +90,11 @@ impl UpdateThrottle {
     /// throttled. `flagged` is +0xCFC, `in_party` the creature's party byte (+0x504), `lod` `GetModelLodLevel`'s
     /// answer.
     fn gate(&mut self, dt: f32, flagged: bool, in_party: bool, lod: i32) -> Option<f32> {
-        // 0x006A5200 tests the accumulator as not (0 < a) and not (a == 0): below zero, or not a number.
-        if self.accumulated < 0.0 || self.accumulated.is_nan() {
+        // `FLDZ; FCOMP [+0xD00]; FNSTSW AX; TEST AH, 0x41; JNZ` (0x006A5209..0x006A521A) leaves for the adding branch
+        // (0x006A523B) on C0 (0 < a), on C3 (0 == a) and on the unordered compare, which sets both: the wake-up branch
+        // is an accumulator below zero alone. One that is not a number is added to, passes the gap's test in the same
+        // way (`TEST AH, 0x41; JNZ` at 0x006A52A7, the throttled return for gap > a alone) and is handed out as it is.
+        if self.accumulated < 0.0 {
             self.accumulated = dt;
         } else {
             self.accumulated += dt;
@@ -208,6 +211,34 @@ mod tests {
         assert_eq!(t, UpdateThrottle { accumulated: 0.0 });
         assert_eq!(t.gate(0.3, false, false, 3), None, "from zero again: 0.3 s, not 0.6 s");
         assert_eq!(t.gate(0.2, false, false, 3), Some(0.5));
+    }
+
+    /// `ThrottleUpdate` (0x006A5200) takes its wake-up branch for an accumulator below zero alone (`TEST AH, 0x41;
+    /// JNZ` at 0x006A5217 leaves on 0 < a, 0 == a and the unordered compare), and holds an update back only while the
+    /// gap is above the accumulator (the same test at 0x006A52A7): one that is not a number is added to, runs, is
+    /// handed out as it is and goes to 0, as the exe's does.
+    #[test]
+    fn throttle_update_0x006a5200_wakes_only_below_zero_and_runs_an_accumulator_that_is_no_number() {
+        const DT: f32 = 0.016;
+        let mut t = UpdateThrottle { accumulated: f32::NAN };
+        let given = t.gate(DT, false, false, 3);
+        assert!(given.is_some_and(f32::is_nan), "not the frame's dt: {given:?}");
+        assert_eq!(t, UpdateThrottle { accumulated: 0.0 });
+        assert_eq!(t.gate(DT, false, false, 3), None, "then throttled from zero");
+        // A zero of either sign is not below zero: added to, and held back.
+        for zero in [0.0, -0.0] {
+            let mut t = UpdateThrottle { accumulated: zero };
+            assert_eq!(t.gate(DT, false, false, 3), None, "{zero:?}");
+            assert_eq!(t, UpdateThrottle { accumulated: DT }, "{zero:?}");
+        }
+        // The least value below zero wakes: the frame's own dt, whatever the gap.
+        let mut t = UpdateThrottle {
+            accumulated: -f32::MIN_POSITIVE,
+        };
+        assert_eq!(t.gate(DT, false, false, 3), Some(DT));
+        // The gap reached exactly runs (C3 leaves at 0x006A52AA as C0 does).
+        let mut t = UpdateThrottle { accumulated: 0.25 };
+        assert_eq!(t.gate(0.25, false, false, 3), Some(0.5));
     }
 
     #[test]

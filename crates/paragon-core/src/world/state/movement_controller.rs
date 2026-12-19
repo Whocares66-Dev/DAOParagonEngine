@@ -3,7 +3,7 @@
 //! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and a
 //! creature's command ends its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a
 //! component of the object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
-//! What the rules tell the host of a creature's walker and of an object placed as a teleport ([`Placed`]) are messages.
+//! What the rules tell the host of a creature's walker and of an object a script placed ([`Placed`]) are messages.
 //! The walker itself is a Bevy component of the host that the rules cannot reach; these are what the rules read of it
 //! (#532, plan-objects step B5). To go to `ai/movement/`.
 
@@ -51,11 +51,15 @@ pub struct PathBlocker(pub u32);
 
 /// An object a script placed or turned (SetPosition, SetLocation, SetFacing, SetOrientation, SetFacingPosition,
 /// SetFacingObject, a pooled creature taken by CreateObject, a move that ends where `CCObject::SetLocation` 0x00696F90
-/// would: `World::after_set_location`), told to the host ([`World::tell`]) as a teleport: what shows it is put at its
-/// new place with its effects' emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940), not drawn
-/// along a move, and a cut's actor is put there too. That a script's placing goes through `SetPlaceTeleport` and not
-/// through `SetPlace` is inferred (#169). The drawing follows the object's place whatever moves it; this tells only
-/// that the move was a teleport. Read through [`World::is_placed`].
+/// would: `World::after_set_location`), told to the host ([`World::tell`]): what shows it is put at its new place at
+/// once, not drawn along a move, and a cut's actor is put there too. The model is placed as any move places it:
+/// `CCObject::SetPosition` (0x00695540) reaches it through `CCObject::OnPositionChanged` (0x00697AE0), whose
+/// `AnimBase::SetPosition(Vector4f*)` (0x00A5CD50) calls the model's `SetPlaceXYZ` (0x00543590), a plain `SetPlace`.
+/// So this is no teleport of the model (`SetPlaceTeleport`, Object slot 6, 0x00547940, which the other
+/// `AnimBase::SetPosition(const Vector4f&)` 0x00A5CDF0, `ISceneInstance::PlaceModelObject` 0x0053A510 and the effects'
+/// sync to their owner alone call): the emitters of the object's effects keep their motion frames, and the particles
+/// born in the frame are spread along the move. The drawing follows the object's place whatever moves it; this tells
+/// only that a script placed it. Read through [`World::is_placed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct Placed {
     pub object: u32,
@@ -185,13 +189,13 @@ impl World {
         }
     }
 
-    /// Whether the object of id `id` was told to the host as placed by a teleport ([`Placed`]) and the telling is still
+    /// Whether the object of id `id` was told to the host as placed by a script ([`Placed`]) and the telling is still
     /// kept ([`World::told_iter`]); false for an id naming no object.
     pub fn is_placed(&self, id: u32) -> bool {
         self.told_iter::<Placed>().any(|p| p.object == id)
     }
 
-    /// The object of id `id` told to the host as placed by a teleport ([`Placed`]); nothing for an id naming no object.
+    /// The object of id `id` told to the host as placed by a script ([`Placed`]); nothing for an id naming no object.
     pub fn mark_placed(&mut self, id: u32) {
         if self.entity_of(id).is_some() {
             self.tell(Placed { object: id });
@@ -273,6 +277,27 @@ mod tests {
         w.destroy(d).unwrap();
         assert_eq!(records(w, d), (false, true, None, None, None));
         assert!(w.ecs().get_entity(entity).is_err());
+    }
+
+    /// When a script places an object, the host shall be told so once, as [`Placed`] with the object's id and nothing
+    /// more: the telling carries no teleport of the model (`SetPlaceTeleport` 0x00547940), which a script's placing
+    /// does not make (`AnimBase::SetPosition(Vector4f*)` 0x00A5CD50 is a plain `SetPlace`). An id naming no object
+    /// tells nothing.
+    #[test]
+    fn a_scripts_placing_is_told_as_placed_and_for_an_object_alone() {
+        let mut w = World::default();
+        let area = w.module();
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        assert!(!w.is_placed(c));
+        w.mark_placed(c);
+        w.mark_placed(crate::scripting::value::OBJECT_INVALID);
+        assert!(w.is_placed(c));
+        assert_eq!(
+            w.told_iter::<Placed>().copied().collect::<Vec<_>>(),
+            [Placed { object: c }]
+        );
+        assert_eq!(w.take_placed(), [c]);
+        assert!(!w.is_placed(c));
     }
 
     /// When an area's objects are let go, a creature that stays shall keep no path blocker that names one of them, and

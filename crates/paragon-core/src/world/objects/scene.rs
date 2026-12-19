@@ -9,7 +9,8 @@ mod tests;
 mod visibility;
 
 pub use fade::{
-    apply_visible_changes, draw_alpha, get_fade_target_alpha, scene_alpha, set_fade, step_scene_fades, tick_scene,
+    apply_visible_changes, draw_alpha, get_fade_target_alpha, reset_visual_state, scene_alpha, set_fade,
+    step_scene_fades, tick_scene,
 };
 pub use lod::{creature_show_distance, scene_controlled_list, shown_at};
 pub use visibility::{active_changed, controller_drawn, set_visibility_immediate, set_visibility_target, set_visible};

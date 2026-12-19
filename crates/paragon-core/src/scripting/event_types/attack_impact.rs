@@ -55,11 +55,10 @@ pub struct Shot<'a> {
 }
 
 /// Part of `CProjectile::RaiseAttackImpact` (0x007E87C0) (the event it raises): a shot's, creator the projectile and
-/// target its receiver; object 0 the receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from object 1.
+/// target left unset until delivery; object 0 the receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from
+/// object 1.
 pub fn projectile(shot: Shot<'_>) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = shot.projectile;
-    e.target = shot.receiver;
+    let mut e = EventData::from_creator(KIND, shot.projectile);
     e.data.set(STRIKER, shot.receiver);
     e.data.set(RESULT, shot.result);
     e.data.set(EFFECT, shot.effect);
@@ -68,4 +67,35 @@ pub fn projectile(shot: Shot<'_>) -> EventData {
     e.data.set(HEADING, shot.heading);
     e.data.set(STRUCK, shot.struck.to_vec());
     e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AT, BASE_ITEM, EFFECT, HEADING, KIND, RESULT, STRIKER, Shot, projectile};
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+
+    /// `CProjectile::RaiseAttackImpact` (`0x007E87C0`) leaves `ev->target` at `-1` (`OBJECT_INVALID`) on the
+    /// queued event; delivery fills it when running on the receiver.
+    #[test]
+    fn projectile_impact_leaves_target_unset_until_delivery() {
+        let e = projectile(Shot {
+            projectile: 10,
+            receiver: 20,
+            struck: &[30, 31],
+            result: 1,
+            effect: 2,
+            base_item: 3,
+            at: Vec3::new(1.0, 2.0, 3.0),
+            heading: Vec3::X,
+        });
+        assert_eq!((e.kind, e.creator, e.target), (KIND, 10, OBJECT_INVALID));
+        assert_eq!(e.data.get(STRIKER), 20);
+        assert_eq!(e.data.objects(), [20, 30, 31]);
+        assert_eq!([RESULT, EFFECT, BASE_ITEM].map(|s| e.data.get(s)), [1, 2, 3]);
+        assert_eq!(
+            (e.data.get(AT), e.data.get(HEADING)),
+            (Vec3::new(1.0, 2.0, 3.0), Vec3::X)
+        );
+    }
 }

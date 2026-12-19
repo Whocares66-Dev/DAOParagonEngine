@@ -12,19 +12,14 @@ table! { tacticsconditions = 137 {
     /// 0x007AEB50, `Offers::follower_ai`).
     follower_ai: Int "FollowerAI" 0x2A1AF533, absent 0;
     /// Whether the condition is shown on a Self tactics row (`tacticsconditions.gda` stores it as `u8`;
-    /// `PartyTactics::ListConditions` 0x007AEB50 skips rows whose cell does not read and tests the value at
-    /// 0x007AEC42..4E, see [`show_on_self_raw`]), so it answers none where absent.
+    /// `PartyTactics::ListConditions` 0x007AEB50 reads it via `GetBoolByRowId` 0x004EBE70 -> `G2DA::GetBoolByIndices`
+    /// 0x004ED7C0, normalizing the single byte to `bool`, and skips rows whose cell is absent), so it answers none
+    /// where absent.
     show_on_self: Bool "ShowOnSelf" 0x0A7453A1, absent by reader;
     /// Whether the condition expands once per non-hero follower (`PartyTactics::ListConditions` 0x007AEB50 skips rows
     /// whose cell does not read), so it answers none where absent.
     generate_per_follower: Bool "GeneratePerFollower" 0x1F36EA4E, absent by reader;
 } }
-
-/// The raw integer value of `ShowOnSelf` at `row`, none where absent: `PartyTactics::ListConditions` (0x007AEC42..4E)
-/// compares the cell with exactly `1` on a Self row.
-pub fn show_on_self_raw(tables: &dyn Data, row: i32) -> Option<i32> {
-    tables.m2da_int(ID, "ShowOnSelf", row, "")
-}
 
 /// Whether the table is there (`GdaStore::FindTable(137)`).
 pub fn present(tables: &dyn Data) -> bool {

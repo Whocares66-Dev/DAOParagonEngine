@@ -153,7 +153,9 @@ impl WalkGrid {
     }
 
     /// Stamps a footprint (0x00A469C0, remove clear) over its visited cells. A cell of kind 7 and up, or already 6, is
-    /// skipped and not recorded.
+    /// skipped and not recorded; a ring write onto a cell whose 2-bit ring counter is already saturated at [`RING_MAX`]
+    /// (`3`, `CellRingCounter < 3` at 0x00A46BF3..0x00A46BFB) is likewise skipped and not recorded so lifting never
+    /// decrements overlapping creatures' rings.
     fn stamp_footprint(&mut self, stamp: CreatureStamp) -> Footprint {
         let mut cells = std::mem::take(&mut self.creatures.spare_cells);
         self.visit_stamp_cells(stamp, |grid, i, write| {
@@ -166,8 +168,11 @@ impl WalkGrid {
                     grid.bytes[i] = (grid.bytes[i] & !KIND_MASK) | if stamp.ghost { KIND_GHOST } else { KIND_STANDING };
                 }
                 Write::Ring => {
-                    let counter = (grid.bytes[i] >> RING_SHIFT).saturating_add(1).min(RING_MAX);
-                    grid.set_ring(i, counter);
+                    let current = grid.bytes[i] >> RING_SHIFT;
+                    if current >= RING_MAX {
+                        return;
+                    }
+                    grid.set_ring(i, current + 1);
                 }
             }
             cells.push((i as u32, write));

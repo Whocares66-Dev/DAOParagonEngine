@@ -328,11 +328,12 @@ fn a_take_all_from_nothing_answers_done_and_from_no_possessor_failed() {
     );
 }
 
-/// When a take-all takes from a creature, the creature shall immediately leave the other's copper with it and answer
-/// done. [ForScript_MoveAllItems 0x00763570 over CCCreature::GetItemLocation 0x006BA800, Inventory::CreateIterator
+/// When a take-all takes from a non-party creature, the creature's copper is in its backpack (`Inventory::Add`
+/// 0x00740950 only banks copper for `IsPartyInventory`), so the take-all moves both its items and its copper.
+/// [ForScript_MoveAllItems 0x00763570 over CCCreature::GetItemLocation 0x006BA800, Inventory::CreateIterator
 /// 0x00740530]
 #[test]
-fn a_take_all_from_a_creature_leaves_its_copper() {
+fn a_take_all_from_a_non_party_creature_takes_its_copper() {
     let mut s = scene();
     let hero = s.hero;
     let module = s.b.w.module();
@@ -343,9 +344,27 @@ fn a_take_all_from_a_creature_leaves_its_copper() {
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, corpse))
             .0,
-        moved(vec![sword], false)
+        moved(vec![sword, copper], false)
     );
-    assert_eq!((s.b.held(corpse), s.b.held(hero)), (vec![copper], vec![sword]));
+    assert_eq!((s.b.held(corpse), s.b.held(hero)), (vec![], vec![sword, copper]));
+
+    // When the taker is in the party, the corpse's copper is banked into the party purse.
+    let mut s = scene();
+    s.join();
+    let (hero, party) = (s.hero, s.b.w.party());
+    let module = s.b.w.module();
+    let corpse = s.b.w.add(ObjectType::Creature, "corpse", "corpse", module, Vec3::ZERO);
+    let sword = s.b.give(corpse, "sword", 1);
+    let copper = s.b.give(corpse, COPPER_ITEM, 30);
+    assert_eq!(
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, corpse))
+            .0,
+        moved(vec![sword, copper], false)
+    );
+    assert!(s.b.held(corpse).is_empty());
+    assert_eq!(s.b.held(party), [sword]);
+    assert!(s.b.w.get(copper).is_none());
+    assert_eq!(s.b.money(party), 30);
 }
 
 /// When a party member takes an item, the creature shall immediately place it in the party's backpack, refused while

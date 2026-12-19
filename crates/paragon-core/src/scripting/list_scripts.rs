@@ -54,13 +54,23 @@ enum State {
 
 impl ListScripts {
     /// The party entered an area of `list`: another list than the one before is a new `CSAreaList`, its flag clear.
-    /// An area of no list of the campaign's makes none: the creation screen's `char_stage` is the module's shared stage
-    /// (`SharedCharacterStage` at module +0x388, built by 0x007072E0: DAOLib dev/CHARGEN.md), not a `CSAreaList`, so
+    /// The names are compared without ASCII case: a list is named by a `CResRef`, lowered as it is set (`tolower` in
+    /// `CResRef::SetFromWString` 0x00A2A220, the arrival's at 0x006C7080 against the current list's). An area the
+    /// campaign's tree names no list for is of the list named "" (`Some("")`): its `.lst` is not there to read, and
+    /// `CSAreaList::ReadAreas` (0x006FBFF0) collects the scripts before it looks (`CollectPRCScripts` its first call),
+    /// so the rows of "any" run for it too.
+    ///
+    /// `None` is the module's shared character stage ([`is_shared_stage`]), which makes none: it is a
+    /// `SharedCharacterStage` (module +0x388, built by 0x007072E0: DAOLib dev/CHARGEN.md), not a `CSAreaList`, so
     /// nothing runs there before creation clears the hero's inventory (`Chargen_ClearInventory`), and the list stays.
     /// Answers whether a new list was made.
     pub(crate) fn entered(&mut self, list: Option<String>) -> bool {
         let Some(list) = list else { return false };
-        if self.made_for.as_deref() == Some(list.as_str()) {
+        if self
+            .made_for
+            .as_deref()
+            .is_some_and(|made| made.eq_ignore_ascii_case(&list))
+        {
             return false;
         }
         self.made_for = Some(list);
@@ -81,15 +91,20 @@ impl ListScripts {
     }
 }
 
-/// The module's shared character stage, where creation and the party picker stand (module +0x350's name, default
-/// `char_stage` at 0x00C35E00; DAOLib dev/CHARGEN.md). The exe builds it as a `SharedCharacterStage` (0x007072E0, held
-/// at module +0x388), not as a `CSAreaList`, so entering it makes no list and runs no list scripts. That the module's
-/// +0x350 is the default in the single player campaign is \[I\].
-const SHARED_STAGE: &str = "char_stage";
-
-/// Whether an area (by its tag) is the module's shared character stage.
-pub(crate) fn is_shared_stage(tag: &str) -> bool {
-    tag.eq_ignore_ascii_case(SHARED_STAGE)
+/// Whether an area (by its tag) is the module's shared character stage, where creation and the party picker stand: the
+/// area of the module's stage name (+0x350, [`crate::gui::Interface::party_picker_area`]), which the module's script
+/// gives in its `EVENT_TYPE_MODULE_GETCHARSTAGE` (SetPartyPickerStage 0x0065F8F0) and `CCModule::Load` (0x00605430)
+/// makes the default name only where it is left empty, as here. The exe builds that area as a `SharedCharacterStage`
+/// (0x007072E0, held at module +0x388; DAOLib dev/CHARGEN.md), not as a `CSAreaList`, so entering it makes no list and
+/// runs no list scripts.
+pub(crate) fn is_shared_stage(world: &World, tag: &str) -> bool {
+    let named = world.interface().party_picker_area.as_str();
+    let stage = if named.is_empty() {
+        crate::world::area::DEFAULT_CHAR_STAGE_NAME
+    } else {
+        named
+    };
+    tag.eq_ignore_ascii_case(stage)
 }
 
 /// `CSAreaList::CollectPRCScripts` (0x006FBA00): the scripts a list takes from the merged `PRCSCR_` table (its rows,
@@ -106,7 +121,10 @@ pub(crate) fn list_scripts_of(rows: &[(i32, String, String)], list: &str, module
         .collect()
 }
 
-/// Runs the current list's scripts (0x006FA480) where they are due, and marks them run.
+/// Runs the current list's scripts (0x006FA480) where they are due, and marks them run. Each is `RunScript(script,
+/// controlled, 1, 0x50)` (0x00A31E70): OBJECT_SELF counts as valid whoever is controlled, nobody (-1) too, the third
+/// argument being a plain 1 and no test of the id; and the script runs under the name its row gives, in the row's own
+/// case (`LoadScript` 0x00A2DC10 keeps the name it is handed), which GetCurrentScriptName answers.
 pub(crate) fn run_due(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -131,8 +149,145 @@ pub(crate) fn run_due(
         functions.game.tables = data;
         let mut machine = Machine::default();
         machine.caller = caller;
-        let result = machine.run(&script, &mut functions);
+        machine.set_self_valid(true); // RunScript's third argument, `PUSH 0x1` at 0x006FA511
+        let result = machine.run_as(&script, &name, &mut functions);
         done.log.append(&mut functions.game.take_printed());
         done.ran.push((name, caller, LOG_TYPE, result));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ListScripts, is_shared_stage, run_due};
+    use crate::game::items::{ItemData, ItemTemplate};
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::{
+        GET_CURRENT_SCRIPT_NAME, GET_ITEM_POSSESSED_BY, OBJECT_TO_STRING, PRINT_STRING,
+    };
+    use crate::scripting::contract_tests::{action, calling};
+    use crate::scripting::events::{Dispatched, Scripts};
+    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::world::state::object::ObjectType;
+    use std::sync::Arc;
+
+    /// A list is named without ASCII case (`CResRef::SetFromWString` 0x00A2A220 lowers it), so the same list in
+    /// another case is not a new one; an area of no list name is of the list named "", a list like any other; and the
+    /// stage (`None`) makes none and leaves the list that was.
+    #[test]
+    fn a_list_is_new_by_its_name_without_case_and_the_unnamed_list_is_one() {
+        let mut lists = ListScripts::default();
+        for (case, entered, new) in [
+            ("the first list", Some("Cam100Ar"), true),
+            ("the same list in another case", Some("cam100ar"), false),
+            ("the stage", None, false),
+            ("back from the stage", Some("CAM100AR"), false),
+            ("an area of no list name", Some(""), true),
+            ("another such area", Some(""), false),
+            ("a named list after it", Some("cam100ar"), true),
+        ] {
+            assert_eq!(lists.entered(entered.map(str::to_owned)), new, "{case}");
+        }
+    }
+
+    /// The stage is the area of the module's stage name (+0x350), the default name only where that is empty
+    /// (`CCModule::Load` 0x00605430).
+    #[test]
+    fn the_shared_stage_is_the_area_of_the_modules_stage_name() {
+        let (mut w, _) = crate::test_support::world();
+        assert!(is_shared_stage(&w, "Char_Stage"), "the name the module starts with");
+        w.interface_mut().party_picker_area = "My_Stage".into();
+        assert!(is_shared_stage(&w, "my_stage"), "the name its script gave, in any case");
+        assert!(!is_shared_stage(&w, "char_stage"), "no longer the default's area");
+        w.interface_mut().party_picker_area.clear();
+        assert!(is_shared_stage(&w, "char_stage"), "an empty name is the default's");
+        assert!(!is_shared_stage(&w, ""), "an area of no tag is not the stage");
+    }
+
+    /// Entering the area of the module's own stage name makes no list, where the default's area then makes one; and an
+    /// area the campaign names no list for makes the list of no name, once.
+    #[test]
+    fn entering_the_modules_stage_makes_no_list_and_an_unlisted_area_makes_the_unnamed_one() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface_mut().party_picker_area = "my_stage".into();
+        let [stage, default_stage, loose, other] =
+            ["My_Stage", "char_stage", "loose", "other"].map(|tag| w.add(ObjectType::Area, tag, tag, 0, Vec3::ZERO));
+        let made = |w: &mut crate::world::World, area: u32| {
+            w.module_lists_mut().area_cursor = 2;
+            w.enter(area);
+            // A list made starts its step at its first entry (0x006FBEA7).
+            w.module_lists().area_cursor == 0
+        };
+        assert!(!made(&mut w, stage), "the module's stage");
+        assert!(made(&mut w, loose), "an area of no list: the list of no name");
+        assert_eq!(w.current_list(), None, "which is no list to search by");
+        assert!(!made(&mut w, other), "another area of no list: the same list");
+        assert!(!made(&mut w, stage), "the stage again");
+        w.get_mut(default_stage).unwrap().list = "al_stage".into();
+        assert!(made(&mut w, default_stage), "the default name's area is a list's here");
+    }
+
+    /// The install's scripts as a host holds them: one script kept under a lowered name, found by a name in any case.
+    struct Lowered(Arc<Script>);
+
+    impl Scripts for Lowered {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            name.eq_ignore_ascii_case(&self.0.name).then(|| self.0.clone())
+        }
+    }
+
+    /// One row of "any" naming a script.
+    struct OneRow(&'static str);
+
+    impl crate::world::game::Data for OneRow {
+        fn list_scripts(&self) -> Vec<(i32, String, String)> {
+            vec![(1, "any".into(), self.0.into())]
+        }
+    }
+
+    /// `RunPRCScripts` (0x006FA480) runs each script as `RunScript(script, controlled, 1, 0x50)`: under the name the
+    /// row gives, in its case (`LoadScript` 0x00A2DC10), and with OBJECT_SELF valid though nobody is controlled (the
+    /// `PUSH 0x1` at 0x006FA511), so a command that asks for a valid self (GetItemPossessedBy 0x0065CBA0) answers.
+    #[test]
+    fn a_list_script_runs_under_its_rows_name_with_a_valid_self_though_nobody_is_controlled() {
+        let (mut w, area) = crate::test_support::world();
+        let holder = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let band = w.add(ObjectType::Item, "band", "", area, Vec3::ZERO);
+        w.insert_part(
+            band,
+            ItemData::of(&ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            }),
+        );
+        w.with_installed_tables(|f| crate::game::items::inventory::put_in(f, holder, band));
+        w.party_state_mut().selection.put(&[]);
+        let ops = [
+            vec![
+                Op::Const(Value::Int(0)),
+                action(GET_CURRENT_SCRIPT_NAME, 0),
+                action(PRINT_STRING, 2),
+                Op::Const(Value::Int(0)),
+            ],
+            calling(
+                GET_ITEM_POSSESSED_BY,
+                2,
+                &[Value::Object(holder), Value::String("band".into())],
+            ),
+            vec![action(OBJECT_TO_STRING, 1), action(PRINT_STRING, 2), Op::Retn],
+        ]
+        .concat();
+        let mut scripts = Lowered(Arc::new(Script::assemble("prm000_add_band", ops)));
+        let lists = &mut w.module_lists_mut().list_scripts;
+        assert!(lists.entered(Some(String::new())));
+        lists.preload_ran();
+        let mut done = Dispatched::default();
+        run_due(&mut w, &mut scripts, &OneRow("PRM000_Add_Band"), &mut done);
+        assert_eq!(done.ran.len(), 1);
+        assert_eq!(done.ran[0].0, "PRM000_Add_Band");
+        assert_eq!(done.ran[0].1, OBJECT_INVALID, "nobody controlled");
+        assert!(done.ran[0].3.is_ok(), "{:?}", done.ran[0].3);
+        // ObjectToString (0x0064F890) prints the id as a signed int.
+        assert_eq!(done.log, ["PRM000_Add_Band".to_owned(), (band as i32).to_string()]);
     }
 }

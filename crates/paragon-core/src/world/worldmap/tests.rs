@@ -1051,3 +1051,42 @@ fn the_poll_tells_area_loaded_at_each_poll_while_the_load_waits() {
     }
     assert_eq!(told, [1, 1, 0], "an answer polled once, none without one");
 }
+
+/// `WorldMap::HandleMessage_WorldMapClosedMessage` (0x00700610) ends the journey without emitting a synthetic
+/// `ClosePrimaryWorldMap` screen request, so follow-up screens opened by the `WORLD_MAP_CLOSED` handler are not
+/// closed on the next frame.
+#[test]
+fn world_map_closed_clears_screen_asked_without_pushing_close_request() {
+    let (mut w, _) = campaign();
+    w.world_map_start_travelling("", "", None);
+    assert_eq!(w.world_map_mut().take_screen_request(), Some(true));
+    assert_eq!(w.world_map().screen_request(), None);
+
+    w.world_map_closed(1);
+    assert!(!w.world_map().screen_asked());
+    assert_eq!(
+        w.world_map().screen_request(),
+        None,
+        "WorldMapClosedMessage must not push a synthetic HideFullScreenGUIMessage request"
+    );
+}
+
+/// `WorldMap::StartTravelling` (0x00700990) calls `OpenPrimaryWorldMap` only when `Screen::WorldMap` is not already
+/// shown (`!ui->shown`).
+#[test]
+fn world_map_start_travelling_requests_screen_only_when_not_already_shown() {
+    let (mut w, _) = campaign();
+    w.interface_mut().gui_shown.insert(Screen::WorldMap.id());
+    w.world_map_start_travelling("", "", None);
+    assert!(w.world_map().screen_asked());
+    assert_eq!(
+        w.world_map().screen_request(),
+        None,
+        "already shown: no redundant SetFullScreenGUIMessage(WorldMap)"
+    );
+
+    w.interface_mut().gui_shown.remove(&Screen::WorldMap.id());
+    w.world_map_start_travelling("", "", None);
+    assert!(w.world_map().screen_asked());
+    assert_eq!(w.world_map_mut().take_screen_request(), Some(true));
+}

@@ -298,12 +298,42 @@ fn a_heroic_id_is_the_creatures_own() {
         ]);
         let a = template_creature(&mut w, area, 0, Vec3::ZERO);
         let b = template_creature(&mut w, area, 0, Vec3::ZERO);
+        crate::gui::quickbar::ensure_party_data(&mut w, a);
+        crate::gui::quickbar::ensure_party_data(&mut w, b);
         for &how in case.writes {
             write(&mut w, a, case.id, how);
         }
         let read = (get(&mut w, a, case.id, case.kind), get(&mut w, b, case.id, case.kind));
         assert_eq!(read, case.read, "{}", case.name);
     }
+
+    // A non-party creature never holds or materializes heroic stats, and `delete_heroic` stays deleted.
+    let (mut w, area) = world_with(&[
+        (HEROIC_SIMPLE, Some(row(S, 5.0, 1000.0, 0))),
+        (HEROIC_ATTRIBUTE, Some(row(A, 0.0, 1000.0, 0))),
+        (HEROIC_DEPLETABLE, Some(row(D, 0.0, 100.0, 0))),
+    ]);
+    let npc = template_creature(&mut w, area, 0, Vec3::ZERO);
+    for id in [HEROIC_SIMPLE, HEROIC_ATTRIBUTE, HEROIC_DEPLETABLE] {
+        write(&mut w, npc, id, Set(BASE, 25.0));
+        assert_eq!(get(&mut w, npc, id, BASE), 0.0, "npc heroic {id} base");
+        assert_eq!(get(&mut w, npc, id, TOTAL), 0.0, "npc heroic {id} total");
+    }
+    let npc_attrs: Vec<i32> = crate::world::properties::creature_attributes(&w, npc)
+        .unwrap()
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        npc_attrs.iter().all(|&id| !(1000..2000).contains(&id)),
+        "npc creature_attributes omits heroic ids: {npc_attrs:?}"
+    );
+    crate::gui::quickbar::ensure_party_data(&mut w, npc);
+    write(&mut w, npc, HEROIC_ATTRIBUTE, Set(BASE, 12.0));
+    assert_eq!(get(&mut w, npc, HEROIC_ATTRIBUTE, BASE), 12.0);
+    w.properties_mut(npc).unwrap().delete_heroic();
+    write(&mut w, npc, HEROIC_ATTRIBUTE, Set(BASE, 19.0));
+    assert_eq!(get(&mut w, npc, HEROIC_ATTRIBUTE, BASE), 0.0);
+    assert_eq!(get(&mut w, npc, HEROIC_ATTRIBUTE, TOTAL), 0.0);
 }
 
 /// When a script writes an id of 2000 or more, the properties shall immediately set the one party-wide base that every
@@ -339,6 +369,34 @@ fn a_party_wide_id_is_one_set_for_every_creature() {
         let read = (get(&mut w, a, case.id, case.kind), get(&mut w, b, case.id, case.kind));
         assert_eq!(read, case.read, "{}", case.name);
     }
+}
+
+/// Modded Attribute and Depletable rows in HeroicPartyStats (ids >= 2000) support SetModifier, AddModifier,
+/// SetCurrent, and AddCurrent on the shared party set (`0x0066C960`, `0x0071A620`, `0x0071A710`, `0x0071A800`).
+#[test]
+fn a_modded_party_wide_attribute_or_depletable_keeps_modifier_and_current() {
+    const PARTY_ATTR: i32 = 2004;
+    const PARTY_DEPL: i32 = 2005;
+    let (mut w, area) = world_with(&[
+        (PARTY_ATTR, Some(row(A, 0.0, 100.0, 0))),
+        (PARTY_DEPL, Some(row(D, 0.0, 100.0, 0))),
+    ]);
+    let a = template_creature(&mut w, area, 0, Vec3::ZERO);
+    let b = template_creature(&mut w, area, 0, Vec3::ZERO);
+    write(&mut w, a, PARTY_ATTR, Set(BASE, 10.0));
+    write(&mut w, a, PARTY_ATTR, Set(MODIFIER, 5.0));
+    write(&mut w, a, PARTY_ATTR, Add(MODIFIER, 2.0));
+    assert_eq!(
+        (get(&mut w, a, PARTY_ATTR, MODIFIER), get(&mut w, b, PARTY_ATTR, TOTAL)),
+        (7.0, 17.0)
+    );
+    write(&mut w, a, PARTY_DEPL, Set(BASE, 50.0));
+    write(&mut w, a, PARTY_DEPL, Set(CURRENT, 30.0));
+    write(&mut w, a, PARTY_DEPL, Add(CURRENT, -10.0));
+    assert_eq!(
+        (get(&mut w, a, PARTY_DEPL, CURRENT), get(&mut w, b, PARTY_DEPL, CURRENT)),
+        (20.0, 20.0)
+    );
 }
 
 /// Health before a depletable's case: its row's limits, CON (whose share links to it), its base, modifier and current
@@ -624,10 +682,42 @@ fn a_propertys_type_is_its_class() {
         (PARTY_WIDE, Some(row(S, 0.0, 100.0, 0))),
     ]);
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+    crate::gui::quickbar::ensure_party_data(&mut w, c);
     for case in cases {
         let answer = int(&mut w, c, GET_CREATURE_PROPERTY_TYPE, &[O(c), I(case.id)]);
         assert_eq!(answer, case.class, "{}", case.name);
     }
+    let outsider = template_creature(&mut w, area, 0, Vec3::ZERO);
+    assert_eq!(
+        int(
+            &mut w,
+            outsider,
+            GET_CREATURE_PROPERTY_TYPE,
+            &[O(outsider), I(HEROIC_ATTRIBUTE)]
+        ),
+        0,
+        "non-party creature has no heroic attribute"
+    );
+    assert_eq!(
+        int(
+            &mut w,
+            outsider,
+            GET_CREATURE_PROPERTY_TYPE,
+            &[O(outsider), I(HEROIC_DEPLETABLE)]
+        ),
+        0,
+        "non-party creature has no heroic depletable"
+    );
+    assert_eq!(
+        int(
+            &mut w,
+            outsider,
+            GET_CREATURE_PROPERTY_TYPE,
+            &[O(outsider), I(PARTY_WIDE)]
+        ),
+        2,
+        "non-party creature still reads party-wide type"
+    );
     let p = placeable(&mut w, area, Vec3::ZERO);
     assert_eq!(
         int(&mut w, c, GET_CREATURE_PROPERTY_TYPE, &[O(p), I(HEALTH)]),

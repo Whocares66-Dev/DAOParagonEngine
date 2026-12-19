@@ -32,13 +32,15 @@ pub(super) fn fade_delta(dt: f32) -> f32 {
 /// `SetFade` is then held to 0..1, 0 for one at or below 0 (0x00695BB2-0x00695BD7).
 ///
 /// The step that brings a hidden object's alpha to 0 leaves it registered and in the scene, drawn at nothing, and the
-/// next update's end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]). An object off the client
-/// master's list is not stepped: `ClientAIMaster::Update` (0x0064A2D0) walks the list alone.
-pub(super) fn step_fade(scene: &mut Scene, step: f32, target: f32) {
+/// next update's end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]) and returns `true` so the caller
+/// runs [`reset_visual_state`]. An object off the client master's list is not stepped: `ClientAIMaster::Update`
+/// (0x0064A2D0) walks the list alone.
+pub(super) fn step_fade(scene: &mut Scene, step: f32, target: f32) -> bool {
     if !scene.listed || scene.settled == Some(scene.target) {
-        return;
+        return false;
     }
     scene.settled = None;
+    let mut unregistered = false;
     let alpha = if scene.target {
         // Toward the target while it is above the alpha (`JP` at 0x00695AE8), else the alpha is the target
         // (UpdateFade's shown branch, 0x00695AEC).
@@ -57,9 +59,34 @@ pub(super) fn step_fade(scene: &mut Scene, step: f32, target: f32) {
         // alpha is 0.
         scene.settled = Some(false);
         scene.listed = false;
+        unregistered = true;
         target
     };
     scene.alpha = if alpha > 0.0 { alpha.min(1.0) } else { 0.0 };
+    unregistered
+}
+
+/// `CCObject::ResetVisualState` (0x00696F50): stops the object's effect visuals and asks the host to remove all visual
+/// effects held against the object immediately (`CCObject::RemoveVisualEffects` 0x006978C0 -> `StopAllEffectVisuals`
+/// 0x007A0750 and `VfxManager::RemoveEffectsOfObject(id, false)` 0x0079EC20). Its callers are a hide that takes the
+/// object out of the scene ([`set_visible`](super::set_visible), a fade's end in [`tick_scene`]) and the object's
+/// leaving of its area (`CCObject::RemoveFromArea` 0x00697060, [`World::remove_object`]).
+///
+/// Not ported:
+/// - the lock that skips all of it (`visualStateLocked`, the `if` at the function's head): the object's constructor
+///   writes it 0 and nothing else writes it, so it never holds;
+/// - `AnimBase::RemoveFromScene` on the object's animation (where it has one), after the visual effects: the model's
+///   leaving of the scene is the host's, which draws an object by its [`Scene`] and its area;
+/// - `CCObject::UpdateRoom` last (the room at the object's position, none with no area, handed to `SetRoom`): the room
+///   an object is in is the host's, found from its position.
+pub fn reset_visual_state(world: &mut World, o: u32) {
+    crate::game::effects::stop_all_effect_visuals(world, o);
+    world.tell(crate::game::effects::visuals::VisualOrder::Removal(
+        crate::world::state::effect_pictures::VfxRemoval {
+            object: o,
+            gracefully: false,
+        },
+    ));
 }
 
 /// `CCObject::GetFadeTargetAlpha` (0x00695A60): the alpha a fade goes toward. A creature, with nobody controlled
@@ -129,11 +156,17 @@ pub fn apply_visible_changes(visible: &mut VisibleOrder, unlisted: &mut Vec<u32>
 /// holds or hastens a fade.
 pub fn tick_scene(world: &mut World, dt: f32) {
     let nobody_controlled = world.get(controlled(world.party_state())).is_none();
-    let ecs = world.ecs_mut();
-    let mut models = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
     let mut unlisted = Vec::new();
-    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, &mut unlisted);
+    {
+        let ecs = world.ecs_mut();
+        let mut models = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
+        step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, &mut unlisted);
+    }
     if !unlisted.is_empty() {
+        for &id in &unlisted {
+            reset_visual_state(world, id);
+        }
+        let ecs = world.ecs_mut();
         apply_visible_changes(&mut ecs.resource_mut::<VisibleOrder>(), &mut unlisted);
     }
 }

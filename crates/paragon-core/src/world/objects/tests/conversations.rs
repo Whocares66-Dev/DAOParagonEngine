@@ -296,7 +296,7 @@ fn begin_conversation_rejects_inactive_deactivating_or_dead_targets() {
 
 /// The command cuts at the first dot (0x0065D9A0). CCObject::BeginConversation (0x006976B0)
 /// uses the owner's conversation only for an empty name. GameModeDialogData::Create (0x0068CEE0)
-/// receives the initiator, owner and force = 0, so no slideshow is requested.
+/// receives the initiator, owner and force = 0, so the request filed is no slideshow's.
 #[test]
 fn begin_conversation_requests_the_chosen_file_with_its_owner_and_initiator() {
     let cases: &[(&str, &'static [&'static str], Option<&str>)] = &[
@@ -317,7 +317,12 @@ fn begin_conversation_requests_the_chosen_file_with_its_owner_and_initiator() {
         } else {
             assert!(requested.is_empty());
         }
-        assert_eq!(world.interface().slideshow, None);
+        let forced = world
+            .game_mode_controller()
+            .requests()
+            .iter()
+            .any(|r| matches!(&r.data, Some(crate::gui::ModeData::Conversation(c)) if c.forced));
+        assert!(!forced, "{name}");
     }
 }
 

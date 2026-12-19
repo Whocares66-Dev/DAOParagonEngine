@@ -345,6 +345,12 @@ impl PlayingAnimation {
     /// 0x007A478B) ends the command with 1, nothing taken up; the next clip's lead is cleared as it is taken up
     /// (`SetInteger(5, 0)`, 0x007A46FF and 0x007A47F2); a loop's exit is timed by its `AnimationStepLength`
     /// (0x007A4723).
+    ///
+    /// Every length the exe times by is whole milliseconds (`AnimationLength` 0x00694E50 and `AnimationStepLength`
+    /// 0x006957A0 add up `AnimClip::GetLengthMs` 0x00A38ED0, the clip's seconds times 1000 truncated), and a loop's
+    /// time is that integer times nLoops: a clip of 35 frames at 30 a second is 1166 ms, three loops of it 3498. So
+    /// each row's seconds are cut to whole milliseconds ([`whole_ms`]) before anything is multiplied or added, and the
+    /// answer's seconds are whole milliseconds over 1000.
     pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
         let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
@@ -428,10 +434,12 @@ impl PlayingAnimation {
                 };
                 self.animation = t;
                 self.lead = 0;
+                // `AnimationLength(next)`, then `length * count` for a loop (0x007A47FA).
+                let own = whole_ms(length(t));
                 if looping(t) {
-                    (1, length(t) * self.loops as f32, blend)
+                    (1, seconds_of(own.wrapping_mul(self.loops)), blend)
                 } else {
-                    (2, length(t), blend)
+                    (2, seconds_of(own), blend)
                 }
             }
             Some(1) if self.loops < 0 => {
@@ -440,7 +448,9 @@ impl PlayingAnimation {
             Some(1) if next => {
                 self.lead = 0;
                 self.animation = own_transition.unwrap_or_else(|| transition(self.animation));
-                (2, (rows.step_length)(self.animation), Blend::ExitClip)
+                // `AnimationStepLength(target)` (0x007A4723).
+                let exit = whole_ms((rows.step_length)(self.animation));
+                (2, seconds_of(exit), Blend::ExitClip)
             }
             _ => {
                 return AnimationStep::End {
@@ -456,5 +466,118 @@ impl PlayingAnimation {
             seconds: self.wake(seconds),
             blend,
         }
+    }
+}
+
+/// A row's length as the exe holds it, whole milliseconds (`AnimClip::GetLengthMs` 0x00A38ED0 under
+/// `AnimBase::GetNodeLengthById` 0x00A5F7A0: the seconds times the double 1000.0, truncated), by
+/// [`crate::ai::ai_slice::ms_of`]. A length the host already answers in whole milliseconds comes back as it is.
+fn whole_ms(seconds: f32) -> i32 {
+    crate::ai::ai_slice::ms_of(seconds) as i32
+}
+
+/// The seconds a step's answer carries for a time of whole milliseconds (the sub-action's +0x14 is milliseconds).
+fn seconds_of(ms: i32) -> f32 {
+    ms as f32 / crate::ai::ai_slice::MS_PER_SECOND
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TableRows;
+
+    /// A one-shot whose TransitionTo is [`HOLD`], and [`HOLD`]'s own, [`LEAVE`].
+    const ENTER: i32 = 10;
+    const HOLD: i32 = 11;
+    const LEAVE: i32 = 12;
+    /// A clip of 35 frames at 30 a second: 1.1666666 s, which `GetLengthMs` makes 1166 ms.
+    const FRAMES_35: f32 = 35.0 / 30.0;
+    /// A clip of 20 frames at 30 a second: 0.6666667 s, 666 ms.
+    const FRAMES_20: f32 = 20.0 / 30.0;
+
+    fn chain() -> TableRows {
+        TableRows::default()
+            .text(anim_base::ID, "AnimName", ENTER, "enter")
+            .text(anim_base::ID, "AnimName", HOLD, "hold")
+            .text(anim_base::ID, "AnimName", LEAVE, "leave")
+            .int(anim_base::ID, "TransitionTo", ENTER, HOLD)
+            .int(anim_base::ID, "TransitionTo", HOLD, LEAVE)
+    }
+
+    /// A play of [`ENTER`] with play next and `loops`, past its set-up: at its one-shot's end.
+    fn at_the_one_shots_end(loops: i32) -> PlayingAnimation {
+        let mut p = PlayingAnimation::new(&CommandData {
+            ints: vec![ENTER, loops, 1, 1],
+            ..Default::default()
+        });
+        p.phase = Some(0);
+        p
+    }
+
+    /// The whole milliseconds a step's answer runs for, as the runner takes them.
+    fn run_ms(step: AnimationStep) -> i32 {
+        let AnimationStep::Run { seconds, .. } = step else {
+            panic!("the step runs: {step:?}");
+        };
+        (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32
+    }
+
+    /// `PlayAnimation` (0x007A4390) at a one-shot's end with play next: the next clip is timed by `AnimationLength`,
+    /// whole milliseconds (`GetLengthMs` 0x00A38ED0 truncates), and a looping one by that integer times nLoops
+    /// (0x007A47FA). Three loops of a 35-frame clip are 3 x 1166 = 3498 ms, not the 3500 of the seconds multiplied
+    /// first; a clip that does not loop runs its 1166 ms once, not 1167.
+    #[test]
+    fn play_animation_0x007a4390_cuts_the_next_clip_to_whole_ms_before_its_loops() {
+        let data = chain();
+        let length = |_: i32| FRAMES_35;
+        for (target_loops, loops, ms) in [(true, 3, 3498), (true, 1, 1166), (false, 3, 1166)] {
+            let mut p = at_the_one_shots_end(loops);
+            let step = p.step(
+                &data,
+                &PlayRows {
+                    length: &length,
+                    step_length: &length,
+                    loops: &|row| target_loops && row == HOLD,
+                    deactivating: false,
+                },
+            );
+            assert_eq!(p.animation, HOLD);
+            assert_eq!(p.phase(), Some(if target_loops { 1 } else { 2 }));
+            assert_eq!(run_ms(step), ms, "looping {target_loops}, {loops} loops");
+        }
+    }
+
+    /// `PlayAnimation` (0x007A4390) at a loop's end with play next: the exit clip is timed by `AnimationStepLength`
+    /// (0x007A4723), whole milliseconds: a 20-frame clip's 666, not 667.
+    #[test]
+    fn play_animation_0x007a4390_times_a_loops_exit_in_whole_ms() {
+        let data = chain();
+        let mut p = at_the_one_shots_end(2);
+        p.animation = HOLD;
+        p.phase = Some(1);
+        let step = p.step(
+            &data,
+            &PlayRows {
+                length: &|_| FRAMES_35,
+                step_length: &|_| FRAMES_20,
+                loops: &|row| row == HOLD,
+                deactivating: false,
+            },
+        );
+        assert_eq!((p.animation, p.phase()), (LEAVE, Some(2)));
+        assert_eq!(run_ms(step), 666);
+    }
+
+    /// A step length the host answers in whole milliseconds as seconds (`ms_seconds`) is the same milliseconds after
+    /// the cut: nothing is lost of a length that was whole already. A row the trees lack is -1 s, the -1000 ms
+    /// `GetNodeLengthByName` (0x00A5EE50) answers.
+    #[test]
+    fn whole_ms_keeps_a_length_already_whole() {
+        for ms in [1, 33, 250, 251, 253, 666, 1166, 3498, 59_999, 250_001] {
+            assert_eq!(whole_ms(crate::ai::movement::ms_seconds(ms)), ms);
+        }
+        assert_eq!(whole_ms(FRAMES_35), 1166);
+        assert_eq!(whole_ms(FRAMES_20), 666);
+        assert_eq!(whole_ms(crate::animation::trees::NO_CLIP_LENGTH), -1000);
     }
 }

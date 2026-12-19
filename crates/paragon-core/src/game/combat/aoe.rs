@@ -7,7 +7,7 @@
 mod lifecycle;
 pub(crate) use lifecycle::{
     apply_area_of_effect, area_of_effect_destroy_event, area_of_effect_effect_ended,
-    count_areas_of_effect_on_walk_grid, leave_areas_of_effect, remove_area_of_effect,
+    count_areas_of_effect_on_walk_grid, join_area, leave_areas_of_effect, remove_area_of_effect,
 };
 pub use lifecycle::{carry_attached, read_fields, update_area_of_effect};
 mod regions;

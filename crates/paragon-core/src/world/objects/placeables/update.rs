@@ -229,7 +229,9 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     let controlled = selection::controlled(world.party_state());
     let area = world.place(o).map(|at| at.area);
     let in_controlled_area = world.place(controlled).is_some_and(|c| Some(c.area) == area);
-    let active = world.activity(o).is_some_and(|a| a.active);
+    let active = world
+        .activity(o)
+        .is_some_and(crate::world::state::activity::Activity::is_active);
     let level = chosen_ai_level(active, world.is_dead(o), in_controlled_area);
     ai_level::for_script_set_ai_level(world, o, level);
 }

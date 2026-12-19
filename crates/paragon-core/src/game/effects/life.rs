@@ -163,9 +163,6 @@ pub(super) enum Applied {
 #[derive(Debug, Default, bevy_ecs::resource::Resource)]
 pub struct Running {
     pub(crate) valid: Option<bool>,
-    /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
-    /// again raises nothing more.
-    pub(super) removing: Vec<(u32, i32)>,
     /// The holders whose keep byte (+5) is set: `SEffectsHolder::RemoveAllEffects` (0x007A1710) sets it round its walk
     /// (0x007A171F, cleared at 0x007A1730), and RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006748B1,
     /// 0x00674953: the item's +0x75) round theirs. `RemoveVisualEffect` (0x007A0150) hands it to the visual's removal

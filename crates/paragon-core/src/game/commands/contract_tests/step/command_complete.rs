@@ -57,7 +57,8 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
         assert_eq!(object(1), if object_1 { t } else { OBJECT_INVALID }, "{case}");
         assert_eq!((int(0), int(1), int(2)), (kind, result, int_2), "{case}");
     }
-    // The same through the stage: a success at the next step's head, objects [owner, target, -1].
+    // The same through the stage: a success at the next step's head, objects [owner, target] and no object 2, which
+    // only a -9 sets (the `JNZ` at 0x00743ECB).
     let (mut w, area, c) = owner();
     let t = w.add(ObjectType::Creature, "t", "t", area, Vec3::X);
     w.add_command(
@@ -73,11 +74,7 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
     w.start_next(c, &NoTables);
     w.complete(&NoTables, c, SUCCESSFUL);
     w.advance_step(&NoTables);
-    assert_eq!(
-        the_complete(&mut w).data.objects(),
-        [c, t, OBJECT_INVALID],
-        "a success's event"
-    );
+    assert_eq!(the_complete(&mut w).data.objects(), [c, t], "a success's event");
 }
 
 /// If a creature's command ends with -9, then the command's end shall immediately give COMMAND_COMPLETE the path's

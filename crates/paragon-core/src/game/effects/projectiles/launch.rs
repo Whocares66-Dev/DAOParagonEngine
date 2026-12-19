@@ -6,7 +6,7 @@ use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::Flying;
-use crate::game::combat::projectile_manager::start_hook;
+use crate::game::combat::projectile_manager::start_hook_with_ability;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::abi_base;
@@ -107,10 +107,13 @@ pub(crate) fn add_projectile(
             ..Projectile::default()
         };
         set(&mut projectile);
-        // StartProjectile (0x00679B41) uses the target and record supplied by any maker, including scripts.
-        projectile.hook = start_hook(projectile.target, projectile.record.result, || {
-            world.random_mut().crt_rand()
-        });
+        // StartProjectile (0x00679B10) uses the target, ability cast-record hook, and attack record supplied by any maker.
+        projectile.hook = start_hook_with_ability(
+            projectile.target,
+            projectile.ability.as_ref().map(|c| c.projectile_target),
+            projectile.record.result,
+            || world.random_mut().crt_rand(),
+        );
         if removed {
             projectile.phase = Phase::Removed;
         }

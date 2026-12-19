@@ -154,10 +154,11 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
 }
 
 /// `CCCreature::SetStealthEnabled` (0x006A2400): nothing for the int it already holds, unless the game mode is loading
-/// (0x006A244C); otherwise the int stored (+0x7F0) and the creature's dirty byte set (+0x7F8), so the hand items follow
-/// at its next client update ([`refresh_hand_item_stealth`]). Its callers: the script's SetStealthEnabled. Not ported:
-/// the full update's timer reset (+0xB9C made -1 for a stealth on), the four swing sounds' volume (the stealth volume
-/// while on, 0 dB off) and the online telemetry.
+/// (0x006A244C); otherwise the int stored (+0x7F0), the creature's dirty byte set (+0x7F8) so the hand items follow
+/// at its next client update ([`refresh_hand_item_stealth`]), and when turning stealth on (`enabled != 0`) the update
+/// throttle forced to wake immediately (`+0xB9C = -1`, [`crate::game::creature_throttle::store`]). Its callers: the
+/// script's SetStealthEnabled. Not ported: the four swing sounds' volume (the stealth volume while on, 0 dB off) and
+/// the online telemetry.
 pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32, enabled: i32) {
     let loading = world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
     let Some(o) = world.creature_mut(creature) else {
@@ -168,6 +169,9 @@ pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32, enabled: i32
     }
     o.concealment.stealth_mode = enabled;
     o.timers.stealth_dirty = true;
+    if enabled != 0 {
+        crate::game::creature_throttle::store(world, creature, true);
+    }
 }
 
 /// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update each frame (the CALL at 0x006BD6E3):
@@ -208,5 +212,36 @@ pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
     }
     if let Some(o) = game.world.creature_mut(creature) {
         o.timers.stealth_dirty = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::creature_throttle::ThrottleStore;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    #[test]
+    fn set_stealth_enabled_wakes_throttle_when_turning_on() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+
+        set_stealth_enabled(&mut w, c, 0);
+        assert_eq!(w.remove_part::<ThrottleStore>(c), None, "unchanged: no wake");
+
+        set_stealth_enabled(&mut w, c, 1);
+        assert_eq!(
+            w.remove_part::<ThrottleStore>(c),
+            Some(ThrottleStore { wake: true }),
+            "turning stealth on wakes the update throttle"
+        );
+
+        set_stealth_enabled(&mut w, c, 1);
+        assert_eq!(w.remove_part::<ThrottleStore>(c), None, "repeating on: no wake");
+
+        set_stealth_enabled(&mut w, c, 0);
+        assert_eq!(w.remove_part::<ThrottleStore>(c), None, "turning stealth off: no wake");
     }
 }

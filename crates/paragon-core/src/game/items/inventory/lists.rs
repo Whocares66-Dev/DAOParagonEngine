@@ -22,9 +22,10 @@ pub(super) struct ListPlace {
     pub stack: Option<u32>,
 }
 
-/// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item
-/// (+0x2C4 set, 0x0073F714) the PlotItems (+0x18), else copper (0x0073F739) the Money (+0x28), any other the Backpack
-/// (+0x8).
+/// Which of an `Inventory`'s three locations holds an item (`Inventory::Add` 0x00740950): a plot item (+0x2C4 set)
+/// goes to `PlotItems` (+0x18), copper (`base_item == 17`) goes to `Money` (+0x28) only when the inventory is the
+/// party's (`IsPartyInventory(ownerId)`), and any other item — including copper held by a non-party creature — goes to
+/// `Backpack` (+0x8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryList {
     Backpack,
@@ -33,10 +34,10 @@ pub(crate) enum InventoryList {
 }
 
 impl InventoryList {
-    pub(crate) fn of(item: &ItemData) -> Self {
+    pub(crate) fn of(item: &ItemData, is_party: bool) -> Self {
         if item.plot {
             Self::PlotItems
-        } else if item.base_item == COPPER {
+        } else if item.base_item == COPPER && is_party {
             Self::Money
         } else {
             Self::Backpack
@@ -45,33 +46,40 @@ impl InventoryList {
 }
 
 /// The entries of one list location (`ListItemLocation`, 0x007CA5E0's `this`) an arriving item is placed among: the
-/// backpack's, the plot items' (an `Inventory` keeps them apart, +0x18; copper is the money's) or a repository's, in
-/// list order.
+/// backpack's, the plot items' (an `Inventory` keeps them apart, +0x18; party copper is the money's) or a repository's,
+/// in list order.
 pub(crate) struct ListItemLocation<'a> {
     records: ItemRecords<'a>,
     entries: &'a [u32],
     apart: bool,
+    is_party: bool,
     kind: Option<InventoryList>,
 }
 
 impl<'a> ListItemLocation<'a> {
     /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind
-    /// (`Inventory::FindLocationFor` 0x0073F710), a repository's only list otherwise.
+    /// (`Inventory::Add` 0x00740950), a repository's only list otherwise.
     pub(crate) fn of(records: ItemRecords<'a>, to: u32, item: u32) -> Self {
+        let is_party = records.world.is_party_inventory(to);
         Self {
             records,
             entries: records.world.backpack(to),
             apart: records.world.is_inventory(to),
-            kind: records.world.item(item).map(InventoryList::of),
+            is_party,
+            kind: records.world.item(item).map(|d| InventoryList::of(d, is_party)),
         }
     }
 
     fn indexed(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
-        self.entries
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|&(_, entry)| !self.apart || self.records.world.item(entry).map(InventoryList::of) == self.kind)
+        self.entries.iter().copied().enumerate().filter(|&(_, entry)| {
+            !self.apart
+                || self
+                    .records
+                    .world
+                    .item(entry)
+                    .map(|d| InventoryList::of(d, self.is_party))
+                    == self.kind
+        })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
@@ -136,13 +144,14 @@ impl<'a> ListItemLocation<'a> {
 impl ItemData {
     /// Improvement over the exe. Inventory::Add (0x00740950) consumes recipes
     /// immediately, so buying or looting one never needs a free slot.
-    pub(crate) fn takes_backpack_slot(&self) -> bool {
-        InventoryList::of(self) == InventoryList::Backpack && self.base_item != BASE_ITEM_RECIPE
+    pub(crate) fn takes_backpack_slot(&self, is_party: bool) -> bool {
+        InventoryList::of(self, is_party) == InventoryList::Backpack && self.base_item != BASE_ITEM_RECIPE
     }
 }
 
-pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
-    world.item(item).is_some_and(ItemData::takes_backpack_slot)
+pub(crate) fn in_backpack(world: &World, owner: u32, item: u32) -> bool {
+    let is_party = world.is_party_inventory(owner);
+    world.item(item).is_some_and(|d| d.takes_backpack_slot(is_party))
 }
 
 /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,

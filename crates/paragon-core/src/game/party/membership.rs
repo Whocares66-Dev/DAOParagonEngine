@@ -230,15 +230,30 @@ pub fn set_leader(world: &mut World, o: u32) {
 /// (`CCParty::Load`, 0x00637EDD): only an id naming a creature does anything (`GetCreatureById`, `JZ` at 0x00636199),
 /// in the active party or not. It is made the leader and moved to the head of the active list ([`set_leader`]), and the
 /// talk tables are ordered by its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7, `CTlkTable::SetGender`
-/// 0x006361D5).
+/// 0x006361D5), inside the call ([`order_talk_tables`]).
 pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     if !is_creature(world, o) {
         return; // JZ at 0x00636199
     }
     set_leader(world, o);
     let female = appearance::gender(world.creature(o)) == crate::gui::portrait::GENDER_FEMALE; // 0x006361B7
-    world.party_state_mut().talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
-    world.tell(crate::game::party::TalkGender(female));
+    order_talk_tables(world, female); // CALL 0x004E5CF0 at 0x006361D5
+}
+
+/// One call of the talk tables' `SetGender` (0x004E5CF0) for a leader of that gender, as `ForScript_SetPartyLeader`
+/// (0x006361D5) and the leader's `CCCreature::SetGender` (0x006A6904, 0x006A691A) make it: the gender is kept
+/// ([`crate::game::party::PartyData::talk_female`]) and the tables of the world's installed machine are ordered before
+/// this returns ([`Data::set_talk_gender`](crate::world::game::Data::set_talk_gender)), so the string the calling
+/// script reads next is that gender's. Where no installed machine holds talk tables (a world without one, a host
+/// without tables) the call is told instead ([`crate::game::party::TalkGender`]), for the host that holds them to
+/// make. One call is made one way alone: the exe's reorder is not idempotent, a second call for a gender moving its
+/// tables again.
+pub(crate) fn order_talk_tables(world: &mut World, female: bool) {
+    world.party_state_mut().talk_female = Some(female);
+    let ordered = world.with_tables(|tables| tables.is_some_and(|tables| tables.set_talk_gender(female)));
+    if !ordered {
+        world.tell(crate::game::party::TalkGender(female));
+    }
 }
 
 /// A new game's join: the hero made ACTIVE where it is outside the pool, as its making does (`RestoreState`
@@ -383,7 +398,7 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
         .world
         .get(o)
         .filter(|c| c.tag == DOG_TAG)
-        .and_then(|c| c.name.text.as_ref().filter(|n| !n.is_empty()).cloned())
+        .map(|c| c.name.get_text(|id| game.tables.string(id as i32)))
     {
         game.world.party_state_mut().names.dog = name; // 0x0063A172
     }
@@ -557,6 +572,12 @@ fn remove_from_pool(world: &mut World, o: u32, why: Leaving) {
     m.pool.retain(|&p| p != o);
     m.records.remove(&o);
     crate::ai::tactics::party_tactics::PartyTactics::destroy(world, o); // 0x006A3710
+    if let Some(h) = world.holdings_mut(o) {
+        // `CCCreature::CreateBackpack` (0x006A29A0): a fresh private inventory, keeping equipped gear.
+        h.inventory.clear();
+        h.recipes.clear();
+        h.purse = crate::world::state::object::Purse::default();
+    }
     item_abilities::on_leave_pool(world, o);
 }
 
@@ -610,5 +631,94 @@ mod tests {
         assert_eq!(world.backpack_entries(party), 33);
         assert_eq!(world.max_slots(party), 32);
         assert!(world.holdings(follower).unwrap().inventory.is_empty());
+    }
+
+    /// The installed machine's tables for the talk-table tests: each `SetGender` asked of them, and whether they hold
+    /// talk tables to order.
+    struct TalkTables {
+        asked: std::sync::Mutex<Vec<bool>>,
+        holds: bool,
+    }
+
+    impl crate::world::game::Data for TalkTables {
+        fn set_talk_gender(&self, female: bool) -> bool {
+            self.asked.lock().unwrap().push(female);
+            self.holds
+        }
+    }
+
+    struct TalkHost(std::sync::Arc<TalkTables>);
+
+    impl crate::scripting::delivery::ScriptHost for TalkHost {
+        fn with(&self, run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, &dyn crate::world::game::Data)) {
+            run(&mut crate::scripting::delivery::NoScripts, &*self.0);
+        }
+    }
+
+    /// A world whose installed machine answers with `holds`, its hero the leader, and a woman beside it.
+    fn talk_world(holds: bool) -> (crate::world::World, std::sync::Arc<TalkTables>, u32, u32) {
+        let (mut w, area) = world();
+        let tables = std::sync::Arc::new(TalkTables {
+            asked: std::sync::Mutex::default(),
+            holds,
+        });
+        w.set_script_host(std::sync::Arc::new(TalkHost(tables.clone())));
+        let hero = w.hero();
+        w.creature_data_mut(hero).identity.gender = 1;
+        let woman = creature(&mut w, area, 0, Vec3::ZERO);
+        w.creature_data_mut(woman).identity.gender = crate::gui::portrait::GENDER_FEMALE;
+        (w, tables, hero, woman)
+    }
+
+    /// `ForScript_SetPartyLeader` (0x00636180) calls `CTlkTable::SetGender` (0x004E5CF0) inside itself (0x006361D5):
+    /// the installed machine's tables are asked once for each call before it returns, a repeat of a gender too, and
+    /// nothing is left told for a later frame to make a second time.
+    #[test]
+    fn set_party_leader_0x00636180_orders_the_hosts_talk_tables_inside_each_call() {
+        let (mut w, tables, hero, woman) = talk_world(true);
+        for (leader, asked) in [
+            (woman, &[true][..]),
+            (woman, &[true, true]),
+            (hero, &[true, true, false]),
+        ] {
+            super::for_script_set_party_leader(&mut w, leader);
+            assert_eq!(*tables.asked.lock().unwrap(), asked);
+            assert_eq!(w.party_state().talk_female, asked.last().copied());
+        }
+        // An id naming no creature reaches no table (`JZ` at 0x00636199).
+        super::for_script_set_party_leader(&mut w, crate::scripting::value::OBJECT_INVALID);
+        assert_eq!(tables.asked.lock().unwrap().len(), 3);
+        assert!(w.told::<crate::game::party::TalkGender>().is_empty());
+    }
+
+    /// `CCCreature::SetGender` (0x006A68C0) orders the tables inside the call for the leader alone (0x006A68F5).
+    #[test]
+    fn the_leaders_set_gender_0x006a68c0_orders_the_hosts_talk_tables_inside_the_call() {
+        let (mut w, tables, _, woman) = talk_world(true);
+        crate::world::creature::setters::set_gender(&mut w, woman);
+        assert!(tables.asked.lock().unwrap().is_empty(), "not the leader");
+        super::set_leader(&mut w, woman);
+        crate::world::creature::setters::set_gender(&mut w, woman);
+        crate::world::creature::setters::set_gender(&mut w, woman);
+        assert_eq!(*tables.asked.lock().unwrap(), [true, true]);
+        assert!(w.told::<crate::game::party::TalkGender>().is_empty());
+    }
+
+    /// A machine without talk tables, and a world without a machine, order nothing: each call is told once, in order,
+    /// for the host that holds the tables.
+    #[test]
+    fn a_call_no_installed_tables_took_is_told_once() {
+        use crate::game::party::TalkGender;
+        let (mut w, tables, hero, woman) = talk_world(false);
+        super::for_script_set_party_leader(&mut w, woman);
+        super::for_script_set_party_leader(&mut w, hero);
+        assert_eq!(*tables.asked.lock().unwrap(), [true, false]);
+        assert_eq!(w.told::<TalkGender>(), [TalkGender(true), TalkGender(false)]);
+
+        let (mut w, area) = world();
+        let woman = creature(&mut w, area, 0, Vec3::ZERO);
+        w.creature_data_mut(woman).identity.gender = crate::gui::portrait::GENDER_FEMALE;
+        super::for_script_set_party_leader(&mut w, woman);
+        assert_eq!(w.told::<TalkGender>(), [TalkGender(true)]);
     }
 }

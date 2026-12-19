@@ -213,7 +213,7 @@ pub(crate) fn filter_or_get_objects_in_shape(
         _ => Vec::new(),
     });
     ids.retain(|&id| {
-        world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
+        world.object(id).zip(world.place(id)).is_some_and(|(o, place)| {
             world
                 .activity(id)
                 .is_some_and(crate::world::state::activity::Activity::is_active)
@@ -329,4 +329,40 @@ pub(crate) fn cluster_center(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `FilterObjectsInShape` (0x00670EB0) looks up each ID via `GetObjectById`, rejecting non-`CCObject` entities
+    /// (`Module`, `Area`, `Party`, `Map`, `MapPatch`) even when their position falls inside the shape and `mask == -1`.
+    #[test]
+    fn filter_objects_in_shape_rejects_non_ccobjects() {
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let area = world.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "map", "map", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "pin", "pin", map, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let loc = Location {
+            area,
+            position: Vec3::ZERO,
+            ..Location::default()
+        };
+
+        let kept = filter_or_get_objects_in_shape(
+            &world,
+            &crate::game::NO_TABLES,
+            Some(vec![module, area, party, map, pin, creature]),
+            -1,
+            SHAPE_SPHERE,
+            &loc,
+            10.0,
+            0.0,
+            false,
+        );
+        assert_eq!(kept, [Value::Object(creature)]);
+    }
 }

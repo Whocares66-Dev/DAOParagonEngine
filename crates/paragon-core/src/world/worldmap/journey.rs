@@ -104,13 +104,21 @@ impl World {
         let encounter = !area.is_empty() && !waypoint.is_empty();
         let destination = self.world_map().last_clicked_pin;
         self.build_travel_path(destination, encounter, start);
+        let already_shown = self
+            .interface()
+            .gui_shown
+            .contains(&crate::gui::full_screen::Screen::WorldMap.id());
         let map = self.world_map_mut();
         map.journey.state = if encounter {
             TravelState::ToEncounter
         } else {
             TravelState::ToDestination
         };
-        map.open_screen();
+        if already_shown {
+            map.mark_screen_shown();
+        } else {
+            map.open_screen();
+        }
     }
 
     /// `ScriptBackend::ForScript_WorldMapCompleteRandomEncounter` (0x00700A60): the journey goes on to the destination,
@@ -212,7 +220,7 @@ impl World {
         let map = self.world_map_mut();
         map.journey.transition_begun = false;
         map.journey.state = TravelState::Idle;
-        map.close_screen();
+        map.mark_screen_closed();
         map.load_hold.forget_movie();
         let module = self.module();
         world_map_events::closed(module, kind)

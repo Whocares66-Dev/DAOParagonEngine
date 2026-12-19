@@ -174,12 +174,13 @@ fn trade(game: &mut Game<'_>, store: u32, creature: u32, item: u32, count: i32, 
         // An endless purchase supplies the rest one lot at a time (0x007ED4A4).
         let repeat = matches!(side, TradeSide::Buy) && game.world.item(one).is_some_and(|i| i.props.infinite);
         loop {
-            let (price, taken) = match lot(game, one, 1) {
+            let (price, _) = match lot(game, one, 1) {
                 Ok(lot) => lot,
                 Err(why) => return TradeOutcome::stopped(units, copper, why),
             };
             copper = copper.wrapping_add(price);
-            units += taken;
+            // Each non-stackable lot counts as 1 item regardless of its `stack` field (0x007EC8A7, 0x007ED49E).
+            units += 1;
             if units >= count {
                 return TradeOutcome::completed(units, copper);
             }

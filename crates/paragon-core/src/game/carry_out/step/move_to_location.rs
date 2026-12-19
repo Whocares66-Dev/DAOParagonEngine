@@ -274,18 +274,23 @@ pub(super) fn move_update<N>(
         // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing count
         // kept (0x007A9250 resets it only for another state). Neither an empty path nor an idle controller
         // requests a new search.
+        let mut repathed = false;
         if blocked == Blocked::Repath {
             let goal = walk.goal.or_else(|| host.parts().1.path.last().copied());
             if let Some(goal) = goal {
                 host.say(format!("{now:.2} s: object {object} searches its way again"));
                 walk.searching = Some(Searching::new(Search::Repath, goal, (0.0, 0.0)));
-                return step_search(cx, host, walk, walking);
+                let walked = step_search(cx, host, walk, walking);
+                if walked != Walked::GoingOn || walk.searching.is_some() {
+                    return walked;
+                }
+                repathed = true;
             }
         }
         // A path the search is still making longer takes this update's call of RequestPath (flag 4, the move update's
         // search block after its waiting and re-path tests and before its walk part, 0x007A9240-0x007A93D5); a 4 or a
         // failure returns before the walk part.
-        if let Some(walked) = grow_path(cx, host, walk) {
+        if !repathed && let Some(walked) = grow_path(cx, host, walk) {
             return walked;
         }
     }
@@ -294,7 +299,7 @@ pub(super) fn move_update<N>(
         return Walked::GoingOn;
     }
     walk.begun = true;
-    let met_controlled = walk_part(cx, host);
+    let met_controlled = walk_part(cx, host, walk.goal);
     let here = standing_at(cx, host);
     // A walk with a band ends in the band and nowhere else (the move update 0x007A9130, after the controller's update
     // each frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1,
@@ -313,10 +318,10 @@ pub(super) fn move_update<N>(
 /// The move update's walk part, common to every walk (0x007A93F6 to 0x007A961A): the move target taken, a creature not
 /// drawn stepped, who is in the way looked at, and a conversation's space kept. Whether the walker met the controlled
 /// creature.
-fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> bool {
+fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk_goal: Option<Vec3>) -> bool {
     let object = cx.object;
     let was = standing_at(cx, host);
-    take_move_target(cx, host, was);
+    take_move_target(cx, host, walk_goal, was);
     let combat_speed = host.combat_speed(cx.game.world);
     host.controller_mut()
         .step_undrawn(cx.game, object, cx.update_ms, combat_speed);
@@ -374,10 +379,9 @@ pub(super) fn arrived<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
 /// The walk part's move target, before the controller's frame is made (0x007A93F6 to 0x007A9488, ahead of the frame at
 /// 0x007A9494): the attack target where it is within the approach range of the move's goal
 /// (`IsWithinCombatApproachRange` with the goal, the facing not checked, then `SetMoveTarget` 0x007A3400 at
-/// 0x007A9430), else none (`ClearMoveTarget` 0x00742D30); a creature with the strafe clips only. A walk whose data has
-/// flag 2 set (a use's) is not asked and clears it (`JNZ 0x007a9482`). So the step a creature not drawn takes in this
-/// run already faces the target it took.
-fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: Vec3) {
+/// 0x007A9430), else none (`ClearMoveTarget` 0x00742D30). A walk whose data has flag 2 set (a use's) is not asked and
+/// clears it (`JNZ 0x007a9482`). So the step a creature not drawn takes in this run already faces the target it took.
+fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk_goal: Option<Vec3>, here: Vec3) {
     let object = cx.object;
     let no_move_target = cx
         .game
@@ -385,25 +389,24 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
         .orders(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
-    let strafes = host.strafes();
     if no_move_target {
         if host.parts().1.move_target.is_some() {
             host.controller_mut().clear_move_target();
         }
-    } else if strafes {
-        let w = host.parts().1;
-        let goal = w.path.last().copied().unwrap_or(here);
-        let target = strafe::within_approach_range(
-            cx.game.world,
-            cx.game.tables,
-            object,
-            goal,
-            false,
-            w.move_target.is_some(),
-        );
-        if w.move_target != target {
-            host.controller_mut().take_move_target(target);
-        }
+        return;
+    }
+    let w = host.parts().1;
+    let goal = walk_goal.or_else(|| w.path.last().copied()).unwrap_or(here);
+    let target = strafe::within_approach_range(
+        cx.game.world,
+        cx.game.tables,
+        object,
+        goal,
+        false,
+        w.move_target.is_some(),
+    );
+    if w.move_target != target {
+        host.controller_mut().take_move_target(target);
     }
 }
 
@@ -484,4 +487,101 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
         return Some(Walked::GoingOn);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::pathfinding::grid::{Grid, WalkGrid};
+    use crate::game::carry_out::tests::Bare;
+    use crate::game::combat::combat_data::CombatState;
+    use crate::math::Vec2;
+    use crate::world::state::object::ObjectType;
+
+    fn open_grid() -> WalkGrid {
+        WalkGrid::new(Grid {
+            columns: 20,
+            rows: 20,
+            cell_size: 0.5,
+            base: Vec2::new(-5.0, -5.0),
+            padding: 0.25,
+            cells: vec![0; 400],
+            heights: vec![0; 400],
+            levels: vec![crate::ai::pathfinding::contract_support::whole(20)],
+            ..Grid::default()
+        })
+    }
+
+    /// `MoveUpdate` (0x007A9130:3300-3305) sets/clears `move_target` without checking `host.strafes()`, and tests
+    /// `walk.goal` rather than `path.last()`.
+    #[test]
+    fn take_move_target_runs_without_strafes_and_uses_walk_goal() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(1.0, 0.0, 0.0));
+        w.set_dead_for_test(c, false);
+        w.set_dead_for_test(foe, false);
+        w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
+        w.creature_data_mut(c).combat.set_attack_target(Some(foe));
+
+        // `host.strafes` is false and `path.last()` is far out of combat approach range, while `walk.goal` is close.
+        let mut host = Bare::default();
+        assert!(!host.strafes);
+        host.controller.path = vec![Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0)];
+
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        take_move_target(&cx, &mut host, Some(Vec3::new(1.5, 0.0, 0.0)), Vec3::ZERO);
+        assert_eq!(host.controller.move_target, Some(foe));
+
+        // Moving `walk.goal` out of approach range clears `move_target` even when `strafes` is false.
+        take_move_target(&cx, &mut host, Some(Vec3::new(40.0, 0.0, 0.0)), Vec3::ZERO);
+        assert_eq!(host.controller.move_target, None);
+    }
+
+    /// When `Blocked::Repath` resolves a path synchronously in `MoveUpdate`, execution falls through to the walk part
+    /// and band arrival in the same update (0x007A9130).
+    #[test]
+    fn blocked_repath_with_synchronous_path_falls_through_to_walk_part() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        crate::test_support::give_walk_grid(&mut w, c, open_grid());
+
+        let mut host = Bare::default();
+        host.carrying.blocked = Blocked::Repath;
+        let mut walk = Walk {
+            goal: Some(Vec3::new(1.0, 0.0, 0.0)),
+            band: Some(approach::Band::ranged(Vec2::new(1.0, 0.0), 2.0, 0.0)),
+            ..Walk::default()
+        };
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        // Creature at origin is already within band 2.0 of goal (1, 0, 0): synchronous repath falls through to arrive.
+        let walked = move_update(&mut cx, &mut host, &mut walk, Walking::ToGoal, MOVE_WALK);
+        assert_eq!(walked, Walked::Arrived);
+        assert!(walk.begun);
+    }
 }

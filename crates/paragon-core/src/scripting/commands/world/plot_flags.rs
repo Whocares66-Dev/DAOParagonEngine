@@ -74,17 +74,61 @@ impl Functions<'_> {
 
     pub(crate) fn set_party_plot_flag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
-        // not read while there is a party (there always is here); the plot event's object
-        // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE (`setnz` at 0x0065FCDE). A plot the
-        // party's plot manager doesn't know: nothing (the set refuses it). The fifth argument is popped by the exe only
-        // where the instruction's count is above 4, else 0 (`Functions::call` puts the 0 in for a shorter call).
+        // ignored while there is a party; with no party nothing is written (`party != 0 && party->plotManager != 0`).
+        // The plot event's object 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE (`setnz` at
+        // 0x0065FCDE). A plot the party's plot manager doesn't know: nothing (the set refuses it). The fifth argument
+        // is popped by the exe only where the instruction's count is above 4, else 0 (`Functions::call` puts the 0 in
+        // for a shorter call).
         m.pop_object()?;
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
         let value = m.pop_int()? != 0;
         // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
         let call_script = opt_bool(m, args, 5, false)?;
-        set_plot_flag(&mut self.game, &plot, flag, value, m.caller, call_script);
+        if self.has_party() {
+            set_plot_flag(&mut self.game, &plot, flag, value, m.caller, call_script);
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripting::commands::names::SET_PARTY_PLOT_FLAG;
+    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
+    use crate::test_support::{call, enter_plots, world};
+    use crate::world::plots::plot::{PlotData, PlotFlagData};
+    use std::sync::Arc;
+
+    /// `SetPartyPlotFlag` (0x0065FB90) checks `party != 0 && party->plotManager != 0`, performing no mutation when
+    /// there is no party.
+    #[test]
+    fn set_party_plot_flag_is_noop_without_party() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let party = w.party();
+        enter_plots(
+            &mut w,
+            [PlotData {
+                guid: "GUID1".into(),
+                resref: "plt_test".into(),
+                flags: vec![PlotFlagData {
+                    id: 1,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        );
+        w.destroy(party);
+        call(
+            &mut w,
+            hero,
+            SET_PARTY_PLOT_FLAG,
+            &[O(party), S(Arc::from("plt_test")), I(1), I(1), I(0)],
+        );
+        assert!(
+            !w.plots().manager.stored_flag("plt_test", 1),
+            "flag must remain unset when no party exists"
+        );
     }
 }

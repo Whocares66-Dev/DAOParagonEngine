@@ -21,10 +21,10 @@ impl Functions<'_> {
     pub(crate) fn set_projectile_impact_event(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a
         // copy of the event kept on the projectile for its impact (land_projectiles), a
-        // second call's in the first's place; nothing for anything not a projectile.
+        // second call's in the first's place; nothing for anything not a projectile or a null event handle.
         let o = m.pop_object()?;
-        let e = Self::pop_event(m)?;
-        if let Some(p) = self.game.world.projectile_mut(o) {
+        let e = Self::pop_event_or_null(m)?;
+        if let (Some(p), Some(e)) = (self.game.world.projectile_mut(o), e) {
             p.impact = Some(e);
         }
         Ok(())
@@ -63,7 +63,7 @@ impl Functions<'_> {
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
         if self.game.world.get(me).is_some() {
             let mut e = EventData::new(INDIVIDUAL_IMPACT);
-            (e.creator, e.target) = (me, me);
+            e.creator = me;
             e.data.set_ints(vec![ability]);
             e.data.set_objects(vec![caster, target, l.area]);
             e.data.set_floats(l.position.to_array().to_vec());
@@ -218,6 +218,53 @@ mod tests {
             let cells = [I(i32::try_from(p).unwrap()), e];
             assert!(!crate::scripting::contract_tests::call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &cells).ok());
             assert_eq!(impact(&w, p), None);
+        }
+
+        /// 0x00661E50 (`if (p != 0 && ev != 0)`): a null event handle skips the assignment, leaving both an unset
+        /// impact event and a previously set impact event intact.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_skips_null_event_handle() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let hero = w.hero();
+            let null_event = Value::Engine(crate::scripting::value::Engine::null(0x10));
+
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), null_event.clone()]).is_empty());
+            assert_eq!(impact(&w, p), None);
+
+            let valid = sample(1066);
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), event(valid.clone())]).is_empty());
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), null_event]).is_empty());
+            assert_eq!(impact(&w, p), Some(valid));
+        }
+
+        /// `SetIndividualImpactAOEEvent` (0x0065C580) sets `ev->creator = selfId` and leaves `ev->target` at
+        /// `CScriptEvent`'s constructor default (`OBJECT_INVALID`).
+        #[test]
+        fn set_individual_impact_aoe_event_leaves_event_target_invalid() {
+            use crate::game::commands::{Location, script_commands::location_value};
+            use crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT;
+
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            let loc = location_value(Location {
+                area,
+                position: Vec3::new(1.0, 2.0, 3.0),
+                ..Location::default()
+            });
+            call(
+                &mut w,
+                me,
+                SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+                &[O(me), O(target), I(12), loc, I(0)],
+            );
+            w.clock_mut().now = 0.2;
+            let (to, queued) = w.next_due_to().expect("queued impact");
+            assert_eq!(
+                (to, queued.event.kind, queued.event.creator, queued.event.target),
+                (me, super::super::INDIVIDUAL_IMPACT, me, OBJECT_INVALID)
+            );
         }
     }
 }

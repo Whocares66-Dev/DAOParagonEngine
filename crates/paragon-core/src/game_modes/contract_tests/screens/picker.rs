@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game_modes::screens::{
-    PICKER_CLICK, handle_message_select_party_member_under_cursor_message,
+    PICKER_CLICK, PICKER_MOST, handle_message_select_party_member_under_cursor_message,
     handle_message_unselect_party_member_message, picker_clear, picker_offered, picker_start, picker_state,
     picker_submit,
 };
@@ -14,7 +14,7 @@ use crate::gui::mode_effects::PartyPickerPhase;
 /// The status the picker may change the party in.
 const USE: i32 = 2; // script.ldf PP_GUI_STATUS_USE
 /// The choice the picker opens with in the pool of [`POOL`].
-const START: &[&str] = &[HERO, "alistair", "morrigan"];
+const START: &[&str] = &[HERO, "alistair", "morrigan", FREE];
 /// Four chosen from [`POOL`].
 const FOUR: &[&str] = &[HERO, "alistair", "morrigan", "leliana"];
 
@@ -97,7 +97,8 @@ fn the_picker_opens_with_the_active_chosen_and_the_leader_and_state_seven_locked
         let (chosen, locked) = picker_start(&w);
         let expected: Vec<u32> = case.locked.iter().map(|&i| all[i]).collect();
         assert_eq!(locked, expected, "{}", case.case);
-        let expected: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        let mut expected: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        expected.resize(PICKER_MOST, PICKER_FREE);
         assert_eq!(chosen, expected, "{}", case.case);
     }
 }
@@ -108,7 +109,8 @@ fn the_picker_opens_with_the_active_chosen_and_the_leader_and_state_seven_locked
 fn changing_leader_keeps_picker_slots_in_pool_order() {
     for case in open_cases().into_iter().filter(|case| case.leader.is_some()) {
         let (w, all) = opened(&case);
-        let chosen: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        let mut chosen: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        chosen.resize(PICKER_MOST, PICKER_FREE);
         assert_eq!(picker_start(&w).0, chosen, "{}", case.case);
     }
 }
@@ -226,7 +228,7 @@ fn a_click_lets_a_chosen_entry_go_and_leaves_its_slot_free() {
     #[rustfmt::skip]
     let cases = [
         Choice { case: "a middle slot freed", before: FOUR, clicked: "morrigan", after: &[HERO, "alistair", FREE, "leliana"] },
-        Choice { case: "the last slot", before: START, clicked: "morrigan", after: &[HERO, "alistair"] },
+        Choice { case: "the last slot", before: START, clicked: "morrigan", after: &[HERO, "alistair", FREE, FREE] },
     ];
     for case in cases {
         let mut w = picker_world(&POOL);
@@ -420,9 +422,9 @@ fn unselect_frees_only_an_unlocked_members_slot_when_the_picker_is_usable() {
     const GAP: &[&str] = &[HERO, "alistair", FREE, "leliana"];
     #[rustfmt::skip]
     let cases = [
-        Unselect { case: "the last slot", status: USE, leader: None, before: START, slot: 2, after: &[HERO, "alistair"] },
+        Unselect { case: "the last slot", status: USE, leader: None, before: START, slot: 2, after: &[HERO, "alistair", FREE, FREE] },
         Unselect { case: "a middle slot", status: USE, leader: None, before: FOUR, slot: 2, after: &[HERO, "alistair", FREE, "leliana"] },
-        Unselect { case: "the hero's when another leads", status: USE, leader: Some("morrigan"), before: START, slot: 0, after: &[FREE, "alistair", "morrigan"] },
+        Unselect { case: "the hero's when another leads", status: USE, leader: Some("morrigan"), before: START, slot: 0, after: &[FREE, "alistair", "morrigan", FREE] },
         Unselect { case: "status 0", status: 0, leader: None, before: START, slot: 2, after: START },
         Unselect { case: "status 1", status: 1, leader: None, before: START, slot: 2, after: START },
         Unselect { case: "status 3", status: 3, leader: None, before: START, slot: 2, after: START },
@@ -459,9 +461,9 @@ fn remove_all_unselects_each_slot_and_clicks_for_each_left() {
     assert_eq!(PICKER_CLICK, 0x40);
     #[rustfmt::skip]
     let cases = [
-        Clear { case: "the hero and the locked stay", status: USE, before: START, after: &[HERO, "alistair"], clicks: 3 },
-        Clear { case: "a free slot clicks", status: USE, before: &[HERO, "alistair", FREE, "morrigan"], after: &[HERO, "alistair"], clicks: 3 },
-        Clear { case: "four chosen: both later slots let go", status: USE, before: FOUR, after: &[HERO, "alistair"], clicks: 2 },
+        Clear { case: "the hero and the locked stay", status: USE, before: START, after: &[HERO, "alistair", FREE, FREE], clicks: 3 },
+        Clear { case: "a free slot clicks", status: USE, before: &[HERO, "alistair", FREE, "morrigan"], after: &[HERO, "alistair", FREE, FREE], clicks: 3 },
+        Clear { case: "four chosen: both later slots let go", status: USE, before: FOUR, after: &[HERO, "alistair", FREE, FREE], clicks: 2 },
         Clear { case: "status 1: four clicks", status: 1, before: START, after: START, clicks: 4 },
     ];
     for case in cases {
@@ -706,10 +708,65 @@ fn submitting_slots_does_not_reorder_existing_or_rejoining_followers() {
     let existing = members(&w);
     let leliana = id(&w, "leliana");
     set_follower_state(&mut w, leliana, AVAILABLE);
-    assert_eq!(members(&w), ids(&w, START));
+    assert_eq!(members(&w), ids(&w, &[HERO, "alistair", "morrigan"]));
     picker_submit(&mut w, offered, &reordered);
     set_follower_state(&mut w, leliana, ACTIVE);
     assert_eq!(existing, original, "before the scripts run");
     assert_eq!(members(&w), original, "after the script activates the follower");
     assert_eq!(picker_start(&w).0, original, "reopened");
+}
+
+/// `GameModePartyPicker::ApplyPartyChanges` (0x00766C10) switches on `entry->state` and checks `party->leader`
+/// (not `world.hero()`): a `LOCKED_ACTIVE` hero/leader emits no `PARTYMEMBER_ADDED`, and when another companion leads,
+/// an unselected hero is dropped while the leader stays locked.
+#[test]
+fn accept_checks_party_leader_and_omits_locked_active_hero_from_added() {
+    use crate::game::party::membership::{follower_state, for_script_set_party_leader, set_follower_state};
+
+    // Hero in LOCKED_ACTIVE (state 7) receives no PARTYMEMBER_ADDED on submit.
+    let mut w = picker_world(&[("morrigan", ACTIVE)]);
+    let hero = w.hero();
+    let morrigan = id(&w, "morrigan");
+    set_follower_state(&mut w, hero, LOCKED_ACTIVE);
+    let chosen = picker_start(&w).0;
+    picker_submit(&mut w, &[hero, morrigan], &chosen);
+    let events: Vec<(i32, Vec<u32>)> = w
+        .pending_events()
+        .iter()
+        .map(|(_, q)| (q.event.kind, q.event.data.objects().to_vec()))
+        .collect();
+    assert_eq!(events, [(ADD, vec![morrigan]), (CLOSE, vec![])]);
+
+    // When another companion leads (e.g. rescue sequence), deselecting the hero drops the hero on submit.
+    let mut w = picker_world(&[("morrigan", ACTIVE), ("leliana", AVAILABLE)]);
+    let hero = w.hero();
+    let morrigan = id(&w, "morrigan");
+    let leliana = id(&w, "leliana");
+    for_script_set_party_leader(&mut w, morrigan);
+    let (mut chosen, locked) = picker_start(&w);
+    assert_eq!(locked, [morrigan]);
+    assert!(handle_message_unselect_party_member_message(
+        &w,
+        &mut chosen,
+        &locked,
+        USE,
+        0
+    ));
+    assert_eq!(chosen, [PICKER_FREE, morrigan, PICKER_FREE, PICKER_FREE]);
+    picker_submit(&mut w, &[hero, morrigan, leliana], &chosen);
+    assert_eq!(follower_state(&w, hero), AVAILABLE);
+    let events: Vec<(i32, Vec<u32>)> = w
+        .pending_events()
+        .iter()
+        .map(|(_, q)| (q.event.kind, q.event.data.objects().to_vec()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (DROP, vec![hero]),
+            (DROP, vec![leliana]),
+            (ADD, vec![morrigan]),
+            (CLOSE, vec![]),
+        ]
+    );
 }

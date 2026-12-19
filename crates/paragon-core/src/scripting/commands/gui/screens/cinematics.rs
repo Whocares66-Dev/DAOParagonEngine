@@ -1,7 +1,8 @@
+use crate::gui::ConversationRequest;
 use crate::gui::script_commands::GUIS;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::Value;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
     pub(crate) fn load_cutscene(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -15,23 +16,26 @@ impl Functions<'_> {
         // StackPopResource (CALL 0x00A2F5F0 at 0x0066D2A3), as shipped scripts push it (bhm000ar_generic_area's
         // `bhmcs_intro.cut`, the Harrowing's intro).
         let cutscene = m.stack_pop_resource()?; // CALL 0x00A2F5F0 at 0x0066D2A3
-        m.pop()?;
-        m.pop()?;
-        let tags = m.pop()?;
-        let objects = m.pop()?;
-        m.pop()?;
-        let replacements = match (tags, objects) {
-            (Value::Array(_, tags), Value::Array(_, objects)) => tags
-                .to_vec()
-                .iter()
-                .zip(&objects.to_vec())
-                .filter_map(|(t, o)| match (t, o) {
-                    (Value::String(t), Value::Object(o)) => Some((t.to_string(), *o)),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
+        m.pop_object()?; // CALL StackPopObject at 0x0066D2E3
+        m.pop_int()?; // CALL StackPopInteger at 0x0066D322
+        let tags = match m.pop()? {
+            Value::Array(_, tags) => tags,
+            v => return Err(format!("a string[] wanted, {v:?} found")),
         };
+        let objects = match m.pop()? {
+            Value::Array(_, objects) => objects,
+            v => return Err(format!("an object[] wanted, {v:?} found")),
+        };
+        m.pop_int()?; // CALL StackPopInteger at 0x0066D35E
+        let replacements = tags
+            .to_vec()
+            .iter()
+            .zip(&objects.to_vec())
+            .filter_map(|(t, o)| match (t, o) {
+                (Value::String(t), Value::Object(o)) => Some((t.to_string(), *o)),
+                _ => None,
+            })
+            .collect();
         // Loaded and its mode asked in the call (World::load_script_cutscene), so in the scripts' order (#599).
         if !self
             .game
@@ -75,7 +79,13 @@ impl Functions<'_> {
         self.game.print(format!("gui: slideshow {stem}"));
         let opens = self.game.tables.conversation_opens(stem); // `Conversation::Open` CALL 0x0068CF49
         if opens {
-            self.game.world.interface_mut().slideshow = Some(stem.to_owned());
+            self.game.world.ask_conversation(ConversationRequest {
+                owner: OBJECT_INVALID,
+                other: OBJECT_INVALID,
+                tag: String::new(),
+                file: stem.to_owned(),
+                forced: true,
+            });
         }
         Ok(())
     }
@@ -96,5 +106,151 @@ impl Functions<'_> {
         self.game.world.play_movie(&name); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
         self.game.print(format!("gui: movie {name}"));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::gui::{ConversationRequest, GameMode, ModeData};
+    use crate::scripting::commands::names::{BEGIN_SLIDESHOW, LOAD_CUTSCENE};
+    use crate::scripting::value::{OBJECT_INVALID, OBJECTS, STRINGS, Value};
+    use crate::test_support::call_with_data;
+    use crate::world::World;
+    use std::sync::Arc;
+
+    struct Media;
+
+    impl crate::world::game::Data for Media {
+        fn conversation_opens(&self, name: &str) -> bool {
+            matches!(name, "epi_slides" | "cir_slides")
+        }
+
+        fn cutscene_area_required(&self, name: &str) -> Option<bool> {
+            (name == "cut").then_some(false)
+        }
+    }
+
+    /// `LoadCutscene` (0x0066D230) validates all six stack pops (Resource, Object, Int, Array, Array, Int) and fails
+    /// without queuing a cutscene request on any type mismatch.
+    #[test]
+    fn load_cutscene_validates_all_six_argument_types() {
+        let valid = |hero: u32| -> [Value; 6] {
+            [
+                Value::Resource(Arc::from("cut")),
+                Value::Object(hero),
+                Value::Int(1),
+                Value::array(STRINGS, Vec::new()),
+                Value::array(OBJECTS, Vec::new()),
+                Value::Int(0),
+            ]
+        };
+        let wrong: [(usize, Value); 5] = [
+            (1, Value::Int(0)),
+            (2, Value::Float(1.0)),
+            (3, Value::Int(0)),
+            (4, Value::String(Arc::from("not_array"))),
+            (5, Value::Float(0.0)),
+        ];
+        for (index, bad) in wrong {
+            let mut world = World::default();
+            let hero = world.hero();
+            let mut args = valid(hero);
+            args[index] = bad;
+            let (ran, _) = call_with_data(&mut world, Some(&Media), hero, LOAD_CUTSCENE, &args, 6);
+            assert!(ran.is_err(), "argument {index} mismatch must fail");
+            assert!(
+                world.game_mode_controller().requests().is_empty(),
+                "argument {index} mismatch must not queue a cutscene"
+            );
+        }
+    }
+
+    /// `BeginSlideshow` (0x0065DC30) synchronously queues a forced `GM_DIALOG` request on `GameModeController` in
+    /// script call order, preserving multiple calls and queuing nothing when `Conversation::Open` fails.
+    #[test]
+    fn begin_slideshow_queues_forced_dialog_synchronously_in_script_order() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let (ran, _) = call_with_data(
+            &mut world,
+            Some(&Media),
+            hero,
+            BEGIN_SLIDESHOW,
+            &[Value::Resource(Arc::from("missing.dlg"))],
+            1,
+        );
+        assert!(ran.is_ok());
+        assert!(world.game_mode_controller().requests().is_empty());
+
+        let (ran, _) = call_with_data(
+            &mut world,
+            Some(&Media),
+            hero,
+            BEGIN_SLIDESHOW,
+            &[Value::Resource(Arc::from("epi_slides.dlg.bak"))],
+            1,
+        );
+        assert!(ran.is_ok());
+        let cut_args = [
+            Value::Resource(Arc::from("cut")),
+            Value::Object(hero),
+            Value::Int(1),
+            Value::array(STRINGS, Vec::new()),
+            Value::array(OBJECTS, Vec::new()),
+            Value::Int(0),
+        ];
+        let (ran, _) = call_with_data(&mut world, Some(&Media), hero, LOAD_CUTSCENE, &cut_args, 6);
+        assert!(ran.is_ok());
+        let (ran, _) = call_with_data(
+            &mut world,
+            Some(&Media),
+            hero,
+            BEGIN_SLIDESHOW,
+            &[Value::Resource(Arc::from("cir_slides"))],
+            1,
+        );
+        assert!(ran.is_ok());
+
+        let queued: Vec<(GameMode, bool, Option<ModeData>)> = world
+            .game_mode_controller()
+            .requests()
+            .iter()
+            .map(|r| (r.mode, r.force, r.data.clone()))
+            .collect();
+        assert_eq!(
+            queued,
+            vec![
+                (
+                    GameMode::Dialog,
+                    true,
+                    Some(ModeData::Conversation(ConversationRequest {
+                        owner: OBJECT_INVALID,
+                        other: OBJECT_INVALID,
+                        tag: String::new(),
+                        file: "epi_slides".to_owned(),
+                        forced: true,
+                    }))
+                ),
+                (
+                    GameMode::Cutscene,
+                    true,
+                    Some(ModeData::Cutscene {
+                        name: "cut".to_owned(),
+                        replacements: Vec::new(),
+                    })
+                ),
+                (
+                    GameMode::Dialog,
+                    true,
+                    Some(ModeData::Conversation(ConversationRequest {
+                        owner: OBJECT_INVALID,
+                        other: OBJECT_INVALID,
+                        tag: String::new(),
+                        file: "cir_slides".to_owned(),
+                        forced: true,
+                    }))
+                ),
+            ]
+        );
     }
 }

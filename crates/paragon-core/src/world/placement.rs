@@ -45,7 +45,9 @@ pub use controller::{
     controller_wanted, get_controller_height, grow_controller_extents, has_controller, point_segment_dist_sq,
     ray_capsule, update_controller_extents,
 };
-pub use position::{NEAREST_FREE_REACH, SNAP_REACH, put_with_snap, snap_ground, snap_placement, snap_placement_forced};
+pub use position::{
+    Landing, NEAREST_FREE_REACH, SNAP_REACH, put_with_snap, snap_ground, snap_placement, snap_placement_forced,
+};
 pub(crate) use position::{apply_snap, set_position, set_undrawn_position, should_snap_controller};
 pub use safety::{
     Disc, RAY_LIFT, SafeProbe, SafeSearch, capsule_overlaps, placement_overlaps, safe_probe, safe_probe_at,

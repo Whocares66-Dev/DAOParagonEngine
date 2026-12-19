@@ -30,12 +30,12 @@ fn place_in(world: &mut World, to: u32, item: u32, index: Option<usize>) -> bool
     // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
     // in the one list here, and a restore does not leave them first.
     let at = index.or_else(|| {
-        if world.is_inventory(holder) && in_backpack(world, item) {
+        if world.is_inventory(holder) && in_backpack(world, holder, item) {
             world
                 .holdings(holder)?
                 .inventory
                 .iter()
-                .position(|&i| !in_backpack(world, i))
+                .position(|&i| !in_backpack(world, holder, i))
         } else {
             None
         }
@@ -126,7 +126,8 @@ pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
 
 /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
 /// 0x0073F600): passed by the global flags 0x100 (the wrapper) and 0x10 (the backpack); else, in an `Inventory`, a
-/// plot item, copper or recipe needs no slot; a stack that merges fits; else the entries must
+/// plot item or copper needs no slot, and here a recipe neither (the improvement over the exe on
+/// `ItemData::takes_backpack_slot`); a stack that merges fits; else the entries must
 /// be under the limit, which a store's repository has none of (-1). A placeable's repository exempts nothing.
 /// `ListItemLocation::CanAdd` (0x007CA890) counts the list's array (+0xC..+0x10) against its MaxItems (+0x28): full
 /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
@@ -143,7 +144,10 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
     max == NO_ITEM_LIMIT
         // The raw list includes items that do not count against the limit.
         || (world.backpack(to).len() as i32) < max
-        || (world.is_inventory(to) && !in_backpack(world, item))
+        // `Inventory::CanAdd` (0x0073F600) admits a plot item and copper (base item 0x11) before it asks the backpack.
+        // A recipe passes here too, which is not that function's: it is the improvement over the exe that
+        // `ItemData::takes_backpack_slot` documents.
+        || (world.is_inventory(to) && world.item(item).is_some_and(|d| !d.takes_backpack_slot(true)))
         || (world.backpack_entries(to) as i32) < max
 }
 

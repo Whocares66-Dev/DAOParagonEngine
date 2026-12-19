@@ -108,7 +108,12 @@ impl Functions<'_> {
     // ignored, the length of the party's member list (the one GetPartyList copies); 0 with no party.
     pub(crate) fn get_party_size(&self, m: &mut Machine) -> Result<(), String> {
         m.pop_object()?;
-        m.push(Value::Int(membership::members(self.game.world).len() as i32));
+        let size = if self.has_party() {
+            membership::members(self.game.world).len() as i32
+        } else {
+            0
+        };
+        m.push(Value::Int(size));
         Ok(())
     }
 
@@ -124,5 +129,23 @@ impl Functions<'_> {
         };
         m.push(objects_array(pool));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripting::commands::names::GET_PARTY_SIZE;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::{call, world};
+
+    /// `GetPartySize` (0x0065E610) checks `p != 0 && p->party != 0`, returning 0 when there is no party.
+    #[test]
+    fn get_party_size_returns_zero_without_party() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let party = w.party();
+        assert_eq!(call(&mut w, hero, GET_PARTY_SIZE, &[O(hero)]), [I(1)]);
+        w.destroy(party);
+        assert_eq!(call(&mut w, hero, GET_PARTY_SIZE, &[O(hero)]), [I(0)]);
     }
 }

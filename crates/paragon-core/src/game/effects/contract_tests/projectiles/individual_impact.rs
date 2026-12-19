@@ -44,8 +44,9 @@ fn set_individual_impact_aoe_event_pops_five_and_pushes_nothing() {
 }
 
 /// When a script calls SetIndividualImpactAOEEvent, the effect commands shall queue event 1066 to the caller, from it,
-/// with the caster, target and area, the ability, the location's floats and the calling script. [0x0065C580:
-/// 0x0065C71E, 0x0065C71F]
+/// with the caster, target and area, the ability, the location's floats and the calling script; the event's own target
+/// is left as its constructor made it, no object (`CScriptEvent::CScriptEvent` 0x0069BAC0 sets creator and target to
+/// -1, and the command writes the creator alone). [0x0065C580: 0x0065C71E, 0x0065C71F]
 #[test]
 fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     let (mut w, area, me) = impact_caller();
@@ -63,7 +64,7 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
         (to, q.event.kind, q.event.creator, q.event.target),
-        (me, INDIVIDUAL_IMPACT, me, me)
+        (me, INDIVIDUAL_IMPACT, me, OBJECT_INVALID)
     );
     assert_eq!(
         (q.event.data.objects(), q.event.data.ints()),

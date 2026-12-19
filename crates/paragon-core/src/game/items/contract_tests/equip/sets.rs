@@ -807,3 +807,96 @@ fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
         );
     }
 }
+
+#[test]
+fn load_equip_item_list_does_not_leak_no_wrapper_check_into_equip_script() {
+    use crate::scripting::commands::names::EQUIP_ITEM;
+
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let bad = b.loose("sword");
+    b.scripts.add(
+        "rec",
+        vec![
+            Op::Const(I(ACTIVE)),
+            Op::Const(I(CHEST)),
+            Op::Const(O(bad)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: EQUIP_ITEM,
+                args: 4,
+            },
+        ],
+    );
+    let items = TemplateItems {
+        equipped: vec![entry("sword", MAIN, ACTIVE)],
+        backpack: Vec::new(),
+    };
+    b.with(|f| crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &items, false));
+    assert!(b.slot(c, MAIN).is_some(), "template sword equipped");
+    assert_eq!(
+        b.slot(c, CHEST),
+        None,
+        "nested EquipItem into invalid slot refused without NO_WRAPPER_CHECK leak"
+    );
+}
+
+#[test]
+fn switch_weapon_set_detaches_and_fires_unequip_before_stowing() {
+    use crate::scripting::commands::names::{INT_TO_STRING, MOVE_ITEM, PRINT_STRING};
+
+    // During UNEQUIP, the old weapon is detached and not yet in weapon_sets.
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let sword = b.loose("sword");
+    assert!(b.equip(c, sword, MAIN, SET_0));
+    b.scripts.add(
+        "rec",
+        vec![
+            Op::Const(I(0)),
+            Op::Const(S(Arc::from("sword"))),
+            Op::Const(O(c)),
+            Op::Action {
+                command: COUNT_ITEMS_BY_TAG,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+        ],
+    );
+    b.printed();
+    b.switch_to(c, SET_1);
+    assert_eq!(b.printed(), ["0"], "detached during UNEQUIP before stowing");
+    assert_eq!(b.stowed(c, SET_0, MAIN), Some(sword));
+    assert_eq!(b.data(sword).owner, c);
+
+    // If UNEQUIP moves the weapon elsewhere, SwitchToSet does not insert a stale entry into weapon_sets.
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let chest = b.w.add(ObjectType::Placeable, "chest", "chest", b.area, Vec3::ZERO);
+    let sword = b.loose("sword");
+    assert!(b.equip(c, sword, MAIN, SET_0));
+    b.scripts.add(
+        "rec",
+        vec![
+            Op::Const(O(sword)),
+            Op::Const(O(chest)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: MOVE_ITEM,
+                args: 3,
+            },
+        ],
+    );
+    b.switch_to(c, SET_1);
+    assert_eq!(b.stowed(c, SET_0, MAIN), None);
+    assert_eq!(b.slot(c, MAIN), None);
+    assert_eq!(b.data(sword).owner, chest);
+    assert!(b.w.holdings(chest).unwrap().inventory.contains(&sword));
+}

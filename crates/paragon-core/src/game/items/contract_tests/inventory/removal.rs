@@ -190,6 +190,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     let o = g.w.get_mut(source).unwrap();
     o.resref = "res".into();
     o.name.text = Some("Blade".into());
+    g.w.standing_mut(source).unwrap().protection.plot = true;
     let d = g.w.item_mut(source).unwrap();
     d.plot = true;
     d.droppable = true;
@@ -303,6 +304,7 @@ fn a_copy_takes_the_sources_plot_flag() {
             .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
             .unwrap();
         assert_eq!(g.w.standing(copy).unwrap().protection.plot, plot, "plot {plot}");
+        assert_eq!(g.w.item(copy).unwrap().plot, plot, "item plot {plot}");
     }
 }
 
@@ -482,16 +484,31 @@ fn remove_item_tells_the_holder_before_the_destroy() {
     assert!(g.gone(arrows));
 }
 
-/// When RemoveItem is run on an item held by no one, the item script commands shall immediately destroy it.
-/// [`ScriptCommand:: REMOVEITEMFROMINVENTORY` 0x0066C400 at 0x0066C4CC, `ForScript_RemoveItem` 0x00762100 at
-/// 0x007621B6]
+/// When RemoveItem is run on an item held by no one, the item script commands shall immediately destroy it whole even
+/// when a partial count is requested, without splitting a copy. [`ScriptCommand::REMOVEITEMFROMINVENTORY` 0x0066C400
+/// at 0x0066C4CC, `ForScript_RemoveItem` 0x00762100 at 0x00762127..0x00762140]
 #[test]
 fn remove_item_destroys_an_item_held_by_no_one() {
+    /// The loose stack's count, more than the count asked of it.
+    const STACK: i32 = 5;
     let mut g = Bench::new();
     let c = g.stranger();
     let loose = g.loose("sword");
     assert!(g.call(c, REMOVE_ITEM, &[O(loose)]).is_empty());
     assert!(g.gone(loose));
+
+    // The whole stack is asked its destroy, which waits for its event (`ForScript_DestroyObject(0)`, 0x0066C400's
+    // call): the item is an object still, its stack as it was, and no copy was split off beside it.
+    let loose_arrows = loose_stack(&mut g, "arrows", STACK);
+    let ids_before = g.w.ids().len();
+    assert!(g.call(c, REMOVE_ITEM, &[O(loose_arrows), I(2)]).is_empty());
+    assert!(g.gone(loose_arrows));
+    assert_eq!(g.w.ids().len(), ids_before, "unowned stack is not split");
+    assert_eq!(
+        g.w.item(loose_arrows).map(|i| i.stack),
+        Some(STACK),
+        "nor is its count taken"
+    );
 }
 
 /// If RemoveItem is run on what is no item or on made ammunition, then the item script commands shall immediately leave
@@ -583,24 +600,36 @@ const WALKS: [(&str, i32, bool, bool); 2] = [
     ("a count the backpack fills", 1, GONE, KEPT),
 ];
 
-/// When RemoveItemsByTag is run on a creature, the inventory shall immediately take the matches of its backpack, then
-/// those of its plot items, never its money. [`Inventory::RemoveByTag` 0x00740430 at 0x00740477, 0x007404BB,
-/// 0x007404C0]
+/// When RemoveItemsByTag is run on a party member, the inventory shall immediately take the matches of its backpack,
+/// then those of its plot items, never party money copper; on a non-party creature, copper is in its backpack and is
+/// removed too. [`Inventory::RemoveByTag` 0x00740430; `Inventory::Add` 0x00740950]
 #[test]
-fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_the_money() {
+fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_party_money() {
     for (case, count, plain_gone, plot_gone) in WALKS {
         let mut g = Bench::new();
-        let c = g.stranger();
-        let plain = g.create("sword", c, 1);
+        let hero = g.w.hero();
+        let party = g.w.party();
+        let plain = g.create("sword", hero, 1);
         let plot = g.loose("sword");
         g.data(plot).plot = true;
-        assert!(moved(&mut g, plot, c, NO_CAN_ADD));
-        let copper = g.create("copper", c, 1);
-        g.w.get_mut(copper).unwrap().tag = "sword".into();
-        g.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), s("sword"), I(count)]);
-        assert_eq!((g.gone(plain), g.gone(plot)), (plain_gone, plot_gone), "{case}");
-        assert!(!g.gone(copper), "{case}: the money is not walked");
+        assert!(moved(&mut g, plot, hero, NO_CAN_ADD));
+        let copper = put(&mut g, "sword", 1, party);
+        g.data(copper).base_item = crate::game::items::loot::COPPER;
+        g.call(hero, REMOVE_ITEMS_BY_TAG, &[O(hero), s("sword"), I(count)]);
+        assert_eq!((g.gone(plain), g.gone(plot)), (plain_gone, plot_gone), "party: {case}");
+        assert!(!g.gone(copper), "party: {case}: party money is not walked");
     }
+
+    let mut g = Bench::new();
+    let npc = g.stranger();
+    let plain = g.create("sword", npc, 1);
+    let copper = g.create("copper", npc, 1);
+    g.w.get_mut(copper).unwrap().tag = "sword".into();
+    let plot = g.loose("sword");
+    g.data(plot).plot = true;
+    assert!(moved(&mut g, plot, npc, NO_CAN_ADD));
+    g.call(npc, REMOVE_ITEMS_BY_TAG, &[O(npc), s("sword"), I(-1)]);
+    assert!(g.gone(plain) && g.gone(copper) && g.gone(plot));
 }
 
 /// When RemoveItemsByTag is run on a placeable or a store, the item location shall immediately take every match of its

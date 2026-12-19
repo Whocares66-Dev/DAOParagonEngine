@@ -157,6 +157,13 @@ pub struct CreatureData {
     pub roam: Option<crate::game::commands::Location>,
     /// How far it roams (+0xCE0, SetRoamRadius's): 0 as made.
     pub roam_radius: f32,
+    /// The number its clips' AnimationSignal marks last left on it (`animationSignal`, +0xCF4): 0 as made, written by
+    /// event 8 of `CCCreature::OnAnimationEvent` (0x006C0BF0, the case at 0x006C0C6B;
+    /// [`crate::animation::clip_events`]). The exe's one reader is the party picker's stage, which tests and clears it
+    /// on each of its clones (`GameModePartyPicker::StageEntry::Update` 0x00765880) to end the clone's effect; the
+    /// picker's clones here are poses of the stage's own, which keep that flag themselves
+    /// ([`crate::game::party::picker_stage::crust_step`]).
+    pub animation_signal: i32,
     /// A facing a script asked of its movement controller and the host's walker has yet to hand it
     /// (`MovementController::SetDesiredFacing` 0x00A638B0, called by the facing apply 0x00655170 for an active
     /// creature): the direction as the script gave it. Paragon's own: the exe's controller is the creature's member

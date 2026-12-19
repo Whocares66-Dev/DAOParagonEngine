@@ -495,3 +495,20 @@ fn a_refused_partial_purchase_grants_no_units_and_changes_no_money() {
         assert_eq!((s.purse(), s.gold(), s.held(store), s.held(hero)), before);
     }
 }
+
+#[test]
+fn buying_multiple_non_stackable_items_counts_each_lot_as_one_regardless_of_stack() {
+    let mut s = scene(stock_of(&[("sword", 1, false); 3], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+    for &id in &items {
+        s.b.w.item_mut(id).unwrap().stack = 0;
+    }
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, items[0], 2)),
+        TradeOutcome::completed(2, 2 * SWORD_CHARGED)
+    );
+    assert_eq!(s.b.w.backpack(hero).len(), 2);
+    assert_eq!(s.b.w.backpack(store).len(), 1);
+    assert_eq!(s.purse(), PURSE - 2 * SWORD_CHARGED);
+}

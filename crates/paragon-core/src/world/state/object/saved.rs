@@ -139,7 +139,11 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     if let Some(o) = world.place_mut(id) {
         o.interaction_radius = INTERACTION_RADIUS.read_save(s).unwrap_or(o.interaction_radius);
     }
-    lists.commands(game, id);
+    // The commands and the action queue are read only in a saved game's load (the loading data's loadedFromSave,
+    // `SaveMarks::loaded_from_save`): an area a list swap builds from the tree again takes none.
+    if game.world.save_marks().loaded_from_save() {
+        lists.commands(game, id);
+    }
 }
 
 /// `CCObject::SaveToStruct` (0x00697EE0, after `CGameObject::SaveToStruct` 0x00A582C0's id): the object's own fields
@@ -166,7 +170,13 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     NAME.write_save(s, &o.name);
     // A tag equal to the template's resref is written "" (0x00698152).
     TAG.write_save(s, &crate::game::items::saved::tag_of(&o.tag, &o.resref));
-    lists.commands(world, id, s);
+    // The commands and the action queue are written only while a save is being written (the loading data's saveStep,
+    // `SaveMarks::writing`). Any other write of the tree, a list swap's, empties the struct's command list
+    // (`ResizeList(0)`) and blanks its queue (`CurrentActionQueue::WriteBlank`): the lists' write is not called, and
+    // the struct holds none.
+    if world.save_marks().writing() {
+        lists.commands(world, id, s);
+    }
 }
 
 /// `CCObject::ReadFields` (0x0069AAD0), its part over the object's records: each record field the template or instance
@@ -185,5 +195,93 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn Source) {
     }
     if let Some(name) = name {
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Fields;
+    use crate::world::state::object::ObjectType;
+
+    /// The lists the object's load and write handed to their own, by name, in the order reached.
+    #[derive(Default)]
+    struct Reached(Vec<&'static str>);
+
+    impl LoadLists for Reached {
+        fn effects(&mut self, _: &mut Game<'_>, _: u32) {
+            self.0.push("effects");
+        }
+        fn variables(&mut self, _: &mut Game<'_>, _: u32) {
+            self.0.push("variables");
+        }
+        fn commands(&mut self, _: &mut Game<'_>, _: u32) {
+            self.0.push("commands");
+        }
+        fn items(&mut self, _: &mut Game<'_>, _: u32) {
+            self.0.push("items");
+        }
+    }
+
+    impl SaveLists for Reached {
+        fn effects(&mut self, _: &World, _: u32, _: &mut dyn Sink) {
+            self.0.push("effects");
+        }
+        fn variables(&mut self, _: &World, _: u32, _: &mut dyn Sink) {
+            self.0.push("variables");
+        }
+        fn commands(&mut self, _: &World, _: u32, _: &mut dyn Sink) {
+            self.0.push("commands");
+        }
+        fn items(&mut self, _: &World, _: u32, _: &mut dyn Sink) {
+            self.0.push("items");
+        }
+    }
+
+    /// A world with one placeable in an area.
+    fn world_with_a_placeable() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        (w, p)
+    }
+
+    /// `CCObject::LoadFromStruct` (0x00698ED0) reads the command list (16721) and the action queue (16740) only under
+    /// the loading data's loadedFromSave: an object built from the tree by a list swap takes its effects and variables
+    /// and no commands, and one a saved game's load builds takes its commands last.
+    #[test]
+    fn load_from_struct_0x00698ed0_reads_the_commands_only_in_a_saved_games_load() {
+        for (from_save, reached) in [
+            (false, vec!["effects", "variables"]),
+            (true, vec!["effects", "variables", "commands"]),
+        ] {
+            let (mut w, p) = world_with_a_placeable();
+            if from_save {
+                w.save_marks_mut().saved_game_accepted();
+            }
+            let mut lists = Reached::default();
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            load_from_struct(&mut f.game, p, &Fields::default(), &mut lists);
+            assert_eq!(lists.0, reached, "from a save {from_save}");
+        }
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0) writes the command list and the action queue only under the loading
+    /// data's saveStep: a list swap's write of the tree hands no commands to the struct (the exe empties the list and
+    /// blanks the queue), and a save's write hands them last.
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_commands_only_while_a_save_is_written() {
+        for (writing, reached) in [
+            (false, vec!["effects", "variables"]),
+            (true, vec!["effects", "variables", "commands"]),
+        ] {
+            let (mut w, p) = world_with_a_placeable();
+            if writing {
+                w.save_marks_mut().save_accepted();
+            }
+            let mut lists = Reached::default();
+            save_to_struct(&w, p, &mut Fields::default(), &mut lists);
+            assert_eq!(lists.0, reached, "writing {writing}");
+        }
     }
 }

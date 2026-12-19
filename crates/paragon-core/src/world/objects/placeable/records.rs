@@ -134,11 +134,15 @@ pub struct Container {
 }
 
 impl Container {
-    /// The creature appearance of a bag whose corpse has decayed: no body bag any more (+0x600 clear) and its
-    /// creature's appearance cached (+0x668), which `InitBodyBagFromCreature` (0x007526F0) loaded the corpse model of;
-    /// none for any other placeable.
+    /// The creature appearance of a bag whose corpse has decayed: no body bag any more (+0x600 clear) and still its
+    /// creature's (+0x664 not -1), the bag whose load asks for the corpse's model (`FinishLoad` 0x007528D0, the test of
+    /// +0x664 before `GetBodyBagModelName` 0x0074CB80), or with its creature's appearance cached (+0x668), which
+    /// `InitBodyBagFromCreature` (0x007526F0) loaded the corpse model of; none for any other placeable. The appearance
+    /// is the cached one, 0 where none was cached (a creature of appearance 0, or a save without the word): its row
+    /// names no corpse model, so the bag is the bone pile ([`crate::world::doors::body_bag_model_name`]).
     pub fn decayed_appearance(&self) -> Option<i32> {
-        (self.is_body_bag == 0 && self.body_bag_appearance != 0).then_some(self.body_bag_appearance)
+        (self.is_body_bag == 0 && (self.lootable_object.is_some() || self.body_bag_appearance != 0))
+            .then_some(self.body_bag_appearance)
     }
 }
 
@@ -308,5 +312,44 @@ impl Placeable {
             "no_model" => Some(crate::world::state::record::Value::Flag(self.no_model)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Container;
+
+    /// A container that is a body bag or not, with its creature or none, and the appearance cached.
+    fn container(is_body_bag: i32, lootable_object: Option<u32>, body_bag_appearance: i32) -> Container {
+        Container {
+            is_body_bag,
+            lootable_object,
+            body_bag_appearance,
+            ..Container::default()
+        }
+    }
+
+    /// `FinishLoad` (0x007528D0) asks for the corpse's model of a placeable that is no body bag (+0x600) and has its
+    /// creature (+0x664 not -1), whatever appearance it cached: with none cached (0) the bag is still its corpse,
+    /// which `GetBodyBagModelName` (0x0074CB80) names the bone pile.
+    #[test]
+    fn a_bag_with_its_creature_and_no_cached_appearance_is_still_its_corpse() {
+        assert_eq!(container(0, Some(7), 0).decayed_appearance(), Some(0));
+        assert_eq!(container(0, Some(7), 12).decayed_appearance(), Some(12));
+    }
+
+    /// A body bag still (+0x600 set) loads no model, with its creature and an appearance cached or not; a placeable
+    /// with neither a creature nor an appearance is no bag at all.
+    #[test]
+    fn a_body_bag_and_a_plain_container_have_no_corpse() {
+        assert_eq!(container(1, Some(7), 12).decayed_appearance(), None);
+        assert_eq!(container(1, None, 0).decayed_appearance(), None);
+        assert_eq!(container(0, None, 0).decayed_appearance(), None);
+    }
+
+    /// A bag `InitBodyBagFromCreature` (0x007526F0) dressed keeps the appearance it cached (+0x668) as its corpse's.
+    #[test]
+    fn a_bag_dressed_as_its_corpse_keeps_the_cached_appearance() {
+        assert_eq!(container(0, None, 5).decayed_appearance(), Some(5));
     }
 }

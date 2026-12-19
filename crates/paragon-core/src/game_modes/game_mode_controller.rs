@@ -34,6 +34,10 @@ pub trait FrameHost {
     /// screen before the mode switch checks which HUD scenes to keep (0x0060BC60).
     fn enter_gui(&mut self, _world: &mut World) {}
 
+    /// Part of `GameModeCharGen::Enter` (0x00719540): select the character and show `GUI_LEVEL_UP`
+    /// or `GUI_CHAR_GEN` before the mode switch checks which HUD scenes to keep (0x0060BC60).
+    fn enter_chargen(&mut self, _world: &mut World) {}
+
     /// Part of `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the
     /// conversation's file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its
     /// start line is played as a bark and the request is dropped; accepted, it is held for the mode's enter.

@@ -5,12 +5,12 @@ use crate::game::commands::Location;
 use crate::game::commands::script_commands::{self, LISTENABLE_TYPES_END};
 use crate::game::data_arrays::put;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::event_delivery::{event_data, pop_event_handle};
 use crate::scripting::commands::names::{GET_EVENT_LOCATION, SET_EVENT_LOCATION, UNREGISTER_EVENT_LISTENER};
+use crate::scripting::commands::{EVENT, Functions};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::Value;
+use crate::scripting::value::{Engine, Value};
 
 #[expect(
     clippy::unnecessary_wraps,
@@ -138,29 +138,34 @@ impl Functions<'_> {
         // A negative index: SetEventLocation faults in the exe (CDataArrays::SetVector 0x00A5A9B0
         // resizes by index + 1 and stores at data + index x 16 with no bounds check, events.md, [C] by the
         // arithmetic); Paragon keeps "nothing changes".
-        let mut e = Self::pop_event(m)?;
+        // The null event: both call into it with no test of the pointer (`event->SetVector` in 0x006585F0,
+        // `backend->ForScript_SetEventResource` in 0x006591D0) and push it back. Here the arguments are popped and
+        // the null handle is pushed back null, as SetEventInteger (0x006507C0) leaves it: it is not made an event of
+        // type 0, which GetEventInteger would answer 0 for and SignalEvent would send.
+        let mut event = Self::pop_event_or_null(m)?;
         let index = m.pop_int()?;
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
             let l = script_commands::pop_location(m)?;
-            if let Some(i) = i {
+            if let (Some(e), Some(i)) = (&mut event, i) {
                 e.data.set_vector(i, l.position);
             }
         } else {
             let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0065925F
-            match i {
-                Some(i) => put(&mut e.resources, i, String::new(), r),
-                // -1 is past the count as unsigned (JC at 0x0069D01A), so the list is resized to index + 1,
-                // which wraps to 0 (`std::vector::resize` 0x0069CC70 at 0x0069D020): the list is cleared. The
-                // name then goes to what `ECDynArray::GetOrDefault` (0x0069BD60) answers out of range, the
-                // shared default string at 0xC35388, not to the event; that write into the shared default is
-                // not kept. Any other negative index asks the resize for some four billion names.
-                None if index == -1 => e.resources.clear(),
-                None => {}
+            if let Some(e) = &mut event {
+                match i {
+                    Some(i) => put(&mut e.resources, i, String::new(), r),
+                    // -1 is past the count as unsigned (JC at 0x0069D01A), so the list is resized to index + 1,
+                    // which wraps to 0 (`std::vector::resize` 0x0069CC70 at 0x0069D020): the list is cleared. The
+                    // name then goes to what `ECDynArray::GetOrDefault` (0x0069BD60) answers out of range, the
+                    // shared default string at 0xC35388, not to the event; that write into the shared default is
+                    // not kept. Any other negative index asks the resize for some four billion names.
+                    None if index == -1 => e.resources.clear(),
+                    None => {}
+                }
             }
         }
-        let v = Self::event_value(e);
-        m.push(v);
+        m.push(event.map_or_else(|| Value::Engine(Engine::null(EVENT)), Self::event_value));
         Ok(())
     }
 
@@ -177,5 +182,75 @@ impl Functions<'_> {
             o.set_event_script(script.split('.').next().unwrap_or_default());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripting::commands::event_delivery::event_data;
+    use crate::scripting::commands::names::{
+        GET_EVENT_INTEGER, GET_EVENT_TYPE, SET_EVENT_LOCATION, SET_EVENT_RESOURCE, SIGNAL_EVENT,
+    };
+    use crate::scripting::commands::{EVENT, Functions};
+    use crate::scripting::events::EventData;
+    use crate::scripting::value::{Engine, Value};
+    use crate::test_support::{call, location_cell, world};
+
+    /// The two setters' value cells: a location and a resource's name.
+    fn values() -> [(u16, Value); 2] {
+        [
+            (SET_EVENT_LOCATION, location_cell()),
+            (SET_EVENT_RESOURCE, Value::Resource("abc".into())),
+        ]
+    }
+
+    /// SetEventLocation (0x006585F0) and SetEventResource (0x006591D0) given the null event push it back null, as
+    /// SetEventInteger (0x006507C0) does: GetEventInteger still answers -1 for it and SignalEvent sends nothing, at an
+    /// index in range and at the -1 that clears a list alike.
+    #[test]
+    fn set_event_location_and_resource_keep_the_null_event_null() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let null = Value::Engine(Engine::null(EVENT));
+        for (command, value) in values() {
+            for index in [0, -1] {
+                let out = call(&mut w, hero, command, &[null.clone(), Value::Int(index), value.clone()]);
+                assert_eq!(
+                    out,
+                    std::slice::from_ref(&null),
+                    "command {command} at {index} keeps null"
+                );
+                assert_eq!(
+                    call(&mut w, hero, GET_EVENT_INTEGER, &[out[0].clone(), Value::Int(0)]),
+                    [Value::Int(-1)],
+                    "command {command} at {index}: no event of type 0 was made"
+                );
+                call(&mut w, hero, SIGNAL_EVENT, &[Value::Object(hero), out[0].clone()]);
+                assert_eq!(w.queue_len(), 0, "command {command} at {index}: nothing to send");
+            }
+        }
+    }
+
+    /// An event that is one still takes the value and comes back an event of its type.
+    #[test]
+    fn set_event_location_and_resource_still_write_an_event() {
+        const KIND: i32 = 1001;
+        let (mut w, _) = world();
+        let hero = w.hero();
+        for (command, value) in values() {
+            let event = Functions::event_value(EventData::new(KIND));
+            let out = call(&mut w, hero, command, &[event, Value::Int(1), value]);
+            let [Value::Engine(handle)] = out.as_slice() else {
+                panic!("command {command}: {out:?}");
+            };
+            let data = event_data(handle).expect("an event");
+            if command == SET_EVENT_LOCATION {
+                assert_eq!(data.data.vectors().len(), 2, "grown to the index");
+            } else {
+                assert_eq!(data.resources, ["", "abc"]);
+            }
+            let kind = call(&mut w, hero, GET_EVENT_TYPE, &[out[0].clone()]);
+            assert_eq!(kind, [Value::Int(KIND)]);
+        }
     }
 }

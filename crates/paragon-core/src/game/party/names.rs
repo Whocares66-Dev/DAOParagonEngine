@@ -40,14 +40,11 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
 /// sets is [`World::hero`] here. No creature: nothing.
 pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let Some(h) = world.get(hero) else { return };
-    let first = h.name.text.clone().unwrap_or_default();
-    let row = if world
-        .properties(hero)
-        .is_none_or(crate::world::properties::set::CreatureProperties::is_empty)
-    {
-        0
-    } else {
+    let first = h.name.get_text(|id| tables.string(id as i32));
+    let row = if world.creature(hero).is_some() && world.properties(hero).is_some() {
         background_defaults_index(world, hero)
+    } else {
+        0
     };
     // The text is assigned whatever it is, an empty one too (0x00630347).
     let last = background_defaults::last_name(tables, row).map(|text| tables.string(text).unwrap_or_default());

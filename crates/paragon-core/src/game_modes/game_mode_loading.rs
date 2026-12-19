@@ -218,9 +218,6 @@ impl World {
             LoadingRequest::Save(asked) => {
                 self.save_marks_mut().save_accepted();
                 self.loading_mode_mut().save = Some(SaveWorker::new(asked));
-                // The worker's step 1 pauses the game (`SetPaused(1, 0)` at the head of `GameModeLoading::Worker`
-                // 0x006C6520, made each frame of its wait: the first makes the change), in the frame it is accepted.
-                self.set_paused(true, false);
             }
             LoadingRequest::AreaTransition(arrival) => self.loading_mode_mut().arrival = Some(arrival),
         }

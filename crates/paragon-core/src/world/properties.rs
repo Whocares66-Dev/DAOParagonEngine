@@ -131,6 +131,23 @@ impl World {
         }
     }
 
+    /// An addition as `AddCurrent` (0x0071A710) and `AddModifier` (0x0071A800) make it, telling no one: a party-wide id
+    /// updates the one set, any other the object's own. Nothing for no object.
+    pub(crate) fn add_property_value(&mut self, object: u32, id: i32, value: PropertyValue, delta: f32) {
+        match List::of(id) {
+            Some((List::Party, index)) => {
+                if self.get(object).is_some() {
+                    self.party_properties_mut().add_at(index, value, delta);
+                }
+            }
+            _ => {
+                if let Some(o) = self.properties_mut(object) {
+                    o.add(id, value, delta);
+                }
+            }
+        }
+    }
+
     /// The kind of a property as `GetCreaturePropertyType` answers it; none for an id with no property, or before the
     /// tables are read.
     pub(crate) fn property_kind(&self, object: u32, id: i32) -> Option<Kind> {
@@ -287,7 +304,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
 
 /// The specialisation points (property 38, `ReadStatValue(stats, 0x26)` in `CCCreature::CanLevelUp` 0x006ACBC0).
 const SPECIALISATION_POINTS: i32 = 38;
-/// The class property (27), whose total cut to an int is `CCCreatureStats::GetClass` (0x0071B010).
+/// The class property (27), whose base cut to an int is `CCCreatureStats::GetClass` (0x0071B010).
 const CLASS_PROPERTY: i32 = 27;
 
 /// `CCCreature::CanLevelUp` (0x006ACBC0), which `GuiExternal::CanLevelUpFromCharacterSheet` (0x00713FE0) and the
@@ -323,7 +340,7 @@ pub fn open_specialisations<'a>(
     tables: &'a dyn Data,
     creature: u32,
 ) -> impl Iterator<Item = i32> + 'a {
-    let class = world.property(creature, CLASS_PROPERTY, TOTAL) as i32;
+    let class = world.property(creature, CLASS_PROPERTY, BASE) as i32;
     let known = world.abilities(creature);
     cla_data::ids(tables).into_iter().flatten().filter_map(move |row| {
         let base = cla_data::base_class(tables, row)?;
@@ -457,13 +474,28 @@ impl PartyProperties {
         }
     }
 
-    /// A write to the party-wide set: a total or a base sets the base (`CreatureProperties::SetBase` 0x0066C870); its
-    /// simple properties keep no modifier or current.
+    /// A write to the party-wide set (`SetBase` 0x0066C870, `SetCurrent` 0x0066C960, `SetModifier` 0x0071A620):
+    /// dispatched to the property's own class, so modded attribute or depletable rows accept modifiers and current.
     fn set_at(&mut self, index: usize, value: PropertyValue, to: f32) {
-        if let Some(Some(p)) = self.properties.get_mut(index)
-            && matches!(value, PropertyValue::Total | PropertyValue::Base)
-        {
-            p.set_base(to, 0.0);
+        let Some(Some(p)) = self.properties.get_mut(index) else {
+            return;
+        };
+        match value {
+            PropertyValue::Total | PropertyValue::Base => p.set_base(to, 0.0),
+            PropertyValue::Current => p.set_current(to, 0.0),
+            PropertyValue::Modifier => p.set_modifier(to, 0.0),
+        }
+    }
+
+    /// An addition to the party-wide set (`AddCurrent` 0x0071A710, `AddModifier` 0x0071A800).
+    fn add_at(&mut self, index: usize, value: PropertyValue, delta: f32) {
+        let Some(Some(p)) = self.properties.get_mut(index) else {
+            return;
+        };
+        match value {
+            PropertyValue::Current => p.add_current(delta, 0.0),
+            PropertyValue::Modifier => p.add_modifier(delta, 0.0),
+            PropertyValue::Total | PropertyValue::Base => {}
         }
     }
 }
@@ -502,11 +534,11 @@ pub fn creature_attributes(world: &World, creature: u32) -> Option<impl Iterator
     let definitions = &world.property_definitions().definitions;
     let party = world.party_properties();
     let loaded = definitions.tables_read();
-    let defined = loaded.then_some(definitions).into_iter().flat_map(|defs| {
+    let defined = loaded.then_some(definitions).into_iter().flat_map(move |defs| {
         defs.own_ids_slice()
             .iter()
             .copied()
-            .chain(listed_ids(List::Heroic, defs.list(List::Heroic)))
+            .chain(listed_ids(List::Heroic, properties.heroic_slice()))
     });
     let bars = [HEALTH, MANA_STAMINA]
         .into_iter()
@@ -681,5 +713,49 @@ mod level_up_tests {
                 "{points:?}"
             );
         }
+    }
+
+    /// `CCCreatureStats::GetClass` (0x0071B010) reads `BASE` (not `TOTAL`) of property 27, so modded class IDs above
+    /// `Max` and modifiers on property 27 do not alter open specialisations.
+    #[test]
+    fn open_specialisations_reads_class_base_unclamped_by_total() {
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::property::Kind;
+
+        const START: i32 = 4018;
+        const MODDED_CLASS: i32 = 40;
+        let tables = TableRows::default()
+            .ids(cla_data::ID, &[7])
+            .int(cla_data::ID, "BaseClass", 7, MODDED_CLASS)
+            .int(cla_data::ID, "StartingAbility1", 7, START)
+            .text(cla_data::ID, "Achievement", 7, "ACH")
+            .ids(achievements::ID, &[1])
+            .text(achievements::ID, "AchievementID", 1, "ACH");
+
+        let mut w = World::default();
+        w.set_property_rows(
+            [(
+                super::CLASS_PROPERTY,
+                Row {
+                    kind: Kind::Attribute,
+                    min: 0.0,
+                    max: 31.0,
+                    link: 0,
+                    regen: 0,
+                    regen_combat: 0,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let hero = w.hero();
+        w.interface_mut().unlock_achievement(1, "ACH".into());
+        w.set_property_value(hero, super::CLASS_PROPERTY, super::BASE, MODDED_CLASS as f32);
+        w.set_property_value(hero, super::CLASS_PROPERTY, super::MODIFIER, -39.0);
+        assert_eq!(w.property(hero, super::CLASS_PROPERTY, super::TOTAL), 1.0);
+        assert_eq!(
+            super::open_specialisations(&w, &tables, hero).collect::<Vec<_>>(),
+            [START]
+        );
     }
 }

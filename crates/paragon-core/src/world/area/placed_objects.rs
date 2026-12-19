@@ -207,13 +207,13 @@ pub struct SoundObject<'a> {
     pub active: bool,
 }
 
-/// Makes a sound object of the area's own list an object of the area, which `ActivateSoundByTag`
-/// (`CCArea::ActivateSoundByTag` 0x0067C230, over the area's list), `PlaySoundObject` and `StopSoundObject` reach and a
-/// save writes; returns its id. Each one read is added to the area (`CCSoundObject::AddToArea` 0x007C3110, called at
-/// 0x0067DB6D and 0x0067DC65: `CCObject::SetLocation` 0x00696F90 and so `CCArea::AddObject`). Its playing flag (+0x4A1)
-/// is clear, as the constructor leaves it (0x007C1F10) and neither load sets it. It has no script and gets no SPAWN. A
-/// sounds region's objects are not made here: `CCTriggerAudioVolume::LoadSoundListFromSave` (0x0079A620) only places
-/// them (`CCObject::SetPosition`), never adding them to the area, so the area's list does not hold them.
+/// Makes a sound object of the area's own list or of a Type 4 sounds region (`CCTriggerAudioVolume::SetLocation`
+/// 0x0079B7D0 -> `CCSoundObject::AddToArea` 0x007C3110) an object of the area, which `ActivateSoundByTag`
+/// (`CCArea::ActivateSoundByTag` 0x0067C230, over the area's list), `PlaySoundObject`, `StopSoundObject`, and
+/// `GetObjectByTag` reach and a save writes; returns its id. Each one read is added to the area
+/// (`CCSoundObject::AddToArea` 0x007C3110, called at 0x0067DB6D, 0x0067DC65, and 0x0079B80F: `CCObject::SetLocation`
+/// 0x00696F90 and so `CCArea::AddObject`). Its playing flag (+0x4A1) is clear, as the constructor leaves it
+/// (0x007C1F10) and neither load sets it. It has no script and gets no SPAWN.
 pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
     if let Some(entity) = world.entity_of(id) {

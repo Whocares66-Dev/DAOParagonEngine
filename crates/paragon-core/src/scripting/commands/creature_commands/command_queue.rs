@@ -199,14 +199,20 @@ impl Functions<'_> {
     /// The handler of `SET_COMMAND_FLOAT | SET_COMMAND_OBJECT`.
     pub(crate) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut c = script_commands::pop_command(m)?;
-        let value = m.pop()?;
-        let index = m.pop_int()?;
-        if c.kind != 0 {
-            match (command, value) {
-                (SET_COMMAND_FLOAT, Value::Float(v)) => c.set_float(index, v),
-                (SET_COMMAND_OBJECT, Value::Object(v)) => c.set_object(index, v),
-                (_, v) => return Err(format!("SetCommand ({command}) given {v:?}")),
+        if command == SET_COMMAND_FLOAT {
+            let value = m.pop_float()?;
+            let index = m.pop_int()?;
+            if c.kind != 0 {
+                c.set_float(index, value);
             }
+        } else if command == SET_COMMAND_OBJECT {
+            let value = m.pop_object()?;
+            let index = m.pop_int()?;
+            if c.kind != 0 {
+                c.set_object(index, value);
+            }
+        } else {
+            return Err(format!("SetCommand ({command}) unknown"));
         }
         self.push_command(m, c);
         Ok(())
@@ -307,5 +313,42 @@ impl Functions<'_> {
         self.set_local_with(m, script_commands::pop_command, |l, name, c| {
             commands::store(&mut l.commands, name, c);
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::commands::COMMAND;
+    use crate::scripting::commands::names::{SET_COMMAND_FLOAT, SET_COMMAND_OBJECT};
+    use crate::scripting::value::{Engine, Value};
+    use crate::test_support::{call_with_data, world};
+
+    /// `SetCommandFloat` (0x0066EE60) and `SetCommandObject` (0x0066EFC0) validate their 2nd argument type
+    /// (`StackPopFloat` / `StackPopObject`) unconditionally even when given a null command handle.
+    #[test]
+    fn set_command_float_and_object_validate_types_even_for_null_command() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let null_cmd = Value::Engine(Engine::null(COMMAND));
+
+        let (ran_float, _) = call_with_data(
+            &mut w,
+            None,
+            hero,
+            SET_COMMAND_FLOAT,
+            &[null_cmd.clone(), Value::Object(hero), Value::Int(0)],
+            3,
+        );
+        assert!(ran_float.is_err(), "SetCommandFloat must reject an object value");
+
+        let (ran_object, _) = call_with_data(
+            &mut w,
+            None,
+            hero,
+            SET_COMMAND_OBJECT,
+            &[null_cmd, Value::Float(1.0), Value::Int(0)],
+            3,
+        );
+        assert!(ran_object.is_err(), "SetCommandObject must reject a float value");
     }
 }

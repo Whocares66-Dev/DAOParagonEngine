@@ -2,7 +2,7 @@
 
 use super::table;
 
-table! { prj_base = 1006 {
+table! { prj_base = 4 {
     /// Flight requires an initial speed, as read at launch (0x007E80E0).
     initial_speed: Float "InitialSpeed" 0x883650AA, absent by reader;
     /// ProjectileEntry::Load (0x007E68C0) keeps the constructor's 0 where absent.

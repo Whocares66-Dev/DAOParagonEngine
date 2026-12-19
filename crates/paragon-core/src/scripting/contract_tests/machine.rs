@@ -430,7 +430,7 @@ fn the_instructions_leave_what_their_cases_compute() {
                 .into_iter()
                 .chain([Op::Mul(Pair::VectorFloat)])
                 .chain([2.0, 4.0, 6.0].map(|f| Op::Const(F(f))))
-                .chain([Op::Equal(Pair::VectorVector)])
+                .chain([Op::Equal(Pair::Structs(12))])
                 .collect(),
             left: vec![I(1)],
             printed: vec![],

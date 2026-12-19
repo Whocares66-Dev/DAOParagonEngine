@@ -22,6 +22,35 @@
 //! 11. the profile written; unpaused; the mode finished, the controller back to its base mode ([`crate::world::World::finish_save_with`]).
 
 use crate::save::ask::SaveAsked;
+use crate::world::World;
+use crate::world::properties::property::Kind;
+use crate::world::properties::set::List;
+use paragon_formats::addins::AddInRecord;
+use paragon_formats::save::SavedAddIn;
+
+/// `AddInsManager::WriteToSave` (0x005F03D0): enabled, authorized add-ins and their ten localized titles for
+/// `SavegameAddinsList` (field 16006).
+pub fn write_add_ins_to_save(records: &[AddInRecord]) -> Vec<SavedAddIn> {
+    records
+        .iter()
+        .filter(|r| r.enabled && (!r.requires_authorization || r.authorized))
+        .map(|r| SavedAddIn {
+            uid: r.uid.clone(),
+            names: r.titles.to_vec(),
+        })
+        .collect()
+}
+
+/// Whether creature property `id` on `object` stores a modifier (an attribute or depletable property, rather than a
+/// simple or derived one whose save record omits `Modifier`).
+pub fn property_has_modifier(world: &World, object: u32, id: i32) -> bool {
+    let prop = match List::of(id) {
+        Some((List::Party, index)) => world.party_properties().properties.get(index).and_then(Option::as_ref),
+        Some(_) => world.properties(object).and_then(|p| p.property(id)),
+        None => None,
+    };
+    prop.is_some_and(|p| matches!(p.kind(), Kind::Attribute | Kind::Depletable))
+}
 
 /// The seconds the save waits after the saving screen's key frame (`KeyFrameTimer` 0x006CB330's 0.5).
 pub const KEY_FRAME_WAIT: f32 = 0.5;

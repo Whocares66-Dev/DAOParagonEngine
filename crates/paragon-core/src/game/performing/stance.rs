@@ -19,9 +19,10 @@ pub const UPPER: [i32; 2] = [EQUIP_ROW, UNEQUIP_ROW];
 
 const EQUIP_ROW: i32 = 108;
 
-/// The length of sub-action 48's clip step: `L - L * 20 / 100` in integer milliseconds.
+/// The length of sub-action 48's clip step: `L - L * 20 / 100` in integer milliseconds (`AnimClip::GetLengthMs`
+/// truncates seconds * 1000.0 toward zero).
 pub fn stance_step(seconds: f32) -> f32 {
-    let ms = (seconds * 1000.0).round() as i32;
+    let ms = crate::ai::ai_slice::ms_of(seconds) as i32;
     (ms - ms * 20 / 100) as f32 / 1000.0
 }
 
@@ -192,4 +193,15 @@ pub fn as_asked_trees(combat_flag: bool, wanted: bool, has_weapon_set: bool) -> 
 pub fn overlay_path_trees(has_clip: bool, in_combat: bool, wanted: bool) -> Option<bool> {
     let after_clip = (!has_clip).then_some(wanted);
     if !in_combat && wanted { Some(true) } else { after_clip }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stance_step_truncates_clip_milliseconds_toward_zero() {
+        // 1.0009 s truncates to 1000 ms -> 800 ms (0.8 s), not rounded 1001 ms -> 801 ms.
+        assert!((stance_step(1.0009) - 0.8).abs() < 1e-6, "{}", stance_step(1.0009));
+    }
 }

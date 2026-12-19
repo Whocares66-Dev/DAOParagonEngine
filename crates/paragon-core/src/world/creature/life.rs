@@ -124,8 +124,8 @@ pub(crate) fn update_property(game: &mut Game<'_>, o: u32, p: i32, value: Proper
 
 /// `CCCreatureStats::AddModifier` (0x0071B2D0) and `AddToCurrent` (0x0071B370), as `UpdateCreatureProperty`
 /// (0x006699C0) reaches them with the flag 1 (0x00669A61, 0x00669A87): the current read, the addition made, the
-/// creature told with the old current. Any other kind of value, and a party-wide property, reaches neither and tells no
-/// one.
+/// creature told with the old current. A party-wide property updates the shared set and tells no one. Any other kind
+/// of value reaches neither and tells no one.
 pub(crate) fn update_property_flagged(
     game: &mut Game<'_>,
     o: u32,
@@ -134,15 +134,16 @@ pub(crate) fn update_property_flagged(
     delta: f32,
     flag: bool,
 ) {
-    let party = List::of(p).is_some_and(|(list, _)| list == List::Party);
-    if party || !matches!(value, CURRENT | MODIFIER) {
+    if !matches!(value, CURRENT | MODIFIER) {
         return;
     }
     properties::read_property_tables(game.world, game.tables);
-    let old = property(game.world, game.tables, o, p, CURRENT).unwrap_or(0.0);
-    if let Some(x) = game.world.properties_mut(o) {
-        x.add(p, value, delta);
+    if List::of(p).is_some_and(|(list, _)| list == List::Party) {
+        game.world.add_property_value(o, p, value, delta);
+        return;
     }
+    let old = property(game.world, game.tables, o, p, CURRENT).unwrap_or(0.0);
+    game.world.add_property_value(o, p, value, delta);
     notify_property_changed(game, o, p, old, flag);
 }
 

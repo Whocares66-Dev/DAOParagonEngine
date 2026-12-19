@@ -67,9 +67,6 @@ pub(in crate::game::effects) fn end_listed_effect(
     at: usize,
     notify: Notify,
 ) -> Walked {
-    if game.world.effect_events().removing.contains(&(holder, id)) {
-        return Walked::Keep;
-    }
     let Some(at) = place_of(game.world, holder, id, at) else {
         return Walked::Keep;
     };
@@ -224,9 +221,7 @@ fn raise_remove_effect(game: &mut Game<'_>, holder: u32, id: i32, at: usize, not
     if notify == Notify::Told
         && let Some(e) = effect_at(game.world, holder, id, at).cloned()
     {
-        game.world.effect_events_mut().removing.push((holder, id));
         raise_effect_event(game, holder, crate::scripting::event_types::remove_effect::removing(e));
-        game.world.effect_events_mut().removing.retain(|&r| r != (holder, id));
     }
     visuals::stop_listed(game.world, holder, id, at);
 }
@@ -249,4 +244,53 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
 /// 0x007A1740: `RemoveMatchingEffects` with the id and the protected durations spared, 0x007A179C).
 pub(crate) fn remove_effect_by_id(game: &mut Game<'_>, holder: u32, id: i32) {
     remove_matching_effects(game, holder, &|e| e.id == id, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::effects::DURATION_TEMPORARY;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    /// `EffectsManager::EndEffect` (0x007A0A90) guards reentrancy per effect instance via `effect->invalid`, so while
+    /// copy 1's `REMOVE_EFFECT` runs, ending copy 2 sharing the same effect id still succeeds and re-ending copy 1 is
+    /// skipped by `e.invalid`.
+    #[test]
+    fn remove_effect_handler_can_end_second_copy_with_same_id() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+
+        let copy = EffectData {
+            id: 77,
+            kind: 1014,
+            duration_type: DURATION_TEMPORARY,
+            duration_ms: 5000,
+            ..EffectData::default()
+        };
+        w.effects_mut(c).unwrap().push(copy.clone());
+        w.effects_mut(c).unwrap().push(copy);
+
+        // Copy 0 as its own `REMOVE_EFFECT` call finds it: already invalid.
+        w.effects_mut(c).unwrap().list[0].invalid = true;
+
+        {
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            // Re-ending copy 0 directly is skipped because `e.invalid` is already true.
+            assert_eq!(end_listed_effect(&mut f.game, c, 77, 0, Notify::Quiet), Walked::Keep);
+            assert!(f.game.world.mod_core_events_mut().take_effect_removed().is_empty());
+
+            // Ending by id finds valid copy 1 and removes it: copy 0's removal under way holds nothing of the id back.
+            remove_effect(&mut f.game, c, 77);
+            assert_eq!(f.game.world.mod_core_events_mut().take_effect_removed().len(), 1);
+
+            // A third removal finds no valid copy left.
+            remove_effect(&mut f.game, c, 77);
+            assert!(f.game.world.mod_core_events_mut().take_effect_removed().is_empty());
+        }
+
+        let listed = &w.effects(c).unwrap().list;
+        assert!(listed[0].invalid && listed[1].invalid);
+    }
 }

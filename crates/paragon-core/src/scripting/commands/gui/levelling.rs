@@ -138,14 +138,7 @@ impl Functions<'_> {
         // records the story so far (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, through the app's save game, which
         // it always has), after the online telemetry ('GAME' 'LAUT', 0x0047D4D0), which Paragon does not send (no
         // online service).
-        let auto = mode == 1
-            && self
-                .game
-                .world
-                .interface()
-                .auto_level_up
-                .get(&creature)
-                .is_some_and(|a| *a != 0);
+        let auto = mode == 1 && self.game.world.interface().auto_level_up_of(creature) != 0;
         if auto {
             let module = self.game.world.module();
             let event = gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
@@ -516,5 +509,47 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         assert!(!get_auto_level_up_run(&mut w, I(3)).0);
         assert!(!get_auto_level_up_run(&mut w, Value::Float(1.0)).0);
+    }
+
+    /// StartCharGen (0x0066B0E0) for a level-up (mode 1) asks `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0, the CALL
+    /// at 0x0066B1E3), which answers 0 for a creature without party data whatever value is kept for its id: that
+    /// creature is given to the level-up screen. A member whose value is set is levelled by CHARGEN_AUTOLEVEL instead,
+    /// with no screen; one whose value is 0 gets the screen.
+    #[test]
+    fn start_char_gen_0x0066b0e0_levels_automatically_only_a_creature_with_party_data() {
+        use crate::scripting::commands::names::START_CHAR_GEN;
+        const LEVEL_UP: i32 = 1;
+        struct Row {
+            case: &'static str,
+            party_data: bool,
+            kept: i32,
+            screen: bool,
+        }
+        #[rustfmt::skip]
+        let rows = [
+            Row { case: "no party data, a value kept for the id", party_data: false, kept: 1, screen: true },
+            Row { case: "a member, auto level-up on", party_data: true, kept: 1, screen: false },
+            Row { case: "a member, auto level-up off", party_data: true, kept: 0, screen: true },
+        ];
+        for Row {
+            case,
+            party_data,
+            kept,
+            screen,
+        } in rows
+        {
+            let (mut w, area) = crate::test_support::world();
+            let c = if party_data {
+                member(&mut w, area)
+            } else {
+                creature(&mut w, area, 0, Vec3::ZERO)
+            };
+            w.interface_mut().auto_level_up.insert(c, kept);
+            let hero = w.hero();
+            crate::test_support::call(&mut w, hero, START_CHAR_GEN, &[O(c), I(LEVEL_UP), I(0)]);
+            let asked = w.interface().start_chargen;
+            assert_eq!(asked, screen.then_some((c, LEVEL_UP)), "{case}");
+            assert_eq!(w.interface().chargen.level_up, screen, "{case}");
+        }
     }
 }

@@ -729,7 +729,9 @@ fn a_creature_in_a_drawn_walkers_way_holds_its_move_and_never_fails_it_with_minu
         panic!("{ended:?}");
     };
     assert_eq!(e.data.ints()[..2], [MOVE_TO_LOCATION, SUCCESSFUL]);
-    assert_eq!(e.data.objects()[2], OBJECT_INVALID);
+    // Object 2 is the blocker of a -9 alone (`SendCommandComplete` 0x00743DD0, the `JNZ` at 0x00743ECB): a success's
+    // event has none.
+    assert_eq!(e.data.objects().get(2), None);
     assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
 }
 
@@ -1081,6 +1083,12 @@ fn only_a_new_walks_search_asks_the_bodys_stop() {
 /// set (e.g. a template keeping weapons drawn out of combat), both walking and running take `Game_CbtSpeed` or
 /// `Game_CbtStrFSpeed` with a move target; when the flag is clear even in combat state 1, walking takes
 /// `Game_WalkSpeed` and running takes `Game_RunSpeed` (#552).
+///
+/// The move target is the move update's own to give: each run asks `IsWithinCombatApproachRange` (0x006A8380) for the
+/// walk's goal and sets its answer or clears the target (`MoveUpdate` 0x007A9130: `SetMoveTarget` at 0x007A9430, else
+/// `ClearMoveTarget` 0x00742D30), whatever clips the body has. A creature out of combat, or in combat with no attack
+/// target, is answered none, so a move target the controller held before the update is cleared before the frame's
+/// speed is read and the strafing speed is never taken.
 #[test]
 fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
     const WALK: f32 = 1.6;
@@ -1116,20 +1124,21 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
         ],
         ..Tables::NONE
     };
-    // (case, SetCombatSpeed flag, CombatState::InCombat, running, goal x, has_move_target, expected target_speed)
+    // (case, SetCombatSpeed flag, CombatState::InCombat, running, goal x, a move target held before the update,
+    // expected target_speed)
     // A long path in combat forces running (`runs` 0x00A62E00), whereas a short path (1.0 m) stays walking.
     #[rustfmt::skip]
     let cases = [
-        ("combat flag set, out of combat, walking, no target",   true,  false, false, 6.0, false, COMBAT),
-        ("combat flag set, out of combat, running, no target",   true,  false, true,  6.0, false, COMBAT),
-        ("combat flag set, out of combat, walking, with target", true,  false, false, 6.0, true,  STRAFE),
-        ("combat flag set, out of combat, running, with target", true,  false, true,  6.0, true,  STRAFE),
-        ("combat flag clear, in combat, walking, no target",     false, true,  false, 1.0, false, WALK),
-        ("combat flag clear, in combat, running, no target",     false, true,  true,  6.0, false, RUN),
-        ("combat flag clear, in combat, walking, with target",   false, true,  false, 1.0, true,  WALK),
-        ("combat flag clear, in combat, running, with target",   false, true,  true,  6.0, true,  RUN),
+        ("combat flag set, out of combat, walking, no target",     true,  false, false, 6.0, false, COMBAT),
+        ("combat flag set, out of combat, running, no target",     true,  false, true,  6.0, false, COMBAT),
+        ("combat flag set, out of combat, walking, a target held", true,  false, false, 6.0, true,  COMBAT),
+        ("combat flag set, out of combat, running, a target held", true,  false, true,  6.0, true,  COMBAT),
+        ("combat flag clear, in combat, walking, no target",       false, true,  false, 1.0, false, WALK),
+        ("combat flag clear, in combat, running, no target",       false, true,  true,  6.0, false, RUN),
+        ("combat flag clear, in combat, walking, a target held",   false, true,  false, 1.0, true,  WALK),
+        ("combat flag clear, in combat, running, a target held",   false, true,  true,  6.0, true,  RUN),
     ];
-    for (case, combat_speed, in_combat, running, dist, has_target, expected) in cases {
+    for (case, combat_speed, in_combat, running, dist, held, expected) in cases {
         let goal = Vec3::new(dist, 0.0, 0.0);
         let mut command = move_order(goal, &[]);
         command.set_flag(FLAG_RUN, running);
@@ -1153,7 +1162,8 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
             combat_speed,
             ..Bare::default()
         };
-        if has_target {
+        if held {
+            // Nobody's attack target: the move update is answered none for it.
             let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(dist, 1.0, 0.0));
             host.controller.take_move_target(Some(foe));
         }
@@ -1163,7 +1173,10 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
         }
         assert_eq!(host.controller.motion, Motion::Moving, "{case}: controller moving");
         assert_eq!(host.controller.running, running, "{case}: controller gait");
-        assert_eq!(host.controller.move_target.is_some(), has_target, "{case}: move target");
+        assert_eq!(
+            host.controller.move_target, None,
+            "{case}: the move update clears the move target"
+        );
         assert!(
             (host.controller.target_speed - expected).abs() < 1e-5,
             "{case}: target_speed {}, expected {expected}",

@@ -106,7 +106,7 @@ impl World {
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
             GameMode::Loading => self.loading_mode_enter(),
-            GameMode::CharGen => self.char_gen_mode_enter(),
+            GameMode::CharGen => self.char_gen_mode_enter(host),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
             // the enter starts it clear.
             GameMode::PartyPicker => self.interface_mut().picker_finished = false,
@@ -144,31 +144,33 @@ impl World {
         self.set_paused(false, false);
     }
 
-    /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
-    /// made inactive let go (`ReactivateHostiles` 0x0068F7A0, under the `began` byte's test: one that never began
-    /// listed none; their effects resumed inside the call with the host's tables, [`FrameHost::data`]), the
-    /// conversation deleted by the host ([`FrameHost::delete_conversation`]: `~Conversation` 0x007F0F50, its end action
-    /// and its participants given back), the walkers kept out of its circle let go, the leaving byte cleared
-    /// (0x006913BA), and the pause the enter found put back (`SetPaused(1, 0)`).
+    /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), then under the `began` byte (cleared
+    /// there) the hostiles a conversation that began made inactive let go (`ReactivateHostiles` 0x0068F7A0, their
+    /// effects resumed inside the call with the host's tables, [`FrameHost::data`]), the mode's input group
+    /// deactivated (`DeactivateDialogInputMode`) and roofs restored (`ShowRoofsForScene(true)`); the conversation
+    /// deleted by the host ([`FrameHost::delete_conversation`]: `~Conversation` 0x007F0F50, its end action and its
+    /// participants given back), the walkers kept out of its circle let go, the pause the enter found put back
+    /// (`SetPaused(1, 0)`), and the leaving byte cleared (0x006913BA).
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {
         self.mode_states_mut().dialog.leaving = true;
-        {
-            let mut game = crate::game::Game::new(self, host.data(), None);
-            crate::world::objects::script_commands::reactivate_hostiles(&mut game);
-        }
-        // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the
-        // roofs given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
+        // Under the `began` byte (cleared there): reactivate hostiles (`ReactivateHostiles` 0x0068F7A0), take the
+        // mode's input group (`DeactivateDialogInputMode`) and give back the roofs (`ShowRoofsForScene(true)`); the
+        // camera rig's place put back is the host's.
         if std::mem::take(&mut self.mode_states_mut().dialog.began) {
             use crate::input::{modes::Slot, tables::Group};
+            {
+                let mut game = crate::game::Game::new(self, host.data(), None);
+                crate::world::objects::script_commands::reactivate_hostiles(&mut game);
+            }
             self.input_mut().modes.deactivate(Slot::GameMode, Group::GameModeDialog);
             self.tell(ShowRoofsForScene { restore: true });
         }
         host.delete_conversation(self);
         self.released_walkers_mut().0 = self.conversation_state_mut().keep_out.leave();
-        self.mode_states_mut().dialog.leaving = false;
         if self.mode_states().dialog.was_paused {
             self.set_paused(true, false);
         }
+        self.mode_states_mut().dialog.leaving = false;
     }
 
     /// `GameModeCutscene::Enter` (0x00692980): the mode's finished byte and subtitle cleared, the world's clocks
@@ -222,6 +224,7 @@ impl World {
     fn gui_mode_leave(&mut self) {
         if self.mode_states().gui.pop_full_screens_on_leave {
             self.tell(crate::gui::PopAllFullScreens);
+            self.interface_mut().full_screen_panel = false;
         }
         if self.get(self.module()).is_some() {
             self.interface_mut().tutorials.enabled = false;
@@ -234,14 +237,19 @@ impl World {
     /// `GameModeCharGen::Enter` (0x00719540): the finished byte cleared and the pause found kept
     /// ([`crate::gui::mode_effects::CharGenMode::enter`]), the game paused (`SetPaused(1, 0)` at 0x00719610), and for
     /// creation, not the level-up, the animation manager unpaused (slot 0x14 at 0x0071966D) so the figure moves while
-    /// the game stands. The screen's show and the creature selected on it are the host's, on the mode entered.
-    fn char_gen_mode_enter(&mut self) {
+    /// the game stands. `GUI_LEVEL_UP` is one of the twelve full-screen panels (`IsFullScreenPanelShown` 0x00606DB0),
+    /// whereas `GUI_CHAR_GEN` is not: `full_screen_panel` and [`FrameHost::enter_chargen`] run before
+    /// `OnGameModeChanged` (0x0060BC60) evaluates which HUD scenes remain visible.
+    fn char_gen_mode_enter(&mut self, host: &mut dyn FrameHost) {
         let paused = self.paused();
         let enter = self.interface_mut().chargen.enter(paused);
         self.set_paused(true, false);
         if enter.unpause_animations {
             self.clock_mut().animation_pause.set_paused(false);
         }
+        let level_up = self.interface().chargen.level_up;
+        self.interface_mut().full_screen_panel = level_up;
+        host.enter_chargen(self);
     }
 
     /// `GameModeCharGen::Leave` (0x00719690): the game unpaused where it is paused and was not when the mode was
@@ -277,9 +285,16 @@ impl World {
 
     /// `GameModeLoading::Enter`: the mode's level-of-detail gate cleared (0x006C5953) and its interruptible byte
     /// (+0x148, which `IsInterruptible` 0x006C58C0 reads; the store at 0x006C5966). `GameModeLoadingState::Begin`
-    /// (0x006C50B0) does not touch that byte, so the enter alone clears it, each time the mode is entered.
+    /// (0x006C50B0) does not touch that byte, so the enter alone clears it, each time the mode is entered. For a save
+    /// (`LoadKind::Save`), `GameModeLoading::Worker` (0x006C6520) step 1 (`SaveWaitForKeyFrame`) runs after the old
+    /// mode's leave (such as `GameModeGUI::Leave`), pausing the game (`SetPaused(1, 0)`) and opening the LOD gate
+    /// (`loading_lod = true`).
     fn loading_mode_enter(&mut self) {
         self.interface_mut().loading_lod = false;
         self.interface_mut().loading.interruptible = false;
+        if self.interface().load_kind() == Some(crate::gui::mode_effects::LoadKind::Save) {
+            self.set_paused(true, false);
+            self.set_loading_lod();
+        }
     }
 }

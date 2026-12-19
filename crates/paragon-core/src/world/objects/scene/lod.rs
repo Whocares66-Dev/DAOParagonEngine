@@ -48,13 +48,28 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
             .is_some_and(|target| in_party(world, target))
 }
 
+impl World {
+    /// Whether an object is scene-controlled, the byte +0x23E that `CCObject::SetSceneControlled` (0x00698E50) sets: a
+    /// creature, which is from its appearance on (`CCCreature::SetAppearance`, the call at 0x006C149C), and a placeable
+    /// that has a model and is no body bag, which is as its model loads (`CCPlaceable::LoadModel`, the call at
+    /// 0x00752679). No other kind of object is, nor an id naming no object.
+    pub fn scene_controlled(&self, o: u32) -> bool {
+        self.get(o).is_some_and(|object| match object.kind {
+            ObjectType::Creature => true,
+            ObjectType::Placeable => self
+                .placeable(o)
+                .is_some_and(|p| !p.no_model && p.container.is_body_bag == 0),
+            _ => false,
+        })
+    }
+}
+
 /// The scene-controlled objects' list (0x00C33C6C) that `CCObject::SetSceneControlled` (0x00698E50) keeps, which the
-/// LodManager's band pass walks. An object is on it, once, while it is scene-controlled (+0x23E, set at 0x00698E59) and
-/// active (vtable slot +0x6C `IsActive`, 0x00698E6A; 0x00698E9A pushes it unless `VectorIndexOf` finds it, 0x00698E8E);
-/// otherwise it is off the list (`VectorRemoveValue` at 0x00698EB9). A creature is scene-controlled once it has an
-/// appearance (`CCCreature::SetAppearance`, the call at 0x006C149C), and a placeable once its model loads
-/// (`CCPlaceable::LoadModel`, the call at 0x00752679, `model_loaded`); no other kind of object is, and a destroyed one
-/// is off it (`~CCObject`, the call at 0x0069A488: it is out of the world).
+/// LodManager's band pass walks. An object is on it, once, while it is scene-controlled (+0x23E, set at 0x00698E59:
+/// [`World::scene_controlled`]) and active (vtable slot +0x6C `IsActive`, 0x00698E6A; 0x00698E9A pushes it unless
+/// `VectorIndexOf` finds it, 0x00698E8E); otherwise it is off the list (`VectorRemoveValue` at 0x00698EB9). A placeable
+/// is on it only once the host has its model loaded (`model_loaded`), and a destroyed object is off it (`~CCObject`,
+/// the call at 0x0069A488: it is out of the world).
 ///
 /// Left: the exe stores the list, in the order the objects were pushed (0x00698E9A), under the id `Attribute::Get`
 /// reads (0x00698E70). It is derived here, in the world's order of ids, with no id to fetch: the band pass sorts its
@@ -65,9 +80,9 @@ pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) 
         .iter()
         .filter_map(|(id, entity)| {
             let kind = ecs.get::<Object>(entity)?.kind;
-            let active = ecs.get::<Activity>(entity)?.active;
-            (active && (kind == ObjectType::Creature || (kind == ObjectType::Placeable && model_loaded(id))))
-                .then_some(id)
+            let active = ecs.get::<Activity>(entity)?.is_active();
+            let controlled = world.scene_controlled(id) && (kind != ObjectType::Placeable || model_loaded(id));
+            (active && controlled).then_some(id)
         })
         .collect()
 }

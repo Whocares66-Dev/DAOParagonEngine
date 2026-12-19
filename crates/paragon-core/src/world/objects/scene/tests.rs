@@ -205,3 +205,136 @@ fn a_settled_show_leaves_the_camera_fade_alone() {
     tick_scene(&mut w, 0.1);
     assert!(scene_alpha(&w, o) < 0.25);
 }
+
+/// `CCObject::SetVisible(false)` (0x0069A950) outside Explore/Combat and `CCObject::UpdateFade` (0x00695A90) at
+/// fade-out completion both invoke `ResetVisualState` (0x00696F50 -> `RemoveVisualEffects` 0x006978C0), stopping
+/// effect visuals and emitting an immediate `VfxRemoval`.
+#[test]
+fn hiding_resets_visual_state_immediately_outside_explore_and_at_fade_end_in_explore() {
+    use crate::world::state::effect_pictures::VfxRemoval;
+
+    // Immediate hide outside Explore/Combat (e.g. Dialog).
+    let mut w = World::default();
+    w.game_mode_controller_mut()
+        .set_mode_for_test(crate::gui::GameMode::Dialog);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let mut vfx = EffectData {
+        id: 7,
+        kind: TYPE_VISUAL_EFFECT,
+        duration_type: DURATION_PERMANENT,
+        creator: c,
+        visual: Visual::Made,
+        ..EffectData::default()
+    };
+    vfx.script.set_ints(vec![ITEM_VISUAL]);
+    w.effects_mut(c).unwrap().push(vfx);
+    w.visuals_mut().forget_stops();
+
+    visible(&mut w, c, false);
+    assert_eq!(w.visuals().stops(), [(c, 7, false)]);
+    assert!(!w.effects(c).unwrap()[0].visual.is_made());
+    assert_eq!(
+        w.visuals().removals(),
+        [VfxRemoval {
+            object: c,
+            gracefully: false,
+        }]
+    );
+
+    // Faded hide in Explore: ResetVisualState waits until fade completion unregisters the object.
+    let (mut w, c) = creature_in_explore();
+    let hero = w.hero();
+    w.party_state_mut().selection.put(&[hero]);
+    let mut vfx = EffectData {
+        id: 9,
+        kind: TYPE_VISUAL_EFFECT,
+        duration_type: DURATION_PERMANENT,
+        creator: c,
+        visual: Visual::Made,
+        ..EffectData::default()
+    };
+    vfx.script.set_ints(vec![ITEM_VISUAL]);
+    w.effects_mut(c).unwrap().push(vfx);
+    w.visuals_mut().forget_stops();
+
+    visible(&mut w, c, false);
+    assert!(w.visuals().stops().is_empty() && w.visuals().removals().is_empty());
+    tick_scene(&mut w, 0.5);
+    assert!(
+        w.visuals().stops().is_empty() && w.visuals().removals().is_empty(),
+        "reaching alpha 0 still owes one more update before unregistering"
+    );
+    tick_scene(&mut w, 0.01);
+    assert_eq!(w.visuals().stops(), [(c, 9, false)]);
+    assert!(!w.effects(c).unwrap()[0].visual.is_made());
+    assert_eq!(
+        w.visuals().removals(),
+        [VfxRemoval {
+            object: c,
+            gracefully: false,
+        }]
+    );
+}
+
+/// Model-less placeables (`no_model == true`) and live body bags (`is_body_bag != 0`) are never scene-controlled
+/// (`CCPlaceable::LoadModel` 0x00752600 is skipped): they stay off `scene_controlled_list`, and deactivating then
+/// reactivating them shows them immediately via `SetVisible(true)` instead of leaving them hidden for the LOD pass.
+#[test]
+fn model_less_placeables_and_body_bags_are_not_scene_controlled() {
+    let mut w = World::default();
+    w.game_mode_controller_mut()
+        .set_mode_for_test(crate::gui::GameMode::Explore);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let bare = w.add(ObjectType::Placeable, "bare", "", area, Vec3::ZERO);
+    w.placeable_mut(bare).unwrap().no_model = true;
+    let bag = w.add(ObjectType::Placeable, "bag", "", area, Vec3::ZERO);
+    w.placeable_mut(bag).unwrap().container.is_body_bag = 1;
+    let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+
+    let listed = scene_controlled_list(&w, |_| true);
+    assert!(!listed.contains(&bare));
+    assert!(!listed.contains(&bag));
+    assert!(listed.contains(&chest));
+
+    for o in [bare, bag] {
+        w.set_active(o, false);
+        assert!(!w.model_state(o).unwrap().scene.shown());
+        w.set_active(o, true);
+        assert!(
+            w.model_state(o).unwrap().scene.shown(),
+            "reactivating a non-scene-controlled placeable calls SetVisible(true) directly"
+        );
+    }
+
+    w.set_active(chest, false);
+    assert!(!w.model_state(chest).unwrap().scene.shown());
+    w.set_active(chest, true);
+    assert!(
+        !w.model_state(chest).unwrap().scene.shown(),
+        "reactivating a scene-controlled placeable leaves showing to the LOD band pass"
+    );
+}
+
+/// Objects with a pending deactivation (`active && deactivating`) answer false from `CCObject::IsActive` (0x00699FA0):
+/// they are excluded from `scene_controlled_list` and receive AI level -1 from `CCPlaceable::UpdateAILevel`.
+#[test]
+fn deactivating_objects_are_excluded_from_scene_controlled_and_ai_level() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let hero = w.hero();
+    w.put_in_area(hero, area);
+    w.party_state_mut().selection.put(&[hero]);
+
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+    w.activity_mut(c).unwrap().deactivating = true;
+    w.activity_mut(p).unwrap().deactivating = true;
+
+    let listed = scene_controlled_list(&w, |_| true);
+    assert!(!listed.contains(&c));
+    assert!(!listed.contains(&p));
+
+    crate::world::objects::placeables::update_ai_level(&mut w, p);
+    assert_eq!(ai_level(&w, p), -1);
+}

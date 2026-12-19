@@ -68,12 +68,17 @@ impl Machine {
     /// Pops two operands and pushes whether they are equal (or unequal when `invert`), as EQUAL and NEQUAL compare
     /// them (0x00A30B18 to 0x00A30C1D): cell by cell from the top down, each by its own tag ([`same_cell`]), stopping at
     /// the first pair that differs (`CMP BL,1; JNZ` at 0x00A30B18), so a cell the comparison cannot take ends the run
-    /// only when it is reached.
+    /// only when it is reached. The type byte is tested first (0x00A30A85..0x00A30AA4): two ints, floats, objects,
+    /// strings or structs (0x20 to 0x24) and two engine structures (0x30 to 0x39, every [`Pair::Engines`] the decoder
+    /// makes) are taken; any other, the vectors' 0x3A among them (the compiler compares vectors as structs of 12
+    /// bytes), ends the run with -636 (`JA 0x00A31B9C`, `MOV EAX,0xFFFFFD84`).
     pub(super) fn push_same(&mut self, pair: Pair, invert: bool) -> Result<(), String> {
         let cells = match pair {
             Pair::Structs(bytes) => usize::from(bytes / 4),
-            Pair::VectorVector => 3,
-            _ => 1,
+            Pair::IntInt | Pair::FloatFloat | Pair::ObjectObject | Pair::StringString | Pair::Engines(_) => 1,
+            Pair::IntFloat | Pair::FloatInt | Pair::VectorVector | Pair::VectorFloat | Pair::FloatVector => {
+                return Err(format!("invalid equality aux code {pair:?} (-636)"));
+            }
         };
         let start = self
             .stack
@@ -179,11 +184,15 @@ impl Machine {
                     let v = self.pop_vector()?;
                     (v, self.pop_float()?)
                 };
-                if op == Arith::Div {
-                    nonzero_divisor(s)?;
-                }
-                if op != Arith::Sub {
-                    self.push_vector(Vec3::new(op.floats(v.x, s), op.floats(v.y, s), op.floats(v.z, s)));
+                match op {
+                    Arith::Mul => self.push_vector(Vec3::new(v.x * s, v.y * s, v.z * s)),
+                    Arith::Div => {
+                        nonzero_divisor(s)?;
+                        // `Vector3::DivideScalar` (0x004D47E0): multiplies by `1.0f / s`.
+                        let inv = 1.0_f32 / s;
+                        self.push_vector(Vec3::new(v.x * inv, v.y * inv, v.z * inv));
+                    }
+                    Arith::Sub | Arith::Add => {}
                 }
             }
             other => return Err(format!("{op:?} of {other:?}")),
@@ -243,6 +252,9 @@ fn same_cell(a: &Value, b: &Value) -> Result<bool, String> {
     Ok(match (a, b) {
         (Value::String(a) | Value::Resource(a), Value::String(b) | Value::Resource(b)) => a.eq_ignore_ascii_case(b),
         (_, Value::Array(tag, _)) => return Err(format!("a comparison of a cell tagged {tag:#x} (-648)")),
+        (_, Value::Engine(b)) if !(0x10..=0x19).contains(&b.kind) => {
+            return Err(format!("a comparison of a cell tagged {:#x} (-648)", b.kind));
+        }
         (Value::Engine(a), Value::Engine(b)) => a.script_equals(b),
         _ => a == b,
     })

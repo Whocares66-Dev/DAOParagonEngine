@@ -85,6 +85,12 @@ impl SaveMarks {
         self.loaded_from_save = true;
     }
 
+    /// Marks a world being restored from a save as loaded from a save so object loaders restore saved commands and
+    /// action queues before the loading mode replaces the active world.
+    pub fn mark_loaded_from_save(&mut self) {
+        self.loaded_from_save = true;
+    }
+
     /// The loading mode took a save (`SetLoadKind(3)` 0x006C63F0: the worker's step 1).
     pub(crate) fn save_accepted(&mut self) {
         self.writing = true;

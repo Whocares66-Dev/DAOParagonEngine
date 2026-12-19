@@ -81,14 +81,17 @@ impl Functions<'_> {
     /// health (properties.rs); a template's Plot does not (objects.md).
     pub(crate) fn set_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let plot = i32::from(m.pop_int()? != 0);
+        let plot = m.pop_int()? != 0;
         if let Some(x) = self.game.world.object_standing_mut(o) {
-            x.protection.plot = plot != 0;
+            x.protection.plot = plot;
+        }
+        if let Some(item) = self.game.world.item_mut(o) {
+            item.plot = plot;
         }
         if self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature)
             && let Some(p) = self.game.world.properties_mut(o)
         {
-            p.set_regenerates(crate::game::combat::HEALTH, plot == 0);
+            p.set_regenerates(crate::game::combat::HEALTH, !plot);
         }
         Ok(())
     }

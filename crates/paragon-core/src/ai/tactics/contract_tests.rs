@@ -605,17 +605,18 @@ fn script_row_evaluation_requires_each_field_and_does_not_execute_actions() {
     assert!(w.creature_data(a).combat.attack_target().is_none());
 }
 
-/// GOG objdump 0x007AEC42..4E compares ShowOnSelf with exactly 1 only on Self;
+/// `PartyTactics::ListConditions` (0x007AEB50) reads `ShowOnSelf` through `GetBoolByRowId` (0x004EBE70 ->
+/// `G2DA::GetBoolByIndices` 0x004ED7C0: 1-byte `u8 != 0`, normalized to `bool` 0/1) and filters on it only for Self;
 /// 0x007AECA4..AB excludes the hero from generated followers, without excluding the asker.
 #[test]
-fn conditions_filter_self_exactly_and_generate_all_nonhero_pool_members() {
+fn conditions_filter_self_by_bool_and_generate_all_nonhero_pool_members() {
     let (w, _, a, b) = party();
     let mut data = tables();
     data.ints
         .iter_mut()
         .find(|(table, column, row, _)| *table == 137 && column == "ShowOnSelf" && *row == 10)
         .unwrap()
-        .3 = 2;
+        .3 = 0;
     let offers = super::offers::Offers::new(&w, &data);
     assert!(offers.conditions(1, 1).is_empty());
     assert_eq!(
@@ -631,6 +632,18 @@ fn conditions_filter_self_exactly_and_generate_all_nonhero_pool_members() {
         !offers.base_conditions(1).contains(&1),
         "a base with no offered condition is hidden"
     );
+    // Any non-zero low byte (including 2 or a 4-byte word carrying padding/next-row bytes in upper bytes)
+    // normalizes to `true` under `GetBoolByRowId` (`0x004ED7C0`: `ReadByte != 0`).
+    for raw in [2, 0x02FF_FF01] {
+        data.ints
+            .iter_mut()
+            .find(|(table, column, row, _)| *table == 137 && column == "ShowOnSelf" && *row == 10)
+            .unwrap()
+            .3 = raw;
+        let offers = super::offers::Offers::new(&w, &data);
+        assert_eq!(offers.conditions(1, 1), [(10, NamedFollower::NoFollower)]);
+        assert!(offers.base_conditions(1).contains(&1));
+    }
 }
 
 /// GOG objdump 0x007AEEAF..0x007AEEE2 checks UseType, ShowInTactics and FilterAOE;

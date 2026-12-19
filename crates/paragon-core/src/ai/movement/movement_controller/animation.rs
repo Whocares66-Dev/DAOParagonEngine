@@ -24,14 +24,24 @@ impl<N> MovementController<N> {
     /// time 0); with none named, while stopping (state 3, 0x00A636FD) the root motion's clip at its own time
     /// (0x00A63704..0x00A6370C); else none. A named row with no node in the tree is no clip (0x00A63714): the root
     /// motion's is not asked then. The distance is [`transition::stop_clip_travel_left`]'s, 0 unless the speed is above
-    /// 0. The byte +0x74 is the caller's: only a drawn creature's update asks (`FollowPath` 0x00A64350 at 0x00A64371).
+    /// 0. Callers that know visibility (`+0x74`) should use [`Self::stop_clip_travel_left_for`].
     pub fn stop_clip_travel_left(&self, clips: &dyn StopClip) -> f32 {
+        self.stop_clip_travel_left_for(true, clips)
+    }
+
+    /// Part of `MovementController::StopClipTravelLeft` (0x00A636B0): the stop clip's travel remaining when `drawn`
+    /// (`MovementController::visible`, byte +0x74) is set and `speed > 0.0`, returning `0.0` immediately without
+    /// querying `clips` otherwise.
+    pub fn stop_clip_travel_left_for(&self, drawn: bool, clips: &dyn StopClip) -> f32 {
+        if !drawn || self.speed.is_nan() || self.speed <= 0.0 {
+            return 0.0;
+        }
         let clip = match self.travel_query_row() {
             Some(row) => clips.row_clip(row),
             None if self.motion == Motion::Stopping => clips.root_clip(),
             None => None,
         };
-        transition::stop_clip_travel_left(true, self.speed, clip)
+        transition::stop_clip_travel_left(drawn, self.speed, clip)
     }
 
     /// While following a path (states 1 and 2), the guard and travel use the same row and playhead.

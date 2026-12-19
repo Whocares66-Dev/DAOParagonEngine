@@ -202,8 +202,9 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 load_creature_template(game, id, &file, t, crate::game::abilities::giving::Acquisition::Live);
             } else {
                 // A placeable's template read (`CCPlaceable::ReadFields` 0x00750370, from the template's load
-                // 0x0074BB30: its records' fields by name and its setters, in the function's order) over what the
-                // template file gives of its script, variables, appearance, state and conversation.
+                // 0x0074BB30: its records' fields by name and its setters, in the function's order, its BaseType by
+                // the appearance set here among them) over what the template file gives of its script, variables,
+                // appearance, state and conversation.
                 let st = game.world.script_state_mut(id).expect("just added");
                 st.script = t.script;
                 st.locals = t.locals;
@@ -219,11 +220,12 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                     crate::world::objects::placeable::saved::read_fields(game, id, s);
                 });
             }
-            // The handler's own event script over the template's (`CREATEOBJECT` 0x00669550).
+            // The handler's own event script over the template's (`CREATEOBJECT` 0x00669550 -> `SetEventScript`
+            // 0x00651A90, which also sets `eventScriptSet` so the override persists across save/load).
             if !script.is_empty()
                 && let Some(st) = game.world.script_state_mut(id)
             {
-                st.script = script.to_string();
+                st.set_event_script(script);
             }
             // Template items (`LoadItemsFromTemplate` 0x00761EC0): creatures from `.utc` (`Equip_ItemList` + `ItemList`),
             // placeables from `.utp` (`ItemList`, matching `CCPlaceable::ReadFields` 0x00750370 / 0x007503A0).
@@ -304,7 +306,7 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     if !script.is_empty()
         && let Some(o) = game.world.script_state_mut(id)
     {
-        o.script = script.to_string();
+        o.set_event_script(script);
     }
     game.note(format!(
         "create_object: {id:x} after the snap at {:?}",
@@ -399,5 +401,161 @@ pub fn create_pool_creatures(game: &mut Game<'_>, area: u32) {
             game.world.retag(id, &format!("pool_{stem}{index}"));
             crate::world::objects::script_commands::set_active(game, id, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::GameMode;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::game::{Data, ObjectTemplate};
+    use crate::world::objects::door::{DOOR_BASE_TYPE, is_door};
+
+    const DOOR_APPEARANCE: i32 = 42;
+
+    struct CreateData;
+
+    impl Data for CreateData {
+        fn object_template(&self, resref: &str) -> Option<ObjectTemplate> {
+            match resref {
+                "wolf.utc" => Some(ObjectTemplate {
+                    tag: "wolf".into(),
+                    script: "template_script".into(),
+                    ..Default::default()
+                }),
+                "door_tpl.utp" => Some(ObjectTemplate {
+                    tag: "door_tpl".into(),
+                    script: "plc_default".into(),
+                    appearance: DOOR_APPEARANCE,
+                    ..Default::default()
+                }),
+                _ => None,
+            }
+        }
+
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::placeable_types::ID && column == "BaseType" && row == DOOR_APPEARANCE)
+                .then_some(DOOR_BASE_TYPE)
+        }
+
+        /// The door's template as its class's reader walks it: a file with none of the fields that reader takes.
+        fn with_template_fields(
+            &self,
+            resref: &str,
+            read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+        ) -> bool {
+            let found = resref == "door_tpl.utp";
+            if found {
+                read(&crate::test_support::Fields::default());
+            }
+            found
+        }
+    }
+
+    fn world_with_area() -> (World, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        world.place_mut(hero).unwrap().area = area;
+        (world, area)
+    }
+
+    /// `CreateObject` (0x00669550) calls `CCObject::SetEventScript` (0x00651A90) whenever `sOverrideScript` is
+    /// non-empty, setting `script_set` on both newly created objects (`make_object`) and pooled creatures
+    /// (`take_pooled`) so the override persists across save/load.
+    #[test]
+    fn create_object_sets_event_script_override_for_new_and_pooled_objects() {
+        let (mut world, area) = world_with_area();
+        let at = Location {
+            area,
+            position: Vec3::ZERO,
+            ..Location::default()
+        };
+
+        let (plain, overridden, placeable) = {
+            let mut game = Game::new(&mut world, &CreateData, None);
+            (
+                create_object(&mut game, ObjectType::Creature.bit(), "wolf", at, "", true, 0),
+                create_object(&mut game, ObjectType::Creature.bit(), "wolf", at, "custom_ai", true, 0),
+                create_object(
+                    &mut game,
+                    ObjectType::Placeable.bit(),
+                    "door_tpl",
+                    at,
+                    "plc_override",
+                    true,
+                    0,
+                ),
+            )
+        };
+
+        assert_eq!(world.script_state(plain).unwrap().script, "template_script");
+        assert_eq!(world.script_state(plain).unwrap().event_script_override(), None);
+        assert_eq!(world.script_state(overridden).unwrap().script, "custom_ai");
+        assert_eq!(
+            world
+                .script_state(overridden)
+                .unwrap()
+                .event_script_override()
+                .map(String::as_str),
+            Some("custom_ai")
+        );
+        assert_eq!(
+            world
+                .script_state(placeable)
+                .unwrap()
+                .event_script_override()
+                .map(String::as_str),
+            Some("plc_override")
+        );
+
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        assert!(world.create_pool(area, "wolf.utc", 1));
+        {
+            let mut game = Game::new(&mut world, &CreateData, None);
+            create_pool_creatures(&mut game, area);
+        }
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        let pooled = {
+            let mut game = Game::new(&mut world, &CreateData, None);
+            create_object(
+                &mut game,
+                ObjectType::Creature.bit(),
+                "wolf.utc",
+                at,
+                "pooled_override",
+                true,
+                0,
+            )
+        };
+        assert_eq!(world.script_state(pooled).unwrap().script, "pooled_override");
+        assert_eq!(
+            world
+                .script_state(pooled)
+                .unwrap()
+                .event_script_override()
+                .map(String::as_str),
+            Some("pooled_override")
+        );
+    }
+
+    /// `CCPlaceable::ReadFields` (0x00750370): dynamically created placeables populate `Placeable::base_type` from
+    /// `placeable_types.BaseType` so `&NO_TABLES` door checks recognize them immediately.
+    #[test]
+    fn create_object_placeable_populates_base_type_from_placeable_types() {
+        let (mut world, area) = world_with_area();
+        let at = Location {
+            area,
+            position: Vec3::ZERO,
+            ..Location::default()
+        };
+        let id = {
+            let mut game = Game::new(&mut world, &CreateData, None);
+            create_object(&mut game, ObjectType::Placeable.bit(), "door_tpl", at, "", true, 0)
+        };
+        assert_eq!(world.placeable(id).unwrap().base_type, Some(DOOR_BASE_TYPE));
+        assert!(is_door(&world, &crate::game::NO_TABLES, id));
     }
 }

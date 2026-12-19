@@ -42,6 +42,12 @@ pub struct JournalEntry {
     pub title: Option<u32>,
     /// The text of the last flag set.
     pub text: Option<u32>,
+    /// The name's and the text's own strings (each `LocString`'s literal), "" for none: what a save's entry carries
+    /// beside the string ids (`Journal::ReadFromSave` 0x006F7290 reads each string whole) and the next save writes
+    /// back (`Journal::WriteToSave` 0x006ED770). An entry with a name of its own is named by it (`EntryName`). An own
+    /// string that is empty is not kept apart from none.
+    pub title_string: String,
+    pub text_string: String,
     /// Changed since the player last looked (the journal screen marks it). A save keeps it for the quests in progress
     /// only ([`Journal::write_to_save`]).
     pub updated: bool,
@@ -108,6 +114,10 @@ pub struct Journal {
     /// The story text: the journal text of the last flag set of the story plot, `u32::MAX` for none. A save's record
     /// shows it.
     pub story_text: u32,
+    /// The story text's own string (the `LocString`'s literal at +0x1A4), "" for none: a save's, read and written with
+    /// the string id (`Journal::ReadFromSave` 0x006F7290, `Journal::WriteToSave` 0x006ED770), and gone when a flag
+    /// sets the story text anew ([`Journal::set_story_text`]).
+    pub story_text_string: String,
     /// The plot destinations: for each tag the map points to, in the tags' order, the GUIDs of the plots that point
     /// there in the order they were added (`PlotDestinationMap` at +0x118).
     pub destinations: Vec<(String, Vec<String>)>,
@@ -132,6 +142,7 @@ impl Default for Journal {
             active_quest: String::new(),
             story_plot: String::new(),
             story_text: u32::MAX,
+            story_text_string: String::new(),
             destinations: Vec::new(),
             conversations: Vec::new(),
             codex: codex::Codex::default(),
@@ -142,7 +153,8 @@ impl Default for Journal {
 
 /// An entry's name as `LocString::operator==` (0x004D1F00) compares it: by string id where both have one with text,
 /// else by text; a plot whose name has no text is named by its resref (`SetPlotFlag` makes the name a literal of it,
-/// 0x0075FE83..0x0075FEAC).
+/// 0x0075FE83..0x0075FEAC). A name with a string of its own ([`JournalEntry::title_string`]) is a literal, compared
+/// and read by that string whatever its id (`LocString::GetText` 0x004D1EB0 looks no literal up).
 enum EntryName {
     Talk(u32),
     Literal(String),
@@ -150,6 +162,9 @@ enum EntryName {
 
 impl EntryName {
     fn of(entry: &JournalEntry, text: TalkText) -> Self {
+        if !entry.title_string.is_empty() {
+            return Self::Literal(entry.title_string.clone());
+        }
         match entry.title {
             Some(id) if !text(id).is_empty() => Self::Talk(id),
             _ => Self::Literal(entry.resref.clone()),
@@ -173,28 +188,34 @@ impl EntryName {
 
 impl Journal {
     /// `Journal::UpdateEntry` (0x006F5040): a quest told of a flag with journal text, found by its name: nothing where
-    /// the name is among the completed quests; the text replaced and the entry marked updated where it is in progress;
-    /// else filed anew. So two plots that share a name share an entry, as in the game.
+    /// the name is among the completed quests; the text replaced, its string id and its own string together, and the
+    /// entry marked updated where it is in progress; else filed anew. So two plots that share a name share an entry, as
+    /// in the game.
     pub fn update_entry(&mut self, entry: JournalEntry, text: TalkText) {
         if self.find_by_name(&self.completed, &entry, text).is_some() {
             return;
         }
         match self.find_by_name(&self.in_progress, &entry, text) {
             Some(at) => {
-                self.in_progress[at].text = entry.text;
-                self.in_progress[at].updated = true;
+                let found = &mut self.in_progress[at];
+                found.text = entry.text;
+                found.text_string = entry.text_string;
+                found.updated = true;
             }
             None => self.file_entry(entry, text),
         }
     }
 
     /// A part whose quest is not listed yet put among the orphans (`Journal::AddEntry` 0x006F1CF0): its resref, name,
-    /// text, parent, area tag and offer; never a group, Completed or Updated (AddEntry sets those six alone).
+    /// text, parent, area tag and offer; never a group, Completed or Updated (AddEntry sets those six alone). The name
+    /// and the text are each a whole string, its id and its own string.
     pub fn add_entry(&mut self, entry: JournalEntry) {
         self.orphans.push(JournalEntry {
             resref: entry.resref,
             title: entry.title,
             text: entry.text,
+            title_string: entry.title_string,
+            text_string: entry.text_string,
             parent: entry.parent,
             area: entry.area,
             offer_id: entry.offer_id,
@@ -394,6 +415,14 @@ impl Journal {
         }
     }
 
+    /// The story text set anew, as `Journal::SetStoryText` (0x006EAF40) assigns the `LocString` it is given whole. The
+    /// string is a talk-table one here (a plot flag's journal text, the one string the story plot's flags give it), so
+    /// the own string a save left goes with the id it came with.
+    pub fn set_story_text(&mut self, strref: u32) {
+        self.story_text = strref;
+        self.story_text_string.clear();
+    }
+
     /// A save's conversation records (newest first) replayed (`Journal::ReadFromSave` 0x006F7290, 0x006F7FCF on): from
     /// the oldest, a record with no lines skipped, so a load keeps at most 25 and none empty.
     pub fn read_conversations_from_save(&mut self, records: &[Vec<[u32; 3]>]) {
@@ -525,4 +554,113 @@ pub struct JournalWritten<'a> {
     pub entry: &'a JournalEntry,
     pub updated: Option<bool>,
     pub offer_id: Option<&'a str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A talk table with one string, id 7.
+    fn talk(id: u32) -> String {
+        if id == 7 { "Seven".to_owned() } else { String::new() }
+    }
+
+    /// Each quest in progress: its resref, its text's id and own string, and whether it is marked updated.
+    fn told(journal: &Journal) -> Vec<(&str, Option<u32>, &str, bool)> {
+        journal
+            .in_progress
+            .iter()
+            .map(|e| (e.resref.as_str(), e.text, e.text_string.as_str(), e.updated))
+            .collect()
+    }
+
+    fn named(resref: &str, title: Option<u32>, title_string: &str) -> JournalEntry {
+        JournalEntry {
+            resref: resref.into(),
+            title,
+            title_string: title_string.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `LocString::operator==` (0x004D1F00) compares two names by their text where either is a literal, and
+    /// `LocString::GetText` (0x004D1EB0) gives a literal its own string: an entry whose name has a string of its own
+    /// is found by that string, by another literal of it and by a talk-table name of the same text, and not by its
+    /// resref. `Journal::UpdateEntry` (0x006F5040) then replaces the found entry's text whole, the string id and the
+    /// own string together.
+    #[test]
+    fn an_entry_named_by_a_string_of_its_own_is_found_by_it_and_takes_the_new_text_whole() {
+        let mut journal = Journal::default();
+        journal.update_entry(
+            JournalEntry {
+                text: Some(1),
+                text_string: "first told".into(),
+                ..named("a", None, "Seven")
+            },
+            &talk,
+        );
+        // Another plot whose name is the same literal shares the entry.
+        journal.update_entry(
+            JournalEntry {
+                text: Some(2),
+                text_string: "told again".into(),
+                ..named("b", None, "Seven")
+            },
+            &talk,
+        );
+        assert_eq!(told(&journal), [("a", Some(2), "told again", true)]);
+        // So does one named by the talk-table string of that text; its text has no string of its own.
+        journal.update_entry(
+            JournalEntry {
+                text: Some(3),
+                ..named("c", Some(7), "")
+            },
+            &talk,
+        );
+        assert_eq!(told(&journal), [("a", Some(3), "", true)]);
+        // The literal names the entry, not its resref: a plot whose name is the text "a" is another quest.
+        journal.update_entry(named("d", None, "a"), &talk);
+        assert_eq!(journal.in_progress.len(), 2);
+        // The name the completion event carries is the literal.
+        assert_eq!(journal.complete_plot("a", &talk).as_deref(), Some("Seven"));
+        assert_eq!(journal.completed[0].title_string, "Seven");
+    }
+
+    /// `Journal::AddEntry` (0x006F1CF0) keeps the name and the text of a part that waits for its quest as whole
+    /// strings, each id with the string of its own, and no group, Completed or Updated.
+    #[test]
+    fn a_waiting_part_keeps_its_name_and_text_whole() {
+        let mut journal = Journal::default();
+        journal.add_entry(JournalEntry {
+            parent: "quest".into(),
+            group: "group".into(),
+            completed: true,
+            updated: true,
+            text: Some(9),
+            text_string: "own text".into(),
+            ..named("part", Some(7), "own name")
+        });
+        assert_eq!(
+            journal.orphans,
+            [JournalEntry {
+                parent: "quest".into(),
+                text: Some(9),
+                text_string: "own text".into(),
+                ..named("part", Some(7), "own name")
+            }]
+        );
+    }
+
+    /// `Journal::SetStoryText` (0x006EAF40) assigns the story text whole: a flag's talk-table string leaves nothing of
+    /// the own string a save's story text came with.
+    #[test]
+    fn a_story_text_set_anew_drops_the_string_of_its_own() {
+        let mut journal = Journal {
+            story_text: 11,
+            story_text_string: "a save's own".into(),
+            ..Default::default()
+        };
+        journal.set_story_text(12);
+        assert_eq!((journal.story_text, journal.story_text_string.as_str()), (12, ""));
+    }
 }

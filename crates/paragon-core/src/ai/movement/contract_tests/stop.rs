@@ -108,8 +108,8 @@ fn a_stop_with_none_asked_clears_the_path_and_keeps_the_state() {
 }
 
 /// When the keys' steering stops the controller, the movement controller shall immediately take a walk, a run or a
-/// standing turn to state 3, its way dropped. [StopMoving 0x00763810: the JZs at 0x00763820, 0x00763825; SetState
-/// 0x00A63800]
+/// standing turn to state 3, its way dropped, zeroing `target_speed` while keeping `speed` until the next update in
+/// state 3. [StopMoving 0x00763810: the JZs at 0x00763820, 0x00763825; SetState(3) 0x00A63800; Update 0x00A644E0]
 #[test]
 fn the_keys_stop_takes_a_walk_or_a_turn_to_its_stop() {
     struct Case {
@@ -118,16 +118,15 @@ fn the_keys_stop_takes_a_walk_or_a_turn_to_its_stop() {
         start_held: bool,
         state: u8,
         stop_clip_asked: bool,
-        speed: f32,
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "a walk", from: 1, start_held: false, state: 3, stop_clip_asked: true, speed: 0.0 },
-        Case { name: "a run", from: 2, start_held: false, state: 3, stop_clip_asked: true, speed: 0.0 },
-        Case { name: "a walk still in its start clip", from: 1, start_held: true, state: 3, stop_clip_asked: false, speed: 0.0 },
-        Case { name: "a standing turn goes to stopping, not idle", from: 4, start_held: false, state: 3, stop_clip_asked: true, speed: 0.0 },
-        Case { name: "idle is left", from: 0, start_held: false, state: 0, stop_clip_asked: false, speed: WALKING },
-        Case { name: "a stop under way is left", from: 3, start_held: false, state: 3, stop_clip_asked: false, speed: WALKING },
+        Case { name: "a walk", from: 1, start_held: false, state: 3, stop_clip_asked: true },
+        Case { name: "a run", from: 2, start_held: false, state: 3, stop_clip_asked: true },
+        Case { name: "a walk still in its start clip", from: 1, start_held: true, state: 3, stop_clip_asked: false },
+        Case { name: "a standing turn goes to stopping, not idle", from: 4, start_held: false, state: 3, stop_clip_asked: true },
+        Case { name: "idle is left", from: 0, start_held: false, state: 0, stop_clip_asked: false },
+        Case { name: "a stop under way is left", from: 3, start_held: false, state: 3, stop_clip_asked: false },
     ];
     for case in cases {
         let mut c = walker_in(case.from);
@@ -143,7 +142,7 @@ fn the_keys_stop_takes_a_walk_or_a_turn_to_its_stop() {
         let (l, after) = (left(&c), look(&c));
         assert_eq!(
             (l.state, l.stop_clip_asked, after.speed),
-            (case.state, case.stop_clip_asked, case.speed),
+            (case.state, case.stop_clip_asked, WALKING),
             "{}",
             case.name
         );
@@ -153,6 +152,14 @@ fn the_keys_stop_takes_a_walk_or_a_turn_to_its_stop() {
             assert!(
                 l.path_gone && after.target_speed == 0.0,
                 "{}: the way dropped",
+                case.name
+            );
+            // The next Update tick in state 3 zeroes `speed` (0x00A644E0:794).
+            let _ = step_frame(&mut c, frame(Vec3::ZERO, Vec3::Y, FRAME_MS));
+            assert_eq!(
+                look(&c).speed,
+                0.0,
+                "{}: next update in state 3 zeroes speed",
                 case.name
             );
         }

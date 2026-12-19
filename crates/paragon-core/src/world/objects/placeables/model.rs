@@ -33,8 +33,11 @@ pub fn finish_load(game: &mut Game<'_>, o: u32) {
     let loading = p.container.is_body_bag == 0
         && (p.container.lootable_object.is_some()
             || !crate::tables::placeable_types::model_name(game.tables, appearance).is_empty());
+    let state = p.state();
+    if let Some(p) = game.world.placeable_mut(o) {
+        p.no_model = !loading;
+    }
     if !loading {
-        let state = p.state();
         for_script_set_placeable_state(game, o, state, true);
         if let Some(active) = game
             .world
@@ -57,8 +60,9 @@ pub fn finish_load(game: &mut Game<'_>, o: u32) {
 /// `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200: `CCObject::SetActive`
 /// 0x00698CD0, [`crate::world::objects::script_commands::set_active`], which clears a deactivation pending and so
 /// leaves such a placeable inactive, then the walk patch) and the top height stored (+0x6C8, `GetModelTopHeight`
-/// 0x0074CC80, which [`super::super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it
-/// sets is read by nothing but the copy (0x007525A4).
+/// 0x0074CC80, which [`super::super::get_height`] answers from the model's being made). Last it sets the model-ready
+/// byte (+0x6D4, [`crate::world::objects::placeable::Placeable::load_finished`]), which the exe reads nowhere but the
+/// copy (0x007525A4) and the host's drawing reads so as to make a model ready once.
 ///
 /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
 /// stamped the first time ([`World::add_to_scene_walk_patch`]) before the state is applied and the activity
@@ -66,6 +70,9 @@ pub fn finish_load(game: &mut Game<'_>, o: u32) {
 pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
     if failed {
         return;
+    }
+    if let Some(p) = game.world.placeable_mut(o) {
+        p.no_model = false;
     }
     game.world.add_to_scene_walk_patch(game.tables, o);
     let Some(state) = game.world.get(o).map(|_| state_of(game.world.placeable(o))) else {
@@ -92,6 +99,10 @@ pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
     // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness:
     // its last act is the door's collision and fade (`UpdateDoorCollision(0)`).
     door::update_door_collision(game, o, false);
+    // `loadFinished = 1`, `OnModelReady`'s last store; a placeable its state removed at once has none to mark.
+    if let Some(p) = game.world.placeable_mut(o) {
+        p.load_finished = true;
+    }
 }
 
 /// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type`
@@ -258,6 +269,33 @@ mod finish_load_tests {
         finish_load(game, chest);
         assert_eq!(markers(game.world, chest), 1);
         assert_eq!(game.world.effects(chest).unwrap().valid().next().unwrap().id, id);
+    }
+
+    #[test]
+    fn finish_load_sets_no_model_and_on_model_ready_clears_it() {
+        let (mut world, chest) = made_of(300);
+        let game = &mut functions(&mut world, &Offers, None).game;
+        finish_load(game, chest);
+        assert!(game.world.placeable(chest).unwrap().no_model);
+        super::on_model_ready(game, chest, true);
+        assert!(game.world.placeable(chest).unwrap().no_model);
+        super::on_model_ready(game, chest, false);
+        assert!(!game.world.placeable(chest).unwrap().no_model);
+    }
+
+    /// `OnModelReady` (0x00751FB0) stores the model-ready byte (+0x6D4) last, and only for a model that did not fail:
+    /// a placeable as made, one whose load ended (`FinishLoad` 0x007528D0) and one whose model failed are not marked.
+    #[test]
+    fn on_model_ready_marks_the_load_finished_unless_the_model_failed() {
+        let (mut world, chest) = made_of(300);
+        let game = &mut functions(&mut world, &Offers, None).game;
+        assert!(!game.world.placeable(chest).unwrap().load_finished());
+        finish_load(game, chest);
+        assert!(!game.world.placeable(chest).unwrap().load_finished());
+        super::on_model_ready(game, chest, true);
+        assert!(!game.world.placeable(chest).unwrap().load_finished());
+        super::on_model_ready(game, chest, false);
+        assert!(game.world.placeable(chest).unwrap().load_finished());
     }
 }
 

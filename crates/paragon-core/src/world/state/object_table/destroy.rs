@@ -65,6 +65,13 @@ impl World {
             initial_kind,
             ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
         ) {
+            // `~CCAreaOfEffectObject` (0x007E5770) calls `RemoveFromArea` (0x007E5670) before `ClearAILevel`. One no
+            // longer in an area (its destroy event, `area_of_effect_destroy_event`, took it out) raises nothing more
+            // (the `JZ` at 0x007E567E); one still in an area leaves it by the one port of that function, as its
+            // destroy event would have it leave.
+            if initial_kind == ObjectType::AreaOfEffect && self.area(id).is_some() {
+                self.remove_destroyed_area_of_effect(id);
+            }
             // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel`
             // 0x0064B240, CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel`
             // 0x0064B480), and then it leaves that level's list as it is destroyed. Its other steps leave nothing here:
@@ -75,6 +82,18 @@ impl World {
             // 0x00751160, `CCTrigger`'s 0x0079ADD0 and `CCAreaOfEffectObject`'s 0x007E5770): off list 0, or the list a
             // script moved it to.
             crate::ai::ai_level::clear_ai_level(self, id);
+            // `~CCPlaceable` (0x00751160): if this placeable is the currently open container
+            // (`GetTokenObject(L"Container") == this`), send `HideFullScreenGUIMessage` (0x0060B2E0:
+            // `FinishFullScreenGUIForMode` + `PopAllFullScreens`) and `ClearTokenObject(L"Container")`.
+            if initial_kind == ObjectType::Placeable && self.interface().open_container == Some(id) {
+                crate::gui::full_screen::finish_full_screen_gui_for_mode(self, true);
+                self.tell(crate::gui::PopAllFullScreens);
+                let ui = self.interface_mut();
+                ui.open_container = None;
+                ui.open_container_can_add = false;
+                ui.open_container_sound = None;
+                ui.full_screen_panel = false;
+            }
         }
         // Any pending death timer for this object dies with it.
         self.remove_part::<super::super::death_effect::PendingDeath>(id);

@@ -639,8 +639,9 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
     let c = hostile_nearby(&mut w);
     HOSTILE.store(c, Ordering::Relaxed);
     enter(&mut w, GameMode::Dialog);
-    // The conversation begins at its first shown line (`BeginConversation` 0x006913E0), which is what deactivates the
-    // hostiles; the mode's enter does not.
+    // The conversation begins at its first shown line (`BeginConversation` 0x006913E0), which sets `began` and
+    // deactivates the hostiles; the mode's enter does not.
+    w.mode_states_mut().dialog.began = true;
     crate::world::objects::script_commands::deactivate_hostiles(
         &mut crate::scripting::delivery::functions(&mut w).game,
     );
@@ -744,4 +745,92 @@ fn marking_a_cut_finished_tells_the_host_to_hold_the_rig() {
     let mut w = world_in(GameMode::Explore);
     assert!(!w.mark_cutscene_finished());
     assert!(w.take_told::<CutsceneMarkedFinished>().is_empty());
+}
+
+/// `GameModeCharGen::Enter` (0x00719540) opens `GUI_LEVEL_UP` (a full-screen panel) or `GUI_CHAR_GEN` (not a panel)
+/// before `OnGameModeChanged` (0x0060BC60), and `GameModeGUI::Leave` (0x007188C0) clears `full_screen_panel` when
+/// popping full screens so the next mode's HUD decision never reads a stale panel flag.
+#[test]
+fn chargen_enter_and_gui_leave_update_full_screen_panel_before_hud_mode_change() {
+    use crate::gui::views::Hud;
+
+    // Entering Level-Up from Explore sets full_screen_panel=true and keeps Hud::Panel (not Hud::Down).
+    let mut w = world_in(GameMode::Explore);
+    w.interface_mut().full_screen_panel = false;
+    w.interface_mut().chargen.level_up = true;
+    w.ask_and_take(GameMode::CharGen, false);
+    assert!(w.interface().full_screen_panel);
+    assert_eq!(w.interface().hud, Hud::Panel);
+    assert!(!w.interface().hud_closed);
+
+    // Entering Character Creation (level_up == false) clears full_screen_panel and closes HUD.
+    let mut w = world_in(GameMode::Explore);
+    w.interface_mut().full_screen_panel = true;
+    w.interface_mut().chargen.level_up = false;
+    w.ask_and_take(GameMode::CharGen, false);
+    assert!(!w.interface().full_screen_panel);
+    assert_eq!(w.interface().hud, Hud::Down);
+    assert!(w.interface().hud_closed);
+
+    // Leaving GameMode::Gui clears full_screen_panel before on_game_mode_changed runs for the next mode.
+    let mut w = world_in(GameMode::Gui);
+    w.interface_mut().full_screen_panel = true;
+    w.ask_and_take(GameMode::Dialog, false);
+    assert!(!w.interface().full_screen_panel);
+}
+
+/// Manual save triggered from `GameMode::Gui` (opened while unpaused) leaves `GameMode::Gui` first and then enters
+/// `GameMode::Loading` with `LoadKind::Save`, staying paused with `loading_lod = true` (`GameModeLoading::Worker`
+/// 0x006C6520 step 1 `SaveWaitForKeyFrame`).
+#[test]
+fn manual_save_from_unpaused_gui_mode_stays_paused_with_loading_lod() {
+    use crate::save::ask::{SaveAsked, SaveKind};
+
+    let mut w = world_in(GameMode::Explore);
+    assert!(!w.paused());
+    // Enter GameMode::Gui while unpaused: gui_was_paused == false, game paused while menu is up.
+    w.ask_and_take(GameMode::Gui, false);
+    assert!(w.paused());
+    assert!(!w.interface().gui_was_paused);
+
+    w.ask_save(SaveAsked {
+        kind: SaveKind::Manual,
+        slot: 1,
+        description: String::new(),
+    });
+    update(&mut w, 1.0);
+
+    assert_eq!(mode(&w), GameMode::Loading);
+    assert!(
+        w.paused(),
+        "GameModeGUI::Leave must not leave the game unpaused during SaveWaitForKeyFrame"
+    );
+    assert!(
+        w.interface().loading_lod,
+        "SaveWaitForKeyFrame enables LOD updates (loading_lod = true)"
+    );
+}
+
+/// `GameModeDialog::Leave` (0x006910D0) only reactivates hostiles when `dialog.began` is set, and keeps
+/// `dialog.leaving` true while restoring pause before clearing it at the end of `Leave`.
+#[test]
+fn dialog_leave_gates_reactivate_hostiles_on_began() {
+    let mut w = world();
+    let c = hostile_nearby(&mut w);
+    enter(&mut w, GameMode::Dialog);
+    // Deactivate a hostile without setting `dialog.began = true`.
+    crate::world::objects::script_commands::deactivate_hostiles(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+    );
+    assert!(!w.activity(c).unwrap().active);
+    assert!(!w.mode_states().dialog.began);
+
+    let mut host = Recorder::default();
+    end_conversation(&mut w, &mut host);
+    assert_eq!(mode(&w), GameMode::Explore);
+    assert!(
+        !w.activity(c).unwrap().active,
+        "when dialog.began was false, Leave must not call ReactivateHostiles"
+    );
+    assert!(!w.mode_states().dialog.leaving);
 }

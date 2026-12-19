@@ -87,10 +87,15 @@ impl Functions<'_> {
     // Plots, by their files (plots.rs).
     pub(crate) fn get_plot_summary(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotSummary (0x006640B0): the flag's journal text (0x0075F520) cut to what lies between "<summary>"
-        // (0x00B08044) and "</summary>" (0x00B0802C); "" when the text is empty or lacks either marker.
+        // (0x00B08044) and "</summary>" (0x00B0802C); "" when there is no party or the text is empty or lacks either
+        // marker.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let journal = find_plot(self.game.world, &plot).and_then(|p| p.flag(flag).map(|f| f.journal));
+        let journal = self
+            .has_party()
+            .then(|| find_plot(self.game.world, &plot))
+            .flatten()
+            .and_then(|p| p.flag(flag).map(|f| f.journal));
         let text = journal
             .filter(|&j| j != u32::MAX)
             .and_then(|j| self.game.tables.string(j as i32))
@@ -122,11 +127,64 @@ impl Functions<'_> {
 
     // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
     pub(crate) fn get_plot_flag_reward_id(&self, m: &mut Machine) -> Result<(), String> {
-        // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
+        // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 when there is no party or none found.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let reward = find_plot(self.game.world, &plot).and_then(|p| p.flag(flag).map(|f| f.reward));
+        let reward = self
+            .has_party()
+            .then(|| find_plot(self.game.world, &plot))
+            .flatten()
+            .and_then(|p| p.flag(flag).map(|f| f.reward));
         m.push(Value::Int(reward.unwrap_or(0)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripting::commands::names::{GET_PLOT_FLAG_REWARD_ID, GET_PLOT_SUMMARY};
+    use crate::scripting::value::Value::{Int as I, String as S};
+    use crate::test_support::{Strings, call_with_data, enter_plots, world};
+    use crate::world::plots::plot::{PlotData, PlotFlagData};
+    use std::sync::Arc;
+
+    /// `GetPlotSummary` (0x006640B0) and `GetPlotFlagRewardId` (0x00660100) check `party && party->plotManager`,
+    /// returning `""` and `0` respectively when there is no party.
+    #[test]
+    fn get_plot_summary_and_reward_id_require_party() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let party = w.party();
+        let strings = Strings::default().string(10, "<summary>Quest text</summary>");
+        enter_plots(
+            &mut w,
+            [PlotData {
+                guid: "GUID1".into(),
+                resref: "plt_test".into(),
+                flags: vec![PlotFlagData {
+                    id: 1,
+                    journal: 10,
+                    reward: 42,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        );
+
+        let args = [S(Arc::from("plt_test")), I(1)];
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_PLOT_SUMMARY, &args, 2);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [S(Arc::from("Quest text"))]);
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_PLOT_FLAG_REWARD_ID, &args, 2);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [I(42)]);
+
+        w.destroy(party);
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_PLOT_SUMMARY, &args, 2);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [S(Arc::from(""))]);
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_PLOT_FLAG_REWARD_ID, &args, 2);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [I(0)]);
     }
 }

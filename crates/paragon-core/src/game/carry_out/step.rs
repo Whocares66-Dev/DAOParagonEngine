@@ -308,6 +308,7 @@ impl Runs for ObjectRuns<'_, '_> {
             SubAction::PlayAnimation(ref mut step) => {
                 play_animation::run_object(self.game, self.object, step, entry.spent_ms, &mut entry.length_ms)
             }
+            SubAction::Turn(ref mut turning) => turn::run_object(self.game, self.object, turning),
             SubAction::AimWait => Answer::Failed(crate::game::commands::INVALID_DATA),
             SubAction::ApplyTree(_) | SubAction::Unsupported { .. } => {
                 Answer::Failed(crate::game::combat::attack::FAILED)
@@ -373,9 +374,8 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 
 /// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type,
 /// and `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for the runner
-/// ([`run_current_command`]). An attack's blow and the jumps run for a dead owner too, whose own tests fail them (a
-/// swing's -1, 0x007A8820; JumpToObject's -3, JumpToLocation's -1). Drive fails with -3 before it checks
-/// movement restrictions (0x007A8C20). The remaining steps after the draw do nothing for a dead creature.
+/// ([`run_current_command`]). Dispatch performs no blanket death gate; each handler enforces its own check (Drive
+/// fails with -3 before checking movement restrictions, 0x007A8C20; Wait and Turn check `ForScript_IsDead` / `IsDead`).
 fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
@@ -398,7 +398,6 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::Drive if dead => Answer::Failed(crate::game::commands::INVALID_DATA),
         SubAction::Drive => crate::ai::drive::drive(cx, host, &mut entry.record.data),
         SubAction::ExecuteEffect { .. } => run_effect(cx.game, cx.object, entry),
-        _ if dead => Answer::GoingOn,
         SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(_) => use_ability::run(cx, host, entry),
         SubAction::Resume { .. } => unreachable!("a resumed use's step is its use's step above"),
@@ -413,10 +412,10 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::Talk { target, waited } => talk::run(cx, host, *target, waited),
         SubAction::InteractWithObject => interact::run(cx, host, entry),
         SubAction::PlayAnimation(step) => play_animation::run(cx, host, step, spent_ms, &mut entry.length_ms),
-        SubAction::ApplyTree(order) => play_animation::apply_tree(cx, order),
-        SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),
+        SubAction::ApplyTree(order) => play_animation::apply_tree(cx, host, order),
+        SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx, host),
         SubAction::Fly => fly::run(cx, host),
-        SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),
+        SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, host, *set),
         SubAction::CountedDown { .. } => counted_down(cx, host, entry.length_ms - spent_ms),
         SubAction::Wait { .. } => unreachable!("the wait is run above"),
     }
@@ -449,4 +448,49 @@ fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: 
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} completes its command"));
     Answer::Done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::carry_out::tests::Bare;
+    use crate::world::properties::TreeOrder;
+    use crate::world::state::object::ObjectType;
+
+    /// `CSSubActionHandler::Execute` (0x007A7300) performs no blanket dead-creature stall; each sub-action enforces
+    /// its own check (`Drive` fails `-3`, while tree and weapon-set sub-actions complete instead of wedging).
+    #[test]
+    fn dead_creature_does_not_stall_on_non_death_gated_sub_actions() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, true);
+        let mut host = Bare::default();
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        let mut apply = Entry::giving_way(SubAction::ApplyTree(TreeOrder::Apply {
+            kind: 1,
+            name: "t".into(),
+        }));
+        assert_eq!(run_sub_action(&mut cx, &mut host, &mut apply), Answer::Done);
+
+        let mut switch = Entry::giving_way(SubAction::SwitchWeaponSet { set: 1 });
+        assert_eq!(run_sub_action(&mut cx, &mut host, &mut switch), Answer::Done);
+
+        let mut drive = Entry::giving_way(SubAction::Drive);
+        assert_eq!(
+            run_sub_action(&mut cx, &mut host, &mut drive),
+            Answer::Failed(crate::game::commands::INVALID_DATA)
+        );
+    }
 }

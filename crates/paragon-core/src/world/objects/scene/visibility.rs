@@ -1,5 +1,5 @@
 use super::DEACTIVATED_BAND;
-use super::fade::{fade_delta, fade_target_of, get_fade_target_alpha, step_fade};
+use super::fade::{fade_delta, fade_target_of, get_fade_target_alpha, reset_visual_state, step_fade};
 use crate::ai::ai_level::update_ai_level;
 use crate::game::Game;
 use crate::game::combat::is_creature;
@@ -54,14 +54,20 @@ pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32) {
             set_visibility_target(world, o, shown);
         } else {
             set_visibility_immediate(world, o, shown);
-            if !shown && let Some(m) = world.model_state_mut(o) {
-                m.scene.listed = false;
+            if !shown {
+                if let Some(m) = world.model_state_mut(o) {
+                    m.scene.listed = false;
+                }
+                reset_visual_state(world, o);
             }
         }
     }
     let target = get_fade_target_alpha(world, o);
-    if let Some(m) = world.model_state_mut(o) {
-        step_fade(&mut m.scene, fade_delta(dt), target);
+    let unregistered = world
+        .model_state_mut(o)
+        .is_some_and(|m| step_fade(&mut m.scene, fade_delta(dt), target));
+    if unregistered {
+        reset_visual_state(world, o);
     }
     if !shown {
         world.track_visible(o);
@@ -161,12 +167,9 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
 /// (`IsObjectInDialogOrCutscene`): any other scene-controlled object is left to the band pass, which the activation
 /// asks for at once (the timer `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1:
 /// [`crate::game::performing::BandPassAsked`]) and which also puts the object back on its list (a deactivation takes it
-/// off). A creature or a placeable is scene-controlled (as its model loads, `SetSceneControlled` 0x00698E50).
+/// off). Which objects are scene-controlled is [`World::scene_controlled`]'s.
 pub fn active_changed(game: &mut Game<'_>, o: u32, active: bool) {
-    let controlled = game
-        .world
-        .get(o)
-        .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
+    let controlled = game.world.scene_controlled(o);
     if active {
         if !controlled || game.world.object_in_dialog_or_cutscene(o) {
             set_visible(game, o, true, 0.0);

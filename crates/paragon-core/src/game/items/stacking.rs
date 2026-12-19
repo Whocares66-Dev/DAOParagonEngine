@@ -199,7 +199,8 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
         return None;
     }
     let apart = world.is_inventory(to);
-    let kind = world.item(item).map(inventory::InventoryList::of);
+    let is_party = world.is_party_inventory(to);
+    let kind = world.item(item).map(|d| inventory::InventoryList::of(d, is_party));
     let len = world.backpack(to).len();
     for idx in 0..len {
         let Some(&stack) = world.backpack(to).get(idx) else {
@@ -208,7 +209,7 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
         if stack == item || (stored && world.party_state().stored_items.contains_key(&stack)) {
             continue;
         }
-        if apart && world.item(stack).map(inventory::InventoryList::of) != kind {
+        if apart && world.item(stack).map(|d| inventory::InventoryList::of(d, is_party)) != kind {
             continue;
         }
         if merge_stack(world, tables, stack, item) == Merge::Whole {

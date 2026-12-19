@@ -73,66 +73,51 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     // creature's or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1
     // while inactive), any other class's `Stub::NoOp` (0x005BDCF0).
     ai_level::request_ai_level_update(game.world, o);
-    // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
-    // active byte is written): what waits not static is freed, a static queued command kept, and the command under
-    // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
-    // COMMAND_COMPLETE queued.
-    if !active && changed {
-        // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its
-        // selection ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose
-        // holder part is `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
-        crate::game::effects::stop_all_effect_visuals(game.world, o);
-        // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two,
-        // with the game's tables, which say what is sync.
-        sync_pair::remove_sync_effects(game, o);
-        let tables = game.tables;
-        game.world.clear_all_commands_with(tables, o, true, true);
+    // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87) and LOD maintenance (0x00698DA4..0x00698E06).
+    crate::world::objects::scene::active_changed(game, o, active);
+    // Changed tail of `CCObject::SetActive` (0x00698E0C..0x00698E4B): activation calls `ResumeEffects` (0x006978F0);
+    // deactivation calls `RemoveVisualEffects` (slot 0x8C, whose holder part is `StopAllEffectVisuals` 0x007A0750),
+    // `EffectsHolder::RemoveSyncEffects` (0x007A0DC0), and `ForScript_ClearAllCommands(1, 1)` (0x0073C730).
+    if changed {
+        if active {
+            suspend::resume_effects(game, o);
+        } else {
+            crate::game::effects::stop_all_effect_visuals(game.world, o);
+            sync_pair::remove_sync_effects(game, o);
+            let tables = game.tables;
+            game.world.clear_all_commands_with(tables, o, true, true);
+        }
     }
+    // `CCCreature::SetActive` (0x006B5D90) resumes after `CCObject::SetActive`: sync align release, obstacle stamp or
+    // lift, trigger membership refresh, creature pool availability and physics controller creation/destruction.
     if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-        // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`:
-        // `SetRate(0)` at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
         sync_align::set_rate(game.world, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
         sync_align::stop_partner_rate(game.world, o); // CALL 0x007C1EA0 at 0x006B5E12
-    }
-    // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
-    crate::world::objects::scene::active_changed(game, o, active);
-    if active && changed {
-        // The activating tail of `CCObject::SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an
-        // activation that changed the byte, after the scene and before the creature's own part goes on.
-        suspend::resume_effects(game, o);
-    }
-    // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86,
-    // when it has an area): activating finds those it stands in, deactivating none, their ENTER and EXIT queued
-    // (`AddEventNow`, run when `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so
-    // `IsInTrigger` and `IsInAOE` read it before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are
-    // refreshed in the call").
-    if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
         // SetActive places or lifts even when the byte did not change (0x006B5E27, 0x006B5E30).
         if active {
             creature_stamps::place_current_obstacle(game.world, game.tables, o, None);
         } else {
             creature_stamps::lift_obstacle(game.world, o);
         }
+        // `RefreshTriggerMembership` (CALL 0x006B2F70 at 0x006B5E86, when it has an area): activating finds those it
+        // stands in, deactivating none, their ENTER and EXIT queued and the set updated immediately.
         crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
-    }
-    if !active {
-        // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes
-        // available again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's
-        // +0x5D, the Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the
-        // event sets).
-        let headless = game.world.creature(o).is_some_and(|c| c.decapitated);
-        if !headless {
-            game.world.set_pool_available(o, true);
+        if !active {
+            // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes
+            // available again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless decapitated.
+            let headless = game.world.creature(o).is_some_and(|c| c.decapitated);
+            if !headless {
+                game.world.set_pool_available(o, true);
+            }
         }
-    }
-    // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
-    // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0
-    // at 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7).
-    if changed && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-        if active {
-            game.world.create_physics_controller(game.tables, o);
-        } else {
-            game.world.destroy_physics_controller(o);
+        // The last of 0x006B5D90: a change of the active byte to active creates the physics controller
+        // (`CreatePhysicsController(-1, -1)` 0x006B1ED0), to inactive destroys it (0x0069EDC0).
+        if changed {
+            if active {
+                game.world.create_physics_controller(game.tables, o);
+            } else {
+                game.world.destroy_physics_controller(o);
+            }
         }
     }
 }

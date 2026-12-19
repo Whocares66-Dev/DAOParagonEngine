@@ -5,8 +5,8 @@
 use super::*;
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{
-    ABILITY_CAST_START, ABILITY_CORE, NOT_A_CREATURE, PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending,
-    cast_impact, cast_start, projectile_launched,
+    ABILITY_CAST_START, ABILITY_CORE, NOT_A_CREATURE, PROJECTILE_LAUNCHED, RESULT_SUCCESS, TABLE_PROJECTILES,
+    ability_pending, cast_impact, cast_start, projectile_launched,
 };
 use crate::game::combat::attack::FAILED;
 use crate::game::commands::{COMMAND_COMPLETE, USE_ABILITY};
@@ -18,7 +18,6 @@ use crate::scripting::events::EventData;
 use crate::tables::{TABLE_ANIMATIONS, TABLE_RANGES};
 
 const TABLE_CONJURING_SPEEDS: i32 = 135;
-const TABLE_PROJECTILES: i32 = 1006;
 
 pub(super) const ARCANE_BOLT: i32 = 200254;
 

@@ -210,10 +210,13 @@ impl MultiMove {
     }
 
     /// The sub-action's data as the command makes it (0x00673280: ints 5 and 6 the first place, lowered to the last
-    /// when past it; a first place below 0 stays below 0, and the sub-action then reads vector 4 for it (`GetVector` at
-    /// 0x007A9CF3), an element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never
-    /// sets, before it goes on to place 0; taken here as 0: INFERRED 0x007A9CF3) with `most` and `least` the floats 0
-    /// and 1. `places` are the command's own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
+    /// when past it). Vanilla omits a lower-bound check on negative `first`: in `MoveToMultiLocations` (0x007A9BD0),
+    /// `data->GetVector(current + 5)` then aliases `CDataArrays` scratch vectors `0..5` (zero-initialized by
+    /// `Vector3f::Vector3f` 0x00451950 via `SetCapacity` 0x0053F150, except slot 1 written as the current goal, slot 2
+    /// written as `creature->position` for stall detection, and slot 4 written as `ahead_from`) or wraps out of range
+    /// in `CDataArrays::GetVector` (0x00A59F10) to `Vector3f::Zero()`, emitting negative waypoint indices; Paragon
+    /// intentionally clamps negative `first` to `0`. `most` and `least` are floats 0 and 1. `places` are the command's
+    /// own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
     pub fn new(places: Vec<Vec3>, first: i32, looped: bool, most: f32, least: f32) -> Option<Self> {
         if places.is_empty() {
             return None;

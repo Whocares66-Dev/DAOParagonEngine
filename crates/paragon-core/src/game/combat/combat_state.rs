@@ -156,7 +156,10 @@ impl Readiness {
             weapons_drawn: x.is_some_and(|x| x.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.combat.keeps_weapons_drawn()),
             busy: commands::current_command_type(world, o) != 0,
-            moving: x.is_some_and(CreatureData::is_moving),
+            moving: tables.controller_motion(world, o).map_or_else(
+                || x.is_some_and(CreatureData::is_moving),
+                |state| state != crate::ai::movement::Motion::Idle,
+            ),
         }
     }
 }
@@ -297,5 +300,36 @@ mod tests {
         next.push_combat_body(n_c, BodyChange::Trees(false));
         world.unload_module(next);
         assert_eq!(world.all_pending_combat_body(), [(n_c, BodyChange::Trees(false))]);
+    }
+
+    #[test]
+    fn readiness_reads_controller_motion_over_fading_is_moving() {
+        use crate::ai::movement::Motion;
+        use crate::game::combat::MovementState;
+
+        struct MotionHost(Option<Motion>);
+        impl Data for MotionHost {
+            fn controller_motion(&self, _: &World, _: u32) -> Option<Motion> {
+                self.0
+            }
+        }
+
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        // Animation still fading (`is_moving == true`), but raw controller state is Idle.
+        w.set_moving(c, true);
+        assert!(!Readiness::of(&w, &MotionHost(Some(Motion::Idle)), c).moving);
+        assert!(Readiness::of(&w, &MotionHost(Some(Motion::Moving)), c).moving);
+        assert!(Readiness::of(&w, &MotionHost(Some(Motion::Stopping)), c).moving);
+        assert!(Readiness::of(&w, &MotionHost(Some(Motion::Turning)), c).moving);
+        // Without a live controller, falls back to CreatureData::is_moving: the state byte (+0xB20) the host last
+        // wrote, not the `Moving` mark of a tree still fading.
+        assert!(!Readiness::of(&w, &MotionHost(None), c).moving);
+        // The state byte of a walk (`MovementController::sound_state`'s 1).
+        let walking = 1;
+        assert_eq!(MovementState::from_raw(walking), MovementState::Walking);
+        w.creature_data_mut(c).movement_state = walking;
+        assert!(Readiness::of(&w, &MotionHost(None), c).moving);
     }
 }

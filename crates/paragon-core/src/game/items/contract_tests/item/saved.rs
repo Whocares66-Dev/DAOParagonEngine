@@ -864,6 +864,7 @@ fn a_loaded_item_is_the_object_of_its_saved_id_under_its_saved_tag() {
     let locals = &b.w.script_state(id).unwrap().locals;
     assert_eq!((&*o.tag, locals.ints.get("COUNTER").copied()), ("kept", Some(5)));
     assert!(b.w.item(id).unwrap().plot);
+    assert!(b.w.standing(id).unwrap().protection.plot);
 }
 
 /// When an item's saved template of the exact name cannot be read, the load shall make no item: neither a shorter
@@ -909,4 +910,56 @@ fn audit_save_inventory_replaces_existing_backpack() {
         );
     });
     assert_eq!((b.w.backpack(party).len(), b.w.get(old).is_some()), (1, false));
+}
+
+#[test]
+fn restore_item_normalizes_sentinel_and_out_of_range_weapon_sets_to_active() {
+    // Equipment::AddAt (0x00797AA0): set < 0 or set >= SETS maps to activeWeaponSet.
+    for set in [-1, 99] {
+        let mut b = bench();
+        let owner = b.stranger();
+        let id = b
+            .with(|f| {
+                crate::game::items::saved::restore_item(
+                    &mut f.game,
+                    owner,
+                    &saved("plain"),
+                    Holding::Slot { slot: MAIN, set },
+                )
+            })
+            .unwrap();
+        let h = b.w.holdings(owner).unwrap();
+        assert_eq!(h.equipped.get(&MAIN), Some(&id), "set {set}");
+        assert!(h.weapon_sets.is_empty(), "set {set}: no ghost weapon_sets entry");
+    }
+}
+
+#[test]
+fn set_plot_keeps_item_data_and_standing_plot_flag_in_sync() {
+    use crate::game::items::loot::COPPER;
+    use crate::scripting::commands::names::{IS_PLOT, SET_PLOT};
+
+    let mut b = bench();
+    let hero = b.w.hero();
+    let party = b.w.party();
+    let coin = b.loose("bare");
+    b.w.item_mut(coin).unwrap().base_item = COPPER;
+    b.w.item_mut(coin).unwrap().stack = 25;
+
+    // SetPlot(coin, TRUE) updates Standing::protection.plot and ItemData::plot so party add keeps it as a plot item.
+    b.call(hero, SET_PLOT, &[O(coin), I(1)]);
+    assert_eq!(b.call(hero, IS_PLOT, &[O(coin)]), [I(1)]);
+    assert!(b.w.item(coin).unwrap().plot);
+    assert!(b.w.standing(coin).unwrap().protection.plot);
+    assert!(b.with(|f| crate::game::items::inventory::move_into(&mut f.game, coin, hero)));
+    assert!(b.w.get(coin).is_some(), "plot copper is kept as an item");
+    assert_eq!(b.w.party_plot_items(), [coin]);
+    assert_eq!(b.w.money(party), 0);
+
+    // Clearing via SetPlot(coin, FALSE) updates both fields and moves it out of plot items.
+    b.call(hero, SET_PLOT, &[O(coin), I(0)]);
+    assert_eq!(b.call(hero, IS_PLOT, &[O(coin)]), [I(0)]);
+    assert!(!b.w.item(coin).unwrap().plot);
+    assert!(!b.w.standing(coin).unwrap().protection.plot);
+    assert!(b.w.party_plot_items().is_empty());
 }

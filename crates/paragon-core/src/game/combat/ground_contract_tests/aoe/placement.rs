@@ -6,7 +6,10 @@ use crate::ai::pathfinding::grid::WalkGrid;
 use crate::scripting::commands::names::{GET_AOE_FLAGS, SET_AOE_FLAGS};
 
 /// When an area-of-effect effect is applied to a holder in an area, the effects manager shall immediately make an area
-/// effect at the place and facing the holder gives. [ApplyAreaOfEffect 0x007A0230, 0x007A0296..0x007A0320]
+/// effect at the place and facing the holder gives. An effect applied at a location holds the location's place in its
+/// vector 0 and its orientation, a direction and no angle, in its vector 1 (`APPLYEFFECTATLOCATION` 0x0065C830 writes
+/// the location's orientation there), which the area effect takes whole (`SetOrientation`). [ApplyAreaOfEffect
+/// 0x007A0230, 0x007A0296..0x007A0320]
 #[test]
 fn an_applied_area_effect_stands_where_its_holder_says() {
     // (case, holder an area (else a creature at (4, 5, 0) facing 30), place, facing, stationary)
@@ -20,7 +23,7 @@ fn an_applied_area_effect_stands_where_its_holder_says() {
         let c = w.add(ObjectType::Creature, "c", "c", area, xyz(4.0, 5.0, 0.0));
         w.place_mut(c).unwrap().set_facing(30.0);
         let mut e = aoe_effect(SPHERE_ROW);
-        e.script.set_vectors(vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)]);
+        e.script.set_vectors(vec![xyz(2.0, 3.0, 0.0), Vec3::from_angle(45.0)]);
         let holder = if at_area { area } else { c };
         assert_eq!(apply(&mut w, holder, &mut e), AreaOfEffectApplied::Made, "{case}");
         let o = w.aoe(e.script.objects()[0]).unwrap();

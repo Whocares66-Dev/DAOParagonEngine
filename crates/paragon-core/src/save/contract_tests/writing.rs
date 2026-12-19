@@ -286,3 +286,76 @@ fn a_failed_save_unpauses_finishes_loading_records_outcome_and_alerts_the_player
     update(&mut w, 2.0);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
 }
+
+/// `AddInsManager::WriteToSave` (0x005F03D0) writes only enabled add-ins that either require no authorization or are
+/// authorized, preserving order and all ten localized titles.
+#[test]
+fn write_add_ins_to_save_keeps_only_enabled_authorized_records_with_titles() {
+    use crate::save::worker::write_add_ins_to_save;
+    use paragon_formats::addins::AddInRecord;
+
+    let make = |uid: &str, enabled: bool, requires_auth: bool, authorized: bool| {
+        let mut titles: [String; 10] = Default::default();
+        titles[0] = format!("{uid} EN");
+        titles[1] = format!("{uid} FR");
+        AddInRecord {
+            uid: uid.into(),
+            titles,
+            enabled,
+            requires_authorization: requires_auth,
+            authorized,
+            ..AddInRecord::default()
+        }
+    };
+    let records = [
+        make("free_enabled", true, false, false),
+        make("disabled_free", false, false, false),
+        make("auth_ok", true, true, true),
+        make("auth_missing", true, true, false),
+        make("disabled_auth", false, true, true),
+    ];
+    let saved = write_add_ins_to_save(&records);
+    let uids: Vec<&str> = saved.iter().map(|a| a.uid.as_str()).collect();
+    assert_eq!(uids, ["free_enabled", "auth_ok"]);
+    assert_eq!(saved[0].names.len(), 10);
+    assert_eq!(saved[0].names[0], "free_enabled EN");
+    assert_eq!(saved[0].names[1], "free_enabled FR");
+    assert_eq!(saved[1].names[0], "auth_ok EN");
+}
+
+/// `property_has_modifier` distinguishes simple properties (which omit `Modifier` so `SMPL` is written) from
+/// attribute and depletable properties. A property's id is its row's index in properties.gda (`LoadDefinitions`
+/// 0x007964F0 pushes them in the table's order), so the table here has a row for each id up to the last asked, each
+/// row's id its index as the game's are.
+#[test]
+fn property_has_modifier_distinguishes_simple_from_attribute_and_depletable() {
+    use crate::save::worker::property_has_modifier;
+    use crate::world::properties::read_property_tables;
+
+    /// The table's rows: ids 0 to 11, the last the simple property asked.
+    const ROWS: i32 = 12;
+    struct Tables;
+    impl crate::world::game::Data for Tables {
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_PROPERTIES).then_some(ROWS)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_PROPERTIES && (0..ROWS).contains(&index)).then_some(index)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_PROPERTIES && column.eq_ignore_ascii_case("Type")).then(|| match row {
+                1 => "ATTRIBUTE".into(),
+                7 => "DEPLETABLE".into(),
+                _ => "SIMPLE".into(),
+            })
+        }
+    }
+
+    let mut w = crate::world::World::default();
+    read_property_tables(&mut w, &Tables);
+    let hero = w.hero();
+    assert!(property_has_modifier(&w, hero, 1), "ATTRIBUTE has a modifier");
+    assert!(property_has_modifier(&w, hero, 7), "DEPLETABLE has a modifier");
+    assert!(!property_has_modifier(&w, hero, 11), "SIMPLE omits Modifier");
+    assert!(!property_has_modifier(&w, hero, 2000), "party-wide property is SIMPLE");
+}

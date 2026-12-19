@@ -40,6 +40,12 @@ pub const EXTENTS_AS_MADE: f32 = 1e-6;
 /// How near its own extent a grown one counts as reached (the float at 0x00B0F2A4, the `FCOMP`s at 0x006B14CA and
 /// 0x006B1525): the creature's own is then put aside (-1) and that extent is asked for no more.
 const EXTENTS_REACHED: f32 = 1e-6;
+/// The radius and the height `CCCreature::SnapToGround` (0x006B1790) sets a capsule to once its search has moved the
+/// creature (the float at 0x00AF7498, 0x3C23D70A, read at 0x006B1933 and 0x006B1968).
+pub const EXTENTS_AFTER_RESCUE: f32 = 0.01;
+/// The double at 0x00AE70F8, by which `CCCreature::SyncPositionFromController` (0x006B2220) takes what the capsule's
+/// height lacks of the creature's own (the `FMUL` at 0x006B2294).
+const HEIGHT_LACK_SHARE: f32 = 0.5;
 /// The groups mask `UpdateControllerExtents` asks `OverlapCapsule` with (`PUSH 0x11024` at 0x006B1441): placeables
 /// (0x4), the level's statics (0x20), trees (0x1000) and 0x10000; not the creatures' controllers (0x10), so another
 /// creature standing there does not hold the capsule small.
@@ -95,6 +101,33 @@ impl Controller {
             radius: extents.radius,
             height: extents.height,
             ..self
+        }
+    }
+
+    /// The capsule with the extents it last accepted, as the creature's own move steps it and reads the creature's
+    /// place back from it. `CCCreature::SyncPositionFromController` (0x006B2220) puts the creature +0x784 under the
+    /// controller's centre (0x006B2258) and, while its own height is still asked for (+0x780 not -1, 0x006B2266), half
+    /// of what the capsule's height lacks of it higher (0x006B2279..0x006B229E): the creature stands where the capsule
+    /// at its own height would put it, so one held short by a wall or an overhang, or shrunk by the snap
+    /// ([`extents_after_rescue`]), rests on the ground without the creature sinking under it.
+    ///
+    /// Paragon keeps one place, the creature's, and each move makes its capsule over that place, so the half
+    /// difference comes off the centre's height over the feet: the move starts from the capsule as the last one left
+    /// it and answers the feet as the exe's sum does. The overlap tests keep [`Self::with_extents`], as
+    /// `ControllerOverlaps` (0x006B1600) adds +0x784 alone to the place it is given (0x006B16D7).
+    ///
+    /// Left: the exe's `SetPosition` of that place measures it against the controller's less +0x784 alone
+    /// (`OnPositionChanged` 0x006B5EF0, the `FSUB` at 0x006B5F36), so a half difference over the snap's distance has
+    /// `SnapToGround` (0x006B1790) put the controller back at +0x784 over the ground before the next move, which then
+    /// starts that much higher.
+    pub fn with_extents_for_move(self, extents: Extents) -> Self {
+        let held = self.with_extents(extents);
+        if !extent_asked(extents.height, self.height) {
+            return held;
+        }
+        Self {
+            above: self.above - (self.height - extents.height) * HEIGHT_LACK_SHARE,
+            ..held
         }
     }
 
@@ -298,6 +331,15 @@ impl<'a> ControllerState<'a> {
             .map_or(wanted, |extents| wanted.with_extents(extents))
     }
 
+    /// The creature's controller as its own move steps it: [`Self::controller`] with its centre where the last move
+    /// left it ([`Controller::with_extents_for_move`]).
+    pub fn controller_for_move(&self, tables: &dyn Data) -> Controller {
+        let wanted = self.controller_wanted(tables);
+        self.creature
+            .and_then(|c| c.controller.extents)
+            .map_or(wanted, |extents| wanted.with_extents_for_move(extents))
+    }
+
     /// CreatePhysicsController's gates and dimensions, independent of any capsule it is replacing.
     pub(crate) fn for_creation(world: &World, tables: &dyn Data, creature: u32) -> Option<Controller> {
         let state = ControllerState::from_world(world, creature);
@@ -369,6 +411,37 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
     }
 }
 
+/// Whether the creature's own extent is still asked for (+0x77C or +0x780 not -1): `UpdateControllerExtents` puts it
+/// aside once the capsule's has come within [`EXTENTS_REACHED`] of it (0x006B14D7, 0x006B1532). An extent that is not
+/// a number is not within the tolerance, so it stays asked for.
+fn extent_asked(now: f32, own: f32) -> bool {
+    (own - now)
+        .abs()
+        .partial_cmp(&EXTENTS_REACHED)
+        .is_none_or(std::cmp::Ordering::is_gt)
+}
+
+/// Part of `CCCreature::SnapToGround` (0x006B1790), what it does to the capsule once its search has moved the creature
+/// (0x006B1902..0x006B1977): an extent that had reached the creature's own (+0x77C or +0x780 at -1) is asked for again
+/// and the capsule's set to [`EXTENTS_AFTER_RESCUE`], so `UpdateControllerExtents` grows it back only through sizes
+/// that overlap nothing where the creature now stands; an extent still growing stays as it is. `None` where neither
+/// changes, as for a capsule with no extents kept yet, which starts as made and has both asked for.
+pub fn extents_after_rescue(own: Controller, was: Option<Extents>) -> Option<Extents> {
+    let was = was?;
+    let shrunk = |now: f32, own: f32| {
+        if extent_asked(now, own) {
+            now
+        } else {
+            EXTENTS_AFTER_RESCUE
+        }
+    };
+    let now = Extents {
+        radius: shrunk(was.radius, own.radius),
+        height: shrunk(was.height, own.height),
+    };
+    (now != was).then_some(now)
+}
+
 /// `CCCreature::UpdateControllerExtents` (0x006B11D0), the last call of the creature's client update (`AIUpdate`
 /// 0x006BD4D0 at 0x006BD6F3) and of `CreatePhysicsController` (0x006B1ED0), which makes the capsule with a radius and a
 /// height of [`EXTENTS_AS_MADE`] and leaves the creature's own in +0x77C and +0x780.
@@ -420,14 +493,10 @@ pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Exten
     });
     // +0x77C and +0x780 are -1 once reached (0x006B14D7, 0x006B1532), and the function returns at once with both so
     // (0x006B11FE..0x006B121C).
-    // An extent not within the tolerance of its own, one that is not a number among them, is still asked for.
-    let asked = |now: f32, own: f32| {
-        (own - now)
-            .abs()
-            .partial_cmp(&EXTENTS_REACHED)
-            .is_none_or(std::cmp::Ordering::is_gt)
-    };
-    let (radius_asked, height_asked) = (asked(was.radius, own.radius), asked(was.height, own.height));
+    let (radius_asked, height_asked) = (
+        extent_asked(was.radius, own.radius),
+        extent_asked(was.height, own.height),
+    );
     if !radius_asked && !height_asked {
         return None;
     }
@@ -485,4 +554,140 @@ pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
 /// others' sweeps before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
 pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool {
     ControllerState::from_world(world, object).controller_stands(tables)
+}
+
+#[cfg(test)]
+mod move_and_rescue_tests {
+    use super::{
+        Controller, ControllerState, EXTENTS_AFTER_RESCUE, EXTENTS_AS_MADE, Extents, Placed, extents_after_rescue,
+        grow_controller_extents,
+    };
+    use crate::game::NoTables;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: a creature 1.5 tall with a personal space of 0.5, its capsule of radius 0.3 and cylinder 0.7, the
+    /// centre 0.75 over its feet.
+    fn own() -> Controller {
+        Controller::new(1.5, 0.5)
+    }
+
+    fn whole(own: Controller) -> Extents {
+        Extents {
+            radius: own.radius,
+            height: own.height,
+        }
+    }
+
+    /// While a creature's own height is still asked for, the place its move reads back shall be the controller's less
+    /// +0x784 plus half of what the capsule's height lacks, and the overlap tests shall keep +0x784 alone.
+    /// [CCCreature::SyncPositionFromController 0x006B2220: the compare with -1 at 0x006B2266, the half at
+    /// 0x006B2294; CCCreature::ControllerOverlaps 0x006B1600: the FLD of +0x784 at 0x006B16D7]
+    #[test]
+    fn a_capsule_held_short_reads_its_creature_back_at_its_own_heights_place() {
+        let own = own();
+        let held = Extents {
+            radius: own.radius,
+            height: 0.2,
+        };
+        let moved = own.with_extents_for_move(held);
+        assert_eq!((moved.radius, moved.height), (held.radius, held.height));
+        // A capsule landed with its centre at z 1: the exe's sum, and the feet a move answers from this capsule.
+        let centre = 1.0;
+        let exe = centre - own.above + (own.height - held.height) * 0.5;
+        assert!((centre - moved.above - exe).abs() < 1e-6, "{moved:?}");
+        // The short capsule's cylinder starts where the whole one's does, so it rests on the same floor.
+        let base = |c: Controller| c.above - c.height * 0.5;
+        assert!((base(moved) - base(own)).abs() < 1e-6, "{moved:?}");
+        // Without the half difference the creature would stand a quarter metre lower here.
+        assert_eq!(own.with_extents(held).above, own.above);
+        assert!((own.above - moved.above - 0.25).abs() < 1e-6, "{moved:?}");
+    }
+
+    /// When the capsule's height has reached the creature's own, the place read back shall be the controller's less
+    /// +0x784 alone. [CCCreature::SyncPositionFromController 0x006B2220: the JNP at 0x006B2277 past the sum;
+    /// CCCreature::UpdateControllerExtents 0x006B11D0: +0x780 put at -1 within 1e-6, 0x006B1532]
+    #[test]
+    fn a_capsule_at_its_own_height_reads_its_creature_back_by_the_centre_alone() {
+        let own = own();
+        assert_eq!(own.with_extents_for_move(whole(own)), own);
+        let within = Extents {
+            radius: EXTENTS_AS_MADE,
+            height: own.height - 5e-7,
+        };
+        assert_eq!(own.with_extents_for_move(within).above, own.above);
+    }
+
+    /// A creature's controller for its own move shall be its controller with the half difference taken off the
+    /// centre's height, and its controller for the overlap tests shall keep the centre.
+    /// [CCCreature::SyncPositionFromController 0x006B2220; CCCreature::ControllerOverlaps 0x006B1600]
+    #[test]
+    fn a_creatures_controller_for_its_move_differs_only_while_its_height_is_held_short() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.activity_mut(c).unwrap().active = true;
+        let state = ControllerState::from_world(&world, c);
+        let own = state.controller_wanted(&NoTables);
+        assert_eq!(state.controller_for_move(&NoTables), own, "nothing holds it short");
+        let held = Extents {
+            radius: own.radius,
+            height: own.height * 0.5,
+        };
+        world.creature_mut(c).unwrap().controller.extents = Some(held);
+        let state = ControllerState::from_world(&world, c);
+        let (placed, moved) = (state.controller(&NoTables), state.controller_for_move(&NoTables));
+        assert_eq!(placed.above, own.above);
+        assert_eq!((moved.radius, moved.height), (placed.radius, placed.height));
+        assert!(
+            (own.above - moved.above - own.height * 0.25).abs() < 1e-6,
+            "{moved:?} of {own:?}"
+        );
+    }
+
+    /// When the snap's search has moved the creature, an extent that had reached the creature's own shall be set to
+    /// 0.01 and asked for again, and an extent still growing shall stay as it is.
+    /// [CCCreature::SnapToGround 0x006B1790: the compares with -1 at 0x006B1902 and 0x006B1944, the float 0.01 at
+    /// 0x00AF7498]
+    #[test]
+    fn a_rescue_shrinks_only_the_extents_that_had_reached_the_creatures_own() {
+        let own = own();
+        let small = Extents {
+            radius: EXTENTS_AFTER_RESCUE,
+            height: EXTENTS_AFTER_RESCUE,
+        };
+        assert_eq!(extents_after_rescue(own, Some(whole(own))), Some(small));
+        let growing = Extents {
+            radius: own.radius,
+            height: 0.4,
+        };
+        assert_eq!(
+            extents_after_rescue(own, Some(growing)),
+            Some(Extents {
+                radius: EXTENTS_AFTER_RESCUE,
+                height: 0.4,
+            }),
+            "the height is still asked for"
+        );
+        let as_made = Extents {
+            radius: EXTENTS_AS_MADE,
+            height: EXTENTS_AS_MADE,
+        };
+        assert_eq!(extents_after_rescue(own, Some(as_made)), None, "both still asked for");
+        assert_eq!(extents_after_rescue(own, None), None, "no capsule grown yet");
+    }
+
+    /// After a rescue's shrink, the next update of the extents shall grow the capsule back to the creature's own
+    /// where nothing overlaps. [CCCreature::UpdateControllerExtents 0x006B11D0: both extents asked for again]
+    #[test]
+    fn a_capsule_shrunk_by_a_rescue_grows_back_where_it_stands_clear() {
+        let own = own();
+        let shrunk = extents_after_rescue(own, Some(whole(own)));
+        let placed = Placed {
+            controller: own,
+            feet: Vec3::ZERO,
+        };
+        assert_eq!(grow_controller_extents(&NoTables, placed, shrunk), Some(whole(own)));
+    }
 }

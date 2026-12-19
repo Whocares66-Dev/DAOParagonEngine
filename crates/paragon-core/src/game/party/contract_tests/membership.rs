@@ -1299,3 +1299,56 @@ fn the_cameras_members_are_the_active_list_with_the_selected_marked() {
             .all(|&(_, s)| !s)
     );
 }
+
+#[test]
+fn dog_joining_the_pool_resolves_tlk_strref() {
+    let (mut w, _) = hero_alone();
+    let dog = stranger(&mut w, "gen00fl_dog");
+    w.get_mut(dog).unwrap().name = crate::world::state::object::TlkString {
+        strref: Some(99),
+        text: None,
+    };
+    let strings = crate::test_support::Strings::default().string(99, "Mabari");
+    let mut game = crate::game::Game::new(&mut w, &strings, None);
+    crate::game::party::membership::script_backend_set_follower_state(&mut game, dog, AVAILABLE);
+    assert_eq!(w.party_state().names.dog, "Mabari");
+}
+
+#[test]
+fn leaving_the_pool_resets_personal_holdings_and_keeps_equipment() {
+    let (mut w, _, a, _) = hero_a_b();
+    let sword = w.add(ObjectType::Item, "sword", "sword", a, Vec3::ZERO);
+    let stowed = w.add(ObjectType::Item, "axe", "axe", a, Vec3::ZERO);
+    let stale = w.add(ObjectType::Item, "stale", "stale", a, Vec3::ZERO);
+    {
+        let h = w.holdings_mut(a).unwrap();
+        h.equipped.insert(0, sword);
+        h.weapon_sets.insert((1, 0), stowed);
+        h.inventory.push(stale);
+        h.recipes.push(42);
+        h.purse.money = 123;
+        h.purse.max_slots = 10;
+    }
+    set_state(&mut w, a, 0);
+    let h = w.holdings(a).unwrap();
+    assert!(h.inventory.is_empty());
+    assert!(h.recipes.is_empty());
+    assert_eq!(h.purse, crate::world::state::object::Purse::default());
+    assert_eq!(h.equipped.get(&0), Some(&sword));
+    assert_eq!(h.weapon_sets.get(&(1, 0)), Some(&stowed));
+}
+
+#[test]
+fn write_to_save_reads_new_items_from_the_party_object_even_when_hero_is_outside_pool() {
+    let (mut w, _) = hero_alone();
+    let party = w.party();
+    let item = w.add(ObjectType::Item, "ring", "ring", party, Vec3::ZERO);
+    let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
+    data.owner = party;
+    data.newly_acquired = true;
+    w.insert_part(item, data);
+    w.holdings_mut(party).unwrap().inventory.push(item);
+
+    empty_for_load(&mut w);
+    assert_eq!(write_to_save(&w).new_items, [item]);
+}

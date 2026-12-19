@@ -6,6 +6,7 @@ use crate::scripting::commands::machine::helpers::opt_string;
 use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name and pushes
@@ -58,7 +59,8 @@ impl Functions<'_> {
         if name.is_empty() {
             return Ok(());
         }
-        let target = if self.game.world.get(target).is_some() {
+        // `CClientExoApp::GetGameObjectById` (0x005D5840) does not hold the party object.
+        let target = if self.game.world.get(target).is_some_and(|o| o.kind != ObjectType::Party) {
             target
         } else {
             OBJECT_INVALID
@@ -73,8 +75,10 @@ impl Functions<'_> {
         };
         let result = delivery::nested(&mut self.game, None, |inner| {
             let mut machine = Machine::default();
+            // OBJECT_SELF is valid for a target found and not for none (`RunScript(copy, objectId, true)` and
+            // `RunScript(copy, -1, false)`), which is the machine's own answer for a caller.
             machine.caller = target;
-            machine.run(&script, inner)
+            machine.run_as(&script, &name, inner)
         });
         // EXECUTESCRIPT drops RunScript's answer (the CALL at 0x00653EA8, EAX unread before `XOR EAX,EAX` at
         // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is a note for the host's log,
@@ -91,5 +95,95 @@ impl Functions<'_> {
         let n = self.game.world.random_below(below);
         m.push(Value::Int(n));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::scripting::commands::names::{
+        DEPRECATED_EXECUTE_SCRIPT, GET_CURRENT_SCRIPT_NAME, GET_CURRENT_SCRIPT_RESOURCE, PRINT_OBJECT, PRINT_STRING,
+        RESOURCE_TO_STRING,
+    };
+    use crate::scripting::contract_tests::{Book, Given, action, i, run_given, s};
+    use crate::scripting::events::Scripts;
+    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::test_support::world;
+
+    /// `Deprecated_ExecuteScript` (`0x00653DE0`): `CClientExoApp::GetGameObjectById` does not hold `CCParty`, so
+    /// targeting the party object runs with `OBJECT_SELF == OBJECT_INVALID` (`self_valid == false`).
+    #[test]
+    fn deprecated_execute_script_0x00653de0_rejects_party_as_invalid_self() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let party = w.party();
+        let probe = vec![i(0), Op::SelfObject, action(PRINT_OBJECT, 2), Op::Retn];
+        let mut book = Book::default().with("probe", probe);
+
+        for (target, expected) in [(party, OBJECT_INVALID), (hero, hero)] {
+            let ops = vec![
+                Op::Const(Value::Object(target)),
+                s("probe"),
+                action(DEPRECATED_EXECUTE_SCRIPT, 2),
+                Op::Retn,
+            ];
+            let ran = run_given(
+                &mut w,
+                hero,
+                ops,
+                Given {
+                    book: Some(&mut book),
+                    ..Given::default()
+                },
+            );
+            assert!(ran.ok(), "{:?}", ran.result);
+            assert_eq!(ran.printed, [format!("{expected:x}")], "target {target}");
+        }
+    }
+
+    /// `Deprecated_ExecuteScript` preserves caller script name casing in `GetCurrentScriptName` /
+    /// `GetCurrentScriptResource` (`CVirtualMachine::LoadScript` `0x00A2DC10`) even when loaded from a lowercase cache.
+    #[test]
+    fn deprecated_execute_script_preserves_caller_script_name_casing() {
+        struct CaseInsensitive(Arc<Script>);
+
+        impl Scripts for CaseInsensitive {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                name.eq_ignore_ascii_case(&self.0.name).then(|| Arc::clone(&self.0))
+            }
+        }
+
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let probe = Arc::new(Script::assemble(
+            "probe",
+            vec![
+                i(0),
+                action(GET_CURRENT_SCRIPT_NAME, 0),
+                action(PRINT_STRING, 2),
+                i(0),
+                action(GET_CURRENT_SCRIPT_RESOURCE, 0),
+                action(RESOURCE_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        ));
+        let mut scripts = CaseInsensitive(probe);
+        let ops = vec![
+            Op::Const(Value::Object(hero)),
+            s("PrObE"),
+            action(DEPRECATED_EXECUTE_SCRIPT, 2),
+            Op::Retn,
+        ];
+        let outer = Arc::new(Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
+        machine.caller = hero;
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
+        let result = machine.run(&outer, &mut f);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(f.game.take_printed(), ["PrObE", "PrObE.ncs"]);
     }
 }

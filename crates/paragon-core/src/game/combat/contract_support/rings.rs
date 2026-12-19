@@ -108,13 +108,23 @@ impl crate::world::game::Data for Book {
         }
     }
 
+    fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+        if column != "MeleeRingUpdateAlways" {
+            return None;
+        }
+        match (table, row) {
+            (APPEARANCE, ALWAYS | ARC | ARC_18 | ARC_18_5 | WRAP_10 | PAST_TURN | BROOD | SPARSE) => Some(true),
+            (MELEERING_1 | MELEERING_2, HANDS) => Some(false),
+            _ => None,
+        }
+    }
+
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         let arc = |start: f32, end: f32| match column {
             "MeleeRingDisabledStart" => Some(start),
             "MeleeRingDisabledEnd" => Some(end),
             _ => None,
         };
-        let always = column == "MeleeRingUpdateAlways";
         if table == APPEARANCE {
             let space = match row {
                 WIDE => WIDE_SPACE,
@@ -133,13 +143,6 @@ impl crate::world::game::Data for Book {
                     FAR_BACK => Some(-PAST_LIMIT),
                     _ => None,
                 };
-            }
-            if always {
-                return matches!(
-                    row,
-                    ALWAYS | ARC | ARC_18 | ARC_18_5 | WRAP_10 | PAST_TURN | BROOD | SPARSE
-                )
-                .then_some(1.0);
             }
             return match row {
                 CLOSED | HANDS | CLOSED_R1 => arc(0.0, 360.0),
@@ -160,7 +163,7 @@ impl crate::world::game::Data for Book {
         match (table, row) {
             (MELEERING_1, HANDS) if radius => Some(LEFT_RADIUS),
             (MELEERING_2, HANDS) if radius => Some(RIGHT_RADIUS),
-            (MELEERING_1 | MELEERING_2, HANDS) => arc(0.0, 0.0).or(always.then_some(0.0)),
+            (MELEERING_1 | MELEERING_2, HANDS) => arc(0.0, 0.0),
             (MELEERING_2, SPARSE) if radius => Some(SPARSE_RADIUS),
             (MELEERING_1, TWO | CLOSED_R1 | ALMOST_R1 | WRAPPED_R1 | NAN_R1) if radius => Some(HALF_SPACE),
             (MELEERING_1, TWO | CLOSED_R1 | ALMOST_R1 | WRAPPED_R1 | NAN_R1) => arc(0.0, 0.0),

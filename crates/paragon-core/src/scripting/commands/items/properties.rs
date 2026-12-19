@@ -90,9 +90,16 @@ impl Functions<'_> {
                 Some(i) if command == GET_ITEM_STACK_SIZE => i.stack,
                 Some(_) => stacking::max_stack(self.game.world, self.game.tables, item),
             }
-        // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
+        // GetItemEquipSlot 0x00665410: `GetCreatureById(item->wearerId)` then `Equipment::FindItemLocation`; only
+        // active-set items have a non-invalid `wearerId` (`OnItemEquipped` 0x006C16E0 runs for the active set alone,
+        // `Equipment::OnItemAdded` 0x00797D10), so stowed weapon-set items and unworn items return 255.
         } else if command == GET_ITEM_EQUIP_SLOT {
-            let o = self.game.world.item(item).map(|i| i.owner);
+            let o = self
+                .game
+                .world
+                .item(item)
+                .map(|i| i.owner)
+                .filter(|&o| self.is_creature(o));
             o.and_then(|o| self.game.world.holdings(o))
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
                 .unwrap_or(SLOT_INVALID)
@@ -285,5 +292,56 @@ impl Functions<'_> {
         let can = can_use::can_use_item(&mut self.game, creature, item);
         m.push(Value::Int(i32::from(can)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::items::{ItemData, SLOT_INVALID, SLOT_MAIN};
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::GET_ITEM_EQUIP_SLOT;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::{call, world};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// `GetItemEquipSlot` (0x00665410) checks `GetCreatureById(item->wearerId)`: a non-creature holder returns
+    /// `SLOT_INVALID` (255), a creature's active-set slot returns its slot, and a stowed weapon-set item returns 255.
+    #[test]
+    fn get_item_equip_slot_requires_creature_wearer_and_active_slot() {
+        /// An item with its own values (an object made bare has none), held by `owner`.
+        fn held(w: &mut World, area: u32, tag: &str, owner: u32) -> u32 {
+            let item = w.add(ObjectType::Item, tag, tag, area, Vec3::ZERO);
+            let mut data = ItemData::of(&Default::default());
+            data.owner = owner;
+            w.insert_part(item, data);
+            item
+        }
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let active_sword = held(&mut w, area, "active", hero);
+        let stowed_sword = held(&mut w, area, "stowed", hero);
+        let chest_sword = held(&mut w, area, "chest_sword", chest);
+
+        w.holdings_mut(hero).unwrap().equipped.insert(SLOT_MAIN, active_sword);
+        w.holdings_mut(hero)
+            .unwrap()
+            .weapon_sets
+            .insert((1, SLOT_MAIN), stowed_sword);
+        w.holdings_mut(chest).unwrap().equipped.insert(SLOT_MAIN, chest_sword);
+
+        assert_eq!(
+            call(&mut w, hero, GET_ITEM_EQUIP_SLOT, &[O(active_sword)]),
+            [I(SLOT_MAIN)]
+        );
+        assert_eq!(
+            call(&mut w, hero, GET_ITEM_EQUIP_SLOT, &[O(stowed_sword)]),
+            [I(SLOT_INVALID)]
+        );
+        assert_eq!(
+            call(&mut w, hero, GET_ITEM_EQUIP_SLOT, &[O(chest_sword)]),
+            [I(SLOT_INVALID)]
+        );
     }
 }

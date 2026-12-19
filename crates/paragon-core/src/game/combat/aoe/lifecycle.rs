@@ -102,13 +102,13 @@ pub(crate) fn apply_area_of_effect(
     };
     let at_location = h.kind == ObjectType::Area;
     let in_area = |area: u32| world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
-    let (area, centre, facing) = if at_location {
+    let (area, centre, orientation) = if at_location {
         let v = |i: usize| e.script.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
-        (Some(holder), v(0), v(1).x)
+        (Some(holder), v(0), v(1))
     } else if h.kind.is_object() && in_area(h_place.area) {
-        (Some(h_place.area), h_place.position, h_place.facing())
+        (Some(h_place.area), h_place.position, h_place.orientation)
     } else {
-        (None, Vec3::ZERO, 0.0)
+        (None, Vec3::ZERO, Vec3::Y)
     };
     // The test is the effect's own word alone (+0x78 not -1, `CMP EAX, -1` on `effect->aoeObjectId`): an effect whose
     // area of effect is gone (destroyed by a script, or left with its area) still holds its id, since only the remove
@@ -135,9 +135,9 @@ pub(crate) fn apply_area_of_effect(
     a.ability = e.ability;
     a.effect = e.id;
     let id = world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
-    a.place_corners(centre, facing);
+    a.place_corners(centre, orientation.to_angle());
     if let Some(o) = world.place_mut(id) {
-        o.set_facing(facing);
+        o.orientation = orientation;
     }
     world.insert_part(id, a);
     // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
@@ -309,7 +309,11 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
 /// [`join_area`](join_area)), and one whose owner is not put back stays in none.
 ///
 /// The walk grid's cells it counted are given back then (0x007E56BB..0x007E573D, [`give_back_on_walk_grid`]).
-fn remove_from_area(game: &mut Game<'_>, aoe: u32, destroying: bool) {
+///
+/// `destroying` is the leaving of one being destroyed (its destroy event, and its destructor through
+/// [`World::remove_destroyed_area_of_effect`]), which takes the two improvements over the exe ([`end_attached`],
+/// [`exit_listed_inside`]).
+pub(crate) fn remove_from_area(game: &mut Game<'_>, aoe: u32, destroying: bool) {
     if destroying && game.world.aoe(aoe).is_some_and(|a| !a.stationary) {
         end_attached(game, aoe);
     } else if game.world.area(aoe).is_some() {
@@ -317,6 +321,15 @@ fn remove_from_area(game: &mut Game<'_>, aoe: u32, destroying: bool) {
     }
     give_back_on_walk_grid(game.world, aoe);
     game.world.remove_area_of_effect_object(aoe);
+}
+
+impl World {
+    /// An area of effect taken out of its area as it is destroyed with no destroy event before (its destructor's
+    /// call of its slot 64): [`remove_from_area`] as its destroy event runs it, with the installed tables, so a
+    /// destroy made directly ends an attached one as the event does.
+    pub(crate) fn remove_destroyed_area_of_effect(&mut self, aoe: u32) {
+        self.with_installed_tables(|game| remove_from_area(game, aoe, true));
+    }
 }
 
 /// The area of effect's part of [`remove_area_of_effect`](crate::game::combat::aoe::remove_area_of_effect) on the world
@@ -462,14 +475,17 @@ fn place_at_owner(game: &mut Game<'_>, aoe: u32) {
     }
 }
 
-/// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. For one in that area already it does nothing
-/// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
-/// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
-/// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
-/// 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are laid again, and
-/// the cells one at a location holds are counted on the area's walk grid (0x007E6286-0x007E63B5,
+/// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. With no area given (`!area`) or for one in that
+/// area already (its id is among the area's objects, 0x007E6100) it does nothing. Else it leaves its old area
+/// (`CCObject::SetLocation`'s slot 64, 0x007E5670: EXIT now to those listed and inside) and takes the place
+/// (`SetPosition` 0x00695540 at 0x00696FD4, in no area then, so its scan does nothing) and the area, joining its lists
+/// as the latest (`CCArea::AddObject` 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are
+/// laid again, the cells one at a location holds are counted on the area's walk grid (0x007E6286-0x007E63B5,
 /// [`count_on_walk_grid`]), and the join's scan runs (ENTER to those inside).
-fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
+pub(crate) fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
+    if !game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
+        return;
+    }
     if game.world.place(aoe).is_none_or(|o| o.area == area) {
         return;
     }
@@ -477,10 +493,7 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
     crate::world::placement::set_position(game.world, game.tables, aoe, at, true);
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
-    let facing = game
-        .world
-        .place(aoe)
-        .map_or(0.0, crate::world::state::object::place::Place::facing);
+    let facing = game.world.place(aoe).map_or(0.0, Place::facing);
     if let Some(a) = game.world.aoe_mut(aoe) {
         a.place_corners(at, facing);
     }
@@ -508,12 +521,27 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     else {
         return;
     };
+    // `CCCreature::SetLocation` (0x006B6BC0 at 0x006B6CA3) unconditionally calls each owned area of effect's
+    // `SetLocation(area, position, 0)` (0x007E60D0), even while inactive, dead or in a conversation. Track those that
+    // newly joined `area` so the reattach loop below skips a redundant `ReattachToOwner` (which would run EXIT before
+    // the join's queued ENTER and queue a second ENTER, doubling Rally's Defense bonus).
+    let owned = owned_areas_of_effect(game.world, creature);
+    let mut joined = Vec::new();
+    for &aoe in &owned {
+        if game.world.place(aoe).is_some_and(|o| o.area != area) {
+            join_area(game, aoe, area, at);
+            if game.world.place(aoe).is_some_and(|o| o.area == area) {
+                joined.push(aoe);
+            }
+        }
+    }
     // `CCCreature::ReattachAreasOfEffect` (0x006B3070): the regions the place is in are gathered, and the attached
     // areas of effect carried, only for an area that is there (0x006B30F6), a creature that is active (slot 0x6C,
     // 0x006B3114) and not dead (slot 0x1D0, 0x006B3131); the carrying also not for one in a conversation
     // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
-    let carries = game.world.get(area).is_some() && !game.world.creature_dead(creature);
-    let carries = carries && game.world.activity(creature).is_some_and(|c| c.active);
+    let carries = game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area)
+        && !game.world.creature_dead(creature)
+        && game.world.activity(creature).is_some_and(|c| c.active);
     let had = game.world.creature(creature).is_some_and(|c| !c.regions.is_empty());
     // The regions the place is in, gathered first (`CCArea::GetAreasOfEffectAffecting` at the head of 0x006B3070), the
     // attached areas of effect where they stood.
@@ -523,32 +551,25 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
         Vec::new()
     };
     let gathered = !set.is_empty();
-    let attached = if carries && !enter_withheld(game.world, creature) {
-        owned_areas_of_effect(game.world, creature)
-    } else {
-        Vec::new()
-    };
-    for aoe in attached {
-        // ReattachToOwner (0x007E5DB0) refreshes an effect already in this area.
-        if game.world.place(aoe).is_some_and(|o| o.area == area) {
-            // The id is taken off the creature's list under a test (listed, or the creature not active, or dead:
-            // 0x007E5DDA); an id not listed is taken off a list that does not hold it, so the test changes no list and
-            // the removal is made whole.
-            list_in(game.world, creature, aoe, false);
-            exit_listed_inside(game, aoe, true);
-            crate::world::placement::set_position(game.world, game.tables, aoe, at, false);
-            list_in(game.world, creature, aoe, true);
-            scan_area_of_effect(game.world, aoe, None, None);
-        } else {
-            // Improvement over the exe (0x006B6C9C, 0x006B3070). Joining already queues ENTER.
-            // Reattaching immediately runs EXIT before that ENTER and queues another ENTER,
-            // doubling Rally's Defense bonus for party members who arrived first.
-            join_area(game, aoe, area, at);
-        }
-        // Each attached one found is in the set, carried or not (`local.FindOrAppend` after `ReattachToOwner`): the
-        // creature leaves none of its own, and one whose shape does not hold it is entered again.
-        if !set.contains(&aoe) {
-            set.push(aoe);
+    if carries && !enter_withheld(game.world, creature) {
+        for aoe in owned {
+            // ReattachToOwner (0x007E5DB0) refreshes an effect already in this area; newly joined AOEs already ran
+            // `join_area`'s scan.
+            if !joined.contains(&aoe) && game.world.place(aoe).is_some_and(|o| o.area == area) {
+                // The id is taken off the creature's list under a test (listed, or the creature not active, or dead:
+                // 0x007E5DDA); an id not listed is taken off a list that does not hold it, so the test changes no list
+                // and the removal is made whole.
+                list_in(game.world, creature, aoe, false);
+                exit_listed_inside(game, aoe, true);
+                crate::world::placement::set_position(game.world, game.tables, aoe, at, false);
+                list_in(game.world, creature, aoe, true);
+                scan_area_of_effect(game.world, aoe, None, None);
+            }
+            // Each attached one found is in the set, carried or not (`local.FindOrAppend` after `ReattachToOwner`): the
+            // creature leaves none of its own, and one whose shape does not hold it is entered again.
+            if !set.contains(&aoe) {
+                set.push(aoe);
+            }
         }
     }
     // Then, when the old set was not empty or the gather found any (0x006B31AB, the gather's answer, before the
@@ -572,5 +593,136 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
         } else {
             creature_stamps::lift_obstacle(game.world, creature);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
+    use crate::game::effects::TYPE_AOE;
+    use crate::test_support::Tables;
+
+    const RECT_ROW: i32 = 2;
+    const SPHERE_ROW: i32 = 3;
+    const SHAPES: Tables = Tables {
+        floats: &[
+            (crate::tables::persistent::ID, "Width", RECT_ROW, 2.0),
+            (crate::tables::persistent::ID, "Length", RECT_ROW, 4.0),
+            (crate::tables::persistent::ID, "Radius", SPHERE_ROW, 3.0),
+        ],
+        strings: &[
+            (crate::tables::persistent::ID, "Shape", RECT_ROW, "R"),
+            (crate::tables::persistent::ID, "Shape", SPHERE_ROW, "C"),
+        ],
+        ..Tables::NONE
+    };
+
+    #[test]
+    fn area_located_aoe_reads_3d_orientation_vector_from_vector_1() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let dir = Vec3::from_angle(45.0);
+        let mut e = EffectData {
+            id: 1,
+            kind: TYPE_AOE,
+            ..EffectData::default()
+        };
+        e.script.set_int(0, RECT_ROW);
+        e.script.set_vectors(vec![Vec3::new(2.0, 3.0, 0.0), dir]);
+
+        assert_eq!(
+            apply_area_of_effect(&mut w, &SHAPES, area, &mut e, Notify::Told),
+            AreaOfEffectApplied::Made
+        );
+        let id = e.aoe_object_id.unwrap();
+        let place = w.place(id).unwrap();
+        assert_eq!(place.orientation, dir);
+        assert!((place.facing() - 45.0).abs() < 1e-3, "{}", place.facing());
+
+        // The corners are laid from the orientation vector the effect holds (slot 62, 0x007E60D0: `Quaternion::FromTo`
+        // 0x004EDF80 of +y and that vector), so by the vector's own bearing, which is the 45 degrees it was made from
+        // only to a float's rounding.
+        let mut expected = w.aoe(id).unwrap().clone();
+        expected.place_corners(Vec3::new(2.0, 3.0, 0.0), dir.to_angle());
+        assert_eq!(w.aoe(id).unwrap().corners, expected.corners);
+    }
+
+    #[test]
+    fn carry_attached_joins_new_area_unconditionally_and_ignores_non_area() {
+        let mut w = World::default();
+        let area_a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let area_b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let owner = w.add(ObjectType::Creature, "c", "c", area_a, Vec3::ZERO);
+        w.set_dead_for_test(owner, false);
+
+        let mut e = EffectData {
+            id: 1,
+            kind: TYPE_AOE,
+            ..EffectData::default()
+        };
+        e.script.set_int(0, SPHERE_ROW);
+        assert_eq!(
+            apply_area_of_effect(&mut w, &SHAPES, owner, &mut e, Notify::Told),
+            AreaOfEffectApplied::Made
+        );
+        let aoe = e.aoe_object_id.unwrap();
+
+        // Moving to a non-area (`module`) must not place the AOE into the module.
+        let module = w.module();
+        join_area(&mut Game::new(&mut w, &SHAPES, None), aoe, module, Vec3::X);
+        assert_eq!(w.place(aoe).unwrap().area, area_a);
+
+        // Even while the owner is inactive, dead, or in a conversation, area transitions move its owned AOE.
+        w.activity_mut(owner).unwrap().active = false;
+        w.set_dead_for_test(owner, true);
+        w.put_in_area(owner, area_b);
+        w.place_mut(owner).unwrap().position = Vec3::new(5.0, 6.0, 0.0);
+        carry_attached(&mut Game::new(&mut w, &SHAPES, None), owner);
+        assert_eq!(w.place(aoe).unwrap().area, area_b);
+        assert_eq!(w.place(aoe).unwrap().position, Vec3::new(5.0, 6.0, 0.0));
+    }
+
+    #[test]
+    fn class_set_location_dispatches_aoe_through_join_area() {
+        let mut w = World::default();
+        let area_a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let area_b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let mut e = EffectData {
+            id: 1,
+            kind: TYPE_AOE,
+            ..EffectData::default()
+        };
+        e.script.set_int(0, RECT_ROW);
+        e.script.set_vectors(vec![Vec3::ZERO, Vec3::Y]);
+        assert_eq!(
+            apply_area_of_effect(&mut w, &SHAPES, area_a, &mut e, Notify::Told),
+            AreaOfEffectApplied::Made
+        );
+        let aoe = e.aoe_object_id.unwrap();
+        let dest = Vec3::new(10.0, 20.0, 0.0);
+        class_set_location(
+            &mut Game::new(&mut w, &SHAPES, None),
+            aoe,
+            area_b,
+            dest,
+            SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(w.place(aoe).unwrap().area, area_b);
+        assert_eq!(w.place(aoe).unwrap().position, dest);
+        let mut expected = w.aoe(aoe).unwrap().clone();
+        expected.place_corners(dest, 0.0);
+        assert_eq!(w.aoe(aoe).unwrap().corners, expected.corners);
+
+        // Non-area destination is ignored (CCAreaOfEffectObject::SetLocation 0x007E60D0: if (!area) return).
+        let module = w.module();
+        class_set_location(
+            &mut Game::new(&mut w, &SHAPES, None),
+            aoe,
+            module,
+            Vec3::ZERO,
+            SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(w.place(aoe).unwrap().area, area_b);
     }
 }

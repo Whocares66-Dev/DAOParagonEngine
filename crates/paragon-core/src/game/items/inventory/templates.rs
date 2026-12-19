@@ -28,6 +28,11 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::reco
     let Some(o) = world.get_mut(id) else { return };
     o.name.text = Some(UNREAD_ITEM_NAME.to_owned());
     crate::world::state::object::saved::read_fields(world, id, s); // CALL 0x0069AAD0
+    if let Some(plot) = world.standing(id).map(|st| st.protection.plot)
+        && let Some(item) = world.item_mut(id)
+    {
+        item.plot = plot;
+    }
     if let Some(name) = LOCALIZED_NAME.read_template(s) {
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
     }
@@ -57,6 +62,9 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
         .world
         .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
     game.world.insert_part(id, ItemData::of(&t))?;
+    if let Some(s) = game.world.standing_mut(id) {
+        s.protection.plot = t.plot;
+    }
     let d = game.tables;
     d.with_template_fields(&format!("{resref}.uti"), &mut |s| read_fields(game.world, id, s));
     let s = game.world.script_state_mut(id)?;
@@ -183,6 +191,7 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let script = game.world.script_state(source)?.script.clone();
     let effects: Vec<_> = game.world.effects(source)?.valid().cloned().collect();
     data.owner = OBJECT_INVALID;
+    data.plot = plot;
     data.made = false;
     data.reservations.clear();
     data.runes.clear();

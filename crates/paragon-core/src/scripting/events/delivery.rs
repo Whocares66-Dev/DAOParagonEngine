@@ -18,13 +18,14 @@ pub fn run_event(
     target: u32,
     event: EventData,
 ) -> Result<(), Error> {
-    run_event_for_answer(functions, script, target, event).map(|_| ())
+    run_event_for_answer(functions, script, &script.name, target, event).map(|_| ())
 }
 
 /// Plot checks read the script's integer result. Ordinary events ignore it but use the same current-event scope.
 pub(crate) fn run_event_for_answer(
     functions: &mut Functions<'_>,
     script: &Arc<Script>,
+    name: &str,
     target: u32,
     event: EventData,
 ) -> Result<Option<i32>, Error> {
@@ -36,12 +37,24 @@ pub(crate) fn run_event_for_answer(
         .world
         .script_state_mut(target)
         .map(|o| o.replace_current_event(event));
-    let mut machine = Machine::default();
-    machine.caller = target;
-    let result = machine.run(script, functions);
+    let answer = run_script_on(functions, script, name, target);
     if let (Some(held), Some(o)) = (held, functions.game.world.script_state_mut(target)) {
         o.current_event = held;
     }
+    answer
+}
+
+/// Runs `script` under `name` on `target` with `self_valid = true`, leaving `target`'s `current_event` untouched.
+fn run_script_on(
+    functions: &mut Functions<'_>,
+    script: &Arc<Script>,
+    name: &str,
+    target: u32,
+) -> Result<Option<i32>, Error> {
+    let mut machine = Machine::default();
+    machine.caller = target;
+    machine.set_self_valid(true);
+    let result = machine.run_as(script, name, functions);
     result.map(|()| machine.return_integer())
 }
 
@@ -128,53 +141,69 @@ pub fn deliver(
     // for an object with no handler, neither a `CCObject` (its slot 0x18 cast, 0x0064A91D, answers none) nor an area
     // (type 4, 0x0064A95F) nor the module (type 3): the party, a world map or a pin falls through to the same free
     // (0x0064A9BF).
-    let Some(obj) = world.get(target) else {
+    let Some(obj_kind) = world.get(target).map(|o| o.kind) else {
         return;
     };
-    if !obj.kind.has_script_state() {
+    if !obj_kind.has_script_state() {
         return;
     }
-    if queued.event.plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
-        run_named_script(world, scripts, data, done, target, queued.event);
-        return;
-    }
+    let mut event = queued.event;
+    let plain = event.plain.take();
     // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away
     // (`RunAreaEventScript` 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the
     // module's (`CCModule::EventHandler` 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes
-    // its +0x1F8 to `RunEventScript` 0x005FE840): engineevents.gda is not asked and the event's own script is passed
-    // over, there is no switched-off test, the event's target is left as it came, and no listeners are told after. Only
-    // `CCObject`'s delivery does those.
-    if obj.kind == ObjectType::Module {
+    // its +0x1F8 to `RunEventScript` 0x005FE840): engineevents.gda is not asked, 0x1D is not special-cased and the
+    // event's own script is passed over, there is no switched-off test, the event's target is left as it came, and
+    // no listeners are told after. Only `CCObject`'s delivery does those.
+    if obj_kind == ObjectType::Module {
         for name in world.module_event_scripts() {
             if let Some(script) = load_for_log(scripts, done, &name, target, kind) {
-                run_loaded(world, scripts, data, done, name, &script, target, queued.event.clone());
+                run_loaded(world, scripts, data, done, name, &script, target, event.clone());
             }
         }
         return;
     }
-    let own_script_alone = obj.kind == ObjectType::Area;
-    if !own_script_alone && gated(world, target, kind) {
+    if obj_kind == ObjectType::Area {
+        let loaded = {
+            let name = world.script_state(target).map_or("", |o| o.script.as_str());
+            if name.is_empty() {
+                return;
+            }
+            load_for_log(scripts, done, name, target, kind).map(|script| (name.to_owned(), script))
+        };
+        if let Some((name, script)) = loaded {
+            run_loaded(world, scripts, data, done, name, &script, target, event);
+        }
+        return;
+    }
+    if plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
+        run_named_script(world, scripts, data, done, target, event);
+        return;
+    }
+    if gated(world, target, kind) {
         // CALL 0x00698633 in 0x006985F0
         return;
     }
-    let name = if own_script_alone {
-        Cow::Borrowed(world.script_state(target).map_or("", |o| o.script.as_str()))
-    } else {
-        resolve_event_script(world, data, target, kind, queued.script.map(Cow::Owned))
-    };
-    if name.is_empty() {
-        return;
-    }
-    if let Some(script) = load_for_log(scripts, done, &name, target, kind) {
-        let name = name.into_owned();
-        let mut event = queued.event;
-        if !own_script_alone && event.target == OBJECT_INVALID {
-            event.target = target;
+    let loaded = {
+        let name = resolve_event_script(world, data, target, kind, queued.script.map(Cow::Owned));
+        if name.is_empty() {
+            return;
         }
-        run_loaded(world, scripts, data, done, name, &script, target, event);
+        load_for_log(scripts, done, &name, target, kind).map(|script| (name.into_owned(), script))
+    };
+    if event.target == OBJECT_INVALID {
+        event.target = target;
     }
-    if !own_script_alone {
-        tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
+    // `CCObject::DeliverEventScript` (0x006985F0): `currentScriptEvent` stays set across both the script run
+    // (0x006986A0) and the listener loop (0x006986B8..0x0069880E), restored only after all listeners finish
+    // (0x00698828).
+    let held = world.script_state_mut(target).map(|o| o.replace_current_event(event));
+    if let Some((name, script)) = loaded {
+        run_loaded_current(world, scripts, data, done, name, &script, target, kind);
+    }
+    tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
+    if let (Some(held), Some(o)) = (held, world.script_state_mut(target)) {
+        o.current_event = held;
     }
 }
 
@@ -204,11 +233,10 @@ fn run_named_script(
     data: &dyn Data,
     done: &mut Dispatched,
     object: u32,
-    mut event: EventData,
+    event: EventData,
 ) {
-    // Case 0x1D belongs only to this queue entry. GetCurrentEvent and any copies
-    // forwarded by the spell carry the payload, including the name in string 0.
-    event.plain = None;
+    // Case 0x1D belongs only to this queue entry (`deliver` already cleared `event.plain`). GetCurrentEvent and any
+    // copies forwarded by the spell carry the payload, including the name in string 0.
     let Some(name) = event.data.strings().first().filter(|s| !s.is_empty()) else {
         return;
     };
@@ -296,7 +324,26 @@ fn run_loaded(
     let mut functions = crate::scripting::delivery::functions(world);
     functions.game.scripts = Some(scripts);
     functions.game.tables = data;
-    let result = run_event(&mut functions, script, runner, event);
+    let result = run_event_for_answer(&mut functions, script, &name, runner, event).map(|_| ());
+    done.log.append(&mut functions.game.take_printed());
+    done.ran.push((name, runner, kind, result));
+}
+
+/// Runs a loaded script on `runner` with `runner`'s `current_event` already installed.
+fn run_loaded_current(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: &dyn Data,
+    done: &mut Dispatched,
+    name: String,
+    script: &Arc<Script>,
+    runner: u32,
+    kind: i32,
+) {
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.scripts = Some(scripts);
+    functions.game.tables = data;
+    let result = run_script_on(&mut functions, script, &name, runner).map(|_| ());
     done.log.append(&mut functions.game.take_printed());
     done.ran.push((name, runner, kind, result));
 }

@@ -17,15 +17,13 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::timer;
 use std::sync::{Arc, LazyLock};
 
-/// An owned handle can edit its payload in place until another cell shares it.
-fn event_data_mut(event: &mut Engine) -> &mut EventData {
-    let data = event
-        .data
-        .get_or_insert_with(|| Arc::new(EngineData::Event(EventData::new(0))));
+/// An owned handle can edit its payload in place until another cell shares it; a null handle stays null.
+fn event_data_mut(event: &mut Engine) -> Option<&mut EventData> {
+    let data = event.data.as_mut()?;
     let EngineData::Event(data) = Arc::make_mut(data) else {
         unreachable!("event handles contain only event data");
     };
-    data
+    Some(data)
 }
 
 #[expect(
@@ -131,13 +129,13 @@ impl Functions<'_> {
         let mut event = pop_event_handle(m)?;
         if command == SET_EVENT_CREATOR {
             let creator = m.pop_object()?;
-            if event.data.is_some() {
-                event_data_mut(&mut event).creator = creator;
+            if let Some(data) = event_data_mut(&mut event) {
+                data.creator = creator;
             }
         } else {
             let kind = m.pop_int()?;
-            if event.data.is_some() {
-                event_data_mut(&mut event).kind = kind;
+            if let Some(data) = event_data_mut(&mut event) {
+                data.kind = kind;
             }
         }
         m.push(Value::Engine(event));
@@ -210,21 +208,33 @@ impl Functions<'_> {
         // handle is pushed back, a copy of null being null (CopyGameDefinedStructure 0x00674AF0, type 0).
         let mut event = pop_event_handle(m)?;
         let index = m.pop_int()?;
-        if command == SET_EVENT_INTEGER {
-            let value = m.pop_int()?;
-            if event.data.is_some() {
-                event_data_mut(&mut event).data.set_int_at(index, value);
-            }
-        } else {
-            match (command, m.pop()?) {
-                (SET_EVENT_FLOAT, Value::Float(v)) => event_data_mut(&mut event).data.set_float_at(index, v),
-                (SET_EVENT_OBJECT, Value::Object(v)) => event_data_mut(&mut event).data.set_object_at(index, v),
-                (SET_EVENT_STRING, Value::String(v)) => {
-                    let value = if index >= 0 { v.to_string() } else { String::new() };
-                    event_data_mut(&mut event).data.set_string_at(index, value);
+        match command {
+            SET_EVENT_INTEGER => {
+                let value = m.pop_int()?;
+                if let Some(data) = event_data_mut(&mut event) {
+                    data.data.set_int_at(index, value);
                 }
-                (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
             }
+            SET_EVENT_FLOAT => {
+                let value = m.pop_float()?;
+                if let Some(data) = event_data_mut(&mut event) {
+                    data.data.set_float_at(index, value);
+                }
+            }
+            SET_EVENT_OBJECT => {
+                let value = m.pop_object()?;
+                if let Some(data) = event_data_mut(&mut event) {
+                    data.data.set_object_at(index, value);
+                }
+            }
+            SET_EVENT_STRING => {
+                let value = m.pop_string()?;
+                if let Some(data) = event_data_mut(&mut event) {
+                    let text = if index >= 0 { value.to_string() } else { String::new() };
+                    data.data.set_string_at(index, text);
+                }
+            }
+            _ => return Err(format!("SetEvent ({command})")),
         }
         m.push(Value::Engine(event));
         Ok(())
@@ -238,11 +248,9 @@ impl Functions<'_> {
         // 0x006985F0, the gate, the target set to self where it is none, the script, then the
         // listeners), not through engineevents.gda. A script not in the install runs nothing
         // and the caller goes on (handle_event).
-        // Left: the null event, which the handler hands on unchecked: 0x006985F0 runs nothing for it (`JZ` at
-        // 0x00698621) and the area's 0x0067BFB0 and the module's 0x005FE840 read its type through the null
-        // pointer (0x0067BFC5, 0x005FE855), a fault. The null handle here is also the one an undefined event
-        // variable holds, read as the empty event (`pop_event`); the shipped scripts
-        // hand on the event GetCurrentEvent gave them inside an event's own script, never null.
+        // A null event handle runs nothing and notifies no listeners: `CCObject::DeliverEventScript` (0x006985F0)
+        // returns at `if (!ev)` (0x00698621), and returning early also prevents the exe's null dereference on area
+        // (0x0067BFC5) and module (0x005FE855).
         // The handler reads no answer from the run: `CCArea::RunEventScript` (the CALL at 0x0065884C),
         // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
@@ -522,5 +530,90 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         assert!(call(&mut w, hero, SPAWN_BODY_BAG, &[O(c)]).is_empty());
+    }
+
+    /// `HandleEvent` (`0x006586D0`) and `HandleEvent_String` (`0x006588E0`) pop a null event cleanly and run neither
+    /// the target script nor listeners (`CCObject::DeliverEventScript` `0x006985F0` returns at `if (!ev)`).
+    #[test]
+    fn handle_event_commands_ignore_null_event_handles() {
+        use crate::scripting::commands::EVENT;
+        use crate::scripting::commands::names::{HANDLE_EVENT, HANDLE_EVENT_STRING, PRINT_STRING};
+        use crate::scripting::contract_tests::{Book, action, i, s};
+        use crate::scripting::value::Engine;
+
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let listener = creature(&mut w, area, 0, Vec3::ZERO);
+        w.script_state_mut(c).unwrap().script = "rec".into();
+        w.script_state_mut(listener).unwrap().script = "heard".into();
+        w.listen(c, listener, 0);
+
+        let mut book = Book::default()
+            .with("rec", vec![i(0), s("rec"), action(PRINT_STRING, 2), Op::Retn])
+            .with("heard", vec![i(0), s("heard"), action(PRINT_STRING, 2), Op::Retn]);
+        let null = Value::Engine(Engine::null(EVENT));
+        for (command, arg) in [(HANDLE_EVENT, res("rec.ncs")), (HANDLE_EVENT_STRING, st("rec"))] {
+            let ops = vec![
+                Op::Const(arg),
+                Op::Const(null.clone()),
+                action(command, 2),
+                Op::Const(I(5)),
+                Op::Retn,
+            ];
+            let ran = run_given(
+                &mut w,
+                c,
+                ops,
+                Given {
+                    book: Some(&mut book),
+                    ..Given::default()
+                },
+            );
+            assert!(ran.ok(), "command {command}: {:?}", ran.result);
+            assert_eq!(ran.stack, [I(5)], "command {command}");
+            assert!(ran.printed.is_empty(), "command {command}: {:?}", ran.printed);
+        }
+
+        // Still fails with stack underflow if the script-name argument has the wrong type.
+        let bad = run_given(
+            &mut w,
+            c,
+            vec![Op::Const(I(1)), Op::Const(null), action(HANDLE_EVENT, 2), Op::Retn],
+            Given {
+                book: Some(&mut book),
+                ..Given::default()
+            },
+        );
+        assert!(!bad.ok());
+    }
+
+    /// `SetEventFloat` (`0x006508F0`), `SetEventObject` (`0x00650A10`), and `SetEventString` (`0x00650BC0`) keep a
+    /// null event handle null instead of materializing `EventData::new(0)`.
+    #[test]
+    fn set_event_float_object_string_preserve_null_handle() {
+        use crate::scripting::commands::EVENT;
+        use crate::scripting::commands::names::{
+            GET_EVENT_INTEGER, SET_EVENT_FLOAT, SET_EVENT_OBJECT, SET_EVENT_STRING, SIGNAL_EVENT,
+        };
+        use crate::scripting::value::Engine;
+
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let null = Value::Engine(Engine::null(EVENT));
+        for (command, value) in [
+            (SET_EVENT_FLOAT, F(1.5)),
+            (SET_EVENT_OBJECT, O(hero)),
+            (SET_EVENT_STRING, st("abc")),
+        ] {
+            let out = call(&mut w, hero, command, &[null.clone(), I(0), value]);
+            assert_eq!(out, std::slice::from_ref(&null), "command {command} keeps null");
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_INTEGER, &[out[0].clone(), I(0)]),
+                [I(-1)],
+                "command {command}: GetEventInteger still answers -1 for null"
+            );
+            call(&mut w, hero, SIGNAL_EVENT, &[O(hero), out[0].clone()]);
+            assert_eq!(w.queue_len(), 0, "command {command}: SignalEvent queues nothing");
+        }
     }
 }

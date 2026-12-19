@@ -13,8 +13,9 @@ macro_rules! melee_ring_table {
             melee_ring_disabled_start: Float "MeleeRingDisabledStart" 0x6B668B36, absent by reader;
             /// CreateMeleeRings (0x006AC2A0) keeps the prior ring's arc end where absent.
             melee_ring_disabled_end: Float "MeleeRingDisabledEnd" 0x126D9F8A, absent by reader;
-            /// CreateMeleeRings (0x006AC2A0) keeps the prior ring's update flag where absent.
-            melee_ring_update_always: Bool via Float "MeleeRingUpdateAlways" 0x7ACD13EE, absent by reader;
+            /// CreateMeleeRings (0x006AC2A0) keeps the prior ring's update flag where absent
+            /// (`CRules::GetBool` 0x00A2CD00).
+            melee_ring_update_always: Bool "MeleeRingUpdateAlways" 0x7ACD13EE, absent by reader;
         } }
 
         pub(super) fn read(data: &dyn $crate::world::game::Data, row: i32) -> Option<$crate::tables::meleering1::Ring> {

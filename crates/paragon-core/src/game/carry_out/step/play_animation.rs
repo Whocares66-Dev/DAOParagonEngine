@@ -38,6 +38,15 @@ use crate::game::commands::animation::PlayingAnimation;
 use crate::game::effects::animation::object_animation_loops;
 use crate::world::properties::TreeOrder;
 
+/// The whole milliseconds a step's answer runs for ([`AnimationStep::Run`]'s seconds), which the sub-action's length
+/// (+0x14) is counted in. [`PlayingAnimation::step`] answers whole milliseconds over 1000, the exe's integer lengths
+/// already cut and multiplied, so the nearest integer is those milliseconds again and nothing the exe truncates is
+/// rounded up. A truncation here would lose a millisecond: 251 ms as seconds lies just under 0.251, and its product
+/// with 1000 is 250.99998.
+fn run_ms(seconds: f32) -> i32 {
+    (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32
+}
+
 /// Non-creatures have no Walker or creature performer. Advance their command on the same
 /// timer, including the untimed case for a missing clip. An animated SetObjectActive(false)
 /// relies on PlayAnimationEnd to actually release the object and its collision.
@@ -67,7 +76,7 @@ pub(super) fn run_object(
     };
     match playing.step(game.tables, &rows) {
         AnimationStep::Run { seconds, .. } => {
-            *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
+            *length_ms = spent_ms + run_ms(seconds);
             Answer::GoingOn
         }
         AnimationStep::End { status: SUCCESSFUL, .. } => Answer::Done,
@@ -129,7 +138,7 @@ pub(super) fn run<N>(
                 crate::animation::play::played(cx.game.world, cx.game.tables, object, row, 1.0, blend.code(), true);
             }
             // +0x14 = +0xC + the next clip's time (0x007A44E0, 0x007A4732, 0x007A47FA).
-            *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
+            *length_ms = spent_ms + run_ms(seconds);
             Answer::GoingOn
         }
         AnimationStep::End { status, .. } => {
@@ -181,11 +190,12 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
 /// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order
 /// handed to the creature's trees (`ApplyAnimationTree(kind, name)`), done at once; for an owner that is no creature
 /// (its slot 0x10 answering null) the command fails with -1 (0x007A2110).
-pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
+pub(super) fn apply_tree<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, order: &TreeOrder) -> Answer {
     let Some(o) = cx.game.world.creature_mut(cx.object) else {
         return Answer::Failed(crate::game::combat::attack::FAILED);
     };
     o.tree_orders.push(order.clone());
+    host.apply_cast_trees(cx.game.world);
     Answer::Done
 }
 
@@ -193,23 +203,152 @@ pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
 /// temporary trees taken off in their order and the list of them emptied (`CCCreature::RemoveTemporaryAnimationTrees`
 /// 0x006B5D00, [`crate::world::World::remove_temporary_animation_trees`]), done at once; for an owner that is no
 /// creature the command fails with -1, as the apply's branch does.
-pub(super) fn remove_temporary_trees(cx: &mut StepCx<'_, '_>) -> Answer {
+pub(super) fn remove_temporary_trees<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     if cx.game.world.creature(cx.object).is_none() {
         return Answer::Failed(crate::game::combat::attack::FAILED);
     }
     cx.game.world.remove_temporary_animation_trees(cx.object);
+    host.apply_cast_trees(cx.game.world);
     Answer::Done
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::movement::movement_controller::MovementController;
+    use crate::ai::pathfinding::grid::WalkGrid;
+    use crate::game::carry_out::Carrying;
+    use crate::game::carry_out::step::FlyClip;
+    use crate::game::carry_out::tests::Bare;
+    use crate::game::combat::deathblow::DeathblowFigures;
+    use crate::game::data_arrays::DataArrays;
     use crate::math::Vec3;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// One run of the trees' step for `object`, as the runner gives it: its answer.
-    fn run_apply_tree(w: &mut World, object: u32, order: &TreeOrder) -> Answer {
+    /// A minimal host wrapper that records how many times `apply_cast_trees` ran synchronously.
+    #[derive(Default)]
+    struct CountingHost {
+        bare: Bare,
+        trees_applied: usize,
+    }
+
+    impl CommandHost<()> for CountingHost {
+        fn parts(&self) -> (&Carrying, &MovementController<()>) {
+            self.bare.parts()
+        }
+        fn carrying_mut(&mut self) -> &mut Carrying {
+            self.bare.carrying_mut()
+        }
+        fn controller_mut(&mut self) -> &mut MovementController<()> {
+            self.bare.controller_mut()
+        }
+        fn here(&self) -> Vec3 {
+            self.bare.here()
+        }
+        fn forward(&self) -> Vec3 {
+            self.bare.forward()
+        }
+        fn posed(&self, world: &World) -> bool {
+            self.bare.posed(world)
+        }
+        fn strafes(&self) -> bool {
+            self.bare.strafes()
+        }
+        fn combat_speed(&self, world: &World) -> bool {
+            self.bare.combat_speed(world)
+        }
+        fn has_clip(&self, world: &World, row: i32) -> bool {
+            self.bare.has_clip(world, row)
+        }
+        fn fly_clip(&self, world: &World, row: i32) -> Option<FlyClip> {
+            self.bare.fly_clip(world, row)
+        }
+        fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
+            self.bare.step_seconds(world, object, row)
+        }
+        fn clip_seconds(&self, world: &World, row: i32) -> Option<f32> {
+            self.bare.clip_seconds(world, row)
+        }
+        fn playing_row(&self, world: &World) -> i32 {
+            self.bare.playing_row(world)
+        }
+        fn stop_left(&self, world: &World, object: u32) -> f32 {
+            self.bare.stop_left(world, object)
+        }
+        fn use_spot(
+            &self,
+            grid: &WalkGrid,
+            world: &World,
+            target: u32,
+            user: Vec3,
+            personal_space: f32,
+            eye: f32,
+            retry: bool,
+            probe: &crate::world::placement::SafeProbe,
+        ) -> Option<Vec3> {
+            self.bare
+                .use_spot(grid, world, target, user, personal_space, eye, retry, probe)
+        }
+        fn sees(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
+            self.bare.sees(ray, target)
+        }
+        fn views(&self, world: &World, a: u32, b: u32) -> bool {
+            self.bare.views(world, a, b)
+        }
+        fn begin_move(&mut self, world: &mut World) {
+            self.bare.begin_move(world);
+        }
+        fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32) {
+            self.bare.set_weapon_state(world, object, mode);
+        }
+        fn apply_cast_trees(&mut self, world: &mut World) {
+            self.trees_applied += 1;
+            self.bare.apply_cast_trees(world);
+        }
+        fn deathblow_figures(&self, target: u32) -> DeathblowFigures {
+            self.bare.deathblow_figures(target)
+        }
+        fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32> {
+            self.bare.sheathing(world, object, request)
+        }
+        fn end_commands(&mut self, world: &mut World, object: u32) {
+            self.bare.end_commands(world, object);
+        }
+        fn attacking(
+            &mut self,
+            game: &mut crate::game::Game<'_>,
+            now: f32,
+            ms: f32,
+            run: &mut dyn FnMut(&mut crate::game::Game<'_>, &mut dyn crate::game::swing::carry_out::AttackHost),
+        ) {
+            self.bare.attacking(game, now, ms, run);
+        }
+        fn using(
+            &mut self,
+            game: &mut crate::game::Game<'_>,
+            now: f32,
+            ms: f32,
+            run: &mut dyn FnMut(&mut crate::game::Game<'_>, &mut dyn crate::game::cast::use_ability::UseHost),
+        ) {
+            self.bare.using(game, now, ms, run);
+        }
+        fn say(&mut self, line: String) {
+            self.bare.say(line);
+        }
+        fn log(&mut self, line: &str) {
+            self.bare.log(line);
+        }
+        fn info(&mut self, line: &str) {
+            self.bare.info(line);
+        }
+        fn debug(&mut self, line: &str) {
+            self.bare.debug(line);
+        }
+    }
+
+    /// One run of the trees' step for `object`, as the runner gives it: its answer and tree-apply count.
+    fn run_apply_tree(w: &mut World, object: u32, order: &TreeOrder) -> (Answer, usize) {
         let mut f = crate::scripting::delivery::functions(w);
         let mut cx = StepCx {
             game: &mut f.game,
@@ -222,12 +361,14 @@ mod tests {
             frame_ms: 0.0,
             update_ms: 0.0,
         };
-        apply_tree(&mut cx, order)
+        let mut host = CountingHost::default();
+        let answer = apply_tree(&mut cx, &mut host, order);
+        (answer, host.trees_applied)
     }
 
-    /// When the trees' sub-action runs, it shall apply the tree named with the data's kind for a creature, and fail
-    /// with -1 for an owner that is no creature. [CSSubActionHandler::ApplyOrRemoveAnimationTree 0x007A2110
-    /// (`OR EAX,-1` 0x007A2157)]
+    /// When the trees' sub-action runs, it shall apply the tree named with the data's kind for a creature, synchronize
+    /// trees immediately on the host, and fail with -1 for an owner that is no creature.
+    /// [CSSubActionHandler::ApplyOrRemoveAnimationTree 0x007A2110 (`OR EAX,-1` 0x007A2157)]
     #[test]
     fn the_trees_sub_action_changes_only_a_creatures_trees() {
         let mut w = World::default();
@@ -238,17 +379,77 @@ mod tests {
             kind: 1,
             name: "t".into(),
         };
-        assert_eq!(run_apply_tree(&mut w, c, &order), Answer::Done);
+        assert_eq!(run_apply_tree(&mut w, c, &order), (Answer::Done, 1));
         assert_eq!(
             w.creature(c).unwrap().tree_orders.as_slice(),
             std::slice::from_ref(&order)
         );
-        assert_eq!(run_apply_tree(&mut w, p, &order), Answer::Failed(-1));
+        assert_eq!(run_apply_tree(&mut w, p, &order), (Answer::Failed(-1), 0));
         assert_eq!(
             w.creature(c).unwrap().tree_orders,
             [order],
             "a failed step leaves the creature alone"
         );
         assert!(w.creature(p).is_none(), "the placeable has no trees to change");
+    }
+
+    /// Removing temporary trees (sub-action 5 with flag 0) synchronizes host trees before returning Done.
+    #[test]
+    fn remove_temporary_trees_applies_trees_synchronously() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.creature_data_mut(c).temporary_trees = vec!["temp_tree".into()];
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 0.0,
+            update_ms: 0.0,
+        };
+        let mut host = CountingHost::default();
+        assert_eq!(remove_temporary_trees(&mut cx, &mut host), Answer::Done);
+        assert_eq!(host.trees_applied, 1);
+    }
+
+    /// The step's seconds are whole milliseconds over 1000 (`PlayingAnimation::step`), and the sub-action's length is
+    /// those milliseconds again, every one of them: 251 and 253 ms, whose seconds times 1000 fall just under the
+    /// integer, are not cut to 250 and 252.
+    #[test]
+    fn run_ms_gives_back_the_whole_ms_a_step_answered() {
+        for ms in (0..20_000).chain([59_999, 250_001, 3_600_000]) {
+            assert_eq!(run_ms(ms as f32 / crate::ai::ai_slice::MS_PER_SECOND), ms);
+        }
+    }
+
+    /// Switching weapon sets (sub-action 22) synchronizes host trees before returning Done.
+    #[test]
+    fn switch_weapon_set_applies_trees_synchronously() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 0.0,
+            update_ms: 0.0,
+        };
+        let mut host = CountingHost::default();
+        assert_eq!(
+            crate::game::carry_out::step::switch_weapon_sets::switch_weapon_set(&mut cx, &mut host, 1),
+            Answer::Done
+        );
+        assert_eq!(host.trees_applied, 1);
     }
 }

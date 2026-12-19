@@ -87,11 +87,37 @@ impl World {
         ui.achievements = records.achievements;
         ui.achievement_names = records.achievement_names;
         ui.achievement_counts = records.achievement_counts;
+        // Client options belong to the process-wide `g_ClientOptions` singleton (0x00C32938), never the module:
+        // `CClientExoApp::UnloadModule` (0x005D6A50) does not touch them, so they survive module unloads intact.
+        (
+            ui.completed_training,
+            ui.game_difficulty,
+            ui.show_gore,
+            ui.loot_shimmer,
+            ui.graphics_detail_level,
+            ui.creature_show_distance,
+            ui.auto_pause_combat,
+            ui.target_required,
+            ui.show_special_move_floaties,
+            ui.plot_assist,
+            ui.tutorials.show,
+        ) = (
+            records.completed_training,
+            records.game_difficulty,
+            records.show_gore,
+            records.loot_shimmer,
+            records.graphics_detail_level,
+            records.creature_show_distance,
+            records.auto_pause_combat,
+            records.target_required,
+            records.show_special_move_floaties,
+            records.plot_assist,
+            records.tutorials.show,
+        );
         // The controller and its loading mode are `CClientExoApp`'s, made once (0x005DC030), not the module's: the game
         // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's
         // load, with the load's kind, state and marks), and so does the save proxy's saving flag. The controller and
         // the marks stay as they stood; the made world's are dropped with it.
-        let ui = self.interface_mut();
         (
             ui.loading_kind,
             ui.loading,
@@ -406,5 +432,40 @@ mod tests {
             !w.ecs().resource::<ControlledTactics>().has_pokes(),
             "stale creature poke timestamps must be cleared on unload"
         );
+    }
+
+    /// `CClientExoApp::UnloadModule` (0x005D6A50) does not reset `g_ClientOptions` (0x00C32938): training completion,
+    /// difficulty, gore, loot shimmer, graphics detail, creature show distance, combat auto-pause, controller
+    /// targeting, special-move floaties, plot assist and tutorial display all survive unloading the module.
+    #[test]
+    fn unload_module_0x005d6a50_keeps_client_options_across_modules() {
+        let mut w = World::default();
+        let ui = w.interface_mut();
+        ui.completed_training = 0b1011;
+        ui.game_difficulty = 3;
+        ui.show_gore = false;
+        ui.loot_shimmer = false;
+        ui.graphics_detail_level = 1;
+        ui.creature_show_distance = 42.0;
+        ui.auto_pause_combat = true;
+        ui.target_required = true;
+        ui.show_special_move_floaties = false;
+        ui.plot_assist = 2;
+        ui.tutorials.show = false;
+
+        w.unload_module(World::default());
+
+        let ui = w.interface();
+        assert_eq!(ui.completed_training, 0b1011);
+        assert_eq!(ui.game_difficulty, 3);
+        assert!(!ui.show_gore);
+        assert!(!ui.loot_shimmer);
+        assert_eq!(ui.graphics_detail_level, 1);
+        assert_eq!(ui.creature_show_distance, 42.0);
+        assert!(ui.auto_pause_combat);
+        assert!(ui.target_required);
+        assert!(!ui.show_special_move_floaties);
+        assert_eq!(ui.plot_assist, 2);
+        assert!(!ui.tutorials.show);
     }
 }

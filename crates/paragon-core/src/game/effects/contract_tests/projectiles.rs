@@ -206,21 +206,21 @@ impl crate::world::game::Data for Projectiles {
         // Row 5 is ballistic, swept; row 3 straight.
         matches!(
             (table, column, row),
-            (1006, "Simulation" | "StaticCollisions", 5 | 6) | (1006, "DynamicCollisions", 7)
+            (TABLE_PROJECTILES, "Simulation" | "StaticCollisions", 5 | 6) | (TABLE_PROJECTILES, "DynamicCollisions", 7)
         )
         .then_some(1)
         .or_else(|| (table == TABLE_PROJECTILES && column == "DynamicCollisions" && row == WIDE_ROW).then_some(1))
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
-            (1006, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
-            (1006, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
+            (TABLE_PROJECTILES, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
+            (TABLE_PROJECTILES, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
             (TABLE_PROJECTILES, "InitialSpeed" | "TopSpeed", WIDE_ROW) => Some(WIDE_SPEED),
             (TABLE_PROJECTILES, "Acceleration" | "Mass", WIDE_ROW) => Some(0.0),
-            (1006, "Mass", 5) => Some(1.0),
-            (1006, "InitialSpeed", 5) => Some(40.0),
-            (1006, "InitialSpeed", 6) => Some(10.0),
-            (1006, "Mass", 6) => Some(1.0),
+            (TABLE_PROJECTILES, "Mass", 5) => Some(1.0),
+            (TABLE_PROJECTILES, "InitialSpeed", 5) => Some(40.0),
+            (TABLE_PROJECTILES, "InitialSpeed", 6) => Some(10.0),
+            (TABLE_PROJECTILES, "Mass", 6) => Some(1.0),
             _ => None,
         }
     }

@@ -1,12 +1,14 @@
 //! Ground snapping and position-change bookkeeping.
 
-use super::{SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
+use super::controller::extents_after_rescue;
+use super::{Controller, ControllerState, SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
 use crate::ai::movement::{Motion, creature_stamps};
 use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::combat::aoe;
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
+use crate::world::creature::records::Extents;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::place::Place;
@@ -23,9 +25,47 @@ pub const NEAREST_FREE_REACH: f32 = 1.0;
 /// Asked of the creature's own place by `EndManualPlacement` (0x006BA870) and a trap's controller test, and of another
 /// place by the remote control's `paragon/setposition`. Answers where it landed.
 pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
-    let landed = snap_placement(world, tables, object, at);
-    apply_snap(world, tables, object, landed);
-    landed
+    let landing = snap_to_ground(world, tables, object, at, false);
+    apply_snap(world, tables, object, landing.at);
+    shrink_after_rescue(world, tables, object, landing);
+    landing.at
+}
+
+/// Where a snap leaves a creature, and whether its search moved it there (the search's answer 1, the `TEST EAX, EAX`
+/// at 0x006B18E5) rather than the ground point standing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    /// Where the creature lands: the spot the search found, else the ground point.
+    pub at: Vec3,
+    /// Whether the search moved it, which is when the capsule is shrunk after it ([`Landing::extents_after`]).
+    pub rescued: bool,
+}
+
+impl Landing {
+    /// The extents the snap leaves the capsule of a creature landed so, where they change: those that had reached the
+    /// creature's `own` set small and asked for again once the search has moved it (the exe's 0x006B1902..0x006B1977,
+    /// [`extents_after_rescue`] over the extents it `was` held at). `None` where the search moved nothing (the `JZ` at
+    /// 0x006B18E7 past the shrink), and where neither extent changes. For a host that keeps the creature's place
+    /// itself and so applies the snap's shrink itself; the rules' own placements do it in `shrink_after_rescue`.
+    pub fn extents_after(self, own: Controller, was: Option<Extents>) -> Option<Extents> {
+        self.rescued.then(|| extents_after_rescue(own, was)).flatten()
+    }
+}
+
+/// Part of `CCCreature::SnapToGround` (0x006B1790), after its own `SetPosition` of the spot its search found
+/// (0x006B18FD): the capsule's extents that had reached the creature's own are set small and asked for again
+/// (0x006B1902..0x006B1977, [`Landing::extents_after`]). Nothing where the search moved nothing.
+fn shrink_after_rescue(world: &mut World, tables: &dyn Data, object: u32, landing: Landing) {
+    if !landing.rescued {
+        return;
+    }
+    let state = ControllerState::from_world(world, object);
+    let was = state.creature.and_then(|c| c.controller.extents);
+    if let Some(shrunk) = landing.extents_after(state.controller_wanted(tables), was)
+        && let Some(c) = world.creature_mut(object)
+    {
+        c.controller.extents = Some(shrunk);
+    }
 }
 
 /// The controller has already selected the point. Its nested SetPosition must not snap again.
@@ -50,15 +90,16 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
         return;
     }
     // SetPosition always passes flag 0 to the handler, including a forced write.
-    let position = if should_snap(place, place.position, p, false)
+    let landing = if should_snap(place, place.position, p, false)
         && world.get(object).is_some_and(|o| o.kind == ObjectType::Creature)
         && world.game_mode_controller().mode() != GameMode::Loading
     {
-        snap_placement(world, tables, object, p)
+        snap_to_ground(world, tables, object, p, false)
     } else {
-        p
+        Landing { at: p, rescued: false }
     };
-    apply_position(world, tables, object, position, None);
+    apply_position(world, tables, object, landing.at, None);
+    shrink_after_rescue(world, tables, object, landing);
 }
 
 /// SetPosition for an undrawn walk (`MoveUpdate` 0x007A9130 -> `SetPosition` 0x00695540). A short step leaves the
@@ -82,18 +123,20 @@ pub(crate) fn set_undrawn_position(
         .take()
         .filter(|(was, _)| *was == place.position)
         .map_or(place.position, |(_, feet)| feet);
-    let position = if place.placement.manual
+    let placed = Landing { at: to, rescued: false };
+    let landing = if place.placement.manual
         || world.game_mode_controller().mode() == GameMode::Loading
         || !has_controller(world, tables, object)
     {
-        to
+        placed
     } else if should_snap(place, feet, to, false) {
-        snap_placement(world, tables, object, to)
+        snap_to_ground(world, tables, object, to, false)
     } else {
         *capsule = Some((to, feet));
-        to
+        placed
     };
-    apply_position(world, tables, object, position, Some(motion));
+    apply_position(world, tables, object, landing.at, Some(motion));
+    shrink_after_rescue(world, tables, object, landing);
 }
 
 fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: Vec3, motion: Option<Motion>) {
@@ -145,14 +188,16 @@ fn toward(Vec2 { x, y }: Vec2) -> Vec2 {
 /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
 /// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
 pub fn snap_placement(world: &World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
-    snap_to_ground(world, tables, object, at, false)
+    snap_to_ground(world, tables, object, at, false).at
 }
 
 /// The snap CreatePhysicsController (0x006B1ED0) makes when a creature is put into an area outside the loading mode:
 /// `SnapToGround(1)` (0x006B1790), whose flag skips the overlap test, so GetSafeLocation always runs and the creature
-/// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void.
+/// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void. The
+/// capsule it is called for is as made, both its extents still asked for, so the snap's shrink finds nothing to do
+/// (the `JP`s at 0x006B1920 and 0x006B1955).
 pub fn snap_placement_forced(world: &World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
-    snap_to_ground(world, tables, object, at, true)
+    snap_to_ground(world, tables, object, at, true).at
 }
 
 /// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
@@ -162,13 +207,16 @@ pub fn snap_placement_forced(world: &World, tables: &dyn Data, object: u32, at: 
 /// the search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`has_controller`] already answers false
 /// for a creature in no area, as CreatePhysicsController (0x006B1ED0) builds no controller for one.
 ///
+/// The spot is answered and the exe's own `SetPosition` of it (0x006B18FD) left to the caller, with what follows it
+/// where the search found the spot: the capsule's extents that had reached the creature's own set small and asked for
+/// again (0x006B1902..0x006B1977, [`shrink_after_rescue`]).
+///
 /// Not kept, each being the PhysX controller's own state: the +0x774 "in snap" byte about the exe's SetPosition
-/// (0x006B18F6, this answers the spot and calls none); the radius and height cached at +0x77C and +0x780 with the
-/// controller's slots 0x68 and 0x70 (0x006B1902, [`super::controller_of`] computes them each time); the controller's
-/// own place at the ground point plus +0x784 (slot 0x1C, 0x006B1979: Paragon keeps one position, the feet's).
-fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, forced: bool) -> Vec3 {
+/// (0x006B18F6, this answers the spot and calls none); the controller's own place at the ground point plus +0x784
+/// (slot 0x1C, 0x006B1979: Paragon keeps one position, the feet's).
+fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, forced: bool) -> Landing {
     if !has_controller(world, tables, object) {
-        return at;
+        return Landing { at, rescued: false };
     }
     let direction = world
         .moving(object)
@@ -186,6 +234,9 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
 
 /// Snap an existing capsule to the ground. `search_needed` tests the grounded point, and `probe` supplies the
 /// collision data only if a search runs. A movement direction selects NearestFree, including a zero direction.
+/// Answers where the capsule lands and whether the search found that spot ([`Landing`]), which is when the capsule is
+/// shrunk after it: a host that steps a creature's capsule itself (the walk's airborne step) applies
+/// [`Landing::extents_after`] to the creature it placed.
 pub fn snap_ground(
     tables: &dyn Data,
     grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
@@ -193,13 +244,17 @@ pub fn snap_ground(
     direction: Option<Vec2>,
     search_needed: impl FnOnce(Vec3) -> bool,
     probe: impl FnOnce() -> SafeProbe,
-) -> Vec3 {
+) -> Landing {
     let mut ground = at;
     if let Some(z) = tables.ground_height(at) {
         ground.z = z;
     }
+    let stands = Landing {
+        at: ground,
+        rescued: false,
+    };
     if !search_needed(ground) {
-        return ground;
+        return stands;
     }
     // A moving creature: NearestFree within 1 m (0x006B18A9); else GetSafeLocation within 10 m, reachable 0, snap 1,
     // from radius 0 (0x006B18E0). Only an answer 1 moves it.
@@ -215,8 +270,11 @@ pub fn snap_ground(
         tables.get_safe_location(grid, ground, ask, &probe())
     };
     match found {
-        Some(SafeSearch::Found(spot)) => spot,
-        _ => ground,
+        Some(SafeSearch::Found(spot)) => Landing {
+            at: spot,
+            rescued: true,
+        },
+        _ => stands,
     }
 }
 
@@ -249,4 +307,121 @@ fn should_snap(place: &Place, was: Vec3, to: Vec3, force: bool) -> bool {
     let [dx, dy, dz] = [tx - wx, ty - wy, tz - wz];
     let squared = dz * dz + (dy * dy + dx * dx);
     squared > crate::world::objects::script_commands::SNAP_MOVE_SQUARED || force
+}
+
+#[cfg(test)]
+mod rescue_shrink_tests {
+    use super::super::controller::EXTENTS_AFTER_RESCUE;
+    use super::{put_with_snap, set_position};
+    use crate::ai::pathfinding::grid::WalkGrid;
+    use crate::ai::pathfinding::placement::SafeLocationAsk;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::creature::records::Extents;
+    use crate::world::placement::{SafeProbe, SafeSearch, controller_wanted, update_controller_extents};
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: where the creature stands before it is put elsewhere, clear of the host's shape.
+    const START: Vec3 = Vec3::new(5.0, 0.0, 0.0);
+    /// Fixture: a place whose capsule overlaps the host's shape.
+    const BLOCKED: Vec3 = Vec3::new(0.0, 0.0, 0.0);
+    /// Fixture: where the host's search puts a creature.
+    const SPOT: Vec3 = Vec3::new(3.0, 0.0, 0.0);
+    /// Fixture: the capsule the snap leaves after its search moved the creature.
+    const SMALL: Extents = Extents {
+        radius: EXTENTS_AFTER_RESCUE,
+        height: EXTENTS_AFTER_RESCUE,
+    };
+
+    /// A host with level ground at z 0, where a capsule west of x = 1 overlaps a shape and the search for a safe
+    /// place answers [`SPOT`] or finds nothing.
+    struct Cramped {
+        found: bool,
+    }
+    impl crate::world::game::Data for Cramped {
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            Some(0.0)
+        }
+        fn capsule_overlaps(&self, feet: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(feet.x < 1.0)
+        }
+        fn get_safe_location(
+            &self,
+            _: Option<&WalkGrid>,
+            _: Vec3,
+            _: SafeLocationAsk,
+            _: &SafeProbe,
+        ) -> Option<SafeSearch> {
+            Some(if self.found {
+                SafeSearch::Found(SPOT)
+            } else {
+                SafeSearch::Nothing
+            })
+        }
+    }
+
+    /// A creature at [`START`] whose capsule has grown to its own extents under `host`, and those extents.
+    fn grown(host: &Cramped) -> (World, u32, Extents) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, START);
+        w.activity_mut(c).unwrap().active = true;
+        update_controller_extents(&mut crate::game::Game::new(&mut w, host, None), c);
+        let own = controller_wanted(&w, host, c);
+        let whole = Extents {
+            radius: own.radius,
+            height: own.height,
+        };
+        assert_eq!(extents(&w, c), Some(whole), "fixture: grown to its own");
+        (w, c, whole)
+    }
+
+    fn extents(w: &World, c: u32) -> Option<Extents> {
+        w.creature(c).unwrap().controller.extents
+    }
+
+    /// When the snap's search moves a creature whose capsule had reached its own extents, the capsule shall be set
+    /// to 0.01 by 0.01, and the next update of its extents shall grow it back where it stands clear.
+    /// [CCCreature::SnapToGround 0x006B1790: SetPosition of the spot at 0x006B18FD, then SetRadius and SetHeight of
+    /// the float at 0x00AF7498, 0x006B1902..0x006B1977; CCCreature::UpdateControllerExtents 0x006B11D0]
+    #[test]
+    fn a_snap_whose_search_moves_the_creature_shrinks_its_capsule() {
+        let host = Cramped { found: true };
+        let (mut w, c, whole) = grown(&host);
+        assert_eq!(put_with_snap(&mut w, &host, c, BLOCKED), SPOT);
+        assert_eq!(w.place(c).unwrap().position, SPOT);
+        assert_eq!(extents(&w, c), Some(SMALL));
+        update_controller_extents(&mut crate::game::Game::new(&mut w, &host, None), c);
+        assert_eq!(extents(&w, c), Some(whole), "grown back at the spot");
+    }
+
+    /// The same through `CCObject::SetPosition`'s handler: a script's move onto a blocked place.
+    /// [CCCreature::OnPositionChanged 0x006B5EF0 calling SnapToGround(0)]
+    #[test]
+    fn a_set_position_whose_snap_moves_the_creature_shrinks_its_capsule() {
+        let host = Cramped { found: true };
+        let (mut w, c, _) = grown(&host);
+        set_position(&mut w, &host, c, BLOCKED, false);
+        assert_eq!(w.place(c).unwrap().position, SPOT);
+        assert_eq!(extents(&w, c), Some(SMALL));
+    }
+
+    /// When the snap's search finds no place, or no search runs, the capsule shall keep its extents.
+    /// [CCCreature::SnapToGround 0x006B1790: the JZ at 0x006B18E7 past the shrink on an answer 0]
+    #[test]
+    fn a_snap_that_moves_nothing_keeps_the_capsule() {
+        let host = Cramped { found: false };
+        let (mut w, c, whole) = grown(&host);
+        assert_eq!(
+            put_with_snap(&mut w, &host, c, BLOCKED),
+            BLOCKED,
+            "the ground point stands"
+        );
+        assert_eq!(extents(&w, c), Some(whole), "no place found");
+        let host = Cramped { found: true };
+        let (mut w, c, whole) = grown(&host);
+        let clear = Vec3::new(2.0, 0.0, 4.0);
+        assert_eq!(put_with_snap(&mut w, &host, c, clear), Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(extents(&w, c), Some(whole), "nothing overlapped, no search");
+    }
 }

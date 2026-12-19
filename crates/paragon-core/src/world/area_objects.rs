@@ -348,13 +348,10 @@ impl World {
 
     /// `CCObject::RemoveFromArea` (0x00697060): an object in an area is in none after (its area id -1 at 0x00697079),
     /// out of its team and the area's lists (`RemoveObjectFromTeam`, `CCArea::RemoveObject` 0x0068B050:
-    /// [`Self::area_hears_exit`]), its effects' visuals stopped, the effects kept (`ResetVisualState` 0x00696F50, whose
-    /// lock (`visualStateLocked`) no code sets: `RemoveVisualEffects` 0x006978C0, `StopAllEffectVisuals` 0x007A0750; the placement
-    /// that follows makes them again, `ApplyAllEffects(0)` at 0x00697057), and its AI level asked again (slot 0x154,
-    /// 0x006970B0). An object in no area is left as it is. Whether EXIT was queued.
-    ///
-    /// Left: `ResetVisualState`'s `AnimBase::RemoveFromScene` and `UpdateRoom`, the host's, which draws an object in
-    /// the area shown alone.
+    /// [`Self::area_hears_exit`]), its visual state reset, the effects kept (`ResetVisualState` 0x00696F50,
+    /// [`reset_visual_state`](crate::world::objects::scene::reset_visual_state), which says what of it is the host's;
+    /// the placement that follows makes the effects' visuals again, `ApplyAllEffects(0)` at 0x00697057), and its AI
+    /// level asked again (slot 0x154, 0x006970B0). An object in no area is left as it is. Whether EXIT was queued.
     pub fn remove_object(&mut self, object: u32) -> bool {
         let Some(area) = self.area(object) else {
             return false;
@@ -369,16 +366,18 @@ impl World {
             o.area = OBJECT_INVALID;
         }
         let queued = self.area_hears_exit(object, area);
-        crate::game::effects::stop_all_effect_visuals(self, object); // `ResetVisualState` 0x00696F50
+        crate::world::objects::scene::reset_visual_state(self, object);
         ai_level::request_ai_level_update(self, object);
         queued
     }
 
-    /// An area of effect's leaving (`CCAreaOfEffectObject::RemoveFromArea` 0x007E5670): [`Self::remove_object`] where
-    /// its area is one (0x0068B050 at 0x007E569B), and its area id -1 either way (0x007E5742, 0x007E5751, 0x007E575F),
-    /// unlike `CCObject::RemoveFromArea`, which leaves an id naming no area as it is.
+    /// An area of effect's leaving (`CCAreaOfEffectObject::RemoveFromArea` 0x007E5670): off its area's lists where its
+    /// area is one (`CCArea::RemoveObject` 0x0068B050 at 0x007E569B, which tells the area's script nothing for an
+    /// object that is not the controlled creature, and the area's +0x1C0 at 0x007E56B6), and its area id -1 either way
+    /// (0x007E5742, 0x007E5751, 0x007E575F), unlike `CCObject::RemoveFromArea` (0x00697060, [`Self::remove_object`]),
+    /// which leaves an id naming no area as it is. The class's function does not call `CCObject`'s: the area of
+    /// effect's visual state is not reset (no `ResetVisualState` 0x00696F50) and its AI level is not asked again.
     pub(crate) fn remove_area_of_effect_object(&mut self, aoe: u32) {
-        self.remove_object(aoe);
         self.put_in_area(aoe, OBJECT_INVALID);
     }
 

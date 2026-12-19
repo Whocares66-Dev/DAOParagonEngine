@@ -26,7 +26,7 @@ use crate::tables::{abi_base, passive_abilities};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
-use crate::world::properties::set::{CreatureProperties, List};
+use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
 
 /// How a creature wields its weapons, for the conditional passives (`GetWeaponStyleCondition` 0x0071A0C0); a script and
@@ -147,10 +147,8 @@ fn apply(game: &mut Game<'_>, creature: u32, passive: &Passive, style: WeaponSty
     let max_health =
         |game: &mut Game<'_>| life::property(game.world, game.tables, creature, HEALTH, TOTAL).map_or(-1, |t| t as i32);
     for (property, amount) in passive.amounts(style) {
-        if List::of(property).is_some_and(|(list, _)| list == List::Party) {
-            crate::world::properties::read_property_tables(game.world, game.tables);
-            continue;
-        }
+        // A party-wide property (an id of 2000 and up) takes its pair like any other: the stats' add hands it to the
+        // one shared set (`CreatureProperties::AddModifier` 0x0071A800) and tells no one.
         let max_before = (direction == Direction::On && property == HEALTH).then(|| max_health(game));
         life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
         if let Some(max_before) = max_before {
@@ -241,5 +239,69 @@ pub fn saved_properties(
 pub fn properties_loaded(world: &mut World, creature: u32) {
     if let Some(o) = world.abilities_mut(creature) {
         o.style = WeaponStyle::NoStyle;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Direction, WeaponStyle, apply_passive};
+    use crate::game::Game;
+    use crate::math::Vec3;
+    use crate::tables::{abi_base, passive_abilities};
+    use crate::test_support::TableRows;
+    use crate::world::World;
+    use crate::world::creature::life;
+    use crate::world::properties::MODIFIER;
+    use crate::world::properties::definitions::{Row, Rows};
+    use crate::world::properties::property::Kind;
+    use crate::world::properties::set::PARTY_FIRST;
+    use crate::world::state::object::ObjectType;
+
+    /// `ApplyPassive` (0x0071B600) adds every pair through the stats' `AddModifier` (0x0071B2D0), whose set hands an id
+    /// of 2000 and up to the one party-wide set (`CreatureProperties::AddModifier` 0x0071A800): a passive naming a
+    /// party-wide attribute moves the modifier every creature reads, with the creature's own pair beside it, and
+    /// coming off takes both back. A party-wide simple property has no modifier to move (the row's class ignores the
+    /// add), and does not end the walk.
+    #[test]
+    fn a_passive_0x0071b600_adds_a_party_wide_pair_to_the_shared_set() {
+        const ABILITY: i32 = 50;
+        const PASSIVE: i32 = 3;
+        const OWN: i32 = 1;
+        const PARTY_SIMPLE: i32 = PARTY_FIRST + 1;
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut rows = Rows::new();
+        rows.insert(OWN, row(Kind::Attribute));
+        rows.insert(PARTY_FIRST, row(Kind::Attribute));
+        rows.insert(PARTY_SIMPLE, row(Kind::Simple));
+        let mut w = World::default();
+        w.set_property_rows(rows);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let [holder, other] = ["c", "d"].map(|tag| w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO));
+        let tables = TableRows::default()
+            .int(abi_base::ID, "Passive_ID", ABILITY, PASSIVE)
+            .int(passive_abilities::ID, "Prop1", PASSIVE, PARTY_SIMPLE)
+            .float(passive_abilities::ID, "Modifier1", PASSIVE, 9.0)
+            .int(passive_abilities::ID, "Prop2", PASSIVE, PARTY_FIRST)
+            .float(passive_abilities::ID, "Modifier2", PASSIVE, 4.0)
+            .int(passive_abilities::ID, "Prop3", PASSIVE, OWN)
+            .float(passive_abilities::ID, "Modifier3", PASSIVE, 2.0);
+        // The modifiers of (the simple party row, the party attribute, the creature's own attribute), as `o` reads.
+        let modifiers = |w: &mut World, o: u32| {
+            [PARTY_SIMPLE, PARTY_FIRST, OWN].map(|p| life::property(w, &tables, o, p, MODIFIER).expect("a creature"))
+        };
+        for (direction, shared, own) in [(Direction::On, 4.0, 2.0), (Direction::Off, 0.0, 0.0)] {
+            let mut game = Game::bare(&mut w);
+            game.tables = &tables;
+            apply_passive(&mut game, holder, ABILITY, WeaponStyle::NoStyle, direction);
+            let read = [holder, other].map(|o| modifiers(&mut w, o));
+            assert_eq!(read, [[0.0, shared, own], [0.0, shared, 0.0]], "{direction:?}");
+        }
     }
 }

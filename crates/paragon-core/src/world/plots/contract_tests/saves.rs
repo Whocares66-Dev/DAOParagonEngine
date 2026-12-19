@@ -385,6 +385,8 @@ fn full(resref: &str, parent: &str, updated: bool) -> JournalEntry {
         completed: true,
         title: Some(5),
         text: Some(6),
+        title_string: String::new(),
+        text_string: String::new(),
         updated,
         area: "area".into(),
         offer_id: "offer".into(),
@@ -506,6 +508,50 @@ fn a_save_restores_the_active_quest_and_story_text() {
             "{active:?}"
         );
     }
+}
+
+/// When a save's journal is read, each quest's name and text and the story text shall keep the string of their own
+/// beside the string id, in each of the three lists. [ReadFromSave 0x006F7290: each `LocString` read whole by
+/// GetTlkString, the story text at 0x006F8211]
+#[test]
+fn a_save_restores_the_own_strings_of_the_journals_texts() {
+    let own = |resref: &str, parent: &str| JournalEntry {
+        resref: resref.into(),
+        parent: parent.into(),
+        title_string: format!("{resref} name"),
+        text: Some(6),
+        text_string: format!("{resref} text"),
+        ..Default::default()
+    };
+    let mut w = World::default();
+    let saved = SavedJournal {
+        in_progress: vec![own("a", "")],
+        completed: vec![own("c", "")],
+        orphans: vec![own("part", "not_listed")],
+        story_text: 101,
+        story_text_string: "own story".into(),
+        ..Default::default()
+    };
+    read_journal_from_save(&mut functions(&mut w, &Install, None).game, saved);
+    let journal = &w.plots().journal;
+    for (list, resref) in [
+        (&journal.in_progress, "a"),
+        (&journal.completed, "c"),
+        (&journal.orphans, "part"),
+    ] {
+        let strings: Vec<_> = list
+            .iter()
+            .map(|e| (e.resref.as_str(), e.title_string.clone(), e.text, e.text_string.clone()))
+            .collect();
+        assert_eq!(
+            strings,
+            [(resref, format!("{resref} name"), Some(6), format!("{resref} text"))]
+        );
+    }
+    assert_eq!(
+        (journal.story_text, journal.story_text_string.as_str()),
+        (101, "own story")
+    );
 }
 
 /// When a save's headings are read, the journal shall immediately raise the heading counter to the highest saved

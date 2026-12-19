@@ -180,7 +180,8 @@ fn a_save_lists_the_heroic_properties_a_pool_member_holds() {
         heroic("a base written", &[Join, W(HEROIC_SMALL, Set(BASE, 7.0))], &[(1, 0.0, 0.0), (2, 7.0, 0.0)]),
         heroic("limits both 0: for a base not 0", &[Join, W(HEROIC_0, Set(BASE, 3.0))], WITH_UNLIMITED),
         heroic("left the pool: dropped", &[Join, Leave], &[]),
-        heroic("out of the pool, a written base", &[W(HEROIC, Set(BASE, 7.0))], &[(1, 7.0, 0.0), (2, 0.0, 0.0)]),
+        heroic("out of the pool, a written base: ignored", &[W(HEROIC, Set(BASE, 7.0))], &[]),
+        heroic("left the pool, then a written base: stays dropped", &[Join, Leave, W(HEROIC, Set(BASE, 7.0))], &[]),
     ];
     for case in cases {
         let (mut w, area) = save_world();
@@ -305,9 +306,10 @@ fn a_load_reads_each_element_back_as_written() {
         loaded("a current below its Min", Own, spent(-50.0), Other, (DEPL, CURRENT), -50.0),
         loaded("an index past the list skipped", Own, base(5000, 1.0), Other, (SIMPLE, BASE), 0.0),
         loaded("an index with no row skipped", Own, base(NO_ROW, 5.0), Other, (NO_ROW, BASE), 0.0),
-        loaded("a heroic element at 1000 plus its index", Heroic, base(1, 7.0), Other, (HEROIC, BASE), 7.0),
-        loaded("a heroic index past the list skipped", Heroic, base(40, 7.0), Other, (HEROIC, BASE), 0.0),
-        loaded("a negative heroic index skipped", Heroic, base(-1, 7.0), Other, (HEROIC, BASE), 0.0),
+        loaded("a heroic element at 1000 plus its index", Heroic, base(1, 7.0), Hero, (HEROIC, BASE), 7.0),
+        loaded("a heroic element outside the pool skipped", Heroic, base(1, 7.0), Other, (HEROIC, BASE), 0.0),
+        loaded("a heroic index past the list skipped", Heroic, base(40, 7.0), Hero, (HEROIC, BASE), 0.0),
+        loaded("a negative heroic index skipped", Heroic, base(-1, 7.0), Hero, (HEROIC, BASE), 0.0),
         loaded("the hero's party-wide element", Party, base(1, 42.0), Hero, (PARTY, BASE), 42.0),
         loaded("another creature's party-wide list skipped", Party, base(1, 42.0), Other, (PARTY, BASE), 0.0),
         loaded("a party-wide index past the set skipped", Party, base(40, 42.0), Hero, (PARTY, BASE), 0.0),

@@ -57,21 +57,22 @@ fn count_items_by_tag_on_a_non_possessor_answers_0() {
     assert_eq!(count(&mut g, c, c, "sword"), [I(1)]);
 }
 
-/// When CountItemsByTag is run on a creature or the party, the inventory shall immediately count its backpack and plot
-/// items, never its money. [`Inventory::CreateIterator` 0x00740530; `Inventory::FindLocationFor` 0x0073F710 at
-/// 0x0073F714, 0x0073F739]
+/// When CountItemsByTag is run on the party, the inventory shall immediately leave out money copper and count plot
+/// items; on a non-party creature, copper lives in its backpack and is counted alongside plot items.
+/// [`Inventory::Add` 0x00740950 (`IsPartyInventory`); `Inventory::CreateIterator` 0x00740530]
 #[test]
-fn count_items_by_tag_leaves_out_the_money_and_counts_plot_items() {
+fn count_items_by_tag_leaves_out_party_money_and_counts_npc_copper_and_plot_items() {
     let mut g = Bench::new();
     let caller = g.stranger();
-    for holder in [caller, g.w.party()] {
+    let party = g.w.party();
+    for (holder, want) in [(party, 1), (caller, 2)] {
         let copper = put(&mut g, "sword", 50, holder);
         g.w.get_mut(copper).unwrap().tag = "coin".into();
         g.data(copper).base_item = crate::game::items::loot::COPPER;
         let plot = put(&mut g, "sword", 1, holder);
         g.data(plot).plot = true;
         g.w.get_mut(plot).unwrap().tag = "coin".into();
-        assert_eq!(count(&mut g, caller, holder, "coin"), [I(1)]);
+        assert_eq!(count(&mut g, caller, holder, "coin"), [I(want)]);
     }
 }
 
@@ -144,26 +145,61 @@ const LISTINGS: [(&str, &str, i32, &[usize]); 3] = [
     ("plot items left out", "", IGNORE_PLOT, &[0]),
 ];
 
-/// When GetItemsInInventory is run on a creature, the item script commands shall immediately list its backpack and plot
-/// items of the exact tag asked, never its copper. [`ScriptCommand::GETITEMSININVENTORY` 0x00672410;
+/// When GetItemsInInventory is run on a party member, the item script commands shall immediately list its backpack and
+/// plot items of the exact tag asked, never party money copper; on a non-party creature, copper is in its backpack and
+/// is listed. [`ScriptCommand::GETITEMSININVENTORY` 0x00672410; `Inventory::Add` 0x00740950;
 /// `Inventory::CreateIterator` 0x00740530]
 #[test]
-fn get_items_in_inventory_filters_by_exact_tag_plot_and_never_lists_copper() {
+fn get_items_in_inventory_filters_by_exact_tag_plot_and_party_money_copper() {
     let mut g = Bench::new();
-    let c = g.stranger();
-    let robe = g.create("robe", c, 1);
+    let hero = g.w.hero();
+    let party = g.w.party();
+    let robe = g.create("robe", hero, 1);
     g.w.get_mut(robe).unwrap().tag = "Bag".into();
-    let sword = g.create("sword", c, 1);
+    let sword = g.create("sword", hero, 1);
     g.w.get_mut(sword).unwrap().tag = "bag".into();
     g.data(sword).plot = true;
-    g.create("copper", c, 1);
+    let money = put(&mut g, "sword", 1, party);
+    g.data(money).base_item = crate::game::items::loot::COPPER;
     for (case, tag, ignore_plot, want) in LISTINGS {
-        let listed = g.call(c, GET_ITEMS_IN_INVENTORY, &[O(c), I(0), I(0), s(tag), I(ignore_plot)]);
+        let listed = g.call(
+            hero,
+            GET_ITEMS_IN_INVENTORY,
+            &[O(hero), I(0), I(0), s(tag), I(ignore_plot)],
+        );
         let [Value::Array(_, items)] = &listed[..] else {
             panic!("{listed:?}")
         };
         let items_want: Vec<Value> = want.iter().map(|&i| O([robe, sword][i])).collect();
-        assert_eq!(items.to_vec(), items_want, "{case}");
+        assert_eq!(items.to_vec(), items_want, "party: {case}");
+    }
+
+    let npc = g.stranger();
+    let npc_robe = g.create("robe", npc, 1);
+    let npc_coin = g.create("copper", npc, 1);
+    let npc_plot = g.create("sword", npc, 1);
+    g.data(npc_plot).plot = true;
+    for (case, ignore_plot, want) in [
+        (
+            "non-party includes copper and plot",
+            KEEP_PLOT,
+            vec![O(npc_robe), O(npc_coin), O(npc_plot)],
+        ),
+        (
+            "non-party ignore plot still includes copper",
+            IGNORE_PLOT,
+            vec![O(npc_robe), O(npc_coin)],
+        ),
+    ] {
+        let listed = g.call(
+            npc,
+            GET_ITEMS_IN_INVENTORY,
+            &[O(npc), I(0), I(0), s(""), I(ignore_plot)],
+        );
+        let [Value::Array(_, items)] = &listed[..] else {
+            panic!("{listed:?}")
+        };
+        assert_eq!(items.to_vec(), want, "{case}");
     }
 }
 
@@ -388,33 +424,43 @@ fn move_all_items_keeps_the_unmoved_arrows_in_the_source() {
 fn inventory_order_keeps_stale_ids_in_the_backpack_and_plot_copper_with_plot_items() {
     use crate::game::items::inventory::{backpack_then_plot, location_items};
     let mut g = Bench::new();
-    let c = g.stranger();
+    let party = g.w.party();
     let plot = g.loose("copper");
     g.data(plot).plot = true;
     let copper = g.loose("copper");
     let plain = g.loose("shield");
     let stale = g.loose("sword");
     g.w.destroy(stale);
-    g.w.holdings_mut(c).unwrap().inventory = vec![plot, stale, copper, plain];
+    g.w.holdings_mut(party).unwrap().inventory = vec![plot, stale, copper, plain];
 
-    assert_eq!(location_items(&g.w, c), [stale, plain, plot]);
-    assert_eq!(backpack_then_plot(&g.w, c, true), [stale, copper, plain, plot]);
+    assert_eq!(location_items(&g.w, party), [stale, plain, plot]);
+    assert_eq!(backpack_then_plot(&g.w, party, true), [stale, copper, plain, plot]);
+
+    // On a non-party creature, non-plot copper belongs to Backpack (not Money), so location_items keeps it.
+    let npc = g.stranger();
+    let npc_plot = g.loose("copper");
+    g.data(npc_plot).plot = true;
+    let npc_copper = g.loose("copper");
+    let npc_plain = g.loose("shield");
+    g.w.holdings_mut(npc).unwrap().inventory = vec![npc_plot, npc_copper, npc_plain];
+    assert_eq!(location_items(&g.w, npc), [npc_copper, npc_plain, npc_plot]);
 }
 
-/// When MoveAllItems is run on a creature or the party, the item script commands shall immediately move its backpack
-/// and plot items but not its copper, and on a placeable its copper too. [`ForScript_MoveAllItems` 0x00763570;
-/// `Inventory::CreateIterator` 0x00740530]
+/// When MoveAllItems is run on the party, the item script commands shall immediately leave its money copper behind; on
+/// a non-party creature or a placeable, copper is in the backpack/repository and moves too. [`ForScript_MoveAllItems`
+/// 0x00763570; `Inventory::Add` 0x00740950; `Inventory::CreateIterator` 0x00740530]
 #[test]
-fn move_all_items_leaves_an_inventorys_copper_and_moves_a_placeables() {
+fn move_all_items_leaves_party_money_copper_and_moves_npc_and_placeable_copper() {
     let mut g = Bench::new();
     for (kind, from) in holders(&mut g).into_iter().take(3) {
         let plain = put(&mut g, "sword", 1, from);
-        let copper = put(&mut g, "copper", 50, from);
+        let copper = put(&mut g, "sword", 50, from);
+        g.data(copper).base_item = crate::game::items::loot::COPPER;
         let to = g.chest();
         g.call(from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
         let moved_items = held(&g, to);
         assert!(moved_items.contains(&plain), "{kind:?}");
-        assert_eq!(moved_items.contains(&copper), kind == ObjectType::Placeable, "{kind:?}");
+        assert_eq!(moved_items.contains(&copper), kind != ObjectType::Party, "{kind:?}");
     }
 }
 

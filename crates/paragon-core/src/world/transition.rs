@@ -397,7 +397,6 @@ pub fn place_party(world: &mut World, area: u32, mut placing: PartyPlacing<'_>) 
     if !is_area || membership::get_party(world).is_none() {
         return Vec::new();
     }
-    let hero = world.hero();
     let controlled = selection::controlled(world.party_state());
     let mut plays = Vec::new();
     for m in membership::pool(world) {
@@ -434,7 +433,7 @@ pub fn place_party(world: &mut World, area: u32, mut placing: PartyPlacing<'_>) 
                     })
                 };
                 facing = Some(arrival.facing);
-            } else if m != hero {
+            } else {
                 // `creature->SetActive(0)` (slot 0x140, `CCCreature::SetActive` 0x006B5D90) before its `SetLocation`.
                 world.with_installed_tables(|game| crate::world::objects::script_commands::set_active(game, m, false));
             }
@@ -576,4 +575,44 @@ pub fn game_mode_loading_worker_hero_place(
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
     }
     written
+}
+
+#[cfg(test)]
+mod place_party_tests {
+    use super::*;
+    use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
+    use crate::world::state::object::ObjectType;
+
+    /// `GameModeLoading::PlaceParty` (0x006C73C0) deactivates every pool member not in the active party on an arrival
+    /// transition without exempting the hero (e.g. solo-companion sequences where the hero is out of the active party).
+    #[test]
+    fn place_party_deactivates_hero_when_hero_is_not_in_active_party() {
+        let mut w = World::default();
+        let old = w.add(ObjectType::Area, "old", "old", w.module(), Vec3::ZERO);
+        let new = w.add(ObjectType::Area, "new", "new", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.put_in_area(hero, old);
+        w.set_active(hero, true);
+
+        let rescuer = w.add(ObjectType::Creature, "rescuer", "rescuer", old, Vec3::ZERO);
+        set_follower_state(&mut w, rescuer, ACTIVE);
+        set_follower_state(&mut w, hero, AVAILABLE);
+        w.party_state_mut().selection.put(&[rescuer]);
+
+        assert!(w.activity(hero).unwrap().is_active());
+        assert!(!membership::in_party(&w, hero));
+
+        let arrival = Arrival {
+            at: Vec3::new(10.0, 20.0, 0.0),
+            ahead: Vec3::X,
+            facing: 0.0,
+        };
+        let mut no_safe = |_: &World, _: u32, _: Vec3| None;
+        let played = place_party(&mut w, new, PartyPlacing::Arrival(arrival, &mut no_safe));
+
+        assert_eq!(played, [rescuer]);
+        assert!(!w.activity(hero).unwrap().is_active());
+        assert_eq!(w.place(hero).unwrap().area, new);
+        assert!(w.activity(rescuer).unwrap().is_active());
+    }
 }

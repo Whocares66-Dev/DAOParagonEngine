@@ -80,8 +80,10 @@ pub struct CreatureProperties {
     definitions: Arc<Definitions>,
     /// Its own properties by id; empty until first written.
     own: Vec<Option<Property>>,
-    /// Its heroic properties by id less 1000; empty until first written.
+    /// Its heroic properties by id less 1000; populated only after `load_heroic_definitions` (0x007966D0).
     heroic: Vec<Option<Property>>,
+    /// Whether `load_heroic_definitions` has populated heroic stats and `delete_heroic` has not cleared them.
+    heroic_loaded: bool,
 }
 
 impl std::fmt::Debug for CreatureProperties {
@@ -104,6 +106,7 @@ impl CreatureProperties {
             definitions,
             own: Vec::new(),
             heroic: Vec::new(),
+            heroic_loaded: false,
         }
     }
 
@@ -113,6 +116,7 @@ impl CreatureProperties {
             definitions: Arc::new(Definitions::none()),
             own,
             heroic: Vec::new(),
+            heroic_loaded: false,
         }
     }
 
@@ -120,17 +124,28 @@ impl CreatureProperties {
         self.own
     }
 
+    pub(super) fn heroic_slice(&self) -> &[Option<Property>] {
+        &self.heroic
+    }
+
     /// The definitions installed later (the tables read after the creature was made): an unwritten list reads the new
-    /// prototypes; a written one takes the new prototypes' copies with the values it held read into them, as a save's
-    /// element is read, so each value keeps its id and takes its row's kind and limits.
+    /// prototypes; a written one takes the new prototypes' copies with only modified values read into them, as a save's
+    /// element is read, so unmodified slots keep their new row's default while modified values keep their id and take
+    /// their row's kind and limits.
     pub(crate) fn use_definitions(&mut self, definitions: Arc<Definitions>) {
-        for (list, written) in [(List::Own, &mut self.own), (List::Heroic, &mut self.heroic)] {
-            if written.is_empty() {
+        let heroic_loaded = self.heroic_loaded;
+        for (list, renew, written) in [
+            (List::Own, !self.own.is_empty(), &mut self.own),
+            (List::Heroic, heroic_loaded, &mut self.heroic),
+        ] {
+            if !renew {
                 continue;
             }
             let mut renewed = definitions.list(list).to_vec();
             for (index, (new, old)) in renewed.iter_mut().zip(written.iter()).enumerate() {
-                if let (Some(new), Some(old)) = (new, old) {
+                if let (Some(new), Some(old)) = (new, old)
+                    && old.is_modified()
+                {
                     // The values, not the regeneration ids: those are the new row's.
                     let values = SavedProperty {
                         regen: None,
@@ -161,15 +176,13 @@ impl CreatureProperties {
     }
 
     fn list(&self, list: List) -> &[Option<Property>] {
-        let written = match list {
+        match list {
+            List::Own if self.own.is_empty() => self.definitions.list(List::Own),
             List::Own => &self.own,
+            // Heroic stats (`+0x10`) exist only when loaded by `LoadHeroicDefinitions` (0x007966D0);
+            // `GetProperty` (0x00642E20) never falls back to shared prototypes for ids 1000..1999.
             List::Heroic => &self.heroic,
-            List::Party => return &[],
-        };
-        if written.is_empty() {
-            self.definitions.list(list)
-        } else {
-            written
+            List::Party => &[],
         }
     }
 
@@ -179,20 +192,21 @@ impl CreatureProperties {
         self.list(list).get(index)?.as_ref()
     }
 
-    /// The property an id names, the set's own copy taken first.
+    /// The property an id names, the set's own copy taken first for own properties.
     fn property_mut(&mut self, id: i32) -> Option<&mut Property> {
         let (list, index) = List::of(id)?;
-        // An id with no property is no write: the list is not copied for it.
-        self.list(list).get(index)?.as_ref()?;
-        let written = match list {
-            List::Own => &mut self.own,
-            List::Heroic => &mut self.heroic,
-            List::Party => return None,
-        };
-        if written.is_empty() {
-            *written = self.definitions.list(list).to_vec();
+        match list {
+            List::Own => {
+                // An id with no property is no write: the list is not copied for it.
+                self.list(List::Own).get(index)?.as_ref()?;
+                if self.own.is_empty() {
+                    self.own = self.definitions.list(List::Own).to_vec();
+                }
+                self.own.get_mut(index)?.as_mut()
+            }
+            List::Heroic => self.heroic.get_mut(index)?.as_mut(),
+            List::Party => None,
         }
-        written.get_mut(index)?.as_mut()
     }
 
     /// An attribute's total for the formulas: 0 for one the set lacks.
@@ -285,7 +299,8 @@ impl CreatureProperties {
     /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0) as the creature joins the party pool: its heroic
     /// properties made from HeroicStats' rows, where it has none.
     pub(crate) fn load_heroic_definitions(&mut self) {
-        if self.heroic.is_empty() {
+        if !self.heroic_loaded {
+            self.heroic_loaded = true;
             self.heroic = self.definitions.list(List::Heroic).to_vec();
         }
     }
@@ -354,6 +369,7 @@ impl CreatureProperties {
 
     /// `DeleteHeroicStatList` (0x00796FF0): the heroic properties dropped; a later join makes them anew.
     pub(crate) fn delete_heroic(&mut self) {
+        self.heroic_loaded = false;
         self.heroic.clear();
     }
 

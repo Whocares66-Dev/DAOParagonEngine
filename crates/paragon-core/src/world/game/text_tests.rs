@@ -259,7 +259,9 @@ fn to_string_0x00668f30_writes_an_int_as_signed_decimal() {
 }
 
 /// ToString 0x00668F30 pushes the CCObject tag (0x00669037), "OBJECT_INVALID" if the
-/// cast fails (0x0066902C), or an empty string when the id names nothing (0x0066901F).
+/// cast fails (0x0066902C), or an empty string when the id names nothing (0x0066901F): the
+/// party is no entry of the game object array `GetGameObjectById` (0x005D5840) looks in, so
+/// its id names nothing there.
 #[test]
 fn to_string_distinguishes_object_tags_from_failed_casts_and_missing_ids() {
     let (mut w, area) = world();
@@ -271,7 +273,7 @@ fn to_string_distinguishes_object_tags_from_failed_casts_and_missing_ids() {
         (p, "chest_02"),
         (w.module(), "OBJECT_INVALID"),
         (area, "OBJECT_INVALID"),
-        (w.party(), "OBJECT_INVALID"),
+        (w.party(), ""),
         (w.module() + 1000, ""),
         (OBJECT_INVALID, ""),
     ] {

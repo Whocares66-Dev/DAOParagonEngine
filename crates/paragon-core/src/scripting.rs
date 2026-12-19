@@ -3,7 +3,7 @@
 
 pub mod commands;
 #[cfg(test)]
-mod contract_tests;
+pub(crate) mod contract_tests;
 pub mod decode;
 pub mod delivery;
 pub mod event_types;

@@ -40,12 +40,35 @@ pub(super) fn wait_answer(world: &World, object: u32, entry: &mut Entry, ms: i32
     if entry.length_ms == 0 {
         entry.length_ms = ms;
     }
-    if world.creature_dead(object) {
+    if world.is_dead(object) {
         return Answer::Failed(FAILED);
     }
     if entry.remaining_ms() >= 1 {
         Answer::GoingOn
     } else {
         Answer::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    /// `CSSubActionHandler::Wait` (0x007A20C0) calls `CCObject::ForScript_IsDead` (0x00695300), so a dead placeable
+    /// fails with -1 while a living placeable counts down normally.
+    #[test]
+    fn wait_fails_for_dead_placeable_and_runs_for_living_placeable() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let mut entry = Entry::wait(500);
+        assert_eq!(wait_answer(&w, p, &mut entry, 500), Answer::Failed(FAILED));
+        w.placeable_mut(p).unwrap().durability.health = 10;
+        let mut entry = Entry::wait(500);
+        assert_eq!(wait_answer(&w, p, &mut entry, 500), Answer::GoingOn);
+        entry.spent_ms = 500;
+        assert_eq!(wait_answer(&w, p, &mut entry, 500), Answer::Done);
     }
 }

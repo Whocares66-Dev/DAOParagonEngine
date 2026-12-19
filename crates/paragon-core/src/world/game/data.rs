@@ -289,6 +289,15 @@ pub trait Data {
     fn string(&self, _id: i32) -> Option<String> {
         None
     }
+    /// The talk tables [`Data::string`] reads ordered for a leader of that gender, at once, as the exe's one table is
+    /// inside `ForScript_SetPartyLeader` (0x00636180) and `CCCreature::SetGender` (0x006A68C0): each call is one
+    /// `CTlkTable::SetGender` (0x004E5CF0), which moves that gender's tables to the front again whatever the order was,
+    /// so a caller makes it once for each call the exe makes. Answers whether the tables were ordered: false for a host
+    /// with no talk tables, whose caller then tells the call ([`crate::game::party::TalkGender`]) for whoever holds
+    /// them.
+    fn set_talk_gender(&self, _female: bool) -> bool {
+        false
+    }
     /// How many rows a table has (`GetM2DARows`).
     fn m2da_rows(&self, _table: i32, _file: &str) -> Option<i32> {
         None

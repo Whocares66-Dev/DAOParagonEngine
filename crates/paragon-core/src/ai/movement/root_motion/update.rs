@@ -65,11 +65,7 @@ impl<C: GobClip> RootMotion<C> {
         let step = root_motion_update(ms, self.rate * self.time_scale)?;
         self.time_ms += step.step_ms;
         if !self.runs() {
-            return Some(Pose {
-                place: None,
-                orientation: None,
-                ended: false,
-            });
+            return None;
         }
         if let Some(target) = self.target {
             self.place = lerp_toward(self.place, target, step.lerp_ms, self.time_ms, self.end_ms);
@@ -78,6 +74,9 @@ impl<C: GobClip> RootMotion<C> {
             self.base = lerp_yaw(self.base, yaw, step.lerp_ms, self.time_ms, self.end_ms);
         }
         let Some(clip) = self.clip.as_ref() else {
+            if self.target.is_none() && self.target_yaw.is_none() {
+                return None;
+            }
             return Some(Pose {
                 place: self.target.map(|_| self.place),
                 orientation: self.target_yaw.map(|_| self.base.y_axis()),

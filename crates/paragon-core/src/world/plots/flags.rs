@@ -164,12 +164,131 @@ fn run_plot_script(
 /// `after == count + 1` and the cell's tag Int; more cells are cut with no value), else [`NO_ANSWER`]. The event is
 /// the caller's current one for the run, where `GetCurrentEvent` reads it.
 fn run_for_answer(game: &mut Game<'_>, name: &str, caller: u32, event: EventData) -> Result<i32, String> {
-    let scripts = game.scripts.as_deref_mut().ok_or("no scripts to run")?;
-    let stem = crate::scripting::commands::script_stem(name);
-    let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
-    crate::scripting::delivery::nested(game, Some(event.clone()), |inner| {
-        crate::scripting::events::run_event_for_answer(inner, &script, caller, event)
+    game.with_scripts(|game| -> Result<i32, String> {
+        let scripts = game.scripts.as_deref_mut().ok_or("no scripts to run")?;
+        let stem = crate::scripting::commands::script_stem(name);
+        let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
+        crate::scripting::delivery::nested(game, Some(event.clone()), |inner| {
+            crate::scripting::events::run_event_for_answer(inner, &script, stem, caller, event)
+        })
+        .map(|answer| answer.unwrap_or(NO_ANSWER))
+        .map_err(|error| error.to_string())
     })
-    .map(|answer| answer.unwrap_or(NO_ANSWER))
-    .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{GET_PLOT, SET_PLOT, plot_flag, set_plot_flag};
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_CURRENT_SCRIPT_NAME, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_STRING,
+    };
+    use crate::scripting::contract_tests::{action, i, s};
+    use crate::scripting::delivery::ScriptHost;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::game::Data;
+    use crate::world::plots::plot::{PlotData, PlotFile, PlotFlagData};
+
+    /// `PlotManager::RunPlotScript` (`0x0075BEA0`): when `game.scripts` is `None` (`World::with_installed_tables`),
+    /// `plot_flag` and `set_plot_flag` fall back to the world's installed `ScriptHost` and preserve script name casing.
+    #[test]
+    fn plot_flag_and_set_plot_flag_use_installed_script_host_when_game_scripts_is_none() {
+        struct PlotScripts(Arc<Script>);
+
+        impl Scripts for PlotScripts {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                name.eq_ignore_ascii_case(&self.0.name).then(|| Arc::clone(&self.0))
+            }
+        }
+
+        struct Host(Arc<Script>);
+
+        impl ScriptHost for Host {
+            fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+                let mut scripts = PlotScripts(Arc::clone(&self.0));
+                run(&mut scripts, &crate::game::NO_TABLES);
+            }
+        }
+
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.script_state_mut(hero)
+            .unwrap()
+            .locals
+            .ints
+            .declare("event_kind".into(), 0);
+        w.script_state_mut(hero)
+            .unwrap()
+            .locals
+            .strings
+            .declare("script_name".into(), String::new());
+        w.plots_mut().manager.load_plot_resources([PlotFile {
+            resource: "plt_test_plot.plo".into(),
+            plot: Arc::new(PlotData {
+                guid: "TESTGUID".into(),
+                resref: "test_plot".into(),
+                name: u32::MAX,
+                script: "MyPlotScript".into(),
+                flags: vec![
+                    PlotFlagData {
+                        id: 1,
+                        name: "STORED_1".into(),
+                        journal: u32::MAX,
+                        ..Default::default()
+                    },
+                    PlotFlagData {
+                        id: 128,
+                        name: "DEFINED_128".into(),
+                        journal: u32::MAX,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+        }]);
+
+        let plot_script = Arc::new(Script::assemble(
+            "myplotscript",
+            vec![
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_TYPE, 1),
+                s("event_kind"),
+                Op::SelfObject,
+                action(SET_LOCAL_INT, 3),
+                action(GET_CURRENT_SCRIPT_NAME, 0),
+                s("script_name"),
+                Op::SelfObject,
+                action(SET_LOCAL_STRING, 3),
+                i(0), // return FALSE for defined flag read
+                Op::Retn,
+            ],
+        ));
+        w.set_script_host(Arc::new(Host(plot_script)));
+
+        let defined = w.with_installed_tables(|game| plot_flag(game, "test_plot", 128, OBJECT_INVALID, false));
+        assert!(!defined, "defined flag must run script via ScriptHost and return false");
+        assert_eq!(
+            w.script_state(hero).unwrap().locals.ints.get("event_kind").copied(),
+            Some(GET_PLOT)
+        );
+        assert_eq!(
+            w.script_state(hero)
+                .unwrap()
+                .locals
+                .strings
+                .get("script_name")
+                .map(String::as_str),
+            Some("MyPlotScript")
+        );
+
+        w.with_installed_tables(|game| set_plot_flag(game, "test_plot", 1, true, OBJECT_INVALID, true));
+        assert_eq!(
+            w.script_state(hero).unwrap().locals.ints.get("event_kind").copied(),
+            Some(SET_PLOT)
+        );
+        assert!(w.with_installed_tables(|game| plot_flag(game, "test_plot", 1, OBJECT_INVALID, false)));
+    }
 }

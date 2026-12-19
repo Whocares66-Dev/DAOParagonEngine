@@ -38,23 +38,17 @@ impl Functions<'_> {
     // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_name(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
-        // The talk table's text of the name's strref, where it has one with text.
-        let text = |x: &crate::world::state::object::Object| {
-            let strref = x.name.strref.filter(|&id| id >= 0);
-            strref.and_then(|id| self.game.tables.string(id))
-        };
         // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
         // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
         // none of them (the party, an id naming nothing) leaves the empty string the handler began with
         // (0x0066BBDA).
         let name = match self.game.world.get(o) {
-            // `LocString::GetText` of the name attribute (+0xD4, at 0x0066BC33): its text (SetName's, or a text the
-            // template's LocName held), else the talk table's text of its strref (the template's LocName as
-            // `CCObject::ReadFields` 0x0069AAD0 reads it, or SetLocName's), else "" (`LocString::Resolve` 0x004D1D50
-            // finding no string): [`TlkString::get_text`](crate::world::state::object::TlkString::get_text).
-            Some(x) if x.kind.is_object() => x.name.get_text(|id| self.game.tables.string(id as i32)),
-            // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
-            Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
+            // `LocString::GetText` of the name attribute (`CCObject` +0xD4 at 0x0066BC33, `CCArea::areaName` +0x158 at
+            // 0x0066BC58): inline literal text first, else talk-table lookup of strref, else ""
+            // ([`TlkString::get_text`](crate::world::state::object::TlkString::get_text)).
+            Some(x) if x.kind.is_object() || x.kind == ObjectType::Area => {
+                x.name.get_text(|id| self.game.tables.string(id as i32))
+            }
             // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
             Some(x) if x.kind == ObjectType::Module => self.game.world.module_lists().module_name.clone(),
             _ => String::new(),
@@ -154,5 +148,33 @@ impl Functions<'_> {
             life::set_property(&mut self.game, o, property, kind, value);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::scripting::commands::names::GET_NAME;
+    use crate::scripting::value::Value::{Object as O, String as S};
+    use crate::test_support::{Strings, call_with_data, world};
+    use std::sync::Arc;
+
+    /// `GetName` (0x0066BBA0) calls `LocString::GetText` on `CCArea::areaName`, returning inline text when set and
+    /// falling back to the talk-table strref otherwise.
+    #[test]
+    fn get_name_returns_inline_text_and_strref_for_area() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let strings = Strings::default().string(43, "Lothering");
+
+        w.get_mut(area).unwrap().name.strref = Some(43);
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_NAME, &[O(area)], 1);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [S(Arc::from("Lothering"))]);
+
+        w.get_mut(area).unwrap().name.text = Some("Custom Keep".into());
+        w.get_mut(area).unwrap().name.strref = Some(-1);
+        let (ran, stack) = call_with_data(&mut w, Some(&strings), hero, GET_NAME, &[O(area)], 1);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [S(Arc::from("Custom Keep"))]);
     }
 }

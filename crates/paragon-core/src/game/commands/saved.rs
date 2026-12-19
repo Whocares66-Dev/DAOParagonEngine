@@ -3,14 +3,14 @@
 //! 0x00744DF0, the block by `CDataArrays::WriteToSave` 0x00A5AA60 and `CDataArrays::ReadFromSave` 0x00A5BAD0, each
 //! array whole and by index; DAOLib dev/script_commands/commands.md). The script world keeps a command as its
 //! constructors make it ([`CommandData`]), which differs for a few kinds: an animation's ints are the script's
-//! arguments in their order. Its objects and vectors are the block's as they are.
+//! arguments in their order. Its objects, vectors and quaternions are the block's as they are.
 //!
 //! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's commands
 //! and action queue only on a saved game's load, not when an area comes back from the kept list. The restore
 //! (0x00744DF0, 0x00747100) puts the queue back in order and the command under way as the current one with its
 //! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
-use super::animation::{BLEND_CODE_INSTANT, PlayingAnimation};
+use super::animation::{BLEND_CODE_INSTANT, BLOCK_BLEND_FOLLOW_ON, PlayingAnimation};
 use super::{ATTACK, CommandData, FLY, JUMP_TO_LOCATION, PLAY_ANIMATION, Subaction, USE_ABILITY};
 use crate::game::combat::modal::TREE_KIND_INT;
 use crate::game::data_arrays::{DataArrays, Lists};
@@ -33,42 +33,64 @@ impl CommandData {
     /// 0x0066F080: `CDataArrays::SetVector(1, ..)` at 0x0066F1D2), which the save writes and reads back raw, and none
     /// where the move had none ([`CommandData::location`]); a jump's object 0 its area (0x00670010).
     pub fn from_saved(c: &SavedCommand) -> Self {
-        let d = &c.data;
-        let int = |i: usize| d.ints().get(i).copied().unwrap_or(0);
-        let flag = |i: usize| d.flags().get(i).is_some_and(|b| *b != 0);
+        // The block taken apart once: each list is the command's as it is, but for the ints and floats a kind keeps
+        // its own way.
+        let Lists {
+            ints: saved_ints,
+            floats,
+            flags,
+            objects,
+            strings,
+            vectors,
+            quaternions,
+        } = c.data.to_lists();
         let kind = i32::from(c.kind);
+        let ints = match kind {
+            PLAY_ANIMATION => {
+                let int = |i: usize| saved_ints.get(i).copied().unwrap_or(0);
+                let mut ints = vec![
+                    int(0),
+                    int(2),
+                    i32::from(flags.get(4).is_some_and(|b| *b != 0)),
+                    i32::from(int(7) != BLEND_CODE_INSTANT),
+                ];
+                let follow_on = int(7) == BLOCK_BLEND_FOLLOW_ON;
+                let extended = follow_on
+                    || int(4) != 0
+                    || int(5) != 0
+                    || int(1) != 0
+                    || strings.first().is_some_and(|name| !name.is_empty());
+                if extended {
+                    // Preserve explicit next (int 4), lead time (int 5), tree kind (int 1),
+                    // and follow-on blend (int 7 == 1).
+                    ints.extend([int(4), int(5), int(1)]);
+                    if follow_on {
+                        ints.push(BLOCK_BLEND_FOLLOW_ON);
+                    }
+                }
+                ints
+            }
+            ATTACK => vec![saved_ints.get(2).copied().unwrap_or(0)],
+            USE_ABILITY if saved_ints.is_empty() => vec![0],
+            _ => saved_ints,
+        };
         Self {
             kind,
-            ints: match kind {
-                PLAY_ANIMATION => {
-                    let mut ints = vec![
-                        int(0),
-                        int(2),
-                        i32::from(flag(4)),
-                        i32::from(int(7) != BLEND_CODE_INSTANT),
-                    ];
-                    if d.strings().first().is_some_and(|name| !name.is_empty()) {
-                        // Tree changes use the extended animation layout, with the kind after next and lead.
-                        ints.extend([int(4), int(5), int(1)]);
-                    }
-                    ints
-                }
-                ATTACK => vec![int(2)],
-                USE_ABILITY if d.ints().is_empty() => vec![0],
-                _ => d.ints().to_vec(),
-            },
+            ints,
             floats: match kind {
-                USE_ABILITY if d.floats().is_empty() => vec![-1.0],
-                _ => d.floats().to_vec(),
+                USE_ABILITY if floats.is_empty() => vec![-1.0],
+                _ => floats,
             },
-            objects: d.objects().to_vec(),
-            strings: d.strings().to_vec(),
-            flags: d.flags().iter().map(|b| *b != 0).collect(),
+            objects,
+            strings,
+            flags: flags.iter().map(|b| *b != 0).collect(),
             is_static: c.is_static,
             // The record's player-issued word, field 0x4156 where the save has it (`Command::Read` 0x00744DF0, read at
             // 0x00744E6C).
             player_issued: c.player_issued,
-            vectors: d.vectors().to_vec(),
+            vectors,
+            // `CDataArrays::ReadFromSave` (0x00A5BAD0) reads the quaternion list with the rest of the block.
+            quaternions,
             ..Self::default()
         }
     }
@@ -103,7 +125,12 @@ impl CommandData {
                 ints: self.with_saved_ints(<[i32]>::to_vec),
                 floats: self.saved_floats().to_vec(),
                 flags: if self.kind == PLAY_ANIMATION {
-                    vec![0, 0, 0, 0, i32::from(self.int(2) != 0)]
+                    let mut flags: Vec<i32> = self.flags.iter().map(|b| i32::from(*b)).collect();
+                    if flags.len() < 5 {
+                        flags.resize(5, 0);
+                    }
+                    flags[4] = i32::from(self.int(2) != 0);
+                    flags
                 } else {
                     self.flags.iter().map(|b| i32::from(*b)).collect()
                 },
@@ -115,7 +142,8 @@ impl CommandData {
                     USE_ABILITY if self.vectors.is_empty() => vec![Vec3::ZERO],
                     _ => self.vectors.clone(),
                 },
-                ..Lists::default()
+                // `CDataArrays::WriteToSave` (0x00A5AA60) writes the quaternion list with the rest of the block.
+                quaternions: self.quaternions.clone(),
             }),
         }
     }
@@ -171,5 +199,83 @@ impl World {
             live(object, current).unwrap_or_else(|| o.sub_actions.saved(current))
         };
         (queue, Some(current.to_saved()), Some(subs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::commands::animation::block_ints;
+
+    /// Saved queued `PLAY_ANIMATION` commands must round-trip explicit next (int 4), lead time (int 5), tree kind
+    /// (int 1), follow-on blend (int 7 == 1), and extra flags (e.g. flag 3 cut and flag 7 uninterruptible).
+    #[test]
+    fn play_animation_saved_round_trips_extended_ints_and_flags() {
+        // Idle twitch style: int 5 (lead) = 400 ms, empty string.
+        let saved_lead = SavedCommand {
+            kind: PLAY_ANIMATION as u8,
+            data: DataArrays::from(Lists {
+                ints: vec![640, 0, -1, 0, 120, 400, 0, 0],
+                flags: vec![0, 0, 0, 1, 1, 0, 0, 1],
+                ..Lists::default()
+            }),
+            ..SavedCommand::default()
+        };
+        let loaded = CommandData::from_saved(&saved_lead);
+        let play = PlayingAnimation::new(&loaded);
+        assert_eq!(play.lead(), 400);
+        let resaved = loaded.to_saved();
+        assert_eq!(resaved.data.ints(), [640, 0, -1, 0, 120, 400, 0, 0]);
+        assert_eq!(resaved.data.flags(), [0, 0, 0, 1, 1, 0, 0, 1]);
+
+        // Block follow-on blend (int 7 == BLOCK_BLEND_FOLLOW_ON == 1).
+        let block = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: block_ints(181, 1, BLOCK_BLEND_FOLLOW_ON),
+            flags: vec![false, false, false, true, false, false, false, true],
+            ..CommandData::default()
+        };
+        let saved_block = block.to_saved();
+        assert_eq!(saved_block.data.ints(), [181, 1, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]);
+        assert_eq!(saved_block.data.flags(), [0, 0, 0, 1, 0, 0, 0, 1]);
+        let round_tripped = CommandData::from_saved(&saved_block).to_saved();
+        assert_eq!(round_tripped, saved_block);
+    }
+
+    /// `Command::Read` (0x00744DF0) and `Command::Write` (0x007439C0) hand the whole parameter block to
+    /// `CDataArrays::ReadFromSave` (0x00A5BAD0) and `WriteToSave` (0x00A5AA60), whose seventh list is the quaternions:
+    /// a saved command's come back in a load and go out again in the next save, in their order and component for
+    /// component (a negative zero kept), whatever the command's kind does with its ints.
+    #[test]
+    fn a_saved_commands_quaternions_survive_a_load_and_the_next_save() {
+        use crate::game::commands::WAIT;
+        use crate::math::Quat;
+        let quaternions = vec![
+            Quat::from_array([0.0, -0.0, 0.5, 0.5]),
+            Quat::from_array([0.0, 0.0, 0.0, 1.0]),
+        ];
+        for kind in [WAIT, PLAY_ANIMATION, ATTACK, USE_ABILITY, FLY] {
+            let saved = SavedCommand {
+                kind: kind as u8,
+                data: DataArrays::from(Lists {
+                    quaternions: quaternions.clone(),
+                    ..Lists::default()
+                }),
+                ..SavedCommand::default()
+            };
+            let loaded = CommandData::from_saved(&saved);
+            assert_eq!(loaded.quaternions, quaternions, "kind {kind}: loaded");
+            let resaved = loaded.to_saved().data.to_lists().quaternions;
+            assert_eq!(resaved, quaternions, "kind {kind}: saved again");
+            assert_eq!(
+                resaved[0].y.to_bits(),
+                (-0.0_f32).to_bits(),
+                "kind {kind}: the sign of a zero"
+            );
+        }
+        // A command made in play has none, and writes none.
+        let made = crate::game::commands::command_wait(1.0);
+        assert!(made.quaternions.is_empty());
+        assert!(made.to_saved().data.to_lists().quaternions.is_empty());
     }
 }

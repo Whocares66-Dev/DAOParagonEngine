@@ -34,7 +34,7 @@ fn top_shown(effects: &EffectList) -> Option<&EffectData> {
     effects
         .list
         .iter()
-        .filter(|e| !e.invalid && e.kind != TYPE_DEATH)
+        .filter(|e| !e.invalid)
         .filter_map(|e| {
             // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
             let priority = animation_priority(e); // 0x006977E9, as `QueueEffectAnimation` ranks them
@@ -42,6 +42,7 @@ fn top_shown(effects: &EffectList) -> Option<&EffectData> {
         })
         .max_by_key(|(priority, _)| *priority)
         .map(|(_, e)| e)
+        .filter(|e| e.kind != TYPE_DEATH)
 }
 
 /// The row sub-action 51 starts the top effect's pose with (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, at

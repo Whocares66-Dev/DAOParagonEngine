@@ -123,17 +123,27 @@ pub fn pick_target_hook(result: i32, roll: impl FnOnce() -> u32) -> u32 {
 /// `CProjectileManager::StartProjectile` (0x00679B10), at the end of a projectile's load (`ProjectileInitTask::Execute`
 /// 0x00679BE0 takes the id out of the loading set, lets go the cache entry and calls it; the load on a worker thread is
 /// `ProjectileLoadTask::Execute` 0x00679720, which Paragon has no use for): the hook of its target it sticks to
-/// (+0x4A8), none (0, the constructor's) for a projectile made with no target (+0x4C0 -1), else [`pick_target_hook`] of
-/// its attack record's result. A shot's record is its shooter's main hand's; an ability's is the constructor's, result
-/// 0, so its hook is one of the ten by `rand() % 10`. The `fromAbility` branch before the pick takes the cast record's
-/// own hook (+0x40) where it is not 0, and it never is: only the record's constructor, `Reset` and copy write it, each
-/// with 0, so the branch is dead. The start runs at once, a projectile's model being loaded with it (`AddProjectile`
-/// 0x00679EA0's synchronous path).
-pub fn start_hook(target: u32, result: i32, roll: impl FnOnce() -> u32) -> u32 {
+/// (+0x4A8), none (0, the constructor's) for a projectile made with no target (+0x4C0 -1); else for an ability
+/// projectile whose cast record carries a non-zero target hook (+0x40, written by `SetAbilityResult` 0x0065E050), that
+/// hook directly without calling `rand()`; else [`pick_target_hook`] of its attack record's result. A shot's record is
+/// its shooter's main hand's; an ability's is the constructor's, result 0, so a zero cast-record hook picks one of the
+/// ten by `rand() % 10`. The start runs at once, a projectile's model being loaded with it (`AddProjectile` 0x00679EA0's
+/// synchronous path).
+pub fn start_hook_with_ability(target: u32, ability_hook: Option<i32>, result: i32, roll: impl FnOnce() -> u32) -> u32 {
     if target == crate::scripting::value::OBJECT_INVALID {
         return 0;
     }
+    if let Some(hook) = ability_hook
+        && hook != 0
+    {
+        return hook as u32;
+    }
     pick_target_hook(result, roll)
+}
+
+/// Part of `CProjectileManager::StartProjectile` (0x00679B10): [`start_hook_with_ability`] with no cast-record hook.
+pub fn start_hook(target: u32, result: i32, roll: impl FnOnce() -> u32) -> u32 {
+    start_hook_with_ability(target, None, result, roll)
 }
 
 #[cfg(test)]
@@ -141,7 +151,60 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::delivery;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;
+
+    /// `CProjectileManager::StartProjectile` (0x00679B10): a missing target returns 0 without rolling even when an
+    /// ability cast record names a hook; a non-zero ability cast hook is returned directly without rolling; a zero or
+    /// absent ability hook falls through to [`pick_target_hook`].
+    #[test]
+    fn start_hook_with_ability_uses_nonzero_cast_record_hook_without_rolling() {
+        assert_eq!(
+            start_hook_with_ability(OBJECT_INVALID, Some(14), 0, || panic!("no roll with no target")),
+            0
+        );
+        assert_eq!(
+            start_hook_with_ability(7, Some(14), 0, || panic!("no roll with explicit ability hook")),
+            14
+        );
+        assert_eq!(start_hook_with_ability(7, Some(0), 0, || 13), 4);
+        assert_eq!(start_hook_with_ability(7, None, 0, || 13), 4);
+    }
+
+    /// `SetAbilityResult` (0x0065E050) -> `CProjectileManager::StartProjectile` (0x00679B10): an ability projectile
+    /// whose cast record has a non-zero `projectile_target` takes that hook without consuming CRT `rand()`; a zero
+    /// `projectile_target` falls back to `PickTargetHook`.
+    #[test]
+    fn loaded_ability_projectile_takes_cast_record_target_hook_without_rolling() {
+        const ABILITY: i32 = 10001;
+        let tables = crate::test_support::Tables {
+            ints: &[(crate::tables::abi_base::ID, "Projectile", ABILITY, 1)],
+            ..crate::test_support::Tables::NONE
+        };
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let caster = world.add(ObjectType::Creature, "caster", "caster", area, Vec3::ZERO);
+        let target = world.add(ObjectType::Creature, "target", "target", area, Vec3::X);
+
+        world.creature_mut(caster).unwrap().cast.projectile_target = 14;
+        let before = *world.random();
+        let id = projectiles::load_projectile(&mut world, &tables, caster, target, Vec3::ZERO, Some(ABILITY))
+            .expect("ability projectile");
+        assert_eq!(world.projectile(id).unwrap().hook, 14);
+        assert_eq!(
+            *world.random(),
+            before,
+            "explicit cast hook must not draw from CRT rand"
+        );
+
+        world.creature_mut(caster).unwrap().cast.projectile_target = 0;
+        let mut expected = *world.random();
+        let roll = expected.crt_rand();
+        let id = projectiles::load_projectile(&mut world, &tables, caster, target, Vec3::ZERO, Some(ABILITY))
+            .expect("ability projectile");
+        assert_eq!(world.projectile(id).unwrap().hook, pick_target_hook(0, || roll));
+        assert_eq!(*world.random(), expected, "zero cast hook must roll via PickTargetHook");
+    }
 
     /// The manager (0x00679D20) must finish the current pass when an update removes a projectile.
     #[test]

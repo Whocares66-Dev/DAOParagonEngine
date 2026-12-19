@@ -26,7 +26,8 @@ pub enum CursorClip {
 
 /// The platform's cursor clip state (`Eclipse::PlatformWin32`): `full_screen`, the +0x5F byte that `CreateMainWindow`
 /// (0x00416760, 0x00416854) copies from the client options' +0x410, `VideoOptions.FullScreen` (its name given at
-/// `CClientOptions::CClientOptions` 0x005E7DD0); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets
+/// `CClientOptions::CClientOptions` 0x005E7DD0), and that each display mode change writes again
+/// (`SetPendingDisplayMode` 0x00413D70); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets
 /// and `UnclipCursor` (0x004139A0) clears. The cursor held by the orbit (the platform's +0x5E, set by slot 13
 /// 0x00414630) is the camera's `cursor_held`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -145,8 +146,11 @@ impl Platform {
 ///   closed), and `DefWindowProcW` for the rest.
 /// - Alt+Enter (WM_SYSKEYUP 0x105 with VK_RETURN, 0x00414E76-0x00414EE4): `VideoOptions.FullScreen` (+0x410) turned
 ///   over and `CommitOptionsMessage` sent to the client options: `panels::options::Options::toggle_full_screen` and
-///   `commit_options_message`, from the app's ui/options_menu.rs. The platform's +0x5F ([`Platform::full_screen`]) is
-///   not written by it: `CreateMainWindow` copies the option once (0x00416854).
+///   `commit_options_message`, from the app's ui/options_menu.rs. The handler writes no +0x5F
+///   ([`Platform::full_screen`]) itself; the display mode change the commit asks for does, as every one does:
+///   `SetPendingDisplayMode` (0x00413D70) stores `!windowed` there and `ApplyPendingDisplayMode` (0x00413CB0) clips the
+///   cursor to the window or lets it go by it. The app's ui/options_menu.rs does both where it takes the options'
+///   display change, so the byte follows the mode live; `CreateMainWindow`'s copy (0x00416854) is its start value.
 ///
 /// Left, each for its reason:
 ///

@@ -424,6 +424,38 @@ fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
     assert_eq!(ringed(&g), 0, "lifted in steps to a floor at 0");
 }
 
+/// `Pathfinding::World::StampCreature` (0x00A469C0): when a cell's 2-bit ring counter is already saturated at `3`
+/// (`CellRingCounter < 3` at 0x00A46BF3..0x00A46BFB), a 4th+ overlapping stamp neither modifies the counter nor
+/// records the cell, so lifting it leaves the first 3 creatures' crowd-avoidance rings intact.
+#[test]
+fn lifting_a_fourth_overlapping_stamp_keeps_saturated_ring_counters_intact() {
+    for (name, stamp) in [
+        ("hard ring", at(5.25, 5.25, 0.0)),
+        ("soft footprint", soft(at(5.25, 5.25, 0.0))),
+    ] {
+        let mut g = ones();
+        for id in 1..=5 {
+            g.place_creature(id, stamp);
+        }
+        assert_eq!(g.ring_of(10, 11), RING_MOST, "{name}: saturated at 3");
+        // Lifting the 4th and 5th creatures (which never incremented the saturated cell) must leave counter at 3.
+        g.lift_creature(5);
+        g.lift_creature(4);
+        assert_eq!(
+            g.ring_of(10, 11),
+            RING_MOST,
+            "{name}: lifting saturated stamps must not wipe overlapping rings"
+        );
+        // Lifting creatures 3, 2, 1 steps down 2 -> 1 -> 0.
+        g.lift_creature(3);
+        assert_eq!(g.ring_of(10, 11), 2, "{name}");
+        g.lift_creature(2);
+        assert_eq!(g.ring_of(10, 11), 1, "{name}");
+        g.lift_creature(1);
+        assert_eq!(g.ring_of(10, 11), 0, "{name}");
+    }
+}
+
 /// When a stamp is lifted, the walk grid shall take it back as placed, at the radius then: cores still 5 or 6 to kind
 /// 1, counters down one to 0. [LiftObstacle 0x00A627D0: 0x00A627DD, 0x00A627E5, PUSH 1 at 0x00A62808; StampCreature
 /// 0x00A46C74; RemoveRingCounter 0x00A491F0; a creature with no stamp lifts nothing]
@@ -1015,4 +1047,71 @@ fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupti
         neighbor_only,
         "lifting shapeshifted creature preserves neighbor's grid cells byte-for-byte"
     );
+}
+
+/// `SEffectsHolder::OnDeath` (0x006B3620) lifts the obstacle once when `SimulateDeath` is applied (unless
+/// `DecayBehaviour == 2`), while `CCCreature::PlaceObstacle` (0x006A3BC0) gates only on `!IsDead() && active`
+/// (`CCCreature::IsDead` 0x006A3660 checks `health <= 0` alone).
+#[test]
+fn simulate_death_lifts_once_and_allows_subsequent_place_obstacle_while_alive() {
+    use crate::ai::movement::creature_stamps::place_current_obstacle;
+    use crate::game::effects::EffectData;
+    use crate::game::effects::death::{TYPE_SIMULATE_DEATH, on_death};
+
+    let (mut w, c, area) = alive_in_its_area();
+    let mut sync = StampSync::default();
+    let decays = Decay(DECAYS);
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &decays, &[c]), 1);
+    assert!(stamp_of(&w, area, c).is_some());
+
+    // Applying SimulateDeath fires the death hook and lifts the obstacle once.
+    w.effects_mut(c).unwrap().push(EffectData {
+        id: 900,
+        kind: TYPE_SIMULATE_DEATH,
+        ..Default::default()
+    });
+    on_death(&mut w, &decays, c);
+    assert!(
+        stamp_of(&w, area, c).is_none(),
+        "death hook lifts SimulateDeath obstacle"
+    );
+
+    // Steady frame sync while the creature stays put keeps it unstamped.
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &decays, &[c]), 0);
+    assert!(stamp_of(&w, area, c).is_none());
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &decays, &[c]), 0);
+    assert!(stamp_of(&w, area, c).is_none());
+
+    // A subsequent PlaceObstacle event (moving while still alive with health > 0) re-places the stamp!
+    let moved = Vec3::new(6.0, 5.0, 0.0);
+    w.place_mut(c).unwrap().position = moved;
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &decays, &[c]), 1);
+    assert_eq!(stamp_of(&w, area, c).map(|s| s.position), Some(moved.xy()));
+
+    // Direct world-pass PlaceObstacle (e.g. SetActive(true) / SetPosition / SetGhost) also succeeds while alive.
+    w.walk_grid_of_mut(c).unwrap().lift_creature(c);
+    place_current_obstacle(&mut w, &decays, c, None);
+    assert_eq!(stamp_of(&w, area, c).map(|s| s.position), Some(moved.xy()));
+
+    // Once truly dead (health <= 0), PlaceObstacle refuses to place and sync lifts it.
+    crate::test_support::set_health(&mut w, c, 0.0);
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &decays, &[c]), 0);
+    assert!(stamp_of(&w, area, c).is_none());
+    place_current_obstacle(&mut w, &decays, c, None);
+    assert!(stamp_of(&w, area, c).is_none());
+
+    // DecayBehaviour 2 keeps its stamp when SimulateDeath triggers on_death, and moves it on a later move.
+    let (mut w2, c2, area2) = alive_in_its_area();
+    let mut sync2 = StampSync::default();
+    let kept = Decay(DECAY_KEPT);
+    sync_drawn(&mut sync2, &mut w2, area2, &kept, &[c2]);
+    w2.effects_mut(c2).unwrap().push(EffectData {
+        id: 901,
+        kind: TYPE_SIMULATE_DEATH,
+        ..Default::default()
+    });
+    on_death(&mut w2, &kept, c2);
+    assert!(stamp_of(&w2, area2, c2).is_some(), "DecayBehaviour 2 keeps stamp");
+    assert_eq!(sync_drawn(&mut sync2, &mut w2, area2, &kept, &[c2]), 0);
+    assert!(stamp_of(&w2, area2, c2).is_some());
 }

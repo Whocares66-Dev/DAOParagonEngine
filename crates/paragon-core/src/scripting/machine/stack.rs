@@ -23,11 +23,14 @@ impl Machine {
     /// Whether the run has a valid `OBJECT_SELF`: the flag `RunScript` (0x00A31E70) is given with the object and keeps
     /// for the run (VM +0x16E8, handed to the command implementer at +4), which four commands test (GetPCSpeaker
     /// 0x00661870, GetItemPossessedBy 0x0065CBA0, CommandStartConversation 0x0066E1F0, CreateItemOnObject 0x00673630).
-    /// Every caller that passes it clear passes the object -1 with it (a conversation's end and abort scripts
-    /// 0x00692xxx, a script run on a target not found 0x00653E99), and the callers that pass it set run on an object's
-    /// id, so here it is the caller being an id at all.
+    /// Defaults to `self.caller != OBJECT_INVALID` unless overridden via [`Self::set_self_valid`].
     pub fn self_valid(&self) -> bool {
-        self.caller != OBJECT_INVALID
+        self.self_valid.unwrap_or(self.caller != OBJECT_INVALID)
+    }
+
+    /// Sets `CVirtualMachine`'s explicit `selfValid` flag (VM +0x16E8) independently of `caller`.
+    pub fn set_self_valid(&mut self, valid: bool) {
+        self.self_valid = Some(valid);
     }
 
     /// The int a run left, as `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) answers it: the value `RunLoadedScript`

@@ -24,6 +24,11 @@ pub struct MapNote {
     pub kind: i32,
     /// MapNote (+0x44C, a `LocString`), its strref: none as made.
     pub text: Option<i32>,
+    /// MapNote's own text, the `LocString`'s literal: "" as made and for none. A save gives it (`CCWayPoint::Load`
+    /// 0x007C4520: the text field 16714 carries beside its strref, or the plain string of a save without that field,
+    /// `CCWayPoint::SetMapNoteText` 0x007C3950) and a save keeps it (`CCWayPoint::SaveToStruct` 0x007C3C30). A text
+    /// that is empty is not kept apart from none.
+    pub text_string: String,
 }
 
 crate::record! { MapNote {
@@ -31,6 +36,7 @@ crate::record! { MapNote {
     enabled: Flag;
     kind: Int;
     text: MaybeInt;
+    text_string: Text;
 } }
 
 impl Waypoint {
@@ -100,6 +106,7 @@ mod tests {
             enabled: false,
             kind: 0,
             text: None,
+            text_string: String::new(),
         };
         assert_eq!(w.waypoint(wp).unwrap().map_note, default_note);
         assert!(w.waypoint(chest).is_none());
@@ -113,6 +120,7 @@ mod tests {
         assert!(wp_mut.set_field("map_note.enabled", record::Value::Flag(true)));
         assert!(wp_mut.set_field("map_note.kind", record::Value::Int(3)));
         assert!(wp_mut.set_field("map_note.text", record::Value::MaybeInt(Some(12345))));
+        assert!(wp_mut.set_field("map_note.text_string", record::Value::Text("Old Camp".into())));
         assert!(!wp_mut.set_field("other.field", record::Value::Int(1)));
         assert_eq!(
             wp_mut.map_note,
@@ -120,8 +128,13 @@ mod tests {
                 has: true,
                 enabled: true,
                 kind: 3,
-                text: Some(12345)
+                text: Some(12345),
+                text_string: "Old Camp".into(),
             }
+        );
+        assert_eq!(
+            wp_mut.field("map_note.text_string"),
+            Some(record::Value::Text("Old Camp".into()))
         );
         wp_mut.map_note.has = false;
         assert_eq!(wp_mut.field("map_note.has"), Some(record::Value::Flag(false)));

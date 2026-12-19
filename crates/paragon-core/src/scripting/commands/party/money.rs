@@ -2,6 +2,7 @@
 //! `CVirtualMachineCommands` table.
 
 use crate::game::party::membership::in_party;
+use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::SET_CREATURE_MONEY;
 use crate::scripting::machine::Machine;
@@ -29,6 +30,10 @@ impl Functions<'_> {
     pub(crate) fn set_creature_money(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // SetCreatureMoney (0x0066AA00 = SETGOLD) and AddCreatureMoney (0x0066AB30 = ADDGOLD): nothing for anything
         // not a creature; for an active party member with bNotify set and non-zero delta, `Notifications::AddMoney`.
+        // `AddMoney` (0x00629690) is called inside the command and returns at its head in the loading mode
+        // (`GetGameMode() == GM_LOADING`), so the mode asked is the one the command runs in: the notice is raised only
+        // outside it, as `ItemsReceived` and the quest and codex notices are, and the host's interface asks no mode
+        // when it takes the notice a frame later.
         let coppers = m.pop_int()?;
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
@@ -41,7 +46,11 @@ impl Functions<'_> {
                 self.game.world.purse_add(o, coppers);
                 coppers
             };
-            if notify && delta != 0 && in_party(self.game.world, o) {
+            if notify
+                && delta != 0
+                && in_party(self.game.world, o)
+                && self.game.world.game_mode_controller().mode() != GameMode::Loading
+            {
                 self.game.world.tell(crate::gui::AlertRequest::Money(delta));
             }
         }
@@ -302,5 +311,35 @@ mod tests {
             assert!(take_alert_requests(&mut w).is_empty(), "{command} {coppers} {o}");
             assert_eq!(money_of(&mut w, holder), total, "{command} {coppers} {o}");
         }
+    }
+
+    /// `Notifications::AddMoney` (0x00629690) returns at its head in the loading mode (`GetGameMode() == GM_LOADING`),
+    /// asked inside SETGOLD (0x0066AA00) and ADDGOLD (0x0066AB30) as they run: a grant made while loading sets or adds
+    /// the money and raises no notice, whatever the mode is when the interface next takes its notices, and one made
+    /// just before a load is raised though the mode has turned to loading by then.
+    #[test]
+    fn setgold_0x0066aa00_and_addgold_0x0066ab30_notify_by_the_mode_they_run_in() {
+        use crate::gui::GameMode;
+
+        let (mut w, active, ..) = pool_of_three(100);
+        let hero = w.hero();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        give(&mut w, SET_CREATURE_MONEY, 130, hero, 1);
+        give(&mut w, ADD_CREATURE_MONEY, 12, active, 1);
+        assert_eq!(purse(&mut w), 142, "the money is set and added all the same");
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        assert!(
+            take_alert_requests(&mut w).is_empty(),
+            "raised in the loading mode: none, though the mode is explore when the notices are taken"
+        );
+
+        give(&mut w, ADD_CREATURE_MONEY, 8, hero, 1);
+        give(&mut w, SET_CREATURE_MONEY, 100, active, 1);
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        assert_eq!(
+            take_alert_requests(&mut w),
+            [Money(8), Money(-50)],
+            "raised in explore: kept, though the mode is loading when the notices are taken"
+        );
     }
 }

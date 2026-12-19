@@ -51,6 +51,8 @@ pub struct SavedJournal {
     pub conversations: Vec<Vec<[u32; 3]>>,
     /// `u32::MAX` for none.
     pub story_text: u32,
+    /// The story text's own string, "" for none (`Journal::story_text_string`).
+    pub story_text_string: String,
     pub active_quest: String,
 }
 
@@ -112,9 +114,14 @@ pub fn read_journal_from_save(game: &mut Game<'_>, saved: SavedJournal) {
     for entry in saved.orphans {
         journal.add_entry(entry);
     }
-    journal.destinations = saved.destinations;
+    for (tag, guids) in saved.destinations {
+        for guid in guids {
+            journal.add_plot_destination(&tag, &guid);
+        }
+    }
     journal.read_conversations_from_save(&saved.conversations);
     journal.story_text = saved.story_text;
+    journal.story_text_string = saved.story_text_string;
     journal.set_active_plot(&saved.active_quest);
     for g in &plot_manager_groups {
         journal.add_plot_group(&g.resref, g.name);
@@ -160,5 +167,51 @@ impl Journal {
         }
         self.add_plot_group("", UNSORTED_QUESTS_NAME);
         self.codex.sort_codex_entries();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::World;
+
+    /// `Journal::ReadFromSave` (0x006F7290) replays every saved `(tag, guid)` pair through `AddPlotDestination`
+    /// (0x006F6130), preserving sorted UTF-16 order, merging duplicate tags, and dropping empty tags or empty GUID
+    /// lists so `partition_point` invariants hold for subsequent inserts.
+    #[test]
+    fn read_journal_from_save_replays_destinations_through_add_plot_destination() {
+        let mut world = World::default();
+        let saved = SavedJournal {
+            destinations: vec![
+                ("zebra".into(), vec!["g_z".into()]),
+                (String::new(), vec!["g_empty".into()]),
+                ("npc".into(), vec!["g_1".into()]),
+                ("no_guids".into(), Vec::new()),
+                ("alpha".into(), vec!["g_a".into()]),
+                ("npc".into(), vec!["g_2".into()]),
+            ],
+            ..Default::default()
+        };
+        read_journal_from_save(&mut Game::bare(&mut world), saved);
+
+        let journal = &mut world.plots_mut().journal;
+        assert_eq!(
+            journal.destinations,
+            vec![
+                ("alpha".into(), vec!["g_a".into()]),
+                ("npc".into(), vec!["g_1".into(), "g_2".into()]),
+                ("zebra".into(), vec!["g_z".into()]),
+            ]
+        );
+        journal.add_plot_destination("middle", "g_m");
+        assert_eq!(
+            journal.destinations,
+            vec![
+                ("alpha".into(), vec!["g_a".into()]),
+                ("middle".into(), vec!["g_m".into()]),
+                ("npc".into(), vec!["g_1".into(), "g_2".into()]),
+                ("zebra".into(), vec!["g_z".into()]),
+            ]
+        );
     }
 }

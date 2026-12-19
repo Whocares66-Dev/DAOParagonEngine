@@ -93,17 +93,24 @@ fn get_items_in_inventory_0x00672410_lists_by_the_option() {
     }
 }
 
-/// The Inventory's iterator (0x00740530) is the Backpack's and the PlotItems' alone: a copper item, in the Money,
-/// is not listed, with bIgnorePlotItems or without.
+/// `Inventory::Add` (0x00740950) routes non-plot copper to Money only when `IsPartyInventory(ownerId)`; on the party
+/// it is not listed, while on a non-party creature copper lives in Backpack and is listed.
 #[test]
-fn get_items_in_inventory_0x00672410_never_lists_money_copper() {
+fn get_items_in_inventory_0x00672410_hides_party_money_copper_and_lists_npc_copper() {
     let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    carried(&mut w, c, "c", COPPER, false);
-    let plain = carried(&mut w, c, "b", 1, false);
-    assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(plain)]);
-    assert_eq!(list(&mut w, c, 0, 0, "", 1), [O(plain)]);
-    assert!(list(&mut w, c, 0, COPPER, "", 0).is_empty());
+    let hero = w.hero();
+    carried(&mut w, hero, "c", COPPER, false);
+    let hero_plain = carried(&mut w, hero, "b", 1, false);
+    assert_eq!(list(&mut w, hero, 0, 0, "", 0), [O(hero_plain)]);
+    assert_eq!(list(&mut w, hero, 0, 0, "", 1), [O(hero_plain)]);
+    assert!(list(&mut w, hero, 0, COPPER, "", 0).is_empty());
+
+    let npc = creature(&mut w, area, 0, Vec3::ZERO);
+    let npc_coin = carried(&mut w, npc, "c", COPPER, false);
+    let npc_plain = carried(&mut w, npc, "b", 1, false);
+    assert_eq!(list(&mut w, npc, 0, 0, "", 0), [O(npc_coin), O(npc_plain)]);
+    assert_eq!(list(&mut w, npc, 0, 0, "", 1), [O(npc_coin), O(npc_plain)]);
+    assert_eq!(list(&mut w, npc, 0, COPPER, "", 0), [O(npc_coin)]);
 }
 
 /// `Inventory::FindLocationFor` (0x0073F710) tests the plot byte first: a plot copper item is a PlotItems' item,

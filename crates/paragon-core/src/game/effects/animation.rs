@@ -308,11 +308,13 @@ pub(super) fn animate_effect(world: &World, tables: &dyn Data, target: u32, e: &
         return false;
     }
     let gender = crate::world::creature::appearance::gender(world.creature(target));
-    // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
-    let clip_ms = world
-        .model_state(target)
-        .and_then(|m| tables.animation_length(m.appearance, gender, e.animation))
-        .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
+    // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) -> `GetNodeLengthById`
+    // (0x00A5F7A0) answers it: -1000 ms for a named row absent from the creature's tree.
+    let clip_ms = world.model_state(target).map_or(0, |m| {
+        let own_seconds = tables.animation_length(m.appearance, gender, e.animation);
+        let has_anim_name = !crate::animation::rows::name_or_empty(tables, e.animation).is_empty();
+        crate::animation::get_node_length_by_id(e.animation, own_seconds, has_anim_name)
+    });
     if instant {
         e.duration_type = DURATION_TEMPORARY;
         e.duration_ms = clip_ms;
@@ -326,15 +328,10 @@ pub(super) fn animate_effect(world: &World, tables: &dyn Data, target: u32, e: &
 pub const EFFECT_KNOCKDOWN: i32 = 1014;
 
 /// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the
-/// effect it shows: the handler takes a new effect when its type differs from int 0 and then writes int 5 the effect's
-/// ability and object 3 its creator (0x007AAC10; DAOLib dev/ANIMATION.md, "Each tick"). Read in a vanilla save of the
-/// dead skeletons of the elven ruins (effect 1045, its creator the creature): ints [type, 0, 0, 0, 0, ability], objects
-/// [none, none, partner, creator], four flags clear, core and interruptible bytes 0, no time. The handler writes the
-/// flags 0 to 2 clear and flag 3 from the effect at its first tick (0x007AAF1E-0x007AAF7F), and in its death branch
-/// sets flag 1 once the effect's flag 3 (DEATH raised) is set (0x007AB3C1-0x007AB3D4) and flag 3 of the effect after it
-/// (0x007AB3F8): a raised death is saved as [0, 1, 0, 1], as a vanilla save has it. INFERRED: the partner (0x007AAF55,
-/// the object at index 2: a sync effect's) always none.
-fn effect_subaction(shown: &EffectData) -> Subaction {
+/// effect it shows: `CSSubActionHandler::ExecuteEffect` (0x007AAC10, `CSSubActionHandler.cpp:3952-3958`) writes int 0
+/// the type, int 5 the ability, object 2 `SyncPartner` (0x0079F510), object 3 the creator, flag 1 set in the death
+/// branch once `DEATH_RAISED_MARK` (effect flag 3) is set, and flag 3 `CGameEffect::IsSync` (0x00A653D0).
+fn effect_subaction(holder: u32, shown: &EffectData, is_sync: bool) -> Subaction {
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
     let raised = shown.duration_type == DURATION_DEATH && shown.engine.get(DEATH_RAISED_MARK) == 1;
@@ -342,8 +339,8 @@ fn effect_subaction(shown: &EffectData) -> Subaction {
         kind: SUBACTION_EXECUTE_EFFECT,
         data: Lists {
             ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
-            flags: vec![0, i32::from(raised), 0, i32::from(raised)],
-            objects: vec![none, none, none, shown.creator],
+            flags: vec![0, i32::from(raised), 0, i32::from(is_sync)],
+            objects: vec![none, none, super::sync_pair::partner(holder, shown), shown.creator],
             ..Lists::default()
         }
         .into(),
@@ -354,7 +351,8 @@ fn effect_subaction(shown: &EffectData) -> Subaction {
 /// A fresh sub-action for the creature's top effect, or none if there is no effect to show.
 #[cfg(test)]
 pub(crate) fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::game::commands::Subaction> {
-    top_animation_effect(world.effects(object)?).map(effect_subaction)
+    top_animation_effect(world.effects(object)?)
+        .map(|shown| effect_subaction(object, shown, super::sync_pair::is_sync(&crate::game::NoTables, shown)))
 }
 
 /// Whether the creature's command under way is ExecuteEffect (32), its sub-action 51 still on the list (a finished 32
@@ -492,9 +490,10 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         // step must also remain unstarted when loaded.
         return None;
     }
+    // No tables are handed here: with none, only a death's own sync mark answers (`CGameEffect::IsSync` 0x00A653D0).
     let step = kept_effect_step(orders, shown)
         .cloned()
-        .unwrap_or_else(|| effect_subaction(shown));
+        .unwrap_or_else(|| effect_subaction(object, shown, super::sync_pair::is_sync(&crate::game::NoTables, shown)));
     Some(vec![step])
 }
 
@@ -541,13 +540,15 @@ fn changes_effect(prior: Option<&Subaction>, effect: &EffectData) -> bool {
     })
 }
 
-/// The previous pose may own the controller even after its effect has been removed.
+/// The previous pose may own the controller or pause state even after its effect has been removed.
 struct PreviousEffect {
+    kind: i32,
     pair: Option<(u32, u32, i32)>,
     manual: bool,
 }
 
 fn previous_effect(prior: Option<&Subaction>) -> PreviousEffect {
+    let kind = prior.map_or(0, |s| s.data.ints().first().copied().unwrap_or(0));
     let pair = prior.filter(|s| s.data.is_flag_set(3)).map(|s| {
         (
             s.data.get(Object::at(2)),
@@ -556,6 +557,7 @@ fn previous_effect(prior: Option<&Subaction>) -> PreviousEffect {
         )
     });
     PreviousEffect {
+        kind,
         pair,
         manual: prior.is_some_and(|s| s.data.get(Flag::at(5)) == 1),
     }
@@ -568,13 +570,11 @@ fn change_effect(game: &mut Game<'_>, holder: u32, previous: PreviousEffect) -> 
     let kind = effect.kind;
     let row = effect.animation;
     let pair = sync_pair::is_sync(game.tables, effect);
-    let mut step = effect_subaction(effect);
-    step.data.set_object(2, sync_pair::partner(holder, effect));
-    step.data.set_flag(3, i32::from(pair));
-    let keep_manual = previous.manual && effect.disables_physics();
-    if keep_manual
-        || (effect.took(sync_pair::Taken::Controller) && !object_animation_loops(game.world, game.tables, holder, row))
-    {
+    let disables_physics = effect.disables_physics();
+    let took_controller = effect.took(sync_pair::Taken::Controller);
+    let mut step = effect_subaction(holder, effect, pair);
+    let keep_manual = previous.manual && disables_physics;
+    if keep_manual {
         step.data.set_flag(5, 1);
     }
     let mut next = game
@@ -606,37 +606,59 @@ fn change_effect(game: &mut Game<'_>, holder: u32, previous: PreviousEffect) -> 
     if previous.manual && !keep_manual {
         release_manual_placement(game.world, game.tables, holder);
     }
+    if previous.kind == TYPE_PARALYZE {
+        crate::world::creature::setters::set_animation_paused(game.world, holder, false);
+    }
     if kind == TYPE_PARALYZE {
+        crate::world::creature::setters::set_animation_paused(game.world, holder, true);
         restore_pose(game, holder, next);
     } else if row != 0 {
         sync::sync_effect_shown(game.world, game.tables, holder, kind);
         if !object_animation_loops(game.world, game.tables, holder, row) {
             sync::sync_effect_record(game.world, game.tables, holder, kind);
+            if took_controller {
+                step.data.set_flag(5, 1);
+            } else if disables_physics && !previous.manual && game.world.creature(holder).is_some() {
+                step.data.set_flag(5, 1);
+                crate::game::combat::deathblow::adjust_controller_interaction_count(game.world, holder, false);
+                if let Some(place) = game.world.place_mut(holder) {
+                    place.placement.manual = true;
+                }
+            }
         }
     }
     step
 }
 
-/// ExecuteEffect (0x007AB30B, 0x007AB40A) starts a death on the actor's turn.
+/// ExecuteEffect (0x007AB30B, 0x007AB40A) starts a death on the actor's turn and keeps enforcing 0 health and the Dead
+/// (row 3) clip guards on every subsequent tick while a valid `DURATION_DEATH` effect remains on top.
 /// RunCurrentCommand has counted this grant already. A new clip gets its full
 /// duration, and a loaded one keeps the time counted before the save.
 pub(crate) fn run_death(game: &mut Game<'_>, holder: u32, entry: &mut crate::game::carry_out::Entry) -> bool {
     use crate::game::carry_out::SubAction;
-    if game.world.pending_death(holder).is_none() {
-        return false;
-    }
-    let Some(effect) = game
-        .world
-        .effects(holder)
-        .and_then(top_animation_effect)
-        .filter(|e| e.duration_type == DURATION_DEATH && !e.invalid)
-    else {
+    let Some(effect_changes) = game.world.effects(holder).and_then(|listed| {
+        let e = top_animation_effect(listed)?;
+        if e.duration_type != DURATION_DEATH || e.invalid {
+            return None;
+        }
+        let SubAction::ExecuteEffect { kept } = &entry.action else {
+            return None;
+        };
+        let p = animation_priority(e);
+        if kept
+            .as_deref()
+            .is_some_and(|s| p < s.data.ints().get(2).copied().unwrap_or(0))
+        {
+            return None;
+        }
+        Some(changes_effect(kept.as_deref(), e))
+    }) else {
         return false;
     };
     let SubAction::ExecuteEffect { kept } = &mut entry.action else {
         return false;
     };
-    if changes_effect(kept.as_deref(), effect) {
+    if effect_changes {
         let step = change_effect(game, holder, previous_effect(kept.as_deref()));
         let current = game
             .world
@@ -646,18 +668,52 @@ pub(crate) fn run_death(game: &mut Game<'_>, holder: u32, entry: &mut crate::gam
         entry.length_ms = entry.spent_ms.saturating_add(ms);
         *kept = Some(Box::new(step));
     }
-    let Some(step) = kept
-        .as_mut()
-        .filter(|s| s.data.ints().first() == Some(&super::TYPE_DEATH))
-    else {
+    let Some(step) = kept.as_mut() else {
         return false;
     };
     step.elapsed_ms = entry.spent_ms;
     step.length_ms = entry.length_ms;
-    // ExecuteEffect writes health before checking RemainingMs, even for a zero-length death.
+    // ExecuteEffect writes health and enforces the Dead (3) guards before checking RemainingMs, on every tick.
     super::death::drop_dying_health(game, holder);
-    if entry.spent_ms >= entry.length_ms {
+    if let Some(playing) = game
+        .world
+        .playing_rows(holder)
+        .map(crate::animation::playing::PlayingRows::current)
+        && super::death::execute_effect_holds_dead(game.world, game.tables, holder, playing)
+    {
+        crate::animation::play::played(
+            game.world,
+            game.tables,
+            holder,
+            super::death::DEAD,
+            1.0,
+            crate::game::performing::BLEND_CODE_FIFTH,
+            true,
+        );
+    }
+    // Synchronize DEATH_RAISED_MARK (effect flag 3) and STEP_DEATH_RAISED (sub-action flag 1) per 0x007AAC10:4081-4092.
+    let marked = game
+        .world
+        .effects(holder)
+        .and_then(top_animation_effect)
+        .is_some_and(|e| e.engine.get(DEATH_RAISED_MARK) == 1);
+    if marked {
         step.data.set(STEP_DEATH_RAISED, 1);
+    }
+    let dead = step.data.get(STEP_DEATH_RAISED) == 1;
+    let mark_top = |world: &mut World| {
+        if let Some(listed) = world.effects_mut(holder)
+            && let Some(at) = top_animation_index(listed)
+        {
+            listed.list[at].engine.set(DEATH_RAISED_MARK, 1);
+        }
+    };
+    if dead {
+        mark_top(game.world);
+    }
+    if !dead && entry.spent_ms >= entry.length_ms {
+        step.data.set(STEP_DEATH_RAISED, 1);
+        mark_top(game.world);
         super::death::finish_death(game, holder);
     }
     true
@@ -872,4 +928,234 @@ fn play_once(
     let placed = crate::game::sync::play_clip_once(world, data, holder, partner, false, ground);
     let ms = crate::game::sync::play_clip_timed(world, data, holder, row, placed);
     step.length_ms = step.elapsed_ms.saturating_add(ms);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::play::Played;
+    use crate::animation::playing::PlayingRows;
+    use crate::game::carry_out::{Entry, SubAction};
+    use crate::math::Vec3;
+
+    #[test]
+    fn effect_subaction_writes_sync_partner_and_is_sync_flag() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let attacker = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let victim = w.add(ObjectType::Creature, "v", "v", area, Vec3::X);
+
+        let mut e = EffectData {
+            id: 1,
+            kind: EFFECT_KNOCKDOWN,
+            animation: 148,
+            priority: 981,
+            creator: attacker,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        };
+        e.script.set_object(1, victim);
+
+        let attacker_sub = effect_subaction(attacker, &e, true);
+        assert_eq!(attacker_sub.data.objects()[2], victim);
+        assert_eq!(attacker_sub.data.objects()[3], attacker);
+        assert_eq!(attacker_sub.data.flags()[1], 0);
+        assert_eq!(attacker_sub.data.flags()[3], 1);
+
+        let victim_sub = effect_subaction(victim, &e, false);
+        assert_eq!(victim_sub.data.objects()[2], attacker);
+        assert_eq!(victim_sub.data.flags()[3], 0);
+
+        let mut raised_unsync_death = EffectData {
+            id: 2,
+            kind: super::super::TYPE_DEATH,
+            duration_type: DURATION_DEATH,
+            creator: attacker,
+            ..EffectData::default()
+        };
+        raised_unsync_death.engine.set(DEATH_RAISED_MARK, 1);
+        let is_sync = |e: &EffectData| super::super::sync_pair::is_sync(&crate::game::NoTables, e);
+        let unsync = effect_subaction(victim, &raised_unsync_death, is_sync(&raised_unsync_death));
+        assert_eq!(unsync.data.flags()[1], 1);
+        assert_eq!(unsync.data.flags()[3], 0);
+
+        raised_unsync_death.script.set(super::super::death::DEATH_ROW, 1);
+        let sync = effect_subaction(victim, &raised_unsync_death, is_sync(&raised_unsync_death));
+        assert_eq!(sync.data.flags()[1], 1);
+        assert_eq!(sync.data.flags()[3], 1);
+    }
+
+    #[test]
+    fn change_effect_disables_controller_for_manual_non_looping_effect_and_toggles_paralysis_pause() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+
+        // Non-sync non-looping effect with engine int 0 == 1 (disables_physics) and Taken::Controller unset.
+        let mut manual_effect = EffectData {
+            id: 1,
+            kind: EFFECT_KNOCKDOWN,
+            animation: 148,
+            priority: 981,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        };
+        manual_effect.engine.set_int(0, 1);
+        w.effects_mut(c).unwrap().push(manual_effect);
+        w.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c, &crate::game::NoTables);
+
+        let initial_count = w.creature(c).unwrap().controller.interaction_count;
+        show_top_effect(&mut Game::new(&mut w, &crate::game::NoTables, None), c);
+        assert_eq!(w.creature(c).unwrap().controller.interaction_count, initial_count - 1);
+        assert!(w.place(c).unwrap().placement.manual);
+        assert!(
+            w.orders(c)
+                .unwrap()
+                .sub_actions
+                .kept_effect()
+                .unwrap()
+                .data
+                .is_flag_set(5)
+        );
+
+        // Paralysis (998) supersedes knockdown (981): releases manual placement and pauses animation.
+        let para = EffectData {
+            id: 2,
+            kind: TYPE_PARALYZE,
+            priority: PARALYZE_PRIORITY,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        };
+        w.effects_mut(c).unwrap().push(para);
+        show_top_effect(&mut Game::new(&mut w, &crate::game::NoTables, None), c);
+        assert_eq!(w.creature(c).unwrap().controller.interaction_count, initial_count);
+        assert!(!w.place(c).unwrap().placement.manual);
+        assert!(w.creature(c).unwrap().animation_paused);
+
+        // A higher-priority effect (999) replaces paralysis: unpauses animation.
+        let top = EffectData {
+            id: 3,
+            kind: 1041,
+            animation: 250,
+            priority: DEATH_PRIORITY,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        };
+        w.effects_mut(c).unwrap().push(top);
+        show_top_effect(&mut Game::new(&mut w, &crate::game::NoTables, None), c);
+        assert!(!w.creature(c).unwrap().animation_paused);
+    }
+
+    #[test]
+    fn death_outranks_paralysis_in_top_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.effects_mut(c).unwrap().push(EffectData {
+            id: 1,
+            kind: TYPE_PARALYZE,
+            priority: PARALYZE_PRIORITY,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        });
+        assert_eq!(top_effect(&w, c).map(|(k, ..)| k), Some(TYPE_PARALYZE));
+        w.effects_mut(c).unwrap().push(EffectData {
+            id: 2,
+            kind: super::super::TYPE_DEATH,
+            animation: 250,
+            priority: DEATH_PRIORITY,
+            duration_type: DURATION_DEATH,
+            ..EffectData::default()
+        });
+        assert!(top_effect(&w, c).is_none());
+    }
+
+    #[test]
+    fn run_death_enforces_zero_health_and_dead_clip_after_pending_death_clears() {
+        struct LoopPause;
+        impl Data for LoopPause {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                if table != crate::tables::anim_base::ID {
+                    return None;
+                }
+                match (column, row) {
+                    ("Type", PAUSE_ROW) => Some(1),
+                    ("State", PAUSE_ROW) => Some(0),
+                    _ => None,
+                }
+            }
+        }
+
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let entity = w.entity_of(c).unwrap();
+        let mut rows = PlayingRows::default();
+        rows.play(PAUSE_ROW, None);
+        w.ecs_mut().entity_mut(entity).insert(rows);
+
+        // A valid DURATION_DEATH effect whose DEATH event was already raised (PendingDeath is None).
+        let mut death = EffectData {
+            id: 1,
+            kind: 1099,
+            animation: 250,
+            priority: DEATH_PRIORITY,
+            duration_type: DURATION_DEATH,
+            ..EffectData::default()
+        };
+        death.engine.set(DEATH_RAISED_MARK, 1);
+        w.effects_mut(c).unwrap().push(death);
+        w.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c, &LoopPause);
+        assert!(w.pending_death(c).is_none());
+
+        // Heal above 0 while stuck playing looping Pause (row 1): run_death must drop health and play DEAD (3).
+        w.set_dead_for_test(c, false);
+        let mut entry = Entry::new(SubAction::ExecuteEffect { kept: None }, false);
+        assert!(run_death(&mut Game::new(&mut w, &LoopPause, None), c, &mut entry));
+        assert!(w.is_dead(c));
+        assert!(
+            w.told_iter::<Played>()
+                .any(|p| p.object == c && p.row == super::super::death::DEAD)
+        );
+    }
+
+    #[test]
+    fn animate_effect_returns_missing_node_ms_for_named_missing_clip() {
+        struct NamedNoClip;
+        impl Data for NamedNoClip {
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == crate::tables::anim_base::ID && column == "AnimName" && row == 148).then(|| "kd".into())
+            }
+        }
+
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut e = EffectData {
+            id: 1,
+            kind: EFFECT_KNOCKDOWN,
+            animation: 148,
+            priority: 981,
+            duration_type: DURATION_TEMPORARY,
+            duration_ms: 2500,
+            ..EffectData::default()
+        };
+        assert!(animate_effect(&w, &NamedNoClip, c, &mut e));
+        assert_eq!(e.duration_ms, 1500);
+    }
 }

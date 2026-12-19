@@ -279,14 +279,29 @@ pub(crate) trait Runs {
     fn world(&mut self) -> &mut World;
     fn run(&mut self, entry: &mut Entry) -> Answer;
 
-    /// `CSSubActionHandler::Execute` (0x007A7300) begins progress on the owner
-    /// before dispatching the sub-action, even when a creature has no drawing.
-    /// A non-creature has no progress record. Only conjure stores a bar afterward.
+    /// `CSSubActionHandler::Execute` (0x007A7300) begins progress on the owner before dispatching the sub-action and
+    /// stores progress afterward (`StoreProgress` 0x007A3130) for every tracked kind (`SUBACTION_CONJURE`), even when
+    /// the handler fails or finishes on its first tick. A non-creature has no progress record. This is the one place
+    /// progress is stored: no handler stores its own, and a conjure its effect holds is kept just short of full here
+    /// while it goes on.
     fn execute(&mut self, object: u32, entry: &mut Entry) -> Answer {
+        let kind = entry.action.number();
         if entry.spent_ms == 0 {
-            crate::game::cast::sub_action_begin(self.world(), object, entry.action.number(), 0);
+            crate::game::cast::sub_action_begin(self.world(), object, kind, 0);
         }
-        self.run(entry)
+        let answer = self.run(entry);
+        let result = match answer {
+            Answer::GoingOn => 0,
+            Answer::Done => 1,
+            Answer::Failed(code) => code,
+        };
+        let spent = if answer == Answer::GoingOn && self.world().effect_clock().is_conjure_held(object) {
+            entry.spent_ms.clamp(0, entry.length_ms.saturating_sub(1).max(0))
+        } else {
+            entry.spent_ms
+        };
+        crate::game::cast::sub_action_end(self.world(), object, kind, spent, entry.length_ms, result);
+        answer
     }
 }
 
@@ -337,5 +352,62 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
             }
             Answer::Failed(result) => return Answer::Failed(result),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::commands::SUBACTION_CONJURE;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    struct FixedRun {
+        world: World,
+        answer: Answer,
+    }
+
+    impl Runs for FixedRun {
+        fn world(&mut self) -> &mut World {
+            &mut self.world
+        }
+        fn run(&mut self, _: &mut Entry) -> Answer {
+            self.answer
+        }
+    }
+
+    /// `Runs::execute` (`CSSubActionHandler::Execute` 0x007A7300 -> `StoreProgress` 0x007A3130) stores 0.0 on
+    /// mid-conjure failure and 1.0 on instant conjure completion.
+    #[test]
+    fn execute_stores_conjure_progress_on_failure_and_instant_done() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.progress_mut(c).unwrap().begin(SUBACTION_CONJURE, 0);
+        w.progress_mut(c).unwrap().end(SUBACTION_CONJURE, 500, 1000, 0);
+        assert!((w.progress(c).unwrap().value - 0.5).abs() < 1e-6);
+
+        // Mid-conjure failure resets progress to 0.0.
+        let mut runner = FixedRun {
+            world: w,
+            answer: Answer::Failed(-8),
+        };
+        let mut entry = Entry {
+            spent_ms: 500,
+            length_ms: 1000,
+            ..Entry::giving_way(SubAction::Resume {
+                kind: SUBACTION_CONJURE,
+            })
+        };
+        assert_eq!(runner.execute(c, &mut entry), Answer::Failed(-8));
+        assert_eq!(runner.world.progress(c).unwrap().value, 0.0);
+
+        // Instant conjure completion (spent_ms == 0, length_ms == 0, Done) stores 1.0.
+        runner.answer = Answer::Done;
+        let mut instant = Entry::giving_way(SubAction::Resume {
+            kind: SUBACTION_CONJURE,
+        });
+        assert_eq!(runner.execute(c, &mut instant), Answer::Done);
+        assert_eq!(runner.world.progress(c).unwrap().value, 1.0);
     }
 }

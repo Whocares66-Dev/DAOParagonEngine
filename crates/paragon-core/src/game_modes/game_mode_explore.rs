@@ -30,9 +30,21 @@ impl World {
     pub(super) fn game_mode_explore_enter(&mut self, mode: GameMode) {
         self.game_mode_controller_mut().steering_reset = true; // RetargetCamera 0x0070BDF0 -> 0x0070AB00
         if mode == GameMode::Explore {
+            // `GameModeExplore::AutoLevelUpParty` (0x0070D760, CALL 0x0070E966) -> `GUICharGenBase::HandleMessage`
+            // (0x007FCF60): delivers `CHARGEN_AUTOLEVEL` synchronously on the module for each active member set to
+            // auto-level, re-testing each subsequent member after the prior delivery runs.
             let count = self.party_state().membership.active().len();
-            if crate::gui::explore_targeting::auto_level_up_next(self, 0, count).is_some() {
-                self.interface_mut().auto_level_count = Some(count);
+            let mut at = 0;
+            while let Some((next, creature)) = crate::gui::explore_targeting::auto_level_up_next(self, at, count) {
+                at = next;
+                let module = self.module();
+                if module == crate::scripting::value::OBJECT_INVALID {
+                    continue;
+                }
+                let event = crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
+                    module, creature,
+                );
+                self.deliver_now(module, event, None);
             }
         }
         self.frame_effects_mut().explore_enter_colour_fade();

@@ -208,6 +208,9 @@ impl Casting {
                 answer => answer,
             };
         }
+        if game.world.creature(object).is_none() || game.world.creature_dead(object) {
+            return self.end(host, object, crate::game::combat::attack::FAILED);
+        }
         let way = turn_toward::turn_to_point_way(self.point, host.here());
         match turn_to_face(game, host, object, way, &mut self.turning) {
             turn_toward::TurnRun::Disabled => self.end(host, object, turn_toward::TURN_DISABLED),

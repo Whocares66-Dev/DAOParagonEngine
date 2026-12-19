@@ -14,11 +14,15 @@ pub struct CutsceneMarkedFinished;
 impl World {
     /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame
     /// by `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
-    /// `AIMaster::UpdateObjects` 0x0064B010), the game is not paused (`CClientExoApp::SetPaused` 0x005D6740 stops the
-    /// world clocks) and no cutscene holds them (`SetWorldClocksStopped` 0x005D5540 from the cutscene mode's enter).
-    /// The one gate every part of the world's update asks.
+    /// `AIMaster::UpdateObjects` 0x0064B010) and the world clocks are not stopped: the app's byte +0x100
+    /// ([`Self::world_clocks_stopped`]), which both test at their heads (`CMP byte ptr [EAX + 0x100], 0` at 0x0064A2FC
+    /// and 0x0064B01C). The game's pause (`CClientExoApp::SetPaused` 0x005D6740) and a cutscene's hold
+    /// (`SetWorldClocksStopped` 0x005D5540 from the cutscene mode's enter) both set that byte, and neither is asked
+    /// apart from it: a cut left under a pause lets the clocks go (`GameModeCutscene::Leave` 0x00692450 at
+    /// 0x006925F5) with the pause flag still set, and the world runs. The one gate every part of the world's update
+    /// asks.
     pub fn world_runs(&self) -> bool {
-        self.game_mode_controller().runs_world() && !self.world_held() && !self.paused()
+        self.game_mode_controller().runs_world() && !self.world_clocks_stopped()
     }
 
     /// A request without mode data. The switch happens in the controller's update.
@@ -131,20 +135,6 @@ impl World {
     /// [`super::FrameHost::accept_conversation`]) once the current mode gives way to it.
     pub fn ask_conversation(&mut self, request: ConversationRequest) {
         self.insert_forced(GameMode::Dialog, crate::gui::ModeData::Conversation(request));
-    }
-
-    /// A slideshow a script asked for (`ScriptCommand::BEGINSLIDESHOW` 0x0065DC30: `Create(-1, -1, name, 1)`, then its
-    /// request filed): its conversation asked for, forced and owned by no one.
-    pub fn ask_slideshow(&mut self) {
-        if let Some(file) = self.interface_mut().slideshow.take() {
-            self.ask_conversation(ConversationRequest {
-                owner: OBJECT_INVALID,
-                other: OBJECT_INVALID,
-                tag: String::new(),
-                file,
-                forced: true,
-            });
-        }
     }
 
     /// The conversations asked and not yet started let go (a load, the start menu): their requests taken off the queue.

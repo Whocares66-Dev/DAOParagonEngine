@@ -299,10 +299,8 @@ fn a_move_that_deactivates_spares_the_party_and_other_objects() {
         .filter(|(to, q)| q.event.kind == crate::game::commands::COMMAND_COMPLETE && *to == chest)
         .map(|(_, q)| q.event.data.ints().to_vec())
         .collect();
-    assert_eq!(
-        completions,
-        [vec![crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL, 0]]
-    );
+    // Int 2 is a UseAbility's alone (`SendCommandComplete` 0x00743DD0, the type's test at 0x00743EA8).
+    assert_eq!(completions, [vec![crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL]]);
 }
 
 /// The commands a deactivated mover's COMPLETE handler gives it are dropped after it runs (the

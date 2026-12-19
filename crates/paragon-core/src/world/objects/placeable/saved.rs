@@ -29,6 +29,10 @@ use crate::world::state::record::{self, Handle, Sink, Source, Width};
 /// The save's struct template of a placeable.
 pub const SAVE: &str = "PLC1";
 
+/// A placeable's appearance as the exe holds it, a word (+0x4F0): the bits of the row its `placeable_types` reads take
+/// (`MOVZX ECX, word ptr [EBP + 0x4F0]` at 0x00750857).
+const APPEARANCE_WORD: i32 = 0xFFFF;
+
 /// Its state (16100, +0x658), a row of its state controller: the template's and the instance's InitialState
 /// (`ReadFieldINT` at 0x007506B4), the save's read with the current state as the default before the base (`GetUInt16`
 /// at 0x0074FE5A), each stored with no transition; written always (`SetUInt16`).
@@ -152,6 +156,10 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// - DieWhenEmpty is stored, and one set also sets the not-to-be-added-to flag (+0x618, 0x0075081B).
 ///
 /// - IsBodyBag through `SetIsBodyBag` (0x0074BD70), which hides a bag at once, and InitialState stored as read.
+/// - BaseType (+0x638, a byte) from `placeable_types` at the row of the appearance's word (`MOVZX` of +0x4F0 at
+///   0x00750857, `GetIntByRowId` at 0x00750873): the answer's low byte stored (0x0075087D), and nothing stored where
+///   the row or its cell is not there (`JZ` at 0x00750877). The appearance is the one the object has at this read:
+///   the host sets it from the template before.
 ///
 /// Left, each the host's or not held:
 /// - The marker `SetObjectInteractive` gives a usable placeable at this read: Useable is stored, and the marker comes
@@ -161,8 +169,9 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 ///   (0x0074EF1D), and every object of the world has an id.
 /// - TrapDisarmable, TrapDetectable, TrapOneShot, TrapType, TrapCreator, ArtMode, Static's own word and GroundPile's:
 ///   nothing ported reads them.
-/// - Appearance and the `placeable_types` cells by it (BaseType, the turn rate, the state controller), the walk patches
-///   and the template's items: the host's, which needs the install's files.
+/// - Appearance itself (`ReadFieldDWORD` with the current row as its default, kept as a word) and the other
+///   `placeable_types` cells by it (the turn rate, the state controller), the walk patches and the template's items:
+///   the host's, which needs the install's files.
 pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;
@@ -198,6 +207,12 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
         if die {
             p.container.cannot_add_items = true; // 0x0075081B
         }
+    }
+    let row = game.world.model_state(id).map_or(0, |m| m.appearance) & APPEARANCE_WORD;
+    if let Some(base) = super::base_type_of(None, game.tables, || row)
+        && let Some(p) = game.world.placeable_mut(id)
+    {
+        p.base_type = Some(base); // 0x0075087D
     }
     let Some(o) = game.world.standing_mut(id) else { return };
     o.interaction.interactive = USEABLE.read_template(s).unwrap_or(o.interaction.interactive);

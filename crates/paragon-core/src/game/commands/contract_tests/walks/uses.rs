@@ -807,13 +807,14 @@ fn placeable_use_object_advances_queue() {
             heard.iter().filter(|e| e.0 == t && e.1 == EVENT_TYPE_USE).count(),
             usize::from(!missing)
         );
+        // Int 2 is a UseAbility's alone (`SendCommandComplete` 0x00743DD0, the type's test at 0x00743EA8).
         assert_eq!(
             heard
                 .into_iter()
                 .filter(|e| e.0 == p && e.1 == COMMAND_COMPLETE)
                 .map(|e| e.3)
                 .collect::<Vec<_>>(),
-            [vec![USE_OBJECT, status, 0]]
+            [vec![USE_OBJECT, status]]
         );
         assert_eq!(s.w.under_way(p).unwrap().kind, WAIT);
     }

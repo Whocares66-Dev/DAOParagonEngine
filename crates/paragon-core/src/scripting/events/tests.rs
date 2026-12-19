@@ -439,3 +439,117 @@ fn use_plot_action_message_0x006fc480_is_made_by_the_controlled_creature_with_no
     assert_eq!(e.target, OBJECT_INVALID);
     assert_eq!(e.data.ints(), [9]);
 }
+
+/// `CCObject::DeliverEventScript` (`0x006985F0`): `target.current_event` remains set across both the target's
+/// own script and the listener notification loop (even when the target's script is missing), restoring the prior
+/// event only after all listeners finish.
+#[test]
+fn deliver_keeps_current_event_alive_during_listener_notification() {
+    use crate::scripting::commands::names::{
+        DEPRECATED_EXECUTE_SCRIPT, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
+    };
+    use crate::scripting::contract_tests::{action, i, s};
+
+    for (case, has_target_script) in [("target script runs", true), ("target script missing", false)] {
+        let (mut w, area, _) = hero_in_area();
+        let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        let listener = w.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        w.script_state_mut(target).unwrap().script = "target_script".into();
+        w.script_state_mut(listener).unwrap().script = "listener_script".into();
+        w.script_state_mut(target)
+            .unwrap()
+            .replace_current_event(EventData::new(999));
+        w.listen(target, listener, 1001);
+
+        // Listener runs `inspect` on the event's creator (`target`).
+        let listener_ops = vec![
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_CREATOR, 1),
+            s("inspect"),
+            action(DEPRECATED_EXECUTE_SCRIPT, 2),
+            Op::Retn,
+        ];
+        // `inspect` prints `GetEventType(GetCurrentEvent())` on `target`.
+        let inspect_ops = vec![
+            i(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            Op::Retn,
+        ];
+        let mut book = Book::default()
+            .with("listener_script", listener_ops)
+            .with("inspect", inspect_ops);
+        if has_target_script {
+            book = book.with("target_script", vec![Op::Retn]);
+        }
+
+        let mut done = Dispatched::default();
+        deliver(
+            &mut w,
+            &mut book,
+            &crate::game::NO_TABLES,
+            &mut done,
+            target,
+            Queued {
+                at: 0,
+                event: EventData::new(1001),
+                script: None,
+            },
+        );
+        assert!(
+            done.log.iter().any(|line| line == "1001"),
+            "{case}: listener must observe target's current_event 1001, log={:?}",
+            done.log
+        );
+        assert_eq!(
+            w.script_state(target)
+                .and_then(|o| o.current_event_ref())
+                .map(|e| e.kind),
+            Some(999),
+            "{case}: prior current_event restored after listeners"
+        );
+    }
+}
+
+/// `CCModule::EventHandler` (`0x005FF850`) and `CCArea::HandleEvent` (`0x0067F180`) do not special-case
+/// `NAMED_SCRIPT_EVENT` (`0x1D`): they run their own module/area scripts, whereas `CCObject::EventHandler`
+/// (`0x00698A50`) dispatches `0x1D` to string 0.
+#[test]
+fn named_script_event_runs_own_script_on_module_and_area_and_string_zero_on_object() {
+    use crate::world::state::ai_master::NAMED_SCRIPT_EVENT;
+
+    let (mut w, area, hero) = hero_in_area();
+    let module = w.module();
+    w.script_state_mut(module).unwrap().script = "mod_own".into();
+    w.script_state_mut(area).unwrap().script = "area_own".into();
+    w.script_state_mut(hero).unwrap().script = "hero_own".into();
+
+    let mut book = Book::default()
+        .with("mod_own", vec![Op::Retn])
+        .with("area_own", vec![Op::Retn])
+        .with("hero_own", vec![Op::Retn])
+        .with("override_named", vec![Op::Retn]);
+
+    for (target, expected_script) in [(module, "mod_own"), (area, "area_own"), (hero, "override_named")] {
+        let mut e = EventData::new(1066);
+        e.data.set_strings(vec!["override_named".to_owned()]);
+        e.plain = Some(NAMED_SCRIPT_EVENT);
+        let mut done = Dispatched::default();
+        deliver(
+            &mut w,
+            &mut book,
+            &crate::game::NO_TABLES,
+            &mut done,
+            target,
+            Queued {
+                at: 0,
+                event: e,
+                script: None,
+            },
+        );
+        let ran: Vec<&str> = done.ran.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(ran, [expected_script], "target {target}");
+    }
+}

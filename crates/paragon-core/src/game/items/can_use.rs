@@ -167,13 +167,8 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     }
     let script = itemprps::condition_script(game.tables, property);
     let e = crate::scripting::event_types::item_ontest_usable::condition(creature, item, property);
-    if game.scripts.is_some() {
-        if let Err(error) = crate::scripting::delivery::deliver_named(game, creature, e, &script) {
-            game.note(format!("an item's restriction: {error}"));
-        }
-    } else if !script.is_empty() {
-        // No script machine in this call's hands: the world's own runs the row's script, inside this call.
-        game.world.deliver_now(creature, e, Some(script));
+    if let Err(error) = crate::scripting::delivery::deliver_named(game, creature, e, &script) {
+        game.note(format!("an item's restriction: {error}"));
     }
     game.world
         .creature(creature)
@@ -394,5 +389,64 @@ pub(crate) fn release_for_use(world: &mut World, creature: u32, item: u32) {
         && let Some(i) = world.item_mut(item)
     {
         i.reservations.retain(|c| *c != creature);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::item_restriction_answer;
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::SET_CAN_USE_ITEM;
+    use crate::scripting::contract_tests::{Book, action, i};
+    use crate::scripting::delivery::ScriptHost;
+    use crate::scripting::event_types::item_ontest_usable;
+    use crate::scripting::events::Scripts;
+    use crate::scripting::machine::{Op, Script};
+    use crate::tables::{engineevents, itemprps};
+    use crate::test_support::{TableRows, world};
+    use crate::world::game::Data;
+    use crate::world::state::object::ObjectType;
+
+    /// `CCCreature::MeetsItemPropertyCondition` (`0x006ACF60`) and `ForScript_CanUseItem` (`0x006AE8B0`) call
+    /// `DeliverNamedEvent` directly: even when `game.scripts` is `None` (`with_installed_tables`), the restriction
+    /// runs `ConditionScript` via the installed `ScriptHost` without consulting `engineevents.gda`.
+    #[test]
+    fn item_restriction_answer_uses_script_host_bypassing_engineevents() {
+        struct TestHost {
+            scripts: HashMap<String, Arc<Script>>,
+            tables: TableRows,
+        }
+
+        impl ScriptHost for TestHost {
+            fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+                let mut book = Book(self.scripts.clone());
+                run(&mut book, &self.tables);
+            }
+        }
+
+        const PROP: i32 = 500;
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let item = w.add(ObjectType::Item, "sword", "sword", area, Vec3::ZERO);
+
+        let book = Book::default()
+            .with(
+                "cond_500",
+                vec![i(1), Op::SelfObject, action(SET_CAN_USE_ITEM, 2), Op::Retn],
+            )
+            .with("engine_override", vec![Op::Retn]);
+        let tables = TableRows::default()
+            .text(itemprps::ID, "ConditionScript", PROP, "cond_500")
+            .text(engineevents::ID, "Script", item_ontest_usable::KIND, "engine_override");
+        w.set_script_host(Arc::new(TestHost {
+            scripts: book.0,
+            tables,
+        }));
+
+        let answer = w.with_installed_tables(|game| item_restriction_answer(game, hero, item, PROP));
+        assert_eq!(answer, 1);
     }
 }

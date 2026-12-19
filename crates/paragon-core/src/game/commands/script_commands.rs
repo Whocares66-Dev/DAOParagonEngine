@@ -205,6 +205,7 @@ pub fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, position:
         ObjectType::Creature => creature_set_location(game, object, area, position, mode),
         ObjectType::Placeable => placeable_set_location(game, object, area, position, mode),
         ObjectType::Trigger => trigger_set_location(game, object, area, position, mode),
+        ObjectType::AreaOfEffect => aoe::join_area(game, object, area, position),
         _ => object_set_location(game, object, area, position, mode),
     }
 }

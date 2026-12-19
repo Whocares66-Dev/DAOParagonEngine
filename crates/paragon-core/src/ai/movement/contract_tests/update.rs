@@ -135,9 +135,12 @@ fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
         (3, 0),
         "the stop clip named is forgotten"
     );
+    // SetState(3) (0x00A63800) zeroes target_speed while leaving speed intact on the transition frame.
+    assert!(c.speed > 0.0 && c.target_speed == 0.0);
     let (updated, _) = update_drawn(&mut c, start, &mut clips);
     assert!(!updated.clip_began);
     assert_eq!(state_of(&c), 3, "the clip still plays");
+    assert_eq!(c.speed, 0.0, "the next Update tick in state 3 zeroes speed");
     clips.carried = false;
     // The clip's Done (`OnAnimEvent` 0x00A6BFA0 case 0xD), heard before the update.
     let done = crate::animation::clip_events::ClipEventKind::AnimationDone;
@@ -291,12 +294,22 @@ fn the_anim_input_is_what_the_step_left() {
         4.0,
         "a factor not yet made is 1"
     );
+    // Transitioning into state 3 via SetState(3) (0x00A63800) keeps `speed` for that frame's PushAnimInput while
+    // `anim_move_flags` suppresses motion in state 3 (`MovementAnimController::Update` 0x00A6BF00); the next Update
+    // tick in state 3 (`0x00A644E0`) zeroes `speed`.
     let mut stopped = running();
     stopped.stop_at_end();
     let input = stopped.push_anim_input(true, 0.0, false).unwrap();
+    assert_eq!(input.speed, 2.0, "transition frame retains prior moving speed * slope");
     assert!(
-        input.speed == 0.0 && !crate::ai::movement::compute_move_flags(&input).moves(),
-        "the speed as the step left it"
+        !crate::ai::movement::anim_move_flags(stopped.motion, &input).moves(),
+        "state 3 reports no move flags"
+    );
+    let _ = step_frame(&mut stopped, frame(Vec3::ZERO, Vec3::Y, FRAME_MS));
+    let next_input = stopped.push_anim_input(true, 0.0, false).unwrap();
+    assert!(
+        next_input.speed == 0.0 && !crate::ai::movement::compute_move_flags(&next_input).moves(),
+        "next Update tick in state 3 zeroes speed"
     );
     #[rustfmt::skip]
     let strafes = [
@@ -356,6 +369,59 @@ fn the_stop_clips_travel_left_is_the_distance_to_its_end() {
             case.name
         );
     }
+}
+
+/// `MovementController::StopClipTravelLeft` (0x00A636B0): returns `0.0` immediately without querying clips when
+/// `!drawn` (byte +0x74 clear) or `speed <= 0.0` / `NaN`, and reads the named row clip (or root clip while stopping)
+/// when `drawn` and `speed > 0.0`.
+#[test]
+fn stop_clip_travel_left_for_gates_on_drawn_and_positive_speed() {
+    use std::cell::Cell;
+
+    struct CountingClips {
+        row: Option<(Vec3, Option<Vec3>)>,
+        root: Option<(Vec3, Option<Vec3>)>,
+        queries: Cell<u32>,
+    }
+
+    impl crate::ai::movement::frame_step::StopClip for CountingClips {
+        fn row_clip(&self, _: i32) -> Option<(Vec3, Option<Vec3>)> {
+            self.queries.set(self.queries.get() + 1);
+            self.row
+        }
+
+        fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+            self.queries.set(self.queries.get() + 1);
+            self.root
+        }
+    }
+
+    let clips = CountingClips {
+        row: Some((Vec3::new(0.0, 1.25, 0.0), Some(Vec3::ZERO))),
+        root: Some((Vec3::new(0.0, 0.75, 0.0), Some(Vec3::new(0.0, 0.25, 0.0)))),
+        queries: Cell::new(0),
+    };
+
+    let mut c = MovementController::<()>::default();
+    c.anim.stop_row = STOP_ROW;
+    c.speed = 3.0;
+    assert_eq!(c.stop_clip_travel_left_for(false, &clips), 0.0);
+    assert_eq!(clips.queries.get(), 0, "undrawn short-circuits before querying clips");
+    assert!((c.stop_clip_travel_left_for(true, &clips) - 1.25).abs() < 1e-6);
+    assert_eq!(clips.queries.get(), 1);
+
+    for non_positive in [0.0, -1.0, f32::NAN] {
+        c.speed = non_positive;
+        assert_eq!(c.stop_clip_travel_left_for(true, &clips), 0.0);
+    }
+    assert_eq!(clips.queries.get(), 1, "non-positive speed short-circuits too");
+
+    // In Motion::Stopping with no named stop row, falls back to root_clip when drawn and speed > 0.
+    c.anim.stop_row = 0;
+    c.motion = Motion::Stopping;
+    c.speed = 2.0;
+    assert_eq!(c.stop_clip_travel_left_for(false, &clips), 0.0);
+    assert!((c.stop_clip_travel_left_for(true, &clips) - 0.5).abs() < 1e-6);
 }
 
 /// When a creature is placed by its update, the creature's movement shall place it by its controller only when the

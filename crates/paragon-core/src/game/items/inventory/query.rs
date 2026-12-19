@@ -54,9 +54,10 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
 /// (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the plot items go last, each group in the
 /// pack's own order.
 pub(crate) fn backpack_then_plot(world: &World, owner: u32, include_copper: bool) -> Vec<u32> {
+    let is_party = world.is_party_inventory(owner);
     let (mut rest, mut plot) = (Vec::new(), Vec::new());
     for i in held_iter(world, owner, OPTION_BACKPACK) {
-        match world.item(i).map(InventoryList::of) {
+        match world.item(i).map(|d| InventoryList::of(d, is_party)) {
             Some(InventoryList::Money) if !include_copper => {}
             Some(InventoryList::PlotItems) => plot.push(i),
             _ => rest.push(i),
@@ -96,12 +97,13 @@ pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
 /// either; a placeable's or a store's one list is counted whole.
 pub(crate) fn held_by_tag(world: &World, o: u32, tag: &str) -> Vec<u32> {
     let inventory = world.is_inventory(o);
+    let is_party = world.is_party_inventory(o);
     held_iter(world, o, OPTION_BACKPACK)
         .filter(|&i| {
             !inventory
                 || world
                     .item(i)
-                    .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+                    .is_none_or(|d| InventoryList::of(d, is_party) != InventoryList::Money)
         })
         .chain(held_iter(world, o, OPTION_EQUIPPED))
         .filter(|&i| world.get(i).is_some_and(|i| *i.tag == *tag))

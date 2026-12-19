@@ -637,6 +637,37 @@ fn the_hero_names_the_party_and_its_background_sets_the_surname() {
     w.properties_mut(hero).unwrap().store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
     assert_eq!(w.party_state().names.last, "Kept");
+
+    // A hero with a talk-table name (`strref`, no literal `text`) and unwritten properties still resolves
+    // both its first name (`LocString::GetText` 0x004D1EB0) and its background surname.
+    let mut w = World::default();
+    let hero = w.hero();
+    w.set_property_rows(
+        [(27, row(Kind::Simple, 2.0)), (37, row(Kind::Simple, 1.0))]
+            .into_iter()
+            .collect(),
+    );
+    assert!(w.properties(hero).unwrap().is_empty());
+    w.get_mut(hero).unwrap().name = crate::world::state::object::TlkString {
+        strref: Some(50),
+        text: None,
+    };
+    w.creature_data_mut(hero).identity.race = 3;
+    let tlk = crate::test_support::Fixture::default()
+        .tables(crate::test_support::TableRows::default().int_hashed(
+            background_defaults::ID,
+            column_hash("LastName") as i32,
+            3_201,
+            77,
+        ))
+        .strings(
+            crate::test_support::Strings::default()
+                .string(50, "Aedan")
+                .string(77, "Cousland"),
+        );
+    set_hero(&mut w, &tlk, hero);
+    assert_eq!(w.party_state().names.first, "Aedan");
+    assert_eq!(w.party_state().names.last, "Cousland");
 }
 
 /// When the party forgets a stored item, the party shall immediately erase its entry, so a save holds it no more.

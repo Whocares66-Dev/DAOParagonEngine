@@ -1,9 +1,9 @@
 //! Load a creature or container's inventory and equipment from template lists.
 
-use super::{for_script_destroy_object, make_item, with_flags};
+use super::{for_script_destroy_object, make_item};
 use crate::game::Game;
 use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
-use crate::game::items::{self, NO_WRAPPER_CHECK, TemplateItem, TemplateItems, equipment};
+use crate::game::items::{self, TemplateItem, TemplateItems, equipment};
 use crate::world::World;
 
 /// `ItemLocation::LoadItemsFromTemplate` (0x00761EC0), one entry of the template's `ItemList` (a creature's backpack,
@@ -111,9 +111,7 @@ pub(crate) fn load_equip_item_list(game: &mut Game<'_>, creature: u32, items: &T
         read_entry_fields(game.world, item, entry);
         match equipment::can_equip_item_in_slot(game, creature, item, entry.slot) {
             EQUIP_OK => {
-                with_flags(game, NO_WRAPPER_CHECK, |game| {
-                    equipment::equip(game, creature, item, entry.slot, entry.set)
-                });
+                equipment::equip(game, creature, item, entry.slot, entry.set);
             }
             EQUIP_NO | EQUIP_UNUSABLE => {
                 items::add_item_to(game, item, creature); // 0x006BCDAE, 0x006BCDD3; its ItemMove is destroyed unused

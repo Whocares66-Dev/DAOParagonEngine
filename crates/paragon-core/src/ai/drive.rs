@@ -200,19 +200,14 @@ pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, l
             run,
         });
         // IsWithinCombatApproachRange uses a point just ahead, testing the facing (0x007A8EEC).
-        let target = host
-            .strafes()
-            .then(|| {
-                strafe::within_approach_range(
-                    game.world,
-                    game.tables,
-                    object,
-                    at + facing * strafe::DRIVE_AHEAD,
-                    true,
-                    host.parts().1.move_target.is_some(),
-                )
-            })
-            .flatten();
+        let target = strafe::within_approach_range(
+            game.world,
+            game.tables,
+            object,
+            at + facing * strafe::DRIVE_AHEAD,
+            true,
+            host.parts().1.move_target.is_some(),
+        );
         host.controller_mut().take_move_target(target);
     }
     // Probe along the heading even while stopping (0x007A8F3A).
@@ -343,4 +338,51 @@ pub fn camera_latch(latch: &mut bool, reset: bool, turning: bool, past: bool, mo
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::carry_out::tests::Bare;
+    use crate::game::combat::combat_data::CombatState;
+    use crate::world::state::object::ObjectType;
+
+    /// `CSSubActionHandler::Drive` (0x007A8C20:3121-3129) sets `move_target` unconditionally, regardless of
+    /// `host.strafes()`. It steers the party's controlled creature alone (`ControlledCreatureId`, :3091), so the driven
+    /// creature is the selection; its attack target stands ahead along the facing, inside the approach range of both
+    /// the creature and the point [`strafe::DRIVE_AHEAD`](crate::ai::strafe::DRIVE_AHEAD) in front of it.
+    #[test]
+    fn drive_sets_move_target_without_strafes_gate() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(0.0, 1.0, 0.0));
+        w.set_dead_for_test(c, false);
+        w.set_dead_for_test(foe, false);
+        w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
+        w.creature_data_mut(c).combat.set_attack_target(Some(foe));
+        w.party_state_mut().selection.put(&[c]);
+
+        let mut host = Bare::default();
+        assert!(!host.strafes);
+        let mut live = DataArrays::default();
+        live.set_flag(FLAG_REFRESHED, 1);
+        live.set_float(HEADING, 0.0);
+        live.set_float(FACING, 0.0);
+
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+            },
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        assert_eq!(drive(&mut cx, &mut host, &mut live), Answer::GoingOn);
+        assert_eq!(host.controller.move_target, Some(foe));
+    }
 }
