@@ -2,7 +2,7 @@ use crate::render::frame_space::sanitize_authored_rgb;
 use crate::vector::ToCore;
 use crate::world::level::quat;
 use bevy::prelude::*;
-use paragon_assets::{Index, Layout, LevelLayout, Room};
+use paragon_assets::{Index, Layout, LevelLayout, Placed};
 use paragon_core::rendering::lights::manager::{Flicker, NewLight};
 use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight};
 
@@ -96,22 +96,17 @@ pub(in crate::world::level) fn light_subsets(layout: &LevelLayout) -> Vec<Vec<i3
 /// level's; lib-agent-2: amn100d's _lc has a figures' light of 8 m too).
 pub(in crate::world::level) fn room_lights(
     install: &Index,
-    room: &Room,
+    (at, turn): ([f32; 3], [f32; 4]),
+    light_layouts: &[Placed],
     room_id: Option<i32>,
     lamps: &mut Vec<LevelLamp>,
     fills: &mut Vec<LevelLamp>,
     probes: &mut Vec<LevelProbe>,
 ) -> Option<Vec3> {
-    let (at, turn) = room.transform();
     let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
     let mut ambient = None;
     let mut file = String::new();
-    for placed in room.models().iter().filter(|m| {
-        m.file
-            .as_bytes()
-            .last_chunk::<3>()
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b"_ll") || suffix.eq_ignore_ascii_case(b"_lc"))
-    }) {
+    for placed in light_layouts {
         placed.file.as_str().clone_into(&mut file);
         file.push_str(".mmh");
         let Ok(layout) = install.read(&file).and_then(|b| Layout::parse(&b)) else {

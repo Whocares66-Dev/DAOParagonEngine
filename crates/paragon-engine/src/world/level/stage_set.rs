@@ -68,9 +68,8 @@ pub(crate) fn spawn_stage_set(
     let mut light_vis = HashMap::with_capacity(room_ids.len());
     let mut ids = Vec::new();
     let mut room_models = Vec::new();
-    let rooms: Vec<_> = read_rooms_with(&install.0, &level, load_sync, |_, _, room| RoomModels {
-        models: room.models(),
-        coarse_empty: None,
+    let rooms: Vec<_> = read_rooms_with(&install.0, &level, load_sync, |_, _, room| {
+        RoomModels::from_room(room, None)
     })
     .into_iter()
     .filter_map(|(name, result)| match result {
@@ -95,17 +94,23 @@ pub(crate) fn spawn_stage_set(
         let placed_models = room_models
             .iter()
             .flat_map(|room| room.models.iter())
-            .filter(|placed| !placed.file.is_empty())
-            .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+            .map(|entry| (entry.placed.file.clone(), ModelChunkFlags::ROOM));
         loader.prepare_models(load_sync, placed_models);
     }
 
     let effects = layout.map_or_default(|l| l.effects);
     let mut fills = Vec::new();
     let mut room_ambients = Vec::with_capacity(rooms.len());
-    for ((_, room), &id) in rooms.iter().zip(&ids) {
-        if let Some(room_ambient) = room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes)
-        {
+    for (((_, room), placed), &id) in rooms.iter().zip(&room_models).zip(&ids) {
+        if let Some(room_ambient) = room_lights(
+            &install.0,
+            room.transform(),
+            &placed.light_layouts,
+            id,
+            &mut loader.lamps,
+            &mut fills,
+            &mut loader.probes,
+        ) {
             room_ambients.push((room_ambient, id));
         }
     }

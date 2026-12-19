@@ -15,10 +15,57 @@ const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
 /// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
 const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
 
+/// A drawable or emitter model placed in a room, already paired with its chunk-tile LOD state.
+pub(in crate::world::level) struct PlacedRoomModel {
+    pub(in crate::world::level) placed: paragon_assets::Placed,
+    /// True in chunked exterior levels when this slot is present in `{stem}_0.rml` and empty in `{stem}_1.rml`.
+    pub(in crate::world::level) fine_only: bool,
+}
+
+/// A room's `EnvRoomModelList` partitioned once at decode time into drawable models and `*_ll`/`*_lc` light layouts,
+/// with nameless slots omitted.
 pub(in crate::world::level) struct RoomModels {
-    pub(in crate::world::level) models: Vec<paragon_assets::Placed>,
-    /// For chunked exterior levels, whether each parallel slot in `{stem}_1.rml` is empty.
-    pub(in crate::world::level) coarse_empty: Option<Vec<bool>>,
+    pub(in crate::world::level) models: Vec<PlacedRoomModel>,
+    pub(in crate::world::level) light_layouts: Vec<paragon_assets::Placed>,
+}
+
+/// Whether a placed room model name refers to a room light layout (`*_ll` level lights or `*_lc` character lights).
+///
+/// Every shipped `*_ll.mmh` / `*_lc.mmh` holds only light, ambient, and probe nodes (`nplt`/`nalt`/`nlpr`), never
+/// meshes, emitters, or cloth. Some vanilla rooms also list a `<room>_ll` in their `.rml` without shipping a
+/// `<room>.rim` when the room uses only baked lightmaps.
+fn is_light_layout_model(name: &str) -> bool {
+    name.as_bytes()
+        .last_chunk::<3>()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b"_ll") || suffix.eq_ignore_ascii_case(b"_lc"))
+}
+
+impl RoomModels {
+    /// Partitions a room's raw `.rml` placement list into drawable models and light layouts, pairing each drawable
+    /// model with its parallel `{stem}_1.rml` empty-slot flag before omitting nameless entries (`LoadRml` 0x005CEA80).
+    pub(in crate::world::level) fn from_room(room: &Room, coarse_empty: Option<&[bool]>) -> Self {
+        Self::partition(room.models(), coarse_empty)
+    }
+
+    fn partition(raw: Vec<paragon_assets::Placed>, coarse_empty: Option<&[bool]>) -> Self {
+        let mut models = Vec::with_capacity(raw.len());
+        let mut light_layouts = Vec::new();
+        for (index, placed) in raw.into_iter().enumerate() {
+            if placed.file.is_empty() {
+                continue;
+            }
+            if is_light_layout_model(&placed.file) {
+                light_layouts.push(placed);
+            } else {
+                let fine_only = coarse_empty
+                    .and_then(|coarse| coarse.get(index))
+                    .copied()
+                    .unwrap_or(false);
+                models.push(PlacedRoomModel { placed, fine_only });
+            }
+        }
+        Self { models, light_layouts }
+    }
 }
 
 pub(in crate::world::level) struct RoomSpawnOptions {
@@ -140,17 +187,12 @@ pub(in crate::world::level) fn spawn(
             commands.entity(room_entity).insert(crate::world::rooms::RoomNode(id));
         }
 
-        let RoomModels { models, coarse_empty } = placed_room;
-        for (model_index, mut placed) in models.into_iter().enumerate() {
+        for PlacedRoomModel { mut placed, fine_only } in placed_room.models {
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = turn * Vec3::from_array(placed.at) + Vec3::from_array(at);
             let p = crate::coords::to_bevy(p);
             (low, high) = (low.min(p), high.max(p));
-            // LoadRml (0x005CEA80) skips nameless or missing models and places the rest in list order.
-            if placed.file.is_empty() {
-                continue;
-            }
             let model_file = std::mem::take(&mut placed.file);
             let Some(model) = loader.draw_model(&model_file) else {
                 continue;
@@ -168,12 +210,7 @@ pub(in crate::world::level) fn spawn(
                     ChildOf(room_entity),
                 ))
                 .id();
-            if coarse_empty
-                .as_deref()
-                .and_then(|coarse| coarse.get(model_index))
-                .copied()
-                .unwrap_or(false)
-            {
+            if fine_only {
                 let centre = placed.bounds_center.unwrap_or_else(|| {
                     let listed = layout_rooms.get_or_insert_with(|| read_layout_rooms(loader.install, room_name));
                     layout_bounds_centre(listed, room_id)
@@ -565,5 +602,40 @@ mod tests {
             ["lak302d_1325", "lak302d"]
         );
         assert_eq!(level_names("single").collect::<Vec<_>>(), ["single"]);
+    }
+
+    #[test]
+    fn room_models_partition_separates_light_layouts_and_preserves_coarse_indices() {
+        let placed = |file: &str| paragon_assets::Placed {
+            file: file.to_owned(),
+            at: [0.0; 3],
+            turn: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            parts: Vec::new(),
+            instance_id: String::new(),
+            user_params: Vec::new(),
+            cut_away_override: 0,
+            default_animation: String::new(),
+            blend_tree: String::new(),
+            bounds_center: None,
+            bounds_radius: 0.0,
+        };
+        let raw = vec![
+            placed(""),
+            placed("lak304d_8203_ll"),
+            placed("tti_wallfull1_0"),
+            placed("LAK304D_138_LC"),
+            placed("tti_floorfar_0"),
+        ];
+        let coarse_empty = [false, false, true, false, false];
+        let partitioned = super::RoomModels::partition(raw, Some(&coarse_empty));
+        let drawables: Vec<_> = partitioned
+            .models
+            .iter()
+            .map(|m| (m.placed.file.as_str(), m.fine_only))
+            .collect();
+        let lights: Vec<_> = partitioned.light_layouts.iter().map(|m| m.file.as_str()).collect();
+        assert_eq!(drawables, vec![("tti_wallfull1_0", true), ("tti_floorfar_0", false)]);
+        assert_eq!(lights, vec!["lak304d_8203_ll", "LAK304D_138_LC"]);
     }
 }

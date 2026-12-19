@@ -187,7 +187,16 @@ fn terrain_uses_the_first_static_register() {
     let install = &world.resource::<Install>().0;
     let room = paragon_assets::Room::parse(&install.read("lak300d_2_3_0.rml").unwrap()).unwrap();
     let mut lamps = Vec::new();
-    room_lights(install, &room, None, &mut lamps, &mut Vec::new(), &mut Vec::new());
+    let placed = super::super::layout::rooms::RoomModels::from_room(&room, None);
+    room_lights(
+        install,
+        room.transform(),
+        &placed.light_layouts,
+        None,
+        &mut lamps,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     // Place the test draw's origin at vertex 649 of lak300d_21_0. fire_RT_1 reaches it.
     assert_eq!(lamps.len(), 1);
     let mut fire = lamps.pop().unwrap();

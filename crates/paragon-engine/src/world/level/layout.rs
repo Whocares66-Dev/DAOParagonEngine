@@ -95,8 +95,7 @@ pub(crate) fn prepare_level_off_thread(
         .iter()
         .filter_map(|(_, result)| result.as_ref().ok())
         .flat_map(|(_, (_, placed))| placed.models.iter())
-        .filter(|placed| !placed.file.is_empty())
-        .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+        .map(|entry| (entry.placed.file.clone(), ModelChunkFlags::ROOM));
     let models_batch = prepare_model_batch(
         install,
         Some(definitions),
@@ -114,7 +113,6 @@ pub(crate) fn prepare_level_off_thread(
 fn decode_level_rooms(install: &paragon_assets::Index, level: &str, chunked: bool, load_sync: bool) -> DecodedRooms {
     read_rooms_with(install, level, load_sync, |name, bytes, room| {
         let shadow = crate::render::shadow::dyn_shadow_of(bytes);
-        let models = room.models();
         // In chunked exterior terrain levels (`EC::CExteriorChunk::ReadRmlHeader` 0x005CD970), `<chunk>_0.rml` and
         // `<chunk>_1.rml` hold parallel 1-to-1 `EnvRoomModelList` arrays; a model present in detail 0 whose detail 1
         // slot is empty (`ChunkTile::SetDetail` 0x005CCBC0) cross-fades across the 80 m +- 0.5 m tile LOD boundary.
@@ -127,7 +125,7 @@ fn decode_level_rooms(install: &paragon_assets::Index, level: &str, chunked: boo
                 Some(coarse.into_iter().map(|m| m.file.is_empty()).collect::<Vec<bool>>())
             })
             .flatten();
-        (shadow, rooms::RoomModels { models, coarse_empty })
+        (shadow, rooms::RoomModels::from_room(room, coarse_empty.as_deref()))
     })
 }
 
@@ -264,8 +262,7 @@ pub fn spawn_level(
             let placed_models = room_models
                 .iter()
                 .flat_map(|room| room.models.iter())
-                .filter(|placed| !placed.file.is_empty())
-                .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+                .map(|entry| (entry.placed.file.clone(), ModelChunkFlags::ROOM));
             loader.prepare_models(load_sync, sky_dome.into_iter().chain(placed_models));
         }
     }
@@ -306,8 +303,16 @@ pub fn spawn_level(
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
     let mut fills = Vec::new();
     let mut room_ambients = Vec::with_capacity(rooms.len());
-    for ((_, room), &id) in rooms.iter().zip(&ids) {
-        if let Some(ambient) = room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes) {
+    for (((_, room), placed), &id) in rooms.iter().zip(&room_models).zip(&ids) {
+        if let Some(ambient) = room_lights(
+            &install.0,
+            room.transform(),
+            &placed.light_layouts,
+            id,
+            &mut loader.lamps,
+            &mut fills,
+            &mut loader.probes,
+        ) {
             room_ambients.push((ambient, id));
         }
     }
