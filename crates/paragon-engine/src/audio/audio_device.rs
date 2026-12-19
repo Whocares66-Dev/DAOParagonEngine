@@ -62,6 +62,16 @@ impl AudioOutput {
         self.stream.is_some()
     }
 
+    /// An offline output with no hardware audio stream, for deterministic unit tests.
+    #[cfg(test)]
+    pub(crate) fn headless() -> Self {
+        Self {
+            stream: None,
+            lost: Arc::new(AtomicBool::new(false)),
+            wait: 100.0,
+        }
+    }
+
     /// Reports the device gone, as the stream's error callback does.
     #[cfg(test)]
     fn report_lost(&self) {
@@ -384,11 +394,7 @@ mod tests {
     fn a_lost_device_drops_the_sinks() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
-        app.insert_resource(AudioOutput {
-            stream: None,
-            lost: Arc::new(AtomicBool::new(false)),
-            wait: 100.0,
-        });
+        app.insert_resource(AudioOutput::headless());
         app.add_systems(PostUpdate, drop_lost_output);
         let (player, _queue) = Player::new();
         let entity = app.world_mut().spawn(AudioSink::new(player)).id();
@@ -408,11 +414,7 @@ mod tests {
         let inst = mixer.buses.instances[0].clone();
         inst.write(&[(16, [0.8, -0.8]), (17, [0.5, 0.5])]);
         app.insert_resource(mixer);
-        app.insert_resource(AudioOutput {
-            stream: None,
-            lost: Arc::new(AtomicBool::new(false)),
-            wait: 100.0,
-        });
+        app.insert_resource(AudioOutput::headless());
         app.add_systems(PostUpdate, drop_lost_output);
         app.world().resource::<AudioOutput>().report_lost();
         app.update();
