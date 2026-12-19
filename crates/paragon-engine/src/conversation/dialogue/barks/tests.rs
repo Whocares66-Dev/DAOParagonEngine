@@ -17,9 +17,7 @@ fn bark(no_vo_in_game: bool) -> (App, u32, Entity) {
         .game_mode_controller_mut()
         .set_mode_for_test(paragon_core::gui::GameMode::Explore);
     seam::rules_into(app.world_mut(), world);
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    let index = paragon_assets::Index::build(&empty, None, None).unwrap();
-    app.insert_resource(crate::world::level::Install(Arc::new(index)))
+    app.insert_resource(crate::world::level::Install(crate::test_support::fresh_empty_install()))
         .insert_resource(Voices(Arc::new(audio::Tone(audio::Pcm::tone(330., 1., 8000)))))
         .init_resource::<Talks>()
         .init_resource::<crate::scripting::ScriptCache>()
@@ -32,7 +30,7 @@ fn bark(no_vo_in_game: bool) -> (App, u32, Entity) {
         .add_message::<audio::VoiceBegan>()
         .add_message::<audio::VoiceAnswered>()
         .add_message::<BarkText>()
-        .init_resource::<audio::SpeakScratch>()
+        .init_resource::<audio::VoiceQueue>()
         .add_systems(Update, bark_on)
         .add_systems(
             PostUpdate,

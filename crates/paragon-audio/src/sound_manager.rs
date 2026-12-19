@@ -94,15 +94,14 @@ pub fn resolve_voice_template<S: AsRef<str>>(
     })
 }
 
-/// What `SoundEventInstance::Start`'s cutscene block (0x005BAD48..0x005BADF9) does to an event as it starts.
+/// What `SoundEventInstance::Start`'s cutscene block (0x005BAD48..0x005BADF9) does to an event as it starts: whenever
+/// [`cutscene_start`] returns `Some`, the event's parameter `cutscene` (0x00AFEC68) is set to `1.0` (0x005BAD86 is the
+/// last test before it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CutsceneStart {
     /// The instance's max-distance scale (+0x34) becomes this (`sound_settings` row 14 through the manager's +0x2C) and
     /// `ApplyMaxDistanceScale` (0x005B6AF0) runs; none for the three categories left out.
     pub scale: Option<f32>,
-    /// The event's parameter `cutscene` (0x00AFEC68) is set to 1.0 in every case of the block (0x005BAD86 is the last
-    /// test before it).
-    pub cutscene_parameter: bool,
 }
 
 /// The block, for an event started with the cutscene scale asked (0x005BAD48): in the manager's modes 4 and 5
@@ -123,7 +122,6 @@ pub fn cutscene_start(
     let left_out = matches!(category, "CRambient_ss" | "dog_main" | "dog_ambient");
     Some(CutsceneStart {
         scale: if left_out { None } else { conversation_scale },
-        cutscene_parameter: true,
     })
 }
 

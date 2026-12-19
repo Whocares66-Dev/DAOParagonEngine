@@ -281,7 +281,7 @@ impl Theme {
                 }
             }
             self.fade = FADE_START;
-            host.set_volume(playing, self.fade);
+            self.apply_volume(host);
             host.set_paused(playing, false);
             self.new_start_ms = host.position_ms(playing).unwrap_or(self.new_start_ms);
         }
@@ -293,11 +293,12 @@ impl Theme {
     /// (at most 12 s); then the old track is stopped over its fade-out.
     pub(super) fn leave_old_track(&mut self, dt: f32, host: &mut impl MusicHost) {
         self.fade = FADE_START;
-        if let Some(playing) = self.playing {
-            host.set_volume(playing, self.fade);
-            if host.position_ms(playing).is_some_and(|at| at <= self.new_start_ms) && !self.wait(dt) {
-                return;
-            }
+        self.apply_volume(host);
+        if let Some(playing) = self.playing
+            && host.position_ms(playing).is_some_and(|at| at <= self.new_start_ms)
+            && !self.wait(dt)
+        {
+            return;
         }
         if let Some(leaving) = self.leaving {
             host.stop(leaving, false);
@@ -317,14 +318,11 @@ impl Theme {
         self.state = ThemeState::Playing;
     }
 
-    /// The fade of the new track (`UpdateVolumeAndPitch` 0x005C3E60, first in every update). The volume is set first,
-    /// from the fade as the frame before left it (`SetVolume`, the slot +0x18 call at 0x005C3F13), and only then does
-    /// the fade step (0x005C3F26 on): between 0 and 1 it rises by dt over the fade-in (in seconds) to 1; a fade-in of 0
-    /// or less ends it at once. So what is heard is one frame behind the fade.
-    pub(super) fn step_fade(&mut self, dt: f32, host: &mut impl MusicHost) {
-        // `CMusicThemeContent_FMOD::SetVolume` (0x005BFFC0): apply the fade-in factor to `currentEvent` and full
-        // theme volume (1.0) to `previousEvent`, `deathEvent`, `stingerEvent`, `fromMainStinger`, and `toMainStinger`,
-        // so an interrupted fade-in does not leave an outgoing track stuck at partial volume.
+    /// `CMusicThemeContent_FMOD::SetVolume` (0x005BFFC0): apply the fade-in factor to `currentEvent` and full
+    /// theme volume (1.0) to `previousEvent`, `deathEvent`, `stingerEvent`, `fromMainStinger`, and `toMainStinger`
+    /// in exe order. When `currentEvent == deathEvent`, the second write wins so the death track plays at 1.0
+    /// instead of fading in over 2-4 s.
+    fn apply_volume(&self, host: &mut impl MusicHost) {
         if let Some(playing) = self.playing {
             host.set_volume(playing, self.fade);
         }
@@ -332,10 +330,16 @@ impl Theme {
             .into_iter()
             .flatten()
         {
-            if Some(event) != self.playing {
-                host.set_volume(event, 1.0);
-            }
+            host.set_volume(event, 1.0);
         }
+    }
+
+    /// The fade of the new track (`UpdateVolumeAndPitch` 0x005C3E60, first in every update). The volume is set first,
+    /// from the fade as the frame before left it (`SetVolume`, the slot +0x18 call at 0x005C3F13), and only then does
+    /// the fade step (0x005C3F26 on): between 0 and 1 it rises by dt over the fade-in (in seconds) to 1; a fade-in of 0
+    /// or less ends it at once. So what is heard is one frame behind the fade.
+    pub(super) fn step_fade(&mut self, dt: f32, host: &mut impl MusicHost) {
+        self.apply_volume(host);
         if self.fade > 0.0 && self.fade < 1.0 {
             let risen = self.fade_in_ms > 0 && {
                 self.fade += dt / (self.fade_in_ms as f32 * 0.001);
@@ -371,6 +375,95 @@ impl Theme {
         ];
         for event in events.into_iter().flatten() {
             host.stop(event, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_support::{FakeMusicHost, settle, town_theme};
+
+    /// `CMusicThemeContent_FMOD::SetVolume` (0x005BFFC0) writes `currentEvent` at `fadedVolume` first, then
+    /// `previousEvent`, `deathEvent`, `stingerEvent`, `fromMainStinger`, and `toMainStinger` at `1.0`. When
+    /// `currentEvent == deathEvent`, the second write wins in states 5, 6, and 7, while `main` and `combat`
+    /// still fade in smoothly.
+    #[test]
+    fn death_track_plays_at_full_volume_in_states_5_6_and_7_while_main_and_combat_fade() {
+        // 1. Switching from `main` to `death` sets `death` volume to 1.0 in states 5, 6, and 7.
+        let mut host = FakeMusicHost::town();
+        let mut theme = town_theme(&mut host);
+        theme.set_track(MAIN, false, false);
+        settle(&mut theme, &mut host, false);
+
+        theme.set_track(DEATH, false, false);
+        theme.update(0.1, false, &mut host); // at_rest -> StingerLoading (3)
+        theme.update(0.1, false, &mut host); // start_new_track -> TrackLoading (4)
+        theme.update(0.1, false, &mut host); // place_new_track -> AwaitingStart (5)
+        assert_eq!(theme.state(), ThemeState::AwaitingStart);
+
+        // State 5 (let_new_track_go -> CrossingOver): `death` is unpaused at full volume 1.0.
+        theme.update(0.1, false, &mut host);
+        assert_eq!(theme.state(), ThemeState::CrossingOver);
+        assert_eq!(host.named(DEATH).map(|e| e.volume), Some(1.0));
+
+        // State 6 (leave_old_track, waiting for new track to advance): `death` stays at 1.0.
+        theme.update(0.1, false, &mut host);
+        assert_eq!(theme.state(), ThemeState::CrossingOver);
+        assert_eq!(host.named(DEATH).map(|e| e.volume), Some(1.0));
+
+        // State 6 -> State 7 once `death` advances past `new_start_ms`.
+        host.tick(100);
+        theme.update(0.1, false, &mut host);
+        assert_eq!(theme.state(), ThemeState::StingerEnding);
+        assert_eq!(host.named(DEATH).map(|e| e.volume), Some(1.0));
+
+        // State 7 (end_stinger while stinger plays, `step_fade` runs): `death` stays at 1.0.
+        host.tick(100);
+        theme.update(0.1, false, &mut host);
+        assert_eq!(theme.state(), ThemeState::StingerEnding);
+        assert_eq!(host.named(DEATH).map(|e| e.volume), Some(1.0));
+
+        // 2. `main` and `combat` are not in the full-volume tail of `SetVolume`, so they still fade smoothly.
+        for (initial, target) in [(COMBAT, MAIN), (MAIN, COMBAT)] {
+            let mut host = FakeMusicHost::town();
+            let mut theme = town_theme(&mut host);
+            theme.set_track(initial, false, false);
+            settle(&mut theme, &mut host, false);
+
+            theme.set_track(target, false, false);
+            theme.update(0.1, false, &mut host); // StingerLoading (3)
+            theme.update(0.1, false, &mut host); // TrackLoading (4)
+            theme.update(0.1, false, &mut host); // AwaitingStart (5)
+            assert_eq!(theme.state(), ThemeState::AwaitingStart);
+
+            // State 5: advance past `SYNC_LEAD_MS` (400 ms) so `let_new_track_go` unpauses the target at `FADE_START`.
+            host.tick(500);
+            theme.update(0.1, false, &mut host);
+            assert_eq!(theme.state(), ThemeState::CrossingOver);
+            assert_eq!(host.named(target).map(|e| e.volume), Some(FADE_START));
+
+            // State 6 (waiting): held at FADE_START.
+            theme.update(0.1, false, &mut host);
+            assert_eq!(theme.state(), ThemeState::CrossingOver);
+            assert_eq!(host.named(target).map(|e| e.volume), Some(FADE_START));
+
+            // State 6 -> State 7: still held at FADE_START before the first state-7 step.
+            host.tick(100);
+            theme.update(0.1, false, &mut host);
+            assert_eq!(theme.state(), ThemeState::StingerEnding);
+            assert_eq!(host.named(target).map(|e| e.volume), Some(FADE_START));
+
+            // State 7: `step_fade` sounds FADE_START then steps to 0.1001, heard on the next frame.
+            host.tick(100);
+            theme.update(0.1, false, &mut host);
+            assert_eq!(theme.state(), ThemeState::StingerEnding);
+            assert_eq!(host.named(target).map(|e| e.volume), Some(FADE_START));
+            host.tick(100);
+            theme.update(0.1, false, &mut host);
+            assert_eq!(theme.state(), ThemeState::StingerEnding);
+            let vol = host.named(target).map_or_default(|e| e.volume);
+            assert!((vol - (FADE_START + 0.1)).abs() < 1e-6, "{target} fade volume: {vol}");
         }
     }
 }

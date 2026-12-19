@@ -349,7 +349,7 @@ fn audio_banks_follow_active_install_sources() {
 /// A sound-set entry with one guaranteed choice. Its event plays loop.wav, without a sample named 7_m.
 fn cry_app() -> (App, u32, Entity) {
     use crate::audio::{
-        Pcm, RestartVoice, SpeakScratch, SpeakSet, StartVoice, VoiceAnswered, VoiceBegan, VoiceDecideSet, mixer::Mixer,
+        Pcm, RestartVoice, SpeakSet, StartVoice, VoiceAnswered, VoiceBegan, VoiceDecideSet, VoiceQueue, mixer::Mixer,
         paper_creature, sound_voices, speak,
     };
     use crate::scripting::install_data::test_table;
@@ -373,7 +373,7 @@ fn cry_app() -> (App, u32, Entity) {
         .add_message::<RestartVoice>()
         .add_message::<VoiceBegan>()
         .add_message::<VoiceAnswered>()
-        .init_resource::<SpeakScratch>()
+        .init_resource::<VoiceQueue>()
         .add_systems(
             PostUpdate,
             (
@@ -426,14 +426,14 @@ fn event_only_cry_survives_its_own_hush() {
 /// the face before its first audible frame. No Speaking entity exists yet.
 #[test]
 fn combat_death_replaces_a_dialogue_voice_waiting_for_its_face() {
-    use crate::audio::{SpeakScratch, Speaking, VoiceClip, VoiceSlot, VoiceSpeaker};
+    use crate::audio::{Speaking, VoiceClip, VoiceQueue, VoiceSlot, VoiceSpeaker};
     let Some(install) = crate::test_support::install() else {
         return;
     };
     let (mut app, creature, figure) = cry_app();
     app.update();
     crate::creature::face::attach_line_face(app.world_mut(), figure, &install);
-    app.world_mut().resource_mut::<SpeakScratch>().parked.push(Speak {
+    app.world_mut().resource_mut::<VoiceQueue>().parked.push(Speak {
         slot: VoiceSlot::Conversation,
         speaker: Some(creature),
         clip: VoiceClip {
@@ -464,7 +464,7 @@ fn combat_death_replaces_a_dialogue_voice_waiting_for_its_face() {
             .read(stops)
             .any(|s| s.object == creature && s.cancel_fade)
     );
-    assert!(world.resource::<SpeakScratch>().parked.is_empty());
+    assert!(world.resource::<VoiceQueue>().parked.is_empty());
     assert!(world.get::<crate::creature::face::FacePlay>(figure).is_none());
     let mut voices = world.query::<(&Speaking, &VoiceSpeaker)>();
     let (slot, speaker) = voices.single(world).expect("forced cry started");

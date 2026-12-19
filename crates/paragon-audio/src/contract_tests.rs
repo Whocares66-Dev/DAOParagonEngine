@@ -770,7 +770,6 @@ fn cutscene_scaling_has_exact_category_and_scale_gates() {
             ("CRambient", Some(2.0)),
         ] {
             let start = cutscene_start(true, mode, category, 1.0, Some(2.0)).unwrap();
-            assert!(start.cutscene_parameter, "{category}");
             assert_eq!(start.scale, expected, "{category}");
         }
         for scale in [0.0, 0.5, 1.8, 2.0, f32::NAN] {

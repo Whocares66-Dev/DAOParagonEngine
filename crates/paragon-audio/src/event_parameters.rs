@@ -218,14 +218,6 @@ pub fn stops_playing_instance(seconds_since_start: f32, time_range_max: Option<f
     time_range_max.is_some_and(|max| seconds_since_start >= max + TIME_STOP_SLACK_SECONDS)
 }
 
-/// Whether a layer's instance begins to play as its parameter goes from `was` to `now`: it did not take the old value
-/// and takes the new ([`crate::event::instance_plays`]). A parameter that moves by itself brings in the
-/// instances laid later along it this way; a host that picks an event's parts once, at its start, never plays them.
-pub fn instance_enters(min: f32, max: f32, start: f32, length: f32, was: f32, now: f32) -> bool {
-    use crate::event::instance_plays;
-    !instance_plays(min, max, start, length, was) && instance_plays(min, max, start, length, now)
-}
-
 /// An envelope's value at `x`, the place along its parameter's range from 0 to 1 (every envelope of the install has its
 /// points' x within that; a layer's envelope that names no parameter is over the layer's own): straight between its
 /// points ([`SHAPE_LINEAR`]), the first point's value before it and the last's after. None for an envelope of no
@@ -306,20 +298,5 @@ mod tests {
         assert_eq!(state.value(), 3.0);
         assert!(state.crossed_interval(&design, 0.0, 2.0, 0.8, 0.1));
         assert!(!state.crossed_interval(&design, 0.0, 2.0, 0.2, 0.1));
-    }
-
-    /// While a parameter moves along a layer, an instance laid later along it shall begin to play when the value comes
-    /// into its stretch of the range, and not again while it stays there. [the projects' layers: an instance's start
-    /// and length are shares of its layer's parameter's range]
-    #[test]
-    fn an_instance_laid_later_along_a_moving_parameter_begins_when_the_value_reaches_it() {
-        // A `time` from 0 to 3; an instance over its second half, as the broodmother's event has two.
-        assert!(!instance_enters(0.0, 3.0, 0.5, 0.5, 0.0, 1.0), "not yet");
-        assert!(instance_enters(0.0, 3.0, 0.5, 0.5, 1.0, 1.6));
-        assert!(!instance_enters(0.0, 3.0, 0.5, 0.5, 1.6, 2.0), "already playing");
-        assert!(
-            !instance_enters(0.0, 3.0, 0.0, 1.0, 0.0, 1.0),
-            "one from the range's start began with the event"
-        );
     }
 }

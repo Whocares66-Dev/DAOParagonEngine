@@ -192,14 +192,16 @@ mod tests {
         let voices = crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,
-            "fixture/loop",
-            Vec3::X * distance,
-            true,
-            true,
-            EventOwner::Manager,
-            false,
-            &[],
-            "test",
+            crate::audio::creature_sound::StartEvent {
+                path: "fixture/loop",
+                at: Vec3::X * distance,
+                attenuated: true,
+                keep: true,
+                owner: EventOwner::Manager,
+                cutscene_scale: false,
+                values: &[],
+                what: "test",
+            },
         );
         assert_eq!(voices.len(), 2);
         let index = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-occlusion"), None, None).unwrap();

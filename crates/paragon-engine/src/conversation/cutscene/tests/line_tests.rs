@@ -193,11 +193,13 @@ struct Stage {
 }
 impl Stage {
     fn new(lines: Vec<Line>, bytes: Option<Vec<u8>>) -> Self {
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
-        if let Some(bytes) = bytes {
+        let install = if let Some(bytes) = bytes {
+            let install = crate::test_support::fresh_empty_install();
             install.add_virtual_file("test", "scene.cut", bytes);
-        }
+            install
+        } else {
+            crate::test_support::empty_install()
+        };
         let mut state = paragon_core::world::World::default();
         let area = state.add(ObjectType::Area, "a", "a", state.module(), default());
         let hero = state.hero();
@@ -251,7 +253,7 @@ impl Stage {
             .add_message::<audio::RestartVoice>()
             .add_message::<VoiceBegan>()
             .add_message::<audio::VoiceAnswered>()
-            .init_resource::<audio::SpeakScratch>()
+            .init_resource::<audio::VoiceQueue>()
             .add_systems(
                 PostUpdate,
                 (

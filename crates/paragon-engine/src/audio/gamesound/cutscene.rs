@@ -17,7 +17,7 @@ pub(super) fn cutscene_sounds(
     mut kept: ResMut<CutsceneVoices>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut voices: Query<(&MixerVoice, &mut CutsceneVoiceActor)>,
-    mut speak_scratch: Option<ResMut<crate::audio::SpeakScratch>>,
+    mut voice_queue: Option<ResMut<crate::audio::VoiceQueue>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::cutscene_sounds");
     kept.0.retain(|_, id| mixer.alive(*id));
@@ -38,14 +38,16 @@ pub(super) fn cutscene_sounds(
                 let voices = crate::audio::creature_sound::start_event(
                     &mut mixer,
                     &listener,
-                    path,
-                    at,
-                    true,
-                    true,
-                    crate::audio::mixer::EventOwner::Cutscene,
-                    true,
-                    &[],
-                    "cutscene",
+                    crate::audio::creature_sound::StartEvent {
+                        path,
+                        at,
+                        attenuated: true,
+                        keep: true,
+                        owner: crate::audio::mixer::EventOwner::Cutscene,
+                        cutscene_scale: true,
+                        values: &[],
+                        what: "cutscene",
+                    },
                 );
                 if let Some(&id) = voices.first() {
                     kept.0.insert((*actor, *action), id);
@@ -85,8 +87,8 @@ pub(super) fn cutscene_sounds(
                 for (_, mut cut_actor) in &mut voices {
                     cut_actor.0 = None;
                 }
-                if let Some(scratch) = speak_scratch.as_deref_mut() {
-                    scratch.detach_cutscene_voices();
+                if let Some(queue) = voice_queue.as_deref_mut() {
+                    queue.detach_cutscene_voices();
                 }
             }
         }

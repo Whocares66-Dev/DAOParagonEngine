@@ -160,12 +160,11 @@ pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String>
     out
 }
 
-/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two
-/// named after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that
-/// sits directly under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient,
-/// unducked, cutscene, amb_oneshots and dog_main, and the music's through the music controller; the file holds no
-/// other), and the categories beneath those (the project's [`CategoryTree`]) take the volume of the one they sit under, as
-/// FMOD's category volumes multiply down the tree.
+/// The categories the options' voice volume sets (`ApplyVolumeOptions` 0x005BC2F0; the table at 0x00BF9820 and the two
+/// named after it), in lower case as a voice's is. `ApplyVolumeOptions` sets the dialogue slider on these six and the
+/// sound-effects slider on the twelve in [`EFFECTS_CATEGORIES`] (and music through the music controller), leaving any
+/// other category under `master` (such as `stinger`) unscaled at `1.0`. Categories beneath a named one (the project's
+/// [`CategoryTree`]) take the volume of the one they sit under, as FMOD's category volumes multiply down the tree.
 pub const VOICE_CATEGORIES: [&str; 6] = [
     "voconversation",
     "voambient",
@@ -173,6 +172,23 @@ pub const VOICE_CATEGORIES: [&str; 6] = [
     "vonarration",
     "crambient_ss",
     "hespith_duck",
+];
+
+/// The categories the options' sound-effects volume sets (`ApplyVolumeOptions` 0x005BC2F0, 0x005BC46B..0x005BC6C9),
+/// in lower case as a voice's is.
+pub const EFFECTS_CATEGORIES: [&str; 12] = [
+    "footsteps",
+    "movement",
+    "gui",
+    "combat",
+    "vfx",
+    "placeables",
+    "ambient",
+    "vfxambient",
+    "unducked",
+    "cutscene",
+    "amb_oneshots",
+    "dog_main",
 ];
 
 /// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, at or below 0.01 -60 dB (the float at 0x00AF7498 against
@@ -190,7 +206,8 @@ pub fn slider_gain(x: f32) -> f32 {
 }
 
 /// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's
-/// the dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
+/// the dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), a sound-effects one's the effects'
+/// ([`EFFECTS_CATEGORIES`], or the one it sits under), and any unlisted category (such as `stinger`) unscaled at `1.0`.
 pub fn voice_category_gain(
     music: bool,
     category: &str,
@@ -199,13 +216,21 @@ pub fn voice_category_gain(
     dialog_gain: f32,
     effects_gain: f32,
 ) -> f32 {
-    let named = |c: &str| VOICE_CATEGORIES.iter().any(|v| v.eq_ignore_ascii_case(c));
     if music {
-        music_gain
-    } else if named(category) || tree.parent(&category_key(category)).is_some_and(named) {
+        return music_gain;
+    }
+    let key = category_key(category);
+    let parent = tree.parent(&key);
+    let in_list = |list: &[&str]| {
+        list.iter()
+            .any(|&v| v == key.as_ref() || parent.is_some_and(|p| v == p))
+    };
+    if in_list(&VOICE_CATEGORIES) {
         dialog_gain
-    } else {
+    } else if in_list(&EFFECTS_CATEGORIES) {
         effects_gain
+    } else {
+        1.0
     }
 }
 
@@ -355,23 +380,23 @@ mod mixer_tests {
         {
             assert_eq!(of(false, c), DIALOG, "{c}");
         }
-        for c in [
-            "footsteps",
-            "movement",
-            "gui",
-            "combat",
-            "vfx",
-            "placeables",
-            "ambient",
-            "vfxambient",
-            "unducked",
-            "cutscene",
-            "amb_oneshots",
-            "dog_main",
-            "vfxamb_combat",
-            "dog_ambient",
-        ] {
+        for c in EFFECTS_CATEGORIES.into_iter().chain(["vfxamb_combat", "dog_ambient"]) {
             assert_eq!(of(false, c), EFFECTS, "{c}");
+        }
+    }
+
+    /// `ApplyVolumeOptions` 0x005BC2F0 only scales the 6 voice categories and 12 effects categories; unlisted categories
+    /// under `master` such as `stinger` stay at `1.0` even when effects are muted (`0.0`).
+    #[test]
+    fn apply_volume_options_leaves_stinger_and_unlisted_categories_unscaled() {
+        let mut tree = crate::tests_support::categories();
+        tree.add("master", "stinger");
+        let of = |category: &str| voice_category_gain(false, category, &tree, 0.0, 0.0, 0.0);
+        for c in ["stinger", "Stinger", "music", "master"] {
+            assert_eq!(of(c), 1.0, "{c}");
+        }
+        for c in ["combat", "vfx", "VFX", "vfxamb_combat", "dog_ambient"] {
+            assert_eq!(of(c), 0.0, "{c}");
         }
     }
 }

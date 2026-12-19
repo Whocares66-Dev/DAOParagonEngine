@@ -182,6 +182,9 @@ pub use soundbank::SoundBank as InstallVoices;
 pub struct Voices(pub Arc<dyn VoiceSource>);
 
 impl Voices {
+    /// Default test tone `(hz, seconds, rate)` for `PARAGON_VOICE=tone`.
+    const TEST_TONE: (f32, f32, u32) = (330.0, 1.5, 24_000);
+
     /// As PARAGON_VOICE says: `off`, `tone`, else the install's banks.
     pub fn from_env(game: &Path) -> Self {
         Self::new(
@@ -194,13 +197,20 @@ impl Voices {
         Self::for_campaign(game, voice, &paragon_assets::campaign(), &[])
     }
 
-    pub(crate) fn from_install(voice: crate::settings::Voice, index: Arc<paragon_assets::Index>) -> Self {
+    fn of(voice: crate::settings::Voice, install: impl FnOnce() -> InstallVoices) -> Self {
         use crate::settings::Voice;
         match voice {
             Voice::Off => Self(Arc::new(Silent)),
-            Voice::Tone => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
-            Voice::Install => Self(Arc::new(InstallVoices::from_install(index))),
+            Voice::Tone => {
+                let (hz, seconds, rate) = Self::TEST_TONE;
+                Self(Arc::new(Tone(Pcm::tone(hz, seconds, rate))))
+            }
+            Voice::Install => Self(Arc::new(install())),
         }
+    }
+
+    pub(crate) fn from_install(voice: crate::settings::Voice, index: Arc<paragon_assets::Index>) -> Self {
+        Self::of(voice, || InstallVoices::from_install(index))
     }
 
     pub(crate) fn for_campaign(
@@ -209,12 +219,7 @@ impl Voices {
         campaign: &str,
         packages: &[String],
     ) -> Self {
-        use crate::settings::Voice;
-        match voice {
-            Voice::Off => Self(Arc::new(Silent)),
-            Voice::Tone => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
-            Voice::Install => Self(Arc::new(InstallVoices::for_campaign(game, campaign, packages))),
-        }
+        Self::of(voice, || InstallVoices::for_campaign(game, campaign, packages))
     }
 
     pub fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip> {
@@ -409,7 +414,7 @@ pub(crate) fn register_sound(app: &mut App) {
         .add_message::<RestartVoice>()
         .add_message::<VoiceBegan>()
         .add_message::<VoiceAnswered>()
-        .init_resource::<SpeakScratch>()
+        .init_resource::<VoiceQueue>()
         .add_systems(
             PostUpdate,
             (
@@ -455,13 +460,14 @@ pub(crate) struct SpeakSet;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct VoiceDecideSet;
 
-/// Persistent and per-frame scratch buffers for [`speak`], avoiding per-frame heap allocations.
+/// Persistent and inter-system voice queue shared between [`speak`] (`VoiceDecideSet`) and
+/// [`sound_voices`] (`SpeakSet`): voices parked waiting on a face, due to start this frame,
+/// currently sounding, and cutscene slots detached on release.
 #[derive(Resource, Default)]
-pub(crate) struct SpeakScratch {
+pub(crate) struct VoiceQueue {
     parked: Vec<Speak>,
     sounding: Vec<Speak>,
     due: Vec<Speak>,
-    stopped: Vec<Entity>,
     /// Cutscene voice slots currently in `parked`/`due`/`sounding` whose cutscene was already
     /// released (`CutsceneSound::Release` or `Cutscenes::playing == None`), so when they start
     /// (or restart) they stay stationary at their initial `cut_emitter` with
@@ -469,7 +475,13 @@ pub(crate) struct SpeakScratch {
     detached_cutscene: Vec<VoiceSlot>,
 }
 
-impl SpeakScratch {
+fn mark_cutscene_detached(detached: &mut Vec<VoiceSlot>, slot: VoiceSlot) {
+    if !detached.contains(&slot) {
+        detached.push(slot);
+    }
+}
+
+impl VoiceQueue {
     /// A resolved model voice attached to the face before its first audible frame.
     pub(crate) fn waiting(&self, speaker: u32) -> bool {
         self.parked.iter().any(|p| p.speaker == Some(speaker))
@@ -480,23 +492,14 @@ impl SpeakScratch {
         self.parked.iter().any(|p| p.slot.is_cutscene())
     }
 
-    /// Marks every cutscene line voice already tracked in [`SpeakScratch`] (`parked`, `due`, `sounding`)
+    /// Marks every cutscene line voice already tracked in [`VoiceQueue`] (`parked`, `due`, `sounding`)
     /// as detached from its cutscene (`CutsceneSound::Release`), so a delayed voice waiting on its face
     /// or restarting never attaches to a subsequent cutscene's actor of the same index.
     pub(crate) fn detach_cutscene_voices(&mut self) {
         for p in self.parked.iter().chain(&self.due).chain(&self.sounding) {
-            if p.slot.cutscene_actor_index().is_some()
-                && p.cut_emitter.is_some()
-                && !self.detached_cutscene.contains(&p.slot)
-            {
-                self.detached_cutscene.push(p.slot);
+            if p.slot.cutscene_actor_index().is_some() && p.cut_emitter.is_some() {
+                mark_cutscene_detached(&mut self.detached_cutscene, p.slot);
             }
-        }
-    }
-
-    fn mark_cutscene_detached(&mut self, slot: VoiceSlot) {
-        if !self.detached_cutscene.contains(&slot) {
-            self.detached_cutscene.push(slot);
         }
     }
 
@@ -515,8 +518,19 @@ impl SpeakScratch {
         self.parked.clear();
         self.sounding.clear();
         self.due.clear();
-        self.stopped.clear();
         self.detached_cutscene.clear();
+    }
+}
+
+fn stop_voice_entity(
+    entity: Entity,
+    voice: Option<&MixerVoice>,
+    commands: &mut Commands,
+    mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>,
+) {
+    commands.entity(entity).try_despawn();
+    if let (Some(mixer), Some(&id)) = (mixer.as_mut(), voice.and_then(|m| m.voices.first())) {
+        mixer.stop_event(id, false);
     }
 }
 
@@ -533,10 +547,7 @@ fn stop_where(
         if !stopped.contains(&e) && matches(s, speaker) {
             stopped.push(e);
             // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
-            commands.entity(e).try_despawn();
-            if let (Some(mixer), Some(&id)) = (mixer.as_mut(), m.and_then(|m| m.voices.first())) {
-                mixer.stop_event(id, false);
-            }
+            stop_voice_entity(e, m, commands, mixer);
         }
     }
 }
@@ -574,7 +585,8 @@ pub(crate) fn speak(
     mut stops: MessageReader<paragon_core::animation::play::StopVoice>,
     mut speaks: MessageReader<Speak>,
     mut answered: MessageWriter<VoiceAnswered>,
-    mut state: ResMut<SpeakScratch>,
+    mut state: ResMut<VoiceQueue>,
+    mut stopped: Local<Vec<Entity>>,
     playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     speakers: SpeakerEntities,
@@ -600,7 +612,7 @@ pub(crate) fn speak(
             !(p.has_face_owner() && speakers.face_owner(p).is_none_or(|e| !faces.contains(e)))
         });
     }
-    state.stopped.clear();
+    stopped.clear();
     state.due.clear();
     if hushes.is_empty() && speaks.is_empty() && stops.is_empty() {
         if !state.sounding.is_empty() {
@@ -613,13 +625,7 @@ pub(crate) fn speak(
     }
     for Hush(slot) in hushes.read() {
         let slot = *slot;
-        stop_where(
-            &playing,
-            &|s, _| s.0 == slot,
-            &mut state.stopped,
-            &mut commands,
-            &mut mixer,
-        );
+        stop_where(&playing, &|s, _| s.0 == slot, &mut stopped, &mut commands, &mut mixer);
         state.parked.retain(|p| p.slot != slot);
         state.sounding.retain(|p| p.slot != slot);
     }
@@ -629,7 +635,7 @@ pub(crate) fn speak(
         stop_where(
             &playing,
             &|_, speaker| speaker == Some(&who),
-            &mut state.stopped,
+            &mut stopped,
             &mut commands,
             &mut mixer,
         );
@@ -642,7 +648,7 @@ pub(crate) fn speak(
         state.sounding.retain(|p| {
             playing
                 .iter()
-                .any(|(e, s, _, _)| !state.stopped.contains(&e) && s.0 == p.slot)
+                .any(|(e, s, _, _)| !stopped.contains(&e) && s.0 == p.slot)
         });
     }
     for s in speaks.read() {
@@ -656,7 +662,7 @@ pub(crate) fn speak(
         // but has no active channel to block a keeping request.
         let active = playing
             .iter()
-            .find(|(e, slot, speaker, _)| !state.stopped.contains(e) && same_voice(slot, *speaker));
+            .find(|(e, slot, speaker, _)| !stopped.contains(e) && same_voice(slot, *speaker));
         let previous = active.is_some() || state.parked.iter().chain(&state.due).any(pending);
         let sounding =
             active.is_some_and(|(_, _, _, voice)| mixer.as_deref().is_none_or(|mixer| voice_playing(voice, mixer)));
@@ -676,7 +682,7 @@ pub(crate) fn speak(
             }
         };
         if order.stop_previous {
-            stop_where(&playing, &same_voice, &mut state.stopped, &mut commands, &mut mixer);
+            stop_where(&playing, &same_voice, &mut stopped, &mut commands, &mut mixer);
             state.parked.retain(|p| !pending(p));
             state.sounding.retain(|p| !pending(p));
             state.due.retain(|p| !pending(p));
@@ -700,7 +706,7 @@ pub(crate) fn speak(
             && s.cut_emitter.is_some()
             && cutscenes.as_deref().is_some_and(|c| c.playing.is_none())
         {
-            state.mark_cutscene_detached(s.slot);
+            mark_cutscene_detached(&mut state.detached_cutscene, s.slot);
         }
         if s.has_face_owner() {
             state.parked.push(s.clone());
@@ -722,7 +728,8 @@ pub(crate) fn sound_voices(
         MessageReader<RestartVoice>,
         MessageWriter<VoiceBegan>,
     ),
-    mut state: ResMut<SpeakScratch>,
+    mut state: ResMut<VoiceQueue>,
+    mut stopped: Local<Vec<Entity>>,
     playing: Query<(Entity, &Speaking, Option<&VoiceSpeaker>, Option<&MixerVoice>)>,
     (mut pcm, volumes, mut mixer, listener, cutscenes): (
         ResMut<Assets<Pcm>>,
@@ -735,17 +742,12 @@ pub(crate) fn sound_voices(
     speakers: SpeakerEntities,
 ) {
     let state = &mut *state;
+    stopped.clear();
     let dialog = volumes.map_or(1.0, |v| v.dialog);
     let speaker_entity = |who: u32| speakers.entity(who);
     for RestartVoice(slot) in restarts.read() {
         let slot = *slot;
-        stop_where(
-            &playing,
-            &|s, _| s.0 == slot,
-            &mut state.stopped,
-            &mut commands,
-            &mut mixer,
-        );
+        stop_where(&playing, &|s, _| s.0 == slot, &mut stopped, &mut commands, &mut mixer);
         if let Some(i) = state.sounding.iter().position(|p| p.slot == slot) {
             state.parked.push(state.sounding.remove(i));
         }
@@ -829,8 +831,8 @@ pub(crate) fn sound_voices(
                 if let Some(actor) = cut_actor {
                     entity.insert(CutsceneVoiceActor(actor));
                 }
-                if detached && !state.detached_cutscene.contains(&s.slot) {
-                    state.detached_cutscene.push(s.slot);
+                if detached {
+                    mark_cutscene_detached(&mut state.detached_cutscene, s.slot);
                 }
                 state.sounding.push(s);
                 continue;
@@ -856,9 +858,8 @@ pub(crate) fn sound_voices(
 /// `gamesound::cutscene::cutscene_sounds`.
 fn follow_speakers(
     voices: Query<&MixerVoice, Without<CutsceneVoiceActor>>,
-    speakers: Query<&GlobalTransform>,
-    objects: crate::scripting::ObjectDrawings,
-    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
+    positions: Query<&GlobalTransform>,
+    speakers: SpeakerEntities,
     mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
     let Some(mut mixer) = mixer else { return };
@@ -868,15 +869,7 @@ fn follow_speakers(
             continue;
         }
         let Some(object) = voice.speaker else { continue };
-        #[cfg(feature = "gui")]
-        let target = stage
-            .iter()
-            .find(|(_, c)| c.0 == object)
-            .map(|(e, _)| e)
-            .or_else(|| objects.entity(object));
-        #[cfg(not(feature = "gui"))]
-        let target = objects.entity(object);
-        let Some(g) = target.and_then(|e| speakers.get(e).ok()) else {
+        let Some(g) = speakers.entity(object).and_then(|e| positions.get(e).ok()) else {
             continue;
         };
         // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05), and its facing the model's +Y axis
@@ -917,10 +910,7 @@ fn hush_orphans(
             && alive.get(owner).is_err()
         {
             // Its bark's end may have hushed it this frame too (`speak`).
-            commands.entity(e).try_despawn();
-            if let (Some(mixer), Some(&id)) = (mixer.as_mut(), m.and_then(|m| m.voices.first())) {
-                mixer.stop_event(id, false);
-            }
+            stop_voice_entity(e, m, &mut commands, &mut mixer);
         }
     }
 }
@@ -997,7 +987,7 @@ mod tests {
             .add_message::<RestartVoice>()
             .add_message::<VoiceBegan>()
             .add_message::<VoiceAnswered>()
-            .init_resource::<SpeakScratch>()
+            .init_resource::<VoiceQueue>()
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
 
         let clip = |name: &str| VoiceClip {
@@ -1104,7 +1094,7 @@ mod tests {
             .add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<VoiceAnswered>()
-            .init_resource::<SpeakScratch>()
+            .init_resource::<VoiceQueue>()
             .add_systems(Update, speak);
         let cry = app
             .world_mut()
@@ -1138,7 +1128,7 @@ mod tests {
             .add_message::<RestartVoice>()
             .add_message::<VoiceBegan>()
             .add_message::<VoiceAnswered>()
-            .init_resource::<SpeakScratch>()
+            .init_resource::<VoiceQueue>()
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
         let line = |actor_entity: Option<Entity>| Speak {
             slot: VoiceSlot::Cutscene(0),
@@ -1202,7 +1192,7 @@ mod tests {
             .add_message::<RestartVoice>()
             .add_message::<VoiceBegan>()
             .add_message::<VoiceAnswered>()
-            .init_resource::<SpeakScratch>()
+            .init_resource::<VoiceQueue>()
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
 
         let clip = |name: &str| VoiceClip {
@@ -1329,7 +1319,7 @@ mod tests {
             .add_message::<RestartVoice>()
             .add_message::<VoiceBegan>()
             .add_message::<VoiceAnswered>()
-            .init_resource::<SpeakScratch>()
+            .init_resource::<VoiceQueue>()
             .add_systems(
                 Update,
                 (speak, paper_creature.pipe(sound_voices), follow_speakers).chain(),

@@ -223,6 +223,16 @@ mod tests {
         }
     }
 
+    // UpdatePlaybackLimits 0x005BBFF0 leaves a playing instance within the limit alone, however far it is.
+    #[test]
+    fn a_playing_instance_within_the_limit_is_left_alone() {
+        let mut group = [
+            at(Vec3::new(1.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(500.0, 0.0, 0.0), 2, true),
+        ];
+        assert!(update_playback_limits(&mut group, Vec3::ZERO).is_empty());
+    }
+
     // UpdatePlaybackLimits 0x005BBFF0: of the instances of one event only the nearest `max_playbacks` sound. Farther
     // ones are stopped, and a near one that was stopped by the limit starts again once it is among the nearest.
     #[test]

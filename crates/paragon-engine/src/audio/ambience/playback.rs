@@ -275,13 +275,11 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
     let at = o.heard;
     let d = at.distance(listener.at);
     let voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
-        let (wave, _, file) = &part.entries[i];
-        let gain = part.gain * props.volume;
-        let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
-        spec.pitch = part.pitch + props.pitch;
+        let mut spec = VoiceSpec::for_part("ambient", event.path(), part, i, event.event().category_name());
+        spec.gain *= props.volume;
+        spec.pitch += props.pitch;
         spec.reverb_path = event.path().to_owned();
         spec.reverb_preset = o.reverb.clone();
-        spec.category = event.event().category_name().to_ascii_lowercase();
         // The object's own fades replace the resolved ones as they are (0x007C23D0): no load minimum again.
         spec.fade_out = props.fade_out_ms.max(0) as f32 / 1000.0;
         spec.looping = part.repeat == Repeat::Loop;

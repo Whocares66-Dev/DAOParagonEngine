@@ -913,10 +913,9 @@ pub(crate) fn front_gains_for_voice(mixer: Mixer, id: VoiceId) -> [f32; 2] {
 
 #[test]
 fn shipped_channel_budgets_and_event_priority_reach_the_mixer() {
-    let Some(game) = crate::test_support::game() else {
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
         return;
     };
-    let install = paragon_assets::Index::build(&game, None, None).unwrap();
     let settings = read_sound_settings(&install);
     assert_eq!(
         (settings.real_channels, settings.virtual_channels),
@@ -1017,14 +1016,16 @@ fn dirt_footstep_folds_its_centre_after_applying_the_events_3d_pan() {
     let ids = crate::audio::creature_sound::start_event(
         &mut mixer,
         &Listener::default(),
-        "fixture/loop",
-        Vec3::X,
-        true,
-        true,
-        EventOwner::Caller,
-        false,
-        &[],
-        "footstep",
+        crate::audio::creature_sound::StartEvent {
+            path: "fixture/loop",
+            at: Vec3::X,
+            attenuated: true,
+            keep: true,
+            owner: EventOwner::Caller,
+            cutscene_scale: false,
+            values: &[],
+            what: "footstep",
+        },
     );
     let [left, right] = front_gains_for_voice(mixer, ids[0]);
     assert!(
@@ -1053,14 +1054,16 @@ fn shipped_pan_follows_listener_distance() {
         let id = crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,
-            path,
-            at,
-            true,
-            true,
-            EventOwner::Caller,
-            false,
-            &[],
-            "test",
+            crate::audio::creature_sound::StartEvent {
+                path,
+                at,
+                attenuated: true,
+                keep: true,
+                owner: EventOwner::Caller,
+                cutscene_scale: false,
+                values: &[],
+                what: "test",
+            },
         )[0];
         mixer.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, 5.0));
 
@@ -2245,14 +2248,16 @@ fn loop_walks_into_range() {
     let ids = crate::audio::creature_sound::start_event(
         &mut m,
         &listener,
-        "fixture/loop",
-        Vec3::Y * 31.0,
-        true,
-        true,
-        EventOwner::Caller,
-        false,
-        &[],
-        "loop",
+        crate::audio::creature_sound::StartEvent {
+            path: "fixture/loop",
+            at: Vec3::Y * 31.0,
+            attenuated: true,
+            keep: true,
+            owner: EventOwner::Caller,
+            cutscene_scale: false,
+            values: &[],
+            what: "loop",
+        },
     );
     assert_eq!(ids.len(), 1);
     assert!(m.category_held("ambient"));
@@ -2801,14 +2806,16 @@ fn restore_scales_resets_2d_cutscene_parameter_and_preserves_sub_1m_min_distance
     let ids = crate::audio::creature_sound::start_event(
         &mut mixer,
         &Listener::default(),
-        "fx/two_d",
-        Vec3::ZERO,
-        true,
-        false,
-        EventOwner::Manager,
-        true,
-        &[],
-        "test",
+        crate::audio::creature_sound::StartEvent {
+            path: "fx/two_d",
+            at: Vec3::ZERO,
+            attenuated: true,
+            keep: false,
+            owner: EventOwner::Manager,
+            cutscene_scale: true,
+            values: &[],
+            what: "test",
+        },
     );
     let id = ids[0];
     assert_eq!(mixer.timelines[&id].parameter_value("cutscene"), Some(1.0));
@@ -2828,14 +2835,16 @@ fn restore_scales_resets_2d_cutscene_parameter_and_preserves_sub_1m_min_distance
     let ids = crate::audio::creature_sound::start_event(
         &mut mixer,
         &Listener::default(),
-        "near/three_d",
-        Vec3::X,
-        true,
-        false,
-        EventOwner::Manager,
-        false,
-        &[],
-        "test",
+        crate::audio::creature_sound::StartEvent {
+            path: "near/three_d",
+            at: Vec3::X,
+            attenuated: true,
+            keep: false,
+            owner: EventOwner::Manager,
+            cutscene_scale: false,
+            values: &[],
+            what: "test",
+        },
     );
     let min = mixer.voices[&ids[0]].spec.spatial.as_ref().unwrap().min;
     assert_eq!(min, 0.25);
@@ -2886,14 +2895,16 @@ fn child_category_paths_resolve_to_leaf_names_for_ducks_pauses_and_cutscene_star
             let id = crate::audio::creature_sound::start_event(
                 &mut mixer,
                 &Listener::default(),
-                "fx/torch",
-                Vec3::ZERO,
-                true,
-                true,
-                EventOwner::Manager,
-                true,
-                &[],
-                "test",
+                crate::audio::creature_sound::StartEvent {
+                    path: "fx/torch",
+                    at: Vec3::ZERO,
+                    attenuated: true,
+                    keep: true,
+                    owner: EventOwner::Manager,
+                    cutscene_scale: true,
+                    values: &[],
+                    what: "test",
+                },
             )[0];
             assert_eq!(mixer.voices[&id].spec.category, "vfxamb_combat");
             assert_eq!(mixer.voices[&id].spec.spatial.as_ref().unwrap().scale, 2.0);
@@ -2922,14 +2933,16 @@ fn child_category_paths_resolve_to_leaf_names_for_ducks_pauses_and_cutscene_star
             let id = crate::audio::creature_sound::start_event(
                 &mut mixer,
                 &Listener::default(),
-                "dog/pant",
-                Vec3::ZERO,
-                true,
-                true,
-                EventOwner::Manager,
-                true,
-                &[],
-                "test",
+                crate::audio::creature_sound::StartEvent {
+                    path: "dog/pant",
+                    at: Vec3::ZERO,
+                    attenuated: true,
+                    keep: true,
+                    owner: EventOwner::Manager,
+                    cutscene_scale: true,
+                    values: &[],
+                    what: "test",
+                },
             )[0];
             assert_eq!(mixer.voices[&id].spec.category, "dog_ambient");
             assert_eq!(
@@ -2962,14 +2975,16 @@ fn raw_fmod_pitch_scales_four_octaves_per_unit_without_double_scaling_randomizat
     let id = crate::audio::creature_sound::start_event(
         &mut mixer,
         &Listener::default(),
-        "pitch/plus_octave",
-        Vec3::ZERO,
-        false,
-        true,
-        EventOwner::Manager,
-        false,
-        &[],
-        "test",
+        crate::audio::creature_sound::StartEvent {
+            path: "pitch/plus_octave",
+            at: Vec3::ZERO,
+            attenuated: false,
+            keep: true,
+            owner: EventOwner::Manager,
+            cutscene_scale: false,
+            values: &[],
+            what: "test",
+        },
     )[0];
     assert_eq!(mixer.voices[&id].spec.pitch, 0.25);
     let mut app = driven(mixer);
@@ -2999,14 +3014,16 @@ fn raw_fmod_pitch_scales_four_octaves_per_unit_without_double_scaling_randomizat
     let id = crate::audio::creature_sound::start_event(
         &mut mixer,
         &Listener::default(),
-        "pitch/event_plus_template",
-        Vec3::ZERO,
-        false,
-        true,
-        EventOwner::Manager,
-        false,
-        &[],
-        "test",
+        crate::audio::creature_sound::StartEvent {
+            path: "pitch/event_plus_template",
+            at: Vec3::ZERO,
+            attenuated: false,
+            keep: true,
+            owner: EventOwner::Manager,
+            cutscene_scale: false,
+            values: &[],
+            what: "test",
+        },
     )[0];
     mixer.voices.get_mut(&id).unwrap().random_pitch = 0.5;
     let mut app = driven(mixer);

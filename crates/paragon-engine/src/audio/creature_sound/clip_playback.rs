@@ -23,7 +23,7 @@ use paragon_core::world::state::object::place::Place;
 
 use super::emitters::{CreatureEmitter, compute_emitter_places, game_at};
 use super::events::PLACEABLE_SOUND;
-use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, play_event, start_event};
+use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, StartEvent, play_event, start_event};
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::coords::to_game;
 use crate::creature::clipset::ClipSet;
@@ -272,18 +272,20 @@ pub(super) fn clip_sounds(
                 let voices = start_event(
                     &mut mixer,
                     &listener,
-                    p,
-                    at,
-                    true,
-                    false,
-                    if movement {
-                        crate::audio::mixer::EventOwner::Caller
-                    } else {
-                        crate::audio::mixer::EventOwner::Manager
+                    StartEvent {
+                        path: p,
+                        at,
+                        attenuated: true,
+                        keep: false,
+                        owner: if movement {
+                            crate::audio::mixer::EventOwner::Caller
+                        } else {
+                            crate::audio::mixer::EventOwner::Manager
+                        },
+                        cutscene_scale,
+                        values,
+                        what,
                     },
-                    cutscene_scale,
-                    values,
-                    what,
                 );
                 let refused = if movement {
                     Some(party_controlled)

@@ -283,15 +283,14 @@ impl MusicHost for ThemePlayer<'_> {
             EventOwner::Music,
             repeat,
             |piece, i| {
-                let (wave, _, file) = &piece.entries[i];
-                let mut spec = VoiceSpec::new(format!("music {} [{file}]", event.path()), wave.clone(), piece.gain);
-                spec.category = design.category_name().to_ascii_lowercase();
+                let mut spec = VoiceSpec::for_part("music", event.path(), piece, i, design.category_name());
                 spec.looping = repeat && piece.repeat == Repeat::Loop;
                 if !track {
                     spec.fade_in = design.fade_in_ms as f32 / 1000.0;
                 }
-                spec.fade_out = paragon_core::audio::event::fade_out_seconds(design.fade_out_ms);
-                spec.pitch = piece.pitch;
+                // Theme events come from `EventGroup::getEvent` in `LoadTheme` (0x005C27A0) / `SwitchTrack`
+                // (0x005C2D00), not `CContent_FMOD::LoadEvent` (0x005C3390), so there is no 34 ms floor.
+                spec.fade_out = design.fade_out_ms as f32 / 1000.0;
                 spec
             },
         );

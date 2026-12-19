@@ -112,14 +112,16 @@ pub(super) fn script_requests(
                 crate::audio::creature_sound::start_event(
                     &mut output.mixer,
                     &r.listener,
-                    event,
-                    position.glam(),
-                    true,
-                    true,
-                    crate::audio::mixer::EventOwner::Manager,
-                    false,
-                    &[],
-                    "script",
+                    crate::audio::creature_sound::StartEvent {
+                        path: event,
+                        at: position.glam(),
+                        attenuated: true,
+                        keep: true,
+                        owner: crate::audio::mixer::EventOwner::Manager,
+                        cutscene_scale: false,
+                        values: &[],
+                        what: "script",
+                    },
                 );
             }
             // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener.
@@ -159,9 +161,9 @@ pub(super) fn script_requests(
                     .unload_project(lower_into(&mut lowercase, set.trim()));
             }
             SoundRequest::Project(ProjectStep::Load(creature, set)) => {
-                let lower = lower_into(&mut lowercase, set);
+                let lower = lower_into(&mut lowercase, set.trim());
                 let held = output.mixer.bank.project(lower).is_some();
-                output.mixer.projects.load_project(lower.trim(), held);
+                output.mixer.projects.load_project(lower, held);
                 if load_sound_set(&output.mixer.bank, lower)
                     && let Some(entity) = output.table.entity(*creature)
                     && output
@@ -304,6 +306,6 @@ pub(super) struct RequestReads<'w, 's> {
         ),
         With<crate::audio::Speaking>,
     >,
-    pending: Option<Res<'w, crate::audio::SpeakScratch>>,
+    pending: Option<Res<'w, crate::audio::VoiceQueue>>,
     interface: Res<'w, InterfaceSounds>,
 }

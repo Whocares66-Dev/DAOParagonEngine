@@ -4,6 +4,19 @@ use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIV
 use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 
+/// Parameters for [`start_event`].
+#[derive(Clone, Copy, Debug)]
+pub struct StartEvent<'a> {
+    pub path: &'a str,
+    pub at: Vec3,
+    pub attenuated: bool,
+    pub keep: bool,
+    pub owner: EventOwner,
+    pub cutscene_scale: bool,
+    pub values: &'a [(&'a str, f32)],
+    pub what: &'a str,
+}
+
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
 /// space; none plays it unattenuated (the controlled creature's own sounds). Nothing plays for an
 /// event that does not exist (the data names some that don't).
@@ -19,14 +32,16 @@ pub fn play_event(
     start_event(
         mixer,
         listener,
-        path,
-        at,
-        attenuated,
-        false,
-        EventOwner::Manager,
-        false,
-        values,
-        what,
+        StartEvent {
+            path,
+            at,
+            attenuated,
+            keep: false,
+            owner: EventOwner::Manager,
+            cutscene_scale: false,
+            values,
+            what,
+        },
     );
 }
 
@@ -67,18 +82,17 @@ pub fn event_allowed(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, w
 /// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument
 /// (0x005BAC80): asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its
 /// `cutscene` parameter at 1 ([`paragon_core::audio::sound_manager::cutscene_start`]).
-pub fn start_event(
-    mixer: &mut Mixer,
-    listener: &Listener,
-    path: &str,
-    at: Vec3,
-    attenuated: bool,
-    keep: bool,
-    owner: EventOwner,
-    cutscene_scale: bool,
-    values: &[(&str, f32)],
-    what: &str,
-) -> Vec<VoiceId> {
+pub fn start_event(mixer: &mut Mixer, listener: &Listener, req: StartEvent<'_>) -> Vec<VoiceId> {
+    let StartEvent {
+        path,
+        at,
+        attenuated,
+        keep,
+        owner,
+        cutscene_scale,
+        values,
+        what,
+    } = req;
     if mixer.off || path.is_empty() {
         return Vec::new();
     }
@@ -106,7 +120,7 @@ pub fn start_event(
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
     // layers of a weapon's swish fade in over it.
     let heard = attenuated.then_some((at, scale));
-    let cutscene_param = block.is_some_and(|b| b.cutscene_parameter);
+    let cutscene_param = block.is_some();
     // Its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
     let mut params = values.to_vec();
     params.push(("(distance)", distance));
@@ -152,10 +166,7 @@ fn play_parts(
                 .iter()
                 .any(|p| paragon_core::audio::event_parameters::is_time_parameter(&p.name)));
     mixer.play_fev(event, values, owner, keep, |part, i| {
-        let (wave, _, file) = &part.entries[i];
-        let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
-        spec.pitch = part.pitch;
-        spec.category = category.clone();
+        let mut spec = VoiceSpec::for_part(what, path, part, i, &category);
         // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance`
         // 0x005C1B40: `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();

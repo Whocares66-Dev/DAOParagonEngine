@@ -94,7 +94,7 @@ impl MusicDucks {
 }
 
 #[cfg(test)]
-mod mixer_tests {
+mod volume_option_tests {
     use super::*;
     use crate::ducking::ON_DEATH;
     use crate::mixer::slider_gain;
@@ -318,22 +318,5 @@ mod ducking_tests {
         // A stop of a mode's event leaves the music's alone.
         p.apply(d.update_ducking(GameMode::Explore, Some(COMBAT), 1.0));
         assert_eq!(p.playing(), vec![ON_COMBAT_MUSIC]);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::playback_limits::update_playback_limits;
-    use crate::tests_support::at;
-    use paragon_math::math::Vec3;
-
-    // UpdatePlaybackLimits 0x005BBFF0 leaves a playing instance within the limit alone, however far it is.
-    #[test]
-    fn a_playing_instance_within_the_limit_is_left_alone() {
-        let mut group = [
-            at(Vec3::new(1.0, 0.0, 0.0), 2, true),
-            at(Vec3::new(500.0, 0.0, 0.0), 2, true),
-        ];
-        assert!(update_playback_limits(&mut group, Vec3::ZERO).is_empty());
     }
 }

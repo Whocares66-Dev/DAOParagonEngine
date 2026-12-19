@@ -103,14 +103,16 @@ pub(super) fn interface_sounds(
         crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,
-            &path,
-            listener.at,
-            false,
-            true,
-            crate::audio::mixer::EventOwner::Manager,
-            false,
-            &[],
-            "interface",
+            crate::audio::creature_sound::StartEvent {
+                path: &path,
+                at: listener.at,
+                attenuated: false,
+                keep: true,
+                owner: crate::audio::mixer::EventOwner::Manager,
+                cutscene_scale: false,
+                values: &[],
+                what: "interface",
+            },
         );
     }
 }

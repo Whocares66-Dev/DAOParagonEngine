@@ -18,7 +18,7 @@ use paragon_core::audio::event_properties::decibels_to_gain;
 use paragon_formats::fev;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventOwner {
     Manager,
     Caller,

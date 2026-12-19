@@ -260,17 +260,18 @@ pub(super) fn drive(
     }
     // Track per-instance live audibility for native FMOD `max_playbacks` stealing (`StealQuietest` /
     // `JustFailIfQuietest`). Only update instances that have at least one live channel this frame so newly
-    // loading instances retain their start-time estimated audibility.
+    // loading instances retain their start-time estimated audibility. `voices` is a `BTreeMap` and `play_fev`
+    // reserves an event's layers consecutively, so `channels` is grouped contiguously by `entry.instance`.
+    let mut prev_inst = None;
     for channel in &*channels {
         let inst_id = voices[&channel.id].instance;
         if let Some(inst) = instances.get_mut(&inst_id) {
-            inst.last_audibility = 0.0;
-        }
-    }
-    for channel in &*channels {
-        let inst_id = voices[&channel.id].instance;
-        if let Some(inst) = instances.get_mut(&inst_id) {
-            inst.last_audibility = inst.last_audibility.max(channel.audibility);
+            inst.last_audibility = if prev_inst == Some(inst_id) {
+                inst.last_audibility.max(channel.audibility)
+            } else {
+                prev_inst = Some(inst_id);
+                channel.audibility
+            };
         }
     }
     let (mixed, silent, stolen) = settings.channels(channels);

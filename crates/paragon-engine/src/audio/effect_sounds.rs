@@ -112,18 +112,20 @@ pub(crate) fn effect_sounds(
         let started = crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,
-            path,
-            at,
-            true,
-            sound.follows_the_effect(),
-            if sound.follows_the_effect() {
-                crate::audio::mixer::EventOwner::Caller
-            } else {
-                crate::audio::mixer::EventOwner::Manager
+            crate::audio::creature_sound::StartEvent {
+                path,
+                at,
+                attenuated: true,
+                keep: sound.follows_the_effect(),
+                owner: if sound.follows_the_effect() {
+                    crate::audio::mixer::EventOwner::Caller
+                } else {
+                    crate::audio::mixer::EventOwner::Manager
+                },
+                cutscene_scale: false,
+                values: &[],
+                what,
             },
-            false,
-            &[],
-            what,
         );
         // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0). Where paragon-assets's `load_row` gives
         // `None` they are 0 here; the exe's entry, reused from the cache's queue (0x004E1140), keeps an earlier row's.

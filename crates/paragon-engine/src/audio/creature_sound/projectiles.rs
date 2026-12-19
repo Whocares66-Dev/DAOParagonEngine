@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use paragon_core::game::effects::projectiles::Projectile;
 use paragon_core::tables::prj_base;
 
-use super::{play_event, start_event};
+use super::{StartEvent, play_event, start_event};
 use crate::audio::mixer::{EventOwner, Listener, Mixer, VoiceId};
 use crate::scripting::install_data::InstallData;
 use crate::vector::ToGlam;
@@ -57,14 +57,16 @@ pub(super) fn projectile_sounds(
             start_event(
                 &mut mixer,
                 &listener,
-                path.trim(),
-                p.flying.at.glam(),
-                true,
-                true,
-                EventOwner::Caller,
-                false,
-                &[],
-                "projectile",
+                StartEvent {
+                    path: path.trim(),
+                    at: p.flying.at.glam(),
+                    attenuated: true,
+                    keep: true,
+                    owner: EventOwner::Caller,
+                    cutscene_scale: false,
+                    values: &[],
+                    what: "projectile",
+                },
             )
             .first()
             .copied()

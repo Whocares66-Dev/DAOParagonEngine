@@ -17,7 +17,7 @@ pub(super) struct CutMedia<'w, 's> {
     movies: ResMut<'w, crate::ui::video::Movies>,
     voices: Res<'w, crate::audio::Voices>,
     speak: MessageWriter<'w, crate::audio::Speak>,
-    speak_scratch: Option<Res<'w, crate::audio::SpeakScratch>>,
+    voice_queue: Option<Res<'w, crate::audio::VoiceQueue>>,
     sounds: MessageWriter<'w, CutsceneSound>,
     speaking: Query<'w, 's, &'static crate::audio::Speaking>,
     shown: Res<'w, crate::world::level::AreaToShow>,
@@ -152,9 +152,9 @@ pub(super) fn play_media(
     // its face), the cutscene mode's text is cleared where it is still that line (`ClearSubtitle` 0x006920B0).
     let sounding = f.speaking.iter().any(|s| s.0.is_cutscene());
     let pending = f
-        .speak_scratch
+        .voice_queue
         .as_deref()
-        .is_some_and(crate::audio::SpeakScratch::has_parked_cutscene);
+        .is_some_and(crate::audio::VoiceQueue::has_parked_cutscene);
     if sounding {
         playing.voice_heard = true;
     } else if playing.voice_heard && !pending {
@@ -748,7 +748,7 @@ mod tests {
     /// still attaches normally.
     #[test]
     fn delayed_cutscene_voice_started_after_release_stays_detached_from_next_cutscene() {
-        use crate::audio::{SpeakScratch, StartVoice, VoiceSlot};
+        use crate::audio::{StartVoice, VoiceQueue, VoiceSlot};
 
         let game = std::env::temp_dir().join(format!("paragon-cut-vo-delayed-release-{}", std::process::id()));
         let _cleanup = TempDirGuard(game.clone());
@@ -839,7 +839,7 @@ mod tests {
         app.update();
 
         assert!(
-            app.world().resource::<SpeakScratch>().has_parked_cutscene(),
+            app.world().resource::<VoiceQueue>().has_parked_cutscene(),
             "actor 0's voice must be parked waiting for its face"
         );
         assert!(spatial_positions(&mut app).is_empty(), "not started yet");

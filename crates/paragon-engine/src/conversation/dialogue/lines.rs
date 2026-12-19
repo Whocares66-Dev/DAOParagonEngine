@@ -26,7 +26,7 @@ pub(super) fn voice_began(
     mut began: MessageReader<crate::audio::VoiceBegan>,
     mut dialogue: ResMut<Dialogue>,
     time: Option<Res<Time<crate::frame::Frame>>>,
-    voices: Option<Res<crate::audio::SpeakScratch>>,
+    voices: Option<Res<crate::audio::VoiceQueue>>,
 ) {
     // A cut owns its slot. An ordinary line follows the model (0x0068DDD0),
     // including a forced cry that replaced its event during face pre-roll.

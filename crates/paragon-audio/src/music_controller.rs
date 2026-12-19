@@ -60,10 +60,12 @@ impl MusicController {
     }
 
     /// Whether the music system is disabled by `AudioOptions.MusicSystemDisabled`.
+    #[cfg(test)]
     pub fn is_disabled(&self) -> bool {
         self.disabled
     }
     /// The theme's name as it was given; none before the first.
+    #[cfg(test)]
     pub fn theme_name(&self) -> Option<&str> {
         self.theme_name.as_deref()
     }

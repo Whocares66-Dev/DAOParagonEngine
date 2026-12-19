@@ -72,6 +72,23 @@ impl VoiceSpec {
             reverb_wet: 1.0,
         }
     }
+
+    /// Builds a [`VoiceSpec`] from a selected entry of an authored FEV [`crate::audio::soundbank::Part`],
+    /// populating its log label, wave, part gain, part pitch, and lower-case category so callers only override
+    /// caller-specific fields.
+    pub fn for_part(
+        what: &str,
+        path: &str,
+        part: &crate::audio::soundbank::Part,
+        entry: usize,
+        category: &str,
+    ) -> Self {
+        let (wave, _, file) = &part.entries[entry];
+        let mut spec = Self::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
+        spec.pitch = part.pitch;
+        spec.category = category.to_ascii_lowercase();
+        spec
+    }
 }
 
 /// A voice's id, from [`super::Mixer::play`].

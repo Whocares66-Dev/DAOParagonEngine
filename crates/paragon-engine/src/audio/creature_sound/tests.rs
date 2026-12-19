@@ -28,14 +28,16 @@ fn invalid_script_sounds_start_nothing() {
         let voices = start_event(
             &mut m,
             &listener,
-            path,
-            position,
-            spatial,
-            false,
-            crate::audio::mixer::EventOwner::Manager,
-            false,
-            &[],
-            "test",
+            StartEvent {
+                path,
+                at: position,
+                attenuated: spatial,
+                keep: false,
+                owner: crate::audio::mixer::EventOwner::Manager,
+                cutscene_scale: false,
+                values: &[],
+                what: "test",
+            },
         );
         assert!(voices.is_empty(), "{path:?}, spatial={spatial}");
         assert!(m.take_music_orders().is_empty());
@@ -53,14 +55,16 @@ fn action_sound_0x007da670_plays_nothing_for_an_event_that_does_not_resolve() {
     let voices = start_event(
         &mut m,
         &listener,
-        "no_project/no_group/no_event",
-        Vec3::new(1.0, 2.0, 3.0),
-        true,
-        true,
-        crate::audio::mixer::EventOwner::Manager,
-        true,
-        &[],
-        "cutscene",
+        StartEvent {
+            path: "no_project/no_group/no_event",
+            at: Vec3::new(1.0, 2.0, 3.0),
+            attenuated: true,
+            keep: true,
+            owner: crate::audio::mixer::EventOwner::Manager,
+            cutscene_scale: true,
+            values: &[],
+            what: "cutscene",
+        },
     );
     assert!(voices.is_empty());
     assert!(m.take_music_orders().is_empty());
