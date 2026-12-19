@@ -646,7 +646,9 @@ pub(super) fn button_down(
     x: f64,
     y: f64,
 ) {
-    if id == 0 {
+    // GFx generates a hit-area press only for button 0 (0x0096F28A). Sending it as well
+    // as button 4 arms a drag when the store opens its quantity popup, hiding the row.
+    if id == 0 && !dbl {
         gui.mouse_button(x, y, 0, true);
     }
     gui.mouse_event("onMouseDown", if dbl { id + pointer::DOUBLE_CLICK } else { id });
