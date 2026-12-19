@@ -118,8 +118,3 @@ fn room_names(install: &Index, level: &str) -> Vec<String> {
 fn quat(q: [f32; 4]) -> Quat {
     Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
 }
-
-/// The game's level space (Z up) in Bevy's (Y up): (x, y, z) is (x, z, -y).
-fn bevy_space(p: Vec3) -> Vec3 {
-    crate::coords::to_bevy(p)
-}

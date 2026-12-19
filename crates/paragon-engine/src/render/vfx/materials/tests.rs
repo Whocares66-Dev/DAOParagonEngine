@@ -163,12 +163,10 @@ fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
     use crate::render::material::distortion::DistortionKind;
     use bevy::render::render_resource::TextureDimension;
 
-    let Ok(game) = std::env::var("PARAGON_GAME") else {
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
         return;
     };
-    let game_path = std::path::Path::new(&game);
-    let install = paragon_assets::Index::build(game_path, None, None).unwrap();
-    let definitions = paragon_assets::Materials::open(game_path).unwrap();
+    let definitions = paragon_assets::Materials::open(&game).unwrap();
     let mut app = vfx_app();
     let mut library = EffectLibrary::default();
     let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());

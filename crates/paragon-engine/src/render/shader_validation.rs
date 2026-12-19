@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use bevy::shader::ShaderDefVal;
 use naga::back::{msl, spv};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-pub(super) const FORWARD_IO: &str = r#"struct Vertex {
+const FORWARD_IO: &str = r#"struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -26,8 +27,8 @@ struct VertexOutput {
 };"#;
 
 /// The fields Paragon's shaders read of Bevy's `mesh_view_types.wesl` (the types of `mesh_view_bindings`' `lights`
-/// and `clustered_lights`), under Bevy's own names; every linking test registers it at `MESH_VIEW_TYPES_PATH`.
-pub(super) const MESH_VIEW_TYPES: &str = r#"struct DirectionalCascade {
+/// and `clustered_lights`), under Bevy's own names.
+const MESH_VIEW_TYPES: &str = r#"struct DirectionalCascade {
     clip_from_world: mat4x4<f32>,
     texel_size: f32,
     far_bound: f32,
@@ -60,7 +61,50 @@ struct Lights {
     directional_lights: array<DirectionalLight, 1>,
     n_directional_lights: u32,
 };"#;
-pub(super) const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.wesl";
+const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.wesl";
+
+const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
+    ("dao_display_gamma.wesl", include_str!("shaders/dao_display_gamma.wesl")),
+    ("dao_distortion.wesl", include_str!("shaders/dao_distortion.wesl")),
+    (
+        "dao_distortion_composite.wesl",
+        include_str!("shaders/dao_distortion_composite.wesl"),
+    ),
+    ("dao_dof.wesl", include_str!("shaders/dao_dof.wesl")),
+    ("dao_frame.wesl", include_str!("shaders/dao_frame.wesl")),
+    ("dao_gtao.wesl", include_str!("shaders/dao_gtao.wesl")),
+    ("dao_sun_shafts.wesl", include_str!("shaders/dao_sun_shafts.wesl")),
+    ("dao_vfx_composite.wesl", include_str!("shaders/dao_vfx_composite.wesl")),
+];
+
+const ENVIRONMENT_SHADERS: &[(&str, &str)] = &[
+    ("dao_clouds.wesl", include_str!("shaders/dao_clouds.wesl")),
+    ("dao_flowing_water.wesl", include_str!("shaders/dao_flowing_water.wesl")),
+    ("dao_lava.wesl", include_str!("shaders/dao_lava.wesl")),
+    ("dao_sky.wesl", include_str!("shaders/dao_sky.wesl")),
+    ("dao_vista.wesl", include_str!("shaders/dao_vista.wesl")),
+    ("dao_water.wesl", include_str!("shaders/dao_water.wesl")),
+];
+
+const VFX_SHADERS: &[(&str, &str)] = &[
+    ("dao_vfx.wesl", include_str!("shaders/dao_vfx.wesl")),
+    ("dao_vfx_mesh.wesl", include_str!("shaders/dao_vfx_mesh.wesl")),
+];
+
+const WORLD_AND_CHARACTER_SHADERS: &[(&str, &str)] = &[
+    ("dao_character.wesl", include_str!("shaders/dao_character.wesl")),
+    (
+        "dao_character_prepass.wesl",
+        include_str!("shaders/dao_character_prepass.wesl"),
+    ),
+    ("dao_static.wesl", include_str!("shaders/dao_static.wesl")),
+    (
+        "dao_static_prepass.wesl",
+        include_str!("shaders/dao_static_prepass.wesl"),
+    ),
+    ("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl")),
+    ("dao_tree.wesl", include_str!("shaders/dao_tree.wesl")),
+];
 
 fn files_with_extensions(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -86,72 +130,136 @@ fn shaders() -> Vec<PathBuf> {
     files
 }
 
+fn wgsl_compute_shaders() -> Vec<PathBuf> {
+    shaders()
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "wgsl"))
+        .collect()
+}
+
+fn standalone_wesl_shaders() -> Vec<PathBuf> {
+    shaders()
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "wesl"))
+        .filter(|path| {
+            let source = read(path);
+            let tokens = source_tokens(&source);
+            !tokens.contains(&"import") && !tokens.windows(2).any(|pair| pair == ["@", "if"])
+        })
+        .collect()
+}
+
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn check_no_binding_array_call_args(
-    name: &str,
-    module: &naga::Module,
-    func_name: &str,
-    expressions: &naga::Arena<naga::Expression>,
-    block: &naga::Block,
-) {
-    for stmt in block.iter() {
-        match stmt {
-            naga::Statement::Call { arguments, .. } => {
-                for &arg in arguments {
-                    if let naga::Expression::Access { base, .. } | naga::Expression::AccessIndex { base, .. } =
-                        expressions[arg]
-                        && let naga::Expression::GlobalVariable(global) = expressions[base]
-                        && matches!(
-                            module.types[module.global_variables[global].ty].inner,
-                            naga::TypeInner::BindingArray { .. }
-                        )
-                    {
-                        panic!(
-                            "{name}: function {func_name:?} passes a binding_array element into a helper call; \
-                             sample bindless textures/samplers directly to avoid Naga SPIR-V OpFunctionCall mismatch"
-                        );
-                    }
-                }
-            }
-            naga::Statement::Block(inner) => {
-                check_no_binding_array_call_args(name, module, func_name, expressions, inner);
-            }
-            naga::Statement::If { accept, reject, .. } => {
-                check_no_binding_array_call_args(name, module, func_name, expressions, accept);
-                check_no_binding_array_call_args(name, module, func_name, expressions, reject);
-            }
-            naga::Statement::Switch { cases, .. } => {
-                for case in cases {
-                    check_no_binding_array_call_args(name, module, func_name, expressions, &case.body);
-                }
-            }
-            naga::Statement::Loop { body, continuing, .. } => {
-                check_no_binding_array_call_args(name, module, func_name, expressions, body);
-                check_no_binding_array_call_args(name, module, func_name, expressions, continuing);
+pub(super) fn bindless_caps() -> Capabilities {
+    Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+        | Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+        | Capabilities::STORAGE_BUFFER_BINDING_ARRAY
+        | Capabilities::STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+}
+
+fn caps_for_defs(defs: &[ShaderDefVal]) -> Capabilities {
+    let mut caps = Capabilities::empty();
+    for def in defs {
+        match def {
+            ShaderDefVal::Bool(name, true) if name == "BINDLESS" => caps |= bindless_caps(),
+            ShaderDefVal::Bool(name, true) if name == "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3" => {
+                caps |= Capabilities::CUBE_ARRAY_TEXTURES;
             }
             _ => {}
         }
     }
+    caps
 }
 
-fn validate_and_lower(name: &str, source: &str) {
-    validate_and_lower_with_msl(name, source, msl::Options::default());
-}
-
-fn msl_2_1_options() -> msl::Options {
+pub(super) fn msl_2_1_options() -> msl::Options {
     msl::Options {
         lang_version: (2, 1),
         ..msl::Options::default()
     }
 }
 
-fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Options) {
+fn block_may_exit(block: &naga::Block) -> bool {
+    block.iter().any(|stmt| match stmt {
+        naga::Statement::Return { .. } | naga::Statement::Kill => true,
+        naga::Statement::Block(b) => block_may_exit(b),
+        naga::Statement::If { accept, reject, .. } => block_may_exit(accept) || block_may_exit(reject),
+        naga::Statement::Switch { cases, .. } => cases.iter().any(|c| block_may_exit(&c.body)),
+        naga::Statement::Loop { body, continuing, .. } => block_may_exit(body) || block_may_exit(continuing),
+        _ => false,
+    })
+}
+
+fn visit_stmts(block: &naga::Block, mut in_branch: bool, f: &mut impl FnMut(&naga::Statement, bool)) {
+    for stmt in block {
+        f(stmt, in_branch);
+        match stmt {
+            naga::Statement::Block(inner) => visit_stmts(inner, in_branch, f),
+            naga::Statement::If { accept, reject, .. } => {
+                visit_stmts(accept, true, f);
+                visit_stmts(reject, true, f);
+                if block_may_exit(accept) || block_may_exit(reject) {
+                    in_branch = true;
+                }
+            }
+            naga::Statement::Switch { cases, .. } => {
+                for case in cases {
+                    visit_stmts(&case.body, true, f);
+                    if block_may_exit(&case.body) {
+                        in_branch = true;
+                    }
+                }
+            }
+            naga::Statement::Loop { body, continuing, .. } => {
+                visit_stmts(body, in_branch, f);
+                visit_stmts(continuing, in_branch, f);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_no_binding_array_call_args(name: &str, module: &naga::Module, func_name: &str, func: &naga::Function) {
+    visit_stmts(&func.body, false, &mut |stmt, _| {
+        if let naga::Statement::Call { arguments, .. } = stmt {
+            for &arg in arguments {
+                if let naga::Expression::Access { base, .. } | naga::Expression::AccessIndex { base, .. } =
+                    func.expressions[arg]
+                    && let naga::Expression::GlobalVariable(global) = func.expressions[base]
+                    && matches!(
+                        module.types[module.global_variables[global].ty].inner,
+                        naga::TypeInner::BindingArray { .. }
+                    )
+                {
+                    panic!(
+                        "{name}: function {func_name:?} passes a binding_array element into a helper call; \
+                         sample bindless textures/samplers directly to avoid Naga SPIR-V OpFunctionCall mismatch"
+                    );
+                }
+            }
+        }
+    });
+}
+
+fn validate_and_lower(name: &str, source: &str) -> LinkedModule {
+    validate_and_lower_with_caps(name, source, Capabilities::empty(), msl::Options::default())
+}
+
+fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Options) -> LinkedModule {
+    validate_and_lower_with_caps(name, source, Capabilities::empty(), msl_options)
+}
+
+pub(super) fn validate_and_lower_with_caps(
+    name: &str,
+    source: &str,
+    caps: Capabilities,
+    msl_options: msl::Options,
+) -> LinkedModule {
     let module = naga::front::wgsl::parse_str(source)
         .unwrap_or_else(|e| panic!("{name}: WGSL parsing failed:\n{}", e.emit_to_string(source)));
-    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+    let info = Validator::new(ValidationFlags::all(), caps)
         .validate(&module)
         .unwrap_or_else(|e| panic!("{name}: Naga validation failed:\n{}", e.emit_to_string(source)));
 
@@ -184,22 +292,10 @@ fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Optio
     // handle into a user-defined function emits mismatched parameter types
     // (`VUID-VkShaderModuleCreateInfo-pCode-08737`).
     for (_, func) in module.functions.iter() {
-        check_no_binding_array_call_args(
-            name,
-            &module,
-            func.name.as_deref().unwrap_or("<anon>"),
-            &func.expressions,
-            &func.body,
-        );
+        check_no_binding_array_call_args(name, &module, func.name.as_deref().unwrap_or("<anon>"), func);
     }
     for entry in &module.entry_points {
-        check_no_binding_array_call_args(
-            name,
-            &module,
-            &entry.name,
-            &entry.function.expressions,
-            &entry.function.body,
-        );
+        check_no_binding_array_call_args(name, &module, &entry.name, &entry.function);
     }
 
     let (metal, translation) = msl::write_string(&module, &info, &msl_options, &msl::PipelineOptions::default())
@@ -219,17 +315,339 @@ fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Optio
             entry.name
         );
     }
+    LinkedModule { module, info }
+}
+
+/// Strip `wesl::EscapeMangler`'s module-path prefix to recover the original WGSL item name.
+fn unmangle_wesl_item(name: &str) -> &str {
+    const PREFIXES: &[&str] = &[
+        "_1paragon_engine_",
+        "_1bevy_pbr_",
+        "_1bevy_render_",
+        "_2bevy_core_pipeline_",
+        "package_",
+    ];
+    if !PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return name;
+    }
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    let mut last = name;
+    while i < bytes.len() {
+        let mut underscores = 0usize;
+        if bytes[i] == b'_' {
+            i += 1;
+            let digits_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                underscores = underscores * 10 + usize::from(bytes[i] - b'0');
+                i += 1;
+            }
+            if i == digits_start {
+                return name;
+            }
+        }
+        let comp_start = i;
+        while i < bytes.len() {
+            if bytes[i] == b'_' {
+                if underscores == 0 {
+                    break;
+                }
+                underscores -= 1;
+            }
+            i += 1;
+        }
+        last = &name[comp_start..i];
+        if i < bytes.len() && bytes[i] == b'_' {
+            i += 1;
+        }
+    }
+    last
+}
+
+/// Validated Naga IR module + type info with compact structural & call-graph queries.
+pub(super) struct LinkedModule {
+    pub(super) module: naga::Module,
+    pub(super) info: naga::valid::ModuleInfo,
+}
+
+impl LinkedModule {
+    pub(super) fn from_wgsl(name: &str, source: &str, caps: Capabilities) -> Self {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{name}: WGSL parse failed:\n{}", e.emit_to_string(source)));
+        let info = Validator::new(ValidationFlags::all(), caps)
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: Naga validation failed:\n{}", e.emit_to_string(source)));
+        Self { module, info }
+    }
+
+    pub(super) fn func(&self, name: &str) -> (&naga::Function, &naga::valid::FunctionInfo) {
+        if let Some((idx, entry)) = self
+            .module
+            .entry_points
+            .iter()
+            .enumerate()
+            .find(|(_, ep)| unmangle_wesl_item(&ep.name) == name)
+        {
+            return (&entry.function, self.info.get_entry_point(idx));
+        }
+        if let Some((handle, func)) = self
+            .module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref().map(unmangle_wesl_item) == Some(name))
+        {
+            return (func, &self.info[handle]);
+        }
+        panic!("function {name:?} not found in linked Naga module");
+    }
+
+    pub(super) fn call_list(&self, caller: &str) -> Vec<&str> {
+        let (func, _) = self.func(caller);
+        let mut out = Vec::new();
+        visit_stmts(&func.body, false, &mut |stmt, _| {
+            if let naga::Statement::Call { function, .. } = stmt
+                && let Some(name) = self.module.functions[*function].name.as_deref()
+            {
+                out.push(unmangle_wesl_item(name));
+            }
+        });
+        out
+    }
+
+    pub(super) fn calls(&self, caller: &str, callee: &str) -> bool {
+        self.call_list(caller).contains(&callee)
+    }
+
+    pub(super) fn call_count(&self, caller: &str, callee: &str) -> usize {
+        self.call_list(caller).into_iter().filter(|&c| c == callee).count()
+    }
+
+    pub(super) fn calls_conditionally(&self, caller: &str, callee: &str) -> bool {
+        let (func, _) = self.func(caller);
+        let mut found = false;
+        visit_stmts(&func.body, false, &mut |stmt, in_branch| {
+            if in_branch
+                && let naga::Statement::Call { function, .. } = stmt
+                && self.module.functions[*function].name.as_deref().map(unmangle_wesl_item) == Some(callee)
+            {
+                found = true;
+            }
+        });
+        found
+    }
+
+    pub(super) fn calls_anywhere(&self, target: &str) -> bool {
+        let mut found = false;
+        for func in self
+            .module
+            .entry_points
+            .iter()
+            .map(|ep| &ep.function)
+            .chain(self.module.functions.iter().map(|(_, f)| f))
+        {
+            visit_stmts(&func.body, false, &mut |stmt, _| {
+                if let naga::Statement::Call { function, .. } = stmt
+                    && self.module.functions[*function].name.as_deref().map(unmangle_wesl_item) == Some(target)
+                {
+                    found = true;
+                }
+            });
+        }
+        found
+    }
+
+    pub(super) fn has_kill(&self) -> bool {
+        let mut found = false;
+        for func in self
+            .module
+            .entry_points
+            .iter()
+            .map(|ep| &ep.function)
+            .chain(self.module.functions.iter().map(|(_, f)| f))
+        {
+            visit_stmts(&func.body, false, &mut |stmt, _| {
+                if matches!(stmt, naga::Statement::Kill) {
+                    found = true;
+                }
+            });
+        }
+        found
+    }
+
+    fn expr_has_pow(func: &naga::Function) -> bool {
+        func.expressions.iter().any(|(_, e)| {
+            matches!(
+                e,
+                naga::Expression::Math {
+                    fun: naga::MathFunction::Pow,
+                    ..
+                }
+            )
+        })
+    }
+
+    pub(super) fn has_pow(&self, name: &str) -> bool {
+        Self::expr_has_pow(self.func(name).0)
+    }
+
+    pub(super) fn reachable_has_pow(&self, name: &str) -> bool {
+        let mut visited = BTreeSet::new();
+        let mut stack = vec![self.func(name).0];
+        while let Some(func) = stack.pop() {
+            if Self::expr_has_pow(func) {
+                return true;
+            }
+            visit_stmts(&func.body, false, &mut |stmt, _| {
+                if let naga::Statement::Call { function, .. } = stmt
+                    && visited.insert(function.index())
+                {
+                    stack.push(&self.module.functions[*function]);
+                }
+            });
+        }
+        false
+    }
+
+    fn global_name(
+        &self,
+        exprs: &naga::Arena<naga::Expression>,
+        mut h: naga::Handle<naga::Expression>,
+    ) -> Option<&str> {
+        loop {
+            match exprs[h] {
+                naga::Expression::GlobalVariable(gv) => {
+                    return self.module.global_variables[gv].name.as_deref().map(unmangle_wesl_item);
+                }
+                naga::Expression::Load { pointer } => h = pointer,
+                naga::Expression::Access { base, .. } | naga::Expression::AccessIndex { base, .. } => h = base,
+                _ => return None,
+            }
+        }
+    }
+
+    pub(super) fn sample_count(
+        &self,
+        func_name: &str,
+        global: Option<&str>,
+        pred: impl Fn(&naga::SampleLevel, bool) -> bool,
+    ) -> usize {
+        let (func, _) = self.func(func_name);
+        func.expressions
+            .iter()
+            .filter(|(_, expr)| {
+                matches!(
+                    expr,
+                    naga::Expression::ImageSample { image, level, depth_ref, .. }
+                        if global.is_none_or(|g| self.global_name(&func.expressions, *image) == Some(g))
+                            && pred(level, depth_ref.is_some())
+                )
+            })
+            .count()
+    }
+
+    pub(super) fn has_num_samples(&self, func_name: &str, global: &str) -> bool {
+        let (func, _) = self.func(func_name);
+        func.expressions.iter().any(|(_, expr)| {
+            matches!(
+                expr,
+                naga::Expression::ImageQuery { image, query: naga::ImageQuery::NumSamples }
+                    if self.global_name(&func.expressions, *image) == Some(global)
+            )
+        })
+    }
+
+    pub(super) fn uses_global(&self, func_name: &str, global: &str) -> bool {
+        let (func, _) = self.func(func_name);
+        func.expressions.iter().any(|(_, expr)| {
+            matches!(
+                expr,
+                naga::Expression::GlobalVariable(gv)
+                    if self.module.global_variables[*gv].name.as_deref().map(unmangle_wesl_item) == Some(global)
+            )
+        })
+    }
+
+    pub(super) fn reads_field(&self, func_name: &str, struct_name: &str, field: &str, comp: Option<u32>) -> bool {
+        let (func, info) = self.func(func_name);
+        let exprs = &func.expressions;
+        let unwrap_load = |mut h: naga::Handle<naga::Expression>| {
+            while let naga::Expression::Load { pointer } = exprs[h] {
+                h = pointer;
+            }
+            h
+        };
+        for (fh, expr) in exprs.iter() {
+            let naga::Expression::AccessIndex { base, index } = *expr else {
+                continue;
+            };
+            let ty_handle = match info[base].ty.inner_with(&self.module.types) {
+                naga::TypeInner::Pointer { base, .. } => *base,
+                _ => match info[base].ty.handle() {
+                    Some(h) => h,
+                    None => continue,
+                },
+            };
+            let ty = &self.module.types[ty_handle];
+            if ty.name.as_deref().map(unmangle_wesl_item) != Some(struct_name) {
+                continue;
+            }
+            let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+                continue;
+            };
+            if members.get(index as usize).and_then(|m| m.name.as_deref()) != Some(field) {
+                continue;
+            }
+            let Some(c) = comp else {
+                return true;
+            };
+            if exprs.iter().any(|(_, outer)| match *outer {
+                naga::Expression::AccessIndex { base: b, index: idx } => idx == c && unwrap_load(b) == fh,
+                naga::Expression::Swizzle {
+                    size,
+                    vector: b,
+                    pattern,
+                } => unwrap_load(b) == fh && pattern[..size as usize].iter().any(|p| *p as u32 == c),
+                _ => false,
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn has_ro_storage(&self, group: u32, binding: u32) -> bool {
+        self.module.global_variables.iter().any(|(_, var)| {
+            var.binding == Some(naga::ResourceBinding { group, binding })
+                && var.space
+                    == naga::AddressSpace::Storage {
+                        access: naga::StorageAccess::LOAD,
+                    }
+        })
+    }
+
+    pub(super) fn has_binding(&self, group: u32, binding: u32) -> bool {
+        self.module
+            .global_variables
+            .iter()
+            .any(|(_, var)| var.binding == Some(naga::ResourceBinding { group, binding }))
+    }
 }
 
 /// Shared Bevy/WESL shader linking harness registering all Bevy stub modules and Paragon's
 /// library shaders (`dao_common.wesl`, `dao_shadow.wesl`, `dao_ssr.wesl`) once.
-struct LinkedShaderCache {
+pub(super) struct LinkedShaderCache {
     cache: bevy::shader::ShaderCache<String, ()>,
     shaders: bevy::asset::Assets<bevy::shader::Shader>,
 }
 
 impl LinkedShaderCache {
-    fn new() -> Self {
+    const LIBRARIES: &[(&str, &str)] = &[
+        ("dao_common.wesl", include_str!("shaders/dao_common.wesl")),
+        ("dao_shadow.wesl", include_str!("shaders/dao_shadow.wesl")),
+        ("dao_ssr.wesl", include_str!("shaders/dao_ssr.wesl")),
+    ];
+
+    pub(super) fn new() -> Self {
         use bevy::asset::Assets;
         use bevy::shader::{Shader, ShaderCache, ShaderCacheSource};
 
@@ -298,18 +716,17 @@ import bevy_pbr::render::mesh_view_types::{ClusteredLights, Lights};
 @if(!MULTISAMPLED && DEPTH_PREPASS)
 @group(0) @binding(18) var depth_prepass_texture: texture_depth_2d;"#,
             ),
-            (
-                "embedded://bevy_pbr/render/forward_io.wesl",
-                crate::render::shader_validation::FORWARD_IO,
-            ),
+            ("embedded://bevy_pbr/render/forward_io.wesl", FORWARD_IO),
             (
                 "embedded://bevy_pbr/prepass/io.wesl",
                 r#"struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
+    @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
     @location(3) unclipped_depth: f32,
+    @if(BINDLESS)
     @location(6) @interpolate(flat) instance_index: u32,
 };
 struct FragmentOutput {
@@ -331,8 +748,18 @@ fn prepass_depth(frag_coord: vec4<f32>, sample_index: u32) -> f32 {
             (
                 "embedded://bevy_pbr/render/view_transformations.wesl",
                 r#"import bevy_pbr::render::mesh_view_bindings as view_bindings;
+fn perspective_camera_near() -> f32 {
+    return view_bindings::view.clip_from_view[3][2];
+}
 fn depth_ndc_to_view_z(ndc_depth: f32) -> f32 {
-    return -view_bindings::view.clip_from_view[3][2] / ndc_depth;
+@if(VIEW_PROJECTION_PERSPECTIVE)
+    return -perspective_camera_near() / ndc_depth;
+@elif(VIEW_PROJECTION_ORTHOGRAPHIC)
+    return -(view_bindings::view.clip_from_view[3][2] - ndc_depth) / view_bindings::view.clip_from_view[2][2];
+@else {
+    let view_pos = view_bindings::view.view_from_clip * vec4(0.0, 0.0, ndc_depth, 1.0);
+    return view_pos.z / view_pos.w;
+}
 }"#,
             ),
             (
@@ -345,49 +772,63 @@ fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: v
 fn mesh_normal_local_to_world(n: vec3<f32>, _instance: u32) -> vec3<f32> { return n; }
 fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) -> vec4<f32> { return t; }"#,
             ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_common.wesl",
-                include_str!("shaders/dao_common.wesl"),
-            ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                include_str!("shaders/dao_shadow.wesl"),
-            ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_ssr.wesl",
-                include_str!("shaders/dao_ssr.wesl"),
-            ),
         ] {
             this.register(source, path);
+        }
+        for &(name, source) in Self::LIBRARIES {
+            this.register_shader(name, source);
         }
         this
     }
 
-    fn register(&mut self, source: &'static str, path: &'static str) -> bevy::asset::AssetId<bevy::shader::Shader> {
+    pub(super) fn register(
+        &mut self,
+        source: &'static str,
+        path: impl Into<String>,
+    ) -> bevy::asset::AssetId<bevy::shader::Shader> {
         let shader = bevy::shader::Shader::from_wesl(source, path);
         let id = self.shaders.add(shader.clone()).id();
         self.cache.set_shader(id, shader);
         id
     }
 
-    fn link(
+    pub(super) fn register_shader(
+        &mut self,
+        file: &str,
+        source: &'static str,
+    ) -> bevy::asset::AssetId<bevy::shader::Shader> {
+        self.register(source, format!("embedded://paragon_engine/render/shaders/{file}"))
+    }
+
+    pub(super) fn link(
         &mut self,
         id: bevy::asset::AssetId<bevy::shader::Shader>,
-        defs: &[bevy::shader::ShaderDefVal],
+        defs: &[ShaderDefVal],
         label: &str,
     ) -> std::sync::Arc<String> {
         self.cache
             .get(0, id, defs)
             .unwrap_or_else(|e| panic!("{label}: WESL linking failed: {e:?}"))
     }
+
+    pub(super) fn link_module(&mut self, file: &str, source: &'static str, defs: &[ShaderDefVal]) -> LinkedModule {
+        let id = self.register_shader(file, source);
+        let wgsl = self.link(id, defs, file);
+        LinkedModule::from_wgsl(file, &wgsl, caps_for_defs(defs))
+    }
+}
+
+pub(super) fn link_shader(file: &str, source: &'static str, defs: &[ShaderDefVal]) -> LinkedModule {
+    LinkedShaderCache::new().link_module(file, source, defs)
+}
+
+pub(super) fn link_material_shader(file: &str, source: &'static str) -> LinkedModule {
+    link_shader(file, source, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
 }
 
 #[test]
 fn all_wgsl_compute_shaders_validate_and_lower_to_vulkan_spv_and_metal_msl() {
-    for path in shaders()
-        .into_iter()
-        .filter(|path| path.extension().is_some_and(|ext| ext == "wgsl"))
-    {
+    for path in wgsl_compute_shaders() {
         validate_and_lower(&path.display().to_string(), &read(&path));
     }
 }
@@ -402,15 +843,8 @@ fn all_wesl_and_wgsl_files_parse_with_wgsl_parse() {
 
 #[test]
 fn standalone_wesl_shaders_without_imports_validate_for_vulkan_and_metal() {
-    for path in shaders()
-        .into_iter()
-        .filter(|path| path.extension().is_some_and(|ext| ext == "wesl"))
-    {
-        let source = read(&path);
-        let tokens = source_tokens(&source);
-        if !tokens.contains(&"import") && !tokens.windows(2).any(|pair| pair == ["@", "if"]) {
-            validate_and_lower(&path.display().to_string(), &source);
-        }
+    for path in standalone_wesl_shaders() {
+        validate_and_lower(&path.display().to_string(), &read(&path));
     }
 }
 
@@ -444,8 +878,6 @@ fn source_tokens(source: &str) -> Vec<&str> {
             }
         } else {
             let start = i;
-            // A Rust character literal can contain a quote or slash; lifetimes have no closing
-            // apostrophe here and should instead remain ordinary tokens.
             if bytes[i] == b'\'' {
                 let mut end = i + 1;
                 if bytes.get(end) == Some(&b'\\') {
@@ -508,15 +940,13 @@ fn all_shader_files_are_embedded_in_paragon() {
         let source = read(&path);
         let tokens = source_tokens(&source);
         for (i, window) in tokens.windows(3).enumerate() {
-            if window == ["embedded_asset", "!", "("] {
-                // embedded_asset!(app, "relative/path.wgsl"), resolved relative to the calling source file.
-                if let Some(&literal) = tokens.get(i + 5)
-                    && tokens.get(i + 4) == Some(&",")
-                    && let Some(asset) = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
-                    && let Ok(resolved) = dir.join(asset).canonicalize()
-                {
-                    embedded.insert(resolved);
-                }
+            if window == ["embedded_asset", "!", "("]
+                && let Some(&literal) = tokens.get(i + 5)
+                && tokens.get(i + 4) == Some(&",")
+                && let Some(asset) = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                && let Ok(resolved) = dir.join(asset).canonicalize()
+            {
+                embedded.insert(resolved);
             }
         }
     }
@@ -533,184 +963,140 @@ fn all_shader_files_are_embedded_in_paragon() {
 #[cfg(feature = "gui")]
 #[test]
 fn scaleform_transfers_validate_for_vulkan_and_metal() {
-    // The blit vertex entry uses instance_index, unavailable in Naga's default MSL 1.0.
     validate_and_lower_with_msl(
         "Scaleform sRGB blits",
         crate::ui::gui::frame::SRGB_BLIT_SHADER,
-        msl::Options {
-            lang_version: (2, 1),
-            ..msl::Options::default()
-        },
+        msl_2_1_options(),
     );
 }
 
 #[test]
 fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
-    use bevy::shader::ShaderDefVal;
-
     let mut harness = LinkedShaderCache::new();
-    let gamma_id = harness.register(
-        include_str!("shaders/dao_display_gamma.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_display_gamma.wesl",
-    );
-    let transfer_id = harness.register(
-        include_str!("shaders/dao_vfx_composite.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_vfx_composite.wesl",
-    );
-    let shafts_id = harness.register(
-        include_str!("shaders/dao_sun_shafts.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_sun_shafts.wesl",
-    );
-    let distortion_comp_id = harness.register(
-        include_str!("shaders/dao_distortion_composite.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_distortion_composite.wesl",
-    );
-    let dof_id = harness.register(
-        include_str!("shaders/dao_dof.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_dof.wesl",
-    );
-    let frame_id = harness.register(
-        include_str!("shaders/dao_frame.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_frame.wesl",
-    );
-    let gtao_id = harness.register(
-        include_str!("shaders/dao_gtao.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_gtao.wesl",
-    );
-    let distortion_id = harness.register(
-        include_str!("shaders/dao_distortion.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_distortion.wesl",
-    );
-
-    validate_and_lower(
-        "dao_display_gamma.wesl",
-        &harness.link(gamma_id, &[], "dao_display_gamma.wesl"),
-    );
-    validate_and_lower(
-        "dao_distortion_composite.wesl",
-        &harness.link(distortion_comp_id, &[], "dao_distortion_composite.wesl"),
-    );
-    validate_and_lower("dao_frame.wesl", &harness.link(frame_id, &[], "dao_frame.wesl"));
-
-    for msaa in [false, true] {
-        let transfer = harness.link(
-            transfer_id,
-            &[ShaderDefVal::Bool("VFX_MSAA".into(), msaa)],
-            "dao_vfx_composite.wesl",
-        );
-        validate_and_lower(&format!("dao_vfx_composite.wesl (VFX_MSAA={msaa})"), &transfer);
-
-        let shafts = harness.link(
-            shafts_id,
-            &[ShaderDefVal::Bool("SUN_SHAFTS_MSAA".into(), msaa)],
-            "dao_sun_shafts.wesl",
-        );
-        validate_and_lower(&format!("dao_sun_shafts.wesl (SUN_SHAFTS_MSAA={msaa})"), &shafts);
-        let module = naga::front::wgsl::parse_str(&shafts).unwrap();
-        let entries: Vec<_> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(entries, vec!["sun_shafts_march", "sun_shafts_composite"]);
-
-        let dof = harness.link(
-            dof_id,
-            &[ShaderDefVal::Bool("DAO_DOF_MSAA".into(), msaa)],
-            "dao_dof.wesl",
-        );
-        validate_and_lower(&format!("dao_dof.wesl (DAO_DOF_MSAA={msaa})"), &dof);
-
-        let gtao = harness.link(
-            gtao_id,
-            &[ShaderDefVal::Bool("GTAO_MSAA".into(), msaa)],
-            "dao_gtao.wesl",
-        );
-        validate_and_lower(&format!("dao_gtao.wesl (GTAO_MSAA={msaa})"), &gtao);
-    }
-
-    for (label, defs) in [
-        ("dao_distortion.wesl (particle)", vec![]),
-        (
-            "dao_distortion.wesl (DISTORTION_GEOM)",
-            vec![ShaderDefVal::Bool("DISTORTION_GEOM".into(), true)],
-        ),
-        (
-            "dao_distortion.wesl (DISTORTION_VOLUME)",
-            vec![ShaderDefVal::Bool("DISTORTION_VOLUME".into(), true)],
-        ),
-    ] {
-        let wgsl = harness.link(distortion_id, &defs, label);
-        validate_and_lower(label, &wgsl);
+    for &(name, source) in FULLSCREEN_POSTPROCESS_SHADERS {
+        let id = harness.register_shader(name, source);
+        match name {
+            "dao_display_gamma.wesl" | "dao_distortion_composite.wesl" => {
+                validate_and_lower(name, &harness.link(id, &[], name));
+            }
+            "dao_frame.wesl" => {
+                let m = validate_and_lower(name, &harness.link(id, &[], name));
+                let shoulder = m
+                    .module
+                    .entry_points
+                    .iter()
+                    .position(|entry| entry.name == "highlight_shoulder")
+                    .expect("highlight_shoulder entry point");
+                for (handle, global) in m.module.global_variables.iter() {
+                    assert_eq!(
+                        !m.info.get_entry_point(shoulder)[handle].is_empty(),
+                        matches!(
+                            global.binding,
+                            Some(naga::ResourceBinding {
+                                group: 0,
+                                binding: 0 | 4
+                            })
+                        )
+                    );
+                }
+            }
+            "dao_vfx_composite.wesl" | "dao_sun_shafts.wesl" | "dao_dof.wesl" | "dao_gtao.wesl" => {
+                let flag = match name {
+                    "dao_vfx_composite.wesl" => "VFX_MSAA",
+                    "dao_sun_shafts.wesl" => "SUN_SHAFTS_MSAA",
+                    "dao_dof.wesl" => "DAO_DOF_MSAA",
+                    _ => "GTAO_MSAA",
+                };
+                let caps = if name == "dao_vfx_composite.wesl" {
+                    Capabilities::MULTISAMPLED_SHADING
+                } else {
+                    Capabilities::empty()
+                };
+                for msaa in [false, true] {
+                    let wgsl = harness.link(id, &[ShaderDefVal::Bool(flag.into(), msaa)], name);
+                    let m = validate_and_lower_with_caps(
+                        &format!("{name} ({flag}={msaa})"),
+                        &wgsl,
+                        caps,
+                        msl::Options::default(),
+                    );
+                    if name == "dao_sun_shafts.wesl" {
+                        let entries: Vec<_> = m.module.entry_points.iter().map(|e| e.name.as_str()).collect();
+                        assert_eq!(entries, vec!["sun_shafts_march", "sun_shafts_composite"]);
+                    } else if name == "dao_gtao.wesl" {
+                        assert_eq!(m.module.entry_points.len(), 6);
+                    }
+                }
+            }
+            "dao_distortion.wesl" => {
+                for (label, defs) in [
+                    ("dao_distortion.wesl (particle)", vec![]),
+                    (
+                        "dao_distortion.wesl (DISTORTION_GEOM)",
+                        vec![ShaderDefVal::Bool("DISTORTION_GEOM".into(), true)],
+                    ),
+                    (
+                        "dao_distortion.wesl (DISTORTION_VOLUME)",
+                        vec![ShaderDefVal::Bool("DISTORTION_VOLUME".into(), true)],
+                    ),
+                ] {
+                    validate_and_lower(label, &harness.link(id, &defs, label));
+                }
+            }
+            other => panic!("unhandled shader in FULLSCREEN_POSTPROCESS_SHADERS: {other}"),
+        }
     }
 }
 
 #[test]
 fn environment_sky_and_water_shaders_link_and_validate() {
-    use bevy::shader::ShaderDefVal;
-
     let mut harness = LinkedShaderCache::new();
     let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
 
-    for (name, path, source, extra_variants) in [
-        (
-            "dao_sky.wesl",
-            "embedded://paragon_engine/render/shaders/dao_sky.wesl",
-            include_str!("shaders/dao_sky.wesl"),
-            vec![vec![]],
-        ),
-        (
-            "dao_clouds.wesl",
-            "embedded://paragon_engine/render/shaders/dao_clouds.wesl",
-            include_str!("shaders/dao_clouds.wesl"),
-            vec![vec![]],
-        ),
-        (
-            "dao_vista.wesl",
-            "embedded://paragon_engine/render/shaders/dao_vista.wesl",
-            include_str!("shaders/dao_vista.wesl"),
-            vec![vec![]],
-        ),
-        (
-            "dao_lava.wesl",
-            "embedded://paragon_engine/render/shaders/dao_lava.wesl",
-            include_str!("shaders/dao_lava.wesl"),
-            vec![vec![], vec![ShaderDefVal::Bool("VERTEX_COLORS".into(), true)]],
-        ),
-    ] {
-        let id = harness.register(source, path);
-        for extra in extra_variants {
-            let mut defs = vec![mat_group.clone()];
-            defs.extend(extra);
-            let wgsl = harness.link(id, &defs, name);
-            validate_and_lower_with_msl(name, &wgsl, msl_2_1_options());
-        }
-    }
-
-    for (name, path, source) in [
-        (
-            "dao_water.wesl",
-            "embedded://paragon_engine/render/shaders/dao_water.wesl",
-            include_str!("shaders/dao_water.wesl"),
-        ),
-        (
-            "dao_flowing_water.wesl",
-            "embedded://paragon_engine/render/shaders/dao_flowing_water.wesl",
-            include_str!("shaders/dao_flowing_water.wesl"),
-        ),
-    ] {
-        let id = harness.register(source, path);
-        for (depth_prepass, multisampled, vertex_colors) in
-            [(false, false, false), (true, false, false), (true, true, true)]
-        {
-            let mut defs = vec![
-                mat_group.clone(),
-                ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
-                ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
-            ];
-            if vertex_colors {
-                defs.push(ShaderDefVal::Bool("VERTEX_COLORS".into(), true));
+    for &(name, source) in ENVIRONMENT_SHADERS {
+        let id = harness.register_shader(name, source);
+        match name {
+            "dao_sky.wesl" | "dao_clouds.wesl" | "dao_vista.wesl" | "dao_lava.wesl" => {
+                let variants: &[&[ShaderDefVal]] = if name == "dao_lava.wesl" {
+                    &[&[], &[ShaderDefVal::Bool("VERTEX_COLORS".into(), true)]]
+                } else {
+                    &[&[]]
+                };
+                for extra in variants {
+                    let mut defs = vec![mat_group.clone()];
+                    defs.extend(extra.iter().cloned());
+                    let m = validate_and_lower_with_msl(name, &harness.link(id, &defs, name), msl_2_1_options());
+                    assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{name}");
+                    assert_eq!(
+                        m.module.entry_points.len(),
+                        if name == "dao_clouds.wesl" { 2 } else { 1 }
+                    );
+                    if name == "dao_vista.wesl" {
+                        assert!(m.has_ro_storage(3, 40));
+                    }
+                }
             }
-            let label = format!("{name} (prepass={depth_prepass}, msaa={multisampled}, vc={vertex_colors})");
-            let wgsl = harness.link(id, &defs, &label);
-            assert_eq!(wgsl.contains("depth_prepass_texture"), depth_prepass);
-            validate_and_lower(&label, &wgsl);
+            "dao_water.wesl" | "dao_flowing_water.wesl" => {
+                for (depth_prepass, multisampled, vc) in
+                    [(false, false, false), (true, false, false), (true, true, true)]
+                {
+                    let mut defs = vec![
+                        mat_group.clone(),
+                        ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
+                        ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
+                    ];
+                    if vc {
+                        defs.push(ShaderDefVal::Bool("VERTEX_COLORS".into(), true));
+                    }
+                    let label = format!("{name} (prepass={depth_prepass}, msaa={multisampled}, vc={vc})");
+                    let m = validate_and_lower(&label, &harness.link(id, &defs, &label));
+                    assert_eq!(m.has_binding(0, 18), depth_prepass, "{label}");
+                    assert!(m.has_ro_storage(3, 40), "{label}");
+                    assert_eq!(m.module.entry_points.len(), 1, "{label}");
+                    assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
+                }
+            }
+            other => panic!("unhandled shader in ENVIRONMENT_SHADERS: {other}"),
         }
     }
 }
@@ -718,71 +1104,89 @@ fn environment_sky_and_water_shaders_link_and_validate() {
 #[test]
 fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
     use crate::render::material::effects::VFX_AUTHORED;
-    use bevy::shader::ShaderDefVal;
 
     let mut harness = LinkedShaderCache::new();
-    let vfx_id = harness.register(
-        include_str!("shaders/dao_vfx.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_vfx.wesl",
-    );
-    let mesh_id = harness.register(
-        include_str!("shaders/dao_vfx_mesh.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_vfx_mesh.wesl",
-    );
-    for (authored, depth_prepass, multisampled, disabled) in [
-        (false, false, false, false),
-        (true, false, false, false),
-        (true, true, false, false),
-        (true, true, true, false),
-        (true, true, false, true),
-    ] {
-        let mut defs = vec![
-            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-            ShaderDefVal::Bool(VFX_AUTHORED.into(), authored),
-            ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
-            ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
-        ];
-        if disabled {
-            defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+    let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
+    let check_vfx = |label: &str, m: &LinkedModule, authored: bool| {
+        assert_eq!(m.module.entry_points.len(), 2, "{label}");
+        assert!(m.has_ro_storage(3, 40), "{label}");
+        assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
+        assert!(m.calls("fragment", "fog_authored"), "{label}");
+        if authored {
+            assert!(!m.calls_anywhere("linear_to_srgb_extended"), "{label}");
+            assert!(!m.calls_anywhere("srgb_to_linear_extended"), "{label}");
+            assert!(!m.reachable_has_pow("fragment"), "{label}");
         }
-        let label = format!(
-            "dao_vfx_mesh.wesl (authored={authored}, depth_prepass={depth_prepass}, msaa={multisampled}, disabled={disabled})"
-        );
-        let wgsl = harness.link(mesh_id, &defs, &label);
-        validate_and_lower_with_msl(&label, &wgsl, msl_2_1_options());
-    }
+    };
 
-    for (depth_prepass, multisampled, disabled) in [
-        (false, false, false),
-        (true, false, false),
-        (true, true, false),
-        (true, false, true),
-        (true, true, true),
-    ] {
-        let mut defs = vec![
-            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-            ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
-            ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
-        ];
-        if disabled {
-            defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
-        }
-        for authored in [false, true] {
-            defs.push(ShaderDefVal::Bool(VFX_AUTHORED.into(), authored));
-            let label = format!(
-                "dao_vfx.wesl (prepass={depth_prepass}, msaa={multisampled}, disabled={disabled}, authored={authored})"
-            );
-            let wgsl = harness.link(vfx_id, &defs, &label);
-            validate_and_lower_with_msl(&label, &wgsl, msl_2_1_options());
-            defs.pop();
+    for &(name, source) in VFX_SHADERS {
+        let id = harness.register_shader(name, source);
+        match name {
+            "dao_vfx_mesh.wesl" => {
+                for (authored, prepass, msaa, disabled) in [
+                    (false, false, false, false),
+                    (true, false, false, false),
+                    (true, true, false, false),
+                    (true, true, true, false),
+                    (true, true, false, true),
+                ] {
+                    let mut defs = vec![
+                        mat_group.clone(),
+                        ShaderDefVal::Bool(VFX_AUTHORED.into(), authored),
+                        ShaderDefVal::Bool("DEPTH_PREPASS".into(), prepass),
+                        ShaderDefVal::Bool("MULTISAMPLED".into(), msaa),
+                    ];
+                    if disabled {
+                        defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+                    }
+                    let label = format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled})");
+                    let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
+                    check_vfx(&label, &m, authored);
+                }
+            }
+            "dao_vfx.wesl" => {
+                for (prepass, msaa, disabled, persp, ortho) in [
+                    (false, false, false, true, false),
+                    (true, false, false, true, false),
+                    (true, true, false, true, false),
+                    (true, false, false, false, true),
+                    (true, false, true, false, false),
+                    (true, true, true, false, false),
+                ] {
+                    let mut defs = vec![
+                        mat_group.clone(),
+                        ShaderDefVal::Bool("DEPTH_PREPASS".into(), prepass),
+                        ShaderDefVal::Bool("MULTISAMPLED".into(), msaa),
+                    ];
+                    if disabled {
+                        defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+                    }
+                    if persp {
+                        defs.push(ShaderDefVal::Bool("VIEW_PROJECTION_PERSPECTIVE".into(), true));
+                    }
+                    if ortho {
+                        defs.push(ShaderDefVal::Bool("VIEW_PROJECTION_ORTHOGRAPHIC".into(), true));
+                    }
+                    for authored in [false, true] {
+                        defs.push(ShaderDefVal::Bool(VFX_AUTHORED.into(), authored));
+                        let label = format!(
+                            "{name} (pre={prepass}, msaa={msaa}, dis={disabled}, p={persp}, o={ortho}, auth={authored})"
+                        );
+                        let m =
+                            validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
+                        assert_eq!(m.has_binding(0, 18), prepass, "{label}");
+                        check_vfx(&label, &m, authored);
+                        defs.pop();
+                    }
+                }
+            }
+            other => panic!("unhandled shader in VFX_SHADERS: {other}"),
         }
     }
 }
 
 #[test]
 fn world_character_and_prepass_shaders_link_and_lower_to_vulkan_and_metal() {
-    use bevy::shader::ShaderDefVal;
-
     let mut harness = LinkedShaderCache::new();
     let shadow_caller = harness.register(
         r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_biased, sun_shadow_biased_fallback, sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
@@ -795,233 +1199,247 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
 }"#,
         "shaders/unified_shadow_caller.wesl",
     );
-    let dao_static = harness.register(
-        include_str!("shaders/dao_static.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_static.wesl",
-    );
-    let dao_static_prepass = harness.register(
-        include_str!("shaders/dao_static_prepass.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_static_prepass.wesl",
-    );
-    let dao_terrain = harness.register(
-        include_str!("shaders/dao_terrain.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
-    );
-    let dao_tree = harness.register(
-        include_str!("shaders/dao_tree.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_tree.wesl",
-    );
-    let dao_character = harness.register(
-        include_str!("shaders/dao_character.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_character.wesl",
-    );
-    let dao_character_prepass = harness.register(
-        include_str!("shaders/dao_character_prepass.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_character_prepass.wesl",
-    );
 
     let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
-    let base_defs = vec![
+    let point_defs = [
         mat_group.clone(),
         ShaderDefVal::Bool("AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3".into(), true),
     ];
-    let relief_a2c_defs = vec![
-        mat_group.clone(),
-        ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true),
-        ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true),
-    ];
-    let prepass_defs = vec![mat_group.clone(), ShaderDefVal::Bool("VERTEX_UVS_A".into(), true)];
-    let prepass_a2c_fragment_defs = vec![
-        mat_group.clone(),
-        ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
-        ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true),
-        ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), true),
-        ShaderDefVal::Bool("NORMAL_PREPASS".into(), true),
-        ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), true),
-    ];
-    let bindless_defs = vec![
-        mat_group.clone(),
-        ShaderDefVal::Bool("BINDLESS".into(), true),
-        ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
-    ];
-    let bindless_relief_defs = vec![
-        mat_group.clone(),
-        ShaderDefVal::Bool("BINDLESS".into(), true),
-        ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true),
-        ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true),
-        ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
-    ];
+    validate_and_lower_with_caps(
+        "dao_shadow_caller",
+        &harness.link(shadow_caller, &point_defs, "dao_shadow_caller"),
+        Capabilities::CUBE_ARRAY_TEXTURES,
+        msl_2_1_options(),
+    );
 
-    for (name, id, defs) in [
-        ("dao_shadow_caller", shadow_caller, base_defs.clone()),
-        ("dao_static", dao_static, base_defs.clone()),
-        ("dao_static_relief_a2c", dao_static, relief_a2c_defs.clone()),
-        ("dao_static_bindless", dao_static, bindless_defs.clone()),
-        ("dao_static_bindless_relief", dao_static, bindless_relief_defs.clone()),
-        (
-            "dao_static_no_discard",
-            dao_static,
-            vec![mat_group.clone(), ShaderDefVal::Bool("NO_DISCARD".into(), true)],
-        ),
-        ("dao_static_prepass", dao_static_prepass, prepass_defs.clone()),
-        (
-            "dao_static_prepass_a2c_fragment",
-            dao_static_prepass,
-            prepass_a2c_fragment_defs.clone(),
-        ),
-        ("dao_static_prepass_bindless", dao_static_prepass, bindless_defs.clone()),
-        ("dao_terrain", dao_terrain, base_defs.clone()),
-        (
-            "dao_terrain_relief",
-            dao_terrain,
-            vec![mat_group.clone(), ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true)],
-        ),
-        ("dao_character", dao_character, base_defs.clone()),
-        ("dao_character_relief_a2c", dao_character, relief_a2c_defs),
-        ("dao_character_bindless", dao_character, bindless_defs.clone()),
-        ("dao_character_bindless_relief", dao_character, bindless_relief_defs),
-        (
-            "dao_character_no_discard",
-            dao_character,
-            vec![mat_group.clone(), ShaderDefVal::Bool("NO_DISCARD".into(), true)],
-        ),
-        ("dao_character_prepass", dao_character_prepass, prepass_defs),
-        (
-            "dao_character_prepass_a2c_fragment",
-            dao_character_prepass,
-            prepass_a2c_fragment_defs,
-        ),
-        ("dao_character_prepass_bindless", dao_character_prepass, bindless_defs),
-        ("dao_tree", dao_tree, base_defs),
-        (
-            "dao_tree_relief",
-            dao_tree,
-            vec![mat_group.clone(), ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true)],
-        ),
-        (
-            "dao_tree_prepass_alpha_tested",
-            dao_tree,
-            vec![
-                mat_group.clone(),
-                ShaderDefVal::Bool("PREPASS_ALPHA_TESTED".into(), true),
-            ],
-        ),
-        (
-            "dao_tree_leaf_mesh",
-            dao_tree,
-            vec![mat_group.clone(), ShaderDefVal::Bool("LEAF_MESH".into(), true)],
-        ),
-        (
-            "dao_tree_shadow_prepass",
-            dao_tree,
-            vec![mat_group.clone(), ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)],
-        ),
-        (
-            "dao_tree_shadow_prepass_leaf_mesh",
-            dao_tree,
-            vec![
-                mat_group,
-                ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true),
-                ShaderDefVal::Bool("LEAF_MESH".into(), true),
-            ],
-        ),
-    ] {
-        let wgsl = harness.link(id, &defs, name);
-        if name.ends_with("_no_discard") || name == "dao_tree_prepass_alpha_tested" {
-            assert!(
-                !wgsl.contains("discard;"),
-                "{name} must not emit discard instructions so hardware Early-Z / TBDR HSR stays enabled"
-            );
+    for &(name, source) in WORLD_AND_CHARACTER_SHADERS {
+        let id = harness.register_shader(name, source);
+        match name {
+            "dao_static.wesl" | "dao_character.wesl" => {
+                let storage: &[u32] = if name == "dao_static.wesl" {
+                    &[15, 16, 17, 18, 19]
+                } else {
+                    &[31, 32, 33]
+                };
+                for relief in [false, true] {
+                    let defs = [
+                        mat_group.clone(),
+                        ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief),
+                        ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), relief),
+                    ];
+                    let label = format!("{name} (relief={relief})");
+                    let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
+                    assert_eq!(m.module.entry_points.len(), 1, "{label}");
+                    assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
+                    for &b in storage {
+                        assert!(m.has_ro_storage(3, b), "{label}: missing ro storage (3, {b})");
+                    }
+                    let bdefs = [
+                        mat_group.clone(),
+                        ShaderDefVal::Bool("BINDLESS".into(), true),
+                        ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief),
+                        ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), relief),
+                        ShaderDefVal::Bool("VERTEX_UVS_A".into(), true),
+                    ];
+                    let blabel = format!("{name} (bindless, relief={relief})");
+                    let bm = validate_and_lower_with_caps(
+                        &blabel,
+                        &harness.link(id, &bdefs, &blabel),
+                        bindless_caps(),
+                        msl_2_1_options(),
+                    );
+                    assert_eq!(bm.module.entry_points.len(), 1, "{blabel}");
+                }
+                validate_and_lower_with_caps(
+                    &format!("{name} (point_shadows)"),
+                    &harness.link(id, &point_defs, name),
+                    Capabilities::CUBE_ARRAY_TEXTURES,
+                    msl_2_1_options(),
+                );
+                let nd = validate_and_lower_with_msl(
+                    &format!("{name} (NO_DISCARD)"),
+                    &harness.link(
+                        id,
+                        &[mat_group.clone(), ShaderDefVal::Bool("NO_DISCARD".into(), true)],
+                        name,
+                    ),
+                    msl_2_1_options(),
+                );
+                assert!(!nd.has_kill(), "{name} (NO_DISCARD) must not emit discard");
+            }
+            "dao_static_prepass.wesl" | "dao_character_prepass.wesl" => {
+                for bindless in [false, true] {
+                    let caps = if bindless {
+                        bindless_caps()
+                    } else {
+                        Capabilities::empty()
+                    };
+                    for a2c in [false, true] {
+                        for uv in [false, true] {
+                            for output in [false, true] {
+                                let defs = [
+                                    mat_group.clone(),
+                                    ShaderDefVal::Bool("BINDLESS".into(), bindless),
+                                    ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), a2c),
+                                    ShaderDefVal::Bool("VERTEX_UVS_A".into(), uv),
+                                    ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), output),
+                                    ShaderDefVal::Bool("NORMAL_PREPASS".into(), output),
+                                    ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), output),
+                                ];
+                                let label = format!("{name} (b={bindless}, a2c={a2c}, uv={uv}, out={output})");
+                                let m = validate_and_lower_with_caps(
+                                    &label,
+                                    &harness.link(id, &defs, &label),
+                                    caps,
+                                    msl_2_1_options(),
+                                );
+                                assert_eq!(m.module.entry_points.len(), 1, "{label}");
+                                assert_eq!(m.module.entry_points[0].function.result.is_some(), output, "{label}");
+                            }
+                        }
+                    }
+                }
+            }
+            "dao_terrain.wesl" => {
+                for relief in [false, true] {
+                    let defs = [mat_group.clone(), ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief)];
+                    let label = format!("{name} (relief={relief})");
+                    let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
+                    assert_eq!(m.module.entry_points.len(), 2, "{label}");
+                    assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
+                    for b in [16, 17, 40] {
+                        assert!(m.has_ro_storage(3, b), "{label}: missing ro storage (3, {b})");
+                    }
+                }
+                validate_and_lower_with_caps(
+                    "dao_terrain (point_shadows)",
+                    &harness.link(id, &point_defs, name),
+                    Capabilities::CUBE_ARRAY_TEXTURES,
+                    msl_2_1_options(),
+                );
+            }
+            "dao_tree.wesl" => {
+                for (prepass, frag, leaf, relief, prepass_at) in [
+                    (false, false, false, false, false),
+                    (false, false, true, true, false),
+                    (false, false, false, false, true),
+                    (true, false, false, false, false),
+                    (true, false, true, false, false),
+                    (true, true, false, false, false),
+                    (true, true, true, false, false),
+                ] {
+                    let mut defs = vec![mat_group.clone()];
+                    if prepass {
+                        defs.push(ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true));
+                    }
+                    if frag {
+                        defs.push(ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), true));
+                        defs.push(ShaderDefVal::Bool("NORMAL_PREPASS".into(), true));
+                        defs.push(ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), true));
+                    }
+                    if leaf {
+                        defs.push(ShaderDefVal::Bool("LEAF_MESH".into(), true));
+                    }
+                    if relief {
+                        defs.push(ShaderDefVal::Bool("ENHANCED_RELIEF".into(), true));
+                        defs.push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
+                    }
+                    if prepass_at {
+                        defs.push(ShaderDefVal::Bool("PREPASS_ALPHA_TESTED".into(), true));
+                    }
+                    let label =
+                        format!("{name} (pre={prepass}, frag={frag}, leaf={leaf}, rel={relief}, pat={prepass_at})");
+                    let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
+                    assert_eq!(m.module.entry_points.len(), 2, "{label}");
+                    if prepass {
+                        assert!(!m.has_binding(0, 11) && m.has_binding(0, 1), "{label}: prepass Globals");
+                    } else {
+                        assert!(m.has_ro_storage(3, 40), "{label}");
+                        assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
+                    }
+                    if prepass_at {
+                        assert!(!m.has_kill(), "{label} must not emit discard");
+                    }
+                }
+                validate_and_lower_with_caps(
+                    "dao_tree (point_shadows)",
+                    &harness.link(id, &point_defs, name),
+                    Capabilities::CUBE_ARRAY_TEXTURES,
+                    msl_2_1_options(),
+                );
+            }
+            other => panic!("unhandled shader in WORLD_AND_CHARACTER_SHADERS: {other}"),
         }
-        validate_and_lower_with_msl(name, &wgsl, msl_2_1_options());
     }
 }
 
 #[test]
 fn every_shader_file_is_covered_by_naga_validation() {
-    // Explicit inventory of every shader validated through Naga + SPIR-V + Metal MSL above:
-    // compute (.wgsl), standalone (.wesl), linked entry-point (.wesl), and shared libraries
-    // imported by validated callers. Adding a new shader file requires adding it to the
-    // corresponding validation test above and registering it here.
-    const VALIDATED_SHADERS: &[&str] = &[
-        // Compute (.wgsl)
-        "dao_cloth_compute.wgsl",
-        "dao_frame_compute.wgsl",
-        "dao_occlusion_compute.wgsl",
-        "dao_vfx_compute.wgsl",
-        // Shared WESL libraries linked into validated shaders
-        "dao_common.wesl",
-        "dao_shadow.wesl",
-        "dao_ssr.wesl",
-        // Standalone WESL
-        "dao_vignette.wesl",
-        // Fullscreen & post-process WESL
-        "dao_display_gamma.wesl",
-        "dao_distortion.wesl",
-        "dao_distortion_composite.wesl",
-        "dao_dof.wesl",
-        "dao_frame.wesl",
-        "dao_gtao.wesl",
-        "dao_sun_shafts.wesl",
-        "dao_vfx_composite.wesl",
-        // Environment, sky, & water WESL
-        "dao_clouds.wesl",
-        "dao_flowing_water.wesl",
-        "dao_lava.wesl",
-        "dao_sky.wesl",
-        "dao_vista.wesl",
-        "dao_water.wesl",
-        // VFX WESL
-        "dao_vfx.wesl",
-        "dao_vfx_mesh.wesl",
-        // World, character, & prepass WESL
-        "dao_character.wesl",
-        "dao_character_prepass.wesl",
-        "dao_static.wesl",
-        "dao_static_prepass.wesl",
-        "dao_terrain.wesl",
-        "dao_tree.wesl",
+    let mut covered: BTreeSet<String> = wgsl_compute_shaders()
+        .into_iter()
+        .chain(standalone_wesl_shaders())
+        .map(|p| p.file_name().expect("shader filename").to_string_lossy().into_owned())
+        .collect();
+    let entry_tables = [
+        FULLSCREEN_POSTPROCESS_SHADERS,
+        ENVIRONMENT_SHADERS,
+        VFX_SHADERS,
+        WORLD_AND_CHARACTER_SHADERS,
     ];
-    let expected: BTreeSet<&str> = VALIDATED_SHADERS.iter().copied().collect();
+    for &(name, _) in entry_tables.iter().flat_map(|t| t.iter()) {
+        covered.insert(name.to_owned());
+    }
+    for &(lib_name, _) in LinkedShaderCache::LIBRARIES {
+        let stem = lib_name.strip_suffix(".wesl").expect("library .wesl extension");
+        let import_path = format!("paragon_engine::render::shaders::{stem}::");
+        assert!(
+            entry_tables
+                .iter()
+                .flat_map(|t| t.iter())
+                .any(|(_, src)| src.contains(&import_path)),
+            "shared shader library {lib_name} is not imported by any validated shader"
+        );
+        covered.insert(lib_name.to_owned());
+    }
     let on_disk: BTreeSet<String> = shaders()
         .into_iter()
         .map(|p| p.file_name().expect("shader filename").to_string_lossy().into_owned())
         .collect();
-    let missing: Vec<&str> = on_disk
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !expected.contains(name))
-        .collect();
-    let stale: Vec<&str> = expected
-        .iter()
-        .copied()
-        .filter(|name| !on_disk.contains(*name))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "shader files missing Naga + SPIR-V/MSL validation coverage: {missing:#?}"
-    );
-    assert!(
-        stale.is_empty(),
-        "stale entries in VALIDATED_SHADERS not found on disk: {stale:#?}"
-    );
+    let missing: Vec<_> = on_disk.difference(&covered).collect();
+    let stale: Vec<_> = covered.difference(&on_disk).collect();
+    assert!(missing.is_empty(), "shader files missing Naga validation: {missing:#?}");
+    assert!(stale.is_empty(), "stale shader table entries not on disk: {stale:#?}");
 }
 
 #[test]
 fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
-    let source = include_str!("shaders/dao_terrain.wesl");
-    assert!(
-        !source.contains("textureSample(palette_texture"),
-        "wrapped terrain palette atlas lookups must use textureSampleGrad to avoid fract() mip-seam grid lines"
-    );
-    assert!(
-        !source.contains("textureSample(normal_texture"),
-        "wrapped terrain normal atlas lookups must use textureSampleGrad to avoid fract() mip-seam grid lines"
-    );
-    assert!(
-        !source.contains(", gx, gx)"),
-        "terrain normal atlas gradient must pass (gx, gy), not (gx, gx)"
-    );
+    let m = link_material_shader("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl"));
+    for fn_name in ["layer_sample", "colour_sample", "terrain3", "fragment"] {
+        for tex in ["palette_texture", "normal_texture"] {
+            assert_eq!(
+                m.sample_count(fn_name, Some(tex), |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
+                0,
+                "dao_terrain::{fn_name} must sample {tex} with explicit gradients"
+            );
+        }
+    }
+    let grad_samples = m
+        .func("layer_sample")
+        .0
+        .expressions
+        .iter()
+        .filter_map(|(_, e)| match e {
+            naga::Expression::ImageSample {
+                level: naga::SampleLevel::Gradient { x, y },
+                ..
+            } => {
+                assert_ne!(x, y, "terrain atlas gradient must pass distinct (gx, gy)");
+                Some(())
+            }
+            _ => None,
+        })
+        .count();
+    assert_eq!(grad_samples, 2);
 }
 
 // Let Naga evaluate the actual shader expressions with constant fixture inputs.
@@ -1031,8 +1449,47 @@ fn shader_section<'a>(shader: &'a str, start: &str, end: &str) -> &'a str {
     shader[from..].split_once(end).unwrap().0
 }
 
+/// Expand WGSL `mix(a, b, t)` to `((a) * (1.0 - (t)) + (b) * (t))` because Naga 30's
+/// constant-expression evaluator does not implement the `mix` builtin yet.
+fn expand_const_mix(mut wgsl: String) -> String {
+    loop {
+        let bytes = wgsl.as_bytes();
+        let Some(pos) = (0..bytes.len().saturating_sub(3)).find(|&i| {
+            bytes[i..].starts_with(b"mix(")
+                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        }) else {
+            return wgsl;
+        };
+        let mut depth = 0usize;
+        let mut commas = Vec::new();
+        let mut end = None;
+        for (j, &b) in bytes.iter().enumerate().skip(pos + 3) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(j);
+                        break;
+                    }
+                }
+                b',' if depth == 1 => commas.push(j),
+                _ => {}
+            }
+        }
+        let (Some(close), [c1, c2]) = (end, commas.as_slice()) else {
+            return wgsl;
+        };
+        let a = &wgsl[pos + 4..*c1];
+        let b = &wgsl[*c1 + 1..*c2];
+        let t = &wgsl[*c2 + 1..close];
+        let expanded = format!("(({a}) * (1.0 - ({t})) + ({b}) * ({t}))");
+        wgsl.replace_range(pos..=close, &expanded);
+    }
+}
+
 pub(super) fn check_constants(source: &str) {
-    let wgsl = source.replace("let ", "const ");
+    let wgsl = expand_const_mix(source.replace("let ", "const "));
     naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
 }
 
@@ -1256,43 +1713,108 @@ fn water_refraction_stays_inside_viewport() {
 
 #[test]
 fn vanilla_shader_parity_contracts_hold() {
-    let character = include_str!("shaders/dao_character.wesl");
-    assert!(character.contains("let skin_spec = mix(vec3<f32>(1.0), mat_tint_mask()[9].rgb, tint_sample.a);"));
-    assert!(character.contains("if (!sun_shadow_replaces_baked())"));
-    assert!(character.contains("let split_blend = load_scene_fog(mat_fog_scene().x).params.z;"));
-    assert!(character.contains("if (!cloth)"));
-    assert!(character.contains("select(in.uv, in.uv * 0.5, face)"));
-    assert!(character.contains("remote(colour, n, v, in.uv * 0.5)"));
-    assert!(
-        character.contains("let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));")
-    );
-    assert!(character.contains("let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));"));
-    assert!(character.contains("srgb_to_linear_extended(base_authored * amb_authored)"));
+    let mut harness = LinkedShaderCache::new();
+    let mat_defs = [ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)];
 
-    let static_s = include_str!("shaders/dao_static.wesl");
-    assert!(static_s.contains("let replace_outdoor = outdoor_sun && replaces_baked;"));
-    assert!(static_s.contains("let samples_shadow = has_shadow_dir && (replaces_baked || variant != 5u);"));
-    assert!(static_s.contains("if (!replaces_baked && (variant == 4u || variant == 6u))"));
-    assert!(static_s.contains("let split_blend = load_scene_fog(slot, material.fog_scene.x).params.z;"));
-    assert!(static_s.contains("let rim_linear = srgb_to_linear_extended(vec3<f32>(rim)).x;"));
-
-    let terrain = include_str!("shaders/dao_terrain.wesl");
-    assert!(terrain.contains("let replaces_baked = sun_shadow_replaces_baked();"));
-    assert!(terrain.contains("let split_blend = scene_fog[material.fog_scene.x].params.z;"));
-    assert!(terrain.contains("sun_diffuse_shadow = char_shadow * lightmap_raw.a * lightmap_raw.a;"));
-
-    for water in [
-        include_str!("shaders/dao_water.wesl"),
-        include_str!("shaders/dao_flowing_water.wesl"),
+    let char_src = include_str!("shaders/dao_character.wesl");
+    let ch = harness.link_module("dao_character.wesl", char_src, &mat_defs);
+    assert!(ch.calls("character_sun_shadow", "sun_shadow_replaces_baked"));
+    assert!(ch.calls_conditionally("character_sun_shadow", "sun_shadow_biased"));
+    assert!(ch.calls_conditionally("fragment", "remote"));
+    for (caller, callee) in [
+        ("hair", "remote"),
+        ("hair2", "remote"),
+        ("eye", "remote"),
+        ("eyelash", "remote_authored"),
+        ("eyelash", "probe_ambient_authored"),
+        ("eyelash", "srgb_to_linear_extended"),
     ] {
-        assert!(water.contains("material.sun_direction.w > 0.0 && sun_shadow_replaces_baked()"));
-        assert!(water.contains("material.water_fog.x > 0.0 && material.fog_scene.x != 0u"));
+        assert!(ch.calls(caller, callee), "dao_character::{caller} -> {callee}");
+    }
+    assert!(!ch.calls("eyelash", "remote"));
+    assert!(ch.reads_field("fragment", "SceneFog", "params", Some(2)));
+
+    let skin_spec = char_src
+        .lines()
+        .find(|l| l.trim_start().starts_with("let skin_spec ="))
+        .unwrap()
+        .replace("mat_tint_mask()[9].rgb", "tint9")
+        .replace("tint_sample.a", "tint_a");
+    for (a, want) in [
+        (0.0_f32, "vec3f(1.0)"),
+        (0.5, "vec3f(0.6, 0.7, 0.8)"),
+        (1.0, "vec3f(0.2, 0.4, 0.6)"),
+    ] {
+        check_constants(&format!(
+            "const tint9 = vec3f(0.2, 0.4, 0.6); const tint_a = {a:?}f; {skin_spec}
+             const_assert all(abs(skin_spec - {want}) < vec3f(1e-6));"
+        ));
     }
 
-    let sky = include_str!("shaders/dao_sky.wesl");
-    assert!(sky.contains("let fade_sky = material.disc_toward.w > 0.5;"));
+    let static_src = include_str!("shaders/dao_static.wesl");
+    let st = harness.link_module("dao_static.wesl", static_src, &mat_defs);
+    assert!(st.calls("fragment", "sun_shadow_replaces_baked") && st.calls("fragment", "srgb_to_linear_extended"));
+    assert!(
+        st.calls_conditionally("fragment", "static_sun_shadow")
+            && st.calls_conditionally("fragment", "prop_shadow_floor")
+    );
+    assert!(st.reads_field("fragment", "SceneFog", "params", Some(2)));
 
-    let clouds = include_str!("shaders/dao_clouds.wesl");
-    assert!(clouds.contains("let fade_clouds = material.opacity.y > 0.5;"));
-    assert!(clouds.contains("fn vertex(input: Vertex) -> VertexOutput"));
+    let terrain_src = include_str!("shaders/dao_terrain.wesl");
+    let tr = harness.link_module("dao_terrain.wesl", terrain_src, &mat_defs);
+    for f in ["fragment", "terrain3"] {
+        assert!(tr.calls(f, "sun_shadow_replaces_baked") && tr.reads_field(f, "SceneFog", "params", Some(2)));
+    }
+    for src in [static_src, terrain_src] {
+        let darken = src
+            .lines()
+            .find(|l| l.trim_start().starts_with("let darken ="))
+            .unwrap();
+        for (sb, want) in [
+            (-0.2_f32, 0.15_f32),
+            (0.0, 0.15),
+            (0.5, 0.325),
+            (1.0, 0.50),
+            (1.5, 0.50),
+        ] {
+            check_constants(&format!(
+                "const split_blend = {sb:?}f; {darken} const_assert abs(darken - {want:?}) < 1e-6;"
+            ));
+        }
+    }
+    let vanilla_sun = terrain_src
+        .lines()
+        .find(|l| l.trim_start().starts_with("sun_diffuse_shadow = char_shadow"))
+        .unwrap()
+        .replace("sun_diffuse_shadow =", "let sun_diffuse_shadow =")
+        .replace("lightmap_raw.a", "lm_a");
+    check_constants(&format!(
+        "const char_shadow = 0.5f; const lm_a = 0.5f; {vanilla_sun} const_assert abs(sun_diffuse_shadow - 0.125) < 1e-6;"
+    ));
+
+    for (file, src) in [
+        ("dao_water.wesl", include_str!("shaders/dao_water.wesl")),
+        ("dao_flowing_water.wesl", include_str!("shaders/dao_flowing_water.wesl")),
+    ] {
+        let w = harness.link_module(file, src, &mat_defs);
+        assert!(
+            w.calls("fragment", "sun_shadow_replaces_baked") && w.calls_conditionally("fragment", "sun_shadow_taps")
+        );
+        assert!(w.uses_global("fragment", "scene_fog"));
+    }
+
+    let sky = harness.link_module("dao_sky.wesl", include_str!("shaders/dao_sky.wesl"), &mat_defs);
+    assert!(sky.reads_field("fragment", "DaoSky", "disc_toward", Some(3)));
+
+    let clouds = harness.link_module("dao_clouds.wesl", include_str!("shaders/dao_clouds.wesl"), &mat_defs);
+    assert!(
+        clouds
+            .module
+            .entry_points
+            .iter()
+            .any(|ep| ep.name == "vertex" && ep.stage == naga::ShaderStage::Vertex)
+    );
+    for entry in ["vertex", "fragment"] {
+        assert!(clouds.reads_field(entry, "DaoClouds", "opacity", Some(1)));
+    }
 }

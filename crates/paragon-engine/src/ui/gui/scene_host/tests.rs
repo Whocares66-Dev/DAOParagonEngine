@@ -150,8 +150,7 @@ fn a_level_up_request_waits_for_its_mode_to_show_the_screen() {
 fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, paragon_core::world::World) {
     let tree = SharedTree::default();
     tree.lock().front_end = front_end;
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    let install = crate::test_support::empty_install();
     let mut world = paragon_core::world::World::default();
     world.ecs_mut().insert_resource(tree.clone());
     world.set_game_mode(GameMode::Explore, true);
@@ -255,11 +254,8 @@ fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
     let tree = SharedTree::default();
     let mut app = App::new();
     rules::rules_into(app.world_mut(), world);
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
     app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(
-            paragon_assets::Index::build(&empty, None, None).unwrap(),
-        )))
+        .insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
         .init_resource::<crate::scripting::ScriptCache>()
         .init_resource::<Talks>()
         .init_resource::<crate::ui::saves::SaveJob>()
@@ -314,10 +310,9 @@ fn gui_mode_app(tree: &SharedTree) -> App {
     }
     let mut app = App::new();
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    let install = crate::test_support::empty_install();
     app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(crate::world::level::Install(install))
         .init_resource::<Time<Virtual>>()
         .add_systems(
             Update,
@@ -967,14 +962,13 @@ fn gui_to_level_up_switch_shows_level_up_once_without_closing_or_reshowing() {
         Op::Retn,
     ];
     let cache = crate::scripting::ScriptCache::holding(Script::assemble("mod_lvl", code));
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+    let install = crate::test_support::empty_install();
 
     let tree = tree_with(Screen::CharacterRecord);
     let mut app = App::new();
     rules::rules_into(app.world_mut(), rules_world);
     app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(crate::world::level::Install(install))
         .insert_resource(cache)
         .init_resource::<Talks>()
         .init_resource::<crate::world::level::module_events::ModuleLoaded>()

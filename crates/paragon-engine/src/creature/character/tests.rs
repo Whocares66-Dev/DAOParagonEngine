@@ -471,11 +471,12 @@ fn hero_look_uses_creatures_named_morph_for_preset_campaign_heroes() {
 
 #[test]
 fn lelianas_song_default_player_assembles_leliana_head_morph() {
-    let Some(game_dir) = std::env::var_os("PARAGON_GAME").map(std::path::PathBuf::from) else {
+    let Some(install) = crate::test_support::install_for_campaign("DAO_PRC_LEL") else {
         return;
     };
-    let install = paragon_assets::Index::build_for_campaign(&game_dir, None, None, "DAO_PRC_LEL")
-        .expect("open DAO_PRC_LEL campaign");
+    if !install.whole("DAO_PRC_LEL") {
+        return;
+    }
     let mut world = world_with_hero();
     let hero = world.hero();
     assert!(crate::scripting::hero_template_script(

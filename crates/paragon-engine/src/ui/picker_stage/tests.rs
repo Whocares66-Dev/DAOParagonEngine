@@ -69,7 +69,9 @@ fn awakening_picker_reads_standalone_table_and_companion_marks() {
     if !game.join("packages/core_ep1/data/2da.erf").exists() {
         return;
     }
-    let install = paragon_assets::Index::build_for_campaign(&game, None, None, "dao_prc_ep_1").unwrap();
+    let Some(install) = crate::test_support::install_for_campaign("dao_prc_ep_1") else {
+        return;
+    };
     let table = "gxapartypicker";
     let order = picker_order(&install, table);
     let area = crate::world::area::Area::read(&install, "gxa_char_stage").unwrap();

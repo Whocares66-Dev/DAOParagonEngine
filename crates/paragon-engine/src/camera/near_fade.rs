@@ -122,13 +122,13 @@ pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
     object_table: Option<Res<Objects>>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     near: Option<ResMut<NearFade>>,
     mut object_fades: Query<(&Object, &mut ModelState)>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
     mut fades: Local<Vec<(u32, f32)>>,
 ) {
-    let (Some(table), Some(install), Some(mut state)) = (object_table, &shapes.install, near) else {
+    let (Some(table), Some(mode), Some(install), Some(mut state)) = (object_table, mode, &shapes.install, near) else {
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
@@ -182,7 +182,7 @@ pub(super) fn fade_near(
             .map_or(1.0, |(_, model)| model.scene.alpha())
     };
     let dt = time.delta_secs().min(MANAGER_STEP);
-    state.fade_nearby_objects(dt, *mode.get(), overlap, fade_of, |id, alpha| fades.push((id, alpha)));
+    state.fade_nearby_objects(dt, mode.mode(), overlap, fade_of, |id, alpha| fades.push((id, alpha)));
     for (id, alpha) in fades.drain(..) {
         if let Some(entity) = table.entity(id)
             && let Ok((object, mut model)) = object_fades.get_mut(entity)

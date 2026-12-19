@@ -47,8 +47,9 @@ use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use paragon_assets::{FrameEffect, FrameEffectFile, FrameEffectResourceKind, Index};
 use paragon_core::rendering::frame_effects::areas::{AreaRow, Grade};
+use paragon_core::rendering::frame_effects::effect::Effect;
 use paragon_core::rendering::frame_effects::effect_file::{
-    EffectFiles, Program, RenderTarget, TARGET_DEPTH, TARGET_FORMAT, TARGET_SHARED, TargetSize,
+    EffectFiles, Program, RenderTarget, Runtime, Source, Step, TARGET_DEPTH, TARGET_FORMAT, TARGET_SHARED, TargetSize,
 };
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep};
 use paragon_core::rendering::frame_target::{self, SharedTargets};
@@ -420,19 +421,248 @@ pub(crate) fn cache_frame_parameters(
     }
 }
 
+#[derive(Default)]
+pub(crate) struct TickState {
+    initialized: bool,
+    last_changed: Option<bevy::ecs::change_detection::Tick>,
+    has_ramps: bool,
+    uses_effect_time: bool,
+    uses_application_time: bool,
+    uses_frame_time: bool,
+    last_frame_time_bits: Option<u32>,
+}
+
+fn for_each_running_drawn_effect(effects: &FrameEffects, mut f: impl FnMut(&Effect)) {
+    let on = effects.frame_effects_enabled();
+    let detail = effects.detail();
+    let area = effects.current_area();
+    let mut visit = |effect: &Effect| {
+        if effect.runs(on, detail) && !effect.program().steps.is_empty() {
+            f(effect);
+        }
+    };
+    for name in effects.running_names() {
+        if let Some(effect) = effects.loaded_effect(name) {
+            visit(effect);
+        }
+        if let Some(effect) = area.and_then(|a| effects.area_effect(a, name)) {
+            visit(effect);
+        }
+        if let Some(effect) = effects.screen_effect(name) {
+            visit(effect);
+        }
+    }
+}
+
+fn effect_has_active_ramp(effect: &Effect) -> bool {
+    effect
+        .program()
+        .floats
+        .iter()
+        .any(|float| effect.ramp(&float.name).is_some())
+}
+
+fn running_time_dependencies(effects: &FrameEffects) -> (bool, bool, bool, bool) {
+    let mut has_ramps = false;
+    let mut uses_effect_time = false;
+    let mut uses_application_time = false;
+    let mut uses_frame_time = false;
+    for_each_running_drawn_effect(effects, |effect| {
+        let program = effect.program();
+        if !has_ramps && effect_has_active_ramp(effect) {
+            has_ramps = true;
+        }
+        for step in &program.steps {
+            let Step::Draw(draw) = step else {
+                continue;
+            };
+            for source in &draw.values {
+                let Source::Runtime(runtime) = source else {
+                    continue;
+                };
+                match runtime {
+                    Runtime::EffectTime if !program.holds_time() => uses_effect_time = true,
+                    Runtime::ApplicationTime => uses_application_time = true,
+                    Runtime::FrameTime => uses_frame_time = true,
+                    _ => {}
+                }
+            }
+        }
+    });
+    (has_ramps, uses_effect_time, uses_application_time, uses_frame_time)
+}
+
 /// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are
-/// presentation's, read each frame by the frame's plan (frame_draw.rs `extract_plan`).
+/// presentation's, read each frame by the frame's plan (frame_draw.rs `extract_plan`). Change detection is
+/// triggered only when `begin_frame` actually alters a planned draw value (an active float blend ramp or a
+/// running draw referencing `EffectTime`, `ApplicationTime`, or `FrameTime`), allowing `extract_plan` to
+/// skip rebuilding on steady frames.
 pub(crate) fn tick(
     real: Res<Time<Real>>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
     mut effects: ResMut<FrameEffects>,
+    mut state: Local<TickState>,
 ) {
+    if !state.initialized || effects.is_changed() || state.last_changed != Some(effects.last_changed()) {
+        let (has_ramps, uses_effect_time, uses_application_time, uses_frame_time) = running_time_dependencies(&effects);
+        state.initialized = true;
+        state.has_ramps = has_ramps;
+        state.uses_effect_time = uses_effect_time;
+        state.uses_application_time = uses_application_time;
+        state.uses_frame_time = uses_frame_time;
+    }
     // `CClientExoApp::SetWorldClocksStopped` (0x005D5540) pauses application time, while
     // `GameModeCutscene::Enter` (0x00692980) clears `applicationTimePaused` so shaders and frame effects run in
     // cutscenes even if entered while paused.
+    let dt = real.delta_secs();
     let paused = clock.world_clocks_stopped() && !clock.world_held();
-    effects.begin_frame(real.delta_secs(), paused);
+    effects.bypass_change_detection().begin_frame(dt, paused);
+
+    let ramp_moved = state.has_ramps && dt != 0.0;
+    let effect_time_moved = state.uses_effect_time && dt != 0.0;
+    let app_time_moved = state.uses_application_time && !paused && dt != 0.0;
+    let frame_time_moved = state.uses_frame_time && state.last_frame_time_bits != Some(dt.to_bits());
+    if ramp_moved || effect_time_moved || app_time_moved || frame_time_moved {
+        effects.set_changed();
+    }
+    if ramp_moved {
+        let mut still_ramping = false;
+        for_each_running_drawn_effect(&effects, |effect| {
+            if !still_ramping && effect_has_active_ramp(effect) {
+                still_ramping = true;
+            }
+        });
+        state.has_ramps = still_ramping;
+    }
+    state.last_frame_time_bits = Some(dt.to_bits());
+    state.last_changed = Some(effects.last_changed());
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tick_tests {
+    use super::*;
+    use paragon_core::rendering::frame_effects::effect_file::{Draw, FloatResource, Surface, Texture};
+
+    struct StaticFiles(Vec<Arc<Program>>);
+
+    impl EffectFiles for StaticFiles {
+        fn load_effect_file(&mut self, name: &str, _: &mut SharedTargets) -> Option<Arc<Program>> {
+            self.0.iter().find(|p| p.id.eq_ignore_ascii_case(name)).cloned()
+        }
+    }
+
+    fn make_program(id: &str, values: Vec<Source>) -> Arc<Program> {
+        Arc::new(Program {
+            id: id.to_owned(),
+            layer: 0,
+            min_lod: 0,
+            available: true,
+            floats: vec![FloatResource {
+                name: "Strength".to_owned(),
+                value: 1.0,
+            }],
+            vectors: Vec::new(),
+            runtimes: Vec::new(),
+            requires: Vec::new(),
+            targets: Vec::new(),
+            steps: vec![Step::Draw(Draw {
+                semantic: 0,
+                into: Surface::BackBuffer,
+                inputs: [Texture::None, Texture::None],
+                values,
+            })],
+        })
+    }
+
+    fn tick_app(effects: FrameEffects, dt: f32) -> App {
+        let mut app = App::new();
+        let mut real = Time::<Real>::default();
+        real.update_with_duration(std::time::Duration::ZERO);
+        real.update_with_duration(std::time::Duration::from_secs_f32(dt));
+        app.insert_resource(effects)
+            .insert_resource(real)
+            .init_resource::<paragon_core::world::state::timer::WorldClock>()
+            .add_systems(Update, tick);
+        app
+    }
+
+    #[test]
+    fn steady_static_effects_do_not_dirty_frame_effects_while_clocks_advance() {
+        let mut effects = FrameEffects::default();
+        let mut files = StaticFiles(vec![make_program("steady", vec![Source::Float(0)])]);
+        effects.load_named_by_material("steady", &mut files);
+        let mut app = tick_app(effects, 0.25);
+
+        app.update();
+        let after_first = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_eq!(app.world().resource::<FrameEffects>().application_time(), 0.25);
+
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            after_first,
+            "steady frame with no ramps or clock-reading draws must not dirty FrameEffects"
+        );
+        assert_eq!(app.world().resource::<FrameEffects>().application_time(), 0.5);
+    }
+
+    #[test]
+    fn area_blend_ramps_dirty_frame_effects_only_until_they_settle() {
+        let mut effects = FrameEffects::default();
+        let mut files = StaticFiles(vec![make_program("grade", vec![Source::Float(0)])]);
+        let a_params = [("Strength".to_owned(), 0.0)];
+        let b_params = [("Strength".to_owned(), 2.0)];
+        effects.load_area("a", [("grade", a_params.as_slice())], None, &mut files);
+        effects.load_area("b", [("grade", b_params.as_slice())], None, &mut files);
+        effects.set_scene_active("a");
+        effects.select_for_focus("b");
+
+        let mut app = tick_app(effects, 1.0);
+        app.update();
+        let tick_1 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+
+        // Second 1.0 s step finishes the 2.0 s area blend ramp and dirties FrameEffects one last time.
+        app.update();
+        let tick_2 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(tick_2, tick_1);
+
+        // Once the ramp has settled, subsequent steady frames do not dirty FrameEffects.
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            tick_2
+        );
+    }
+
+    #[test]
+    fn clock_reading_draws_dirty_frame_effects_only_when_their_clock_moves() {
+        let mut effects = FrameEffects::default();
+        let mut files = StaticFiles(vec![make_program(
+            "clocked",
+            vec![Source::Runtime(Runtime::ApplicationTime)],
+        )]);
+        effects.load_named_by_material("clocked", &mut files);
+
+        let mut app = tick_app(effects, 0.25);
+        app.update();
+        let tick_1 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+
+        app.update();
+        let tick_2 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(tick_2, tick_1, "unpaused ApplicationTime draw must dirty FrameEffects");
+
+        // Pausing freezes ApplicationTime, so no plan value changes.
+        app.world_mut()
+            .resource_mut::<paragon_core::world::state::timer::WorldClock>()
+            .set_world_clocks_stopped(true);
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            tick_2,
+            "paused ApplicationTime draw must not dirty FrameEffects"
+        );
+    }
+}

@@ -26,16 +26,6 @@ fn half_lambert_squared(n_dot_l: f32) -> f32 {
     return saturate(h * h);
 }
 
-// n^T M n, with the rows of the red, green and blue matrices in that order.
-// The final row is added directly, matching the original homogeneous normal (n.w == 1).
-// Evaluates the baked root-irradiance quadratic form and decodes once into working linear HDR.
-fn probe_irradiance(m: array<vec4<f32>, 12>, n: vec4<f32>) -> vec3<f32> {
-    let red = n.x * m[0] + n.y * m[1] + n.z * m[2] + m[3];
-    let green = n.x * m[4] + n.y * m[5] + n.z * m[6] + m[7];
-    let blue = n.x * m[8] + n.y * m[9] + n.z * m[10] + m[11];
-    return authored_to_linear_signed(vec3<f32>(dot(red, n), dot(green, n), dot(blue, n)));
-}
-
 // IEC 61966-2-1 transfer for hardware *Srgb textures and the sRGB display/swapchain boundary.
 fn iec_linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
@@ -76,12 +66,6 @@ fn vfx_output(rgb: vec3<f32>, alpha: f32) -> vec4<f32> {
     return vec4<f32>(colour, saturate(c.a));
     @else
     return vec4<f32>(srgb_to_linear_extended(colour), saturate(c.a));
-}
-
-// Signed root-irradiance -> working-linear (γ=2.2) transfer (used by `probe_irradiance`).
-fn authored_to_linear_signed(c: vec3<f32>) -> vec3<f32> {
-    let mag = pow(max(abs(c), vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
-    return select(sign(c) * mag, vec3<f32>(0.0), c == vec3<f32>(0.0));
 }
 
 @if(ENHANCED_RELIEF)
@@ -190,7 +174,7 @@ fn frame_colour(colour: vec3<f32>) -> vec3<f32> {
 }
 
 // Applies CPU-precomputed working-linear `tint_divide` factors (`frame_space::tint_divide_factors`):
-// `factors.rgb = 1 / authored_to_linear_signed(safe(1 - tint.rgb))`, `factors.a = max(1 - tint.a, 0)^2.2`.
+// `factors.rgb = 1 / srgb_to_linear_scalar(safe(1 - tint.rgb))`, `factors.a = max(1 - tint.a, 0)^2.2`.
 fn tint_divide(colour: vec3<f32>, factors: vec4<f32>) -> vec3<f32> {
     return frame_colour(colour * factors.rgb) * factors.a;
 }

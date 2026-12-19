@@ -820,9 +820,7 @@ mod tests {
         rules::rules_into(&mut world, w);
         let tree = SharedTree::default();
         tree.lock().front_end = 2;
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
-        world.insert_resource(Install(std::sync::Arc::new(install)));
+        world.insert_resource(Install(crate::test_support::empty_install()));
         world.insert_resource(tree.clone());
         world.insert_resource(LevelName("current".into()));
         world.init_resource::<Talks>();
@@ -929,12 +927,11 @@ mod tests {
             t.options.set("GameOptions.PlotAssist", "0");
             t.full_screens.show_only(Screen::Map);
         }
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+        let install = crate::test_support::fresh_empty_install();
         // The level's minimap, from the origin to (60, 60): an area with no map rectangle has no explored grid to mark.
         let mmi = crate::world::level::area_contents::tests::yard_mmi();
         install.add_virtual_file("test", "area_ctrl_mmi.gff", mmi);
-        world.insert_resource(Install(std::sync::Arc::new(install)));
+        world.insert_resource(Install(install));
         world.insert_resource(tree.clone());
         world.insert_resource(LevelName("area_ctrl".into()));
         world.init_resource::<Talks>();

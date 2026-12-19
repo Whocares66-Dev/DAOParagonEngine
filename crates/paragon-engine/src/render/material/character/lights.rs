@@ -234,7 +234,7 @@ impl Default for CharacterLights {
 
 impl CharacterLights {
     /// Marks all character point-light data for a full rebuild.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn mark_dirty(&mut self) {
         self.full_rebuild = true;
     }
@@ -905,7 +905,7 @@ mod light_tests {
         assert_eq!(size_of::<CharacterLightData>(), 32);
         assert_eq!(std::mem::offset_of!(CharacterLightData, color), 16);
         // The fog is the scenes' table's (scene_fog.rs) and face head/emotions, rmp and irradiance live in CharacterSlot.
-        assert_eq!(DaoCharacterUniform::min_size().get(), 560);
+        assert_eq!(DaoCharacterUniform::min_size().get(), 528);
 
         let inputs: Vec<_> = (0..128)
             .map(|i| PointLight {

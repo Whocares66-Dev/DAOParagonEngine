@@ -30,38 +30,12 @@ fn camera_angle(yaw: f32) -> f32 {
     CoreVec3::new(-yaw.cos(), -yaw.sin(), 0.0).to_angle()
 }
 
-/// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do
-/// (steer.rs: `PlayerSteering` 0x00764150): a walk a step ahead each frame along the steering's direction, what it was
-/// doing cleared as the keys go down. The steering's read (0x00763A00): forward with `RunCharacterForward` or
-/// `LookAndRunForward` (input 6, both mouse buttons), and with the act button held (input 14) `MoveCameraLeft`/`Right`
-/// (A, D) strafing as Q and E; each way counts 1.0 when the party runs, else 0.5, the direction is normalized and eased
-/// (360 degrees a second, a turn of 100 degrees or more at once) and a length above 0.95 runs. When the player stops
-/// turning the camera (the act button with the mouse moving, or A or D) and the leader stands with no command, facing
-/// more than 90 degrees from the camera's way, it is turned to it by command 0x29 (0x00763CD0, 0x006ADE40). While
-/// `FreeLookMode` (25) is down the heading stays on the camera's yaw as last taken (`ApplySteering` 0x007636A0, its
-/// +0x30): the camera turns and the walk doesn't; no default binding gives it a key (`ResetKeys` 0x006EA9F0), but a
-/// player's KeyBindings.ini can. The latch (0x00763CD0, +0x3E) is set while the act button is down without 25 and the
-/// mouse's x (input 11) has moved this frame, or while A or D is down; once neither holds, it is cleared, and past 90
-/// degrees the creature turns if it stands with no command. While it is moving (+0xB20 not 0) the latch stays, to ask
-/// again. SteerDrive (0x006ADCF0) only queues or refreshes DRIVE. The next creature command step runs its
-/// sub-action (0x007A8C20) after the client pass. With the keys released, PlayerSteering::Update (0x00764150),
-/// while the creature is driven (+0xB24), calls `StopMoving` (0x00763810), which asks the movement controller for state
-/// 3 (`SetState(3)` when it is neither 0 nor 3): the controller's own stop, with the stop clip a run names and the
-/// pause to follow, the drive's sub-action (0x007A8C20) ending when the controller is idle again. Here that is core's
-/// `stop_moving`, which also drops the drive's direction, so the controller never keeps a state with no way. A way
-/// ahead that cannot be walked is met by the capsule controller as any step is (`StepPosition`), the drive going on
-/// against it as the exe's does.
-fn stop_drive(walker: &mut Walker) {
-    walker.stop_moving();
-}
-
 /// The controlled creature's steering input and camera.
 #[derive(SystemParam)]
 pub(crate) struct Steering<'w, 's> {
     inputs: Res<'w, crate::input::Inputs>,
     time: Res<'w, Time<crate::frame::Frame>>,
     game: ResMut<'w, crate::camera::GameCamera>,
-    dialogue: Res<'w, crate::conversation::dialogue::open_conversation::Dialogue>,
     driver: Driver<'w, 's>,
     steering: Query<'w, 's, &'static mut PlayerSteering>,
 }
@@ -132,7 +106,27 @@ pub(crate) struct SteeringRules<'w, 's> {
     install: Option<Res<'w, crate::world::level::Install>>,
 }
 
-// GameModeExplore::UpdatePlayerSteering (0x0070BE60) gives the controlled walker its input.
+/// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do
+/// (`GameModeExplore::UpdatePlayerSteering` 0x0070BE60, `PlayerSteering` 0x00764150): a walk a step ahead each frame
+/// along the steering's direction, what it was doing cleared as the keys go down. The steering's read (0x00763A00):
+/// forward with `RunCharacterForward` or `LookAndRunForward` (input 6, both mouse buttons), and with the act button
+/// held (input 14) `MoveCameraLeft`/`Right` (A, D) strafing as Q and E; each way counts 1.0 when the party runs, else
+/// 0.5, the direction is normalized and eased (360 degrees a second, a turn of 100 degrees or more at once) and a
+/// length above 0.95 runs. When the player stops turning the camera (the act button with the mouse moving, or A or D)
+/// and the leader stands with no command, facing more than 90 degrees from the camera's way, it is turned to it by
+/// command 0x29 (0x00763CD0, 0x006ADE40). While `FreeLookMode` (25) is down the heading stays on the camera's yaw as
+/// last taken (`ApplySteering` 0x007636A0, its +0x30): the camera turns and the walk doesn't; no default binding gives
+/// it a key (`ResetKeys` 0x006EA9F0), but a player's KeyBindings.ini can. The latch (0x00763CD0, +0x3E) is set while
+/// the act button is down without 25 and the mouse's x (input 11) has moved this frame, or while A or D is down; once
+/// neither holds, it is cleared, and past 90 degrees the creature turns if it stands with no command. While it is moving
+/// (+0xB20 not 0) the latch stays, to ask again. SteerDrive (0x006ADCF0) only queues or refreshes DRIVE. The next
+/// creature command step runs its sub-action (0x007A8C20) after the client pass. With the keys released,
+/// `PlayerSteering::Update` (0x00764150), while the creature is driven (+0xB24), calls `StopMoving` (0x00763810), which
+/// asks the movement controller for state 3 (`SetState(3)` when it is neither 0 nor 3): the controller's own stop, with
+/// the stop clip a run names and the pause to follow, the drive's sub-action (0x007A8C20) ending when the controller is
+/// idle again. Here that is core's `stop_moving`, which also drops the drive's direction, so the controller never keeps
+/// a state with no way. A way ahead that cannot be walked is met by the capsule controller as any step is
+/// (`StepPosition`), the drive going on against it as the exe's does.
 pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut commands: Commands) {
     let (Some(mut scene), Some(clock), Some(party), Some(mode)) = (
         scene,
@@ -151,13 +145,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     let Ok((drawn, mut walker)) = scene.driver.walkers.get_mut(entity) else {
         return;
     };
-    // The explore mode does not steer through a conversation, a cut's hold, or a pause.
-    if scene.dialogue.is_playing() {
-        if walker.driven {
-            stop_drive(&mut walker);
-        }
-        return;
-    }
+    // `GameModeExplore::Update` (0x00712F90, 0x0071314E) calls `UpdatePlayerSteering` only while `worldClocksStopped == 0`.
     if clock.world_clocks_stopped() {
         return;
     }
@@ -213,7 +201,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     let turn = camera_latch(&mut kept.turning_camera, mode.steering_reset, turning, past, moving).then_some(camera);
     let steer = if direction == CoreVec3::ZERO {
         if PlayerSteering::update_ends_drive(direction, walker.driven, clock.world_clocks_stopped()) {
-            stop_drive(&mut walker);
+            walker.stop_moving();
         }
         None
     } else {
@@ -283,7 +271,6 @@ mod tests {
         let mut app = App::new();
         ScriptWorld::install(app.world_mut());
         app.insert_resource(camera)
-            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
             .init_resource::<crate::input::Inputs>()
             .init_resource::<Time<crate::frame::Frame>>()
             .add_observer(stop_on_unpause)

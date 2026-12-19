@@ -491,8 +491,7 @@ mod tests {
             }
         }
 
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        let install = crate::test_support::empty_install();
         let files = OneFile(Arc::new(ConversationFile {
             name: "slide".into(),
             starts: vec![0],

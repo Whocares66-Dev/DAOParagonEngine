@@ -210,19 +210,50 @@ mod tests {
     }
 
     #[test]
-    fn the_three_channels_go_through_the_one_ramp_uncalibrated() {
-        // 0x0053AC2A..0x0053AC32 pass one table for red, green and blue; the device shows ramp[i] >> 8 (flags 0, no
-        // calibration).
-        let shader = include_str!("shaders/dao_display_gamma.wesl");
-        assert!(shader.contains("gamma.ramp[i >> 2u][i & 3u] >> 8u"));
-        assert!(shader.contains("shown(byte.r), shown(byte.g), shown(byte.b)"));
-    }
+    fn the_linear_frame_routes_all_three_channels_through_the_uncalibrated_display_ramp() {
+        use crate::render::shader_validation::{check_constants, link_shader};
 
-    #[test]
-    fn the_linear_frame_uses_display_encoded_ramp_indices_and_decodes_the_result() {
         let shader = include_str!("shaders/dao_display_gamma.wesl");
-        let body = crate::render::shader_fn_body(shader, "fragment");
-        assert!(body.contains("round(saturate(iec_linear_to_srgb(colour.rgb)) * 255.0)"));
-        assert!(body.contains("vec4<f32>(iec_srgb_to_linear(ramp_srgb), 1.0)"));
+        let m = link_shader("dao_display_gamma.wesl", shader, &[]);
+        let calls = m.call_list("fragment");
+        assert_eq!(m.call_count("fragment", "shown"), 3);
+        let enc = calls.iter().position(|&c| c == "iec_linear_to_srgb").unwrap();
+        let shown_pos = calls.iter().position(|&c| c == "shown").unwrap();
+        let dec = calls.iter().position(|&c| c == "iec_srgb_to_linear").unwrap();
+        assert!(enc < shown_pos && shown_pos < dec);
+
+        // 0x0053AC2A..0x0053AC32: one table for R/G/B, reading `ramp[i >> 2][i & 3] >> 8`, clamped at 255.
+        let packed = DisplayGamma::of_gamma(2.0)
+            .ramp
+            .iter()
+            .map(|v| format!("vec4u({}u,{}u,{}u,{}u)", v.x, v.y, v.z, v.w))
+            .collect::<Vec<_>>()
+            .join(",");
+        let shown = crate::render::shader_fn_body(shader, "shown")
+            .split_once('{')
+            .unwrap()
+            .1
+            .replace("gamma.ramp", "ramp")
+            .replace("return ", "let result = ");
+        for byte in [0u32, 64, 128, 255, 300] {
+            let want = f32::from(apply_brightness_contrast_gamma(2.0)[byte.min(255) as usize] >> 8) / 255.0;
+            check_constants(&format!(
+                "const ramp = array<vec4u, 64>({packed}); const byte = {byte}u; {shown} const_assert abs(result - {want:?}) < 1e-6;"
+            ));
+        }
+        let common = include_str!("shaders/dao_common.wesl");
+        let enc_body = crate::render::shader_fn_body(common, "iec_linear_to_srgb")
+            .split_once('{')
+            .unwrap()
+            .1
+            .replace("return ", "let srgb = ");
+        let byte_line = crate::render::shader_fn_body(shader, "fragment")
+            .lines()
+            .find(|l| l.trim_start().starts_with("let byte ="))
+            .unwrap()
+            .replace("iec_linear_to_srgb(colour.rgb)", "srgb");
+        check_constants(&format!(
+            "const c = vec3f(0.0, 0.21404114, 1.5); {enc_body} {byte_line} const_assert all(byte == vec3u(0u, 128u, 255u));"
+        ));
     }
 }

@@ -93,28 +93,9 @@ struct Topology {
     triangles: Vec<ClothTriangle>,
     normals: Vec<ClothNormalAccum>,
     adjacency: Vec<UVec4>,
-    #[cfg(test)]
-    uniforms: ClothUniforms,
-    #[cfg(test)]
-    steps: u32,
-    #[cfg(test)]
-    iterations: u32,
 }
 
-#[cfg(test)]
-type Frame = Topology;
-
 impl Topology {
-    #[cfg(test)]
-    fn new(sheet: &Sheet, solver: &Solver, wind: Vec3, steps: u32) -> Self {
-        Self {
-            uniforms: ClothUniforms::new(sheet.places.len() as u32, solver, wind),
-            steps,
-            iterations: solver.iterations,
-            ..Self::from_sheet(sheet, solver)
-        }
-    }
-
     fn from_sheet(sheet: &Sheet, solver: &Solver) -> Self {
         let mut constraints =
             Vec::with_capacity(sheet.stretch.len() + if solver.bending { sheet.bend.len() } else { 0 });
@@ -197,12 +178,6 @@ impl Topology {
             triangles,
             normals,
             adjacency,
-            #[cfg(test)]
-            uniforms: ClothUniforms::default(),
-            #[cfg(test)]
-            steps: 0,
-            #[cfg(test)]
-            iterations: 0,
         }
     }
 }

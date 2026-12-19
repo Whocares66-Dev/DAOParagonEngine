@@ -136,7 +136,7 @@ fn follow_eye(
     let Some(eye) = cameras.iter().next().map(|c| c.translation) else {
         return;
     };
-    let target = Vec3::new(eye.x, -eye.z, eye.y);
+    let target = crate::coords::to_game(eye);
     for mut dome in &mut domes {
         if dome.translation != target {
             dome.translation = target;

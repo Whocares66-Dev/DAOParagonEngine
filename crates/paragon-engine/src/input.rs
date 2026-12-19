@@ -197,11 +197,10 @@ mod tests {
     #[test]
     fn the_world_pass_sees_the_pause_from_the_same_frames_input() {
         let mut app = App::new();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = paragon_assets::Index::build(&path, None, None).unwrap();
+        let install = crate::test_support::empty_install();
         paragon_core::world::World::install(app.world_mut());
         app.add_plugins(FrameOrderPlugin)
-            .insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(Install(install))
             .init_resource::<crate::scripting::ScriptCache>()
             .add_message::<KeyMessage>()
             .add_systems(Update, user_pause.in_set(InputDispatchSet))
@@ -244,8 +243,7 @@ mod tests {
         use paragon_core::game_modes::game_mode_controller::GameModeController;
         use paragon_core::gui::GameMode;
 
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = std::sync::Arc::new(paragon_assets::Index::build(&path, None, None).unwrap());
+        let install = crate::test_support::empty_install();
         let mut observed = Vec::new();
         for pause in [false, true] {
             // The manager plays the ducking events as it plays any other (`PlayOneShot` 0x005BC7F0).

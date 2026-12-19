@@ -365,8 +365,7 @@ mod tests {
 
     #[test]
     fn the_pick_uses_the_appearance_height_kept_on_load_and_the_rules_radius() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = paragon_assets::Index::build(&path, None, None).unwrap();
+        let install = crate::test_support::empty_install();
         let (mut world, hero, _) = with_hero();
         let creature = world.creature_mut(hero).unwrap();
         creature.appearance_height = Some(1.55);

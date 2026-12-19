@@ -60,7 +60,8 @@ pub fn sync(
     let area = area
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    let Some(grid) = grids.get(area) else {
+    // Creature stamps do not move the grid revision used by the placeables' ground copy.
+    let Some(grid) = grids.bypass_change_detection().get_mut(area) else {
         return;
     };
     #[cfg(feature = "remote")]
@@ -75,14 +76,17 @@ pub fn sync(
             )
         })
         .peekable();
+    let mut synced = false;
     let placed = if creatures.peek().is_some() || grid.stamped_creatures().next().is_some() {
-        // Creature stamps do not move the grid revision used by the placeables' ground copy.
-        let grid = grids.get_mut(area).expect("the area grid was just found");
+        synced = true;
         let data = InstallData::new(&install.0, None);
         sync_stamps(&mut sync, grid, &data, creatures)
     } else {
         0
     };
+    if synced {
+        grids.set_changed();
+    }
     #[cfg(not(feature = "remote"))]
     let _ = placed;
     #[cfg(feature = "remote")]

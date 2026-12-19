@@ -69,6 +69,53 @@ struct PendingGrassTuft {
     instance_tag: u32,
 }
 
+struct TreePartSpawn {
+    name: Name,
+    transform: Transform,
+    mesh: Handle<Mesh>,
+    instance_tag: u32,
+    near: f32,
+    far: f32,
+    slot: LodSlot,
+    levels: Arc<TreeLevels>,
+    materials: PathMaterials,
+    shadow: TreeShadowKind,
+}
+
+fn spawn_tree_part(commands: &mut Commands, root: Entity, part: TreePartSpawn) {
+    // Hidden until tree_levels assigns its distance-based LOD mesh and alpha in PostUpdate.
+    let mut entity = commands.spawn_empty();
+    crate::render::render_path::insert_rendered_mesh(
+        &mut entity,
+        (
+            part.name,
+            part.transform,
+            Mesh3d(part.mesh),
+            Visibility::Hidden,
+            MeshTag::with_type::<TreeLod>(part.instance_tag),
+            TreeLod {
+                near2: part.near * part.near,
+                far2: part.far * part.far,
+                wind: part.instance_tag,
+                slot: part.slot,
+                levels: part.levels,
+            },
+            ChildOf(root),
+        ),
+        part.materials,
+        false,
+    );
+    match part.shadow {
+        TreeShadowKind::Tree | TreeShadowKind::Bush => {
+            entity.insert(crate::render::shadow::EnhancedShadowCaster);
+        }
+        TreeShadowKind::NearGrass => {
+            entity.insert(crate::render::shadow::NearGrassShadowCaster);
+        }
+        TreeShadowKind::None => {}
+    }
+}
+
 /// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla
 /// makes it when a tree is placed (`EC::CExteriorChunk::BuildTreeForests` 0x005CBDE0, the call at 0x005CC005 to
 /// `SpeedTreeInstance::AttachToPhysicsScene` 0x00531E90, which calls `CreatePhysicsActor` 0x005313E0 unless the scene's
@@ -484,16 +531,7 @@ pub(crate) fn spawn_with_baker(
                 .entry(key)
                 .or_insert_with(|| {
                     let billboard = tree_parts.billboard.as_ref().filter(|_| part == TreePart::Billboard);
-                    tree_materials(
-                        part,
-                        diffuse,
-                        normal,
-                        Vec4::ONE,
-                        billboard,
-                        tree_parts.leaf_scalars,
-                        look,
-                        &mut assets,
-                    )
+                    tree_materials(part, diffuse, normal, Vec4::ONE, billboard, look, &mut assets)
                 })
                 .clone();
             let chunk_source = match slot {
@@ -519,40 +557,22 @@ pub(crate) fn spawn_with_baker(
                 });
                 continue;
             }
-            // Hidden until tree_levels assigns its distance-based LOD mesh and alpha in PostUpdate.
-            let mut entity = commands.spawn_empty();
-            crate::render::render_path::insert_rendered_mesh(
-                &mut entity,
-                (
-                    Name::new(format!("tree {name}")),
+            spawn_tree_part(
+                commands,
+                root,
+                TreePartSpawn {
+                    name: Name::new(format!("tree {name}")),
                     transform,
-                    Mesh3d(first.clone()),
-                    Visibility::Hidden,
-                    MeshTag::with_type::<TreeLod>(instance_tag),
-                    TreeLod {
-                        near2: near * near,
-                        far2: far * far,
-                        wind: instance_tag,
-                        slot,
-                        levels: levels.clone(),
-                    },
-                    ChildOf(root),
-                ),
-                materials,
-                false,
+                    mesh: first.clone(),
+                    instance_tag,
+                    near,
+                    far,
+                    slot,
+                    levels: levels.clone(),
+                    materials,
+                    shadow: tree_shadow_kind(name, slot),
+                },
             );
-            match tree_shadow_kind(name, slot) {
-                TreeShadowKind::Tree => {
-                    entity.insert(crate::render::shadow::EnhancedShadowCaster::FULL);
-                }
-                TreeShadowKind::Bush => {
-                    entity.insert(crate::render::shadow::EnhancedShadowCaster::BUSH);
-                }
-                TreeShadowKind::NearGrass => {
-                    entity.insert(crate::render::shadow::NearGrassShadowCaster);
-                }
-                TreeShadowKind::None => {}
-            }
             drawn += 1;
         }
     }
@@ -565,32 +585,26 @@ pub(crate) fn spawn_with_baker(
             let Some((_, first)) = tree_parts.slots.iter().find(|(s, _)| *s == slot) else {
                 continue;
             };
-            let mut entity = commands.spawn_empty();
-            crate::render::render_path::insert_rendered_mesh(
-                &mut entity,
-                (
-                    Name::new(format!("tree {name}")),
-                    Transform {
+            spawn_tree_part(
+                commands,
+                root,
+                TreePartSpawn {
+                    name: Name::new(format!("tree {name}")),
+                    transform: Transform {
                         translation: tuft.at,
                         rotation: tuft.rotation,
                         scale: Vec3::splat(tuft.scale),
                     },
-                    Mesh3d(first.clone()),
-                    Visibility::Hidden,
-                    MeshTag::with_type::<TreeLod>(tuft.instance_tag),
-                    TreeLod {
-                        near2: tuft.near * tuft.near,
-                        far2: tuft.far * tuft.far,
-                        wind: tuft.instance_tag,
-                        slot,
-                        levels: tree_parts.levels.clone(),
-                    },
-                    ChildOf(root),
-                ),
-                materials,
-                false,
+                    mesh: first.clone(),
+                    instance_tag: tuft.instance_tag,
+                    near: tuft.near,
+                    far: tuft.far,
+                    slot,
+                    levels: tree_parts.levels.clone(),
+                    materials,
+                    shadow: TreeShadowKind::NearGrass,
+                },
             );
-            entity.insert(crate::render::shadow::NearGrassShadowCaster);
             drawn += 1;
             continue;
         }
@@ -647,28 +661,22 @@ pub(crate) fn spawn_with_baker(
         });
         let near = max_near + radius;
         let far = max_far + radius;
-        let mut entity = commands.spawn_empty();
-        crate::render::render_path::insert_rendered_mesh(
-            &mut entity,
-            (
-                Name::new(format!("grass chunk {name} ({})", tufts.len())),
-                Transform::from_translation(origin),
-                Mesh3d(first),
-                Visibility::Hidden,
-                MeshTag::with_type::<TreeLod>(0),
-                TreeLod {
-                    near2: near * near,
-                    far2: far * far,
-                    wind: 0,
-                    slot,
-                    levels: chunk_levels,
-                },
-                ChildOf(root),
-            ),
-            materials,
-            false,
+        spawn_tree_part(
+            commands,
+            root,
+            TreePartSpawn {
+                name: Name::new(format!("grass chunk {name} ({})", tufts.len())),
+                transform: Transform::from_translation(origin),
+                mesh: first,
+                instance_tag: 0,
+                near,
+                far,
+                slot,
+                levels: chunk_levels,
+                materials,
+                shadow: TreeShadowKind::NearGrass,
+            },
         );
-        entity.insert(crate::render::shadow::NearGrassShadowCaster);
         chunked_tufts += tufts.len();
         drawn += 1;
     }
@@ -695,7 +703,6 @@ pub(super) fn tree_materials(
     normal: &str,
     tint: Vec4,
     billboard: Option<&Billboard>,
-    leaf_scalars: [f32; 2],
     look: &AreaLook,
     assets: &mut TreeAssets,
 ) -> PathMaterials {
@@ -715,14 +722,11 @@ pub(super) fn tree_materials(
         receives_sun_shadow: u32::from(assets.shadow_techniques[part as usize]),
         color_multiplier: tint,
         variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 1.0),
-        leaf_scalars: Vec4::new(leaf_scalars[0], leaf_scalars[1], 0.0, 0.0),
         ..default()
     };
     if let Some((direction, colour)) = look.sun {
         // The game's axes in Bevy's: (x, y, z) is (x, z, -y).
-        params.sun_direction = Vec3::new(direction.x, direction.z, -direction.y)
-            .normalize_or_zero()
-            .extend(1.0);
+        params.sun_direction = crate::coords::to_bevy(direction).normalize_or_zero().extend(1.0);
         params.sun_color = colour.extend(1.0);
     }
     // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.

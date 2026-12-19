@@ -145,7 +145,7 @@ pub(in crate::world::level) fn spawn(
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = turn * Vec3::from_array(placed.at) + Vec3::from_array(at);
-            let p = Vec3::new(p.x, p.z, -p.y);
+            let p = crate::coords::to_bevy(p);
             (low, high) = (low.min(p), high.max(p));
             // LoadRml (0x005CEA80) skips nameless or missing models and places the rest in list order.
             if placed.file.is_empty() {

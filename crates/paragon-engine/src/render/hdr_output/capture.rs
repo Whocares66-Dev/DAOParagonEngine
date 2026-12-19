@@ -14,8 +14,18 @@ use std::sync::{Arc, Mutex};
 #[derive(Resource, Default)]
 pub(super) struct Pending(pub(super) Vec<Entity>);
 
+enum CaptureOutcome {
+    Captured(Box<ScreenshotCaptured>),
+    Failed(Entity),
+}
+
 #[derive(Resource, Clone, Default)]
-struct Completed(Arc<Mutex<Vec<ScreenshotCaptured>>>);
+struct Completed(Arc<Mutex<Vec<CaptureOutcome>>>);
+
+fn push_failed(done: &Mutex<Vec<CaptureOutcome>>, entities: impl IntoIterator<Item = Entity>) {
+    let mut queue = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    queue.extend(entities.into_iter().map(CaptureOutcome::Failed));
+}
 
 pub(super) fn register(app: &mut App) {
     let completed = Completed::default();
@@ -63,14 +73,30 @@ fn extract(mut pending: ResMut<Pending>, shots: Extract<Query<Entity, Added<Draw
 }
 
 fn deliver(completed: Res<Completed>, mut commands: Commands) {
-    for shot in completed.0.lock().unwrap().drain(..) {
-        commands.entity(shot.entity).insert(Captured);
-        commands.trigger(shot);
+    let outcomes: Vec<_> = completed
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain(..)
+        .collect();
+    for outcome in outcomes {
+        match outcome {
+            CaptureOutcome::Captured(shot) => {
+                if let Ok(mut entity) = commands.get_entity(shot.entity) {
+                    entity.insert(Captured);
+                    commands.trigger(*shot);
+                }
+            }
+            CaptureOutcome::Failed(entity) => {
+                commands.entity(entity).try_despawn();
+            }
+        }
     }
 }
 
 fn capture(
     mut pending: ResMut<Pending>,
+    presentation: Res<Presentation>,
     output: Res<HdrOutputState>,
     windows: Query<&ExtractedWindow, With<PrimaryWindow>>,
     device: Res<RenderDevice>,
@@ -78,6 +104,10 @@ fn capture(
     completed: Res<Completed>,
 ) {
     if pending.0.is_empty() {
+        return;
+    }
+    if !presentation.managed() {
+        push_failed(&completed.0, pending.0.drain(..));
         return;
     }
     let Ok(window) = windows.single() else { return };
@@ -88,7 +118,12 @@ fn capture(
     let size = texture.size();
     let format = output.surface_format();
     debug_assert_eq!(texture.format(), format);
-    let width = size.width as usize * format.block_copy_size(None).expect("color drawable") as usize;
+    let Some(block_size) = format.block_copy_size(None) else {
+        warn!("HDR screenshot failed: unsupported surface format {format:?}");
+        push_failed(&completed.0, pending.0.drain(..));
+        return;
+    };
+    let width = size.width as usize * block_size as usize;
     let stride = RenderDevice::align_copy_bytes_per_row(width);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("HDR drawable capture"),
@@ -115,14 +150,23 @@ fn capture(
     buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
         if let Err(error) = result {
             warn!("HDR screenshot failed: {error}");
+            push_failed(&done, entities);
             return;
         }
-        let bytes = mapped.slice(..).get_mapped_range().unwrap();
-        let data = bytes
-            .chunks_exact(stride)
-            .flat_map(|row| &row[..width])
-            .copied()
-            .collect();
+        let data: Vec<u8> = {
+            let Ok(bytes) = mapped.slice(..).get_mapped_range() else {
+                warn!("HDR screenshot failed: mapped buffer range unavailable");
+                mapped.unmap();
+                push_failed(&done, entities);
+                return;
+            };
+            bytes
+                .chunks_exact(stride)
+                .flat_map(|row| &row[..width])
+                .copied()
+                .collect()
+        };
+        mapped.unmap();
         let image = Image::new(
             size,
             wgpu::TextureDimension::D2,
@@ -130,12 +174,12 @@ fn capture(
             format,
             RenderAssetUsages::MAIN_WORLD,
         );
-        let mut shots = done.lock().unwrap();
+        let mut shots = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for entity in entities {
-            shots.push(ScreenshotCaptured {
+            shots.push(CaptureOutcome::Captured(Box::new(ScreenshotCaptured {
                 entity,
                 image: image.clone(),
-            });
+            })));
         }
     });
 }
@@ -205,5 +249,64 @@ mod tests {
             entries[0].2.is_some(),
             "remote screenshot must be marked DrawableCapture before ExtractSchedule"
         );
+    }
+
+    #[test]
+    fn failed_capture_despawns_capturing_entity_instead_of_leaking_it() {
+        #[derive(Resource, Default)]
+        struct Delivered(usize);
+
+        let mut app = App::new();
+        let completed = Completed::default();
+        app.insert_resource(completed.clone())
+            .init_resource::<Delivered>()
+            .add_systems(Update, deliver);
+
+        let failed_entity = app
+            .world_mut()
+            .spawn((Screenshot::primary_window(), Capturing, DrawableCapture))
+            .observe(|_shot: On<ScreenshotCaptured>, mut count: ResMut<Delivered>| {
+                count.0 += 1;
+            })
+            .id();
+        let ok_entity = app
+            .world_mut()
+            .spawn((Screenshot::primary_window(), Capturing, DrawableCapture))
+            .observe(|_shot: On<ScreenshotCaptured>, mut count: ResMut<Delivered>| {
+                count.0 += 1;
+            })
+            .id();
+        let gone_entity = app
+            .world_mut()
+            .spawn((Screenshot::primary_window(), Capturing, DrawableCapture))
+            .id();
+        app.world_mut().despawn(gone_entity);
+
+        push_failed(&completed.0, [failed_entity]);
+        completed
+            .0
+            .lock()
+            .unwrap()
+            .push(CaptureOutcome::Captured(Box::new(ScreenshotCaptured {
+                entity: ok_entity,
+                image: Image::default(),
+            })));
+        completed
+            .0
+            .lock()
+            .unwrap()
+            .push(CaptureOutcome::Captured(Box::new(ScreenshotCaptured {
+                entity: gone_entity,
+                image: Image::default(),
+            })));
+
+        app.update();
+
+        assert!(
+            app.world().get_entity(failed_entity).is_err(),
+            "failed screenshot entity must be despawned instead of staying stuck with Capturing"
+        );
+        assert!(app.world().get::<Captured>(ok_entity).is_some());
+        assert_eq!(app.world().resource::<Delivered>().0, 1);
     }
 }

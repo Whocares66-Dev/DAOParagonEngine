@@ -1123,4 +1123,110 @@ mod tests {
             CursorGrabMode::Confined
         );
     }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn paragon_tab_places_gameplay_and_debug_left_and_graphics_right_in_optionsmenu() {
+        use paragon_plugin::options::ModOptionsRegistry;
+
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let bytes = index.read("optionsmenu.gfx").expect("read optionsmenu.gfx");
+        let (swf, _) = paragon_gui::gfx::to_swf(&bytes, &mut |_| None).expect("convert optionsmenu.gfx");
+        let prepared = paragon_gui::options_movie::prepare_paragon_tab(&swf).expect("prepare Paragon tab");
+
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .insert_resource(crate::render::enhancements::GraphicsEnhancements::default())
+            .add_systems(
+                Startup,
+                (
+                    crate::mods::gameplay_options::register_options,
+                    crate::ui::ui_scale::register_options,
+                    crate::ui::stats_overlay::register_options,
+                    crate::render::enhancements::register_graphics_options,
+                )
+                    .chain(),
+            );
+        app.update();
+
+        let original_gamma =
+            paragon_gui::patch::find_instance(&prepared, "OptGamma_mc").expect("original Video Gamma control");
+        let original_vsync =
+            paragon_gui::patch::find_instance(&prepared, "OptVSync_mc").expect("original Video VSync control");
+        let original_fbfx =
+            paragon_gui::patch::find_instance(&prepared, "OptFBFX_mc").expect("original Video FBFX control");
+
+        let sections = app.world().resource::<ModOptionsRegistry>().native_option_sections();
+        assert_eq!(sections.len(), 4);
+        let (patched, shown) =
+            paragon_gui::options_movie::add_sections(&prepared, &sections).expect("patch Paragon sections");
+        assert_eq!(shown, vec![true, true, true, true], "all 4 Paragon sections must fit");
+
+        // Video tab must stay untouched when no sections target ModOptionsTab::Video.
+        let patched_gamma =
+            paragon_gui::patch::find_instance(&patched, "OptGamma_mc").expect("Video Gamma control preserved");
+        let patched_vsync =
+            paragon_gui::patch::find_instance(&patched, "OptVSync_mc").expect("Video VSync control preserved");
+        let patched_fbfx =
+            paragon_gui::patch::find_instance(&patched, "OptFBFX_mc").expect("Video FBFX control preserved");
+        assert_eq!(
+            (patched_gamma.sprite, patched_gamma.x, patched_gamma.y),
+            (original_gamma.sprite, original_gamma.x, original_gamma.y)
+        );
+        assert_eq!(
+            (patched_vsync.sprite, patched_vsync.x, patched_vsync.y),
+            (original_vsync.sprite, original_vsync.x, original_vsync.y)
+        );
+        assert_eq!(
+            (patched_fbfx.sprite, patched_fbfx.x, patched_fbfx.y),
+            (original_fbfx.sprite, original_fbfx.x, original_fbfx.y)
+        );
+
+        let gameplay = paragon_gui::patch::find_instance(&patched, "OptControlledCharacterTactics_mc")
+            .expect("Gameplay checkbox placed");
+        let ui_scale =
+            paragon_gui::patch::find_instance(&patched, "Optui_scale_mc").expect("Interface UI Scale dropdown placed");
+        let show_stats =
+            paragon_gui::patch::find_instance(&patched, "OptShowStats_mc").expect("Debug Show stats checkbox placed");
+        assert_eq!(
+            gameplay.sprite, ui_scale.sprite,
+            "Gameplay and Interface should share the Paragon left column"
+        );
+        assert_eq!(
+            gameplay.sprite, show_stats.sprite,
+            "Gameplay, Interface, and Debug should share the Paragon left column"
+        );
+        assert!(
+            ui_scale.y > gameplay.y && show_stats.y > ui_scale.y,
+            "Interface ({}) should sit below Gameplay ({}) and above Debug ({})",
+            ui_scale.y,
+            gameplay.y,
+            show_stats.y
+        );
+
+        let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR toggle placed");
+        let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
+            .expect("SMAA anti-aliasing toggle placed");
+        let lod_slider =
+            paragon_gui::patch::find_instance(&patched, "OptLodDistance_mc").expect("LOD distance slider placed");
+        let bloom_slider =
+            paragon_gui::patch::find_instance(&patched, "OptEnhancedBloom_mc").expect("Bloom slider placed");
+        let sharpening_slider =
+            paragon_gui::patch::find_instance(&patched, "OptEnhancedSharpening_mc").expect("Sharpening slider placed");
+        assert_ne!(
+            gameplay.sprite, smaa.sprite,
+            "Graphics should live in the opposite (right) Paragon column"
+        );
+        assert_eq!(hdr.sprite, smaa.sprite);
+        assert_eq!(smaa.sprite, lod_slider.sprite);
+        assert_eq!(smaa.sprite, bloom_slider.sprite);
+        assert_eq!(smaa.sprite, sharpening_slider.sprite);
+        assert!(hdr.y < smaa.y, "HDR toggle should sit above SMAA");
+        assert!(
+            lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
+            "Graphics sliders should stack cleanly beneath the SMAA toggle"
+        );
+    }
 }

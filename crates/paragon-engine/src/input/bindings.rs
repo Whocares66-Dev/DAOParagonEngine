@@ -100,10 +100,6 @@ impl ActionKeys {
 
     /// `LoadKeyBindings` (0x006EA8F0): `LoadFromConfig` over the keys as they are, from each of the key bindings'
     /// files.
-    pub fn load_key_bindings(&mut self) {
-        self.load_key_bindings_at(crate::ui::options::env_options_file().as_deref());
-    }
-
     pub(crate) fn load_key_bindings_at(&mut self, options_file: Option<&std::path::Path>) {
         for ini in key_binding_files(options_file) {
             self.load_from_config(&ini);
@@ -112,11 +108,6 @@ impl ActionKeys {
 
     /// `SaveKeyBindings` (0x006EA970): `SaveToConfig` into Paragon's own file, the slots changed since the last read or
     /// write. The Options screen's OK is its one caller.
-    #[cfg(feature = "gui")]
-    pub fn save_key_bindings(&mut self) {
-        self.save_key_bindings_at(crate::ui::options::env_options_file().as_deref());
-    }
-
     #[cfg(feature = "gui")]
     pub(crate) fn save_key_bindings_at(&mut self, options_file: Option<&std::path::Path>) {
         if let Err(err) = self.try_save_key_bindings_at(options_file) {

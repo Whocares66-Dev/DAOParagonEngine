@@ -397,8 +397,7 @@ mod tests {
                 Op::Retn,
             ],
         ));
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        let install = crate::test_support::empty_install();
         w.ecs_mut().insert_resource(Install(install.clone()));
         w.ecs_mut().insert_resource(cache.clone());
         crate::scripting::refresh_script_host_now(w.ecs_mut());

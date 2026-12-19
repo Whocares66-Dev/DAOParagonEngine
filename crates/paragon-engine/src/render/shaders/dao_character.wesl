@@ -94,9 +94,6 @@ struct DaoCharacter {
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
     fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     hair: vec4<f32>,                  // mml_vHairParameters (variant 3)
-    // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one): an effect's light,
-    // lit as the lamps are and summed with them (Ch1ArmTnt.psh's r3 and r4)
-    dynamic_light: array<vec4<f32>, 2>,
     // Face0.psh (variant 4): g_vScatterData; x g_fRimPower, y g_fBaseMultiplier.
     // Per-frame face head bone position and emotion weights live in CharacterSlot (binding 32).
     scatter: vec4<f32>,
@@ -226,7 +223,6 @@ fn mat_variant() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].var
 fn mat_tint_mask() -> array<vec4<f32>, 10> { @if(BINDLESS) { return material_array[g_mat].tint_mask; } @else { return material.tint_mask; } }
 fn mat_fog_scene() -> vec4<u32> { @if(BINDLESS) { return material_array[g_mat].fog_scene; } @else { return material.fog_scene; } }
 fn mat_hair() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].hair; } @else { return material.hair; } }
-fn mat_dynamic_light(i: u32) -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].dynamic_light[i]; } @else { return material.dynamic_light[i]; } }
 fn mat_scatter() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].scatter; } @else { return material.scatter; } }
 fn mat_face() -> vec4<f32> { @if(BINDLESS) { return material_array[g_mat].face; } @else { return material.face; } }
 fn mat_specular_exponents() -> array<vec4<f32>, 3> { @if(BINDLESS) { return material_array[g_mat].specular_exponents; } @else { return material.specular_exponents; } }
@@ -515,16 +511,6 @@ fn face_lit(
             total.diffuse_authored += lit.diffuse;
             total.specular_authored += lit.specular;
         }
-    }
-    // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
-    let dyn0 = mat_dynamic_light(0u);
-    if (dyn0.w > 0.0) {
-        let to_light = dyn0.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, dyn0.w);
-        let lit = face_light(p, n, v, to_light / d, mat_dynamic_light(1u).rgb, f, strength, rim_view, m);
-        total.diffuse_authored += lit.diffuse;
-        total.specular_authored += lit.specular;
     }
     let sun_dir = mat_sun_direction();
     if (sun_dir.w > 0.0) {
@@ -950,16 +936,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             diffuse_authored += fall * lit.diffuse;
             specular_authored += fall * lit.specular;
         }
-    }
-    // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
-    let dyn0 = mat_dynamic_light(0u);
-    if (dyn0.w > 0.0) {
-        let to_light = dyn0.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, dyn0.w);
-        let lit = blinn_phong_light(n, v, to_light / d, mat_dynamic_light(1u).rgb, direct_exponent);
-        diffuse_authored += fall * lit.diffuse;
-        specular_authored += fall * lit.specular;
     }
     let sun_dir = mat_sun_direction();
     if (sun_dir.w > 0.0) {

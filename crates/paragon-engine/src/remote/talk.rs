@@ -243,8 +243,7 @@ mod tests {
     #[test]
     fn remote_choose_acknowledges_only_a_reply_queued_for_the_current_line() {
         let mut world = World::new();
-        let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        let install = crate::test_support::empty_install();
         let talks = Talks::default();
         world.insert_resource(Install(install.clone()));
         world.insert_resource(talks.clone());

@@ -14,7 +14,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
+#[cfg(any(feature = "remote", test))]
+use std::time::Duration;
+use std::time::Instant;
 
 /// Aggregated statistics for a single span label.
 #[derive(Debug, Clone, Default)]
@@ -29,8 +31,8 @@ pub struct SpanStats {
 }
 
 /// Snapshot row for a span label.
+#[cfg(any(feature = "remote", test))]
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct SpanReport {
     pub name: String,
     pub count: u64,
@@ -45,7 +47,7 @@ pub struct SpanReport {
 }
 
 struct GlobalState {
-    #[allow(dead_code)]
+    #[cfg(any(feature = "remote", test))]
     started: Instant,
     spans: HashMap<Arc<str>, SpanStats>,
 }
@@ -53,6 +55,7 @@ struct GlobalState {
 impl GlobalState {
     fn new() -> Self {
         Self {
+            #[cfg(any(feature = "remote", test))]
             started: Instant::now(),
             spans: HashMap::new(),
         }
@@ -207,7 +210,7 @@ pub fn layer(app: &bevy::app::App) -> Option<BoxedLayer> {
 }
 
 /// Snapshot of accumulated spans, optionally resetting the counters.
-#[allow(dead_code)]
+#[cfg(any(feature = "remote", test))]
 pub fn snapshot(reset: bool) -> (Duration, Vec<SpanReport>) {
     let Ok(mut state) = STATE.lock() else {
         return (Duration::ZERO, Vec::new());
@@ -281,5 +284,7 @@ mod tests {
         assert_eq!(inner.count, 1);
         assert!(outer.total_ms >= inner.total_ms);
         assert!(outer.self_ms < outer.total_ms);
+        assert!(outer.mean_total_us > 0.0 && outer.mean_self_us > 0.0);
+        assert!(outer.max_ms >= outer.max_self_ms && outer.max_self_ms > 0.0);
     }
 }

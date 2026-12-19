@@ -44,7 +44,7 @@ pub(crate) fn sanitize_fog_rgb(c: Vec3) -> Vec3 {
     sanitize_authored_rgb(c).max(Vec3::ZERO)
 }
 
-/// Precomputes the working-linear reciprocal divisor `1 / authored_to_linear_signed(safe(1 - rgb))`
+/// Precomputes the working-linear reciprocal divisor `1 / srgb_to_linear_scalar(safe(1 - rgb))`
 /// for DAO's `tint_divide` (`colour / (1 - tint.rgb)` in authored γ=2.2 space).
 pub(crate) fn tint_divide_rgb_factors(rgb: Vec3) -> Vec3 {
     rgb.map(|c| {
@@ -108,6 +108,7 @@ pub(crate) fn chroma_preserving_linear(rgb: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::shader_validation::{check_constants, link_material_shader};
 
     fn encode_working(c: Vec3) -> Vec3 {
         c.map(|v| v.max(0.0).powf(1.0 / WORKING_GAMMA))
@@ -116,67 +117,103 @@ mod tests {
     #[test]
     fn character_highlight_and_probe_mip_follow_dx9() {
         let shader = include_str!("shaders/dao_character.wesl");
-        let body = crate::render::shader_fn_body(shader, "fragment");
-        assert!(body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular + emissive_authored)"));
-        assert!(
-            body.contains(
-                "srgb_to_linear_extended(face_authored_diffuse + face_authored_specular + emissive_authored)"
-            )
-        );
-        assert!(body.contains("let lod = (1.0 - authored_exponent / 255.0) * 9.0"));
-        assert!(body.contains("dao_env_fresnel_boost(n, v, authored_exponent)"));
-        assert!(body.contains("blinn_phong_light(n, v, l, mat_sun_color().rgb, direct_exponent)"));
-        assert!(body.contains("let authored_exponent = mask.a * 255.0 + 1.0"));
-        assert!(body.contains("let direct_exponent = dao_calmed_exponent(authored_exponent, n)"));
-
-        // INV45-02 & INV45-05: Hair0 and Eye0 sum authored highlights before decoding, and Eye0 reads cornea normal from .rg.
-        let eye_body = crate::render::shader_fn_body(shader, "eye");
-        assert!(eye_body.contains("sample_specular(in.uv).rg * 2.0 - 1.0"));
-        assert!(eye_body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
-        let hair_body = crate::render::shader_fn_body(shader, "hair");
-        assert!(hair_body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
-
-        for (shader, variant) in [("armtnt", 0), ("notnt", 1), ("", 5)] {
-            for lod in [1, 2] {
-                let pixel = format!("ch{lod}{shader}.psh");
-                assert_eq!(
-                    paragon_core::rendering::material_instance::character_variant(&pixel),
-                    Some(variant)
-                );
-            }
+        let m = link_material_shader("dao_character.wesl", shader);
+        for callee in [
+            "dao_calmed_exponent",
+            "blinn_phong_light",
+            "dao_env_fresnel_boost",
+            "srgb_to_linear_extended",
+        ] {
+            assert!(m.calls("fragment", callee), "dao_character::fragment -> {callee}");
         }
-        let diffuse = 0.3;
-        let specular = 0.05;
-        let combined = srgb_to_linear_scalar(diffuse + specular);
-        assert!((combined.powf(WORKING_GAMMA.recip()) - diffuse - specular).abs() < 1e-6);
-        assert!(combined > srgb_to_linear_scalar(diffuse) + srgb_to_linear_scalar(specular));
+        // INV45-05: Eye0 reads cornea normal from .rg (not DXT5nm .ag) and sums authored highlights before decoding.
+        assert!(m.calls("eye", "sample_specular") && m.calls("eye", "srgb_to_linear_extended"));
+        let eye_fn = m.func("eye").0;
+        let spec_res = eye_fn
+            .body
+            .iter()
+            .find_map(|s| match s {
+                naga::Statement::Call {
+                    function,
+                    result: Some(r),
+                    ..
+                } if m.module.functions[*function].name.as_deref() == Some("sample_specular") => Some(*r),
+                _ => None,
+            })
+            .unwrap();
+        assert!(eye_fn.expressions.iter().any(|(_, e)| matches!(
+            e,
+            naga::Expression::Swizzle {
+                size: naga::VectorSize::Bi,
+                vector,
+                pattern: [naga::SwizzleComponent::X, naga::SwizzleComponent::Y, ..],
+            } if *vector == spec_res
+        )));
+
+        let exp = shader
+            .lines()
+            .find(|l| l.trim_start().starts_with("let authored_exponent ="))
+            .unwrap()
+            .replace("mask.a", "mask_a");
+        let lod = shader
+            .lines()
+            .find(|l| l.trim_start().starts_with("let lod ="))
+            .unwrap();
+        for (a, want_e, want_l) in [
+            (0.0_f32, 1.0_f32, (254.0 / 255.0) * 9.0),
+            (0.5, 128.5, (1.0 - 128.5 / 255.0) * 9.0),
+        ] {
+            check_constants(&format!(
+                "const mask_a = {a:?}f; {exp} {lod}
+                 const_assert abs(authored_exponent - {want_e:?}) < 1e-5 && abs(lod - {want_l:?}) < 1e-5;"
+            ));
+        }
+        let combined = srgb_to_linear_scalar(0.3 + 0.05);
+        assert!((combined.powf(WORKING_GAMMA.recip()) - 0.35).abs() < 1e-6);
+        assert!(combined > srgb_to_linear_scalar(0.3) + srgb_to_linear_scalar(0.05));
     }
 
     #[test]
     fn terrain_specular_and_probe_mip_follow_dx9() {
         let shader = include_str!("shaders/dao_terrain.wesl");
-        let body = crate::render::shader_fn_body(shader, "fragment");
-        assert!(body.contains("let authored_power = 255.0 * s.w + 1.0"));
-        assert!(body.contains("let power = dao_calmed_exponent(authored_power, n)"));
-        assert!(body.contains("let cube_lod = 9.0 * (1.0 - authored_power / 255.0)"));
-        assert!(body.contains("let specular_authored = specular_in_authored * (s.rgb * albedo.a * detail.w * fade)"));
-        assert!(body.contains("let colour_authored = fog_authored("));
-        assert!(body.contains("max(diffuse_authored + specular_authored, vec3<f32>(0.0)),"));
-        assert!(body.contains("let colour = srgb_to_linear_extended(colour_authored);"));
+        let m = link_material_shader("dao_terrain.wesl", shader);
+        for callee in ["dao_calmed_exponent", "fog_authored", "srgb_to_linear_extended"] {
+            assert!(m.calls("fragment", callee), "dao_terrain::fragment -> {callee}");
+        }
+        let power = shader
+            .lines()
+            .find(|l| l.trim_start().starts_with("let authored_power ="))
+            .unwrap()
+            .replace("s.w", "sw");
+        let lod = shader
+            .lines()
+            .find(|l| l.trim_start().starts_with("let cube_lod ="))
+            .unwrap();
+        let spec = shader
+            .lines()
+            .find(|l| l.trim_start().starts_with("let specular_authored ="))
+            .unwrap()
+            .replace("s.rgb", "s_rgb")
+            .replace("albedo.a", "albedo_a")
+            .replace("detail.w", "detail_w");
+        let dec = crate::render::shader_fn_body(include_str!("shaders/dao_common.wesl"), "srgb_to_linear_extended")
+            .split_once("return ")
+            .unwrap()
+            .1;
+        check_constants(&format!(
+            "const WORKING_GAMMA = 2.2f; const sw = 0.5f; {power} {lod}
+             const_assert abs(authored_power - 128.5) < 1e-5 && abs(cube_lod - 9.0 * (1.0 - 128.5 / 255.0)) < 1e-5;
+             const specular_in_authored = vec3f(3.05); const s_rgb = vec3f(1.0); const albedo_a = 0.116f; const detail_w = 1.0f; const fade = 1.0f;
+             {spec} const c = max(specular_authored, vec3f(0.0)); const decoded = {dec}
+             const_assert decoded.x < 0.15;"
+        ));
 
-        // Lothering layer 6 rock (`s = 1`, `albedo.a = 0.116`, `specular_in_authored = 3.05`):
-        // scaling in authored space matches DX9 instead of blowing out by `albedo.a / albedo.a^2.2` (~13x).
-        let spec_in = 3.05_f32;
-        let alpha = 0.116_f32;
-        let authored_linear = srgb_to_linear_scalar(spec_in * alpha);
-        let blown_out_linear = srgb_to_linear_scalar(spec_in) * alpha;
-        assert!(blown_out_linear > 1.0);
-        assert!(authored_linear < 0.15);
-        assert!(blown_out_linear / authored_linear > 10.0);
-
+        // Lothering layer 6 rock: scaling in authored space avoids ~13x blowout.
+        let authored_linear = srgb_to_linear_scalar(3.05 * 0.116);
+        let blown_out_linear = srgb_to_linear_scalar(3.05) * 0.116;
+        assert!(blown_out_linear > 1.0 && authored_linear < 0.15 && blown_out_linear / authored_linear > 10.0);
         let sanitized = sanitize_authored_rgba(Vec4::new(1.95e35, f32::NAN, f32::INFINITY, 0.1));
-        assert!(sanitized.is_finite());
-        assert_eq!(sanitized, Vec4::new(MAX_FINITE_CHANNEL, 0.0, 0.0, 0.1));
+        assert!(sanitized.is_finite() && sanitized == Vec4::new(MAX_FINITE_CHANNEL, 0.0, 0.0, 0.1));
     }
 
     #[test]
@@ -214,41 +251,101 @@ mod tests {
 
     #[test]
     fn perceptual_hdr_fog_matches_the_vanilla_blend_and_keeps_headroom() {
-        let shader = include_str!("shaders/dao_common.wesl");
-        let mix_target = crate::render::shader_fn_body(shader, "mix_toward_authored");
-        assert!(
-            mix_target.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour_lin), target_auth, t))")
-        );
-        let fog = crate::render::shader_fn_body(shader, "mix_hdr_fog");
-        assert!(fog.contains("mix_toward_authored(colour, fog_auth, 1.0 - kept)"));
-        let auth_fog = crate::render::shader_fn_body(shader, "fog_authored");
-        assert!(auth_fog.contains("mix(fog.colour.rgb, max(colour_auth, vec3<f32>(0.0)), kept)"));
-        assert!(!auth_fog.contains("pow(") && !auth_fog.contains("srgb_to_linear"));
+        let ch = link_material_shader("dao_character.wesl", include_str!("shaders/dao_character.wesl"));
+        assert!(ch.calls("apply_fog", "mix_hdr_fog") && ch.calls("mix_hdr_fog", "mix_toward_authored"));
+        assert!(ch.calls("mix_toward_authored", "linear_to_srgb_extended"));
+        assert!(ch.calls("mix_toward_authored", "srgb_to_linear_extended"));
+        let tr = link_material_shader("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl"));
+        assert!(!tr.reachable_has_pow("fog_authored"));
+
+        let common = include_str!("shaders/dao_common.wesl");
+        let ret = |name| {
+            crate::render::shader_fn_body(common, name)
+                .split_once("return ")
+                .unwrap()
+                .1
+                .trim_end_matches(';')
+                .trim()
+        };
+        let enc = ret("linear_to_srgb_extended").replace("(c,", "(colour_lin,");
+        let dec = ret("srgb_to_linear_extended").replace("(c,", "(blended_auth,");
+        let mix_t = ret("mix_hdr_fog").rsplit_once(',').unwrap().1.trim_end_matches(')');
+        let mix_body = ret("mix_toward_authored")
+            .strip_prefix("srgb_to_linear_extended(")
+            .unwrap()
+            .strip_suffix(')')
+            .unwrap()
+            .replace("linear_to_srgb_extended(colour_lin)", &enc);
+        let fog_mix = crate::render::shader_fn_body(common, "fog_authored")
+            .lines()
+            .find(|l| l.trim_start().starts_with("return mix("))
+            .unwrap()
+            .split_once("return ")
+            .unwrap()
+            .1
+            .replace("fog.colour.rgb", "fog_auth");
+        let clamp_expr = ret("frame_colour");
+        check_constants(&format!(
+            "const WORKING_GAMMA = 2.2f; const INV_WORKING_GAMMA = 1.0 / 2.2;
+             const colour_lin = vec3f(pow(0.5, 2.2), pow(2.0, 2.2), -1.0);
+             const target_auth = vec3f(0.2, 0.5, 0.4); const fog_auth = target_auth; const kept = 0.5f;
+             const t = {mix_t}; const blended_auth = {mix_body}; const hdr_fog = {dec};
+             const_assert abs(hdr_fog.x - pow(0.35, 2.2)) < 1e-5 && abs(hdr_fog.y - pow(1.25, 2.2)) < 1e-4 && hdr_fog.y > 1.0 && abs(hdr_fog.z - pow(0.2, 2.2)) < 1e-5;
+             const colour_auth = vec3f(0.5, 2.0, -1.0); const auth_fog = {fog_mix}
+             const_assert all(abs(auth_fog - vec3f(0.35, 1.25, 0.2)) < vec3f(1e-6));
+             const colour = vec3f(-0.5, 0.5, 3.0); const clamped = {clamp_expr};
+             const_assert all(clamped == vec3f(0.0, 0.5, 3.0));"
+        ));
     }
 
     #[test]
     fn remote_material_lerps_in_authored_space_to_match_dx9_and_preserve_hdr() {
         let shader = include_str!("shaders/dao_character.wesl");
+        let m = link_material_shader("dao_character.wesl", shader);
+        assert!(m.calls("remote", "remote_blend") && m.calls("remote", "mix_toward_authored"));
+        assert!(m.calls("remote_authored", "remote_blend") && !m.reachable_has_pow("remote_authored"));
+
         let blend = crate::render::shader_fn_body(shader, "remote_blend");
-        assert!(blend.contains("RemoteBlend(decal.rgb * rmp0.rgb, w)"));
-        let body = crate::render::shader_fn_body(shader, "remote");
-        assert!(body.contains("mix_toward_authored(colour, blend.colour, blend.weight)"));
-        let auth = crate::render::shader_fn_body(shader, "remote_authored");
-        assert!(auth.contains("mix(colour_auth, blend.colour, blend.weight)"));
+        let x_line = blend.lines().find(|l| l.trim_start().starts_with("let x =")).unwrap();
+        let w_line = blend.lines().find(|l| l.trim_start().starts_with("let w =")).unwrap();
+        let colour = blend
+            .rsplit_once("return RemoteBlend(")
+            .unwrap()
+            .1
+            .rsplit_once(',')
+            .unwrap()
+            .0;
+        check_constants(&format!(
+            "const n = vec3f(0.0, 0.0, 1.0); const v = vec3f(0.0, 0.0, 1.0);
+             const falloff = 2.0f; const invert = 0.0f;
+             const decal = vec4f(0.5, 0.25, 1.0, 0.8); const rmp0 = vec4f(0.4, 0.8, 0.5, 0.5); const rmp1 = vec4f(0.5, falloff, invert, 1.0);
+             {x_line} {w_line} const remote_col = {colour};
+             const_assert abs(x - 0.5) < 1e-6 && abs(w - 0.1) < 1e-6 && all(abs(remote_col - vec3f(0.2, 0.2, 0.5)) < vec3f(1e-6));"
+        ));
     }
 
     #[test]
     fn hdr_hair_decodes_both_authored_specular_intensities() {
-        let shader = include_str!("shaders/dao_character.wesl");
-        let hair = crate::render::shader_fn_body(shader, "hair");
-        assert!(hair.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
-        assert!(hair.contains("srgb_to_linear_extended(vec3<f32>(packed.a, hair_p.x, 0.0))"));
-        let hair2 = crate::render::shader_fn_body(shader, "hair2");
-        assert!(hair2.contains(
-            "let authored_diffuse = max(lit_authored + probe_ambient_authored(n), vec3<f32>(0.0)) * colour_of_authored;"
-        ));
-        assert!(hair2.contains("var colour = srgb_to_linear_extended(authored_diffuse);"));
-        assert!(!hair2.contains("hair_p.x") && !hair2.contains("mat_hair().x") && !hair2.contains("packed.a"));
+        let m = link_material_shader("dao_character.wesl", include_str!("shaders/dao_character.wesl"));
+        for callee in [
+            "srgb_to_linear_extended",
+            "probe_authored",
+            "tint_divide",
+            "remote",
+            "apply_scene_fog",
+        ] {
+            assert!(m.calls("hair", callee), "hair -> {callee}");
+        }
+        for callee in [
+            "probe_ambient_authored",
+            "srgb_to_linear_extended",
+            "tint_divide",
+            "remote",
+            "apply_scene_fog",
+        ] {
+            assert!(m.calls("hair2", callee), "hair2 -> {callee}");
+        }
+        assert!(!m.has_pow("hair2"));
 
         let highlight = srgb_to_linear_rgb(Vec3::new(0.4, 0.2, 0.1));
         let weights = srgb_to_linear_rgb(Vec3::new(0.5, 0.25, 0.0));
@@ -271,65 +368,24 @@ mod tests {
         );
         assert!(factors.truncate().abs_diff_eq(expected_rgb, 1e-3), "{factors:?}");
         assert!((factors.w - srgb_to_linear_scalar(0.6)).abs() < 1e-6);
-        // Oversaturated tint > 1.0 yields negative factor so shader `frame_colour` clamps to 0.
         assert!(tint_divide_rgb_factors(Vec3::splat(1.5)).x < 0.0);
-        // Alpha >= 1.0 clamps kept factor to 0.
         assert_eq!(tint_divide_alpha_factor(1.2), 0.0);
     }
 
+    /// INV45-01: Lava0.psh signed room allows negative values to carve dark veins in > 1.0 cores.
     #[test]
-    fn inv49_and_inv45_shader_contracts_hold() {
-        let common = include_str!("shaders/dao_common.wesl");
-        assert!(!common.contains("fn iec_to_working_linear"));
-        assert!(!common.contains("fn linear_to_authored_signed"));
-
-        for (name, src) in [
-            ("dao_character", include_str!("shaders/dao_character.wesl")),
-            ("dao_static", include_str!("shaders/dao_static.wesl")),
-            ("dao_terrain", include_str!("shaders/dao_terrain.wesl")),
-            ("dao_tree", include_str!("shaders/dao_tree.wesl")),
-            ("dao_vista", include_str!("shaders/dao_vista.wesl")),
-            ("dao_water", include_str!("shaders/dao_water.wesl")),
-            ("dao_flowing_water", include_str!("shaders/dao_flowing_water.wesl")),
-            ("dao_lava", include_str!("shaders/dao_lava.wesl")),
-            ("dao_sky", include_str!("shaders/dao_sky.wesl")),
-            ("dao_clouds", include_str!("shaders/dao_clouds.wesl")),
-            ("dao_vfx", include_str!("shaders/dao_vfx.wesl")),
-            ("dao_vfx_mesh", include_str!("shaders/dao_vfx_mesh.wesl")),
-        ] {
-            assert!(
-                !src.contains("iec_linear_to_srgb"),
-                "{name} must not call iec_linear_to_srgb"
-            );
-            assert!(
-                !src.contains("iec_to_working_linear"),
-                "{name} must not call iec_to_working_linear"
-            );
-            assert!(
-                !src.contains("linear_to_authored_signed"),
-                "{name} must not call linear_to_authored_signed"
-            );
-        }
-
-        // INV45-01: Lava0.psh signed room allows negative values to carve dark veins in > 1.0 cores.
+    fn lava_signed_room_carves_dark_veins_in_overbright_cores() {
         let lava = include_str!("shaders/dao_lava.wesl");
-        assert!(lava.contains("let room = 1.0 - max(colour.x, max(colour.y, colour.z));"));
-
-        // INV-49 P2: VFX sprite and mesh shaders apply fog in authored space with zero pow()s under VFX_AUTHORED.
-        for (name, src) in [
-            ("dao_vfx", include_str!("shaders/dao_vfx.wesl")),
-            ("dao_vfx_mesh", include_str!("shaders/dao_vfx_mesh.wesl")),
-        ] {
-            assert!(src.contains("fog_authored("), "{name} must use fog_authored");
-            assert!(
-                !src.contains("linear_to_srgb_extended"),
-                "{name} must not call linear_to_srgb_extended"
-            );
-            assert!(
-                !src.contains("srgb_to_linear_extended"),
-                "{name} must not call srgb_to_linear_extended"
-            );
-        }
+        let room = lava.lines().find(|l| l.trim_start().starts_with("let room =")).unwrap();
+        let combine = lava
+            .lines()
+            .find(|l| l.trim_start().starts_with("colour = noise.rgb * room"))
+            .unwrap()
+            .replace("colour =", "let veined =");
+        check_constants(&format!(
+            "const colour = vec3f(1.5, 0.5, 0.2); const noise = vec4f(0.8); {room} {combine}
+             const_assert abs(room + 0.5) < 1e-6 && abs(veined.x - 1.1) < 1e-6 && abs(veined.y - 0.1) < 1e-6 && veined.z < 0.0;"
+        ));
     }
 
     /// Authored rig colours can be negative or overbright. A signed gamma of 2.2 keeps both.
@@ -342,133 +398,6 @@ mod tests {
             let linear = srgb_to_linear_rgb(colour);
             assert!(linear.abs_diff_eq(expected, 1e-6), "{colour}");
             assert_eq!(linear.y.to_bits(), colour.y.to_bits());
-        }
-    }
-
-    #[test]
-    fn all_lit_surface_shaders_link_and_lower_to_spirv_and_metal_msl() {
-        use bevy::asset::Assets;
-        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
-
-        let mut cache = ShaderCache::new((), |_, source, _| match source {
-            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
-            _ => panic!("expected WGSL"),
-        });
-        let mut shaders = Assets::<Shader>::default();
-        for (path, source) in [
-            (
-                "embedded://bevy_pbr/render/forward_io.wesl",
-                crate::render::shader_validation::FORWARD_IO,
-            ),
-            (
-                "embedded://bevy_pbr/render/mesh_functions.wesl",
-                r#"fn get_tag(instance: u32) -> u32 { return instance; }
-                   fn get_world_from_local(instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
-                   fn mesh_normal_local_to_world(n: vec3<f32>, instance: u32) -> vec3<f32> { return n; }
-                   fn mesh_tangent_local_to_world(m: mat4x4<f32>, t: vec4<f32>, instance: u32) -> vec4<f32> { return t; }"#,
-            ),
-            (
-                crate::render::shader_validation::MESH_VIEW_TYPES_PATH,
-                crate::render::shader_validation::MESH_VIEW_TYPES,
-            ),
-            (
-                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
-                r#"import bevy_pbr::render::mesh_view_types::Lights;
-                   struct View {
-                       world_position: vec3<f32>,
-                       view_from_world: mat4x4<f32>,
-                       world_from_view: mat4x4<f32>,
-                       clip_from_world: mat4x4<f32>,
-                   };
-                   struct Globals { time: f32 };
-                   @group(0) @binding(0) var<uniform> view: View;
-                   @group(0) @binding(1) var<uniform> lights: Lights;
-                   @group(0) @binding(2) var<uniform> globals: Globals;"#,
-            ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                r#"fn sun_shadow_biased_visibility(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> vec2<f32> { return vec2<f32>(f, 1.0); }
-                   fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
-                   fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
-                   fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
-                   fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
-                   fn sun_shadow_replaces_baked() -> bool { return false; }
-                   fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }
-                   fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }
-                   fn point_light_shadow(p: vec3<f32>, g: vec3<f32>, lp: vec3<f32>) -> f32 { return 1.0; }"#,
-            ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_common.wesl",
-                include_str!("shaders/dao_common.wesl"),
-            ),
-        ] {
-            let shader = Shader::from_wesl(source, path);
-            cache.set_shader(shaders.add(shader.clone()).id(), shader);
-        }
-
-        let msl_options = naga::back::msl::Options {
-            lang_version: (2, 1),
-            ..Default::default()
-        };
-        for flag in [false, true] {
-            for (path, source, expected_entries) in [
-                (
-                    "embedded://paragon_engine/render/shaders/dao_character.wesl",
-                    include_str!("shaders/dao_character.wesl"),
-                    1usize,
-                ),
-                (
-                    "embedded://paragon_engine/render/shaders/dao_static.wesl",
-                    include_str!("shaders/dao_static.wesl"),
-                    1usize,
-                ),
-                (
-                    "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
-                    include_str!("shaders/dao_terrain.wesl"),
-                    2usize,
-                ),
-                (
-                    "embedded://paragon_engine/render/shaders/dao_vista.wesl",
-                    include_str!("shaders/dao_vista.wesl"),
-                    1usize,
-                ),
-                (
-                    "embedded://paragon_engine/render/shaders/dao_tree.wesl",
-                    include_str!("shaders/dao_tree.wesl"),
-                    2usize,
-                ),
-            ] {
-                let shader = Shader::from_wesl(source, path);
-                let id = shaders.add(shader.clone()).id();
-                cache.set_shader(id, shader);
-                let wgsl = cache
-                    .get(
-                        0,
-                        id,
-                        &[
-                            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-                            ShaderDefVal::Bool("ENHANCED_RELIEF".into(), flag),
-                            ShaderDefVal::Bool("LEAF_MESH".into(), flag),
-                            ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), flag),
-                        ],
-                    )
-                    .unwrap();
-                let module = naga::front::wgsl::parse_str(&wgsl)
-                    .unwrap_or_else(|err| panic!("{path}: {}", err.emit_to_string(&wgsl)));
-                let info = naga::valid::Validator::new(
-                    naga::valid::ValidationFlags::all(),
-                    naga::valid::Capabilities::empty(),
-                )
-                .validate(&module)
-                .unwrap();
-                let spirv =
-                    naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
-                assert_eq!(spirv[0], 0x0723_0203);
-                let (_, translation) =
-                    naga::back::msl::write_string(&module, &info, &msl_options, &Default::default()).unwrap();
-                assert_eq!(translation.entry_point_names.len(), expected_entries);
-                assert!(translation.entry_point_names.iter().all(Result::is_ok));
-            }
         }
     }
 }

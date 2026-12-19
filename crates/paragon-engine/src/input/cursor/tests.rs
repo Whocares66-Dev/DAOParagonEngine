@@ -372,8 +372,6 @@ fn paused_cut_hides_cursor_on_switch_and_after_motion() {
     // The production pick orders shape selection after the current pointer sample.
     crate::input::controls::register(&mut app);
     register(&mut app);
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    let install = paragon_assets::Index::build(&path, None, None).unwrap();
     let mut cursors = two_cursors();
     cursors.by_name.insert(
         "hidden_cursor".into(),
@@ -382,7 +380,7 @@ fn paused_cut_hides_cursor_on_switch_and_after_motion() {
             ..default()
         },
     );
-    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+    app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
         .insert_resource(cursors)
         .init_resource::<crate::scripting::ScriptCache>()
         .init_resource::<crate::conversation::dialogue::Dialogue>()
@@ -444,8 +442,6 @@ fn object_cursor_pressed_reads_gated_pre_perform_action_input() {
     let mut app = App::new();
     paragon_core::world::World::install(app.world_mut());
     register(&mut app);
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    let install = paragon_assets::Index::build(&path, None, None).unwrap();
     let mut cursors = two_cursors();
     for (name, spot) in [("attack", 4), ("attack_pressed", 5)] {
         cursors.by_name.insert(
@@ -456,7 +452,7 @@ fn object_cursor_pressed_reads_gated_pre_perform_action_input() {
             },
         );
     }
-    app.insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+    app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
         .insert_resource(cursors)
         .init_resource::<crate::input::Inputs>()
         .init_resource::<crate::input::controls::UnderCursor>()

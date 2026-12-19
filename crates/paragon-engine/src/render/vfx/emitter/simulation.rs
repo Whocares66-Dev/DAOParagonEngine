@@ -313,7 +313,6 @@ pub(crate) fn simulate_emitters(
             continue;
         }
         let asset = &*effect.asset;
-        let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff_shown);
         for sim in &mut effect.emitters {
             let Some(emitter) = asset.emitter(sim.item()) else {
                 continue;
@@ -352,7 +351,7 @@ pub(crate) fn simulate_emitters(
                     chunks,
                     base,
                     // The emitter's opacity alone (no distance fade, 0x00583807).
-                    opacity,
+                    frame.opacity,
                     asset.tint.filter(|_| emitter.use_variation_tint),
                     root_entity,
                     effect_entity,

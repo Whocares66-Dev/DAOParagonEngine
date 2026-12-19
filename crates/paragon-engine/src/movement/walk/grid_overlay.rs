@@ -37,10 +37,6 @@ pub struct Route {
     pub(super) path: Vec<Vec3>,
 }
 
-fn bevy_space(p: Vec3) -> Vec3 {
-    crate::coords::to_bevy(p)
-}
-
 /// A walk grid and static collision scene parsed off the main thread during background load preparation.
 pub(crate) struct PreparedWalkGrid {
     pub(crate) level: String,
@@ -63,7 +59,7 @@ pub(crate) fn prepare_grid(
     let error = |e| format!("walk grid {name}: {e}");
     let arl = install.read(&name).map_err(error)?;
     let parsed = paragon_assets::Grid::parse_optional(&arl).map_err(error)?;
-    let ground = crate::movement::ground::Ground::prepare_with_collision_arl(
+    let ground = crate::movement::ground::Ground::scene_with_collision_arl(
         install,
         level,
         collision_enabled,
@@ -299,7 +295,7 @@ fn overlay_mesh(grid: &WalkGrid) -> Mesh {
             let c = grid.centre(row, column).glam() + Vec3::Z * 0.04;
             let first = positions.len() as u32;
             for (dx, dy) in [(-half, -half), (half, -half), (half, half), (-half, half)] {
-                positions.push(bevy_space(c + Vec3::new(dx, dy, 0.0)).to_array());
+                positions.push(crate::coords::to_bevy(c + Vec3::new(dx, dy, 0.0)).to_array());
             }
             indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
@@ -410,14 +406,14 @@ pub(super) fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
     let lift = Vec3::Z * 0.15;
     if let Some(start) = route.start {
         gizmos.sphere(
-            Isometry3d::from_translation(bevy_space(start.extend(0.0) + lift)),
+            Isometry3d::from_translation(crate::coords::to_bevy(start.extend(0.0) + lift)),
             0.25,
             Color::srgb(1.0, 0.8, 0.1),
         );
     }
     if route.path.len() >= 2 {
         gizmos.linestrip(
-            route.path.iter().map(|p| bevy_space(*p + lift)),
+            route.path.iter().map(|p| crate::coords::to_bevy(*p + lift)),
             Color::srgb(1.0, 0.6, 0.1),
         );
     }

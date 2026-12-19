@@ -1,6 +1,7 @@
 use super::{SCENE_GRAVITY_Z, Sheet, Solver};
 use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_assets::{Cloth, Node, PhysicsShape, ShapeKind};
@@ -142,6 +143,12 @@ enum EdgeOpposites {
 impl Sheet {
     /// A sheet at rest over a mesh's places (the game's frame) and triangle indices, holding `held`.
     pub fn new(rest: &[Vec3], indices: &[u32], held: &[usize]) -> Self {
+        Self::with_local_anchors(rest, rest, indices, held)
+    }
+
+    /// A sheet initialized at `places` (game space) with held anchors stored in node-local space
+    /// (`local_rest`) so [`Self::step_in_world`] tracks a moving cloth node each frame like the GPU path.
+    pub(super) fn with_local_anchors(places: &[Vec3], local_rest: &[Vec3], indices: &[u32], held: &[usize]) -> Self {
         let mut edges: bevy::platform::collections::HashMap<(usize, usize), EdgeOpposites> =
             bevy::platform::collections::HashMap::with_capacity(indices.len());
         for triangle in indices.as_chunks::<3>().0 {
@@ -161,7 +168,7 @@ impl Sheet {
         }
         let mut keys: Vec<_> = edges.keys().copied().collect();
         keys.sort_unstable();
-        let length = |a: usize, b: usize| rest[a].distance(rest[b]);
+        let length = |a: usize, b: usize| places[a].distance(places[b]);
         let stretch = keys.iter().map(|&(a, b)| (a, b, length(a, b))).collect();
         let bend = keys
             .iter()
@@ -170,20 +177,20 @@ impl Sheet {
                 _ => None,
             })
             .collect();
-        let mut held_places = vec![None; rest.len()];
+        let mut held_places = vec![None; places.len()];
         for &i in held {
-            if let Some(slot) = held_places.get_mut(i) {
-                *slot = Some(rest[i]);
+            if let (Some(slot), Some(&anchor)) = (held_places.get_mut(i), local_rest.get(i)) {
+                *slot = Some(anchor);
             }
         }
         Self {
-            places: rest.to_vec(),
-            before: rest.to_vec(),
+            places: places.to_vec(),
+            before: places.to_vec(),
             held: held_places,
             stretch,
             bend,
             indices: indices.to_vec(),
-            normals: vec![Vec3::ZERO; rest.len()],
+            normals: vec![Vec3::ZERO; places.len()],
         }
     }
 
@@ -213,6 +220,11 @@ impl Sheet {
     /// every vertex, in place of the file's (core's `physics::cloth::external_acceleration`), damping per step, then
     /// the constraints `iterations` times with the held vertices fixed.
     pub fn step(&mut self, dt: f32, solver: &Solver, wind: Vec3) {
+        self.step_in_world(dt, solver, wind, Affine3A::IDENTITY);
+    }
+
+    /// One step transforming held node-local anchors through the node's current `world_from_node` transform.
+    pub fn step_in_world(&mut self, dt: f32, solver: &Solver, wind: Vec3, world_from_node: Affine3A) {
         let mut accel = external_acceleration(solver.external.core(), Some(wind.core())).glam();
         if solver.gravity {
             accel += Vec3::new(0.0, 0.0, SCENE_GRAVITY_Z);
@@ -220,7 +232,8 @@ impl Sheet {
         let keep = if solver.damped { 1.0 - solver.damping } else { 1.0 };
         let accel_step = accel * dt * dt;
         for ((place, before), held) in self.places.iter_mut().zip(&mut self.before).zip(&self.held) {
-            if let Some(at) = *held {
+            if let Some(local) = *held {
+                let at = world_from_node.transform_point3(local);
                 *place = at;
                 *before = at;
                 continue;

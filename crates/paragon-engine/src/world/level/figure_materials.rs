@@ -53,7 +53,7 @@ pub(super) fn set_character_lamps(params: &mut DaoCharacterParams, lamps: &[Leve
                     FigureLightRole::LinearExtra
                 });
             CharacterLightData {
-                pos_reach: crate::world::level::bevy_space(lamp.at).extend(lamp.radius),
+                pos_reach: crate::coords::to_bevy(lamp.at).extend(lamp.radius),
                 color: figure_light_colour(lamp.colour, 1.0, role),
             }
         })

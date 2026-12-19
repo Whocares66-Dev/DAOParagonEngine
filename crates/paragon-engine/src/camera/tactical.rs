@@ -10,5 +10,5 @@ pub(super) fn ground_under(camera: &Camera, eye: &GlobalTransform, at: Vec2, z: 
     let ray = camera.viewport_to_world(eye, at).ok()?;
     let t = ray.intersect_plane(Vec3::new(0.0, z, 0.0), InfinitePlane3d::new(Vec3::Y))?;
     let p = ray.get_point(t);
-    Some(Vec2::new(p.x, -p.z))
+    Some(crate::coords::to_game(p).xy())
 }

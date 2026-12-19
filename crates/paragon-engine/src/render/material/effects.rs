@@ -295,17 +295,6 @@ impl Material for DaoVfxMesh {
     }
 }
 
-// Kept here because the emitter module declaration is outside the compute integration scope.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The scoped compute plugin is registered by the later VfxPlugin integration"
-    )
-)]
-#[path = "../vfx/emitter/compute.rs"]
-pub mod compute;
-
 #[cfg(test)]
 mod tests {
     use super::*;

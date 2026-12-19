@@ -821,44 +821,58 @@ fn billboard_light_refreshes_changed_and_new_materials_with_a_still_camera() {
     assert_eq!(weight(&app, &second), 1.0);
 }
 
-/// 0x0053136A..0x00531387: g_vLeafAngleScalars is (rock, rustle, 0, 0).
 #[test]
-fn the_leaf_angle_scalars_are_rock_rustle_0_0() {
-    use super::spawn::TreeAssets;
-    use super::spawn::tree_materials;
-    use crate::render::material::tree::{DaoTree, TreeInstances, TreePart};
-    use crate::render::render_path::{AreaLook, Vanilla};
-    let mut meshes = Assets::<Mesh>::default();
-    let mut trees = Assets::<DaoTree>::default();
-    let mut instances = TreeInstances::default();
-    let mut image = |_: &str, _: bool| None;
-    let assets = TreeAssets {
-        meshes: &mut meshes,
-        trees: &mut trees,
-        instances: &mut instances,
-        image: &mut image,
-        shadow_techniques: [true; 5],
-        flat_normal: Handle::default(),
-        wind: Handle::default(),
-        counter: &mut super::WindCounter::default(),
+fn billboard_light_gates_on_asset_added_and_skips_self_modified_rescan() {
+    use crate::render::material::tree::{DaoTree, TreePart};
+    use crate::render::render_path::PathCamera;
+
+    let mut app = App::new();
+    app.init_resource::<Assets<DaoTree>>()
+        .add_message::<AssetEvent<DaoTree>>()
+        .add_systems(Update, super::lod::tree_billboard_light);
+    app.world_mut().spawn((GlobalTransform::IDENTITY, PathCamera));
+    let billboard = |sun_direction: Vec3| {
+        let mut material = DaoTree::default();
+        material.params.variant.x = TreePart::Billboard as u8 as f32;
+        material.params.sun_direction = sun_direction.extend(0.0);
+        material.params.sun_color.w = -1.0;
+        material
     };
-    let materials = tree_materials(
-        TreePart::Leaf,
-        "",
-        "",
-        Vec4::ONE,
-        None,
-        [0.4, 1.5],
-        &AreaLook::default(),
-        &mut { assets },
-    );
-    let Vanilla::Tree(handle) = materials.vanilla else {
-        panic!("not a tree material");
+    let weight = |app: &App, handle: &Handle<DaoTree>| {
+        app.world()
+            .resource::<Assets<DaoTree>>()
+            .get(handle)
+            .unwrap()
+            .params
+            .sun_color
+            .w
     };
-    assert_eq!(
-        trees.get(&handle).unwrap().params.leaf_scalars,
-        Vec4::new(0.4, 1.5, 0.0, 0.0)
-    );
+    let first = app
+        .world_mut()
+        .resource_mut::<Assets<DaoTree>>()
+        .add(billboard(Vec3::X));
+    app.update();
+    assert_eq!(weight(&app, &first), 0.5);
+
+    // Self-emitted AssetEvent::Modified with a still camera must not trigger a rescan.
+    app.world_mut()
+        .resource_mut::<Assets<DaoTree>>()
+        .get_mut(&first)
+        .unwrap()
+        .params
+        .sun_direction = Vec3::Z.extend(0.0);
+    app.world_mut().write_message(AssetEvent::Modified { id: first.id() });
+    app.update();
+    assert_eq!(weight(&app, &first), 0.5);
+
+    // AssetEvent::Added with a still camera triggers the scan and updates the new material.
+    let second = app
+        .world_mut()
+        .resource_mut::<Assets<DaoTree>>()
+        .add(billboard(Vec3::NEG_Z));
+    app.world_mut().write_message(AssetEvent::Added { id: second.id() });
+    app.update();
+    assert_eq!(weight(&app, &second), 0.0);
 }
 
 #[test]
@@ -1365,7 +1379,7 @@ fn branches_are_not_cut_by_an_alpha_reference() {
     };
     let look = AreaLook::default();
     let mut cut = |part| {
-        let made = tree_materials(part, "", "", Vec4::ONE, None, [0.0, 0.0], &look, &mut assets);
+        let made = tree_materials(part, "", "", Vec4::ONE, None, &look, &mut assets);
         let Vanilla::Tree(handle) = made.vanilla else {
             panic!("a tree material")
         };
@@ -1404,7 +1418,6 @@ fn tree_materials_load_diffuse_and_normals_as_unorm() {
         "bk_oak_n",
         Vec4::ONE,
         None,
-        [0.0, 0.0],
         &AreaLook::default(),
         &mut assets,
     );

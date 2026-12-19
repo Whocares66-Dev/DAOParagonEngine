@@ -142,8 +142,8 @@ pub fn cursor_segment(
     let viewport = camera.logical_viewport_size()?;
     let clip = camera.clip_from_view();
     // m11 = cot(fov / 2), m00 = cot / (aspect * pixel_aspect).
-    let (cot, wide) = (clip.y_axis.y, clip.x_axis.x);
-    if cot <= 0.0 || wide <= 0.0 || viewport.x <= 0.0 || viewport.y <= 0.0 {
+    let cot = clip.y_axis.y;
+    if cot <= 0.0 || clip.x_axis.x <= 0.0 || viewport.x <= 0.0 || viewport.y <= 0.0 {
         return None;
     }
     let (near, far) = camera_space(1.0 / cot, viewport.x / viewport.y, factor, planes.near, planes.far, ndc);

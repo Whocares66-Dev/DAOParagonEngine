@@ -91,7 +91,7 @@ fn a_level_with_no_static_physics_is_seen_through_but_for_its_placeables() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let sight = Ground::scene(&install, "brc201d");
+    let sight = Ground::scene_with_collision_arl(&install, "brc201d", true, None, None);
     assert!(!sight.is_static_physics_loaded(), "brc201d has no static physics");
     let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
     assert!(

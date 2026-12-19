@@ -30,7 +30,7 @@ pub(super) fn hero_at_camera(
     }
     let Some(camera) = cameras.iter().next() else { return };
     let at = camera.translation();
-    orders.place_hero(Vec3::new(at.x, -at.z, at.y).core());
+    orders.place_hero(crate::coords::to_game(at).core());
 }
 
 #[cfg(test)]

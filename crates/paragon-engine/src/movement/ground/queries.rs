@@ -1,7 +1,9 @@
 //! Ray casts, sweeps, overlaps, picking, and sight queries.
 
 use super::Ground;
+use super::placeables::{Aabb, Prop, PropShapeKind, twin_half_extents};
 use super::walking::WALK_MASK;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Hit;
 use paragon_core::game::combat::attack::line_of_sight as sight;
@@ -27,8 +29,31 @@ pub(crate) const CURSOR_HITS: usize = 32;
 /// 0x40 at 0x00554121, +0xD4 = 6 when the emitter's +0x20C is 1, else 1 (0x00554131..0x00554153), and what group 0x40
 /// means, whether drops hit creatures, is still to be read in the exe.
 const PARTICLE_MASK: u32 = 0x20;
+/// The sound occlusion ray's mask (`SoundOcclusionCache::Query` 0x00A2C700 pushes 0x1024 at 0x00A2C847).
+const SOUND_OCCLUSION_MASK: u32 = 0x1024;
 
 pub(super) const REACH: f32 = 100_000.0;
+
+enum PropGeometry<'a> {
+    Primitive(paragon_formats::collision::Kind, [f32; 3], f32, f32),
+    Mesh(&'a paragon_formats::collision::TriangleMesh),
+}
+
+fn prop_geometry(kind: &PropShapeKind) -> PropGeometry<'_> {
+    use paragon_formats::collision::Kind;
+    match kind {
+        PropShapeKind::Box { half_extents, .. } => {
+            PropGeometry::Primitive(Kind::Box, half_extents.to_array(), 0.0, 0.0)
+        }
+        PropShapeKind::Sphere { radius } => PropGeometry::Primitive(Kind::Sphere, [0.0; 3], *radius, 0.0),
+        PropShapeKind::Capsule { radius, height } => PropGeometry::Primitive(Kind::Capsule, [0.0; 3], *radius, *height),
+        PropShapeKind::Mesh { shapes, index } => PropGeometry::Mesh(&shapes[*index].mesh),
+    }
+}
+
+fn prop_of<'a>(props: Option<&'a HashMap<u32, Prop>>, hit: &Hit) -> Option<&'a Prop> {
+    props?.get(&hit.prop?)
+}
 
 /// A placeable shape contact found by [`Ground::placeable_contacts_into`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,7 +78,6 @@ impl Ground {
         at_end: &mut Vec<PlaceableContact>,
         swept: &mut Vec<PlaceableContact>,
     ) {
-        use super::placeables::{Aabb, PropShapeKind, twin_half_extents};
         use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape};
         use paragon_core::physics::physics_actor::shape_groups_mask;
         use paragon_formats::collision::{
@@ -75,28 +99,19 @@ impl Ground {
         let start_capsule = creature_capsule(from_feet, capsule.radius, capsule.height, capsule.above);
         let r = capsule.radius.max(0.0);
         let half_h = capsule.height * 0.5;
-        let end_min = Vec3::new(to_feet[0] - r, to_feet[1] - r, to_feet[2] + capsule.above - half_h - r);
-        let end_max = Vec3::new(to_feet[0] + r, to_feet[1] + r, to_feet[2] + capsule.above + half_h + r);
+        let capsule_aabb = |feet: [f32; 3]| Aabb {
+            min: Vec3::new(feet[0] - r, feet[1] - r, feet[2] + capsule.above - half_h - r),
+            max: Vec3::new(feet[0] + r, feet[1] + r, feet[2] + capsule.above + half_h + r),
+        };
+        let end_aabb = capsule_aabb(to_feet);
         let query_aabb = if moving {
-            let start_min = Vec3::new(
-                from_feet[0] - r,
-                from_feet[1] - r,
-                from_feet[2] + capsule.above - half_h - r,
-            );
-            let start_max = Vec3::new(
-                from_feet[0] + r,
-                from_feet[1] + r,
-                from_feet[2] + capsule.above + half_h + r,
-            );
+            let start_aabb = capsule_aabb(from_feet);
             Aabb {
-                min: start_min.min(end_min),
-                max: start_max.max(end_max),
+                min: start_aabb.min.min(end_aabb.min),
+                max: start_aabb.max.max(end_aabb.max),
             }
         } else {
-            Aabb {
-                min: end_min,
-                max: end_max,
-            }
+            end_aabb
         };
 
         for prop in props.values().filter(|p| p.on) {
@@ -115,56 +130,37 @@ impl Ground {
                 }
                 let pose = s.world_pose;
                 let velocity = s.velocity.to_array();
-                if check_own {
-                    let overlaps_end = match &s.kind {
-                        PropShapeKind::Box { half_extents, .. } => {
-                            overlaps_shape(end_capsule, Kind::Box, half_extents.to_array(), 0.0, 0.0, pose)
+                let mut record_contact = |geom: PropGeometry<'_>, shape: PlaceableShape| {
+                    let overlaps_end = match geom {
+                        PropGeometry::Primitive(kind, ext, radius, height) => {
+                            overlaps_shape(end_capsule, kind, ext, radius, height, pose)
                         }
-                        PropShapeKind::Sphere { radius } => {
-                            overlaps_shape(end_capsule, Kind::Sphere, [0.0; 3], *radius, 0.0, pose)
-                        }
-                        PropShapeKind::Capsule { radius, height } => {
-                            overlaps_shape(end_capsule, Kind::Capsule, [0.0; 3], *radius, *height, pose)
-                        }
-                        PropShapeKind::Mesh { shapes, index } => overlaps_mesh(end_capsule, &shapes[*index].mesh, pose),
+                        PropGeometry::Mesh(mesh) => overlaps_mesh(end_capsule, mesh, pose),
                     };
                     if overlaps_end {
                         at_end.push(PlaceableContact {
                             owner: prop.owner,
-                            shape: PlaceableShape::Own(shape_index),
+                            shape,
                             velocity,
                         });
                     } else if moving {
-                        let swept_hit = match &s.kind {
-                            PropShapeKind::Box { half_extents, .. } => sweep_shape(
-                                start_capsule,
-                                motion,
-                                Kind::Box,
-                                half_extents.to_array(),
-                                0.0,
-                                0.0,
-                                pose,
-                            )
-                            .is_some(),
-                            PropShapeKind::Sphere { radius } => {
-                                sweep_shape(start_capsule, motion, Kind::Sphere, [0.0; 3], *radius, 0.0, pose).is_some()
+                        let swept_hit = match geom {
+                            PropGeometry::Primitive(kind, ext, radius, height) => {
+                                sweep_shape(start_capsule, motion, kind, ext, radius, height, pose).is_some()
                             }
-                            PropShapeKind::Capsule { radius, height } => {
-                                sweep_shape(start_capsule, motion, Kind::Capsule, [0.0; 3], *radius, *height, pose)
-                                    .is_some()
-                            }
-                            PropShapeKind::Mesh { shapes, index } => {
-                                sweep_mesh(start_capsule, motion, &shapes[*index].mesh, pose).is_some()
-                            }
+                            PropGeometry::Mesh(mesh) => sweep_mesh(start_capsule, motion, mesh, pose).is_some(),
                         };
                         if swept_hit {
                             swept.push(PlaceableContact {
                                 owner: prop.owner,
-                                shape: PlaceableShape::Own(shape_index),
+                                shape,
                                 velocity,
                             });
                         }
                     }
+                };
+                if check_own {
+                    record_contact(prop_geometry(&s.kind), PlaceableShape::Own(shape_index));
                 }
                 if check_twin
                     && let PropShapeKind::Box {
@@ -173,19 +169,10 @@ impl Ground {
                     } = s.kind
                 {
                     let grown = twin_half_extents(half_extents).to_array();
-                    if overlaps_shape(end_capsule, Kind::Box, grown, 0.0, 0.0, pose) {
-                        at_end.push(PlaceableContact {
-                            owner: prop.owner,
-                            shape: PlaceableShape::Twin(box_index),
-                            velocity,
-                        });
-                    } else if moving && sweep_shape(start_capsule, motion, Kind::Box, grown, 0.0, 0.0, pose).is_some() {
-                        swept.push(PlaceableContact {
-                            owner: prop.owner,
-                            shape: PlaceableShape::Twin(box_index),
-                            velocity,
-                        });
-                    }
+                    record_contact(
+                        PropGeometry::Primitive(Kind::Box, grown, 0.0, 0.0),
+                        PlaceableShape::Twin(box_index),
+                    );
                 }
             }
         }
@@ -279,12 +266,8 @@ impl Ground {
     /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose
     /// owner is not known.
     fn owner_of(&self, hit: &Hit) -> Option<(u32, bool)> {
-        let prop = hit.prop?;
-        self.0
-            .props
-            .lock()
-            .ok()
-            .and_then(|o| o.get(&prop).map(|p| (p.owner, p.blocks_sight)))
+        let props = self.0.props.lock().ok();
+        prop_of(props.as_deref(), hit).map(|p| (p.owner, p.blocks_sight))
     }
 
     /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a
@@ -336,12 +319,6 @@ impl Ground {
             .map(|struck| (hit.point, struck))
     }
 
-    #[cfg(feature = "remote")]
-    /// The first thing a ray meets under a mask (debugging: the remote control's `paragon/sight`).
-    pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
-        self.first_cast(from, to, mask)
-    }
-
     /// What the cursor's ray meets from `eye` along `direction` (CastCursorRay 0x0070B590 over `World::Raycast`
     /// 0x006497A0): every shape [`CURSOR_MASK`] meets, nearest first (the qsort's comparator,
     /// `World::CompareHitsByCameraDistance` 0x0070B1A0, orders by the squared distance from the camera), each with the
@@ -370,9 +347,7 @@ impl Ground {
             report = c.cast_all_ray(eye, to, super::CURSOR_MASK, capacity);
         }
         let met = report.into_iter().map(|hit| {
-            let owner = hit
-                .prop
-                .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
+            let owner = prop_of(props.as_deref(), &hit).map(|prop| prop.owner);
             (hit, owner)
         });
         // CastCursorRay passes the selection-volume flag (`PUSH 0x1` at 0x0070B662).
@@ -393,9 +368,8 @@ impl Ground {
         }
         let mut out = Vec::new();
         for hit in c.cast_all(from, to, mask, usize::MAX) {
-            let owner = hit.prop.and_then(|p| props.get(&p)).map(|prop| prop.owner);
-            if let Some(owner) = owner {
-                out.push((hit.distance, owner));
+            if let Some(prop) = prop_of(Some(&props), &hit) {
+                out.push((hit.distance, prop.owner));
             }
         }
         out
@@ -418,12 +392,10 @@ impl Ground {
             return Vec::new();
         };
         let props = self.0.props.lock().ok();
-        c.cast_all(from, to, 0x1024, usize::MAX)
+        c.cast_all(from, to, SOUND_OCCLUSION_MASK, usize::MAX)
             .into_iter()
             .map(|hit| {
-                let owner = hit
-                    .prop
-                    .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
+                let owner = prop_of(props.as_deref(), &hit).map(|prop| prop.owner);
                 (hit, owner)
             })
             .collect()

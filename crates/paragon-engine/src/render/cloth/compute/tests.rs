@@ -153,19 +153,38 @@ fn fixture() -> (Sheet, Solver) {
     )
 }
 
+struct Frame {
+    topology: Topology,
+    uniforms: ClothUniforms,
+    steps: u32,
+    iterations: u32,
+}
+
+impl Frame {
+    fn new(sheet: &Sheet, solver: &Solver, wind: Vec3, steps: u32) -> Self {
+        Self {
+            topology: Topology::from_sheet(sheet, solver),
+            uniforms: ClothUniforms::new(sheet.places.len() as u32, solver, wind),
+            steps,
+            iterations: solver.iterations,
+        }
+    }
+}
+
 #[test]
 fn coloring_has_zero_vertex_conflicts_and_preserves_every_edge() {
     let (sheet, solver) = fixture();
     let frame = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
-    assert_eq!(frame.constraints.len(), sheet.stretch.len() + sheet.bend.len());
-    for &(offset, count) in &frame.batches {
+    assert_eq!(frame.topology.constraints.len(), sheet.stretch.len() + sheet.bend.len());
+    for &(offset, count) in &frame.topology.batches {
         let mut used = HashSet::new();
-        for c in &frame.constraints[offset as usize..(offset + count) as usize] {
+        for c in &frame.topology.constraints[offset as usize..(offset + count) as usize] {
             assert!(used.insert(c.a));
             assert!(used.insert(c.b));
         }
     }
     let mut actual: Vec<_> = frame
+        .topology
         .constraints
         .iter()
         .map(|c| (c.a, c.b, c.rest_len.to_bits(), c.stiffness.to_bits()))
@@ -185,56 +204,72 @@ fn coloring_has_zero_vertex_conflicts_and_preserves_every_edge() {
     expected.sort_unstable();
     assert_eq!(actual, expected);
     let repeat = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
-    assert_eq!(frame.batches, repeat.batches);
+    assert_eq!(frame.topology.batches, repeat.topology.batches);
     assert_eq!(
-        frame.constraints.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>(),
-        repeat.constraints.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>()
+        frame
+            .topology
+            .constraints
+            .iter()
+            .map(|c| (c.a, c.b))
+            .collect::<Vec<_>>(),
+        repeat
+            .topology
+            .constraints
+            .iter()
+            .map(|c| (c.a, c.b))
+            .collect::<Vec<_>>()
     );
 }
 
 /// Scalar execution of exactly the shader's integration, ordered color dispatches,
 /// pinned inverse masses, and adjacency gathering. No calls to Sheet::step/relax.
 fn mirror(frame: &mut Frame) {
-    for _ in 0..frame.steps {
-        for p in &mut frame.particles {
+    let Frame {
+        topology,
+        uniforms,
+        steps,
+        iterations,
+    } = frame;
+    for _ in 0..*steps {
+        for p in &mut topology.particles {
             if p.held_pos.w > 0.5 {
                 p.pos = p.held_pos.truncate().extend(0.0);
                 p.prev_pos = p.pos;
             } else {
                 let now = p.pos;
-                let dt = frame.uniforms.integration.x;
-                p.pos += (p.pos - p.prev_pos) * frame.uniforms.integration.y + frame.uniforms.acceleration * dt * dt;
+                let dt = uniforms.integration.x;
+                p.pos += (p.pos - p.prev_pos) * uniforms.integration.y + uniforms.acceleration * dt * dt;
                 p.prev_pos = now;
             }
         }
-        for _ in 0..frame.iterations {
-            for &(offset, count) in &frame.batches {
-                for c in &frame.constraints[offset as usize..(offset + count) as usize] {
+        for _ in 0..*iterations {
+            for &(offset, count) in &topology.batches {
+                for c in &topology.constraints[offset as usize..(offset + count) as usize] {
                     let (a, b) = (c.a as usize, c.b as usize);
-                    let delta = frame.particles[b].pos - frame.particles[a].pos;
+                    let delta = topology.particles[b].pos - topology.particles[a].pos;
                     let distance = delta.length();
                     if distance < 1e-6 {
                         continue;
                     }
-                    let wa = u32::from(frame.particles[a].held_pos.w <= 0.5) as f32;
-                    let wb = u32::from(frame.particles[b].held_pos.w <= 0.5) as f32;
+                    let wa = u32::from(topology.particles[a].held_pos.w <= 0.5) as f32;
+                    let wb = u32::from(topology.particles[b].held_pos.w <= 0.5) as f32;
                     if wa + wb == 0.0 {
                         continue;
                     }
                     let correction = delta * ((distance - c.rest_len) / distance * c.stiffness);
-                    frame.particles[a].pos += correction * wa / (wa + wb);
-                    frame.particles[b].pos -= correction * wb / (wa + wb);
+                    topology.particles[a].pos += correction * wa / (wa + wb);
+                    topology.particles[b].pos -= correction * wb / (wa + wb);
                 }
             }
         }
     }
-    for n in &mut frame.normals {
+    for n in &mut topology.normals {
         let mut sum = Vec3::ZERO;
         for j in n.adjacency.x..n.adjacency.x + n.adjacency.y {
-            let t = frame.triangles[frame.adjacency[j as usize].x as usize].vertices;
-            let a = frame.particles[t.x as usize].pos.truncate();
-            sum += (frame.particles[t.y as usize].pos.truncate() - a)
-                .cross(frame.particles[t.z as usize].pos.truncate() - a);
+            let t = topology.triangles[topology.adjacency[j as usize].x as usize].vertices;
+            let a = topology.particles[t.x as usize].pos.truncate();
+            sum += (topology.particles[t.y as usize].pos.truncate() - a)
+                .cross(topology.particles[t.z as usize].pos.truncate() - a);
         }
         n.normal = sum.normalize_or(Vec3::Z).extend(0.0);
     }
@@ -250,7 +285,7 @@ fn colored_mirror_converges_with_cpu_and_preserves_pins_and_normals() {
         cpu.step(super::super::MAX_TIMESTEP, &solver, wind);
     }
     // Coloring changes Gauss-Seidel order: compare convergence, not bit identity.
-    for (i, p) in frame.particles.iter().enumerate() {
+    for (i, p) in frame.topology.particles.iter().enumerate() {
         if p.held_pos.w > 0.5 {
             assert_eq!(p.pos.truncate(), p.held_pos.truncate());
             assert_eq!(p.prev_pos.truncate(), p.held_pos.truncate());
@@ -258,15 +293,20 @@ fn colored_mirror_converges_with_cpu_and_preserves_pins_and_normals() {
         }
         assert!(p.pos.truncate().distance(cpu.places[i]) < 0.01);
     }
-    for c in frame.constraints.iter().filter(|c| c.stiffness == solver.stretch) {
-        let length = frame.particles[c.a as usize]
+    for c in frame
+        .topology
+        .constraints
+        .iter()
+        .filter(|c| c.stiffness == solver.stretch)
+    {
+        let length = frame.topology.particles[c.a as usize]
             .pos
-            .distance(frame.particles[c.b as usize].pos);
+            .distance(frame.topology.particles[c.b as usize].pos);
         assert!((length - c.rest_len).abs() < 0.01);
     }
-    let positions: Vec<_> = frame.particles.iter().map(|p| p.pos.truncate()).collect();
+    let positions: Vec<_> = frame.topology.particles.iter().map(|p| p.pos.truncate()).collect();
     let normals = Sheet::new(&positions, &cpu.indices, &[]).normals();
-    for ((gpu, gathered), cpu) in frame.normals.iter().zip(normals).zip(cpu.normals()) {
+    for ((gpu, gathered), cpu) in frame.topology.normals.iter().zip(normals).zip(cpu.normals()) {
         assert!((gpu.normal.length() - 1.0).abs() < 1e-5);
         assert!(gpu.normal.truncate().distance(gathered) < 1e-5);
         assert!(gpu.normal.truncate().dot(cpu) > 0.98);
@@ -280,9 +320,10 @@ fn empty_and_degenerate_normals_are_safe() {
     let mut frame = Frame::new(&sheet, &solver, Vec3::ZERO, 1);
     mirror(&mut frame);
     sheet.step(super::super::MAX_TIMESTEP, &solver, Vec3::ZERO);
-    assert!(frame.normals.iter().all(|n| n.normal == Vec4::Z));
+    assert!(frame.topology.normals.iter().all(|n| n.normal == Vec4::Z));
     assert_eq!(
         Frame::new(&Sheet::new(&[], &[], &[]), &solver, Vec3::ZERO, 0)
+            .topology
             .particles
             .len(),
         0
@@ -376,10 +417,10 @@ fn verlet_mirror_matches_cpu_for_flags_wind_and_multiple_substeps() {
             for _ in 0..3 {
                 cpu.step(super::super::MAX_TIMESTEP, &solver, wind);
             }
-            for (i, p) in frame.particles.iter().enumerate() {
+            for (i, p) in frame.topology.particles.iter().enumerate() {
                 assert!(p.pos.truncate().distance(cpu.places[i]) < 1e-6);
                 assert!(p.prev_pos.truncate().distance(cpu.before[i]) < 1e-6);
-                assert_eq!(frame.normals[i].normal, Vec4::Z);
+                assert_eq!(frame.topology.normals[i].normal, Vec4::Z);
             }
         }
     }

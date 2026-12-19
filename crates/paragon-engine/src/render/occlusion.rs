@@ -133,21 +133,22 @@ struct ExtractedCreatureSlot {
 
 #[derive(Resource, Default)]
 struct ExtractedOcclusionFrame {
-    active: Option<ExtractedCameraBatch>,
+    active: Option<ExtractedCameraMeta>,
+    creatures: Vec<ExtractedCreatureSlot>,
+    items: Vec<GpuOcclusionItem>,
 }
 
-struct ExtractedCameraBatch {
+struct ExtractedCameraMeta {
     render_camera: Entity,
     main_camera: Entity,
     frame: u64,
     frustum: [Vec4; 6],
-    creatures: Vec<ExtractedCreatureSlot>,
-    items: Vec<GpuOcclusionItem>,
 }
 
 struct StagingSlot {
     buffer: Buffer,
     capacity_words: usize,
+    creatures: Vec<ExtractedCreatureSlot>,
 }
 
 struct CompletedOcclusionQueue {
@@ -203,7 +204,6 @@ struct PendingOcclusionCopy {
     copy_bytes: u64,
     camera: Entity,
     frame: u64,
-    creatures: Vec<ExtractedCreatureSlot>,
 }
 
 #[derive(Resource)]
@@ -276,12 +276,18 @@ impl Plugin for CreatureOcclusionPlugin {
     }
 }
 
-fn active_hiz_game_camera<'a>(cameras: impl IntoIterator<Item = (Entity, &'a Camera, bool, bool)>) -> Option<Entity> {
+fn active_hiz_game_camera<'a, T>(cameras: impl IntoIterator<Item = (T, &'a Camera, bool, bool)>) -> Option<T> {
     cameras
         .into_iter()
         .filter(|(_, camera, occlusion, prepass)| camera.is_active && *occlusion && *prepass)
         .max_by_key(|(_, camera, _, _)| camera.order)
-        .map(|(entity, ..)| entity)
+        .map(|(value, ..)| value)
+}
+
+fn publish_newer(slot: &mut Option<CreatureOcclusionSnapshot>, snapshot: CreatureOcclusionSnapshot) {
+    if slot.as_ref().is_none_or(|prev| snapshot.frame >= prev.frame) {
+        *slot = Some(snapshot);
+    }
 }
 
 fn receive_creature_occlusion(
@@ -293,12 +299,8 @@ fn receive_creature_occlusion(
     occlusion.current_frame = inbox.extracted_frame.load(Ordering::Acquire);
     if let Ok(mut guard) = inbox.queue.lock()
         && let Some(snapshot) = guard.latest_snapshot.take()
-        && occlusion
-            .latest
-            .as_ref()
-            .is_none_or(|prev| snapshot.frame >= prev.frame)
     {
-        occlusion.latest = Some(snapshot);
+        publish_newer(&mut occlusion.latest, snapshot);
     }
 }
 
@@ -381,20 +383,24 @@ fn extract_creature_occlusion(
     bounds: Extract<Query<(&GlobalTransform, Option<&Aabb>, Has<NoFrustumCulling>)>>,
     children: Extract<Query<&Children>>,
 ) {
-    let Some((render_camera, main_camera, _, frustum, _, _)) = cameras
-        .iter()
-        .filter(|(_, _, camera, _, occlusion, prepass)| camera.is_active && *occlusion && *prepass)
-        .max_by_key(|(_, _, camera, _, _, _)| camera.order)
-    else {
-        extracted.active = None;
+    let ExtractedOcclusionFrame {
+        active,
+        creatures: slots,
+        items,
+    } = &mut *extracted;
+    slots.clear();
+    items.clear();
+
+    let Some((render_camera, main_camera, frustum)) = active_hiz_game_camera(cameras.iter().map(
+        |(render, main, camera, frustum, occlusion, prepass)| ((render, main, frustum), camera, occlusion, prepass),
+    )) else {
+        *active = None;
         return;
     };
 
     let frame = inbox.extracted_frame.fetch_add(1, Ordering::AcqRel) + 1;
     let frustum = frustum.map_or([Vec4::ZERO; 6], |f| f.half_spaces.map(|h| h.normal_d()));
 
-    let mut slots = Vec::new();
-    let mut items = Vec::new();
     for (creature_entity, figure, ring) in &creatures {
         let Some(lods) = figure.and_then(|fig| figures.get(fig.entity()).ok()) else {
             continue;
@@ -408,7 +414,7 @@ fn extract_creature_occlusion(
                 MODEL_VISIBLE_BIT,
                 &views,
                 &bounds,
-                &mut items,
+                items,
                 &mut initial_bits,
             );
         }
@@ -420,7 +426,7 @@ fn extract_creature_occlusion(
                 RING_VISIBLE_BIT,
                 &views,
                 &bounds,
-                &mut items,
+                items,
                 &mut initial_bits,
             );
             for descendant in children.iter_descendants(effect) {
@@ -430,7 +436,7 @@ fn extract_creature_occlusion(
                     RING_VISIBLE_BIT,
                     &views,
                     &bounds,
-                    &mut items,
+                    items,
                     &mut initial_bits,
                 );
             }
@@ -442,13 +448,11 @@ fn extract_creature_occlusion(
         });
     }
 
-    extracted.active = Some(ExtractedCameraBatch {
+    *active = Some(ExtractedCameraMeta {
         render_camera,
         main_camera,
         frame,
         frustum,
-        creatures: slots,
-        items,
     });
 }
 
@@ -470,27 +474,22 @@ fn prepare_creature_occlusion(
         prepared.free_slots.extend(returned_slots);
     }
 
-    let Some(batch) = extracted.active.as_ref() else {
+    let Some(meta) = extracted.active.as_ref() else {
         return;
     };
-    let Ok((view, depth_pyramid)) = views.get(batch.render_camera) else {
+    let Ok((view, depth_pyramid)) = views.get(meta.render_camera) else {
         return;
     };
-    if batch.creatures.is_empty() {
+    if extracted.creatures.is_empty() {
         return;
     }
 
     // When no candidate mesh passed CPU visibility this frame, publish the deterministic result
     // immediately without spending a GPU dispatch or staging map.
-    if batch.items.is_empty() {
-        let snapshot = build_occlusion_snapshot(batch.main_camera, batch.frame, &batch.creatures, &[]);
-        if let Ok(mut guard) = inbox.queue.lock()
-            && guard
-                .latest_snapshot
-                .as_ref()
-                .is_none_or(|prev| snapshot.frame >= prev.frame)
-        {
-            guard.latest_snapshot = Some(snapshot);
+    if extracted.items.is_empty() {
+        let snapshot = build_occlusion_snapshot(meta.main_camera, meta.frame, &extracted.creatures, &[]);
+        if let Ok(mut guard) = inbox.queue.lock() {
+            publish_newer(&mut guard.latest_snapshot, snapshot);
         }
         return;
     }
@@ -503,21 +502,23 @@ fn prepare_creature_occlusion(
         clip_from_world,
         view_from_world,
         clip_from_view: view.clip_from_view,
-        frustum: batch.frustum,
+        frustum: meta.frustum,
         counts: UVec4::new(
-            u32::try_from(batch.items.len()).expect("occlusion item count fits u32"),
-            u32::try_from(batch.creatures.len()).expect("creature count fits u32"),
+            u32::try_from(extracted.items.len()).expect("occlusion item count fits u32"),
+            u32::try_from(extracted.creatures.len()).expect("creature count fits u32"),
             depth_pyramid.mip_count.max(1),
             0,
         ),
     });
     prepared.view_uniform.write_buffer(&device, &queue);
 
-    prepared.items.set(batch.items.clone());
+    let dst_items = prepared.items.get_mut();
+    dst_items.clear();
+    dst_items.extend_from_slice(&extracted.items);
     prepared.items.write_buffer(&device, &queue);
 
     prepared.results.clear();
-    for slot in &batch.creatures {
+    for slot in &extracted.creatures {
         prepared.results.push(slot.initial_bits);
     }
     prepared.results.write_buffer(&device, &queue);
@@ -546,10 +547,13 @@ fn acquire_staging_slot(
         mapped_at_creation: false,
     });
     *in_flight += 1;
-    Some(StagingSlot { buffer, capacity_words })
+    Some(StagingSlot {
+        buffer,
+        capacity_words,
+        creatures: Vec::with_capacity(needed_words),
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_creature_occlusion(
     view: ViewQuery<&ViewDepthPyramid>,
     extracted: Res<ExtractedOcclusionFrame>,
@@ -562,10 +566,10 @@ fn run_creature_occlusion(
     if !prepared.ready_dispatch || prepared.pending_copy.is_some() {
         return;
     }
-    let Some(batch) = extracted.active.as_ref() else {
+    let Some(meta) = extracted.active.as_ref() else {
         return;
     };
-    if view.entity() != batch.render_camera {
+    if view.entity() != meta.render_camera {
         return;
     }
     let Some(pipeline_res) = pipeline_res else {
@@ -603,7 +607,7 @@ fn run_creature_occlusion(
         },
     );
 
-    let workgroups = u32::try_from(batch.items.len())
+    let workgroups = u32::try_from(extracted.items.len())
         .expect("occlusion item count fits u32")
         .div_ceil(WORKGROUP_SIZE);
     if workgroups > 0 {
@@ -616,7 +620,7 @@ fn run_creature_occlusion(
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
 
-    let needed_words = batch.creatures.len();
+    let needed_words = extracted.creatures.len();
     let copy_bytes = (needed_words * size_of::<u32>()) as u64;
     let PreparedOcclusionBuffers {
         ref mut free_slots,
@@ -625,16 +629,17 @@ fn run_creature_occlusion(
         ..
     } = *prepared;
     if copy_bytes > 0
-        && let Some(slot) = acquire_staging_slot(free_slots, in_flight, ctx.render_device(), needed_words)
+        && let Some(mut slot) = acquire_staging_slot(free_slots, in_flight, ctx.render_device(), needed_words)
     {
         ctx.command_encoder()
             .copy_buffer_to_buffer(&results_buffer, 0, &slot.buffer, 0, copy_bytes);
+        slot.creatures.clear();
+        slot.creatures.extend_from_slice(&extracted.creatures);
         *pending_copy = Some(PendingOcclusionCopy {
             slot,
             copy_bytes,
-            camera: batch.main_camera,
-            frame: batch.frame,
-            creatures: batch.creatures.clone(),
+            camera: meta.main_camera,
+            frame: meta.frame,
         });
     }
 }
@@ -643,50 +648,56 @@ fn map_creature_occlusion_readback(mut prepared: ResMut<PreparedOcclusionBuffers
     let Some(pending) = prepared.pending_copy.take() else {
         return;
     };
-    let buffer = pending.slot.buffer.clone();
-    let capacity_words = pending.slot.capacity_words;
+    let StagingSlot {
+        buffer,
+        capacity_words,
+        creatures,
+    } = pending.slot;
+    let mapped_buffer = buffer.clone();
     let copy_bytes = pending.copy_bytes;
     let queue = inbox.queue.clone();
-    pending
-        .slot
-        .buffer
-        .slice(..copy_bytes)
-        .map_async(MapMode::Read, move |result| {
-            let Ok(()) = result else {
+    buffer.slice(..copy_bytes).map_async(MapMode::Read, move |result| {
+        let Ok(()) = result else {
+            if let Ok(mut guard) = queue.lock() {
+                guard.returned_slots.push(StagingSlot {
+                    buffer: mapped_buffer,
+                    capacity_words,
+                    creatures,
+                });
+            }
+            return;
+        };
+        let words: Vec<u32> = {
+            let Ok(mapped) = mapped_buffer.slice(..copy_bytes).get_mapped_range() else {
+                mapped_buffer.unmap();
                 if let Ok(mut guard) = queue.lock() {
-                    guard.returned_slots.push(StagingSlot { buffer, capacity_words });
+                    guard.returned_slots.push(StagingSlot {
+                        buffer: mapped_buffer,
+                        capacity_words,
+                        creatures,
+                    });
                 }
                 return;
             };
-            let words: Vec<u32> = {
-                let Ok(mapped) = buffer.slice(..copy_bytes).get_mapped_range() else {
-                    buffer.unmap();
-                    if let Ok(mut guard) = queue.lock() {
-                        guard.returned_slots.push(StagingSlot { buffer, capacity_words });
-                    }
-                    return;
-                };
-                mapped
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u32::from_ne_bytes)
-                    .collect()
-            };
-            buffer.unmap();
-            let snapshot = build_occlusion_snapshot(pending.camera, pending.frame, &pending.creatures, &words);
-            if let Ok(mut guard) = queue.lock() {
-                if guard
-                    .latest_snapshot
-                    .as_ref()
-                    .is_none_or(|prev| snapshot.frame >= prev.frame)
-                {
-                    guard.latest_snapshot = Some(snapshot);
-                }
-                guard.returned_slots.push(StagingSlot { buffer, capacity_words });
-            }
-        });
+            mapped
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_ne_bytes)
+                .collect()
+        };
+        mapped_buffer.unmap();
+        let snapshot = build_occlusion_snapshot(pending.camera, pending.frame, &creatures, &words);
+        if let Ok(mut guard) = queue.lock() {
+            publish_newer(&mut guard.latest_snapshot, snapshot);
+            guard.returned_slots.push(StagingSlot {
+                buffer: mapped_buffer,
+                capacity_words,
+                creatures,
+            });
+        }
+    });
 }
 
 #[cfg(test)]

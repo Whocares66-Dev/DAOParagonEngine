@@ -4,9 +4,9 @@
 //! updates the rig alone (`GameMode::UpdateCamera` 0x006942C0), after that mode's own system has placed it.
 //!
 //! The controls, the game's defaults: the wheel a tenth of the zoom a notch; the right mouse held orbits (and tilts
-//! close in), each through the rig's lag, 0.006 radians a mickey; A and D turn the camera, ramping to 3 radians a
-//! second; the arrows pan the tactical view at 20 m/s. The keys are the player's bindings, read as numbered inputs
-//! through the gate (input.rs).
+//! close in), each through the rig's lag, 0.006 radians a mickey; A and D turn the camera, with the turn rate ramping
+//! by 3/s up to 1; the arrows pan the tactical view at 20 m/s. The keys are the player's bindings, read as numbered
+//! inputs through the gate (input.rs).
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
@@ -286,212 +286,204 @@ pub(super) fn update_camera(
         let paragon_core::math::Vec3 { x, y, z } = place.position;
         object.kind.is_object().then_some([x, y, z, 0.0])
     };
-    let around = Around {
+    let make_around = || Around {
         scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         find: &find,
     };
-    if !explore && waiting.is_empty() {
-        if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
-            // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update
-            // alone: the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update`
-            // and updates the rig itself, in its running phase alone (ui/picker_stage.rs).
-            game.rig.update_around(dt, &around);
-            if game.placed {
-                game.written = true;
-            }
-        }
-        return;
-    }
     let game = &mut *game;
-    let controlled = paragon_core::game::party::selection::controlled(&party_data);
-    let install = followed.install.as_deref();
-    let data = InstallData::of(install.map(|i| &*i.0));
-    let space_of = |id: u32| {
-        let data = as_data(data.as_ref());
-        paragon_core::game::combat::attack::reach::per_space_of(
-            data.unwrap_or(&paragon_core::game::NoTables),
-            table
-                .entity(id)
-                .and_then(|e| models.get(e).ok())
-                .map_or(0, |o| o.appearance),
-        )
-    };
-    let mod_pan_input = explore
-        && (input.inputs.is_down(NumberedInput::CameraPanMode)
-            || input.inputs.is_down(NumberedInput::ControlCameraUp)
-            || input.inputs.is_down(NumberedInput::ControlCameraDown)
-            || input.inputs.is_down(NumberedInput::ControlCameraLeft)
-            || input.inputs.is_down(NumberedInput::ControlCameraRight));
-    let mut mod_camera_changed = false;
-    let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
-        if mod_pan_input {
-            director.release();
-        }
-        mod_camera_changed = director.take_changed();
-        let focus = director.target()?;
-        match focus {
-            paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
-                let place = place_of(id)?;
-                Some(Target {
-                    place: place.position,
-                    forward: paragon_core::math::Vec3::from_angle(place.facing()),
-                    height: 1.7,
-                    space: space_of(id),
-                })
+    if explore || !waiting.is_empty() {
+        let controlled = paragon_core::game::party::selection::controlled(&party_data);
+        let install = followed.install.as_deref();
+        let data = InstallData::of(install.map(|i| &*i.0));
+        let space_of = |id: u32| {
+            let data = as_data(data.as_ref());
+            paragon_core::game::combat::attack::reach::per_space_of(
+                data.unwrap_or(&paragon_core::game::NoTables),
+                table
+                    .entity(id)
+                    .and_then(|e| models.get(e).ok())
+                    .map_or(0, |o| o.appearance),
+            )
+        };
+        let mod_pan_input = explore
+            && (input.inputs.is_down(NumberedInput::CameraPanMode)
+                || input.inputs.is_down(NumberedInput::ControlCameraUp)
+                || input.inputs.is_down(NumberedInput::ControlCameraDown)
+                || input.inputs.is_down(NumberedInput::ControlCameraLeft)
+                || input.inputs.is_down(NumberedInput::ControlCameraRight));
+        let mut mod_camera_changed = false;
+        let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
+            if mod_pan_input {
+                director.release();
             }
-            paragon_plugin::camera::CameraFocusTarget::Point(pos) => Some(Target {
-                place: pos,
-                forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
-                height: 1.2,
-                space: 0.5,
-            }),
-            paragon_plugin::camera::CameraFocusTarget::Free(_) => None,
-        }
-    });
-    let target = mod_focus_target.or_else(|| {
-        followed.walkers.single().ok().map(|(walker, at, object, tree)| {
-            // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
-            // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
-            // model.
-            let o = object.and_then(|d| objects.get(d.0).ok());
-            let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
-            let sized = o
-                .zip(object)
-                .and_then(|(_, d)| creatures.get(d.0).ok())
-                .and_then(|c| c.appearance_height);
-            let row = install
-                .and(object.and_then(|d| models.get(d.0).ok()))
-                .map_or(0, |m| m.appearance);
-            let apr_height = || {
-                let install = install.expect("a row above 0 is read with the install");
-                let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
-                *followed.heights.entry((appearance, gender)).or_insert_with(|| {
-                    crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
-                })
-            };
-            let head = || {
-                crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
-                    .map(|head| crate::coords::to_game(head).z - at.translation.z)
-            };
-            let facing = at.rotation.to_euler(EulerRot::ZYX).0;
-            let (sin, cos) = f64::from(facing).sin_cos();
-            Target {
-                place: at.translation.core(),
-                forward: paragon_core::math::Vec3::new(-sin as f32, cos as f32, 0.0),
-                height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
-                space: space_of(controlled),
+            mod_camera_changed = director.take_changed();
+            let focus = director.target()?;
+            match focus {
+                paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
+                    let place = place_of(id)?;
+                    Some(Target {
+                        place: place.position,
+                        forward: paragon_core::math::Vec3::from_angle(place.facing()),
+                        height: 1.7,
+                        space: space_of(id),
+                    })
+                }
+                paragon_plugin::camera::CameraFocusTarget::Point(pos) => Some(Target {
+                    place: pos,
+                    forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
+                    height: 1.2,
+                    space: 0.5,
+                }),
+                paragon_plugin::camera::CameraFocusTarget::Free(_) => None,
             }
-        })
-    });
-    // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
-    // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
-    // 0x00771060).
-    let CameraRules { collected, hostile } = read;
-    party.members.clear();
-    party.members.extend(collected.iter().filter_map(|&(member, selected)| {
-        Some(Member {
-            place: place_of(member)?.position,
-            selected,
-            space: space_of(member),
-        })
-    }));
-    party.hostile_targets = hostile;
-    let window = input.windows.single().ok();
-    let (x, y) = input.inputs.axis_pair(NumberedInput::CursorPosition);
-    let pointer = &input.pointer;
-    let under = |pixel: [i32; 2], z: f32| {
-        let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
-        ground_under(camera, eye, pointer.logical(pixel[0], pixel[1]), z).map(ToCore::core)
-    };
-    let frame = Frame {
-        input: Input {
-            look,
-            pan: explore && input.inputs.is_down(NumberedInput::CameraPanMode),
-            latched: input.orbit.latched,
-            mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
-            wheel,
-            zoom_in,
-            zoom_out: input.inputs.is_down(NumberedInput::ControlCameraZoomOut),
-            turn_left: input.inputs.is_down(NumberedInput::MoveCameraLeft),
-            turn_right: input.inputs.is_down(NumberedInput::MoveCameraRight),
-            pitch_up: input.inputs.is_down(NumberedInput::ControlCameraIncreasePitch),
-            pitch_down: input.inputs.is_down(NumberedInput::ControlCameraDecreasePitch),
-            pan_up: input.inputs.is_down(NumberedInput::ControlCameraUp),
-            pan_down: input.inputs.is_down(NumberedInput::ControlCameraDown),
-            pan_left: input.inputs.is_down(NumberedInput::ControlCameraLeft),
-            pan_right: input.inputs.is_down(NumberedInput::ControlCameraRight),
-            cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
-            // The cursor against the client rectangle in logical pixels so `EDGE_PIXELS` works identically on HiDPI
-            // displays (on 2x Retina, the rightmost logical cursor `width - 1` maps to `physical_width - 2`, which
-            // missed `edge_pan`'s `> max - EDGE_PIXELS - 1` check when scaled to physical pixels).
-            edge: input
-                .pointer
-                .position()
-                .zip(window)
-                .map(|(at, window)| (at.into(), [window.width(), window.height()])),
-        },
-        options: Options {
-            sensitivity: input.options.sensitivity,
-            zoom_sensitivity: input.options.zoom_sensitivity,
-            invert_x: input.options.invert_x,
-            invert_y: input.options.invert_y,
-            edge_panning: input.options.edge_panning,
-        },
-        target,
-        party: &party,
-        // The near plane the scene camera has now (its in-front test, `ProjectToScreen` 0x00465BB0).
-        near: clip.near,
-        client: window.map_or([1920.0, 1080.0], |w| [w.width(), w.height()]),
-        around,
-        ground_under: &under,
-    };
-    if let Some(target) = &frame.target {
-        if mod_camera_changed {
-            game.controller.focus_on(target, 0.5);
-        }
-        for message in waiting.drain(..) {
-            match message {
-                // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
-                CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
-                // `SnapToTarget` (0x0076FCE0), the centring messages'.
-                CameraTarget::Snap => game.controller.snap_to_target(target.place),
-                // Made as they were read, above: they never wait.
-                CameraTarget::ClearPullIn | CameraTarget::Reset => {}
-                // A creature is followed that none was (an area entered, a load): the load-time placing behind it
-                // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
-                CameraTarget::Entered => {
-                    let told =
-                        paragon_core::camera::settle(&mut game.controller, &mut game.rig, &frame, cutoff.rooms());
-                    tell_roof(&mut roofs, &told);
-                    game.placed = true;
-                    game.written = true;
+        });
+        let target = mod_focus_target.or_else(|| {
+            followed.walkers.single().ok().map(|(walker, at, object, tree)| {
+                // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
+                // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
+                // model.
+                let o = object.and_then(|d| objects.get(d.0).ok());
+                let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
+                let sized = o
+                    .zip(object)
+                    .and_then(|(_, d)| creatures.get(d.0).ok())
+                    .and_then(|c| c.appearance_height);
+                let row = install
+                    .and(object.and_then(|d| models.get(d.0).ok()))
+                    .map_or(0, |m| m.appearance);
+                let apr_height = || {
+                    let install = install.expect("a row above 0 is read with the install");
+                    let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
+                    *followed.heights.entry((appearance, gender)).or_insert_with(|| {
+                        crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+                    })
+                };
+                let head = || {
+                    crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
+                        .map(|head| crate::coords::to_game(head).z - at.translation.z)
+                };
+                let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+                let (sin, cos) = f64::from(facing).sin_cos();
+                Target {
+                    place: at.translation.core(),
+                    forward: paragon_core::math::Vec3::new(-sin as f32, cos as f32, 0.0),
+                    height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
+                    space: space_of(controlled),
+                }
+            })
+        });
+        // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
+        // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
+        // 0x00771060).
+        let CameraRules { collected, hostile } = read;
+        party.members.clear();
+        party.members.extend(collected.iter().filter_map(|&(member, selected)| {
+            Some(Member {
+                place: place_of(member)?.position,
+                selected,
+                space: space_of(member),
+            })
+        }));
+        party.hostile_targets = hostile;
+        let window = input.windows.single().ok();
+        let (x, y) = input.inputs.axis_pair(NumberedInput::CursorPosition);
+        let pointer = &input.pointer;
+        let under = |pixel: [i32; 2], z: f32| {
+            let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
+            ground_under(camera, eye, pointer.logical(pixel[0], pixel[1]), z).map(ToCore::core)
+        };
+        let frame = Frame {
+            input: Input {
+                look,
+                pan: explore && input.inputs.is_down(NumberedInput::CameraPanMode),
+                latched: input.orbit.latched,
+                mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
+                wheel,
+                zoom_in,
+                zoom_out: input.inputs.is_down(NumberedInput::ControlCameraZoomOut),
+                turn_left: input.inputs.is_down(NumberedInput::MoveCameraLeft),
+                turn_right: input.inputs.is_down(NumberedInput::MoveCameraRight),
+                pitch_up: input.inputs.is_down(NumberedInput::ControlCameraIncreasePitch),
+                pitch_down: input.inputs.is_down(NumberedInput::ControlCameraDecreasePitch),
+                pan_up: input.inputs.is_down(NumberedInput::ControlCameraUp),
+                pan_down: input.inputs.is_down(NumberedInput::ControlCameraDown),
+                pan_left: input.inputs.is_down(NumberedInput::ControlCameraLeft),
+                pan_right: input.inputs.is_down(NumberedInput::ControlCameraRight),
+                cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
+                // The cursor against the client rectangle in logical pixels so `EDGE_PIXELS` works identically on HiDPI
+                // displays (on 2x Retina, the rightmost logical cursor `width - 1` maps to `physical_width - 2`, which
+                // missed `edge_pan`'s `> max - EDGE_PIXELS - 1` check when scaled to physical pixels).
+                edge: input
+                    .pointer
+                    .position()
+                    .zip(window)
+                    .map(|(at, window)| (at.into(), [window.width(), window.height()])),
+            },
+            options: Options {
+                sensitivity: input.options.sensitivity,
+                zoom_sensitivity: input.options.zoom_sensitivity,
+                invert_x: input.options.invert_x,
+                invert_y: input.options.invert_y,
+                edge_panning: input.options.edge_panning,
+            },
+            target,
+            party: &party,
+            // The near plane the scene camera has now (its in-front test, `ProjectToScreen` 0x00465BB0).
+            near: clip.near,
+            client: window.map_or([1920.0, 1080.0], |w| [w.width(), w.height()]),
+            around: make_around(),
+            ground_under: &under,
+        };
+        if let Some(target) = &frame.target {
+            if mod_camera_changed {
+                game.controller.focus_on(target, 0.5);
+            }
+            for message in waiting.drain(..) {
+                match message {
+                    // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
+                    CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
+                    // `SnapToTarget` (0x0076FCE0), the centring messages'.
+                    CameraTarget::Snap => game.controller.snap_to_target(target.place),
+                    // Made as they were read, above: they never wait.
+                    CameraTarget::ClearPullIn | CameraTarget::Reset => {}
+                    // A creature is followed that none was (an area entered, a load): the load-time placing behind it
+                    // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
+                    CameraTarget::Entered => {
+                        let told =
+                            paragon_core::camera::settle(&mut game.controller, &mut game.rig, &frame, cutoff.rooms());
+                        tell_roof(&mut roofs, &told);
+                        game.placed = true;
+                        game.written = true;
+                    }
                 }
             }
         }
+        if explore {
+            let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
+            tell_roof(&mut roofs, &told);
+            if told.read_again {
+                // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
+                // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
+                let both = input.inputs.is_down(NumberedInput::LookAndRunForward);
+                let delta = input.motion.delta.into();
+                input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
+            }
+            if told.zoom_in {
+                zoomed.write(CameraZoomedIn);
+            }
+            if frame.target.is_some() {
+                game.placed = true;
+                game.written = true;
+                game.focus = Some(game.controller.focus());
+            }
+            return;
+        }
     }
-    if explore {
-        let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
-        tell_roof(&mut roofs, &told);
-        if told.read_again {
-            // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
-            // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
-            let both = input.inputs.is_down(NumberedInput::LookAndRunForward);
-            let delta = input.motion.delta.into();
-            input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
-        }
-        if told.zoom_in {
-            zoomed.write(CameraZoomedIn);
-        }
-        if frame.target.is_some() {
-            game.placed = true;
-            game.written = true;
-            game.focus = Some(game.controller.focus());
-        }
-    } else if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
+    if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
         // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone:
         // the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and
         // updates the rig itself, in its running phase alone (ui/picker_stage.rs).
-        game.rig.update_around(dt, &frame.around);
+        game.rig.update_around(dt, &make_around());
         if game.placed {
             game.written = true;
         }

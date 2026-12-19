@@ -245,7 +245,6 @@ fn plugin_poke_exposes_the_command_owner() {
     use paragon_core::scripting::machine::{Op, Script};
     use paragon_core::scripting::value::Value;
     use paragon_core::world::state::object::ObjectType;
-    use std::sync::Arc;
 
     let mut w = RulesWorld::default();
     let id = w.add(ObjectType::Creature, "npc", "npc", w.module(), Default::default());
@@ -273,10 +272,8 @@ fn plugin_poke_exposes_the_command_owner() {
             Op::Retn,
         ],
     ));
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
     let ecs = w.ecs_mut();
-    ecs.insert_resource(Install(Arc::new(install)));
+    ecs.insert_resource(Install(crate::test_support::empty_install()));
     ecs.insert_resource(cache);
     crate::scripting::refresh_script_host_now(ecs);
     let mut actions = ModActions::default();
@@ -311,9 +308,7 @@ fn world_actions_with_and_without_scripts_preserve_effects_and_pause_source() {
             assert!(add_ability(&mut f.game, id, 7, Some(item), Acquisition::FromSave));
             let ecs = w.ecs_mut();
             if scripted {
-                let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-                let install = paragon_assets::Index::build(&empty, None, None).unwrap();
-                ecs.insert_resource(crate::world::level::Install(install.into()));
+                ecs.insert_resource(crate::world::level::Install(crate::test_support::empty_install()));
                 ecs.init_resource::<crate::scripting::ScriptCache>();
             }
             let mut actions = ModActions::default();

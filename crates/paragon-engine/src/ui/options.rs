@@ -122,10 +122,6 @@ pub(crate) fn try_commit_message_to(options: &mut Options, override_path: Option
 
 /// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon
 /// writes in place of the game's.
-pub fn own_settings_file(name: &str) -> Option<PathBuf> {
-    own_settings_file_at(name, env_options_file().as_deref())
-}
-
 pub(crate) fn own_settings_file_at(name: &str, override_path: Option<&Path>) -> Option<PathBuf> {
     own_file(override_path).and_then(|p| p.parent().map(|dir| dir.join(name)))
 }

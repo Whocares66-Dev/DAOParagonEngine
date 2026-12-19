@@ -69,7 +69,6 @@ struct DaoTree {
     receives_sun_shadow: u32,
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
     billboard_light: vec4<f32>,  // the billboards' lighting scalars, v6.x and v6.y of spt_billboards0.psh
-    leaf_scalars: vec4<f32>,     // g_vLeafAngleScalars: x rock, y rustle
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
@@ -313,7 +312,7 @@ fn vertex(in: Vertex) -> VertexOutput {
     let chunked_tuft = part != 2u && part != 3u && part != 4u && corner_of(in).y > 0.5;
     let row = select(tag >> 16u, u32(corner_of(in).x), chunked_tuft);
     var wind_info = vec2<u32>(0u, 0u);
-    var leaf_scalars = material.leaf_scalars.xy;
+    var leaf_scalars = vec2<f32>(0.0);
     @if(!PREPASS_PIPELINE)
     var color_multiplier = material.color_multiplier;
     if (row > 0u && row < arrayLength(&tree_instances)) {

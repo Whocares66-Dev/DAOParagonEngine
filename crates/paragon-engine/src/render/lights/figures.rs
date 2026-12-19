@@ -697,7 +697,6 @@ fn fill_figure(
             .all(|(light, (position, colour))| light.pos_reach == position && light.color == colour)
         || &points[inline_count..] != params.extra_lights.as_slice();
     let uniforms_changed = ambient != params.ambient
-        || params.dynamic_light != [Vec4::ZERO; 2]
         || sun_colour != params.sun_color
         || sun_direction != params.sun_direction
         || *cube != material.reflection;
@@ -708,7 +707,6 @@ fn fill_figure(
     if uniforms_changed && let Some(mut material) = materials.get_mut(handle) {
         let params = &mut material.params;
         params.ambient = ambient;
-        params.dynamic_light = [Vec4::ZERO; 2];
         params.sun_color = sun_colour;
         params.sun_direction = sun_direction;
         if *cube != material.reflection {

@@ -417,7 +417,6 @@ fn visible_character_receives_all_reaching_figure_lights_and_clears_departed_lig
     frame(&mut app, 0.0);
     let params = character_params(&app, entity);
     assert_eq!(params.misc.z, 8.0);
-    assert_eq!(params.dynamic_light, [Vec4::ZERO; 2]);
     assert_eq!(params.extra_lights.len(), 4);
     let capacity = params.extra_lights.capacity();
     let figure_dynamic = {

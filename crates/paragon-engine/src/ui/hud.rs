@@ -442,9 +442,7 @@ mod selection_tests {
             w.store_property(id, HEALTH, PropertyValue::Current, 5.0);
         }
         w.creature_mut(hero).unwrap().combat.set_attack_target(Some(foe));
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let index = paragon_assets::Index::build(&empty, None, None).unwrap();
-        app.insert_resource(crate::world::level::Install(Arc::new(index)))
+        app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
             .add_systems(Update, hud_view.pipe(update));
         let text = app.world_mut().spawn((TargetText, Text::new(""))).id();
         let displayed = |app: &mut App| {

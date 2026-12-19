@@ -21,7 +21,6 @@ struct DaoCharacter {
     tint_mask: array<vec4<f32>, 10>,
     fog_scene: vec4<u32>,
     hair: vec4<f32>,
-    dynamic_light: array<vec4<f32>, 2>,
     scatter: vec4<f32>,
     face: vec4<f32>,
     specular_exponents: array<vec4<f32>, 3>,

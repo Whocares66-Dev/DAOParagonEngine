@@ -352,12 +352,10 @@ mod tests {
     /// that clock's default leaves the conversation as the dialogue has it.
     #[test]
     fn refresh_reads_the_frame_clock_not_the_worlds() {
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(SharedTree::default())
-            .insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(Install(crate::test_support::empty_install()))
             .insert_resource(Talks::default())
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()

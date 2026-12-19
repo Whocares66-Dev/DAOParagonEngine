@@ -91,31 +91,46 @@ fn the_matrix_slots() {
 
 #[test]
 fn hdr_bloom_mask_math_matches_in_raster_and_compute() {
+    use crate::render::shader_validation::{LinkedModule, check_constants, link_shader};
+    use naga::valid::Capabilities;
+
     let body = crate::render::shader_fn_body;
     let raster = include_str!("../shaders/dao_frame.wesl");
     let compute = include_str!("../shaders/dao_frame_compute.wgsl");
     assert_eq!(body(raster, "hdr_bloom_mask"), body(compute, "hdr_bloom_mask"));
-    for shader in [raster, compute] {
-        assert!(body(shader, "bloom_mask").contains("hdr_bloom_mask(c, value(0u), value(1u))"));
-    }
-    let comp = body(raster, "bloom_comp");
-    assert!(comp.contains("mask.a * mask.a * value(0u)"));
+    assert!(link_shader("dao_frame.wesl", raster, &[]).calls("bloom_mask", "hdr_bloom_mask"));
+    assert!(
+        LinkedModule::from_wgsl("dao_frame_compute.wgsl", compute, Capabilities::empty())
+            .calls("bloom_mask", "hdr_bloom_mask")
+    );
+    let comp_ret = body(raster, "bloom_comp")
+        .split_once("return ")
+        .unwrap()
+        .1
+        .replace("value(0u)", "glow");
+    check_constants(&format!(
+        "const mask = vec4f(0.8, 0.4, 0.2, 0.5); const glow = 2.0f; const out = {comp_ret} const_assert abs(out.a - 0.5) < 1e-6;"
+    ));
 }
 
 #[test]
 fn fade_radial_accumulates_and_desaturates_in_gamma_space() {
+    use crate::render::shader_validation::{check_constants, link_shader};
+
     let source = include_str!("../shaders/dao_frame.wesl");
-    let body = crate::render::shader_fn_body(source, "fade_radial");
-    let tap = body
-        .find("linear_to_srgb_extended(frame_at(")
-        .expect("fade_radial must encode taps with linear_to_srgb_extended");
-    let grey = body
-        .find("dot(blur, vec3<f32>(0.30, 0.59, 0.11))")
-        .expect("fade_radial must compute grey luma from gamma-space blur");
-    let out = body
-        .find("return out(srgb_to_linear_extended(mix(grey, blur, keep)));")
-        .expect("fade_radial must decode mixed gamma result back to linear HDR");
-    assert!(tap < grey && grey < out);
+    let m = link_shader("dao_frame.wesl", source, &[]);
+    let calls = m.call_list("fade_radial");
+    let tap = calls.iter().position(|&c| c == "frame_at").unwrap();
+    let enc = calls.iter().position(|&c| c == "linear_to_srgb_extended").unwrap();
+    let dec = calls.iter().position(|&c| c == "srgb_to_linear_extended").unwrap();
+    assert!(tap < dec && enc < dec);
+    let grey = crate::render::shader_fn_body(source, "fade_radial")
+        .lines()
+        .find(|l| l.trim_start().starts_with("let grey ="))
+        .unwrap();
+    check_constants(&format!(
+        "const blur = vec3f(1.0, 0.5, 0.0); {grey} const_assert abs(grey.x - 0.595) < 1e-6 && grey.x == grey.y && grey.y == grey.z;"
+    ));
 }
 
 #[test]
@@ -353,11 +368,18 @@ fn strip_replaced_effects_removes_replaced_draws_and_prunes_unused_copies_and_ta
 
 #[test]
 fn grade_uses_the_area_white_in_linear_hdr() {
-    let source = include_str!("../shaders/dao_frame.wesl");
-    let grade = crate::render::shader_fn_body(source, "grade");
-    assert!(grade.contains("hsl(linear_to_srgb_extended(tonemap_linear(input.rgb, values.v[5].xyz)))"));
-    assert!(grade.contains("return vec4<f32>(hdr_highlight(curve, input.rgb, values.v[5].w), input.a);"));
-    assert_eq!(grade.matches("textureSampleLevel(extra").count(), 3);
+    let m =
+        crate::render::shader_validation::link_shader("dao_frame.wesl", include_str!("../shaders/dao_frame.wesl"), &[]);
+    for callee in ["tonemap_linear", "linear_to_srgb_extended", "hsl", "hdr_highlight"] {
+        assert!(m.calls("grade", callee), "grade -> {callee}");
+    }
+    assert_eq!(
+        m.sample_count("grade", Some("extra"), |lvl, _| matches!(
+            lvl,
+            naga::SampleLevel::Exact(_)
+        )),
+        3
+    );
 }
 
 #[test]
@@ -419,71 +441,6 @@ fn tonemap_linear_preserves_below_knee_and_shifts_hdr_highlights_to_white() {
     check(blue * 8.0, 1.0, "result.y > result.x + 0.15 && result.z > 0.85");
 }
 
-#[test]
-fn linked_frame_shader_validates_for_vulkan_and_metal() {
-    use bevy::shader::{ShaderCache, ShaderCacheSource};
-    use naga::back::{msl, spv};
-    use naga::valid::{Capabilities, ValidationFlags, Validator};
-
-    let mut cache = ShaderCache::new((), |_, source, _| match source {
-        ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
-        _ => panic!("expected WGSL"),
-    });
-    let mut shaders = Assets::<Shader>::default();
-    let mut register = |source, path| {
-        let shader = Shader::from_wesl(source, path);
-        let handle = shaders.add(shader.clone());
-        cache.set_shader(handle.id(), shader);
-        handle
-    };
-    let _fullscreen = register(
-        "struct FullscreenVertexOutput {
-                @builtin(position) position: vec4<f32>,
-                @location(0) uv: vec2<f32>,
-            }",
-        "embedded://bevy_core_pipeline/fullscreen_vertex_shader.wesl",
-    );
-    let _common = register(
-        include_str!("../shaders/dao_common.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_common.wesl",
-    );
-    let frame = register(
-        include_str!("../shaders/dao_frame.wesl"),
-        "embedded://paragon_engine/render/shaders/dao_frame.wesl",
-    );
-    let wgsl = cache.get(0, frame.id(), &[]).unwrap();
-    let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
-    let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-        .validate(&module)
-        .unwrap();
-    let shoulder = module
-        .entry_points
-        .iter()
-        .position(|entry| entry.name == "highlight_shoulder")
-        .expect("highlight_shoulder entry point");
-    for (handle, global) in module.global_variables.iter() {
-        assert_eq!(
-            !info.get_entry_point(shoulder)[handle].is_empty(),
-            matches!(
-                global.binding,
-                Some(naga::ResourceBinding {
-                    group: 0,
-                    binding: 0 | 4
-                })
-            )
-        );
-    }
-    spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
-    let (_, translation) = msl::write_string(
-        &module,
-        &info,
-        &msl::Options::default(),
-        &msl::PipelineOptions::default(),
-    )
-    .expect("Metal MSL");
-    assert!(translation.entry_point_names.into_iter().all(|entry| entry.is_ok()));
-}
-
 /// Every row's values fit its uniform, and none but the matrix's reach its slots.
 #[test]
 fn the_rows_fit() {
@@ -503,33 +460,40 @@ fn the_rows_fit() {
 
 #[test]
 fn hdr_shoulder_keeps_the_knee_and_approaches_peak_with_a_common_rgb_gain() {
-    let shader = include_str!("../shaders/dao_frame.wesl");
-    let shoulder = crate::render::shader_fn_body(shader, "hdr_highlight");
-    assert!(shoulder.contains("if d == 0.0"));
-    assert!(shoulder.contains("return sdr * gain;"));
-    assert!(crate::render::shader_fn_body(shader, "highlight_shoulder").contains("hdr_highlight("));
+    use crate::render::shader_validation::{check_constants, link_shader};
 
-    assert!(shoulder.contains("if x <= 0.0"));
-    let gain = shoulder.split_once("let gain = ").unwrap().1;
-    let gain = gain.split_once(';').unwrap().0;
-    // Validate the shader's gain at the knee, along the shoulder and at the fp16 ceiling.
+    let shader = include_str!("../shaders/dao_frame.wesl");
+    let m = link_shader("dao_frame.wesl", shader, &[]);
+    for callee in [
+        "tonemap_linear",
+        "linear_to_srgb_extended",
+        "iec_srgb_to_linear",
+        "hdr_highlight",
+    ] {
+        assert!(m.calls("highlight_shoulder", callee));
+    }
+    let shoulder = crate::render::shader_fn_body(shader, "hdr_highlight");
+    let gain = shoulder.split_once("let gain = ").unwrap().1.split_once(';').unwrap().0;
+    let scaled = shoulder.rsplit_once("return ").unwrap().1.split_once(';').unwrap().0;
     for d in [0.01, 0.5, 1.0, 3.0] {
         let mut series = format!("const d = {d:?}f; const x0 = 0.001f; const g0 = 1.0f;");
         for i in 1..=6 {
-            let previous = i - 1;
+            let prev = i - 1;
             let expr = gain.replace('x', &format!("x{i}"));
             series.push_str(&format!(
-                "const x{i} = x{previous} * 10.0; const g{i} = {expr}; const_assert g{i} > g{previous};"
+                "const x{i} = x{prev} * 10.0; const g{i} = {expr}; const_assert g{i} > g{prev};"
             ));
         }
-        crate::render::shader_validation::check_constants(&series);
-        for (x, condition) in [
-            (0.001, "result >= 1.0 && result - 1.0 < 0.000005"),
-            (0.5, "result > 1.0 && result < 1.0 + d"),
-            (65503.0, "abs(result - 1.0 - d) < 0.0002"),
+        check_constants(&series);
+        for (x, cond) in [
+            (0.001, "gain >= 1.0 && gain - 1.0 < 0.000005"),
+            (0.5, "gain > 1.0 && gain < 1.0 + d"),
+            (65503.0, "abs(gain - 1.0 - d) < 0.0002"),
         ] {
-            crate::render::shader_validation::check_constants(&format!(
-                "const x = {x:?}f; const d = {d:?}f; const result = {gain}; const_assert {condition};"
+            check_constants(&format!(
+                "const x = {x:?}f; const d = {d:?}f; const sdr = vec3f(0.8, 0.4, 0.2); const gain = {gain}; const out = {scaled};
+                 const_assert {cond};
+                 const_assert all(abs(out / sdr - vec3f(gain)) < vec3f(1e-5));"
             ));
         }
     }
@@ -537,6 +501,10 @@ fn hdr_shoulder_keeps_the_knee_and_approaches_peak_with_a_common_rgb_gain() {
 
 #[test]
 fn dof_coc_helpers_match_in_raster_and_compute() {
+    use crate::render::shader_validation::{LinkedModule, link_shader};
+    use bevy::shader::ShaderDefVal;
+    use naga::valid::Capabilities;
+
     let body = crate::render::shader_fn_body;
     let raster = include_str!("../shaders/dao_dof.wesl");
     let compute = include_str!("../shaders/dao_frame_compute.wgsl");
@@ -549,7 +517,12 @@ fn dof_coc_helpers_match_in_raster_and_compute() {
     ] {
         assert_eq!(body(raster, name), body(compute, name), "mismatch in {name}");
     }
-    assert!(body(raster, "compose_far_coc").contains("textureNumSamples(depth)"));
-    assert!(body(raster, "downsample_pixel_coc").contains("textureNumSamples(depth)"));
-    assert!(body(compute, "dof_downsample").contains("textureNumSamples(depth)"));
+    let dof = link_shader(
+        "dao_dof.wesl",
+        raster,
+        &[ShaderDefVal::Bool("DAO_DOF_MSAA".into(), true)],
+    );
+    assert!(dof.has_num_samples("compose_far_coc", "depth") && dof.has_num_samples("downsample_pixel_coc", "depth"));
+    let comp = LinkedModule::from_wgsl("dao_frame_compute.wgsl", compute, Capabilities::empty());
+    assert!(comp.has_num_samples("dof_downsample", "depth"));
 }

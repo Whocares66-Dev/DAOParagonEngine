@@ -111,7 +111,7 @@ pub(super) enum PropShapeKind {
 /// One shape of a placeable's `.phy` as its actor holds it.
 pub(super) struct PropShape {
     /// The model node it hangs under, as the file names it, where that node's actor is kinematic (a door's leaf) and
-    /// follows it ([`Ground::set_node_pose`]).
+    /// follows it ([`Ground::set_node_pose_with_dt`]).
     pub(super) follows: Option<String>,
     /// Its node's pose in the model: the `.mmh`'s rest pose, or where a kinematic node now is.
     pub(super) node: Pose,
@@ -216,7 +216,7 @@ fn shape_world_aabb(kind: &PropShapeKind, pose: Pose) -> Aabb {
 
 /// A node a placeable's kinematic shapes hang under: its name as the `.phy` gives it, the actor's name
 /// `PhysicsObject::FindActorByLooseName` (0x008398F0) compares a model node's with, and the collision scene's key for
-/// it (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
+/// it (`Collision::prop_nodes`, [`Ground::set_node_pose_with_dt`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KinematicNode {
     pub(crate) actor: String,
@@ -426,6 +426,7 @@ impl Ground {
     /// A placeable's kinematic shapes under `node` put where the node now is in the model
     /// (`Collision::set_prop_node_pose`), its boxes' trigger twins with them: a twin is a shape of its box's actor
     /// (`CreateTriggerShapes` 0x00820120), which `PhysicsActor::SetGlobalPose` (0x0081E860) moves whole.
+    #[cfg(test)]
     pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
         self.set_node_pose_with_dt(prop, node, turn, at, 0.0);
     }

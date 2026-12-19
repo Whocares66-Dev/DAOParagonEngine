@@ -105,10 +105,7 @@ mod tests {
     fn the_copys_effects_are_drawn_on_its_layer_and_restarted_when_the_rows_change() {
         let mut world = World::new();
         paragon_core::world::World::install(&mut world);
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-        world.insert_resource(Install(std::sync::Arc::new(
-            paragon_assets::Index::build(&empty, None, None).unwrap(),
-        )));
+        world.insert_resource(Install(crate::test_support::empty_install()));
         let copy = world.spawn(PaperEffectsStarted).id();
         let other = world.spawn_empty().id();
         let mut view = View::with_dressed_copy(MEMBER, copy);

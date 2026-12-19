@@ -1,17 +1,11 @@
 //! Sprite compute. Core owns particle simulation, births, and render attributes; the compute shader
 //! expands visible sprites directly into Bevy's packed mesh vertex format.
 
-// This root is loaded through a path attribute in material::effects.
-#[path = "compute/abi.rs"]
 mod abi;
-#[path = "compute/main_world.rs"]
 mod main_world;
-#[path = "compute/mesh.rs"]
 mod mesh;
-#[path = "compute/render_world.rs"]
 mod render_world;
 #[cfg(test)]
-#[path = "compute/tests.rs"]
 mod tests;
 
 use abi::GpuInput;

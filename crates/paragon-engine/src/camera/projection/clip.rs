@@ -91,10 +91,10 @@ pub struct SplitBlend(pub f32);
 /// rig's behaviours (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
 pub fn frame_update_split_blend(
     game: Res<crate::camera::GameCamera>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
+    mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     mut blend: ResMut<SplitBlend>,
 ) {
-    let mode = *mode.get();
+    let mode = mode.mode();
     let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.rig.zoom());
     if let Some(value) = paragon_core::rendering::scene_camera::frame_update_split_blend(mode, orbit_zoom)
         && blend.0 != value

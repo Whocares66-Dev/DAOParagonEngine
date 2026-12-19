@@ -68,6 +68,6 @@ fn proof_embedded_physics_precedes_external_opf() {
     assert!(embedded.add_level(&grid.collision).unwrap() > 0);
     let install = Arc::new(Index::build(&std::env::temp_dir().join("empty-physics"), None, None).unwrap());
     install.add_virtual_file("test", "dual.opf", vec![0_u8; 8]);
-    let g = Ground::prepare_with_collision_arl(&install, "dual", true, Some(&arl), Some(&grid));
+    let g = Ground::scene_with_collision_arl(&install, "dual", true, Some(&arl), Some(&grid));
     assert!(g.is_static_physics_loaded());
 }

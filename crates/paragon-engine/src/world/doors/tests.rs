@@ -196,7 +196,7 @@ fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
     let from = Vec2::new(16.0, -8.0);
     // IsLocationSafe casts through the area's scene even for an otherwise free grid cell.
     // Prepare Ishal's scene locally so the test never installs it into another world's queries.
-    let ground = Ground::prepare_with_collision(&install, &area.layout, true);
+    let ground = Ground::scene_with_collision_arl(&install, &area.layout, true, None, None);
     let spot = walker_spot(
         &install,
         &grid,

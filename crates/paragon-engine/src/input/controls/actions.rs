@@ -31,8 +31,7 @@ fn secondary_release_uses_the_pick_its_frame_began_with() {
     use crate::scripting::rules;
     use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    let install = std::sync::Arc::new(paragon_assets::Index::build(&path, None, None).unwrap());
+    let install = crate::test_support::empty_install();
     for message in [
         KeyMessage::PerformPrimaryActionUnderCursor,
         KeyMessage::PerformSecondaryActionUnderCursor,

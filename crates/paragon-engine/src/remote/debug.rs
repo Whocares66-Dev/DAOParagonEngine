@@ -115,7 +115,7 @@ pub(super) fn sight(In(params): In<Option<Value>>, ground: Option<Res<crate::mov
     let to = float3(param(params.as_ref(), "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
     let mask = param_u64(params.as_ref(), "mask").map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
     let ground = ground.ok_or_else(|| bad("no collision in this area"))?;
-    Ok(match ground.first_hit(from, to, mask) {
+    Ok(match ground.first_cast(from, to, mask) {
         None => json!({ "clear": true }),
         Some(h) => json!({
             "clear": false, "point": h.point, "distance": h.distance, "bits0": h.bits0, "room": h.room, "prop": h.prop,
@@ -355,10 +355,7 @@ pub(super) fn tutorials(
 fn pin_travel_only_clicks_active_pins_in_gui() {
     use paragon_core::world::worldmap::maps::{MapDef, PinDef};
     let mut world = World::new();
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    world.insert_resource(crate::world::level::Install(std::sync::Arc::new(
-        paragon_assets::Index::build(&empty, None, None).unwrap(),
-    )));
+    world.insert_resource(crate::world::level::Install(crate::test_support::empty_install()));
     world.init_resource::<crate::scripting::ScriptCache>();
     let w = RulesWorld::install(&mut world);
     let point = |name: &str, state| PinDef {

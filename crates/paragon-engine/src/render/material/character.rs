@@ -102,8 +102,6 @@ character_params! {
     /// mml_vHairParameters (variant 3): x the white highlight's strength, y and z the two
     /// highlights' exponents (the first's times 8), w the noise texture's scale.
     hair: Vec4,
-    /// The dynamic light, as [`DaoStaticParams::dynamic_light`].
-    dynamic_light: [Vec4; 2],
     /// g_vScatterData.
     scatter: Vec4,
     /// x g_fRimPower, y g_fBaseMultiplier.
@@ -152,7 +150,6 @@ impl Default for DaoCharacterParams {
             tint_mask,
             fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
-            dynamic_light: [Vec4::ZERO; 2],
             // Face.mat's values as the unmodified game's draw gave them (elgara-agent's capture,
             // 2026-10-19).
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),

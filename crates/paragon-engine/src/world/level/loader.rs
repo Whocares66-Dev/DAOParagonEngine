@@ -314,7 +314,7 @@ pub(super) fn build_named_chunk(file: &paragon_assets::Mesh, chunk: &str, colour
 
 pub(super) fn gpu_lamp(lamp: &LevelLamp) -> PointLight {
     PointLight {
-        position: super::bevy_space(lamp.at),
+        position: crate::coords::to_bevy(lamp.at),
         reach: lamp.radius,
         colour: lamp.colour,
     }

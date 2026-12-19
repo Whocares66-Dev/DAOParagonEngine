@@ -180,15 +180,27 @@ fn extract_water_ssr_config(
     });
 }
 
+const SSR_FALLBACK_SIZE: Extent3d = Extent3d {
+    width: 1,
+    height: 1,
+    depth_or_array_layers: 1,
+};
+
 #[derive(Resource, Default)]
 struct WaterSsrTarget {
     /// Currently allocated texture size (`None` before first allocation).
     allocated: Option<Extent3d>,
-    /// True when `allocated` holds a real full-resolution target (not the 1x1 fallback).
-    active: bool,
-    format: Option<TextureFormat>,
     texture: Option<Texture>,
     sampler: Option<Sampler>,
+}
+
+impl WaterSsrTarget {
+    const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+    /// True when `allocated` holds a real full-resolution target (not the 1x1 fallback).
+    fn active(&self) -> bool {
+        self.allocated.is_some_and(|size| size != SSR_FALLBACK_SIZE)
+    }
 }
 
 fn reset_ssr_target(mut target: ResMut<WaterSsrTarget>) {
@@ -202,26 +214,15 @@ fn allocate_water_ssr_scene(
     mut images: ResMut<RenderAssets<GpuImage>>,
 ) {
     let max_dim = device.limits().max_texture_dimension_2d.max(1);
-    let (size, active) = match config.size {
-        Some(dim) => (
-            Extent3d {
-                width: dim.x.min(max_dim).max(1),
-                height: dim.y.min(max_dim).max(1),
-                depth_or_array_layers: 1,
-            },
-            true,
-        ),
-        None => (
-            Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            false,
-        ),
+    let size = match config.size {
+        Some(dim) => Extent3d {
+            width: dim.x.min(max_dim).max(1),
+            height: dim.y.min(max_dim).max(1),
+            depth_or_array_layers: 1,
+        },
+        None => SSR_FALLBACK_SIZE,
     };
-    let format = TextureFormat::Rgba16Float;
-    if target.allocated == Some(size) && target.active == active && target.format == Some(format) {
+    if target.allocated == Some(size) {
         return;
     }
 
@@ -231,7 +232,7 @@ fn allocate_water_ssr_scene(
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format,
+        format: WaterSsrTarget::FORMAT,
         usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     };
@@ -253,8 +254,6 @@ fn allocate_water_ssr_scene(
         .clone();
     target.texture = Some(texture.clone());
     target.allocated = Some(size);
-    target.active = active;
-    target.format = Some(format);
     images.insert(
         WATER_SSR_SCENE_IMAGE.id(),
         GpuImage {
@@ -274,15 +273,18 @@ fn capture_water_ssr_scene(
     ssr_target: Res<WaterSsrTarget>,
     mut ctx: RenderContext,
 ) {
-    if !should_capture_ssr(*config, ssr_target.active) {
+    if !should_capture_ssr(*config, ssr_target.active()) {
         return;
     }
-    let (Some(dst), Some(size), Some(format)) = (&ssr_target.texture, ssr_target.allocated, ssr_target.format) else {
+    let (Some(dst), Some(size)) = (&ssr_target.texture, ssr_target.allocated) else {
         return;
     };
     let target = view.into_inner();
     let src = target.main_texture();
-    if src.size() != size || target.main_texture_format() != format || !src.usage().contains(TextureUsages::COPY_SRC) {
+    if src.size() != size
+        || target.main_texture_format() != WaterSsrTarget::FORMAT
+        || !src.usage().contains(TextureUsages::COPY_SRC)
+    {
         return;
     }
     ctx.command_encoder()

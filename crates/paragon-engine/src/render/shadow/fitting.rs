@@ -8,9 +8,10 @@ use bevy::light::{CascadeShadowConfig, Cascades, DirectionalLightShadowMap};
 use bevy::prelude::*;
 use paragon_core::rendering::shadow_partition::ViewCamera;
 
-/// Minimum sun elevation above the horizon (~12 degrees).
-/// Lifts vanilla DX9's ~55-degree clamp so low outdoor suns cast long, dramatic shadows while
-/// keeping near-horizon directions artifact-free.
+/// Minimum sun elevation above the horizon (12 degrees).
+/// Lifts vanilla DX9's 50-degree sun-angle clamp (`shadow_partition::STEEPEST = 0.6` rad, which
+/// holds low suns within ~50 degrees of vertical) so low outdoor suns cast long, dramatic shadows
+/// while keeping near-horizon directions artifact-free.
 pub(super) const MIN_SUN_ELEVATION_RAD: f32 = 12.0 * std::f32::consts::PI / 180.0;
 
 /// Maximum vertical caster height (metres) above a cascade slice used to size up-sun pullback.

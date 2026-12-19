@@ -63,13 +63,15 @@ pub(super) fn placeable_ai_updates(
     visibility: Option<Res<RoomVisibility>>,
     statics: Option<Res<Assets<DaoStatic>>>,
     characters: Option<Res<Assets<DaoCharacter>>>,
+    mut now: Local<Vec<u32>>,
 ) {
     let (Some(table), Some(areas), Some(clock), Some(mode), Some(visibility), Some(_), Some(_)) =
         (table, areas, clock, mode, visibility, statics, characters)
     else {
         return;
     };
-    let now: Vec<u32> = asked.read().map(|a| a.0).collect();
+    now.clear();
+    now.extend(asked.read().map(|a| a.0));
     // `CCPlaceable::AIUpdate` is slot 0x160 of `ClientAIMaster::Update`'s walk (0x0064A2D0), which the mode's slot +0x48
     // and the stopped byte (app +0x100, the test at 0x0064A2FC) gate, not the pause flag or a cut's hold by themselves.
     let runs = mode.runs_world() && !clock.world_clocks_stopped();

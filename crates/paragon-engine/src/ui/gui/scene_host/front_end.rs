@@ -220,8 +220,6 @@ mod tests {
 
         let tree = SharedTree::default();
         tree.lock().front_end = 3;
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
 
         let mut app = App::new();
         rules.move_into(app.world_mut());
@@ -231,7 +229,7 @@ mod tests {
                 held: false,
             })
             .insert_resource(crate::ui::video::Movies::default())
-            .insert_resource(Install(std::sync::Arc::new(install)))
+            .insert_resource(Install(crate::test_support::empty_install()))
             .init_resource::<Talks>()
             .init_resource::<CharGenState>()
             .insert_resource(ShownArea(Some(stage)))

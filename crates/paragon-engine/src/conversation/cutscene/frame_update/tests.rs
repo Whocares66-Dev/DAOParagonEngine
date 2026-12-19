@@ -19,8 +19,7 @@ use paragon_formats::cutscene::Kind;
 use paragon_formats::cutscene::{Actor, Cutscene};
 
 fn empty_install() -> std::sync::Arc<paragon_assets::Index> {
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
-    std::sync::Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap())
+    crate::test_support::empty_install()
 }
 
 #[test]

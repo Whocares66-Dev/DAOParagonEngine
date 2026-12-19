@@ -90,10 +90,10 @@ pub(crate) fn read_look(
     inputs: Res<crate::input::Inputs>,
     motion: Res<AccumulatedMouseMotion>,
     mut orbit: ResMut<Orbit>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
+    controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     camera: Option<Res<crate::camera::GameCamera>>,
 ) {
-    let camera_mode = mode.get().is_explore_or_combat();
+    let camera_mode = controller.mode().is_explore_or_combat();
     let down = |input| camera_mode && inputs.is_down(input);
     let look = down(NumberedInput::CameraControlMode);
     let pan = down(NumberedInput::CameraPanMode);
@@ -126,7 +126,6 @@ impl Pointer<'_, '_> {
         window.cursor_position()
     }
 
-    /// The pointer in the window's physical pixels, the integers the cursor axes answer (`Input::AxisPair` 0x00892670).
     /// A physical pixel as the window's logical position the camera's projection takes.
     pub fn logical(&self, x: i32, y: i32) -> Vec2 {
         Vec2::new(x as f32, y as f32) / self.scale_factor()
@@ -142,6 +141,7 @@ impl Pointer<'_, '_> {
         self.window.single().map_or(1.0, Window::scale_factor)
     }
 
+    /// The pointer in the window's physical pixels, the integers the cursor axes answer (`Input::AxisPair` 0x00892670).
     pub fn physical(&self) -> Option<IVec2> {
         let window = self.window.single().ok()?;
         #[cfg(feature = "gui")]

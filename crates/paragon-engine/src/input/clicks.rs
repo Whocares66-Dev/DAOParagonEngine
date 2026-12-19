@@ -89,12 +89,10 @@ pub(crate) fn handle(
         if !on_portrait && released_by(message, *frame.buttons).is_some_and(|button| frame.gui.took_press(button)) {
             continue;
         }
-        if message == KeyMessage::CancelAbilityTargeting {
-            // A GUI-mode aim can be canceled and an earlier click may have replaced it.
-            commands.run_system_cached(cancel_aim);
-        } else if matches!(
+        if matches!(
             message,
-            KeyMessage::PreMoveCharacterToLocation
+            KeyMessage::CancelAbilityTargeting
+                | KeyMessage::PreMoveCharacterToLocation
                 | KeyMessage::MoveCharacterToLocation
                 | KeyMessage::PerformPrimaryActionUnderCursor
                 | KeyMessage::PerformSecondaryActionUnderCursor
@@ -108,11 +106,6 @@ pub(crate) fn handle(
     }
 }
 
-fn cancel_aim(mut input: ResMut<InputState>, sounds: Res<InterfaceSounds>) {
-    let (row, column) = input.aim.cancel();
-    sounds.push(row, column);
-}
-
 /// Apply each click before the next. A click can run NSS and change the mode, selection or aim seen by later clicks.
 fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portrait: Option<u32>) {
     if !world.resource::<GameModeController>().mode().is_explore_or_combat() {
@@ -120,6 +113,10 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
     }
     let object = under.object();
     match message {
+        KeyMessage::CancelAbilityTargeting => {
+            let (row, column) = world.resource_mut::<InputState>().aim.cancel();
+            world.resource::<InterfaceSounds>().push(row, column);
+        }
         KeyMessage::PreMoveCharacterToLocation => RulesWorld::from_ecs_mut(world).pre_move_character_to_location(),
         KeyMessage::MoveCharacterToLocation => {
             let record = under.ground().map(|(at, can_move)| (at.to_array(), can_move));
@@ -216,9 +213,7 @@ pub(crate) mod tests {
             world.store_property(id, paragon_core::game::combat::HEALTH, PropertyValue::Current, 5.0);
         }
         paragon_core::game::party::membership::set_follower_state(&mut world, member, 1);
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        let install = paragon_assets::Index::build(&empty, None, None).expect("empty install index");
-        let mut app = click_app_in(world, Install(std::sync::Arc::new(install)));
+        let mut app = click_app_in(world, Install(crate::test_support::empty_install()));
         app.insert_resource(UnderCursor::Object(member));
         (app, hero, member)
     }
@@ -545,5 +540,39 @@ pub(crate) mod tests {
         app.world_mut().run_schedule(PreUpdate);
         assert_eq!(app.world().resource::<Seen>().0, Some(UnderCursor::Object(LAST)));
         assert_eq!(*app.world().resource::<UnderCursor>(), UnderCursor::Object(THIS));
+    }
+
+    /// `GameModeExplore::HandleMessage(CancelAbilityTargetingMessage)` (0x00711AC0) is registered only on explore and
+    /// combat modes (`GameModeGUI` handles `PerformAbilityMessage` by closing the screen back to explore/combat and has
+    /// no cancel handler).
+    #[test]
+    fn cancel_ability_targeting_runs_only_in_explore_or_combat() {
+        use paragon_core::gui::GameMode;
+
+        let (mut app, _, _) = click_app();
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Gui);
+        app.world_mut().write_message(KeyMessage::CancelAbilityTargeting);
+        app.world_mut().run_schedule(PreUpdate);
+        assert!(
+            app.world_mut()
+                .resource_mut::<InputState>()
+                .aim
+                .take_ended_cursor()
+                .is_none(),
+            "GUI mode must not handle CancelAbilityTargetingMessage"
+        );
+
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        app.world_mut().write_message(KeyMessage::CancelAbilityTargeting);
+        app.world_mut().run_schedule(PreUpdate);
+        assert_eq!(
+            app.world_mut().resource_mut::<InputState>().aim.take_ended_cursor(),
+            Some(paragon_core::input::cursor::STANDARD),
+            "Explore mode cancels targeting and resets the cursor to standard"
+        );
     }
 }

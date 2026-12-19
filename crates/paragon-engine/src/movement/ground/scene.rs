@@ -98,26 +98,7 @@ impl Ground {
     /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
     /// ([`super::placeable_shapes`]). Replaces [`current`].
     pub fn read(install: &Arc<Index>, level: &str) -> Self {
-        Self::read_with_collision(install, level, !std::env::var_os("PARAGON_NO_GROUND").is_some())
-    }
-
-    /// Pure CPU/IO build of a level's static physics and room visibility graph without publishing it as [`current`].
-    /// Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`] on the main thread when the
-    /// scene takes over.
-    pub(crate) fn prepare_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
-        Self::scene_with_collision_arl(install, level, collision_enabled, None, None)
-    }
-
-    /// Same as [`Self::prepare_with_collision`], reusing already-read `<level>.arl` bytes and optionally its already
-    /// parsed navigation grid and `EnvStatPhysData` so `.arl` is not read or parsed twice.
-    pub(crate) fn prepare_with_collision_arl(
-        install: &Arc<Index>,
-        level: &str,
-        collision_enabled: bool,
-        arl_bytes: Option<&[u8]>,
-        grid: Option<&paragon_assets::Grid>,
-    ) -> Self {
-        Self::scene_with_collision_arl(install, level, collision_enabled, arl_bytes, grid)
+        Self::read_with_collision(install, level, std::env::var_os("PARAGON_NO_GROUND").is_none())
     }
 
     /// Publishes this scene as [`current`].
@@ -128,7 +109,7 @@ impl Ground {
     }
 
     pub(crate) fn read_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
-        let ground = Self::prepare_with_collision(install, level, collision_enabled);
+        let ground = Self::scene_with_collision_arl(install, level, collision_enabled, None, None);
         ground.activate();
         ground
     }
@@ -146,18 +127,11 @@ impl Ground {
         new
     }
 
-    #[cfg(test)]
-    pub(super) fn scene(install: &Arc<Index>, level: &str) -> Self {
-        Self::scene_with_collision_arl(
-            install,
-            level,
-            std::env::var_os("PARAGON_NO_GROUND").is_none(),
-            None,
-            None,
-        )
-    }
-
-    fn scene_with_collision_arl(
+    /// Pure CPU/IO build of a level's static physics and room visibility graph without publishing it as [`current`],
+    /// optionally reusing already-read `<level>.arl` bytes and its parsed navigation grid/`EnvStatPhysData` so `.arl`
+    /// is not read or parsed twice. Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`]
+    /// on the main thread when the scene takes over.
+    pub(crate) fn scene_with_collision_arl(
         install: &Arc<Index>,
         level: &str,
         collision_enabled: bool,

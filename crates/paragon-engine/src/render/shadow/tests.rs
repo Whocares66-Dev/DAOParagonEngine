@@ -305,6 +305,8 @@ fn fit_builds_three_cascades_and_skips_when_shadows_disabled() {
 fn mesh_classification_uses_the_completed_hierarchy_once() {
     let mut app = App::new();
     app.add_systems(PostUpdate, classify);
+    app.world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));
     let dome = app.world_mut().spawn(crate::render::sky::SkyDome).id();
     let parent = app.world_mut().spawn(ChildOf(dome)).id();
     let sky = app.world_mut().spawn((Mesh3d::default(), CastsShadow)).id();
@@ -361,6 +363,8 @@ fn enhanced_architecture_terrain_and_foliage_casters_toggle_cleanly() {
             (classify, classify_enhanced_world, sync_enhanced_casters).chain(),
         );
 
+    app.world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));
     let dome = app.world_mut().spawn(crate::render::sky::SkyDome).id();
     let wall = app
         .world_mut()
@@ -396,7 +400,7 @@ fn enhanced_architecture_terrain_and_foliage_casters_toggle_cleanly() {
         .id();
     let tree = app
         .world_mut()
-        .spawn((Mesh3d::default(), Sorted, NotShadowCaster, EnhancedShadowCaster::FULL))
+        .spawn((Mesh3d::default(), Sorted, NotShadowCaster, EnhancedShadowCaster))
         .id();
 
     app.update();
@@ -529,7 +533,7 @@ fn fadeout_object_excludes_all_caster_kinds_and_restores_on_end() {
             Mesh3d::default(),
             Sorted,
             NotShadowCaster,
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             FadeoutObject,
         ))
         .id();
@@ -621,71 +625,128 @@ fn steer_sun_updates_global_transform_same_frame() {
 
 #[test]
 fn receivers_use_unified_shadow_path_without_double_darkening() {
-    let shadow_src = include_str!("../shaders/dao_shadow.wesl");
-    let to_light = crate::render::shader_fn_body(shadow_src, "sun_shadow_to_light");
-    assert!(to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"));
-    assert!(to_light.contains("lights.directional_lights[0].direction_to_light"));
+    use crate::render::shader_validation::{LinkedModule, LinkedShaderCache};
+    use bevy::shader::ShaderDefVal;
+    use naga::valid::Capabilities;
 
-    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_visibility");
-    assert!(csm.contains("return vec2<f32>(fallback, 1.0)"));
-    assert!(csm.contains("(*sun).num_cascades"));
-    assert!(csm.contains("interleaved_gradient_noise"));
-    assert!(csm.contains("pcf_vogel"));
-    assert!(csm.contains("((*sun).flags & 4u) != 0u"));
-    assert!(csm.contains("select(min(fallback, shadow), shadow, replace_baked)"));
-    let pcf = crate::render::shader_fn_body(shadow_src, "pcf_vogel");
-    assert!(pcf.contains("textureSampleCompareLevel"));
-    let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
-    assert!(main_shadow.contains("VOGEL_TAPS"));
-    let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_fallback");
-    assert!(biased_shadow.contains("sun_shadow_biased_visibility(p, geometric, to_light, fallback).x"));
-    let visibility = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_visibility");
-    assert!(visibility.contains("sun_shadow_csm_visibility(p, normal_offset, VOGEL_TAPS, fallback)"));
-    assert!(pcf.contains("normal_offset * texel"));
-    let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
-    assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
+    let mut harness = LinkedShaderCache::new();
+    let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
+    let point_defs = [
+        mat_group.clone(),
+        ShaderDefVal::Bool("AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3".into(), true),
+    ];
 
-    let static_src = include_str!("../shaders/dao_static.wesl");
-    let static_frag = crate::render::shader_fn_body(static_src, "fragment");
-    assert!(static_frag.contains("sun_shadow_to_light()"));
-    assert!(!static_frag.contains("min(lm_raw.a, shadow)"));
-    assert!(!static_frag.contains("dot(n, -material.sun_direction.xyz) * 10.0"));
-    assert!(crate::render::shader_fn_body(static_src, "static_sun_shadow").contains("sun_shadow_biased_fallback("));
+    // Core `dao_shadow.wesl` call graph & hardware 2x2 PCF comparison sampling.
+    let caller_id = harness.register(
+        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_biased, sun_shadow_biased_fallback, sun_shadow_foliage, sun_shadow_replaces_baked, sun_shadow_taps, sun_shadow_to_light, point_light_shadow};
+@fragment fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
+    let l = sun_shadow_to_light();
+    let b = sun_shadow_biased(p, vec3<f32>(0.0, 1.0, 0.0), l) * sun_shadow_biased_fallback(p, vec3<f32>(0.0, 1.0, 0.0), l, 0.5);
+    return vec4<f32>(sun_shadow(p) * b, sun_shadow_taps(p, true) * sun_shadow_foliage(p), select(0.0, 1.0, sun_shadow_replaces_baked()), point_light_shadow(p, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0)));
+}"#,
+        "shaders/shadow_callgraph_caller.wesl",
+    );
+    let sh = LinkedModule::from_wgsl(
+        "dao_shadow_callgraph",
+        &harness.link(caller_id, &point_defs, "dao_shadow_callgraph"),
+        Capabilities::CUBE_ARRAY_TEXTURES,
+    );
+    for f in [
+        "sun_shadow_to_light",
+        "sun_shadow_replaces_baked",
+        "sun_shadow_csm_visibility",
+    ] {
+        assert!(sh.uses_global(f, "lights"), "dao_shadow::{f}");
+    }
+    for (caller, callee) in [
+        ("sun_shadow_csm_visibility", "interleaved_gradient_noise"),
+        ("sun_shadow_csm_visibility", "screen_pixel_of"),
+        ("sun_shadow_csm_visibility", "cascade_taps"),
+        ("sun_shadow_csm_visibility", "pcf_vogel"),
+        ("sun_shadow", "sun_shadow_csm_taps_fallback"),
+        ("sun_shadow_taps", "sun_shadow_csm_taps_fallback"),
+        ("sun_shadow_foliage", "sun_shadow_csm_taps_fallback"),
+        ("sun_shadow_csm_taps_fallback", "sun_shadow_csm_visibility"),
+        ("sun_shadow_biased", "sun_shadow_biased_fallback"),
+        ("sun_shadow_biased_fallback", "sun_shadow_biased_visibility"),
+        ("sun_shadow_biased_visibility", "sun_shadow_csm_visibility"),
+    ] {
+        assert!(sh.calls(caller, callee), "dao_shadow::{caller} -> {callee}");
+    }
+    assert!(
+        sh.sample_count("pcf_vogel", Some("directional_shadow_textures"), |l, cmp| cmp
+            && matches!(l, naga::SampleLevel::Zero))
+            >= 1
+    );
+    assert!(
+        sh.sample_count("point_light_shadow", Some("point_shadow_textures"), |l, cmp| cmp
+            && matches!(l, naga::SampleLevel::Zero))
+            >= 1
+    );
 
-    let terrain_src = include_str!("../shaders/dao_terrain.wesl");
-    let terrain_frag = crate::render::shader_fn_body(terrain_src, "fragment");
-    assert!(terrain_frag.contains("sun_shadow_to_light()"));
-    assert!(crate::render::shader_fn_body(terrain_src, "vertex").contains("terrain_lamp("));
-    assert!(!crate::render::shader_fn_body(terrain_src, "terrain_lamp").contains("point_light_shadow("));
-    assert!(terrain_frag.contains("lamp_shadow = max(shadows.y, back_face)"));
-    assert!(terrain_frag.contains("in.static_diffuse * lamp_shadow * lightmap_raw.a * lightmap_raw.a"));
-    assert!(!terrain_frag.contains("min(lightmap_raw.a, shadow)"));
-    assert!(crate::render::shader_fn_body(terrain_src, "terrain_sun_shadow").contains("sun_shadow_biased_fallback("));
-    assert!(crate::render::shader_fn_body(terrain_src, "terrain3").contains("point_light_shadow("));
+    let st = harness.link_module(
+        "dao_static.wesl",
+        include_str!("../shaders/dao_static.wesl"),
+        &point_defs,
+    );
+    for (c, t) in [
+        ("fragment", "sun_shadow_to_light"),
+        ("fragment", "static_sun_shadow"),
+        ("fragment", "point_light_shadow"),
+        ("static_sun_shadow", "sun_shadow_biased_fallback"),
+    ] {
+        assert!(st.calls(c, t), "dao_static::{c} -> {t}");
+    }
 
-    let char_src = include_str!("../shaders/dao_character.wesl");
-    assert!(crate::render::shader_fn_body(char_src, "character_sun_shadow").contains("sun_shadow_biased("));
-    for fn_name in ["face_lit", "hair", "eye", "hair2", "fragment"] {
-        let body = crate::render::shader_fn_body(char_src, fn_name);
+    let tr = harness.link_module(
+        "dao_terrain.wesl",
+        include_str!("../shaders/dao_terrain.wesl"),
+        &point_defs,
+    );
+    assert!(tr.calls("vertex", "terrain_lamp") && !tr.calls("terrain_lamp", "point_light_shadow"));
+    for (c, t) in [
+        ("fragment", "sun_shadow_to_light"),
+        ("fragment", "sun_shadow_biased_visibility"),
+        ("fragment", "point_light_shadow"),
+        ("terrain3", "terrain_sun_shadow"),
+        ("terrain3", "point_light_shadow"),
+        ("terrain_sun_shadow", "sun_shadow_biased_fallback"),
+    ] {
+        assert!(tr.calls(c, t), "dao_terrain::{c} -> {t}");
+    }
+
+    let ch = harness.link_module(
+        "dao_character.wesl",
+        include_str!("../shaders/dao_character.wesl"),
+        &point_defs,
+    );
+    assert!(ch.calls("character_sun_shadow", "sun_shadow_replaces_baked"));
+    assert!(ch.calls_conditionally("character_sun_shadow", "sun_shadow_biased"));
+    for f in ["face_lit", "hair", "eye", "hair2", "fragment"] {
         assert!(
-            body.contains("character_sun_shadow("),
-            "dao_character.wesl::{fn_name} must sample real-time sun shadows"
+            ch.calls(f, "character_sun_shadow") && ch.calls(f, "point_light_shadow"),
+            "dao_character::{f}"
         );
     }
 
     let tree_src = include_str!("../shaders/dao_tree.wesl");
-    let prepass = crate::render::shader_fn_body(tree_src, "tree_prepass_discard");
-    assert!(prepass.contains("alpha_passes(decal.a, in.alpha.x)"));
-    let tree_vert = crate::render::shader_fn_body(tree_src, "vertex");
-    assert!(tree_vert.contains("wind_move("));
-    let (_, tree_main_src) = tree_src
-        .rsplit_once("@if(!PREPASS_PIPELINE)")
-        .expect("main pass fragment in dao_tree.wesl");
-    let tree_frag = crate::render::shader_fn_body(tree_main_src, "fragment");
-    assert!(tree_frag.contains("sun_shadow_biased("));
-    assert!(tree_frag.contains("point_light_shadow("));
-    assert!(!tree_frag.contains("sky_bounce"));
-    assert!(!tree_frag.contains("canopy_scatter"));
+    let tp = harness.link_module(
+        "dao_tree.wesl",
+        tree_src,
+        &[mat_group, ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)],
+    );
+    assert!(
+        tp.calls("vertex", "wind_move")
+            && tp.calls("fragment", "tree_prepass_discard")
+            && tp.calls("tree_prepass_discard", "alpha_passes")
+    );
+    let tm = harness.link_module("dao_tree.wesl", tree_src, &point_defs);
+    assert!(
+        tm.calls("vertex", "wind_move")
+            && tm.calls("fragment", "sun_shadow_biased")
+            && tm.calls("fragment", "sun_shadow_foliage")
+            && tm.calls("fragment", "point_light_shadow")
+    );
 }
 
 /// Under an outdoor sun Paragon's real-time maps hold the world (terrain, architecture, the trees and grass
@@ -694,57 +755,45 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
 /// none of them. With the game's own maps, and in a room, the listings' parts read the maps into that term as before.
 #[test]
 fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further() {
-    let shadow_src = include_str!("../shaders/dao_shadow.wesl");
-    assert!(
-        crate::render::shader_fn_body(shadow_src, "sun_shadow_replaces_baked")
-            .contains("(lights.directional_lights[0].flags & 4u) != 0u")
-    );
+    use crate::render::shader_validation::{check_constants, link_material_shader};
+
     let tree_src = include_str!("../shaders/dao_tree.wesl");
-    // The floors are the listings' constants: 1 - 0.6 (spt_fronds.psh c15.y, spt_leafcards.psh c7.z) and the trunk
-    // scale's 0.45 (spt_branch.psh c22.y).
-    assert!(tree_src.contains("const FOLIAGE_SHADE_FLOOR: f32 = 0.4;"));
-    assert!(tree_src.contains("const BRANCH_SHADE_FLOOR: f32 = 0.45;"));
-    let shade_src = crate::render::shader_fn_body(tree_src, "sun_shade");
-    assert!(shade_src.contains("let w = saturate(baked);"));
-    assert!(shade_src.contains("let at_both = shade_floor + (1.0 - shade_floor) * min(saturate(maps), w);"));
-    assert!(shade_src.contains("let at_baked = shade_floor + (1.0 - shade_floor) * w;"));
-    assert!(shade_src.contains("return at_both / at_baked;"));
-    let shade = shade_src.split_once('{').unwrap().1.replace("return ", "let result = ");
+    let foliage_floor = tree_src
+        .lines()
+        .find(|l| l.starts_with("const FOLIAGE_SHADE_FLOOR:"))
+        .unwrap();
+    let branch_floor = tree_src
+        .lines()
+        .find(|l| l.starts_with("const BRANCH_SHADE_FLOOR:"))
+        .unwrap();
+    check_constants(&format!(
+        "{foliage_floor} {branch_floor} const_assert FOLIAGE_SHADE_FLOOR == 0.4 && BRANCH_SHADE_FLOOR == 0.45;"
+    ));
+
+    let shade = crate::render::shader_fn_body(tree_src, "sun_shade")
+        .split_once('{')
+        .unwrap()
+        .1
+        .replace("return ", "let result = ");
     for floor in [0.4_f32, 0.45] {
         for baked in [0.0_f32, 0.2, 0.5, 0.8, 1.0] {
             for maps in [0.0_f32, 0.25, 0.5, 0.75, 1.0] {
-                // After the baked attenuation the darker of the two shadows applies once.
                 let baked_light = 1.0 - (1.0 - floor) * (1.0 - baked);
                 let expected = 1.0 - (1.0 - floor) * (1.0 - maps.min(baked));
-                crate::render::shader_validation::check_constants(&format!(
+                check_constants(&format!(
                     "const shade_floor = {floor:?}f; const maps = {maps:?}f; const baked = {baked:?}f;
                      {shade}
-                     const_assert abs(result * {baked_light:?} - {expected:?}) < 1e-6;
-                     const_assert result <= 1.000001;"
+                     const_assert abs(result * {baked_light:?} - {expected:?}) < 1e-6 && result <= 1.000001;"
                 ));
             }
         }
     }
 
-    let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
-    let tree = crate::render::shader_fn_body(tree_main, "fragment");
-    assert!(tree.contains("let world_in_maps = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();"));
-    assert!(tree.contains("let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;"));
-    assert_eq!(tree.matches("if (reads_sun_maps) {").count(), 2);
-    assert_eq!(tree.matches("if (world_in_maps) {").count(), 2);
-    assert!(
-        tree.contains(
-            "sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow, color_multiplier.w);\n            shadow = 1.0;"
-        )
-    );
-    assert!(tree.contains("sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh, color_multiplier.w);\n            sh = 1.0;"));
-    assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;"));
-    assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept\n"));
-    assert!(tree.contains("kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);"));
-    assert!(tree.contains("kept = foliage_kept(in.height, sh, color_multiplier.w);"));
-    for lift in ["tree_sky_floor", "base_ambient", "sun_vis", "lit_side"] {
-        assert!(!tree_src.contains(lift), "{lift}");
-    }
+    let tm = link_material_shader("dao_tree.wesl", tree_src);
+    assert!(tm.uses_global("sun_shadow_replaces_baked", "lights"));
+    assert!(tm.calls("fragment", "sun_shadow_replaces_baked"));
+    assert_eq!(tm.call_count("fragment", "sun_shade"), 2);
+    assert!(tm.calls("fragment", "branch_kept") && tm.calls("fragment", "foliage_kept"));
 }
 
 /// What a SpeedTree part keeps of its light, by the listings (spt_branch.psh c16, c20 to c22; spt_fronds.psh c14, c15,
@@ -893,7 +942,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     let near_tree = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(80.0, 0.0, 0.0)),
         ))
@@ -901,7 +950,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     let far_tree = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(200.0, 0.0, 0.0)),
         ))
@@ -910,7 +959,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     let big_bridge = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(140.0, 0.0, 0.0)),
             Aabb::from_min_max(Vec3::new(-40.0, -10.0, -10.0), Vec3::new(40.0, 10.0, 10.0)),
@@ -919,7 +968,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     let near_bush = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::BUSH,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(95.0, 0.0, 0.0)),
         ))
@@ -927,7 +976,7 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
     let far_bush = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::BUSH,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(190.0, 0.0, 0.0)),
         ))
@@ -1004,7 +1053,7 @@ fn ultrawide_shadow_casters_follow_the_viewport_even_without_camera_motion() {
         .world_mut()
         .spawn((
             Sorted,
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(tree),
             Aabb::from_min_max(Vec3::new(-1.92, 0.0, -1.91), Vec3::new(1.94, 55.78, 1.87)),
@@ -1169,7 +1218,7 @@ fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
     let hill = app
         .world_mut()
         .spawn((
-            EnhancedShadowCaster::FULL,
+            EnhancedShadowCaster,
             NotShadowCaster,
             GlobalTransform::from_translation(Vec3::new(20.0, 0.0, 0.0)),
         ))

@@ -34,7 +34,6 @@ use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarge
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 const SHAFTS_FORMAT: TextureFormat = TextureFormat::R16Float;
 /// Minimum `dot(camera_forward, to_sun)` before shafts activate (smoothly faded to avoid pops).
@@ -66,12 +65,6 @@ pub(crate) struct SunShaftsUniform {
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// Resolution-adaptive extent for the radial march scratch target:
-/// full-resolution up to 1080p (`<= 1920x1080`), half-resolution above 1080p.
-pub(crate) fn march_extent(size: Extent3d) -> Extent3d {
-    crate::render::post_scratch_extent(size)
 }
 
 /// Reversed-Z depth threshold at or below which a sample is treated as unoccluded sky.
@@ -160,7 +153,7 @@ pub(crate) fn sun_shafts_uniform(
     let proj_c22 = clip_from_view.z_axis.z;
     let proj_c32 = clip_from_view.w_axis.z;
 
-    let march = march_extent(size);
+    let march = crate::render::post_scratch_extent(size);
     let aspect = (viewport.z.max(1) as f32) / (viewport.w.max(1) as f32);
     let scaled_color = tint * (intensity * visibility);
 
@@ -229,7 +222,6 @@ pub(crate) struct SunShaftsPipelines {
     shader: Handle<Shader>,
     vertex: bevy::render::render_resource::VertexState,
     variants: HashMap<(TextureFormat, bool), SunShaftsPipelineIds>,
-    depth_cache: Mutex<Option<(TextureId, TextureView)>>,
 }
 
 impl SunShaftsPipelines {
@@ -297,7 +289,6 @@ fn init_sun_shafts_pipelines(
         shader: assets.load("embedded://paragon_engine/render/shaders/dao_sun_shafts.wesl"),
         vertex: fullscreen.to_vertex_state(),
         variants: HashMap::new(),
-        depth_cache: Mutex::new(None),
     });
 }
 
@@ -382,7 +373,6 @@ fn prepare_sun_shafts_resources(
     area_look: Option<Res<AreaLook>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    pipelines: Res<SunShaftsPipelines>,
     mut scratch: ResMut<SunShaftsScratch>,
     views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
@@ -395,7 +385,6 @@ fn prepare_sun_shafts_resources(
     else {
         scratch.shaft_tex = None;
         scratch.half_size = None;
-        *pipelines.depth_cache.lock().unwrap() = None;
         return;
     };
     let size = target.main_texture().size();
@@ -410,7 +399,7 @@ fn prepare_sun_shafts_resources(
     ) else {
         return;
     };
-    let march = march_extent(size);
+    let march = crate::render::post_scratch_extent(size);
     if scratch.half_size != Some(march) {
         scratch.shaft_tex = Some(create_scratch_target(&device, march));
         scratch.half_size = Some(march);
@@ -425,12 +414,14 @@ type SunShaftsView<'w, 's> =
 
 #[derive(Default)]
 pub(crate) struct SunShaftsBindGroups {
+    depth_cache: Option<(TextureId, TextureView)>,
     march: CachedBindGroup<(bool, TextureViewId, BufferId)>,
     composite: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
 }
 
 impl SunShaftsBindGroups {
     fn clear(&mut self) {
+        self.depth_cache = None;
         self.march.clear();
         self.composite.clear();
     }
@@ -471,30 +462,29 @@ pub(crate) fn sun_shafts_pass(
         return;
     };
 
-    let depth_view = {
-        let mut guard = pipelines.depth_cache.lock().expect("sun shafts depth cache");
-        let id = depth_tex.id();
-        if !guard.as_ref().is_some_and(|(cached_id, _)| *cached_id == id) {
+    let bgs = &mut *bind_groups;
+    let id = depth_tex.id();
+    let depth_view = match &mut bgs.depth_cache {
+        Some((cached_id, view)) if *cached_id == id => &*view,
+        slot => {
             let created = depth_tex.create_view(&TextureViewDescriptor {
                 label: Some("dao_sun_shafts_depth"),
                 aspect: TextureAspect::DepthOnly,
                 ..default()
             });
-            *guard = Some((id, created));
+            &slot.insert((id, created)).1
         }
-        guard.as_ref().expect("sun shafts depth view cached").1.clone()
     };
 
     let layouts = pipelines.layouts(multisampled);
     let device = ctx.render_device();
     let depth_id = depth_view.id();
-    let bgs = &mut *bind_groups;
 
     let march_bg = bgs.march.get_or_create((multisampled, depth_id, uniform_id), || {
         device.create_bind_group(
             "dao_sun_shafts_march_bg",
             &cache.get_bind_group_layout(&layouts.march),
-            &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
+            &BindGroupEntries::sequential((depth_view, uniform_binding.clone())),
         )
     });
     let composite_bg = bgs
@@ -504,7 +494,7 @@ pub(crate) fn sun_shafts_pass(
                 "dao_sun_shafts_composite_bg",
                 &cache.get_bind_group_layout(&layouts.composite),
                 &BindGroupEntries::sequential((
-                    &depth_view,
+                    depth_view,
                     uniform_binding,
                     &shaft_tex.view,
                     &pipelines.linear_sampler,

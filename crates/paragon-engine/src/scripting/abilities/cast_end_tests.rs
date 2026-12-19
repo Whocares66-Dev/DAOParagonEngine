@@ -705,11 +705,9 @@ fn own_cast_event7_preserves_per_hit_not_left() {
     use paragon_formats::gff4::{LIST, Type};
     use paragon_formats::gff4_writer::{FieldSpec, Writer};
 
-    let Some(game) = crate::test_support::game() else {
+    let Some(install) = crate::test_support::install() else {
         return;
     };
-    // A private index so the virtual event track never affects other tests.
-    let install = paragon_assets::Index::build_for_campaign(&game, None, None, "Single Player").unwrap();
     let tree = crate::world::level::ClipTree {
         appearance: 12,
         gender: 1,
@@ -734,7 +732,9 @@ fn own_cast_event7_preserves_per_hit_not_left() {
             track.u32(event, 4017, kind);
             track.string(event, 4019, text);
         }
-        install.add_virtual_file("test", &format!("{stem}.evt"), track.save());
+        // Keep the synthetic virtual event track isolated from the shared game index.
+        let evt_install = crate::test_support::fresh_empty_install();
+        evt_install.add_virtual_file("test", &format!("{stem}.evt"), track.save());
         let mut world = World::default();
         let (caster, target, mut state) = casting(&mut world);
         state.phase = CastPhase::Stance;
@@ -745,7 +745,7 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         hosted(&mut world, &install, |f, host| {
             host.body.tree = Some(tree);
             state.cast_run(&mut f.game, host, caster, 0, &mut 0);
-            let track = clip_events(&install, &file).unwrap();
+            let track = clip_events(&evt_install, &file).unwrap();
             assert!(due(f.game.world).is_empty(), "cast setup did not raise a timed hit");
             for mark in track.iter().filter(|m| matches!(m.id, 7 | 9 | 10)) {
                 hand_out_mark(&mut f.game, caster, &file, mark);

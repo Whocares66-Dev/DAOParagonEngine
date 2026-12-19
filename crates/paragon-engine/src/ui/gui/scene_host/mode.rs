@@ -87,11 +87,9 @@ fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
     let mut app = App::new();
     let tree = SharedTree::default();
     tree.lock().front_end = 2;
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
     app.insert_resource(tree.clone())
-        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
         .init_resource::<crate::conversation::dialogue::talks::Talks>()
         .add_systems(
             Update,

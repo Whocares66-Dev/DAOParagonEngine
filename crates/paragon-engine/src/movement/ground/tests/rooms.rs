@@ -450,7 +450,7 @@ fn a_buried_archer_has_no_room_or_visibility_in_lak405d() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let ground = Ground::prepare_with_collision(&install, "lak405d", true);
+    let ground = Ground::scene_with_collision_arl(&install, "lak405d", true, None, None);
     let (mut w, hero, archer) = two();
     let floor = CoreVec3::new(-89.9958, 294.99384, 25.060686);
     w.place_mut(hero).unwrap().position = floor;

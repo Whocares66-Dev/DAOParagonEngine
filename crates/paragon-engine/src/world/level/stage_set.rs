@@ -15,7 +15,7 @@ use crate::world::level::loader::{read_rooms_with, room_id, room_ids};
 #[cfg(feature = "gui")]
 use crate::world::level::prepared::ModelChunkFlags;
 #[cfg(feature = "gui")]
-use crate::world::level::{Install, MaterialDefinitions, bevy_space};
+use crate::world::level::{Install, MaterialDefinitions};
 #[cfg(feature = "gui")]
 use bevy::platform::collections::HashMap;
 #[cfg(feature = "gui")]
@@ -125,7 +125,13 @@ pub(crate) fn spawn_stage_set(
             StageSet {
                 fills: fills
                     .iter()
-                    .map(|f| (bevy_space(f.at + offset), f.radius, sanitize_authored_rgb(f.colour)))
+                    .map(|f| {
+                        (
+                            crate::coords::to_bevy(f.at + offset),
+                            f.radius,
+                            sanitize_authored_rgb(f.colour),
+                        )
+                    })
                     .collect(),
                 ambient: sanitize_authored_rgb(ambient),
                 effects,
@@ -139,7 +145,7 @@ pub(crate) fn spawn_stage_set(
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(|lamp| {
         let mut light = draw_lamp(lamp);
-        light.position = bevy_space(lamp.at + offset);
+        light.position = crate::coords::to_bevy(lamp.at + offset);
         light
     }));
     loader.first_scene_light = Some(first_scene_light);

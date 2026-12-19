@@ -299,10 +299,14 @@ pub(super) fn tree_levels(
     }
 }
 
-/// Updates each billboard material's `sun_color.w` from [`billboard_weight`] when the inputs may have changed.
+/// Updates each billboard material's `sun_color.w` from [`billboard_weight`] when the camera direction
+/// changes or new tree materials are added (ignoring `AssetEvent::Modified` so our own `get_mut` does
+/// not trigger a redundant full scan on the next frame).
 pub(super) fn tree_billboard_light(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     mut materials: ResMut<Assets<DaoTree>>,
+    events: Option<Res<Messages<AssetEvent<DaoTree>>>>,
+    mut event_cursor: Local<bevy::ecs::message::MessageCursor<AssetEvent<DaoTree>>>,
     mut last_back: Local<Option<Vec2>>,
     mut stale: Local<Vec<(AssetId<DaoTree>, f32)>>,
 ) {
@@ -311,21 +315,32 @@ pub(super) fn tree_billboard_light(
     };
     // Bevy's (x, y, z) is the game's (x, -z, y), the game being Z up; the material's sun_direction is the way the
     // light travels, the game's L toward the sun, and SetCameraAndLodFactor (0x0052E8F0) passes view.row2 = -forward.
-    let to_game = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
     let back = -*camera.forward();
-    // Only the horizontal components enter billboard_weight. A material can change even with a still camera.
+    // Only the horizontal components enter billboard_weight. Drain all events so Added events do not leak across frames.
     let horizontal = back.xz();
-    if *last_back == Some(horizontal) && !materials.is_changed() {
+    let material_added = events.as_deref().map_or_else(
+        || materials.is_changed(),
+        |events| {
+            let mut added = false;
+            for event in event_cursor.read(events) {
+                if matches!(event, AssetEvent::Added { .. }) {
+                    added = true;
+                }
+            }
+            added
+        },
+    );
+    if *last_back == Some(horizontal) && !material_added {
         return;
     }
     *last_back = Some(horizontal);
-    let back = to_game(back).core();
+    let back = crate::coords::to_game(back).core();
     stale.extend(
         materials
             .iter()
             .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
             .filter_map(|(id, m)| {
-                let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), back);
+                let weight = billboard_weight((-crate::coords::to_game(m.params.sun_direction.xyz())).core(), back);
                 ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
             }),
     );

@@ -421,9 +421,8 @@ mod tests {
     use super::super::*;
 
     fn hook() -> Hook {
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
         Hook {
-            install: Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap()),
+            install: crate::test_support::empty_install(),
             talks: Talks::default(),
             tree: SharedTree::default(),
             calls: Arc::default(),

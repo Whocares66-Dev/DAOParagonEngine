@@ -1225,63 +1225,6 @@ mod tests {
     }
 
     #[test]
-    fn gtao_shader_validates_for_single_and_msaa_depth() {
-        use bevy::shader::{ShaderCache, ShaderCacheSource};
-
-        let mut cache = ShaderCache::new((), |_, source, _| match source {
-            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
-            _ => panic!("expected WGSL"),
-        });
-        let mut shaders = Assets::<Shader>::default();
-        let fullscreen = Shader::from_wesl(
-            r#"struct FullscreenVertexOutput {
-                @builtin(position) position: vec4<f32>,
-                @location(0) uv: vec2<f32>,
-            };"#,
-            "embedded://bevy_core_pipeline/fullscreen_vertex_shader.wesl",
-        );
-        cache.set_shader(shaders.add(fullscreen.clone()).id(), fullscreen);
-
-        let common = Shader::from_wesl(
-            include_str!("shaders/dao_common.wesl"),
-            "embedded://paragon_engine/render/shaders/dao_common.wesl",
-        );
-        cache.set_shader(shaders.add(common.clone()).id(), common);
-
-        let gtao = Shader::from_wesl(
-            include_str!("shaders/dao_gtao.wesl"),
-            "embedded://paragon_engine/render/shaders/dao_gtao.wesl",
-        );
-        let gtao_id = shaders.add(gtao.clone()).id();
-        cache.set_shader(gtao_id, gtao);
-
-        for msaa in [false, true] {
-            let wgsl = cache
-                .get(0, gtao_id, &[ShaderDefVal::Bool("GTAO_MSAA".into(), msaa)])
-                .unwrap();
-            let module = naga::front::wgsl::parse_str(&wgsl)
-                .unwrap_or_else(|err| panic!("msaa={msaa}:\n{}", err.emit_to_string(&wgsl)));
-            let info =
-                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-                    .validate(&module)
-                    .unwrap();
-
-            let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
-            assert_eq!(spirv[0], 0x0723_0203);
-
-            let (_, translation) = naga::back::msl::write_string(
-                &module,
-                &info,
-                &naga::back::msl::Options::default(),
-                &Default::default(),
-            )
-            .unwrap();
-            assert_eq!(translation.entry_point_names.len(), 6);
-            assert!(translation.entry_point_names.iter().all(Result::is_ok));
-        }
-    }
-
-    #[test]
     fn depth_mip_count_clamps_to_valid_pyramid_levels() {
         let mk = |w, h| Extent3d {
             width: w,

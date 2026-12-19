@@ -217,14 +217,8 @@ fn on_screen(cameras: &mut FollowCamera, world: &ScriptWorld, at: paragon_core::
     let Some((camera, eye)) = cameras.iter(world.ecs()).find(|(c, _)| c.is_active) else {
         return false;
     };
-    camera.physical_viewport_size().is_some_and(|size| {
-        crate::camera::projection::is_object_on_screen(
-            camera,
-            eye,
-            size.as_vec2(),
-            crate::coords::to_bevy(at.glam()),
-            [0.0; 2],
-        )
+    camera.logical_viewport_size().is_some_and(|size| {
+        crate::camera::projection::is_object_on_screen(camera, eye, size, crate::coords::to_bevy(at.glam()), [0.0; 2])
     })
 }
 

@@ -5,6 +5,7 @@
 //! asks core to update it and to fill it, and draws what core gives back.
 
 mod blueprint;
+pub(crate) mod compute;
 pub(crate) mod fill;
 pub(crate) mod mesh_particles;
 mod scene;
@@ -12,11 +13,12 @@ mod simulation;
 pub(crate) mod splats;
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::effects::{DaoVfxMesh, compute::GpuVfx};
+use crate::render::material::effects::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME, DaoVfxMesh};
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
+use compute::GpuVfx;
 use paragon_core::rendering::emitter::sim::Frame;
 
 pub(crate) use blueprint::resolve_target;
@@ -61,7 +63,6 @@ pub(crate) struct EmitterSim {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) scratch: fill::QuadScratch,
     pub(crate) splat_scratch: splats::SplatScratch,
-    /// Per-frame `(Frame, lod_reach)` computed by the parallel simulation pass and consumed by the draw pass.
     /// Per-frame simulation payload prepared in Phase 1 and consumed serially in Phase 2
     /// (`frame`, LOD reach, and the emitter node's level-space origin for stable transparent sorting).
     pub(crate) pending_frame: Option<(Frame, f32, Vec3)>,

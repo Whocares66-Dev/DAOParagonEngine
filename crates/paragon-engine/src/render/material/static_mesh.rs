@@ -233,6 +233,20 @@ impl<const STRIDE: usize> StorageRows<STRIDE> {
         start
     }
 
+    fn write_at(&mut self, start: u32, rows: impl ExactSizeIterator<Item = [u8; STRIDE]>) {
+        let count = u32::try_from(rows.len()).expect("storage row count fits u32");
+        if count == 0 {
+            return;
+        }
+        let end = start.checked_add(count).expect("storage row offset fits u32");
+        assert!(end <= self.len, "storage row write out of range");
+        let dst = &mut self.bytes[start as usize * STRIDE..end as usize * STRIDE];
+        for (slot, row) in dst.as_chunks_mut::<STRIDE>().0.iter_mut().zip(rows) {
+            slot.copy_from_slice(&row);
+        }
+        self.dirty = true;
+    }
+
     fn reset(&mut self, min_rows: usize) {
         self.bytes.resize(min_rows * STRIDE, 0);
         self.bytes.fill(0);
@@ -357,6 +371,7 @@ impl RowUpdates {
 pub struct SceneLights {
     rows: StorageRows<{ SceneLight::BYTES }>,
     updates: RowUpdates,
+    generation: u64,
 }
 
 impl Default for SceneLights {
@@ -364,6 +379,7 @@ impl Default for SceneLights {
         Self {
             rows: StorageRows::new(1),
             updates: RowUpdates::new(SceneLight::BYTES),
+            generation: 0,
         }
     }
 }
@@ -377,6 +393,17 @@ impl SceneLights {
                 .mark_dirty(start as usize * SceneLight::BYTES..self.rows.len as usize * SceneLight::BYTES);
         }
         start
+    }
+
+    fn write_at(&mut self, start: u32, lights: impl ExactSizeIterator<Item = PointLight>) {
+        let count = u32::try_from(lights.len()).expect("scene light count fits u32");
+        if count == 0 {
+            return;
+        }
+        self.rows
+            .write_at(start, lights.map(|light| SceneLight::from(light).to_bytes()));
+        self.updates
+            .mark_dirty(start as usize * SceneLight::BYTES..(start + count) as usize * SceneLight::BYTES);
     }
 
     pub fn set_color(&mut self, index: u32, color: Vec4) {
@@ -394,10 +421,27 @@ impl SceneLights {
     pub fn reset(&mut self) {
         self.rows.reset(1);
         self.updates.dirty_range = Some(0..self.rows.bytes.len());
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
 const MIN_INSTANCE_ROWS: usize = 64;
+
+#[derive(Clone, Copy, Default)]
+struct SlotLightAlloc {
+    indices: Option<(u32, u32)>,
+    scene_lights: Option<(u32, u32, u64)>,
+}
+
+fn take_fitting_range(free: &mut Vec<(u32, u32)>, count: u32) -> Option<(u32, u32)> {
+    let best = free
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, cap))| cap >= count)
+        .min_by_key(|&(_, &(_, cap))| cap)
+        .map(|(index, _)| index)?;
+    Some(free.swap_remove(best))
+}
 
 /// Static draw rows and their slices of the shared light index buffer.
 #[derive(Resource)]
@@ -406,6 +450,10 @@ pub struct StaticInstances {
     indices: StorageRows<4>,
     rebound_indices: HashMap<Vec<u32>, u32>,
     free_slots: Vec<u32>,
+    slot_allocs: Vec<SlotLightAlloc>,
+    free_index_ranges: Vec<(u32, u32)>,
+    free_scene_ranges: Vec<(u32, u32)>,
+    scene_generation: u64,
     live_entities: HashMap<Entity, u32>,
     updates: RowUpdates,
 }
@@ -417,6 +465,10 @@ impl Default for StaticInstances {
             indices: StorageRows::new(1),
             rebound_indices: default(),
             free_slots: Vec::new(),
+            slot_allocs: Vec::new(),
+            free_index_ranges: Vec::new(),
+            free_scene_ranges: Vec::new(),
+            scene_generation: 0,
             live_entities: HashMap::default(),
             updates: RowUpdates::new(StaticInstance::BYTES),
         };
@@ -429,21 +481,46 @@ impl StaticInstances {
     /// Gives a mesh a draw row referencing existing scene lights, returning its mesh tag.
     pub fn add_indexed(
         &mut self,
+        row: StaticInstance,
+        light_indices: impl IntoIterator<Item = u32, IntoIter: ExactSizeIterator>,
+    ) -> u32 {
+        self.add_indexed_inner(row, light_indices, None)
+    }
+
+    fn add_indexed_inner(
+        &mut self,
         mut row: StaticInstance,
         light_indices: impl IntoIterator<Item = u32, IntoIter: ExactSizeIterator>,
+        scene_alloc: Option<(u32, u32, u64)>,
     ) -> u32 {
         let light_indices = light_indices.into_iter();
         let count = u32::try_from(light_indices.len()).expect("light slice count fits u32");
-        let offset = self.indices.append(light_indices.map(u32::to_ne_bytes));
+        let (offset, index_alloc) = if count == 0 {
+            (self.indices.len, None)
+        } else if let Some((reused_offset, cap)) = take_fitting_range(&mut self.free_index_ranges, count) {
+            self.indices
+                .write_at(reused_offset, light_indices.map(u32::to_ne_bytes));
+            (reused_offset, Some((reused_offset, cap)))
+        } else {
+            let appended = self.indices.append(light_indices.map(u32::to_ne_bytes));
+            (appended, Some((appended, count)))
+        };
         row.light_slice = UVec4::new(offset, count, 0, 0);
         let bytes = row.to_bytes();
+        let alloc = SlotLightAlloc {
+            indices: index_alloc,
+            scene_lights: scene_alloc,
+        };
         let tag = if let Some(reused) = self.free_slots.pop() {
             let start = reused as usize * StaticInstance::BYTES;
             self.rows.bytes[start..start + StaticInstance::BYTES].copy_from_slice(&bytes);
             self.rows.dirty = true;
+            self.slot_allocs[reused as usize] = alloc;
             reused
         } else {
-            self.rows.append(std::iter::once(bytes))
+            let tag = self.rows.append(std::iter::once(bytes));
+            self.slot_allocs.push(alloc);
+            tag
         };
         let start = tag as usize * StaticInstance::BYTES;
         self.updates.mark_dirty(start..start + StaticInstance::BYTES);
@@ -474,20 +551,51 @@ impl StaticInstances {
 
     fn free_slot(&mut self, tag: u32) {
         if tag != 0 && tag < self.rows.len {
+            if let Some(alloc) = self.slot_allocs.get_mut(tag as usize) {
+                if let Some(range) = alloc.indices.take() {
+                    self.free_index_ranges.push(range);
+                }
+                if let Some((offset, cap, generation)) = alloc.scene_lights.take()
+                    && generation == self.scene_generation
+                {
+                    self.free_scene_ranges.push((offset, cap));
+                }
+            }
             self.free_slots.push(tag);
         }
     }
 
-    /// Gives a mesh its own lights, appended to the same scene buffer.
+    /// Gives a mesh its own lights, reusing a freed range in `scene_lights` when one fits or appending otherwise.
     pub fn add(&mut self, row: StaticInstance, lights: &[PointLight], scene_lights: &mut SceneLights) -> u32 {
-        let start = scene_lights.append(lights.iter().copied());
-        let end = scene_lights.rows.len;
-        self.add_indexed(row, start..end)
+        let count = u32::try_from(lights.len()).expect("scene light count fits u32");
+        if self.scene_generation != scene_lights.generation {
+            self.free_scene_ranges.clear();
+            self.scene_generation = scene_lights.generation;
+        }
+        if count == 0 {
+            let end = scene_lights.rows.len;
+            return self.add_indexed_inner(row, end..end, None);
+        }
+        let (start, cap) = if let Some((offset, cap)) = take_fitting_range(&mut self.free_scene_ranges, count)
+            && offset.saturating_add(cap) <= scene_lights.rows.len
+        {
+            scene_lights.write_at(offset, lights.iter().copied());
+            (offset, cap)
+        } else {
+            let offset = scene_lights.append(lights.iter().copied());
+            (offset, count)
+        };
+        self.add_indexed_inner(row, start..start + count, Some((start, cap, scene_lights.generation)))
     }
 
     /// Replace a room mesh's lamp slice without moving its lightmap or probe row. Meshes
     /// choosing the same lamps (including on a later option change) share the index slice.
     pub(crate) fn set_level_lamps(&mut self, tag: u32, indices: Vec<u32>) {
+        if let Some(alloc) = self.slot_allocs.get_mut(tag as usize)
+            && let Some(range) = alloc.indices.take()
+        {
+            self.free_index_ranges.push(range);
+        }
         let count = indices.len() as u32;
         let offset = *self
             .rebound_indices
@@ -579,6 +687,9 @@ impl StaticInstances {
         self.indices.reset(1);
         self.rebound_indices.clear();
         self.free_slots.clear();
+        self.slot_allocs.clear();
+        self.free_index_ranges.clear();
+        self.free_scene_ranges.clear();
         self.live_entities.clear();
         self.updates.dirty_range = Some(0..self.rows.bytes.len());
         self.add_indexed(StaticInstance::default(), std::iter::empty());
@@ -718,7 +829,7 @@ pub(super) fn upload_static_lighting(
         instances.indices.upload(&mut buffers, &STATIC_LIGHT_INDICES);
     }
     if scene_lights.rows.dirty {
-        let SceneLights { rows, updates } = &mut *scene_lights;
+        let SceneLights { rows, updates, .. } = &mut *scene_lights;
         rows.upload_changed(updates, &mut buffers, &SCENE_LIGHTS);
     }
     if dynamic_lights.dirty {
@@ -1335,5 +1446,86 @@ mod static_instance_tests {
                 .buffer_size()
                 >= ((MIN_INSTANCE_ROWS + 21) * StaticInstance::BYTES) as u64
         );
+    }
+
+    #[test]
+    fn slot_reuse_reuses_light_index_and_scene_light_ranges_without_growth() {
+        let point = |x: f32| PointLight {
+            position: Vec3::new(x, 0.0, 0.0),
+            reach: 8.0,
+            colour: Vec3::ONE,
+        };
+        let mut scene = SceneLights::default();
+        let mut instances = StaticInstances::default();
+
+        // Keep one live slot to verify reuse never overwrites another slot's lights.
+        let keeper = instances.add(StaticInstance::default(), &[point(100.0), point(101.0)], &mut scene);
+        let transient = instances.add(
+            StaticInstance::default(),
+            &[point(1.0), point(2.0), point(3.0), point(4.0)],
+            &mut scene,
+        );
+        let indexed_transient = instances.add_indexed(StaticInstance::default(), [0u32, 1, 0]);
+
+        let rows_peak = instances.rows.len;
+        let indices_peak = instances.indices.len;
+        let scene_peak = scene.rows.len;
+
+        // Repeatedly free and reuse with smaller and equal light counts: no backing table grows.
+        let mut cur_ad_hoc = transient;
+        let mut cur_indexed = indexed_transient;
+        for step in 0..8 {
+            instances.free_slot(cur_ad_hoc);
+            instances.free_slot(cur_indexed);
+            let lights = if step % 2 == 0 {
+                vec![point(10.0 + step as f32), point(20.0 + step as f32)]
+            } else {
+                vec![
+                    point(30.0 + step as f32),
+                    point(40.0 + step as f32),
+                    point(50.0 + step as f32),
+                    point(60.0 + step as f32),
+                ]
+            };
+            cur_ad_hoc = instances.add(StaticInstance::default(), &lights, &mut scene);
+            cur_indexed = instances.add_indexed(StaticInstance::default(), [1u32, 0, 1]);
+            assert_eq!(instances.rows.len, rows_peak, "step {step}: instance rows grew");
+            assert_eq!(instances.indices.len, indices_peak, "step {step}: light indices grew");
+            assert_eq!(scene.rows.len, scene_peak, "step {step}: scene lights grew");
+        }
+
+        // Verify the keeper's lights are untouched and the final reused ad-hoc slot holds its latest lights.
+        let keeper_slice = keeper as usize * StaticInstance::BYTES + StaticInstance::LIGHT_SLICE_OFFSET;
+        let keeper_off = word(&instances.rows.bytes, keeper_slice);
+        let keeper_cnt = word(&instances.rows.bytes, keeper_slice + 4);
+        assert_eq!(keeper_cnt, 2);
+        let keeper_light0 = word(&instances.indices.bytes, keeper_off as usize * 4);
+        assert_eq!(
+            word(&scene.rows.bytes, keeper_light0 as usize * SceneLight::BYTES),
+            100.0_f32.to_bits()
+        );
+
+        let reused_slice = cur_ad_hoc as usize * StaticInstance::BYTES + StaticInstance::LIGHT_SLICE_OFFSET;
+        let reused_off = word(&instances.rows.bytes, reused_slice);
+        let reused_cnt = word(&instances.rows.bytes, reused_slice + 4);
+        assert_eq!(reused_cnt, 4);
+        let reused_light0 = word(&instances.indices.bytes, reused_off as usize * 4);
+        assert_eq!(
+            word(&scene.rows.bytes, reused_light0 as usize * SceneLight::BYTES),
+            37.0_f32.to_bits()
+        );
+
+        // Resetting SceneLights invalidates cached scene ranges so subsequent ad-hoc adds append safely.
+        instances.free_slot(cur_ad_hoc);
+        scene.reset();
+        let after_reset = instances.add(StaticInstance::default(), &[point(99.0)], &mut scene);
+        assert_eq!(scene.rows.len, 1);
+        let slice = after_reset as usize * StaticInstance::BYTES + StaticInstance::LIGHT_SLICE_OFFSET;
+        let idx = word(
+            &instances.indices.bytes,
+            word(&instances.rows.bytes, slice) as usize * 4,
+        );
+        assert_eq!(idx, 0);
+        assert_eq!(word(&scene.rows.bytes, 0), 99.0_f32.to_bits());
     }
 }

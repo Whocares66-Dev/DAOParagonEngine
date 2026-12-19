@@ -9,7 +9,6 @@ mod water;
 use crate::render::material::{DefaultTextures, character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{AreaLook, PathMaterials, Vanilla};
 use crate::render::state::Sampler;
-use crate::world::level::bevy_space;
 use crate::world::level::figure_materials::{build_character_material, build_character_params, build_eye_material};
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
@@ -23,7 +22,7 @@ use paragon_assets::LightmapPart;
 pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
     sun.map(|(direction, colour)| {
         (
-            bevy_space(direction).normalize_or_zero().extend(1.0),
+            crate::coords::to_bevy(direction).normalize_or_zero().extend(1.0),
             colour.extend(1.0),
         )
     })

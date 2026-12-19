@@ -414,9 +414,8 @@ mod tests {
         assert_eq!(tree.lock().invokes.len(), 2);
     }
 
-    fn empty_install() -> paragon_assets::Index {
-        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
-        paragon_assets::Index::build(&empty, None, None).unwrap()
+    fn empty_install() -> std::sync::Arc<paragon_assets::Index> {
+        crate::test_support::empty_install()
     }
 
     /// `Party.AutoLevelDefault` (`CCParty::CCParty` 0x0063A3C0, +0x84) writes back to `PartyData::auto_level_default`.

@@ -33,7 +33,7 @@ fn sphere_scale(matrix: Mat3A) -> f32 {
 }
 
 pub(super) struct ClothSolveFrame {
-    local_from_game: Affine3A,
+    world_from_node: Affine3A,
     wind: Vec3,
     steps: u32,
 }
@@ -68,8 +68,8 @@ fn simulate_cloth(
     mut compute_frames: Option<ResMut<compute::ClothComputeFrames>>,
     mut scratch: Local<ClothScratch>,
 ) {
-    if compute_frames.as_ref().is_some_and(|frames| !frames.is_empty())
-        && let Some(frames) = compute_frames.as_mut()
+    if let Some(frames) = compute_frames.as_mut()
+        && !frames.is_empty()
     {
         frames.clear();
     }
@@ -96,7 +96,7 @@ fn simulate_cloth(
             };
             rest.clear();
             rest.extend(cloth.rest.iter().map(|p| world_from_node.transform_point3(*p)));
-            let sheet = Sheet::new(rest, &cloth.indices, &cloth.held);
+            let sheet = Sheet::with_local_anchors(rest, &cloth.rest, &cloth.indices, &cloth.held);
             if let Some(mesh) = mesh {
                 cloth.gpu_sheet = Some(compute::ClothState::new(&sheet, &cloth.solver, &cloth.rest, mesh));
             } else {
@@ -166,7 +166,7 @@ fn simulate_cloth(
         }
         if sheet_born || steps > 0 {
             cloth.solve_frame = Some(ClothSolveFrame {
-                local_from_game: world_from_node.inverse(),
+                world_from_node,
                 wind: blow,
                 steps,
             });
@@ -193,15 +193,16 @@ fn simulate_cloth(
 impl ClothNode {
     fn solve(&mut self) {
         let ClothSolveFrame {
-            local_from_game,
+            world_from_node,
             wind,
             steps,
         } = self.solve_frame.take().expect("active cloth");
         let sheet = self.sheet.as_mut().expect("sheet");
         for _ in 0..steps {
-            sheet.step(MAX_TIMESTEP, &self.solver, wind);
+            sheet.step_in_world(MAX_TIMESTEP, &self.solver, wind, world_from_node);
         }
         Sheet::fill_normals(&sheet.places, &sheet.indices, &mut sheet.normals);
+        let local_from_game = world_from_node.inverse();
         let local = local_from_game.matrix3;
         let [(_, positions), (_, normals)] = &mut self.attributes;
         fill_cloth_attribute(
@@ -228,4 +229,111 @@ fn fill_cloth_attribute(values: &mut VertexAttributeValues, vertices: impl Exact
     };
     values.clear();
     values.extend(vertices);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ClothPlugin, rest_mesh};
+    use super::*;
+    use crate::movement::ground::{PhysicsClockSet, PhysicsStep};
+    use paragon_assets::Cloth;
+
+    #[test]
+    fn cpu_cloth_moves_pinned_vertices_with_a_moved_and_rotated_node() {
+        #[derive(Resource, Default)]
+        struct Steps(u32);
+
+        let mut app = App::new();
+        app.add_plugins((TransformPlugin, ClothPlugin))
+            .init_resource::<Time<Real>>()
+            .init_resource::<Time<Virtual>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Steps>()
+            .add_systems(
+                Update,
+                (|steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
+                    physics.substeps = steps.0;
+                })
+                .after(PhysicsClockSet),
+            );
+        app.world_mut().spawn((LevelRoot, Transform::IDENTITY));
+        app.world_mut().spawn((Camera3d::default(), Transform::IDENTITY));
+
+        let rest = [Vec3::Z, Vec3::X + Vec3::Z, Vec3::Y];
+        let cloth = Cloth {
+            material: String::new(),
+            stretching_stiffness: 1.0,
+            bending_stiffness: 0.1,
+            damping: 0.0,
+            density: 1.0,
+            solver_iterations: 5,
+            external_acceleration: [0.0; 3],
+            flags: Cloth::GRAVITY,
+            positions: rest.iter().map(Vec3::to_array).collect(),
+            uvs: vec![[0.0, 0.0]; rest.len()],
+            indices: vec![0, 1, 2],
+            attachments: Vec::new(),
+        };
+        let held = vec![0, 1];
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(rest_mesh(&cloth));
+        let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+        let node = app
+            .world_mut()
+            .spawn((
+                ClothNode::with_shape_held(&cloth, mesh.clone(), held),
+                Transform::IDENTITY,
+                ChildOf(bone),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+
+        app.world_mut().resource_mut::<Steps>().0 = 1;
+        app.update();
+
+        // Translate and rotate the parent bone; pinned vertices must move in world space
+        // with the node rather than snapping back to their birth-frame coordinates.
+        let moved = Transform {
+            translation: Vec3::new(3.5, -1.25, 0.75),
+            rotation: Quat::from_rotation_z(0.6),
+            scale: Vec3::ONE,
+        };
+        *app.world_mut().get_mut::<Transform>(bone).unwrap() = moved;
+        app.update();
+
+        let cloth_node = app.world().get::<ClothNode>(node).unwrap();
+        assert!(cloth_node.gpu_sheet.is_none());
+        let sheet = cloth_node.sheet.as_ref().expect("cpu sheet");
+        let world_from_node = moved.compute_affine();
+        for i in [0, 1] {
+            let expected_world = world_from_node.transform_point3(rest[i]);
+            assert!(
+                sheet.places[i].distance(expected_world) < 1e-5,
+                "pinned vertex {i} world pos {:?} must track moved node {:?}",
+                sheet.places[i],
+                expected_world
+            );
+        }
+
+        let positions = app
+            .world()
+            .resource::<Assets<Mesh>>()
+            .get(&mesh)
+            .unwrap()
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        for i in [0, 1] {
+            let local = Vec3::from_array(positions[i]);
+            assert!(
+                local.distance(rest[i]) < 1e-5,
+                "pinned vertex {i} mesh-local pos {local:?} must stay at rest {:?}",
+                rest[i]
+            );
+        }
+        assert!(
+            Vec3::from_array(positions[2]).distance(rest[2]) > 1e-3,
+            "unpinned vertex must continue simulating under gravity and motion"
+        );
+    }
 }

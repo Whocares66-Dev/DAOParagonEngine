@@ -90,23 +90,16 @@ mod remote_material_tests {
         assert_eq!(inverted, Vec4::new(0.25, 2.5, REMOTE_INVERTED, REMOTE_SECOND_W));
     }
 
-    /// A character material starts with the pair the provider uploads with no remote material.
-    #[test]
-    fn a_character_material_starts_with_no_remote_material() {
-        assert_eq!(
-            DaoCharacterParams::default().rmp,
-            provide_remote_material_params(None, None)
-        );
-    }
-
     /// `Graphics::ProvideBufferParameter` 0x004F8A10, usage 0x15: boolean 4, the shaders' switch for the remote
     /// material block, is the drawn object's byte +0x2FC (0x004F8C3E), clear until a remote material is laid
     /// (0x0054645C). Here the switch is the alpha in the second vector's x, which `dao_character.wesl`'s `remote` takes
-    /// as off at 0 or less: a material that never had a remote material, and one whose remote material is taken off,
-    /// have it off.
+    /// as off at 0 or less: a character material starts with the pair the provider uploads with no remote material, and
+    /// both a fresh material and one whose remote material is taken off have the block off.
     #[test]
     fn the_remote_block_is_off_with_no_remote_material() {
-        assert!(DaoCharacterParams::default().rmp[1].x <= 0.0);
+        let default_rmp = DaoCharacterParams::default().rmp;
+        assert_eq!(default_rmp, provide_remote_material_params(None, None));
+        assert!(default_rmp[1].x <= 0.0);
         assert!(provide_remote_material_params(None, Some(Vec4::new(0.5, 0.25, 2.0, 0.75)))[1].x <= 0.0);
     }
 

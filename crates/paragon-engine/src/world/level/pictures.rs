@@ -45,9 +45,9 @@ const MAX_TEXTURE_CACHE_BYTES: usize = 8 * 1024 * 1024 * 1024;
 
 /// Whether the queried graphics memory is dedicated discrete VRAM (can use 25% of it) or unified system RAM shared
 /// with CPU/OS (use 12.5% of it).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GpuMemory {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Dedicated(u64),
     Unified(u64),
 }
