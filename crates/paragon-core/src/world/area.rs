@@ -103,5 +103,46 @@ pub fn declared_locals(
     l
 }
 
+/// `CCModule::LoadCampaignCif` (`0x00604E30`, lines 1423-1425) -> `CClientExoApp::RunScriptOnControlledCreature`
+/// (`0x005D6B50`): runs the campaign's `.cif` field `17105` (`client_script`) and then each enabled add-in's
+/// `client_script` once after module variables are declared. Passes the controlled creature's object id as
+/// `OBJECT_SELF` with `selfValid = true` when the creature exists and `CCObject::Area` (`0x00695180`) is non-null,
+/// else `selfValid = false` (and `OBJECT_INVALID` when no creature is controlled).
+pub fn run_client_scripts(f: &mut crate::scripting::commands::Functions<'_>) {
+    let names: Vec<String> = f
+        .game
+        .world
+        .module_lists()
+        .client_scripts()
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    f.game.with_scripts(|game| {
+        for name in names {
+            let Some(script) = game.scripts.as_deref_mut().and_then(|scripts| scripts.load(&name)) else {
+                game.note(format!("module client script {name}: no script"));
+                continue;
+            };
+            let controlled = crate::game::party::selection::controlled(game.world.party_state());
+            let (caller, self_valid) = if game.world.creature(controlled).is_some() {
+                (controlled, game.world.area(controlled).is_some())
+            } else {
+                (crate::scripting::value::OBJECT_INVALID, false)
+            };
+            let result = crate::scripting::delivery::nested(game, None, |inner| {
+                let mut machine = crate::scripting::machine::Machine::default();
+                machine.caller = caller;
+                machine.set_self_valid(self_valid);
+                machine.run_as(&script, &name, inner)
+            });
+            if let Err(err) = result {
+                game.note(format!("module client script {name}: {err}"));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests;

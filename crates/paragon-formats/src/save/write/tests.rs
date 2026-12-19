@@ -39,7 +39,7 @@ fn blank_save_has_valid_header_and_supported_version() {
     assert!(parsed.hero.is_none());
     assert!(parsed.areas.is_empty());
     assert!(parsed.events.is_empty());
-    assert!(parsed.add_ins.is_empty());
+    assert_eq!(parsed.add_ins, Some(Vec::new()));
     assert_eq!(parsed.story, Some(StorySoFar::default()));
 }
 
@@ -599,10 +599,10 @@ fn full_save_round_trips() {
         },
         map_zoom: Some(1.25),
         map_legend: Some(true),
-        add_ins: vec![SavedAddIn {
+        add_ins: Some(vec![SavedAddIn {
             uid: "dao_prc_cp_1".to_owned(),
             names: vec!["The Stone Prisoner".to_owned(); ADD_IN_LANGUAGES],
-        }],
+        }]),
         world_timer: (3, 45_000),
         next_effect_id: None,
         id_pools: vec![(1, 0x4000_0005), (0, 500), (2, 0x8000_0001)],

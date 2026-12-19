@@ -881,15 +881,19 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
     )]);
     // Keep the ten raw ADIN fields for write_add_ins. LoadAddInNames (0x00647280) falls back
     // to the UID for display only after it selects one locale.
-    assert_eq!(s.add_ins[0].uid, "DAO_PRC_X");
-    assert_eq!(s.add_ins[0].names.len(), 10);
+    let s_add_ins = s.add_ins.as_deref().expect("field 16006 present");
+    assert_eq!(s_add_ins[0].uid, "DAO_PRC_X");
+    assert_eq!(s_add_ins[0].names.len(), 10);
     assert_eq!(
-        (s.add_ins[0].names[0].as_str(), s.add_ins[0].names[1].as_str()),
+        (s_add_ins[0].names[0].as_str(), s_add_ins[0].names[1].as_str()),
         ("", "French")
     );
     let older = save(vec![(l::ADD_INS_LIST, V::Strs(vec!["DAO_PRC_Y"]))]);
-    assert_eq!(older.add_ins[0].uid, "DAO_PRC_Y");
-    assert_eq!(older.add_ins[0].names, vec!["DAO_PRC_Y".to_owned(); 10]);
+    let older_add_ins = older.add_ins.as_deref().expect("field 16006 present");
+    assert_eq!(older_add_ins[0].uid, "DAO_PRC_Y");
+    assert_eq!(older_add_ins[0].names, vec!["DAO_PRC_Y".to_owned(); 10]);
+    let absent = save(vec![]);
+    assert_eq!(absent.add_ins, None);
 }
 
 /// The player's map legend shall be read only with its zoom, and the time played shall be 0 where unset; the

@@ -131,7 +131,10 @@ pub struct Save {
     /// and false (`CreateParty` 0x0069D200).
     pub map_zoom: Option<f32>,
     pub map_legend: Option<bool>,
-    pub add_ins: Vec<meta::SavedAddIn>,
+    /// The add-ins the save was made with (`SavegameAddinsList`, field 16006); `None` when not supplied (preserving
+    /// the base file's add-ins in [`Save::write_original`]), `Some(Vec::new())` when supplied empty (clearing the base
+    /// file's add-ins, matching `AddInsManager::WriteToSave` 0x005F03D0 resizing to 0 when every add-in is disabled).
+    pub add_ins: Option<Vec<meta::SavedAddIn>>,
     /// The world timer (16700): the day and the milliseconds into it; 0 where absent.
     pub world_timer: (i32, i32),
     /// The effect counter (16626): the id of the next effect made; none where absent or unset, which the load takes as
@@ -171,7 +174,7 @@ impl Save {
             version: meta::Version::default(),
             map_zoom: None,
             map_legend: None,
-            add_ins: Vec::new(),
+            add_ins: None,
             world_timer: (0, 0),
             next_effect_id: None,
             id_pools,

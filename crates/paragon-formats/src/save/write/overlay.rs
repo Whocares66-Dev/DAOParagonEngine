@@ -884,16 +884,10 @@ pub fn write_original(save: &Save, original: &[u8]) -> Result<Written, String> {
         Some(v) => Some(v),
     };
 
-    // The add-ins: a live save's list is the whole of the written one, as `AddInsManager::WriteToSave` (0x005F03D0)
-    // resizes SavegameAddinsList to the add-ins enabled now and writes each anew, so one enabled since the base was
-    // made is in and one turned off is out. A model with no list (a save read and written back, or one made with no
-    // add-in manager) says nothing of the add-ins and keeps the base's. The model has no way to say "none enabled"
-    // apart from that, so the base's list also stays over a game whose every add-in has been turned off.
-    let add_ins = if save.add_ins.is_empty() {
-        base.add_ins.clone()
-    } else {
-        save.add_ins.clone()
-    };
+    // The add-ins: a live save's list (`Some(...)`) replaces the base's whole, including `Some(Vec::new())` when every
+    // add-in is disabled (`AddInsManager::WriteToSave` 0x005F03D0 calls `list.ResizeList(0)`). `None` (a model built
+    // without an add-in manager) preserves the base's list.
+    let add_ins = save.add_ins.clone().or_else(|| base.add_ins.clone());
 
     let mut id_pools = if base.id_pools.is_empty() {
         save.id_pools.clone()
@@ -1293,8 +1287,8 @@ mod tests {
     }
 
     /// `AddInsManager::WriteToSave` (0x005F03D0) resizes the save's list to the add-ins enabled now and writes each
-    /// anew, so a live save's add-ins shall replace the base's whole: one enabled since is written and one turned off
-    /// is not. A model with no list shall keep the base's.
+    /// anew, so a live save's add-ins (`Some(...)`) replace the base's whole, including `Some(vec![])` clearing stale
+    /// add-ins when every add-in is disabled; `None` preserves the base's list.
     #[test]
     fn write_to_save_0x005f03d0_a_live_saves_add_ins_replace_the_bases() {
         let mut old = make_save(
@@ -1304,19 +1298,26 @@ mod tests {
             },
             vec![],
         );
-        old.add_ins = vec![add_in("dao_prc_cp_1"), add_in("dao_prc_promo_1")];
+        old.add_ins = Some(vec![add_in("dao_prc_cp_1"), add_in("dao_prc_promo_1")]);
         let first = old.write_original(&blank()).unwrap().bytes;
         assert_eq!(Save::parse(&first).unwrap().add_ins, old.add_ins);
 
         let mut live = Save::parse(&first).unwrap();
-        live.add_ins = vec![add_in("dao_prc_cp_1"), add_in("dao_prc_ep_1")];
+        live.add_ins = Some(vec![add_in("dao_prc_cp_1"), add_in("dao_prc_ep_1")]);
         let second = live.write_original(&first).unwrap().bytes;
         assert_eq!(Save::parse(&second).unwrap().add_ins, live.add_ins);
 
+        // `None` (caller did not supply add-ins) preserves `base.add_ins`.
         let mut bare = Save::parse(&second).unwrap();
-        bare.add_ins.clear();
+        bare.add_ins = None;
         let third = bare.write_original(&second).unwrap().bytes;
         assert_eq!(Save::parse(&third).unwrap().add_ins, live.add_ins);
+
+        // `Some(vec![])` (every add-in disabled) clears `base.add_ins` to an empty list.
+        let mut cleared = Save::parse(&third).unwrap();
+        cleared.add_ins = Some(Vec::new());
+        let fourth = cleared.write_original(&third).unwrap().bytes;
+        assert_eq!(Save::parse(&fourth).unwrap().add_ins, Some(Vec::new()));
     }
 
     #[test]

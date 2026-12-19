@@ -107,9 +107,7 @@ mod tests {
             kind: 2,
             owner: 0,
             input: true,
-            default_input: 0,
-            notice: None,
-            argument: None,
+            ..Popup::default()
         });
         rules.move_into(&mut world);
 

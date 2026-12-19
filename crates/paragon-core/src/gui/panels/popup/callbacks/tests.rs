@@ -58,15 +58,155 @@ fn show_popup_0x00663810_labels_are_the_button_columns_and_each_button_sends_row
     assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
 }
 
+/// A talk table that resolves every string ID.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "handed as the talk-table lookup, whose type answers an Option for a string the table lacks"
+)]
+fn any_string(_: u32) -> Option<String> {
+    Some(String::new())
+}
+
 /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer
-/// (0) and an add-in prompt's alike; only the add-in prompt's is one of theirs.
+/// (0) and an add-in prompt's alike; with no pending save, every answer closes cleanly without retrying.
 #[test]
 fn the_apps_dialog_result_closes_the_box() {
-    for (answer, add_in) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
+    for answer in [0, 1, 2, 3, 4] {
         let (mut t, mut w) = (Tree::default(), crate::world::World::default());
         t.popup = true;
+        w.interface_mut().popup_up = true;
         t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
-        assert_eq!(handle_message_gui_dialog_result_message(&mut t, &mut w, answer), add_in);
+        assert_eq!(
+            handle_message_gui_dialog_result_message(&mut t, &mut w, answer, any_string),
+            GuiDialogAction::Closed,
+            "answer {answer}"
+        );
         assert!(!t.popup && !t.any_screen(), "answer {answer}");
+        assert!(!w.interface().popup_up, "answer {answer}");
+        assert!(!w.interface().add_in_load.warning_accepted, "answer {answer}");
     }
+}
+
+/// `0x005DAA30` case 1 ("Enable and Load"): closes the box, enables each disabled add-in in `tree.content.installed`
+/// (case-insensitively), marks `tree.add_ins_dirty`, clears pending state without setting `warning_accepted`, and
+/// returns `GuiDialogAction::EnableAndLoad`.
+#[test]
+fn gui_dialog_result_answer_1_enables_disabled_add_ins_and_requests_reload() {
+    let mut t = Tree::default();
+    t.content.refresh_offline(
+        &[paragon_formats::addins::AddInRecord {
+            uid: "DAO_PRC_CP_2".into(),
+            title: "The Stone Prisoner".into(),
+            enabled: false,
+            requires_authorization: true,
+            authorized: true,
+            ..Default::default()
+        }],
+        &[],
+    );
+    t.popup = true;
+    t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
+
+    let mut w = crate::world::World::default();
+    {
+        let ui = w.interface_mut();
+        ui.popup_up = true;
+        ui.add_in_load.pending_save = Some("own:Hero/Slot_1".into());
+        ui.add_in_load.disabled_uids = vec!["dao_prc_cp_2".into()];
+    }
+
+    let action = handle_message_gui_dialog_result_message(&mut t, &mut w, 1, any_string);
+    assert_eq!(
+        action,
+        GuiDialogAction::EnableAndLoad {
+            save: "own:Hero/Slot_1".into(),
+            disabled_uids: vec!["dao_prc_cp_2".into()],
+        }
+    );
+    assert!(!t.popup && !t.any_screen());
+    assert!(
+        t.content.installed[0].status,
+        "disabled add-in enabled in content manager"
+    );
+    assert!(t.add_ins_dirty, "add_ins_dirty flagged so Install rebuilds on load");
+    assert!(!w.interface().add_in_load.warning_accepted);
+    assert_eq!(w.interface().add_in_load.pending_save, None);
+    assert!(w.interface().add_in_load.disabled_uids.is_empty());
+}
+
+/// `0x005DAA30` cases 2 and 3 ("Force Load"): answer 2 closes the first prompt and queues the confirmation box
+/// (TLK 0x62A52, button 0 sending answer 3) while keeping `pending_save`; answer 3 closes the confirmation box,
+/// sets `warning_accepted = true`, and returns `GuiDialogAction::ForceLoad`.
+#[test]
+fn gui_dialog_result_answers_2_and_3_confirm_then_accept_force_load() {
+    let mut t = Tree {
+        popup: true,
+        ..Tree::default()
+    };
+    t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
+
+    let mut w = crate::world::World::default();
+    {
+        let ui = w.interface_mut();
+        ui.popup_up = true;
+        ui.add_in_load.pending_save = Some("own:Hero/Slot_2".into());
+        ui.add_in_load.disabled_uids = vec!["DAO_PRC_CP_2".into()];
+    }
+
+    let first = handle_message_gui_dialog_result_message(&mut t, &mut w, 2, any_string);
+    assert_eq!(first, GuiDialogAction::ConfirmForceLoad);
+    assert!(!t.popup && !w.interface().popup_up);
+    assert_eq!(
+        w.interface().add_in_load.pending_save.as_deref(),
+        Some("own:Hero/Slot_2")
+    );
+    assert!(!w.interface().add_in_load.warning_accepted);
+    let confirm = w.interface().popup_pending.as_ref().expect("confirmation popup queued");
+    assert_eq!(confirm.message, crate::gui::load_slot::ADD_IN_FORCE_LOAD_CONFIRM_TEXT);
+    assert_eq!(
+        confirm.notice.as_ref().map(|n| (n.label, n.callback.as_str())),
+        Some((0x60AFD, "CClientExoApp.GUIDialogResult 3 0"))
+    );
+
+    // Show the confirmation box, then press Force Load (answer 3).
+    assert!(
+        w.interface_mut()
+            .show_pending_dialog_box(&mut t, crate::gui::GameMode::Gui)
+            .is_some()
+    );
+    let second = handle_message_gui_dialog_result_message(&mut t, &mut w, 3, any_string);
+    assert_eq!(
+        second,
+        GuiDialogAction::ForceLoad {
+            save: "own:Hero/Slot_2".into(),
+        }
+    );
+    assert!(!t.popup && !w.interface().popup_up);
+    assert!(w.interface().add_in_load.warning_accepted);
+    assert_eq!(w.interface().add_in_load.pending_save, None);
+    assert!(w.interface().add_in_load.disabled_uids.is_empty());
+}
+
+/// `0x005DAA30` cancel (answer 0): closes the box and clears pending retry state and `warning_accepted`.
+#[test]
+fn gui_dialog_result_cancel_clears_pending_load_state() {
+    let mut t = Tree {
+        popup: true,
+        ..Tree::default()
+    };
+    t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
+
+    let mut w = crate::world::World::default();
+    {
+        let ui = w.interface_mut();
+        ui.popup_up = true;
+        ui.add_in_load.pending_save = Some("own:Hero/Slot_3".into());
+        ui.add_in_load.disabled_uids = vec!["DAO_PRC_CP_2".into()];
+        ui.add_in_load.warning_accepted = true;
+    }
+
+    let action = handle_message_gui_dialog_result_message(&mut t, &mut w, 0, any_string);
+    assert_eq!(action, GuiDialogAction::Closed);
+    assert!(!t.popup && !w.interface().popup_up);
+    assert_eq!(w.interface().add_in_load, Default::default());
 }

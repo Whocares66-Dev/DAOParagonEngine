@@ -458,18 +458,17 @@ pub(super) struct Subject {
 }
 
 /// The hero's portrait record as a save's struct holds it, for [`subject_pose`]: the creature's own where it holds one
-/// (`held`: what character creation or an import wrote it, core's `PortraitSettings`), every float of it set; else the
-/// record of the save the game was loaded from (`loaded`), each float where that file has it. A hero with neither has
-/// none.
+/// (`held`: what character creation, an import, or a save load wrote it, core's `PortraitSettings`), every float of it
+/// set; none where it holds none.
 ///
-/// The exe keeps the two as one: the client's save game's player struct, which character creation writes
-/// (`SavePortraitSettingsToPlayerChar` 0x007FECF0) and a load reads, and which each of the hero's portrait updates
-/// copies onto the creature (`CCCreature::ApplySavedPortraitSettings` 0x006ADA50). A load here makes the rules' world
-/// anew and moves its objects' listed parts into the app's (core's `World::unload_module`); the creature's portrait
-/// record is not among those parts, so after a load the hero holds none and the loaded game's is the one read.
+/// The exe keeps the hero's record in the client's save game's player struct, which character creation writes
+/// (`SavePortraitSettingsToPlayerChar` 0x007FECF0) and a load reads (`CCCreature::LoadFromStruct` 0x006BE980), and
+/// which each of the hero's portrait updates copies onto the creature (`CCCreature::ApplySavedPortraitSettings`
+/// 0x006ADA50). Here core's `PortraitSettings` component is the single source of truth (preserved across
+/// `World::unload_module` via `RuntimeParts`), matching `paragon_core::world::creature::portrait`.
 ///
 /// The backdrop is no part of the pose: the hero's own is the member's tint (`tree_refresh`).
-fn hero_record(held: Option<&PortraitSettings>, loaded: Option<&SavedPortrait>) -> Option<SavedPortrait> {
+fn hero_record(held: Option<&PortraitSettings>) -> Option<SavedPortrait> {
     held.map(|held| SavedPortrait {
         pitch: Some(held.pitch),
         yaw: Some(held.yaw),
@@ -479,7 +478,6 @@ fn hero_record(held: Option<&PortraitSettings>, loaded: Option<&SavedPortrait>) 
         position_v: Some(held.move_v),
         tint: None,
     })
-    .or(loaded.copied())
 }
 
 /// A subject's portrait pose: its rows' ([`row_of`]), and for the hero with a portrait record ([`hero_record`]) that
@@ -525,7 +523,7 @@ pub(super) fn subject(
         Option<&Holdings>,
         Option<&ItemData>,
     )>,
-    (records, loaded): (Query<&PortraitSettings>, Option<Res<crate::save::savegame::LoadedGame>>),
+    records: Query<&PortraitSettings>,
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
@@ -578,15 +576,7 @@ pub(super) fn subject(
     // The hero's record alone (`ApplySavedPortraitSettings` 0x006ADA50 is the player character's); the paper creature,
     // no object of the rules, has the page's sliders for one ([`make`]).
     let record = (member == hero.0)
-        .then(|| {
-            hero_record(
-                table.entity(member).and_then(|entity| records.get(entity).ok()),
-                loaded
-                    .as_deref()
-                    .and_then(|game| game.save.hero.as_ref())
-                    .and_then(|saved| saved.portrait.as_ref()),
-            )
-        })
+        .then(|| hero_record(table.entity(member).and_then(|entity| records.get(entity).ok())))
         .flatten();
     Some(Subject {
         member,
@@ -983,7 +973,7 @@ mod tests {
     #[test]
     fn the_hero_is_drawn_by_its_own_records_camera_and_expression() {
         let (install, dir) = empty_install("hero_record");
-        let record = hero_record(Some(&CHOSEN), None);
+        let record = hero_record(Some(&CHOSEN));
         let pose = subject_pose(&install, PLAYER, HUMAN, record);
         assert_eq!(
             (pose.pitch, pose.rotation, pose.distance, pose.x, pose.z),
@@ -991,7 +981,7 @@ mod tests {
         );
         assert_eq!(pose.expression, CHOSEN.expression);
 
-        let unwritten = subject_pose(&install, PLAYER, HUMAN, hero_record(None, None));
+        let unwritten = subject_pose(&install, PLAYER, HUMAN, hero_record(None));
         let row = Pose::DEFAULT;
         assert_eq!(
             (
@@ -1007,22 +997,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The hero's record shall be the creature's own where it holds one, whatever the loaded game's file holds, and
-    /// the loaded game's where the creature holds none, each float the file has; a float the file lacks shall leave
-    /// the row's camera and the expression at 0. [`SavePortraitSettingsToPlayerChar` 0x007FECF0 and a load fill the
-    /// one player struct `ApplySavedPortraitSettings` 0x006ADA50 copies from, a field it has unset passed over]
+    /// The hero's record is built solely from its `PortraitSettings` component, and `subject_pose` honors each float
+    /// set in a `SavedPortrait` while leaving unset floats at the row's camera and expression at 0.
+    /// [`SavePortraitSettingsToPlayerChar` 0x007FECF0; `ApplySavedPortraitSettings` 0x006ADA50]
     #[test]
-    fn the_heros_record_is_its_own_before_the_loaded_games() {
-        let file = SavedPortrait {
-            pitch: Some(1.0),
-            yaw: Some(2.0),
-            tint: Some(3.0),
-            expression: Some(0.5),
-            distance: Some(0.7),
-            position_h: Some(0.02),
-            position_v: Some(0.03),
-        };
-        let own = hero_record(Some(&CHOSEN), Some(&file)).expect("the creature's own");
+    fn hero_record_maps_portrait_settings_and_subject_pose_honors_partial_records() {
+        let own = hero_record(Some(&CHOSEN)).expect("the creature's own");
         assert_eq!(
             (own.pitch, own.yaw, own.distance, own.position_h, own.position_v),
             (
@@ -1033,22 +1013,30 @@ mod tests {
                 Some(CHOSEN.move_v)
             )
         );
-        assert_eq!(own.expression, Some(CHOSEN.expression));
-        assert_eq!(hero_record(None, Some(&file)), Some(file));
-        assert_eq!(hero_record(None, None), None);
+        assert_eq!((own.expression, own.tint), (Some(CHOSEN.expression), None));
+        assert_eq!(hero_record(None), None);
 
+        let full = SavedPortrait {
+            pitch: Some(1.0),
+            yaw: Some(2.0),
+            tint: Some(3.0),
+            expression: Some(0.5),
+            distance: Some(0.7),
+            position_h: Some(0.02),
+            position_v: Some(0.03),
+        };
         let (install, dir) = empty_install("loaded_record");
-        let loaded = subject_pose(&install, PLAYER, HUMAN, hero_record(None, Some(&file)));
+        let loaded = subject_pose(&install, PLAYER, HUMAN, Some(full));
         assert_eq!(
             (loaded.pitch, loaded.rotation, loaded.distance, loaded.x, loaded.z),
             (1.0, 2.0, 0.7, -0.02, 0.03)
         );
-        assert_eq!(loaded.expression, 0.5, "a loaded save's expression is the clip's time");
+        assert_eq!(loaded.expression, 0.5, "a saved expression is the clip's time");
         let partial = SavedPortrait {
             yaw: Some(2.0),
             ..Default::default()
         };
-        let framed = subject_pose(&install, PLAYER, HUMAN, hero_record(None, Some(&partial)));
+        let framed = subject_pose(&install, PLAYER, HUMAN, Some(partial));
         assert_eq!(framed.rotation, 2.0);
         assert_eq!(framed.expression, 0.0);
         let _ = std::fs::remove_dir_all(dir);

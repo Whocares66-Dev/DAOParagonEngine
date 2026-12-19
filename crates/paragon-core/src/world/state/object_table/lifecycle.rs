@@ -29,6 +29,9 @@ optional_parts! {
         pending_death: crate::world::state::death_effect::PendingDeath,
         last_move: crate::game::party::follow::LastMoveOrder,
         steering: crate::ai::drive::steering::PlayerSteering,
+        portrait: crate::world::creature::portrait::PortraitSettings,
+        minimized_headers: crate::world::creature::minimized_headers::MinimizedHeaders,
+        module_history: crate::world::creature::module_history::ModuleHistory,
     }
 }
 
@@ -172,7 +175,8 @@ impl World {
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
     /// orders, script state, model state, holdings, standing, abilities, properties, sub-action progress, loaded shots
-    /// and kind part, and where it has them its movement records and a trigger's walked outline), in place of this
+    /// and kind part, and where it has them its movement records, portrait settings, minimized headers, module history
+    /// and a trigger's walked outline), in place of this
     /// world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is kept: a
     /// host's own entities and resources stay, and what it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut Self) {

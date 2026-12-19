@@ -212,25 +212,45 @@ pub(super) fn settings_file(game: &Path, documents: Option<&Path>, name: &str) -
         .and_then(|path| fs::read(path).ok())
 }
 
-/// The mount slot of each enabled record: `MountResources` (0x005EF460) and `ApplyChanges` (0x005F4610) walk the
-/// records from the last, taking 9000 − 7*slot* as they go past every record, enabled or not.
-pub(super) fn add_in_slots(records: &[AddInRecord]) -> HashMap<String, i32> {
+/// The mount slot and enabled flag of every add-in record: `LoadAddIns` (0x005FA760) mounts every record's root
+/// folder non-recursively at `9000 - 7 * slot` from the last record regardless of `enabled` or game version (so its
+/// `<Image>` icon resolves), while `MountResources` (0x005EF460) and `ApplyChanges` (0x005F4610) mount deeper
+/// folders only for enabled records while still stepping past every record.
+pub(super) fn add_in_slots(records: &[AddInRecord]) -> HashMap<String, (i32, bool)> {
     records
         .iter()
         .rev()
         .enumerate()
-        .filter(|(_, record)| record.enabled)
-        .map(|(slot, record)| (record.uid.to_ascii_lowercase(), slot as i32))
+        .map(|(slot, record)| (record.uid.to_ascii_lowercase(), (slot as i32, record.enabled)))
         .collect()
+}
+
+fn offer_priority_order(offers: &[OfferEntry]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..offers.len()).collect();
+    paragon_math::msvc_sort::sort(&mut order, |a, b| offers[*a].priority < offers[*b].priority);
+    order
 }
 
 /// The offers in the order they are mounted (`OfferManager::LoadOffers` 0x004A3D40 sorts them by priority with the
 /// exe's MSVC sort; mounted from the last).
 pub(super) fn offer_order(offers: &[OfferEntry]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..offers.len()).collect();
-    paragon_math::msvc_sort::sort(&mut order, |a, b| offers[*a].priority < offers[*b].priority);
+    let mut order = offer_priority_order(offers);
     order.reverse();
     order
+}
+
+/// `OfferManager::GetAddInUidsForModule` (0x0049F830) as `CCModule::PreloadCifResources` (0x00602780) calls it, with
+/// `stripSpaces = true`: each offer in ascending priority order (`addIns0` as sorted by `OfferManager::LoadOffers`
+/// 0x004A3D40) with `offerType == 1` ([`CONTENT_ADD_IN`]) whose `extendedModuleUid` matches `module` (ASCII
+/// case-insensitively), giving its UID lowered and with spaces removed; an empty UID is left out.
+pub(super) fn offer_add_in_uids_for_module(offers: &[OfferEntry], module: &str) -> Vec<String> {
+    offer_priority_order(offers)
+        .into_iter()
+        .map(|i| &offers[i])
+        .filter(|o| o.kind == CONTENT_ADD_IN && o.extends.eq_ignore_ascii_case(module))
+        .map(|o| o.uid.to_ascii_lowercase().replace(' ', ""))
+        .filter(|uid| !uid.is_empty())
+        .collect()
 }
 
 /// Whether `AddInsManager::FindAddInFolder` (0x005F0A90) picks `ADDINS:` (`Documents/AddIns/<uid>`) over
@@ -437,6 +457,33 @@ mod tests {
         assert_eq!(
             collect_enabled_add_in_names(&records, "single player"),
             ["dao_prc_cp_3", "feastday7"]
+        );
+    }
+
+    /// `OfferManager::GetAddInUidsForModule` (0x0049F830): keeps `offerType == 1` offers extending `module` (ASCII
+    /// case-insensitive), lowercased with spaces stripped, dropping empty UIDs, in ascending `priority` order
+    /// (`OfferManager::LoadOffers` 0x004A3D40's `addIns0` order).
+    #[test]
+    fn offer_add_in_uids_for_module_0x0049f830_orders_by_ascending_priority_and_filters() {
+        let offer = |uid: &str, extends: &str, priority: i32, kind: i32| OfferEntry {
+            uid: uid.into(),
+            extends: extends.into(),
+            priority,
+            kind,
+            compatible: true,
+        };
+        let offers = [
+            offer("DAO_PRC_OCP_2", "Single Player", 200, CONTENT_ADD_IN),
+            offer("DAO_PRC_OCP_1", "single player", 100, CONTENT_ADD_IN),
+            offer("Not Content", "single player", 50, 0),
+            offer("Campaign Offer", "single player", 60, 2),
+            offer("Other Module", "dao_prc_ep_1", 70, CONTENT_ADD_IN),
+            offer("   ", "single player", 80, CONTENT_ADD_IN),
+            offer("Offer With Spaces", "SINGLE PLAYER", 150, CONTENT_ADD_IN),
+        ];
+        assert_eq!(
+            offer_add_in_uids_for_module(&offers, "Single Player"),
+            ["dao_prc_ocp_1", "offerwithspaces", "dao_prc_ocp_2"]
         );
     }
 }

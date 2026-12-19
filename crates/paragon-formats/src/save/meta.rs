@@ -78,28 +78,36 @@ pub struct SavedAddIn {
     pub names: Vec<String>,
 }
 
-/// The add-ins of the top struct, in the list's order.
-pub(super) fn add_ins(top: &Struct<'_>) -> Vec<SavedAddIn> {
+/// The add-ins of the top struct, in the list's order; `None` when the top struct lacks field 16006
+/// (`SavegameAddinsList`), `Some(Vec::new())` when field 16006 is present and empty or null.
+pub(super) fn add_ins(top: &Struct<'_>) -> Option<Vec<SavedAddIn>> {
+    if !top.has(l::ADD_INS_LIST) {
+        return None;
+    }
     let structs = top.structs(l::ADD_INS_LIST);
     if !structs.is_empty() {
-        return structs
-            .iter()
-            .map(|e| SavedAddIn {
-                uid: fields::text(e, l::ADD_IN_UID).unwrap_or_default(),
-                names: (l::ADD_IN_FIRST_NAME..)
-                    .take(ADD_IN_LANGUAGES)
-                    .map(|label| fields::text(e, label).unwrap_or_default())
-                    .collect(),
-            })
-            .collect();
+        return Some(
+            structs
+                .iter()
+                .map(|e| SavedAddIn {
+                    uid: fields::text(e, l::ADD_IN_UID).unwrap_or_default(),
+                    names: (l::ADD_IN_FIRST_NAME..)
+                        .take(ADD_IN_LANGUAGES)
+                        .map(|label| fields::text(e, label).unwrap_or_default())
+                        .collect(),
+                })
+                .collect(),
+        );
     }
-    top.strings(l::ADD_INS_LIST)
-        .into_iter()
-        .map(|uid| SavedAddIn {
-            names: vec![uid.clone(); ADD_IN_LANGUAGES],
-            uid,
-        })
-        .collect()
+    Some(
+        top.strings(l::ADD_INS_LIST)
+            .into_iter()
+            .map(|uid| SavedAddIn {
+                names: vec![uid.clone(); ADD_IN_LANGUAGES],
+                uid,
+            })
+            .collect(),
+    )
 }
 
 /// The group a pool entry has where it lacks one (DAOLib `IdPool`), matching no pool.

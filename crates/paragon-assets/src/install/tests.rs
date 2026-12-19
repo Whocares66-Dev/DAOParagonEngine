@@ -1317,6 +1317,9 @@ fn offers_walk_documents_shadow_per_mount_and_filter_subfolders_vo_textures_and_
         <OfferItem UID="DAO_O_OTHER" ExtendedModuleUID="other_camp" Priority="200" Presentation="1">
             <Price>100</Price><Type>1</Type><GameVersion>1.0</GameVersion>
         </OfferItem>
+        <OfferItem UID="DAO_O_TYPE0" ExtendedModuleUID="Single Player" Priority="250" Presentation="1">
+            <Price>0</Price><Type>0</Type><GameVersion>1.0</GameVersion>
+        </OfferItem>
         <OfferItem UID="DAO_O_FUTURE" ExtendedModuleUID="Single Player" Priority="300" Presentation="1">
             <Price>0</Price><Type>1</Type><GameVersion>99.0</GameVersion>
         </OfferItem>
@@ -1346,7 +1349,9 @@ fn offers_walk_documents_shadow_per_mount_and_filter_subfolders_vo_textures_and_
     // VO filtering stops ru-ru from overriding en-us.
     write(&game.join("Offers/dao_o_main/module/audio/vo/en-us/vo/levi.fsb"), b"en");
     write(&game.join("Offers/dao_o_main/module/audio/vo/ru-ru/vo/levi.fsb"), b"ru");
-    // core/textures/<q> and patch_<q> mount at 199_997, with patch_high winning over high.
+    // `OfferManager::LoadOffers` (0x004A3D40) clears `offersLoaded = 0` before calling
+    // `RegisterAddInSources` (0x0049AA90) -> `ApplyTextureQuality` (0x00498DC0), which guards on
+    // `if (offersLoaded)`, so offer `core/textures/<q>` and `patch_<q>` folders are never mounted.
     write(&game.join("Offers/dao_o_main/core/textures/high/armor.dds"), b"high");
     write(
         &game.join("Offers/dao_o_main/core/textures/patch_high/armor.dds"),
@@ -1356,6 +1361,8 @@ fn offers_walk_documents_shadow_per_mount_and_filter_subfolders_vo_textures_and_
         &game.join("Offers/dao_o_main/core/textures/medium/med_only.dds"),
         b"med",
     );
+    write(&game.join("Offers/dao_o_type0/core/textures/high/type0_tex.dds"), b"t0");
+    write(&game.join("Offers/dao_o_type0/dao_o_type0/type0_body.gda"), b"t0_body");
     // Offer extending another campaign: core mounts everywhere, module only for that campaign.
     write(&game.join("Offers/dao_o_other/core/data/other_core.gda"), b"other_core");
     write(&game.join("Offers/dao_o_other/module/data/other_mod.gda"), b"other_mod");
@@ -1374,8 +1381,10 @@ fn offers_walk_documents_shadow_per_mount_and_filter_subfolders_vo_textures_and_
     assert!(!sp.has("art_tool.gda"));
     assert!(!sp.has("mod_tex.dds"));
     assert_eq!(sp.read("levi.fsb").unwrap(), b"en");
-    assert_eq!(sp.read("armor.dds").unwrap(), b"patch_high");
+    assert!(!sp.has("armor.dds"));
     assert!(!sp.has("med_only.dds"));
+    assert!(!sp.has("type0_tex.dds"));
+    assert_eq!(sp.read("type0_body.gda").unwrap(), b"t0_body");
     assert_eq!(sp.read("other_core.gda").unwrap(), b"other_core");
     assert!(!sp.has("other_mod.gda"));
     assert_eq!(sp.read("future_icon.dds").unwrap(), b"icon");
@@ -1445,6 +1454,52 @@ fn addin_core_mounts_patch_textures_and_rejects_core_root_and_module_textures() 
     assert!(!index.has("stray_core_root.dds"));
     assert!(!index.has("stray_mod_tex.dds"));
     assert_eq!(index.read("dlc_tex.cif").unwrap(), b"cif");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `AddInsManager::LoadAddIns` (0x005FA760) mounts every kept add-in record's root folder non-recursively before
+/// `CheckGameVersion` and regardless of `enabled` so `<Image>` resolves, while `ApplyChanges` (0x005F4610) and
+/// `MountResources` (0x005EF460) leave deeper subfolders unmounted when `!enabled`.
+#[test]
+fn disabled_and_incompatible_addins_mount_root_non_recursively_only() {
+    let root = temp_dir("addin_disabled_root");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="dlc_dis" ExtendedModuleUID="Single Player" Priority="100" Enabled="0" Format="1">
+                <Type>1</Type><GameVersion>1.0</GameVersion>
+            </AddInItem>
+            <AddInItem UID="dlc_future" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" Format="1">
+                <Type>1</Type><GameVersion>99.0</GameVersion>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    write(&game.join("AddIns/dlc_dis/dis_icon.dds"), b"dis_icon");
+    write(
+        &game.join("AddIns/dlc_dis/root_pack.erf"),
+        &make_erf(erf::Version::V20, 0, &[("root_archived.gda", b"arch")]),
+    );
+    write(&game.join("AddIns/dlc_dis/core/data/dis_core.gda"), b"dis_core");
+    write(&game.join("AddIns/dlc_dis/module/data/dis_mod.ncs"), b"dis_mod");
+    write(&game.join("AddIns/dlc_future/future_icon.dds"), b"future_icon");
+    write(
+        &game.join("AddIns/dlc_future/core/data/future_core.gda"),
+        b"future_core",
+    );
+    write(&game.join("AddIns/unregistered/unreg_icon.dds"), b"unreg_icon");
+
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(index.read("dis_icon.dds").unwrap(), b"dis_icon");
+    assert!(!index.has("root_archived.gda"));
+    assert!(!index.has("dis_core.gda"));
+    assert!(!index.has("dis_mod.ncs"));
+    assert_eq!(index.read("future_icon.dds").unwrap(), b"future_icon");
+    assert!(!index.has("future_core.gda"));
+    assert!(!index.has("unreg_icon.dds"));
 
     fs::remove_dir_all(root).unwrap();
 }
@@ -1675,6 +1730,68 @@ fn core_skip_names_non_recursive_archives_module_env_and_backslash_source_order(
     assert!(!index.has("mod_env.gda"));
     assert_eq!(index.read("rank_tie.gda").unwrap(), b"non_recursive");
     assert_eq!(index.read("slash_tie.gda").unwrap(), b"a");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `CCModule::PreloadCifResources` (0x00602780) + `OfferManager::GetAddInUidsForModule` (0x0049F830):
+/// `module_cif_names` returns enabled extending content add-in UIDs followed by extending content offer UIDs
+/// ordered by ascending priority, and `rims::Loads::for_campaign` reads RIM trees from offer `.cif`s too.
+#[test]
+fn module_cif_names_appends_extending_content_offers_in_priority_order() {
+    let root = temp_dir("module_cif_names_offers");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="DAO_PRC_CP_2" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+            <AddInItem UID="DAO_PRC_CP_1" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+            <AddInItem UID="DAO_PRC_DIS" ExtendedModuleUID="Single Player" Priority="50" Enabled="0" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    write(
+        &docs.join("Settings/offers.xml"),
+        br#"<OfferList>
+            <OfferItem UID="DAO_PRC_OCP_2" ExtendedModuleUID="Single Player" Priority="200" Presentation="1">
+                <Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+            </OfferItem>
+            <OfferItem UID="DAO_PRC_OCP_1" ExtendedModuleUID="single player" Priority="100" Presentation="1">
+                <Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+            </OfferItem>
+            <OfferItem UID="DAO_PRC_TYPE0" ExtendedModuleUID="Single Player" Priority="50" Presentation="1">
+                <Price>0</Price><Type>0</Type><GameVersion>1.0</GameVersion>
+            </OfferItem>
+            <OfferItem UID="DAO_PRC_OTHER" ExtendedModuleUID="DAO_PRC_EP_1" Priority="60" Presentation="1">
+                <Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+            </OfferItem>
+        </OfferList>"#,
+    );
+    write(&game.join("Addins/dao_prc_cp_1/module/data/a.gda"), b"a");
+    write(&game.join("Addins/dao_prc_cp_2/module/data/b.gda"), b"b");
+    write(&game.join("Addins/dao_prc_dis/module/data/c.gda"), b"c");
+    write(&game.join("Offers/dao_prc_ocp_2/module/dao_prc_ocp_2.cif"), b"cif");
+
+    let index = crate::Index::build(&game, Some(&docs), None).unwrap();
+    let records = add_in_records(
+        &add_in_items(&game, Some(&docs), "en-us"),
+        |_| None,
+        |uid| find_add_in_folder(Some(&docs.join("AddIns")), &game.join("Addins"), uid),
+        |_| true,
+        |_| false,
+    );
+    assert_eq!(
+        index.module_cif_names(&records, "Single Player"),
+        ["dao_prc_cp_1", "dao_prc_cp_2", "dao_prc_ocp_1", "dao_prc_ocp_2"]
+    );
+    assert_eq!(index.module_cif_names(&records, "DAO_PRC_EP_1"), ["dao_prc_other"]);
 
     fs::remove_dir_all(root).unwrap();
 }

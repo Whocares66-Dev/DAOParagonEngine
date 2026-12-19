@@ -17,9 +17,6 @@ const PRIO_ADDIN_BASE: i32 = 9_000;
 const PRIO_ADDIN_STEP: i32 = 7;
 const PRIO_IN_GAME_FOLDER: i32 = 10_000;
 const PRIO_OFFER_BASE: i32 = 200_000;
-/// Fixed priority (`0x30D3D`) passed by `OfferManager::ApplyTextureQuality` (0x00498DC0) for all offers' texture
-/// folders.
-const PRIO_OFFER_TEXTURES: i32 = 199_997;
 const PRIO_PACKAGE_BASE: i32 = 70_000;
 const PRIO_PACKAGE_STEP: i32 = 100;
 
@@ -194,7 +191,7 @@ fn sort_key<'a>(index: &'a InstallIndex, copy: &CopyRecord) -> (u32, Kind, &'a s
 }
 
 struct Placer<'a> {
-    addin_slots: HashMap<String, i32>,
+    addin_slots: HashMap<String, (i32, bool)>,
     offer_slots: HashMap<String, (i32, usize)>,
     campaign: &'a str,
     active_campaign_is_addin: bool,
@@ -301,13 +298,18 @@ impl<'a> Placer<'a> {
         options: &Options,
     ) -> Place {
         let uid = source.uid.as_str();
-        let Some(&slot) = self.addin_slots.get(uid) else {
+        let Some(&(slot, enabled)) = self.addin_slots.get(uid) else {
             return Place::unused(PRIO_ADDIN_BASE, Unused::Disabled);
         };
         let in_game = source.base == Base::Game;
         let base = PRIO_ADDIN_BASE - PRIO_ADDIN_STEP * slot + if in_game { PRIO_IN_GAME_FOLDER } else { 0 };
+        // `AddInsManager::LoadAddIns` (0x005FA760) mounts every record's root folder non-recursively before
+        // `CheckGameVersion` and regardless of `enabled` so `<Image>` resolves, and never releases it on disable.
         if parts.len() < 2 {
             return Place::non_recursive(base);
+        }
+        if !enabled {
+            return Place::unused(base, Unused::Disabled);
         }
         let rest = &parts[1..];
         match parts[0] {
@@ -319,7 +321,7 @@ impl<'a> Placer<'a> {
                         Place::unused(base, Unused::Folder)
                     }
                 }
-                1 | 2 => addin_core_place(rest, base, base - 3, false, options),
+                1 | 2 => addin_core_place(rest, base, Some(base - 3), false, options),
                 _ => Place::unused(base, Unused::Folder),
             },
             "module" => {
@@ -366,14 +368,12 @@ impl<'a> Placer<'a> {
         let rest = &parts[1..];
         match parts[0] {
             "core" => match offer.kind {
-                0 => {
-                    if rest.first() == Some(&"textures") {
-                        texture_place(&rest[1..], &options.textures, PRIO_OFFER_TEXTURES, PRIO_OFFER_TEXTURES)
-                    } else {
-                        Place::unused(base, Unused::Folder)
-                    }
-                }
-                1 | 2 => addin_core_place(rest, base, PRIO_OFFER_TEXTURES, true, options),
+                // `OfferManager::LoadOffers` (0x004A3D40) clears `offersLoaded = 0` before calling
+                // `RegisterAddInSources` (0x0049AA90) -> `ApplyTextureQuality` (0x00498DC0), which guards on
+                // `if (offersLoaded)`, and sets `offersLoaded = 1` only after; offer `core\textures\` folders
+                // are never mounted.
+                0 => Place::unused(base, Unused::Folder),
+                1 | 2 => addin_core_place(rest, base, None, true, options),
                 _ => Place::unused(base, Unused::Folder),
             },
             "module" => {
@@ -481,9 +481,10 @@ fn package_place(path: &[&str], base: i32, options: &Options) -> Place {
 }
 
 /// Core subfolder mounts for Type 1/2 add-ins (`AddInsManager::ApplyChanges` 0x005F4610,
-/// `AddInsManager::SetTextureQualitySources` 0x005EE270) and offers (`OfferManager::RegisterAddInSources` 0x0049AA90,
-/// `OfferManager::ApplyTextureQuality` 0x00498DC0): offers mount `core\` non-recursively while add-ins do not.
-fn addin_core_place(path: &[&str], base: i32, textures: i32, allow_root: bool, options: &Options) -> Place {
+/// `AddInsManager::SetTextureQualitySources` 0x005EE270) and offers (`OfferManager::RegisterAddInSources` 0x0049AA90):
+/// offers mount `core\` non-recursively while add-ins do not, and pass `textures = None` because
+/// `OfferManager::LoadOffers` (0x004A3D40) clears `offersLoaded = 0` before `ApplyTextureQuality` (0x00498DC0).
+fn addin_core_place(path: &[&str], base: i32, textures: Option<i32>, allow_root: bool, options: &Options) -> Place {
     if path.len() < 2 {
         return if allow_root {
             Place::non_recursive(base)
@@ -495,7 +496,10 @@ fn addin_core_place(path: &[&str], base: i32, textures: i32, allow_root: bool, o
         "data" | "env" => Place::active(base),
         "audio" if path.len() > 2 && path[1] == "sound" => Place::active(base - 1),
         "audio" if path[1] == "vo" => Place::selected(base - 2, &path[2..], &options.voice, Unused::Language),
-        "textures" => texture_place(&path[1..], &options.textures, textures, textures),
+        "textures" => match textures {
+            Some(priority) => texture_place(&path[1..], &options.textures, priority, priority),
+            None => Place::unused(base, Unused::Folder),
+        },
         "locale" => Place::selected(base - 4, &path[1..], &options.language, Unused::Language),
         "patch" => Place::active(base - 5),
         "override" => Place::active(base - 6),
@@ -555,7 +559,7 @@ fn selected_folders_require_a_matching_name_and_a_descendant() {
             core_place(&parts, &options, Base::Game),
             campaign_place(&parts, &options, Base::Game),
             package_place(&parts, 100, &options),
-            addin_core_place(&parts, 100, 97, false, &options),
+            addin_core_place(&parts, 100, Some(97), false, &options),
             addin_module_place(&parts, 100, &options),
         ];
         assert_eq!(places.map(|p| p.unused), expected, "{path}");
@@ -582,6 +586,10 @@ fn selected_folders_require_a_matching_name_and_a_descendant() {
         check("textures/patch_low/a", [Textures, Folder, Textures, Textures, Folder]),
         (105, 97)
     );
-    let offer_core_root = addin_core_place(&["icon.dds"], 100, PRIO_OFFER_TEXTURES, true, &options);
+    let offer_core_root = addin_core_place(&["icon.dds"], 100, None, true, &options);
     assert_eq!((offer_core_root.unused, offer_core_root.recursive), (No, false));
+    assert_eq!(
+        addin_core_place(&["textures", "high", "a"], 100, None, true, &options).unused,
+        Folder
+    );
 }

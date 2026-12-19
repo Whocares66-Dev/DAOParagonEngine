@@ -804,3 +804,182 @@ fn module_scripts_append_to_the_loaded_story() {
     assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [10, 11]);
     assert_eq!(events[0].screenshot, "old.dds");
 }
+
+/// `CCModule::Load` (`0x00605430`, `CCModule.cpp:1455-1457`) -> `LoadCampaignCif` (`0x00604E30`, `:1423-1425`):
+/// restoring a save runs campaign `.cif` field `17105` `client_script` and then enabled add-in `client_script`s in
+/// order BEFORE `MODULE_LOAD` is queued, BEFORE `CCModule::ReadFromSave` (`0x005FF8B0`, `:1483`) overlays saved
+/// module variables, and BEFORE `MODULE_GETCHARSTAGE` runs.
+#[test]
+fn restore_world_runs_cif_client_scripts_in_order_before_module_state_is_read() {
+    use paragon_core::scripting::commands::names::{
+        GET_LOCAL_INT, GET_MODULE, IS_OBJECT_VALID, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+    };
+    use paragon_core::scripting::event_types::module_load;
+    use paragon_core::scripting::events::Scripts;
+    use paragon_core::scripting::machine::{Op, Pair, Script};
+    use paragon_core::scripting::value::{OBJECT_INVALID, Value};
+    use paragon_formats::save::{Var, VarValue};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    struct Book(HashMap<String, Arc<Script>>);
+    impl Scripts for Book {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(&name.to_ascii_lowercase()).cloned()
+        }
+    }
+
+    let action = |command, args| Op::Action { command, args };
+    let increment_and_record = |order_key: &str| {
+        vec![
+            Op::Const(Value::String("seq".into())),
+            action(GET_MODULE, 0),
+            action(GET_LOCAL_INT, 2),
+            Op::Const(Value::Int(1)),
+            Op::Add(Pair::IntInt),
+            Op::CpTopSp { offset: -4, size: 4 },
+            Op::Const(Value::String("seq".into())),
+            action(GET_MODULE, 0),
+            action(SET_LOCAL_INT, 3),
+            Op::Const(Value::String(order_key.into())),
+            action(GET_MODULE, 0),
+            action(SET_LOCAL_INT, 3),
+        ]
+    };
+
+    // Campaign client script: records order, captures `saved_var` before `ReadFromSave`, writes both a variable that
+    // the save overwrites (`overwritten_by_save`) and one the save omits (`client_only`), and records `OBJECT_SELF`.
+    let mut camp_ops = increment_and_record("camp_order");
+    camp_ops.extend([
+        Op::Const(Value::String("saved_var".into())),
+        action(GET_MODULE, 0),
+        action(GET_LOCAL_INT, 2),
+        Op::Const(Value::String("seen_before_read".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_INT, 3),
+        Op::Const(Value::Int(11)),
+        Op::Const(Value::String("overwritten_by_save".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_INT, 3),
+        Op::Const(Value::Int(55)),
+        Op::Const(Value::String("client_only".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_INT, 3),
+        Op::SelfObject,
+        action(IS_OBJECT_VALID, 1),
+        Op::Const(Value::String("camp_valid".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_INT, 3),
+        Op::SelfObject,
+        Op::Const(Value::String("camp_self".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_OBJECT, 3),
+        Op::Retn,
+    ]);
+
+    let mut ext_ops = increment_and_record("ext_order");
+    ext_ops.push(Op::Retn);
+
+    // MODULE_GETCHARSTAGE script: runs after `read_module_state`, captures post-save `saved_var`.
+    let mut stage_ops = increment_and_record("stage_order");
+    stage_ops.extend([
+        Op::Const(Value::String("saved_var".into())),
+        action(GET_MODULE, 0),
+        action(GET_LOCAL_INT, 2),
+        Op::Const(Value::String("seen_by_stage".into())),
+        action(GET_MODULE, 0),
+        action(SET_LOCAL_INT, 3),
+        Op::Retn,
+    ]);
+
+    let mut book = Book(HashMap::from([
+        (
+            "camp_client".into(),
+            Arc::new(Script::assemble("camp_client", camp_ops)),
+        ),
+        ("ext_client".into(), Arc::new(Script::assemble("ext_client", ext_ops))),
+        ("mod_event".into(), Arc::new(Script::assemble("mod_event", stage_ops))),
+    ]));
+
+    let root = std::env::temp_dir().join(format!("restore-client-scripts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let install = paragon_assets::Index::build(&root, None, None).unwrap();
+    let talks = crate::talk_tables::Talks::default();
+    let data = crate::save::test_support::PartyTemplates;
+
+    let mut save = crate::save::test_support::hero_save();
+    save.campaign.vars = vec![
+        Var {
+            name: "saved_var".into(),
+            value: VarValue::Int(77),
+        },
+        Var {
+            name: "overwritten_by_save".into(),
+            value: VarValue::Int(99),
+        },
+    ];
+
+    let mut world = World::default();
+    let module = world.module();
+    let locals = &mut world.script_state_mut(module).unwrap().locals;
+    for name in [
+        "seq",
+        "camp_order",
+        "ext_order",
+        "stage_order",
+        "saved_var",
+        "seen_before_read",
+        "seen_by_stage",
+        "overwritten_by_save",
+        "client_only",
+        "camp_valid",
+    ] {
+        locals.ints.declare(name.to_owned(), 0);
+    }
+    locals.objects.declare("camp_self".into(), OBJECT_INVALID);
+    world.script_state_mut(module).unwrap().script = "mod_event".into();
+    world.module_lists_mut().client_script = "camp_client".into();
+    world.module_lists_mut().add_in_client_scripts = vec!["ext_client".into()];
+
+    let mut module_load_queued_at_call = Vec::new();
+    super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        let queued = w
+            .pending_events()
+            .into_iter()
+            .any(|(id, q)| id == w.module() && q.event.kind == module_load::LOAD);
+        module_load_queued_at_call.push(queued);
+        let mut f = paragon_core::scripting::delivery::functions(w);
+        f.game.scripts = Some(&mut book);
+        f.game.tables = &data;
+        call(&mut f);
+    });
+
+    // Call 0: client scripts (before MODULE_LOAD is queued); calls 1..=3: MODULE_GETCHARSTAGE, hero, party.
+    assert_eq!(module_load_queued_at_call, [false, true, true, true]);
+    let locals = &world.script_state(world.module()).unwrap().locals;
+    assert_eq!(locals.ints.get("camp_order"), Some(&1));
+    assert_eq!(locals.ints.get("ext_order"), Some(&2));
+    assert_eq!(locals.ints.get("stage_order"), Some(&3));
+    assert_eq!(
+        locals.ints.get("seen_before_read"),
+        Some(&0),
+        "client scripts run before ReadFromSave overlays saved module variables"
+    );
+    assert_eq!(
+        locals.ints.get("overwritten_by_save"),
+        Some(&99),
+        "ReadFromSave overwrites module variables written by client scripts"
+    );
+    assert_eq!(
+        locals.ints.get("client_only"),
+        Some(&55),
+        "client script writes to unsaved module variables survive ReadFromSave"
+    );
+    assert_eq!(
+        locals.ints.get("seen_by_stage"),
+        Some(&77),
+        "MODULE_GETCHARSTAGE runs after ReadFromSave"
+    );
+    assert_eq!(locals.ints.get("camp_valid"), Some(&0));
+    assert_eq!(locals.objects.get("camp_self"), Some(&OBJECT_INVALID));
+}

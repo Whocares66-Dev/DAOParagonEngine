@@ -150,32 +150,139 @@ pub fn load_opened_tracked(world: &mut World, loaded: LoadedGame) -> Result<(u64
         .map_err(|e| format!("save load request: {e}"))?
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct LoadValidationResources<'w> {
+    game: Res<'w, GameDir>,
+    install: Option<Res<'w, crate::world::level::Install>>,
+    #[cfg(feature = "gui")]
+    tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
+    talks: Option<Res<'w, Talks>>,
+}
+
+/// Returns the installed add-in records for save classification, preferring the live `ContentManager` list when
+/// populated and falling back to the install's `AddIns.xml` records.
+fn installed_add_ins_for_load(
+    install: Option<&paragon_assets::Index>,
+    #[cfg(feature = "gui")] tree: Option<&crate::ui::gui::SharedTree>,
+) -> Vec<paragon_formats::addins::AddInRecord> {
+    #[cfg(feature = "gui")]
+    if let Some(tree) = tree {
+        let t = tree.lock();
+        if !t.content.installed.is_empty() {
+            return t
+                .content
+                .installed
+                .iter()
+                .map(|entry| paragon_formats::addins::AddInRecord {
+                    uid: entry.uid.clone(),
+                    enabled: entry.status,
+                    requires_authorization: entry.requires_authorization,
+                    authorized: entry.authorized,
+                    ..Default::default()
+                })
+                .collect();
+        }
+    }
+    install
+        .and_then(|install| {
+            let (game, profile, _) = install.add_in_context();
+            paragon_data::add_ins::records_with_profile(profile, install, game, |_| None)
+        })
+        .unwrap_or_default()
+}
+
+/// Validates a save's campaign module file and add-ins (`CClientExoApp::LoadModule` 0x005D95C0,
+/// `AddInsManager::ClassifyAddInFiles` 0x005F5B10):
+/// 1. Ensures `save.campaign.resource` opens on disk, queueing the missing-module box (TLK 0x590B9) on failure.
+/// 2. Unless `interface.add_in_load.warning_accepted` is set (`CClientExoApp.cpp:1919`), classifies `save.add_ins`
+///    against installed add-in records and queues the unauthorized (0x4C4C80), missing (0x590BB), or disabled
+///    (0x590BA) prompt on failure, keeping retry context for missing/disabled warnings.
+/// 3. Clears `interface.add_in_load` on success (`CClientExoApp.cpp:2016, 2080-2083`).
+fn validate_save_for_load(
+    loaded: &LoadedGame,
+    game: Option<&std::path::Path>,
+    install: Option<&paragon_assets::Index>,
+    #[cfg(feature = "gui")] tree: Option<&crate::ui::gui::SharedTree>,
+    talks: Option<&Talks>,
+    interface: &mut Interface,
+) -> Result<(), String> {
+    use paragon_core::gui::load_slot::{add_in_warning_popup, classify_add_in_files, load_add_in_names};
+
+    let (name, save) = (loaded.name.as_str(), &loaded.save);
+    let saved_add_ins = save.add_ins.as_deref().unwrap_or(&[]);
+    let load_names = || {
+        load_add_in_names(
+            saved_add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
+            &paragon_assets::language(),
+        )
+    };
+    let module = &save.campaign.resource;
+    if let Some(game) = game
+        && !module.is_empty()
+        && !crate::scripting::module_file_opens(game, module)
+    {
+        interface.add_in_load.clear();
+        let add_ins = load_names();
+        if let Some(talks) = talks {
+            interface.module_missing(module, Some(&add_ins), |id| talks.string(id));
+        }
+        return Err(format!("save {name}: its module {module} cannot be opened"));
+    }
+
+    if !interface.add_in_load.warning_accepted && !saved_add_ins.is_empty() {
+        let save_names = load_names();
+        let records = installed_add_ins_for_load(
+            install,
+            #[cfg(feature = "gui")]
+            tree,
+        );
+        let classification = classify_add_in_files(&save_names, &records);
+        if let Some(popup) = add_in_warning_popup(&classification) {
+            if classification.unauthorized_names.is_empty() {
+                interface.add_in_load.pending_save = Some(loaded.name.clone());
+                interface.add_in_load.disabled_uids = classification.disabled_uids.clone();
+                interface.add_in_load.warning_accepted = false;
+            } else {
+                interface.add_in_load.clear();
+            }
+            if let Some(talks) = talks {
+                let first_label = popup.notice.as_ref().map_or(0, |n| n.label);
+                interface.show_popup(popup, first_label, |id| talks.string(id));
+            }
+            let reason = if !classification.unauthorized_names.is_empty() {
+                format!("unauthorized add-ins: {}", classification.unauthorized_names.join(", "))
+            } else if !classification.missing_names.is_empty() {
+                format!("missing add-ins: {}", classification.missing_names.join(", "))
+            } else {
+                format!("disabled add-ins: {}", classification.disabled_names.join(", "))
+            };
+            return Err(format!("save {name}: {reason}"));
+        }
+    }
+
+    interface.add_in_load.clear();
+    Ok(())
+}
+
 fn request_load(
     In(loaded): In<LoadedGame>,
-    game: Res<GameDir>,
-    talks: Option<Res<Talks>>,
+    ctx: LoadValidationResources,
     mut interface: ResMut<Interface>,
     controller: ResMut<GameModeController>,
     mut tracker: ResMut<LoadTracker>,
     mut commands: Commands,
 ) -> Result<(u64, String), String> {
-    let (name, save) = (loaded.name.as_str(), &loaded.save);
-    // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing
-    // module box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and
-    // loads nothing; the world shown stays. Paragon's own saves made with no base save name no campaign (capture.rs)
-    // and are of the module Paragon plays.
-    let module = &save.campaign.resource;
-    if !module.is_empty() && !crate::scripting::module_file_opens(&game.0, module) {
-        let add_ins = paragon_core::gui::load_slot::load_add_in_names(
-            save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
-            &paragon_assets::language(),
-        );
-        let talks = talks.expect("talk tables are installed for the missing module box");
-        interface.module_missing(module, Some(&add_ins), |id| talks.string(id));
-        return Err(format!("save {name}: its module {module} cannot be opened"));
-    }
-    let area = save.campaign.entry_area.clone();
-    let request_id = tracker.queue(name.to_owned(), area.clone());
+    validate_save_for_load(
+        &loaded,
+        Some(&ctx.game.0),
+        ctx.install.as_deref().map(|i| &*i.0),
+        #[cfg(feature = "gui")]
+        ctx.tree.as_deref(),
+        ctx.talks.as_deref(),
+        &mut interface,
+    )?;
+    let area = loaded.save.campaign.entry_area.clone();
+    let request_id = tracker.queue(loaded.name.clone(), area.clone());
     commands.insert_resource(PendingLoad(Some(loaded)));
     commands.insert_resource(PendingSaveName(None));
     ask_loading(controller.into(), LoadingRequest::Game { from_save: true });
@@ -197,8 +304,22 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 pub struct PendingSaveName(pub Option<String>);
 
 /// Queue a save load by slot name so `GameMode::Loading` opens the loading screen first and parses `.das`
-/// on the background task pool.
+/// on the background task pool. Clears any prior add-in warning retry state.
 pub fn request_load_by_name(world: &mut World, name: String) -> u64 {
+    if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+        interface.add_in_load.clear();
+    }
+    queue_load_by_name(world, name)
+}
+
+/// Retries a save load by slot name after an add-in prompt (`HandleMessage_GUIDialogResultMessage` 0x005DAA30
+/// answers 1 and 3), keeping `interface.add_in_load.warning_accepted`.
+#[cfg(feature = "gui")]
+pub(crate) fn retry_load_by_name(world: &mut World, name: String) -> u64 {
+    queue_load_by_name(world, name)
+}
+
+fn queue_load_by_name(world: &mut World, name: String) -> u64 {
     world.init_resource::<LoadTracker>();
     let request_id = world.resource_mut::<LoadTracker>().queue(name.clone(), String::new());
     world.insert_resource(PendingLoad(None));
@@ -210,25 +331,26 @@ pub fn request_load_by_name(world: &mut World, name: String) -> u64 {
     request_id
 }
 
-/// Validates that the opened save's campaign module exists on disk, surfacing the missing-module dialog if not.
+/// Validates that the opened save's campaign module exists on disk and its add-ins pass classification,
+/// surfacing the missing-module or add-in warning dialog if not.
 pub(crate) fn validate_opened_save_module(world: &mut World, loaded: &LoadedGame) -> Result<(), String> {
-    let Some(game) = world.get_resource::<GameDir>().map(|g| g.0.clone()) else {
-        return Ok(());
-    };
-    let module = &loaded.save.campaign.resource;
-    if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
-        let add_ins = paragon_core::gui::load_slot::load_add_in_names(
-            loaded.save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
-            &paragon_assets::language(),
-        );
-        if let Some(talks) = world.get_resource::<Talks>().cloned() {
-            world
-                .resource_mut::<Interface>()
-                .module_missing(module, Some(&add_ins), |id| talks.string(id));
-        }
-        return Err(format!("save {}: its module {module} cannot be opened", loaded.name));
-    }
-    Ok(())
+    let game = world.get_resource::<GameDir>().map(|g| g.0.clone());
+    let install = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone());
+    #[cfg(feature = "gui")]
+    let tree = world.get_resource::<crate::ui::gui::SharedTree>().cloned();
+    let talks = world.get_resource::<Talks>().cloned();
+    let mut interface = world.resource_mut::<Interface>();
+    validate_save_for_load(
+        loaded,
+        game.as_deref(),
+        install.as_deref(),
+        #[cfg(feature = "gui")]
+        tree.as_ref(),
+        talks.as_ref(),
+        &mut interface,
+    )
 }
 
 /// The saved game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0, kind 2), in the loading mode the controller
@@ -1139,5 +1261,161 @@ mod tests {
                 .module_name,
             "single player"
         );
+    }
+
+    fn talks_with(entries: &[(u32, &str)]) -> Talks {
+        use paragon_formats::{talk_tables, tlk};
+        let encoded: Vec<(u32, Option<&str>)> = entries.iter().map(|&(id, text)| (id, Some(text))).collect();
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "test".into(),
+            file: "test".into(),
+            female: false,
+            table: Arc::new(tlk::Table::parse(tlk::encode(&encoded)).unwrap()),
+        });
+        Talks::from_tables(tables)
+    }
+
+    fn add_in_save(name: &str, uids: &[(&str, &str)]) -> LoadedGame {
+        let mut save = Save::from_parts(
+            paragon_formats::save::SavedCampaign {
+                entry_area: "test_area".into(),
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.add_ins = Some(
+            uids.iter()
+                .map(|&(uid, title)| paragon_formats::save::SavedAddIn {
+                    uid: uid.to_owned(),
+                    names: vec![title.to_owned(); paragon_formats::save::meta::ADD_IN_LANGUAGES],
+                })
+                .collect(),
+        );
+        LoadedGame {
+            name: name.to_owned(),
+            save: Arc::new(save),
+            raw: None,
+        }
+    }
+
+    /// `CClientExoApp::LoadModule` (`0x005D95C0`) + `AddInsManager::ClassifyAddInFiles` (`0x005F5B10`): both
+    /// `request_load` (`load_opened`) and `validate_opened_save_module` classify `save.add_ins` into unauthorized,
+    /// missing, and disabled prompts, preserve retry context for missing/disabled, and honor + reset
+    /// `warning_accepted`.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn save_load_classifies_add_ins_and_honors_warning_accepted_bypass() {
+        use paragon_core::gui::load_slot::{
+            ADD_IN_DISABLED_TEXT, ADD_IN_ENABLE_AND_LOAD_BUTTON, ADD_IN_FORCE_LOAD_BUTTON, ADD_IN_MISSING_TEXT,
+            ADD_IN_UNAUTHORIZED_TEXT, MODULE_MISSING_BUTTON,
+        };
+        use paragon_core::gui::mode_effects::FAIL_POPUP_BUTTON;
+        use paragon_formats::addins::AddInRecord;
+
+        let talks = talks_with(&[
+            (ADD_IN_UNAUTHORIZED_TEXT as u32, "Unauthorized:"),
+            (ADD_IN_MISSING_TEXT as u32, "Missing:"),
+            (ADD_IN_DISABLED_TEXT as u32, "Disabled:"),
+            (ADD_IN_FORCE_LOAD_BUTTON as u32, "Force Load"),
+            (ADD_IN_ENABLE_AND_LOAD_BUTTON as u32, "Enable and Load"),
+            (FAIL_POPUP_BUTTON, "OK"),
+            (MODULE_MISSING_BUTTON as u32, "Cancel"),
+        ]);
+
+        let tree = crate::ui::gui::SharedTree::default();
+        tree.lock().content.refresh_offline(
+            &[
+                AddInRecord {
+                    uid: "DAO_PRC_OK".into(),
+                    enabled: true,
+                    requires_authorization: true,
+                    authorized: true,
+                    ..Default::default()
+                },
+                AddInRecord {
+                    uid: "DAO_PRC_DIS".into(),
+                    enabled: false,
+                    requires_authorization: true,
+                    authorized: true,
+                    ..Default::default()
+                },
+                AddInRecord {
+                    uid: "DAO_PRC_UNAUTH".into(),
+                    enabled: true,
+                    requires_authorization: true,
+                    authorized: false,
+                    ..Default::default()
+                },
+            ],
+            &[],
+        );
+
+        let mut world = bevy::ecs::world::World::new();
+        rules::rules_into(&mut world, paragon_core::world::World::default());
+        world.insert_resource(GameDir(std::env::temp_dir()));
+        world.insert_resource(talks);
+        world.insert_resource(tree);
+
+        // Unauthorized add-in blocks load with 0x4C4C80 and stores no retry save.
+        let unauth = add_in_save("own:Hero/Slot_1", &[("DAO_PRC_UNAUTH", "Unauthorized Pack")]);
+        assert!(load_opened(&mut world, unauth).is_err());
+        {
+            let ui = world.resource::<Interface>();
+            assert_eq!(
+                ui.popup_pending.as_ref().map(|p| p.message),
+                Some(ADD_IN_UNAUTHORIZED_TEXT)
+            );
+            assert_eq!(ui.add_in_load.pending_save, None);
+        }
+        world.resource_mut::<Interface>().popup_pending = None;
+
+        // Missing add-in blocks load with 0x590BB and records `pending_save`.
+        let missing = add_in_save("own:Hero/Slot_2", &[("DAO_PRC_GONE", "Missing Pack")]);
+        assert!(load_opened(&mut world, missing.clone()).is_err());
+        {
+            let ui = world.resource::<Interface>();
+            assert_eq!(ui.popup_pending.as_ref().map(|p| p.message), Some(ADD_IN_MISSING_TEXT));
+            assert_eq!(ui.add_in_load.pending_save.as_deref(), Some("own:Hero/Slot_2"));
+            assert!(ui.add_in_load.disabled_uids.is_empty());
+        }
+        world.resource_mut::<Interface>().popup_pending = None;
+
+        // Disabled add-in blocks `validate_opened_save_module` with 0x590BA and records `disabled_uids`.
+        let disabled = add_in_save("own:Hero/Slot_3", &[("dao_prc_dis", "Disabled Pack")]);
+        assert!(validate_opened_save_module(&mut world, &disabled).is_err());
+        {
+            let ui = world.resource::<Interface>();
+            assert_eq!(ui.popup_pending.as_ref().map(|p| p.message), Some(ADD_IN_DISABLED_TEXT));
+            assert_eq!(ui.add_in_load.pending_save.as_deref(), Some("own:Hero/Slot_3"));
+            assert_eq!(ui.add_in_load.disabled_uids, ["dao_prc_dis"]);
+        }
+        world.resource_mut::<Interface>().popup_pending = None;
+
+        // Setting `warning_accepted` bypasses classification once and clears `add_in_load` on success.
+        world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
+        assert!(validate_opened_save_module(&mut world, &disabled).is_ok());
+        assert_eq!(world.resource::<Interface>().add_in_load, Default::default());
+        assert!(
+            validate_opened_save_module(&mut world, &disabled).is_err(),
+            "flag reset after passing"
+        );
+        world.resource_mut::<Interface>().popup_pending = None;
+
+        // `retry_load_by_name` keeps `warning_accepted`, while fresh `request_load_by_name` clears it.
+        world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
+        retry_load_by_name(&mut world, "own:Hero/Slot_2".into());
+        assert!(world.resource::<Interface>().add_in_load.warning_accepted);
+        request_load_by_name(&mut world, "own:Hero/Slot_4".into());
+        assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+
+        // Accepting the warning also lets `load_opened` (`request_load`) proceed and resets the flag.
+        world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
+        assert_eq!(load_opened(&mut world, missing).unwrap(), "test_area");
+        assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
     }
 }

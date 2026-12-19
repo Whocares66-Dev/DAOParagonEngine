@@ -12,25 +12,58 @@ pub struct Popup {
     pub owner: u32,
     pub input: bool,
     pub default_input: i32,
-    /// A box with its one button's label and callback set by the engine rather than by a popups.gda row (`PopupData`'s
+    /// A box with its button 0 label and callback set by the engine rather than by a popups.gda row (`PopupData`'s
     /// first button string at +0x28 and the callback string at +0xC8: [`super::load_slot::failed_popup`]).
     pub notice: Option<Notice>,
     /// What the text's one `%ls` is filled with, for a box the engine words itself (`ECBase::ECString::Format` on the
     /// string's text, then `LocString::AssignText` on the box: [`super::load_slot::module_missing_popup`]); none for a plain
     /// string.
     pub argument: Option<String>,
+    /// Lines appended to the resolved message text, each preceded by `\n` (`CClientExoApp::LoadModule`
+    /// `CClientExoApp.cpp:1929-1956`).
+    pub appended_lines: Vec<String>,
+    /// Additional engine-built buttons starting at slot 1 beyond [`Self::notice`] (`PopupData::locs28[1..]` and
+    /// `slots[1..]`).
+    pub extra_buttons: Vec<Notice>,
+}
+
+impl Default for Popup {
+    fn default() -> Self {
+        Self {
+            message: 0,
+            kind: 0,
+            owner: crate::scripting::value::OBJECT_INVALID,
+            input: false,
+            default_input: 0,
+            notice: None,
+            argument: None,
+            appended_lines: Vec::new(),
+            extra_buttons: Vec::new(),
+        }
+    }
 }
 
 impl Popup {
     /// The box's text from its string's text: the string as it is, or with its `%ls` filled by the argument
     /// (`ECBase::ECString::Format` with the one wide-string argument, as `LoadModule` 0x005D95C0 formats its box at
-    /// 0x005DA3CF).
+    /// 0x005DA3CF), followed by any `\n`-prefixed [`Self::appended_lines`].
     pub fn text(&self, string: &str) -> String {
-        match &self.argument {
+        let base = match &self.argument {
             Some(argument) if self.message == 0 && string.is_empty() => argument.clone(),
             Some(argument) => string.replacen("%ls", argument, 1),
             None => string.to_owned(),
+        };
+        self.format_message(&base)
+    }
+
+    /// Appends every line in [`Self::appended_lines`] preceded by `\n` to `base` (`CClientExoApp.cpp:1929-1956`).
+    pub fn format_message(&self, base: &str) -> String {
+        let mut out = base.to_owned();
+        for line in &self.appended_lines {
+            out.push('\n');
+            out.push_str(line);
         }
+        out
     }
 }
 
@@ -149,8 +182,11 @@ pub struct PortraitRelease {
     pub creature: u32,
 }
 
-/// Part of `GameModeGUI::Leave` (0x007188C0): `DragonAgeGUISystem::PopAllFullScreens` asked of the host's screens,
-/// which pop every full-screen screen, the top first, each closed with what it held of the world.
+/// Deferred `DragonAgeGUISystem::PopAllFullScreens` (0x0060F240) request from core code without a
+/// [`crate::game_modes::game_mode_controller::FrameHost`] (such as `~CCPlaceable` 0x00751160 ->
+/// `HideFullScreenGUIMessage` 0x0060B2E0 when destroying an open container): pops every full-screen
+/// screen, the top first, each closed with what it held of the world. `GameModeGUI::Leave`
+/// (0x007188C0) pops synchronously through `FrameHost::leave_gui` instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct PopAllFullScreens;
 

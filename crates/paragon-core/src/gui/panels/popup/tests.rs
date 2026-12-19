@@ -85,11 +85,7 @@ fn asked(message: i32, kind: i32) -> Popup {
     Popup {
         message,
         kind,
-        owner: crate::scripting::value::OBJECT_INVALID,
-        input: false,
-        default_input: 0,
-        notice: None,
-        argument: None,
+        ..Popup::default()
     }
 }
 

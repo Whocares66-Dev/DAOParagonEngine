@@ -49,12 +49,29 @@ pub struct ModuleLists {
     pub entry_area: String,
     pub entry_position: Option<[f32; 3]>,
     pub entry_orientation: Option<[f32; 3]>,
-    /// Scripts from enabled campaign extensions, in add-in order (CCModule +0x26C).
+    /// Scripts from enabled campaign extensions, in add-in order (CCModule +0x26C, `CCModule::ReadCifAreaLists`
+    /// 0x006048B0).
     pub add_in_scripts: Vec<String>,
+    /// The campaign `.cif`'s client script (label 17105, `CampaignCIFEntryClientScript`, `CCModule::LoadCampaignCif`
+    /// 0x00604E30), empty where the file names none.
+    pub client_script: String,
+    /// Client scripts (label 17105) from enabled campaign extensions, in add-in order (`CCModule::ReadCifAreaLists`
+    /// 0x006048B0).
+    pub add_in_client_scripts: Vec<String>,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set,
     /// by 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470)
     /// answers it first.
     pub stage_area: Option<u32>,
+}
+
+impl ModuleLists {
+    /// Non-empty `.cif` field `17105` client scripts in `CCModule::LoadCampaignCif` (`0x00604E30`) order: the base
+    /// campaign's own, then each enabled add-in's (`CCModule::ReadCifAreaLists` `0x006048B0`).
+    pub fn client_scripts(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.client_script.as_str())
+            .chain(self.add_in_client_scripts.iter().map(String::as_str))
+            .filter(|name| !name.is_empty())
+    }
 }
 
 impl World {

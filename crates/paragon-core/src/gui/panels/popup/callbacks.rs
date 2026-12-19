@@ -1,5 +1,5 @@
 use super::BUTTONS;
-use crate::gui::load_slot::GUI_DIALOG_RESULT;
+use crate::gui::load_slot::{GUI_DIALOG_RESULT, GuiDialogAction, add_in_force_load_confirm_popup};
 use crate::gui::tree::Tree;
 
 /// The message text the layer registers (`RegisterText<ScriptDialogResultMessage>` at 0x0070A988, under the layer's
@@ -50,23 +50,69 @@ pub fn gui_dialog_result(message: &str) -> Option<i64> {
     Some(answer.unwrap_or(0))
 }
 
-/// The answers `HandleMessage_GUIDialogResultMessage` (0x005DAA30) acts on besides closing the box, each the add-in
-/// prompts' (`SUB EAX, 1` thrice from 0x005DAAC1; any other answer goes straight to 0x005DAD29): 1 enables the add-ins
-/// listed and loads the save, 2 asks again with the add-ins box (TLK 0x62A52), 3 loads it as it is.
-const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
-
-/// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): the box is closed first, whatever the answer
-/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 (`ADD_IN_ANSWERS`) are the
-/// add-in prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is):
-/// those boxes are `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not
-/// raise, its add-ins being the app's PARAGON_ADDINS (the ledger's note on 0x005DAA30), so the answer says whether it
-/// was one of theirs, for the host to log. Any other answer, the missing module box's 0 among them, then reaches
-/// 0x005DAD29: in the pregame (mode 8) the start menu (scene 0x12) is shown where it is not. That step is not taken
-/// here: Paragon's popup layer shows a box only in a game (the app's ui/popup.rs `show`, the front end 2), never over
-/// the start menu, so the box this closes was never up in the pregame.
-pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, world: &mut crate::world::World, answer: i64) -> bool {
+/// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): closes the active dialog box first
+/// (`DialogBoxClosedMessage` at 0x005DAA9F), then dispatches answers 1–3 (`CClientExoApp.cpp:2139-2170`):
+/// - `1` ("Enable and Load"): enables the recorded disabled add-ins in `tree.content` (marking `tree.add_ins_dirty`)
+///   and returns [`GuiDialogAction::EnableAndLoad`] so the host persists `AddIns.xml` and retries the kept save;
+/// - `2` ("Force Load", first prompt): queues the second force-load confirmation box (TLK 0x62A52, buttons 0x60AFD ->
+///   answer 3 and 0x4F76C -> cancel) via `ShowPopup` (0x00606BD0) while retaining the kept save;
+/// - `3` ("Force Load", confirmed): sets `interface.add_in_load.warning_accepted = true` and returns
+///   [`GuiDialogAction::ForceLoad`] so the host retries the kept save past the add-in check;
+/// - any other answer (including cancel's bare `0`): clears pending retry state and returns [`GuiDialogAction::Closed`].
+///
+/// `string` is the talk-table lookup passed to `ShowPopup` when answer `2` queues the confirmation box.
+pub fn handle_message_gui_dialog_result_message(
+    tree: &mut Tree,
+    world: &mut crate::world::World,
+    answer: i64,
+    string: impl Fn(u32) -> Option<String>,
+) -> GuiDialogAction {
     tree.handle_message_dialog_box_closed_message(world);
-    ADD_IN_ANSWERS.contains(&answer)
+    match answer {
+        1 => {
+            let load = &mut world.interface_mut().add_in_load;
+            let disabled_uids = std::mem::take(&mut load.disabled_uids);
+            let save = load.pending_save.take();
+            load.warning_accepted = false;
+            match save {
+                Some(save) => {
+                    tree.enable_installed_add_ins(&disabled_uids);
+                    GuiDialogAction::EnableAndLoad { save, disabled_uids }
+                }
+                None => GuiDialogAction::Closed,
+            }
+        }
+        2 => {
+            let ui = world.interface_mut();
+            if ui.add_in_load.pending_save.is_none() {
+                ui.add_in_load.clear();
+                return GuiDialogAction::Closed;
+            }
+            let popup = add_in_force_load_confirm_popup();
+            let first_label = popup.notice.as_ref().map_or(0, |n| n.label);
+            if ui.show_popup(popup, first_label, string) {
+                GuiDialogAction::ConfirmForceLoad
+            } else {
+                ui.add_in_load.clear();
+                GuiDialogAction::Closed
+            }
+        }
+        3 => {
+            let load = &mut world.interface_mut().add_in_load;
+            load.disabled_uids.clear();
+            if let Some(save) = load.pending_save.take() {
+                load.warning_accepted = true;
+                GuiDialogAction::ForceLoad { save }
+            } else {
+                load.warning_accepted = false;
+                GuiDialogAction::Closed
+            }
+        }
+        _ => {
+            world.interface_mut().add_in_load.clear();
+            GuiDialogAction::Closed
+        }
+    }
 }
 
 /// The message's first number (the box's row): read at +0x4 (`MOV ECX, [EDI + 0x4]` at 0x00709957).

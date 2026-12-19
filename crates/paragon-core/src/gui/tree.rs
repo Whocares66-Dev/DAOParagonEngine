@@ -389,6 +389,10 @@ pub struct Tree {
     pub summons: [Option<Member>; crate::game::party::party_bar::BAR_SLOTS],
     /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
     pub object_names: Vec<(u32, String)>,
+    /// Party inventory items with an ability, exposed under `Objects.<itemId>.*` (`CClientExoApp::Initialize`
+    /// 0x005DB7F0 registers `Objects`, `CCObject::CCObject` registers `Name`, `CCItem::RegisterDataTree` 0x007546F0
+    /// registers `Icon`) while `Screen::Tactics` is the base screen for `ActionPicker.as`.
+    pub object_items: Vec<ItemView>,
     /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`:
     /// each slot's argument where `HighlightGuiElement` turned it on.
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],
@@ -397,6 +401,12 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// Whether `SmartData::TokenPath::SplitText` (0x005C8070) yields at least one segment from `path`
+    /// (`path.count > 0` in `SmartData::TokenManager::ResolvePath` 0x005C6C80).
+    pub fn has_token_segments(path: &str) -> bool {
+        with_parts(path, |parts| !parts.is_empty())
+    }
+
     /// Marks `floatylayer` hidden so `FloatyLayer::pass` pauses while the movie is not delivering batches,
     /// preventing multiple frames' batches from collapsing into a single `ProcessBatchUpdates`.
     pub fn floaty_hidden(&mut self) {
@@ -425,6 +435,24 @@ impl Tree {
             return true;
         }
         false
+    }
+
+    /// Enables each installed add-in matching a UID in `uids` (ASCII case-insensitively) and marks
+    /// `add_ins_dirty` when `uids` is non-empty so the next module load rebuilds `Install` from `AddIns.xml`.
+    pub fn enable_installed_add_ins(&mut self, uids: &[String]) {
+        for uid in uids {
+            if let Some(index) = self
+                .content
+                .installed
+                .iter()
+                .position(|entry| entry.uid.eq_ignore_ascii_case(uid))
+            {
+                self.content.set_add_in_enabled(index, true);
+            }
+        }
+        if !uids.is_empty() {
+            self.add_ins_dirty = true;
+        }
     }
 }
 
@@ -598,5 +626,39 @@ mod tests {
             before, after,
             "changing module_infos must notify Client.ModuleInfoList observers"
         );
+    }
+
+    #[test]
+    fn enable_installed_add_ins_matches_case_insensitively_and_marks_dirty_when_non_empty() {
+        use paragon_formats::addins::AddInRecord;
+
+        let mut tree = Tree::default();
+        tree.content.refresh_offline(
+            &[
+                AddInRecord {
+                    uid: "DAO_PRC_CP_2".into(),
+                    title: "The Stone Prisoner".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+                AddInRecord {
+                    uid: "DAO_PRC_LEL".into(),
+                    title: "Leliana's Song".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+            ],
+            &[],
+        );
+
+        tree.enable_installed_add_ins(&[]);
+        assert!(!tree.add_ins_dirty);
+        assert!(!tree.content.installed[0].status);
+        assert!(!tree.content.installed[1].status);
+
+        tree.enable_installed_add_ins(&["dao_prc_cp_2".into(), "UNKNOWN_UID".into()]);
+        assert!(tree.add_ins_dirty);
+        assert!(tree.content.installed[0].status);
+        assert!(!tree.content.installed[1].status);
     }
 }

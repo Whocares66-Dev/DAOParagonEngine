@@ -46,13 +46,16 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::dispatch::Cx;
-use crate::world::level::Install;
+use crate::world::level::{GameDir, Install};
 use bevy::prelude::*;
+use paragon_core::gui::Popup;
+use paragon_core::gui::load_slot::GuiDialogAction;
 use paragon_core::gui::panels::popup::{
     OWNER_ARG, POPUPS_TABLE, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message,
     script_dialog_result, show_popup_buttons, show_popup_layer, shows_pending,
 };
 use paragon_data::tables::Tables;
+use std::collections::{HashSet, VecDeque};
 
 /// The box waiting, shown in a mode that runs the pending box (`ShowPendingDialogBox` 0x0060BA80, which reads only the
 /// waiting byte: a box waits only where none was up when it was asked for): written under `GUIPopupLayer` and shown by
@@ -73,18 +76,30 @@ pub(crate) fn show(
     let Some(p) = interface.show_pending_dialog_box(&mut t, mode) else {
         return;
     };
+    let message_id = p.message;
+    let kind = p.kind;
+    let data = build_popup_data(p, &install.0, &talks);
+    show_popup_layer(&mut t.written, &data);
+    info!("gui: popup {message_id} (row {kind}): {:?}", data.message);
+    // `ShowDialogBoxMessage` sent to the GUI system (0x0060BB2A): the popup layer shown where it is not, then told to
+    // show the box.
+    t.handle_message_show_dialog_box_message();
+}
+
+/// Resolves a [`Popup`] into the `GUIPopupLayer` text and button arrays.
+fn build_popup_data(p: Popup, install: &paragon_assets::Index, talks: &Talks) -> PopupData {
     let text = |id: i32| {
         u32::try_from(id)
             .ok()
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
+    let message = p.text(&text(p.message));
     // A script's box has the row's four labels, each column's, and a callback for each, numbered by its column (1 to
-    // 4); the layer counts the labels up to the first without text (0x00709280). A box the engine builds itself
-    // (`PopupData`) has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
+    // 4); the layer counts the labels up to the first without text (0x00709280). Engine-built boxes (`PopupData`)
+    // carry button 0 in `p.notice` and any extra buttons (slots 1..4) in `p.extra_buttons`.
     let mut data = PopupData {
-        // A box the engine words itself has its string's `%ls` filled (`LoadModule`'s missing module, 0x005DA3CF).
-        message: p.text(&text(p.message)),
+        message,
         input: p.input,
         input_text: if p.default_input > 0 {
             text(p.default_input)
@@ -97,11 +112,16 @@ pub(crate) fn show(
         Some(n) => {
             data.labels[0] = text(n.label);
             data.callbacks[0] = n.callback;
+            for (slot, button) in p.extra_buttons.into_iter().enumerate() {
+                if let Some((label, callback)) = data.labels.get_mut(slot + 1).zip(data.callbacks.get_mut(slot + 1)) {
+                    *label = text(button.label);
+                    *callback = button.callback;
+                }
+            }
         }
         None => {
             (data.labels, data.callbacks) = show_popup_buttons(p.kind, p.owner, |column| {
                 install
-                    .0
                     .worksheet_cell(POPUPS_TABLE, p.kind, column)
                     .ok()
                     .and_then(|c| c.number())
@@ -110,21 +130,113 @@ pub(crate) fn show(
             });
         }
     }
-    show_popup_layer(&mut t.written, &data);
-    info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
-    // `ShowDialogBoxMessage` sent to the GUI system (0x0060BB2A): the popup layer shown where it is not, then told to
-    // show the box.
-    t.handle_message_show_dialog_box_message();
+    data
+}
+
+/// Expands `uids` with any transitive prerequisite `micro_content_id`s from `records`, preserving order without cycles
+/// (`AddInsManager::EnableAddIn` 0x005F5F40 with `recurse = true`, `AddInsManager.cpp:1268-1274`).
+fn expand_add_in_prereqs(uids: &[String], records: &[paragon_formats::addins::AddInRecord]) -> Vec<String> {
+    let mut ordered = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue: VecDeque<String> = uids.iter().cloned().collect();
+    while let Some(uid) = queue.pop_front() {
+        let key = uid.to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        if let Some(record) = records.iter().find(|r| r.uid.eq_ignore_ascii_case(&uid)) {
+            for (_, prereq_uid, _) in &record.prereqs {
+                if !prereq_uid.is_empty() {
+                    queue.push_back(prereq_uid.clone());
+                }
+            }
+        }
+        ordered.push(uid);
+    }
+    ordered
+}
+
+/// Persists enabled state for `disabled_uids` (and any prerequisites) to `<profile>/Settings/AddIns.xml`, updates
+/// `tree.content.installed` and `tree.add_ins_dirty`, and refreshes `tree.module_infos` (`0x005DAA30` case 1).
+fn enable_disabled_add_ins(cx: &Cx, disabled_uids: &[String]) {
+    if disabled_uids.is_empty() {
+        return;
+    }
+    let (ctx_game, ctx_profile, _) = cx.install.add_in_context();
+    let game = cx
+        .world
+        .ecs()
+        .get_resource::<GameDir>()
+        .map_or_else(|| ctx_game.to_path_buf(), |g| g.0.clone());
+    let profile = ctx_profile
+        .map(std::path::Path::to_path_buf)
+        .or_else(paragon_assets::profile_folder);
+    let records = paragon_data::add_ins::records_with_profile(profile.as_deref(), cx.install, &game, |_| None)
+        .unwrap_or_default();
+    let uids = expand_add_in_prereqs(disabled_uids, &records);
+
+    let mut t = cx.tree.lock();
+    t.enable_installed_add_ins(&uids);
+    if let Some(profile) = profile.as_deref() {
+        for uid in &uids {
+            if let Err(e) = paragon_data::add_ins::set_add_in_enabled_in_profile(profile, &game, uid, true) {
+                warn!("gui: failed to persist AddIns.xml enabling {uid}: {e}");
+            }
+        }
+    }
+    let locale = paragon_assets::language().to_ascii_lowercase();
+    crate::ui::content::refresh_module_info_list(&mut t, &game, profile.as_deref(), &locale);
+}
+
+/// Re-requests loading `name` after an add-in warning prompt (`0x005DAA30` answers 1 and 3), matching the sync/async
+/// dispatch in `ui::saves::jobs::run_world_jobs`.
+fn retry_pending_save_load(world: &mut World, name: &str) {
+    let sync = crate::settings::Settings::in_world(world).load_sync;
+    let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
+    if !sync && has_load_screen {
+        crate::ui::saves::close_screens(world);
+        crate::save::savegame::loading::retry_load_by_name(world, name.to_owned());
+        info!("gui: retrying async save load for {name}");
+    } else {
+        let loaded = match crate::save::savegame::open(name) {
+            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
+            Err(e) => {
+                world.resource_mut::<paragon_core::gui::Interface>().add_in_load.clear();
+                if let Some(talks) = world.get_resource::<Talks>().cloned() {
+                    world
+                        .resource_mut::<paragon_core::gui::Interface>()
+                        .load_game_from_slot_unreadable(|id| talks.string(id));
+                }
+                Err(e)
+            }
+        };
+        match loaded {
+            Ok(area) => {
+                crate::ui::saves::into_game(world);
+                info!("gui: retried load of {name} at {area}");
+            }
+            Err(e) => error!("gui: retrying load of {name}: {e}"),
+        }
+    }
 }
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as
 /// the engine's handler does).
 pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     if let Some(answer) = gui_dialog_result(message) {
-        // `HandleMessage_GUIDialogResultMessage` (0x005DAA30): an add-in prompt's answer is one Paragon raises no box
-        // for.
-        if handle_message_gui_dialog_result_message(&mut cx.tree.lock(), cx.world, answer) {
-            warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
+        let action = {
+            let mut tree = cx.tree.lock();
+            handle_message_gui_dialog_result_message(&mut tree, cx.world, answer, |id| cx.talks.string(id))
+        };
+        match action {
+            GuiDialogAction::Closed | GuiDialogAction::ConfirmForceLoad => {}
+            GuiDialogAction::EnableAndLoad { save, disabled_uids } => {
+                enable_disabled_add_ins(cx, &disabled_uids);
+                retry_pending_save_load(cx.world.ecs_mut(), &save);
+            }
+            GuiDialogAction::ForceLoad { save } => {
+                retry_pending_save_load(cx.world.ecs_mut(), &save);
+            }
         }
         return true;
     }
@@ -389,5 +501,222 @@ mod tests {
         let module = world.module();
         world.destroy(module);
         assert!(!answer(&mut world));
+    }
+
+    fn talks_with(entries: &[(u32, &str)]) -> Talks {
+        use paragon_formats::{talk_tables, tlk};
+        let encoded: Vec<(u32, Option<&str>)> = entries.iter().map(|&(id, text)| (id, Some(text))).collect();
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "test".into(),
+            file: "test".into(),
+            female: false,
+            table: std::sync::Arc::new(tlk::Table::parse(tlk::encode(&encoded)).unwrap()),
+        });
+        Talks::from_tables(tables)
+    }
+
+    /// `build_popup_data` + `show_popup_layer`: unauthorized (1 button), missing (2 buttons), disabled (3 buttons),
+    /// and force-load confirmation (2 buttons) populate `GUIPopupLayer` text, labels, and callbacks matching vanilla.
+    #[test]
+    fn add_in_engine_popups_fill_all_buttons_and_appended_names() {
+        use paragon_core::gui::load_slot::{
+            ADD_IN_DISABLED_TEXT, ADD_IN_ENABLE_AND_LOAD_BUTTON, ADD_IN_FORCE_LOAD_BUTTON,
+            ADD_IN_FORCE_LOAD_CONFIRM_TEXT, ADD_IN_MISSING_TEXT, ADD_IN_UNAUTHORIZED_TEXT, MODULE_MISSING_BUTTON,
+            add_in_disabled_popup, add_in_force_load_confirm_popup, add_in_missing_popup, add_in_unauthorized_popup,
+        };
+        use paragon_core::gui::mode_effects::FAIL_POPUP_BUTTON;
+
+        let dir = std::env::temp_dir().join(format!("paragon-popup-addins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let talks = talks_with(&[
+            (ADD_IN_UNAUTHORIZED_TEXT as u32, "Unauthorized:"),
+            (ADD_IN_MISSING_TEXT as u32, "Missing:"),
+            (ADD_IN_DISABLED_TEXT as u32, "Disabled:"),
+            (ADD_IN_FORCE_LOAD_CONFIRM_TEXT as u32, "Force load confirm?"),
+            (ADD_IN_FORCE_LOAD_BUTTON as u32, "Force Load"),
+            (ADD_IN_ENABLE_AND_LOAD_BUTTON as u32, "Enable and Load"),
+            (FAIL_POPUP_BUTTON, "OK"),
+            (MODULE_MISSING_BUTTON as u32, "Cancel"),
+        ]);
+
+        let p = add_in_unauthorized_popup(vec!["DLC U".into()]);
+        let data = build_popup_data(p, &install, &talks);
+        assert_eq!(data.message, "Unauthorized:\nDLC U");
+        assert_eq!(data.labels, ["OK", "", "", ""]);
+        assert_eq!(data.callbacks, ["GUI.DialogBoxClosed", "", "", ""]);
+
+        let p = add_in_missing_popup(vec!["DLC M1".into(), "DLC M2".into()]);
+        let data = build_popup_data(p, &install, &talks);
+        assert_eq!(data.message, "Missing:\nDLC M1\nDLC M2");
+        assert_eq!(data.labels, ["Force Load", "Cancel", "", ""]);
+        assert_eq!(
+            data.callbacks,
+            [
+                "CClientExoApp.GUIDialogResult 2 0",
+                "CClientExoApp.GUIDialogResult",
+                "",
+                "",
+            ]
+        );
+
+        let p = add_in_disabled_popup(vec!["DLC D".into()]);
+        let data = build_popup_data(p, &install, &talks);
+        assert_eq!(data.message, "Disabled:\nDLC D");
+        assert_eq!(data.labels, ["Force Load", "Enable and Load", "Cancel", ""]);
+        assert_eq!(
+            data.callbacks,
+            [
+                "CClientExoApp.GUIDialogResult 2 0",
+                "CClientExoApp.GUIDialogResult 1 0",
+                "CClientExoApp.GUIDialogResult",
+                "",
+            ]
+        );
+
+        let p = add_in_force_load_confirm_popup();
+        let data = build_popup_data(p, &install, &talks);
+        assert_eq!(data.message, "Force load confirm?");
+        assert_eq!(data.labels, ["Force Load", "Cancel", "", ""]);
+        assert_eq!(
+            data.callbacks,
+            [
+                "CClientExoApp.GUIDialogResult 3 0",
+                "CClientExoApp.GUIDialogResult",
+                "",
+                "",
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expand_add_in_prereqs_follows_transitive_prereqs_without_looping() {
+        use paragon_formats::addins::AddInRecord;
+
+        let records = vec![
+            AddInRecord {
+                uid: "DAO_A".into(),
+                prereqs: vec![(1, "DAO_B".into(), "B".into())],
+                ..Default::default()
+            },
+            AddInRecord {
+                uid: "DAO_B".into(),
+                prereqs: vec![(2, "dao_a".into(), "A".into()), (3, "DAO_C".into(), "C".into())],
+                ..Default::default()
+            },
+            AddInRecord {
+                uid: "DAO_C".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            expand_add_in_prereqs(&["dao_a".into()], &records),
+            ["dao_a", "DAO_B", "DAO_C"]
+        );
+    }
+
+    /// `CClientExoApp.GUIDialogResult 1 0` (Enable and Load) persists `Enabled="1"` into `<profile>/Settings/AddIns.xml`,
+    /// sets `tree.add_ins_dirty`, updates `tree.content.installed` and `tree.module_infos`, and queues the retry load.
+    #[test]
+    fn gui_dialog_result_enable_and_load_persists_profile_xml_and_retries() {
+        use paragon_core::gui::load_slot::{ADD_IN_FORCE_LOAD_BUTTON, MODULE_MISSING_BUTTON};
+        use paragon_core::gui::mode_effects::FAIL_POPUP_BUTTON;
+        use paragon_formats::addins::AddInRecord;
+
+        let root = std::env::temp_dir().join(format!("paragon-popup-enable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+        std::fs::create_dir_all(game.join("Addins/dao_prc_lel/module/data")).unwrap();
+        std::fs::write(game.join("Addins/dao_prc_lel/module/data/test.gda"), b"gda").unwrap();
+        std::fs::create_dir_all(profile.join("Settings")).unwrap();
+        std::fs::write(
+            profile.join("Settings/AddIns.xml"),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<AddInsList>
+  <AddInItem UID="DAO_PRC_LEL" Name="LEL" ExtendedModuleUID="" Priority="100" Enabled="0" Format="1" RequiresAuthorization="1">
+    <Title DefaultText="Leliana's Song"/>
+    <Type>2</Type>
+  </AddInItem>
+</AddInsList>"#,
+        )
+        .unwrap();
+
+        let install = paragon_assets::Index::build(&game, Some(&profile), None).unwrap();
+        let talks = talks_with(&[
+            (ADD_IN_FORCE_LOAD_BUTTON as u32, "Force Load"),
+            (MODULE_MISSING_BUTTON as u32, "Cancel"),
+            (FAIL_POPUP_BUTTON, "OK"),
+        ]);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.popup = true;
+            t.content.refresh_offline(
+                &[AddInRecord {
+                    uid: "DAO_PRC_LEL".into(),
+                    title: "Leliana's Song".into(),
+                    kind: 2,
+                    enabled: false,
+                    requires_authorization: true,
+                    authorized: true,
+                    ..Default::default()
+                }],
+                &[],
+            );
+        }
+
+        let mut world = World::default();
+        world.ecs_mut().insert_resource(GameDir(game));
+        world.ecs_mut().insert_resource(crate::settings::Settings::default());
+        world
+            .ecs_mut()
+            .insert_resource(crate::ui::loadscreen::LoadScreen::default());
+        world.ecs_mut().insert_resource(tree.clone());
+        {
+            let ui = world.interface_mut();
+            ui.popup_up = true;
+            ui.add_in_load.pending_save = Some("own:Hero/Slot_1".into());
+            ui.add_in_load.disabled_uids = vec!["DAO_PRC_LEL".into()];
+        }
+
+        let mut cache = crate::scripting::ScriptCache::default();
+        let mut job = crate::ui::saves::SaveJob::default();
+        let mut chargen = crate::ui::gui::chargen_messages::CharGenState::default();
+        let mut cx = Cx {
+            tree: &tree,
+            world: &mut world,
+            install: &install,
+            cache: &mut cache,
+            talks: &talks,
+            job: &mut job,
+            chargen: &mut chargen,
+        };
+
+        assert!(message(&mut cx, "CClientExoApp.GUIDialogResult 1 0"));
+        {
+            let t = tree.lock();
+            assert!(!t.popup);
+            assert!(t.add_ins_dirty);
+            assert!(t.content.installed[0].status);
+            assert!(t.module_infos.iter().any(|m| m.name == "DAO_PRC_LEL"));
+        }
+        let xml = std::fs::read(profile.join("Settings/AddIns.xml")).unwrap();
+        let items = paragon_formats::addins::read(&xml, "en-us").unwrap();
+        assert!(items.iter().find(|i| i.uid == "DAO_PRC_LEL").unwrap().enabled);
+        assert_eq!(
+            world
+                .ecs()
+                .get_resource::<crate::save::savegame::loading::PendingSaveName>()
+                .and_then(|p| p.0.as_deref()),
+            Some("own:Hero/Slot_1")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

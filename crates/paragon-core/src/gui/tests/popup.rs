@@ -72,8 +72,7 @@ fn showpopup_0x00663810_pops_message_type_owner_flag_and_default_in_order() {
             owner,
             input: true,
             default_input: 9,
-            notice: None,
-            argument: None,
+            ..Popup::default()
         })
     );
 }

@@ -62,9 +62,10 @@ pub fn capture_any(world: &World, save_kind: i32) -> Result<(Save, Option<std::s
     super::looping::snapshot(world).apply_save(&mut save);
     // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
     save.campaign.ambient_dialogs = crate::conversation::dialogue::barks::saved_barks(world);
-    // Part of `AddInsManager::WriteToSave` (0x005F03D0): enabled, authorized add-ins and their localized titles.
+    // Part of `AddInsManager::WriteToSave` (0x005F03D0): enabled, authorized add-ins and their localized titles
+    // (`Some(Vec::new())` clears stale add-ins from a base save when every add-in is disabled).
     if let Some(install) = install {
-        save.add_ins = paragon_data::add_ins::saved_add_ins(&install.0);
+        save.add_ins = Some(paragon_data::add_ins::saved_add_ins(&install.0));
     }
     Ok((save, base.cloned()))
 }

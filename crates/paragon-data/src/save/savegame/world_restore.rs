@@ -43,9 +43,13 @@ pub fn restore_world(
     let party_rec = save.party.as_ref().unwrap_or(&default_party);
     // Step 8 sets the talk-table gender before CCModule::Load.
     talks.set_gender(hero_rec.appearance.gender == Some(paragon_core::gui::portrait::GENDER_FEMALE));
-    // Step 8, `CCModule::Load` (0x00605430, CALL at 0x006C7B83): MODULE_LOAD queued before the save's read
-    // (`ReadFromSave` 0x005FF8B0), MODULE_GETCHARSTAGE run at once after it (`RunEventScripts` 0x005FEB00 at
-    // 0x0060576E), then the stage's default names.
+    // Step 8, `CCModule::Load` (0x00605430, CALL at 0x006C7B83): `LoadCampaignCif` (0x00604E30) runs `.cif` field
+    // `17105` client scripts before MODULE_LOAD is queued, before the save's read (`ReadFromSave` 0x005FF8B0), and
+    // before MODULE_GETCHARSTAGE runs at once (`RunEventScripts` 0x005FEB00 at 0x0060576E), then the stage's default
+    // names.
+    if world.module_lists().client_scripts().next().is_some() {
+        run(world, &mut |f| paragon_core::world::area::run_client_scripts(f));
+    }
     paragon_core::world::area::send_module_events(world, true, |world, module, stage| {
         read_module_state(world, data, save);
         run(world, &mut |f| f.run_event_script(module, stage.clone()));

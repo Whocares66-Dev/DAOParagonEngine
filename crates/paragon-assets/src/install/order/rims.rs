@@ -52,14 +52,18 @@ impl Loads {
         loads
             .scripts
             .extend(["moduleglobal".to_owned(), "extradesignerscripts".to_owned()]);
-        let mut modules = vec![campaign_file_name(&index.options.campaign)];
+        let campaign = campaign_file_name(&index.options.campaign);
+        loads.scripts.insert(format!("{campaign}_dscripts"));
         for item in &index.addins {
             if item.enabled && item.module.eq_ignore_ascii_case(&index.options.campaign) {
-                modules.push(campaign_file_name(&item.uid));
+                loads
+                    .scripts
+                    .insert(format!("{}_dscripts", campaign_file_name(&item.uid)));
             }
         }
-        for module in modules {
-            loads.scripts.insert(format!("{module}_dscripts"));
+        let mut cifs = vec![campaign];
+        cifs.extend(index.module_cif_names(&index.addins, &index.options.campaign));
+        for module in cifs {
             let cif = format!("{module}.cif");
             index.order_one(&cif);
             if let Ok(bytes) = index.read(&cif)

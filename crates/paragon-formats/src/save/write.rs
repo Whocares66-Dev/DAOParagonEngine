@@ -124,7 +124,9 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
             b.put_i32(timer, l::WORLD_TIME, save.world_timer.1);
         }
     }
-    write_add_ins(b, top, &save.add_ins);
+    if let Some(add_ins) = &save.add_ins {
+        write_add_ins(b, top, add_ins);
+    }
     if let Some(ssf) = b.inline_child(top, l::STORY_SO_FAR)
         && let Some(story) = &save.story
     {

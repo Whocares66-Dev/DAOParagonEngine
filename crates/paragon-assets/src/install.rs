@@ -245,6 +245,15 @@ impl InstallIndex {
         &self.addins
     }
 
+    /// `CCModule::PreloadCifResources` (0x00602780): the `.cif` stems (without `.cif`) preloaded for `module` —
+    /// enabled content add-ins extending `module` ([`collect_enabled_add_in_names`]) followed by content offers
+    /// extending `module` ([`addins::offer_add_in_uids_for_module`]).
+    pub(crate) fn module_cif_names(&self, records: &[AddInRecord], module: &str) -> Vec<String> {
+        let mut names = collect_enabled_add_in_names(records, module);
+        names.extend(addins::offer_add_in_uids_for_module(&self.offers, module));
+        names
+    }
+
     /// Iterates every resource name in the index, in ASCII lower case, sorted.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> + '_ {
         self.resources.iter().map(|(name, _)| name.as_str())

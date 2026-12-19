@@ -379,6 +379,12 @@ impl Index {
         self.0.add_in_context()
     }
 
+    /// The `.cif` stems preloaded for `module`: enabled content add-ins extending `module` followed by content offers
+    /// extending `module` (delegates to [`install::InstallIndex::module_cif_names`]).
+    pub fn module_cif_names(&self, records: &[paragon_formats::addins::AddInRecord], module: &str) -> Vec<String> {
+        self.0.module_cif_names(records, module)
+    }
+
     /// Whether an add-in is installed, enabled in AddIns.xml and wholly readable, ignoring UID case.
     pub fn whole(&self, uid: &str) -> bool {
         self.0.whole(uid)

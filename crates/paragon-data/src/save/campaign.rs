@@ -183,6 +183,7 @@ pub fn world_of_module(
             lists_mut.entry_area = campaign.entry_area.clone();
             lists_mut.entry_position = campaign.entry_position;
             lists_mut.entry_orientation = campaign.entry_orientation;
+            lists_mut.client_script = campaign.client_script.clone();
             let module = world.module();
             if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();
@@ -206,20 +207,22 @@ pub fn world_of_module(
             // `DoAreaTransition` and `CSAreaList::LoadAreas` can load every installed DLC area.
             world.set_packages(campaign.packages.clone());
             let mut all_areas = campaign.areas;
-            for uid in paragon_assets::collect_enabled_add_in_names(&records, module_name) {
+            for uid in install.module_cif_names(&records, module_name) {
                 let Ok(bytes) = install.read(&format!("{uid}.cif")) else {
                     continue;
                 };
                 let Ok(add_in_cif) = paragon_formats::campaign::Campaign::parse(&bytes) else {
                     continue;
                 };
-                let script = add_in_cif.script;
-                let extensions = &mut world.module_lists_mut().add_in_scripts;
-                if !script.is_empty()
-                    && !script.eq_ignore_ascii_case(&campaign.script)
-                    && !extensions.iter().any(|name| name.eq_ignore_ascii_case(&script))
-                {
-                    extensions.push(script);
+                // `CCModule::ReadCifAreaLists` (0x006048B0) pushes every non-empty add-in `CampaignCIFEntryScript`
+                // (17104) and `CampaignCIFEntryClientScript` (17105) without de-duplication, and
+                // `CCModule::RunEventScripts` (0x005FEB00) / `LoadCampaignCif` (0x00604E30) runs each in order.
+                let lists = world.module_lists_mut();
+                if !add_in_cif.script.is_empty() {
+                    lists.add_in_scripts.push(add_in_cif.script);
+                }
+                if !add_in_cif.client_script.is_empty() {
+                    lists.add_in_client_scripts.push(add_in_cif.client_script);
                 }
                 for area in add_in_cif.areas {
                     let already = all_areas.iter().any(|existing| {
@@ -575,18 +578,27 @@ mod module_file_tests {
         std::fs::write(settings.join("AddIns.xml"), xml).unwrap();
     }
 
-    fn minimal_cif(script: &str, entry_area: &str) -> Vec<u8> {
+    fn cif_with_scripts(script: &str, client_script: &str, entry_area: &str) -> Vec<u8> {
         use paragon_formats::gff4::Type;
         use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
 
         let mut w = Writer::new("CIF ", "V0.1");
         let root = w.root(
             "CMPN",
-            &[F::scalar(17101, Type::String), F::scalar(17104, Type::String)],
+            &[
+                F::scalar(17101, Type::String),
+                F::scalar(17104, Type::String),
+                F::scalar(17105, Type::String),
+            ],
         );
         w.string(root, 17101, entry_area);
         w.string(root, 17104, script);
+        w.string(root, 17105, client_script);
         w.save()
+    }
+
+    fn minimal_cif(script: &str, entry_area: &str) -> Vec<u8> {
+        cif_with_scripts(script, "", entry_area)
     }
 
     /// `LoadModule` (0x005D95C0) / `BuildModulePath` (0x005D4550): finds campaign `.cif` files for both the base
@@ -790,6 +802,141 @@ mod module_file_tests {
         assert_eq!(
             world.script_state(world.module()).unwrap().script,
             "override_module_script"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `CCModule::ReadCifAreaLists` (0x006048B0) and `CCModule::LoadCampaignCif` (0x00604E30): add-in module scripts
+    /// (17104) are never de-duplicated against the campaign script or earlier add-ins, and both campaign and add-in
+    /// client scripts (17105) are recorded in add-in order with empty names skipped.
+    #[test]
+    fn world_of_module_keeps_duplicate_add_in_scripts_and_collects_client_scripts() {
+        let root = std::env::temp_dir().join(format!("paragon-addin-scripts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+
+        let settings = profile.join("Settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(
+            settings.join("AddIns.xml"),
+            "<AddInsList>\n\
+             \x20 <AddInItem UID=\"dlc_one\" Name=\"One\" ExtendedModuleUID=\"Single Player\" Priority=\"100\" Enabled=\"1\" Format=\"1\"><Type>1</Type><GameVersion>1.0</GameVersion></AddInItem>\n\
+             \x20 <AddInItem UID=\"dlc_two\" Name=\"Two\" ExtendedModuleUID=\"Single Player\" Priority=\"200\" Enabled=\"1\" Format=\"1\"><Type>1</Type><GameVersion>1.0</GameVersion></AddInItem>\n\
+             \x20 <AddInItem UID=\"dlc_three\" Name=\"Three\" ExtendedModuleUID=\"Single Player\" Priority=\"300\" Enabled=\"1\" Format=\"1\"><Type>1</Type><GameVersion>1.0</GameVersion></AddInItem>\n\
+             \x20 <AddInItem UID=\"dlc_empty\" Name=\"Empty\" ExtendedModuleUID=\"Single Player\" Priority=\"400\" Enabled=\"1\" Format=\"1\"><Type>1</Type><GameVersion>1.0</GameVersion></AddInItem>\n\
+             </AddInsList>\n",
+        )
+        .unwrap();
+
+        let sp_cif = game.join("modules/single player/singleplayer.cif");
+        std::fs::create_dir_all(sp_cif.parent().unwrap()).unwrap();
+        std::fs::write(&sp_cif, cif_with_scripts("sp_module", "sp_client", "start_area")).unwrap();
+
+        for (uid, script, client) in [
+            ("dlc_one", "SP_MODULE", "dlc_client_a"),
+            ("dlc_two", "shared_ext", "dlc_client_a"),
+            ("dlc_three", "SHARED_EXT", ""),
+            ("dlc_empty", "", "dlc_client_b"),
+        ] {
+            let path = game.join(format!("AddIns/{uid}/module/{uid}.cif"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, cif_with_scripts(script, client, "")).unwrap();
+        }
+
+        let index = paragon_assets::Index::build(&game, Some(&profile), None).unwrap();
+        let world = world_of_module(
+            &game,
+            &index,
+            &profile,
+            SINGLE_PLAYER_MODULE,
+            &paragon_core::world::game::NoTables,
+            |_| {},
+        );
+        let lists = world.module_lists();
+        assert_eq!(lists.add_in_scripts, ["SP_MODULE", "shared_ext", "SHARED_EXT"]);
+        assert_eq!(lists.client_script, "sp_client");
+        assert_eq!(
+            lists.add_in_client_scripts,
+            ["dlc_client_a", "dlc_client_a", "dlc_client_b"]
+        );
+        let run_order: Vec<&str> = lists.client_scripts().collect();
+        assert_eq!(run_order, ["sp_client", "dlc_client_a", "dlc_client_a", "dlc_client_b"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `CCModule::PreloadCifResources` (0x00602780) + `OfferManager::GetAddInUidsForModule` (0x0049F830):
+    /// offer `.cif`s (such as `dao_prc_ocp_2.cif` -> `module_o_shl`) are appended after enabled add-in `.cif`s
+    /// and ordered by ascending priority when collecting scripts and variables.
+    #[test]
+    fn world_of_module_appends_offer_cifs_after_add_ins_in_priority_order() {
+        let root = std::env::temp_dir().join(format!("paragon-offer-cifs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+
+        let settings = profile.join("Settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(
+            settings.join("AddIns.xml"),
+            "<AddInsList>\n\
+             \x20 <AddInItem UID=\"dao_prc_cp_1\" Name=\"CP1\" ExtendedModuleUID=\"Single Player\" Priority=\"100\" Enabled=\"1\" Format=\"1\"><Type>1</Type><GameVersion>1.0</GameVersion></AddInItem>\n\
+             </AddInsList>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            settings.join("offers.xml"),
+            "<OfferList>\n\
+             \x20 <OfferItem UID=\"DAO_PRC_OCP_2\" ExtendedModuleUID=\"Single Player\" Priority=\"200\" Presentation=\"1\"><Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion></OfferItem>\n\
+             \x20 <OfferItem UID=\"DAO_PRC_OCP_1\" ExtendedModuleUID=\"Single Player\" Priority=\"100\" Presentation=\"1\"><Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion></OfferItem>\n\
+             \x20 <OfferItem UID=\"DAO_PRC_TYPE0\" ExtendedModuleUID=\"Single Player\" Priority=\"50\" Presentation=\"1\"><Price>0</Price><Type>0</Type><GameVersion>1.0</GameVersion></OfferItem>\n\
+             </OfferList>\n",
+        )
+        .unwrap();
+
+        let sp_cif = game.join("modules/single player/singleplayer.cif");
+        std::fs::create_dir_all(sp_cif.parent().unwrap()).unwrap();
+        std::fs::write(&sp_cif, cif_with_scripts("sp_module", "sp_client", "start_area")).unwrap();
+
+        for (rel, script, client) in [
+            (
+                "AddIns/dao_prc_cp_1/module/dao_prc_cp_1.cif",
+                "module_cp_1",
+                "client_cp_1",
+            ),
+            (
+                "Offers/dao_prc_ocp_1/module/dao_prc_ocp_1.cif",
+                "module_o_kco",
+                "client_o_kco",
+            ),
+            (
+                "Offers/dao_prc_ocp_2/module/dao_prc_ocp_2.cif",
+                "module_o_shl",
+                "client_o_shl",
+            ),
+            ("Offers/dao_prc_type0/module/dao_prc_type0.cif", "ignored_type0", ""),
+        ] {
+            let path = game.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, cif_with_scripts(script, client, "")).unwrap();
+        }
+
+        let index = paragon_assets::Index::build(&game, Some(&profile), None).unwrap();
+        let world = world_of_module(
+            &game,
+            &index,
+            &profile,
+            SINGLE_PLAYER_MODULE,
+            &paragon_core::world::game::NoTables,
+            |_| {},
+        );
+        let lists = world.module_lists();
+        assert_eq!(lists.add_in_scripts, ["module_cp_1", "module_o_kco", "module_o_shl"]);
+        assert_eq!(
+            lists.add_in_client_scripts,
+            ["client_cp_1", "client_o_kco", "client_o_shl"]
         );
 
         let _ = std::fs::remove_dir_all(&root);

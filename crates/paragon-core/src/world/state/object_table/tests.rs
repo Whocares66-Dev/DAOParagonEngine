@@ -359,3 +359,63 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
     assert!(w.scene_creatures().of(area).is_empty());
     assert!(w.scene_creatures().of(area_rekeyed).contains(&c_rekeyed));
 }
+
+/// `World::unload_module` (`CClientExoApp::UnloadModule` 0x005D6A50) moves each object's `RuntimeParts` into the live
+/// world via `World::replace_objects`, preserving `PortraitSettings` (`CCCreature::LoadFromStruct` 0x006BE980),
+/// `MinimizedHeaders` (`0x006BF309`), and `ModuleHistory` (`CreatureAbilities::LoadQuickbars` 0x0062C3D0).
+#[test]
+fn unload_module_preserves_hero_portrait_minimized_headers_and_module_history() {
+    use crate::game_modes::chargen::gui_paperdoll::PortraitRecord;
+    use crate::world::creature::{
+        minimized_headers::{MinimizedHeaders, load_minimized_headers},
+        module_history::{ModuleHistory, load_module_history},
+        portrait::PortraitSettings,
+    };
+
+    let mut live = World::default();
+    let mut made = World::default();
+    let hero = made.hero();
+
+    let portrait = PortraitRecord {
+        pitch: -3.5,
+        yaw: 15.0,
+        distance: 0.65,
+        move_h: 0.01,
+        move_v: 0.04,
+        background: 2.0,
+        expression: 0.25,
+    };
+    assert!(made.set_portrait_record(hero, portrait));
+    load_minimized_headers(&mut made, hero, Some(&[6, 7]), Some(&[9, 24]));
+    load_module_history(&mut made, hero, Some("single player;DAO_PRC_EP_1;"), Some("SP;EP1;"));
+
+    live.unload_module(made);
+
+    assert_eq!(live.hero(), hero);
+    assert_eq!(
+        live.portrait_settings(hero),
+        Some(&PortraitSettings {
+            pitch: portrait.pitch,
+            yaw: portrait.yaw,
+            distance: portrait.distance,
+            move_h: portrait.move_h,
+            move_v: portrait.move_v,
+            expression: portrait.expression,
+        })
+    );
+    assert_eq!(live.portrait_record(hero), Some(portrait));
+    assert_eq!(
+        live.minimized_headers(hero),
+        Some(&MinimizedHeaders {
+            skills: vec![6, 7],
+            talents: vec![9, 24],
+        })
+    );
+    assert_eq!(
+        live.module_history(hero),
+        Some(&ModuleHistory {
+            names: "single player;DAO_PRC_EP_1;".into(),
+            overrides: "SP;EP1;".into(),
+        })
+    );
+}

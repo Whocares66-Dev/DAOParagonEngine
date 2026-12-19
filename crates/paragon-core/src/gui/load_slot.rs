@@ -1,21 +1,21 @@
-//! `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box a save that cannot be read shows; and
-//! `CClientExoApp::LoadModule`'s (0x005D95C0) box for a module that cannot be opened, named from the save's add-ins
-//! (`SaveGame::LoadAddInNames` 0x00647280).
+//! `CClientExoApp::LoadGameFromSlot` (0x005DA500), `CClientExoApp::LoadModule` (0x005D95C0), and
+//! `AddInsManager::ClassifyAddInFiles` (0x005F5B10): the boxes an unreadable save, a missing campaign module, or
+//! unauthorized/missing/disabled save add-ins show (`SaveGame::LoadAddInNames` 0x00647280), together with the retry
+//! state kept for `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30).
 //!
-//! The function builds a `SaveGame` and has it read the slot (`SaveGame::LoadFromSlot`). A save that read gives its
-//! campaign's name (`GetCampaignResource`); an empty name, which a failed read leaves, frees the `SaveGame` and shows
-//! the box (`PopupData` text 0x5B697, its button's label 0x4F76B, its callback 0x00AEB32C's string, shown by
-//! `DragonAgeGUISystem::ShowPopup` 0x00606BD0). A name that is there goes to `LoadModule`, which answers 1 only once it
-//! has asked for the loading mode (0x005D9A5F) and 0 on a failure, the add-in warning's box included. On a 0 (the `JNZ`
-//! at 0x005DA606 not taken) the old `SaveGame` is put back and the app keeps the load to try again (0x005DA608 to
-//! 0x005DA65C): the file (+0x218) emptied, the character (+0x234), the slot (+0x250) and the kind (+0x254); a success,
-//! and an unreadable save, clear all four (0x005DA744 to 0x005DA76A). Their one reader is that retry, the add-in
-//! warning's "load anyway" buttons (`HandleMessage_GUIDialogResultMessage` 0x005DAA30, results 1 and 3:
-//! `LoadSelectedSlot` with them, or `LoadGameFromFile` with the file), which is not ported with the add-in warning; so
-//! the four are not kept.
+//! `LoadGameFromSlot` builds a `SaveGame` and reads the slot (`SaveGame::LoadFromSlot`). A save that read gives its
+//! campaign's name (`GetCampaignResource`); an empty name frees the `SaveGame` and shows the box (`PopupData` text
+//! 0x5B697, button 0x4F76B sending `GUI.DialogBoxClosed`, shown by `DragonAgeGUISystem::ShowPopup` 0x00606BD0). A
+//! campaign name goes to `LoadModule`, which checks that the module `.cif` opens and then (for a saved game, unless
+//! `addInWarningAccepted` is set) calls `AddInsManager::ClassifyAddInFiles` (0x005F5B10). On any failure `LoadModule`
+//! shows the corresponding popup and returns 0; `LoadGameFromSlot` / `LoadGameFromFile` keep the pending save so
+//! `HandleMessage_GUIDialogResultMessage` (0x005DAA30) can retry it after enabling disabled add-ins (answer 1) or
+//! confirming force-load (answers 2 then 3). On success `LoadModule` resets `addInWarningAccepted` and clears the
+//! kept retry state.
 
 use super::mode_effects::{FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT};
 use super::{Interface, Notice, Popup};
+use paragon_formats::addins::AddInRecord;
 
 /// The string `LoadGameFromSlot` gives its box (`LocString::SetStringId` at 0x005DA5E8): TLK 0x5B697, "Unable to
 /// open file. Your file may have been corrupted."; also the text of a bad save's failed load (`FailLoad` 0x006C5A60).
@@ -26,12 +26,41 @@ pub const LOAD_FAILED_TEXT: i32 = 0x5B697;
 const MODULE_MISSING_TEXT: i32 = 0x590B9;
 
 /// The label of that box's one button (`PUSH 0x4F76C` at 0x005DA40C, set on the `PopupData`'s first button string,
-/// +0x28): TLK 0x4F76C, "Cancel".
-const MODULE_MISSING_BUTTON: i32 = 0x4F76C;
+/// +0x28): TLK 0x4F76C, "Cancel" (also the cancel button of the add-in warning boxes at `CClientExoApp.cpp:1965` and
+/// `CClientExoApp.cpp:2158`).
+pub const MODULE_MISSING_BUTTON: i32 = 0x4F76C;
+
+/// `LoadModule` (`CClientExoApp.cpp:1928`) unauthorized add-in prompt header: TLK 0x4C4C80.
+pub const ADD_IN_UNAUTHORIZED_TEXT: i32 = 0x4C4C80;
+
+/// `LoadModule` (`CClientExoApp.cpp:1942`) missing add-in prompt header: TLK 0x590BB.
+pub const ADD_IN_MISSING_TEXT: i32 = 0x590BB;
+
+/// `LoadModule` (`CClientExoApp.cpp:1951`) disabled add-in prompt header: TLK 0x590BA.
+pub const ADD_IN_DISABLED_TEXT: i32 = 0x590BA;
+
+/// `HandleMessage_GUIDialogResultMessage` (`CClientExoApp.cpp:2152`, answer 2) force-load confirmation text:
+/// TLK 0x62A52.
+pub const ADD_IN_FORCE_LOAD_CONFIRM_TEXT: i32 = 0x62A52;
+
+/// Force-load button label (`CClientExoApp.cpp:1963, 2156`): TLK 0x60AFD.
+pub const ADD_IN_FORCE_LOAD_BUTTON: i32 = 0x60AFD;
+
+/// Enable-and-load button label (`CClientExoApp.cpp:1959`): TLK 0x5DEBE.
+pub const ADD_IN_ENABLE_AND_LOAD_BUTTON: i32 = 0x5DEBE;
 
 /// The message that box's button sends (the string at 0x00B00844, assigned at 0x005DA431), with no number:
 /// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30) then only closes the box.
 pub const GUI_DIALOG_RESULT: &str = "CClientExoApp.GUIDialogResult";
+
+/// Callback sent by the disabled add-in prompt's "Enable and Load" button (`CClientExoApp.cpp:1958`).
+pub const GUI_DIALOG_RESULT_ENABLE: &str = "CClientExoApp.GUIDialogResult 1 0";
+
+/// Callback sent by the missing/disabled add-in prompt's "Force Load" button (`CClientExoApp.cpp:1964`).
+pub const GUI_DIALOG_RESULT_FORCE_PROMPT: &str = "CClientExoApp.GUIDialogResult 2 0";
+
+/// Callback sent by the second confirmation prompt's "Force Load" button (`CClientExoApp.cpp:2157`).
+pub const GUI_DIALOG_RESULT_FORCE_CONFIRM: &str = "CClientExoApp.GUIDialogResult 3 0";
 
 /// The languages `LoadAddInNames` compares the options' language with (`g_ClientOptions` +0x118, lower-cased by
 /// `String::ToLowerAscii` at 0x00647305, then compared at 0x0064733B and on to 0x00647433), in the order of their name
@@ -75,6 +104,181 @@ pub fn load_add_in_names<'a>(
         .collect()
 }
 
+/// Output of [`classify_add_in_files`] (`AddInsManager::ClassifyAddInFiles`, `AddInsManager.cpp:1208-1246`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddInClassification {
+    /// Display names of save add-ins with no installed record (`out1`, `missingAddInNames`).
+    pub missing_names: Vec<String>,
+    /// Display names of installed but disabled save add-ins (`out2`, `disabledAddInNames`).
+    pub disabled_names: Vec<String>,
+    /// UIDs of installed but disabled save add-ins (`out3`, `disabledAddInUids`).
+    pub disabled_uids: Vec<String>,
+    /// Display names of installed save add-ins requiring authorization that are unauthorized
+    /// (`out4`, `unauthorizedAddInNames`).
+    pub unauthorized_names: Vec<String>,
+}
+
+impl AddInClassification {
+    /// `AreAllClassified` (`AddInsManager.cpp:47`): true when unauthorized, missing, and disabled lists are all empty.
+    pub fn is_ok(&self) -> bool {
+        self.unauthorized_names.is_empty() && self.missing_names.is_empty() && self.disabled_names.is_empty()
+    }
+}
+
+/// `AddInsManager::ClassifyAddInFiles` (0x005F5B10): classifies each `(uid, display_name)` from
+/// [`load_add_in_names`] against installed `records`, matching UIDs case-insensitively in ASCII
+/// (`AddInRecord::operator==` 0x005ECA90, `ContainsAddInRecord` 0x005F18A0, `IndexOfAddInRecord` 0x005F1910):
+/// - no matching installed record: appends `display_name` to `missing_names`;
+/// - matching record with `!enabled`: appends `display_name` to `disabled_names` and `uid` to `disabled_uids`;
+/// - matching record with `requires_authorization && !authorized`: appends `display_name` to `unauthorized_names`.
+pub fn classify_add_in_files(save_add_ins: &[(String, String)], records: &[AddInRecord]) -> AddInClassification {
+    let mut out = AddInClassification::default();
+    for (uid, display_name) in save_add_ins {
+        let Some(record) = records.iter().find(|r| r.uid.eq_ignore_ascii_case(uid)) else {
+            out.missing_names.push(display_name.clone());
+            continue;
+        };
+        if !record.enabled {
+            out.disabled_names.push(display_name.clone());
+            out.disabled_uids.push(uid.clone());
+        }
+        if record.requires_authorization && !record.authorized {
+            out.unauthorized_names.push(display_name.clone());
+        }
+    }
+    out
+}
+
+/// Pending save-load retry state and force-load acceptance flag kept on [`Interface`] for `CClientExoApp::LoadModule`
+/// (`CClientExoApp.cpp:1917-2017`) and `HandleMessage_GUIDialogResultMessage` (`CClientExoApp.cpp:2131-2170`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddInLoadState {
+    /// Save identifier kept for retry when `LoadModule` stops on missing or disabled add-ins.
+    pub pending_save: Option<String>,
+    /// UIDs of disabled add-ins recorded by [`classify_add_in_files`] (`disabledAddInUids`).
+    pub disabled_uids: Vec<String>,
+    /// Set by dialog answer 3 (`CClientExoApp.cpp:2164`) so the retry bypasses [`classify_add_in_files`], then reset
+    /// when the load enters loading or is cancelled (`CClientExoApp.cpp:2016`).
+    pub warning_accepted: bool,
+}
+
+impl AddInLoadState {
+    /// Resets the pending retry save, disabled UID list, and `warning_accepted` flag.
+    pub fn clear(&mut self) {
+        self.pending_save = None;
+        self.disabled_uids.clear();
+        self.warning_accepted = false;
+    }
+}
+
+/// Host follow-up returned by `handle_message_gui_dialog_result_message` (`CClientExoApp.cpp:2131-2170`) after
+/// closing the active dialog box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GuiDialogAction {
+    /// Dialog closed with no reload (cancel / bare `0`, unknown answer, or no pending save).
+    Closed,
+    /// Answer `1` ("Enable and Load"): enable `disabled_uids` and re-request loading `save`.
+    EnableAndLoad { save: String, disabled_uids: Vec<String> },
+    /// Answer `2` ("Force Load"): second confirmation box (TLK 0x62A52) queued; wait for answer `3` or cancel.
+    ConfirmForceLoad,
+    /// Answer `3` ("Force Load" confirmed): `warning_accepted` is set; re-request loading `save`.
+    ForceLoad { save: String },
+}
+
+fn engine_popup(
+    message: i32,
+    first_label: i32,
+    first_callback: &str,
+    extra_buttons: Vec<Notice>,
+    appended_lines: Vec<String>,
+) -> Popup {
+    Popup {
+        appended_lines,
+        extra_buttons,
+        ..one_button_popup(message, first_label, first_callback, None)
+    }
+}
+
+/// Builds the unauthorized add-in popup (`CClientExoApp.cpp:1926-1936`): TLK 0x4C4C80 with `\n`-separated add-in names
+/// and one OK button (TLK 0x4F76B -> `GUI.DialogBoxClosed`).
+pub fn add_in_unauthorized_popup(names: Vec<String>) -> Popup {
+    engine_popup(
+        ADD_IN_UNAUTHORIZED_TEXT,
+        FAIL_POPUP_BUTTON as i32,
+        FAIL_POPUP_EVENT,
+        Vec::new(),
+        names,
+    )
+}
+
+/// Builds the missing add-in popup (`CClientExoApp.cpp:1940-1948, 1963-1967`): TLK 0x590BB with `\n`-separated add-in
+/// names, button 0 Force Load (TLK 0x60AFD -> `CClientExoApp.GUIDialogResult 2 0`), and button 1 Cancel (TLK 0x4F76C
+/// -> `CClientExoApp.GUIDialogResult`).
+pub fn add_in_missing_popup(names: Vec<String>) -> Popup {
+    engine_popup(
+        ADD_IN_MISSING_TEXT,
+        ADD_IN_FORCE_LOAD_BUTTON,
+        GUI_DIALOG_RESULT_FORCE_PROMPT,
+        vec![Notice {
+            label: MODULE_MISSING_BUTTON,
+            callback: GUI_DIALOG_RESULT.to_owned(),
+        }],
+        names,
+    )
+}
+
+/// Builds the disabled add-in popup (`CClientExoApp.cpp:1950-1967`): TLK 0x590BA with `\n`-separated add-in names,
+/// button 0 Force Load (TLK 0x60AFD -> `CClientExoApp.GUIDialogResult 2 0`), button 1 Enable and Load (TLK 0x5DEBE ->
+/// `CClientExoApp.GUIDialogResult 1 0`), and button 2 Cancel (TLK 0x4F76C -> `CClientExoApp.GUIDialogResult`).
+pub fn add_in_disabled_popup(names: Vec<String>) -> Popup {
+    engine_popup(
+        ADD_IN_DISABLED_TEXT,
+        ADD_IN_FORCE_LOAD_BUTTON,
+        GUI_DIALOG_RESULT_FORCE_PROMPT,
+        vec![
+            Notice {
+                label: ADD_IN_ENABLE_AND_LOAD_BUTTON,
+                callback: GUI_DIALOG_RESULT_ENABLE.to_owned(),
+            },
+            Notice {
+                label: MODULE_MISSING_BUTTON,
+                callback: GUI_DIALOG_RESULT.to_owned(),
+            },
+        ],
+        names,
+    )
+}
+
+/// Builds the second force-load confirmation popup (`CClientExoApp.cpp:2151-2161`, dialog answer 2): TLK 0x62A52,
+/// button 0 Force Load (TLK 0x60AFD -> `CClientExoApp.GUIDialogResult 3 0`), and button 1 Cancel (TLK 0x4F76C ->
+/// `CClientExoApp.GUIDialogResult`).
+pub fn add_in_force_load_confirm_popup() -> Popup {
+    engine_popup(
+        ADD_IN_FORCE_LOAD_CONFIRM_TEXT,
+        ADD_IN_FORCE_LOAD_BUTTON,
+        GUI_DIALOG_RESULT_FORCE_CONFIRM,
+        vec![Notice {
+            label: MODULE_MISSING_BUTTON,
+            callback: GUI_DIALOG_RESULT.to_owned(),
+        }],
+        Vec::new(),
+    )
+}
+
+/// Selects the add-in warning popup in `CClientExoApp::LoadModule` priority order (`CClientExoApp.cpp:1926-1967`):
+/// unauthorized first, then missing, then disabled; `None` when `classification.is_ok()`.
+pub fn add_in_warning_popup(classification: &AddInClassification) -> Option<Popup> {
+    if !classification.unauthorized_names.is_empty() {
+        Some(add_in_unauthorized_popup(classification.unauthorized_names.clone()))
+    } else if !classification.missing_names.is_empty() {
+        Some(add_in_missing_popup(classification.missing_names.clone()))
+    } else if !classification.disabled_names.is_empty() {
+        Some(add_in_disabled_popup(classification.disabled_names.clone()))
+    } else {
+        None
+    }
+}
+
 /// The name `LoadModule` (0x005D95C0) gives a module it cannot open: the module's own (its argument), or, for a saved
 /// game's load (its last argument set, tested at 0x005DA28D), the name [`load_add_in_names`] (called at 0x005DA2BE on
 /// the app's loaded save, +0x14C) gives the first of the save's add-ins whose uid is the module's (`std::operator==`,
@@ -89,15 +293,12 @@ fn missing_module_name(module: &str, add_ins: Option<&[(String, String)]>) -> St
 pub(super) fn one_button_popup(message: i32, label: i32, callback: &str, argument: Option<String>) -> Popup {
     Popup {
         message,
-        kind: 0,
-        owner: crate::scripting::value::OBJECT_INVALID,
-        input: false,
-        default_input: 0,
         notice: Some(Notice {
             label,
             callback: callback.to_owned(),
         }),
         argument,
+        ..Popup::default()
     }
 }
 
@@ -355,5 +556,169 @@ mod tests {
         assert_eq!(button.label, 0x4F76C);
         assert_eq!(button.callback, "CClientExoApp.GUIDialogResult");
         assert_eq!((popup.kind, popup.input), (0, false));
+    }
+
+    fn record(uid: &str, enabled: bool, requires_authorization: bool, authorized: bool) -> AddInRecord {
+        AddInRecord {
+            uid: uid.to_owned(),
+            enabled,
+            requires_authorization,
+            authorized,
+            ..AddInRecord::default()
+        }
+    }
+
+    /// `AddInsManager::ClassifyAddInFiles` (0x005F5B10): matches UIDs case-insensitively (`0x005ECA90`), classifies
+    /// missing, disabled, and unauthorized add-ins independently (a disabled unauthorized add-in enters both lists),
+    /// and returns `is_ok() == true` only when all three lists are empty.
+    #[test]
+    fn classify_add_in_files_0x005f5b10_partitions_missing_disabled_and_unauthorized() {
+        let installed = vec![
+            record("DAO_PRC_CP_1", true, true, true),
+            record("DAO_PRC_CP_2", false, true, true),
+            record("DAO_PRC_PROMO", true, false, false),
+            record("DAO_PRC_UNAUTH", false, true, false),
+        ];
+        let ok_save = vec![
+            ("dao_prc_cp_1".to_owned(), "Warden's Keep".to_owned()),
+            ("DAO_PRC_PROMO".to_owned(), "Promo Item".to_owned()),
+        ];
+        let ok = classify_add_in_files(&ok_save, &installed);
+        assert!(ok.is_ok());
+
+        let mixed_save = vec![
+            ("DAO_PRC_GONE".to_owned(), "Missing DLC".to_owned()),
+            ("dao_prc_cp_2".to_owned(), "The Stone Prisoner".to_owned()),
+            ("DAO_PRC_UNAUTH".to_owned(), "Unauthorized DLC".to_owned()),
+        ];
+        let mixed = classify_add_in_files(&mixed_save, &installed);
+        assert!(!mixed.is_ok());
+        assert_eq!(mixed.missing_names, ["Missing DLC"]);
+        assert_eq!(mixed.disabled_names, ["The Stone Prisoner", "Unauthorized DLC"]);
+        assert_eq!(mixed.disabled_uids, ["dao_prc_cp_2", "DAO_PRC_UNAUTH"]);
+        assert_eq!(mixed.unauthorized_names, ["Unauthorized DLC"]);
+    }
+
+    /// `CClientExoApp::LoadModule` (`CClientExoApp.cpp:1926-1967`): prompt priority is unauthorized -> missing ->
+    /// disabled, with exact TLK IDs, `\n`-appended names, button order, and callbacks.
+    #[test]
+    fn add_in_warning_popups_follow_load_module_priority_and_buttons() {
+        let all_three = AddInClassification {
+            unauthorized_names: vec!["Unauth A".into(), "Unauth B".into()],
+            missing_names: vec!["Missing A".into()],
+            disabled_names: vec!["Disabled A".into()],
+            disabled_uids: vec!["DAO_DIS".into()],
+        };
+        let popup = add_in_warning_popup(&all_three).expect("unauthorized prompt");
+        assert_eq!(popup.message, 0x4C4C80);
+        assert_eq!(
+            popup.notice,
+            Some(Notice {
+                label: 0x4F76B,
+                callback: "GUI.DialogBoxClosed".into(),
+            })
+        );
+        assert!(popup.extra_buttons.is_empty());
+        assert_eq!(
+            popup.format_message("Unauthorized:"),
+            "Unauthorized:\nUnauth A\nUnauth B"
+        );
+        assert_eq!(popup.text("Unauthorized:"), "Unauthorized:\nUnauth A\nUnauth B");
+
+        let missing_and_disabled = AddInClassification {
+            missing_names: vec!["Missing A".into()],
+            disabled_names: vec!["Disabled A".into()],
+            disabled_uids: vec!["DAO_DIS".into()],
+            ..Default::default()
+        };
+        let popup = add_in_warning_popup(&missing_and_disabled).expect("missing prompt");
+        assert_eq!(popup.message, 0x590BB);
+        assert_eq!(
+            popup.notice,
+            Some(Notice {
+                label: 0x60AFD,
+                callback: "CClientExoApp.GUIDialogResult 2 0".into(),
+            })
+        );
+        assert_eq!(
+            popup.extra_buttons,
+            [Notice {
+                label: 0x4F76C,
+                callback: "CClientExoApp.GUIDialogResult".into(),
+            }]
+        );
+        assert_eq!(popup.format_message("Missing:"), "Missing:\nMissing A");
+
+        let disabled_only = AddInClassification {
+            disabled_names: vec!["Disabled A".into(), "Disabled B".into()],
+            disabled_uids: vec!["DAO_A".into(), "DAO_B".into()],
+            ..Default::default()
+        };
+        let popup = add_in_warning_popup(&disabled_only).expect("disabled prompt");
+        assert_eq!(popup.message, 0x590BA);
+        assert_eq!(
+            popup.notice,
+            Some(Notice {
+                label: 0x60AFD,
+                callback: "CClientExoApp.GUIDialogResult 2 0".into(),
+            })
+        );
+        assert_eq!(
+            popup.extra_buttons,
+            [
+                Notice {
+                    label: 0x5DEBE,
+                    callback: "CClientExoApp.GUIDialogResult 1 0".into(),
+                },
+                Notice {
+                    label: 0x4F76C,
+                    callback: "CClientExoApp.GUIDialogResult".into(),
+                },
+            ]
+        );
+        assert_eq!(popup.format_message("Disabled:"), "Disabled:\nDisabled A\nDisabled B");
+
+        let confirm = add_in_force_load_confirm_popup();
+        assert_eq!(confirm.message, 0x62A52);
+        assert_eq!(
+            confirm.notice,
+            Some(Notice {
+                label: 0x60AFD,
+                callback: "CClientExoApp.GUIDialogResult 3 0".into(),
+            })
+        );
+        assert_eq!(
+            confirm.extra_buttons,
+            [Notice {
+                label: 0x4F76C,
+                callback: "CClientExoApp.GUIDialogResult".into(),
+            }]
+        );
+        assert!(confirm.appended_lines.is_empty());
+        assert_eq!(add_in_warning_popup(&AddInClassification::default()), None);
+    }
+
+    #[test]
+    fn show_popup_keeps_engine_popup_extra_fields_only_when_accepted() {
+        let mut w = World::default();
+        let popup = add_in_missing_popup(vec!["DLC".into()]);
+        assert!(
+            !w.interface_mut()
+                .show_popup(popup.clone(), ADD_IN_FORCE_LOAD_BUTTON, |_| None)
+        );
+        assert!(w.interface().popup_pending.is_none());
+
+        assert!(
+            w.interface_mut()
+                .show_popup(popup.clone(), ADD_IN_FORCE_LOAD_BUTTON, any_string)
+        );
+        assert_eq!(w.interface().popup_pending, Some(popup.clone()));
+
+        let second = add_in_disabled_popup(vec!["Other".into()]);
+        assert!(
+            !w.interface_mut()
+                .show_popup(second, ADD_IN_FORCE_LOAD_BUTTON, any_string)
+        );
+        assert_eq!(w.interface().popup_pending, Some(popup));
     }
 }

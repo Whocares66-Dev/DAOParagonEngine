@@ -202,6 +202,10 @@ pub struct Interface {
     /// together): taken by [`Interface::show_popup`] at the request, put up by [`Interface::show_pending_dialog_box`]
     /// from a mode that shows it, so a box asked for in a conversation waits until it ends.
     pub popup_pending: Option<Popup>,
+    /// Pending save-load retry context and `addInWarningAccepted` flag for save add-in warnings
+    /// (`CClientExoApp::LoadModule` 0x005D95C0, `LoadGameFromSlot` 0x005DA500, `HandleMessage_GUIDialogResultMessage`
+    /// 0x005DAA30).
+    pub add_in_load: crate::gui::load_slot::AddInLoadState,
     /// SetDeathHint's hint (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the row's
     /// StrRef, found at the call and stored in `GUIDeath.DeathHint` only when it is found (0x00660E6A, 0x00660E86: else
     /// the earlier hint stays; DAOLib dev/script_commands/spells_combat.md). The death screen shows its text.
@@ -506,6 +510,7 @@ impl Default for Interface {
             start_chargen: None,
             chargen_import_enabled: false,
             popup_pending: None,
+            add_in_load: Default::default(),
             death_hint: None,
             captured_on_death: false,
             tutorials: Default::default(),
