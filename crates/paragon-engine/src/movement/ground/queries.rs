@@ -360,13 +360,14 @@ impl Ground {
         // past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let props = self.0.props.lock().ok();
-        // The scene's whole report (`RaycastAllRay` keeps every hit): the cast asked again, twice as large, while it
-        // fills its buffer, so `World::Raycast`'s owner rule sees every hit before its 32 are kept.
+        // The scene's whole report (`RaycastAllRay` keeps every hit, a shape with no user record among them:
+        // `RaycastReportRay::onHit` 0x00829900 never reads the shape's userData): the cast asked again, twice as large,
+        // while it fills its buffer, so `World::Raycast`'s owner rule sees every hit before its 32 are kept.
         let mut capacity = CURSOR_HITS * 4;
-        let mut report = c.cast_all(eye, to, super::CURSOR_MASK, capacity);
+        let mut report = c.cast_all_ray(eye, to, super::CURSOR_MASK, capacity);
         while report.len() >= capacity {
             capacity *= 2;
-            report = c.cast_all(eye, to, super::CURSOR_MASK, capacity);
+            report = c.cast_all_ray(eye, to, super::CURSOR_MASK, capacity);
         }
         let met = report.into_iter().map(|hit| {
             let owner = hit
@@ -436,5 +437,45 @@ impl Ground {
         };
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::game::combat::perception::EYE_HEIGHT];
         self.ray_clear(eye(a.position.to_array()), eye(b.position.to_array()), SIGHT_MASK)
+    }
+}
+
+#[cfg(test)]
+mod cursor_ray_tests {
+    use super::super::Ground;
+
+    /// Fixture: the groups bit of the level's box, one the cursor's mask meets (placeables, 0x4).
+    const BOX_BIT: u32 = 4;
+    /// Fixture: how far along x the eye stands from the box's near face.
+    const TO_FACE: f32 = 4.0;
+
+    /// The cursor's ray shall meet a level shape with no user record, which the segment report passes over.
+    /// [World::Raycast 0x006497A0 calls PhysicsScene::RaycastAllRay 0x0082E830, whose RaycastReportRay::onHit
+    /// 0x00829900 reads no userData; RaycastReportAll::onHit 0x00828400 does. The shape's token of -1 in the actor's
+    /// userProperties leaves its userData null, UserDataEncoder::NXU_notifyActor 0x0082A6F0]
+    #[test]
+    fn the_cursors_ray_meets_a_level_shape_with_no_user_record() {
+        let xml = format!(
+            r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103"><NxSceneDesc>
+            <NxActorDesc hasBody="false" userProperties="-1,-1"><NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc>
+            <NxGroupsMask bits0="{BOX_BIT}"/></NxShapeDesc></NxBoxShapeDesc></NxActorDesc>
+            </NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#
+        );
+        // The game's `.opf` framing: the total length, the XML's length, the XML, no actor and no shape records.
+        let mut bytes = ((xml.len() + 16) as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let ground = Ground::empty();
+        assert_eq!(ground.0.collision.write().unwrap().add_level(&bytes).unwrap(), 1);
+
+        let eye = [-1.0 - TO_FACE, 0.0, 0.0];
+        let segment = ground.with_collision(|c| c.cast_all(eye, [5.0, 0.0, 0.0], BOX_BIT, 8).len());
+        assert_eq!(segment, Some(0), "fixture: the segment report passes the box over");
+        let met = ground.cursor_hits(eye, [1.0, 0.0, 0.0]);
+        assert_eq!(met.len(), 1, "{met:?}");
+        let (hit, owner) = &met[0];
+        assert_eq!(*owner, None, "a level shape has no object");
+        assert!((hit.distance - TO_FACE).abs() < 1e-3, "{hit:?}");
     }
 }

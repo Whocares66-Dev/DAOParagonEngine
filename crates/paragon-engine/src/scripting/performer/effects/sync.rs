@@ -9,6 +9,7 @@ use paragon_core::game::effects::sync_pair::Released;
 pub(super) fn release_pose<'a>(
     access: &mut PoseAccess,
     commands: &mut Commands,
+    install: &paragon_assets::Index,
     data: &InstallData,
     entity: Entity,
     object: u32,
@@ -30,7 +31,7 @@ pub(super) fn release_pose<'a>(
         };
         let replay = {
             let mut p = access.p1();
-            let recorded = p.rows.of(entity)?;
+            let mut recorded = p.rows.of_mut(entity)?;
             let playing = recorded.current();
             let Ok(mut performer) = p.creatures.get_mut(entity).map(|(_, _, performer, ..)| performer) else {
                 return None;
@@ -39,6 +40,12 @@ pub(super) fn release_pose<'a>(
                 let from_lent = performer.borrowed_clips.contains_key(&playing);
                 performer.borrowed = None;
                 let nodes = performer.borrowed_clips.drain().map(|(_, (node, _))| node).collect();
+                recorded
+                    .trees_mut()
+                    .apply(paragon_core::animation::trees::REMOVE, name, None);
+                performer.clips.follow(recorded.trees(), |set, row| {
+                    crate::scripting::performer::clips::tree_file(install, set, row)
+                });
                 super::super::mode_trees::stop_tree(commands, entity, name.clone(), nodes);
                 paragon_core::game::performing::lent_tree_replay(Some(playing), from_lent, |row| {
                     paragon_core::animation::body_animation_loops(data, Some(recorded.trees()), row)

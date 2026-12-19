@@ -113,23 +113,31 @@ pub(crate) fn pose_install() -> paragon_assets::Index {
             ],
         ),
     );
-    let mut tree = Writer::new("ANBT", "V1.0");
-    let node = tree.add_template(
-        "NODE",
-        &[
-            FieldSpec::scalar(4024, Type::String),
-            FieldSpec::scalar(4025, Type::String),
-            FieldSpec::scalar(4027, Type::U32),
-        ],
-    );
-    let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+    let anb = |nodes: &[(&str, f32)]| {
+        let mut tree = Writer::new("ANBT", "V1.0");
+        let node = tree.add_template(
+            "NODE",
+            &[
+                FieldSpec::scalar(4024, Type::String),
+                FieldSpec::scalar(4025, Type::String),
+                FieldSpec::scalar(4027, Type::U32),
+            ],
+        );
+        let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+        for (at, &(name, _)) in tree.structs(root, 4021, nodes.len()).into_iter().zip(nodes) {
+            tree.string(at, 4024, name);
+            tree.string(at, 4025, &format!("{name}.ani"));
+            tree.u32(at, 4027, 1);
+        }
+        tree.save()
+    };
     let clips = [("rise", 1.0), ("die", 2.0), ("draw", 1.0), ("draw_unarmed", 1.0)];
-    for (at, (name, _)) in tree.structs(root, 4021, clips.len()).into_iter().zip(clips) {
-        tree.string(at, 4024, name);
-        tree.string(at, 4025, &format!("{name}.ani"));
-        tree.u32(at, 4027, 1);
-    }
-    index.add_virtual_file("test", "pose.anb", tree.save());
+    index.add_virtual_file("test", "pose.anb", anb(&clips));
+    index.add_virtual_file(
+        "test",
+        "pose_unarmed.anb",
+        anb(&[("rise", 1.0), ("die", 2.0), ("draw_unarmed", 1.0)]),
+    );
     for (name, seconds) in clips {
         let mut clip = Writer::new("ANI", "V1.0");
         let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);

@@ -70,7 +70,9 @@ pub(super) fn placeable_ai_updates(
         return;
     };
     let now: Vec<u32> = asked.read().map(|a| a.0).collect();
-    let runs = mode.runs_world() && !clock.world_held() && !clock.paused();
+    // `CCPlaceable::AIUpdate` is slot 0x160 of `ClientAIMaster::Update`'s walk (0x0064A2D0), which the mode's slot +0x48
+    // and the stopped byte (app +0x100, the test at 0x0064A2FC) gate, not the pause flag or a cut's hold by themselves.
+    let runs = mode.runs_world() && !clock.world_clocks_stopped();
     if !runs && now.is_empty() {
         return;
     }
@@ -265,5 +267,43 @@ mod tests {
         let shown = |app: &App, target| app.world().get::<ModelState>(target).unwrap().shown_in_room;
         assert!(!shown(&app, targets[0]), "updated: its rooms never seen");
         assert!(shown(&app, targets[1]), "not asked: the held world leaves it");
+    }
+
+    /// `CCPlaceable::AIUpdate` (0x0074D8C0) is slot 0x160 of `ClientAIMaster::Update`'s walk (0x0064A2D0), which the
+    /// stopped byte (app +0x100, the test at 0x0064A2FC) holds: a placeable is left while the pause stops the clocks,
+    /// and updated once a cut's leave has let them go (`GameModeCutscene::Leave` 0x00692450 at 0x006925F5) with the
+    /// pause flag still set.
+    #[test]
+    fn the_worlds_pass_updates_placeables_by_the_stopped_byte_and_not_by_the_pause_flag() {
+        let mut app = App::new();
+        let world = app.world_mut();
+        paragon_core::world::World::install(world);
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        rules
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+        let none = paragon_core::scripting::value::OBJECT_INVALID;
+        let id = rules.add(ObjectType::Placeable, "p", "p", none, paragon_core::math::Vec3::ZERO);
+        paragon_core::world::creature::room_visibility::set_shown_in_room(rules, id, true);
+        assert!(rules.set_paused(true, false));
+        let target = rules.entity_of(id).expect("a placed object");
+        world.spawn(Draws(target));
+        app.init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<PlaceableAlphas>()
+            .add_message::<AiUpdateNow>()
+            .insert_resource(RoomVisibility(paragon_core::world::rooms::RoomVisibility::default()))
+            .add_systems(Update, placeable_ai_updates);
+        let shown = |app: &App| app.world().get::<ModelState>(target).unwrap().shown_in_room;
+        app.update();
+        assert!(shown(&app), "paused: the stopped clocks leave it");
+
+        // A cut entered and left under the pause: its leave starts the clocks, the pause flag standing.
+        let mut clock = app.world_mut().resource_mut::<WorldClock>();
+        clock.set_held(true);
+        clock.set_held(false);
+        assert!(clock.paused() && !clock.world_clocks_stopped());
+        app.update();
+        assert!(!shown(&app), "updated: its rooms never seen");
     }
 }

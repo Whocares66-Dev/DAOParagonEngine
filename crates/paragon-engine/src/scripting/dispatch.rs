@@ -115,6 +115,11 @@ pub(crate) fn refresh_script_host_now(world: &mut bevy::prelude::World) {
 /// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a conversation's condition or
 /// action (0x00A31E70; through the core's rules: `Conversation::RunAction`'s call at 0x007EEE37 and
 /// `RunLineConditionScript`'s at 0x007F04FA): the int it returns, if it returns one.
+///
+/// OBJECT_SELF counts as valid here where `caller` is an id ([`run_script_in`] takes the flag itself): so the console's
+/// run has it (`objectId != -1`, `Command_RunScript` 0x006D8130), and a cutscene's end script, run with -1 and 0
+/// (0x006925DC), is one with no valid self. The conversation's two calls pass 1 whatever the owner, which differs for
+/// a conversation of no owner alone; its caller is to say so through [`run_script_in`].
 pub(crate) fn run_now_in(
     world: &mut World,
     install: &paragon_assets::Index,
@@ -122,6 +127,24 @@ pub(crate) fn run_now_in(
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     name: &str,
     caller: u32,
+) -> Result<Option<i32>, String> {
+    let self_valid = caller != paragon_core::scripting::value::OBJECT_INVALID;
+    run_script_in(world, install, cache, talks, name, caller, self_valid)
+}
+
+/// [`run_now_in`] with RunScript's third argument given: whether OBJECT_SELF counts as valid in the run (`selfValid`,
+/// stored apart from the id at 0x00A31E70's `selfValid[nestingLevel] = valid`), which the commands that need a self
+/// test and not the id. The script is found without case and runs under `name` as it was given: `LoadScript`
+/// (0x00A2DC10) keeps the caller's string as the running script's name, which GetCurrentScriptName (0x00654D40) and
+/// GetCurrentScriptResource (0x00654D70) answer.
+pub(crate) fn run_script_in(
+    world: &mut World,
+    install: &paragon_assets::Index,
+    cache: &ScriptCache,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    name: &str,
+    caller: u32,
+    self_valid: bool,
 ) -> Result<Option<i32>, String> {
     use paragon_core::scripting::events::Scripts as _;
     // `RunScript` (0x00A31E70) hands the name to `LoadScript` as it is (the call at 0x00A31EE7, which adds ".ncs"
@@ -137,7 +160,8 @@ pub(crate) fn run_now_in(
     functions.game.tables = &data;
     let mut machine = paragon_core::scripting::machine::Machine::default();
     machine.caller = caller;
-    let result = machine.run(&script, &mut functions);
+    machine.set_self_valid(self_valid);
+    let result = machine.run_as(&script, name, &mut functions);
     for line in functions.game.take_printed() {
         debug!("script: {line}");
     }
@@ -337,4 +361,66 @@ fn immediate_ui_event_reaches_campaign_then_add_ins_with_no_target() {
         paragon_core::gui::adjacent_character::gui_character_record_on_show(&world, Some(world.hero())).unwrap();
     let lines = event_now(&mut world, &install, &cache, None, module, event).unwrap();
     assert_eq!(lines, ["base", "-1", "addon", "-1"]);
+}
+
+/// `RunScript` (0x00A31E70) finds its script without case and runs it under the name it was handed (`LoadScript`
+/// 0x00A2DC10), and its third argument, not the id, is whether OBJECT_SELF counts as valid: a conversation's script
+/// has a self with no owner (1 at 0x007EEE37), a cutscene's end script has none (0 at 0x006925DC).
+#[test]
+fn a_run_keeps_the_name_it_was_given_and_takes_self_validity_apart_from_the_id() {
+    use paragon_core::scripting::commands::names::GET_PC_SPEAKER;
+    use paragon_core::scripting::machine::{Op, Pair, Script};
+    use paragon_core::scripting::value::{OBJECT_INVALID, Value};
+
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("run_now_names"), None, None).unwrap();
+    let mut world = World::default();
+    let hero = world.hero();
+    let cache = ScriptCache::default();
+    let action = |command, args| Op::Action { command, args };
+    let scripts = [
+        // Fails, so that the run's error names the script as it ran.
+        Script::assemble(
+            "fails_named",
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(0)),
+                Op::Div(Pair::IntInt),
+                Op::Retn,
+            ],
+        ),
+        // Whether GetPCSpeaker (0x00661870) answers a creature, which it does in a run with a valid self alone.
+        Script::assemble(
+            "asks_self",
+            vec![
+                Op::Const(Value::Object(OBJECT_INVALID)),
+                action(GET_PC_SPEAKER, 0),
+                Op::NotEqual(Pair::ObjectObject),
+                Op::Retn,
+            ],
+        ),
+    ];
+    for script in scripts {
+        cache
+            .0
+            .lock()
+            .unwrap()
+            .insert(script.name.clone(), Some(Arc::new(script)));
+    }
+
+    let named = |world: &mut World, name| run_now_in(world, &install, &cache, None, name, hero);
+    for name in ["Fails_Named", "fails_named", "FAILS_NAMED"] {
+        let failed = named(&mut world, name).unwrap_err();
+        assert!(failed.starts_with(&format!("{name} at ")), "{failed}");
+    }
+
+    let with_self =
+        |world: &mut World, caller, valid| run_script_in(world, &install, &cache, None, "asks_self", caller, valid);
+    let no_owner_valid = with_self(&mut world, OBJECT_INVALID, true);
+    assert_eq!(no_owner_valid, Ok(Some(1)), "no owner, a valid self");
+    let end_script = with_self(&mut world, OBJECT_INVALID, false);
+    assert_eq!(end_script, Ok(Some(0)), "an end script");
+    assert_eq!(with_self(&mut world, hero, false), Ok(Some(0)), "an id is not validity");
+    let no_caller = run_now_in(&mut world, &install, &cache, None, "asks_self", OBJECT_INVALID);
+    assert_eq!(no_caller, Ok(Some(0)), "run_now_in with no caller has no self");
+    assert_eq!(named(&mut world, "asks_self"), Ok(Some(1)), "and with one has it");
 }

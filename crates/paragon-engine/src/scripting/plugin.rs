@@ -23,10 +23,11 @@ use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
     clips::fetch_clips, combat_moves::additive_animations, level_of_detail::lod_bands, level_of_detail::scene_fades,
-    mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places, places::mark_named_nodes,
-    places::places_to_world, places::teleport_drawings, play_rows::animation_requests, play_rows::freeze_statues,
-    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
-    play_rows::show_played, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
+    mode_trees::apply_cast_trees, mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places,
+    places::mark_named_nodes, places::placed_drawings, places::places_to_world, play_rows::animation_requests,
+    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
+    play_rows::saved_animations, play_rows::show_played, play_rows::start_rows, play_rows::statues,
+    stepping::trace_clips, weapons::hang_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -37,6 +38,25 @@ pub(crate) struct ShowActiveSet;
 /// Flush corpse restoration and cache invalidation before the scene applies its alpha.
 pub(super) fn model_fades() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
     (corpse_fades.pipe(fade_corpses), scene_model::scene_model).chain()
+}
+
+/// The tree orders waiting on the creature whose turn it is, carried out before its command step: the exe changes a
+/// body's trees inside the call that asks (`CCCreature::ApplyAnimationTree` 0x006B5B30 from a script or an ability,
+/// `UpdateWeaponTrees` 0x006A56B0 from a clip's equip event in the client pass), so the step that follows in the same
+/// frame measures its rows (`AnimationStepLength` 0x006957A0) and plays them over the changed list, and the replay of
+/// a removed tree's row (`CCCreature::Play` at blend -2.0) comes before the step's own play, not over it. The orders
+/// are [`apply_cast_trees`]'s to carry out; the pass after the world's frame ([`apply_mode_trees`]) takes what the
+/// steps themselves asked and the creatures that had no turn.
+fn turn_trees(world: &mut bevy::ecs::world::World) {
+    let Some(entity) = world
+        .get_resource::<world_pass::PassCreature>()
+        .and_then(|pass| pass.entity)
+    else {
+        return;
+    };
+    world
+        .run_system_cached_with(apply_cast_trees, entity)
+        .expect("the turn's drawing can apply its animation trees");
 }
 
 pub struct ScriptPlugin;
@@ -78,10 +98,9 @@ impl Plugin for ScriptPlugin {
             .add_message::<paragon_core::world::state::movement_controller::PathCleared>()
             .add_message::<paragon_core::world::state::movement_controller::HardStopped>()
             .add_message::<paragon_core::world::state::movement_controller::MovementPathSetUp>()
-            // The objects a script placed, whose drawings are put there as a teleport, their emitters told
-            // (`teleport_drawings`).
+            // The objects a script placed, whose drawings are put there at once, a cut's actor's too
+            // (`placed_drawings`).
             .add_message::<paragon_core::world::state::movement_controller::Placed>()
-            .add_message::<crate::render::vfx::PlaceTeleport>()
             // A statue's change, a script's additive animation and a release from a scene, each read where it was
             // taken.
             .add_message::<paragon_core::world::creature::setters::StatueChange>()
@@ -104,16 +123,13 @@ impl Plugin for ScriptPlugin {
                     play_rows,
                     show_played,
                     die.run_if(die_needed),
-                    // The drawings put where the world's frame left their objects, those a script placed as a teleport,
-                    // before the poses are read from them.
-                    teleport_drawings,
+                    // The drawings put where the world's frame left their objects, those a script placed first (a cut's
+                    // actor's among them), before the poses are read from them.
+                    placed_drawings,
                     draw_places,
                     places_to_world,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
-                    chargen::auto_level_party
-                        .run_if(resource_exists::<crate::world::level::Install>)
-                        .run_if(chargen::auto_level_requested),
                 )
                     .chain()
                     .in_set(crate::frame::WorldPassSet),
@@ -137,10 +153,7 @@ impl Plugin for ScriptPlugin {
                     // the physics let go. Stop locomotion before restoring a loaded corpse's clip.
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
                     death_hooks.after(world_pass::world_frame).before(die),
-                    (clear_paths, hard_stops, setup_movement_paths)
-                        .chain()
-                        .after(die)
-                        .before(chargen::auto_level_party),
+                    (clear_paths, hard_stops, setup_movement_paths).chain().after(die),
                 )
                     .in_set(crate::frame::WorldPassSet),
             )
@@ -181,9 +194,16 @@ impl Plugin for ScriptPlugin {
                 (
                     statues,
                     stance,
+                    // The trees asked of this creature since its last turn are on its body before its step measures
+                    // or plays a row (`turn_trees`).
+                    turn_trees,
                     // The creature's drawing put where its place is before its step (a script's place, #417); the step
-                    // itself reads the rules' place.
+                    // itself reads the rules' place. Pending movement clears/stops/LOD updates emitted during earlier
+                    // steps of this frame drain before `carry_out` so they never clobber a walk started here.
                     draw_pass_creature_place,
+                    clear_paths,
+                    hard_stops,
+                    setup_movement_paths,
                     fetch_clips,
                     carry_out,
                     performer::effects::begin_effect_command,
@@ -274,5 +294,101 @@ impl ScriptPlugin {
     }
     pub(crate) fn lod_bands_system() -> std::any::TypeId {
         IntoSystem::into_system(lod_bands).system_type()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_trees;
+    use crate::creature::clipset::ClipSet;
+    use crate::scripting::performer::Performer;
+    use crate::scripting::rules::{rules, rules_into, rules_mut};
+    use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
+    use bevy::prelude::*;
+    use paragon_core::animation::trees::APPLY;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// Fixture: the tree a script asks of the creature before its turn.
+    const ASKED_TREE: &str = "shieldwall";
+
+    /// Whether the creature's body had the asked tree when the system after `turn_trees` ran, where a step's
+    /// `fetch_clips` and `carry_out` run.
+    #[derive(Resource, Default)]
+    struct OnBodyAtStep(Option<bool>);
+
+    fn body_has_tree(world: &World, id: u32) -> bool {
+        rules(world)
+            .playing_rows(id)
+            .is_some_and(|rows| rows.trees().index_of(ASKED_TREE).is_some())
+    }
+
+    /// An app whose `CreatureStep` is `turn_trees` and a reading of the body after it, and a drawn creature.
+    fn app_with_creature() -> (App, Entity, u32) {
+        let mut app = App::new();
+        rules_into(app.world_mut(), default());
+        let id = {
+            let w = rules_mut(app.world_mut());
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
+        };
+        let drawing = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            id,
+            (
+                Performer::new(AnimationNodeIndex::new(1), default()),
+                crate::world::level::Walker::default(),
+                AnimationPlayer::default(),
+                ClipSet::new(),
+                Transform::IDENTITY,
+            ),
+        );
+        app.init_resource::<OnBodyAtStep>()
+            .add_schedule(schedule(CreatureStep))
+            .add_systems(
+                CreatureStep,
+                (turn_trees, move |world: &mut World| {
+                    let has = body_has_tree(world, id);
+                    world.resource_mut::<OnBodyAtStep>().0 = Some(has);
+                })
+                    .chain(),
+            );
+        (app, drawing, id)
+    }
+
+    fn turn_of(id: u32, entity: Option<Entity>) -> PassCreature {
+        PassCreature {
+            id,
+            entity,
+            turn: paragon_core::frame::Turn {
+                id,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// When a tree is asked of a creature before its turn in a frame, the creature's body shall hold the tree before
+    /// its command step of that frame runs, and the order shall be taken. [CCCreature::ApplyAnimationTree 0x006B5B30
+    /// changes the base's list inside the call; RunCurrentCommand 0x0073CB60 runs after it]
+    #[test]
+    fn a_tree_asked_before_a_creatures_turn_is_on_its_body_when_its_step_runs() {
+        let (mut app, drawing, id) = app_with_creature();
+        rules_mut(app.world_mut()).apply_animation_tree(id, APPLY, ASKED_TREE, false);
+        assert!(!body_has_tree(app.world(), id), "the order waits for the host");
+        app.world_mut().insert_resource(turn_of(id, Some(drawing)));
+        app.world_mut().run_schedule(CreatureStep);
+        assert_eq!(app.world().resource::<OnBodyAtStep>().0, Some(true));
+        assert!(rules(app.world()).creature(id).unwrap().tree_orders.is_empty());
+    }
+
+    /// While the creature whose turn it is has no drawing, its step shall leave its tree orders waiting: a body with
+    /// no figure has no list to change, and the pass after the world's frame decides what becomes of them.
+    #[test]
+    fn a_turn_with_no_drawing_leaves_the_orders_waiting() {
+        let (mut app, _, id) = app_with_creature();
+        rules_mut(app.world_mut()).apply_animation_tree(id, APPLY, ASKED_TREE, false);
+        app.world_mut().insert_resource(turn_of(id, None));
+        app.world_mut().run_schedule(CreatureStep);
+        assert_eq!(app.world().resource::<OnBodyAtStep>().0, Some(false));
+        assert_eq!(rules(app.world()).creature(id).unwrap().tree_orders.len(), 1);
     }
 }

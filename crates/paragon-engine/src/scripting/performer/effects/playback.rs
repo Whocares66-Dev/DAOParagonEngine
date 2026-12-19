@@ -61,6 +61,7 @@ pub(in crate::scripting) fn effect_poses(
             && release_pose(
                 &mut access,
                 &mut commands,
+                install,
                 &data,
                 entity,
                 object,
@@ -142,10 +143,8 @@ pub(in crate::scripting) fn effect_poses(
             .get(holder)
             .ok()
             .and_then(|effects| top_pose(&effects.0));
-        if let Some(top) = top
-            && shown != Some((top.0, false))
-        {
-            start::start_pose(
+        match top {
+            Some(top) if shown != Some((top.0, false)) => start::start_pose(
                 &mut access,
                 &mut commands,
                 install,
@@ -156,7 +155,54 @@ pub(in crate::scripting) fn effect_poses(
                 clock.now as f32,
                 shown.is_some_and(|p| p.0 == TYPE_PARALYZE),
                 top,
-            );
+            ),
+            // The paralysis still stands. The exe's pause is the animation's time scale (`AnimBase::SetAnimationPaused`
+            // 0x00A5D820), which holds whatever the body plays afterwards: the row `ExecuteEffect` (0x007AAC10) plays
+            // right after it pauses, and the model built anew for a creature drawn again. A Bevy player pauses only
+            // the animations it has when asked, so those begun since stand still from here, while the rules hold the
+            // creature paused.
+            Some((TYPE_PARALYZE, ..)) if access.p3().animation_paused(holder) => {
+                if let Ok((_, _, _, mut player, ..)) = access.p1().creatures.get_mut(entity) {
+                    hold_paused(&mut player);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// Every animation of a body paused, the player written only where one of them still runs.
+fn hold_paused(player: &mut Mut<AnimationPlayer>) {
+    if player.playing_animations().any(|(_, active)| !active.is_paused()) {
+        player.pause_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold_paused;
+    use bevy::prelude::*;
+
+    /// While a paralysis stands, the body's player shall have every animation paused, one begun after the pause was
+    /// made too (the clip the command plays next, a figure drawn again), and a player already still shall not be
+    /// written. [AnimBase::SetAnimationPaused 0x00A5D820 holds the animation's time scale, whatever plays]
+    #[test]
+    fn a_held_pause_takes_in_the_animations_begun_after_it() {
+        let (paused_before, begun_since) = (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2));
+        let mut player = AnimationPlayer::default();
+        player.start(paused_before);
+        player.pause_all();
+        player.start(begun_since);
+        assert!(!player.all_paused(), "the clip begun since runs");
+        let mut world = World::new();
+        let body = world.spawn(player).id();
+
+        hold_paused(&mut world.get_mut::<AnimationPlayer>(body).unwrap());
+        assert!(world.get::<AnimationPlayer>(body).unwrap().all_paused());
+
+        world.clear_trackers();
+        let mut still = world.get_mut::<AnimationPlayer>(body).unwrap();
+        hold_paused(&mut still);
+        assert!(!still.is_changed(), "a still player is left unwritten");
     }
 }

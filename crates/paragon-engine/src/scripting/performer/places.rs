@@ -19,7 +19,7 @@ use paragon_core::world::state::object::{Object, ObjectType};
 /// drawing is the model's (`CCObject::OnPositionChanged` and `OnOrientationChanged` 0x006955C0 hand the model the place
 /// and the yaw of +0x130). A creature a cut is playing keeps the place the cut gives its model (0x007CF450 sets the
 /// model's, not the object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), unless a script places it
-/// ([`teleport_drawings`]).
+/// ([`placed_drawings`]).
 ///
 /// Run where the rules' places are written by the movement, so that a reader of a drawing finds it where its object
 /// stands in the frame: in the client pass after the movement controller and the root motion (the tilt and the look-at
@@ -61,14 +61,19 @@ pub(in crate::scripting) fn draw_pass_creature_place(
 }
 
 /// The drawings of each object a script placed, as the rules told it ([`Placed`]), put at its place at once, a cut's
-/// actor's too, and their effects' emitters told it was a teleport (`SetPlaceTeleport` 0x00547940): no particle is born
-/// along the move. Run once a frame, after the world's frame, as the telling was taken there.
-pub(in crate::scripting) fn teleport_drawings(
+/// actor's too. The model is placed as any move places it: `CCObject::SetPosition` (0x00695540, a script's SetPosition
+/// and `SetLocation` 0x00696F90 alike) reaches the model through `CCObject::OnPositionChanged` (0x00697AE0) and
+/// `AnimBase::SetPosition(Vector4f*)` (0x00A5CD50), which calls the model's `SetPlaceXYZ` (0x00543590), a plain
+/// `SetPlace`. Its emitters' motion frames are therefore left as they are, and the particles born in the frame are
+/// spread along the move and take its velocity; no [`crate::render::vfx::PlaceTeleport`] is written. The teleporting
+/// placement (`SetPlaceTeleport` 0x00547940) is `AnimBase::SetPosition(const Vector4f&)`'s (0x00A5CDF0), called by
+/// `CProjectile::Launch` (0x007E80E0) and `CCVisualEffect::SetPosition` (0x007E9A10) alone. Run once a frame, after
+/// the world's frame, as the telling was taken there.
+pub(in crate::scripting) fn placed_drawings(
     mut told: MessageReader<Placed>,
     table: Res<paragon_core::world::state::object_table::Objects>,
     objects: Query<(&Place, &Object, &Drawings)>,
     mut drawings: Query<&mut Transform, With<Draws>>,
-    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
 ) {
     for placed in told.read() {
         let Some((place, object, drawn)) = table.entity(placed.object).and_then(|e| objects.get(e).ok()) else {
@@ -76,7 +81,6 @@ pub(in crate::scripting) fn teleport_drawings(
         };
         for &drawing in drawn.collection() {
             if let Ok(at) = drawings.get_mut(drawing) {
-                teleports.write(crate::render::vfx::PlaceTeleport(drawing));
                 draw_at(at, place, object.kind);
             }
         }
@@ -557,14 +561,39 @@ mod acting_places {
     }
 
     /// An app with the rules' world and the frame's drawing of the places after the world's frame, as the script plugin
-    /// has them: the teleports, the places drawn, the poses read.
+    /// has them: the scripts' places, the places drawn, the poses read.
     fn drawn_places(world: RulesWorld) -> App {
         let mut app = App::new();
         world.move_into(app.world_mut());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_message::<Placed>()
-            .add_systems(Update, (teleport_drawings, draw_places, places_to_world).chain());
+            .add_systems(Update, (placed_drawings, draw_places, places_to_world).chain());
         app
+    }
+
+    /// When a script places an object, its drawing shall be put at the place as a move puts it, and no emitter of its
+    /// effects shall be told of a teleport. [CCObject::SetPosition 0x00695540 -> OnPositionChanged 0x00697AE0 ->
+    /// AnimBase::SetPosition(Vector4f*) 0x00A5CD50 -> SetPlaceXYZ 0x00543590, a plain SetPlace; SetPlaceTeleport
+    /// 0x00547940 is reached from 0x00A5CDF0 alone]
+    #[test]
+    fn a_script_placing_an_object_moves_its_drawing_and_tells_no_teleport() {
+        /// Fixture: where the object stood and where the script puts it.
+        const STOOD: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+        const PUT: Vec3 = Vec3::new(5.0, 6.0, 7.0);
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "carrier", STOOD);
+        let mut app = drawn_places(world);
+        let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(STOOD));
+        app.update();
+        script_place(&mut app, id, PUT);
+        app.update();
+        assert_eq!(app.world().get::<Transform>(drawn).unwrap().translation, PUT);
+        let teleports = app
+            .world_mut()
+            .resource_mut::<Messages<crate::render::vfx::PlaceTeleport>>()
+            .drain()
+            .count();
+        assert_eq!(teleports, 0, "the emitters keep their motion frames across the move");
     }
 
     /// A creature made in an area of the rules' world at `at`, by its tag.

@@ -147,30 +147,40 @@ pub(crate) fn mark_controlled(
     }
 }
 
-/// Place the party as the conversation's mode leaves, on the frame it ends.
+/// Place the party as the conversation's mode leaves (`GameModeDialog::Leave` 0x006910D0 -> `CatchUpMembers`
+/// 0x00632740), including back-to-back `Dialog -> Dialog` transitions where `Dialogue::is_playing` stays true.
 fn party_after_talk(
     object_table: Option<Res<Objects>>,
-    dialogue: Option<Res<crate::conversation::dialogue::open_conversation::Dialogue>>,
+    switches: Option<MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>>,
     level: Option<Res<crate::movement::ground::Ground>>,
-    mut talking: Local<bool>,
     mut commands: Commands,
 ) {
-    let (Some(_), Some(dialogue)) = (object_table, dialogue) else {
+    let (Some(_), Some(mut switches)) = (object_table, switches) else {
         return;
     };
-    let playing = dialogue.is_playing();
-    if *talking && !playing {
+    let left_dialog = switches
+        .read()
+        .filter(|s| s.exited == Some(paragon_core::gui::GameMode::Dialog))
+        .count()
+        > 0;
+    if left_dialog {
         let level = level.as_deref().cloned();
         commands.queue(move |world: &mut World| {
-            // IsStillPerceived asks the rooms' view and the eye-to-eye ray alone.
+            // IsStillPerceived (0x006A8D60) checks room visibility and `CCArea::LineOfSight` (0x0067C3F0) between
+            // eyes, honouring placeables' `BlocksSight` flag.
             let view = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.views(w, a, b));
-            let ray = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.sees(w, a, b));
+            let ray = |w: &ScriptWorld, a, b| {
+                let (Some(g), Some(a), Some(b)) = (level.as_ref(), w.place(a), w.place(b)) else {
+                    return true;
+                };
+                let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::game::combat::perception::EYE_HEIGHT];
+                g.line_of_sight(eye(a.position.to_array()), eye(b.position.to_array()))
+            };
             ScriptWorld::from_ecs_mut(world).with_installed_tables(|f| {
                 paragon_core::game::party::follow::party_after_conversation(f, &view, &ray);
             });
         });
     }
-    *talking = playing;
 }
 
 /// The controller as the rules see it between a command's end and its delivery to the drawing.
@@ -592,5 +602,201 @@ mod tests {
         let left = app.world().get::<Walker>(driven).unwrap();
         assert_eq!(left.motion, Motion::Stopping);
         assert!(left.path.is_empty());
+    }
+
+    /// Minimal GFF4 `.phy` with a single Placeables box centered at the origin with `half_extents`.
+    fn single_placeable_box_phy(half_extents: [f32; 3]) -> Vec<u8> {
+        const GFF_LIST: u32 = 0x8000;
+        const GFF_STRUCT: u32 = 0x4000;
+        const GFF_U8: u32 = 0;
+        const GFF_U32: u32 = 4;
+        const GFF_VECTOR3: u32 = 10;
+        type Field = (u32, u32, u32);
+        let templates: [(&[u8; 4], u32, &[Field]); 4] = [
+            (b"ROOT", 4, &[(6999, 1 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
+            (b"cobj", 4, &[(6999, 2 | ((GFF_LIST | GFF_STRUCT) << 16), 0)]),
+            (
+                b"shap",
+                32,
+                &[
+                    (6058, GFF_U32, 0),
+                    (6061, GFF_VECTOR3, 4),
+                    (6067, GFF_U8, 16),
+                    (6998, 3 | (GFF_STRUCT << 16), 20),
+                ],
+            ),
+            (b"boxs", 12, &[(6071, GFF_VECTOR3, 0)]),
+        ];
+        let mut data = Vec::new();
+        for v in [4u32, 1, 12, 1, 2] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [0.0f32; 3] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        data.extend_from_slice(&[1, 0, 0, 0]);
+        for half in half_extents {
+            data.extend_from_slice(&half.to_le_bytes());
+        }
+        let mut out = b"GFF V4.0PC  PHY V0.1".to_vec();
+        out.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            out.extend_from_slice(label);
+            out.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        out.extend_from_slice(&fields);
+        let data_at = out.len() as u32;
+        out[24..28].copy_from_slice(&data_at.to_le_bytes());
+        out.extend_from_slice(&data);
+        out
+    }
+
+    /// Back-to-back `Dialog -> Dialog` transitions still leave `GameModeDialog` (0x006910D0 -> `CatchUpMembers`
+    /// 0x00632740), so `party_after_talk` must catch up out-of-range followers on `exited == Some(Dialog)`.
+    #[test]
+    fn party_after_talk_runs_on_back_to_back_dialog_reentry() {
+        use crate::scripting::world_pass::FrameSwitched;
+        use paragon_core::game::party::{membership, selection};
+        use paragon_core::gui::GameMode;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = App::new();
+        ScriptWorld::install(app.world_mut());
+        app.add_plugins(crate::modes::ModesPlugin)
+            .init_schedule(FrameSwitched)
+            .add_systems(FrameSwitched, party_after_talk);
+
+        let follower = {
+            let w = ScriptWorld::from_ecs_mut(app.world_mut());
+            let hero = w.hero();
+            let area = w.add(ObjectType::Area, "area", "", w.module(), CoreVec3::ZERO);
+            w.put_in_area(hero, area);
+            w.place_mut(hero).unwrap().position = CoreVec3::ZERO;
+            paragon_core::world::objects::script_commands::set_health(
+                &mut paragon_core::scripting::delivery::functions(w).game,
+                hero,
+                10,
+            );
+            // The installed world's hero joined the empty party, which selected it (`CCParty::Add` 0x006376A3).
+            assert_eq!(selection::selection(w), [hero]);
+            let follower = w.add(
+                ObjectType::Creature,
+                "follower",
+                "",
+                area,
+                CoreVec3::new(100.0, 0.0, 0.0),
+            );
+            paragon_core::world::objects::script_commands::set_health(
+                &mut paragon_core::scripting::delivery::functions(w).game,
+                follower,
+                10,
+            );
+            membership::set_follower_state(w, follower, membership::ACTIVE);
+            w.creature_mut(follower).unwrap().perception.set_range(30.0);
+            follower
+        };
+
+        // Entering Dialog from Explore does not exit Dialog: follower stays where it is.
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dialog);
+        app.world_mut().run_schedule(FrameSwitched);
+        assert_eq!(
+            ScriptWorld::from_ecs(app.world()).place(follower).unwrap().position,
+            CoreVec3::new(100.0, 0.0, 0.0)
+        );
+
+        // Back-to-back Dialog -> Dialog exits the first Dialog and must catch up the follower.
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dialog);
+        app.world_mut().run_schedule(FrameSwitched);
+        let after = ScriptWorld::from_ecs(app.world()).place(follower).unwrap().position;
+        assert!(
+            after.distance(CoreVec3::ZERO) < 5.0,
+            "expected follower caught up near hero on Dialog -> Dialog, got {after:?}"
+        );
+    }
+
+    /// Conversation catch-up uses `CCArea::LineOfSight` (0x0067C3F0) with `BlocksSight` filtering: a placeable with
+    /// `blocks_sight: false` between leader and follower must not trigger catch-up, while `blocks_sight: true` must.
+    #[test]
+    fn party_after_talk_honours_placeable_blocks_sight_flag() {
+        use crate::scripting::world_pass::FrameSwitched;
+        use paragon_core::game::party::{membership, selection};
+        use paragon_core::gui::GameMode;
+        use paragon_core::world::state::object::ObjectType;
+
+        let phy = single_placeable_box_phy([0.5, 2.0, 2.0]);
+        for blocks_sight in [false, true] {
+            let mut app = App::new();
+            ScriptWorld::install(app.world_mut());
+            let ground = crate::movement::ground::Ground::empty();
+            ground
+                .add_placeable(
+                    77,
+                    &phy,
+                    &[],
+                    [5.0, 0.0, paragon_core::game::combat::perception::EYE_HEIGHT],
+                    [0.0, 0.0, 0.0, 1.0],
+                    true,
+                    blocks_sight,
+                )
+                .expect("placeable shape added");
+            app.add_plugins(crate::modes::ModesPlugin)
+                .insert_resource(ground)
+                .init_schedule(FrameSwitched)
+                .add_systems(FrameSwitched, party_after_talk);
+
+            let start = CoreVec3::new(10.0, 0.0, 0.0);
+            let follower = {
+                let w = ScriptWorld::from_ecs_mut(app.world_mut());
+                let hero = w.hero();
+                let area = w.add(ObjectType::Area, "area", "", w.module(), CoreVec3::ZERO);
+                w.put_in_area(hero, area);
+                w.place_mut(hero).unwrap().position = CoreVec3::ZERO;
+                paragon_core::world::objects::script_commands::set_health(
+                    &mut paragon_core::scripting::delivery::functions(w).game,
+                    hero,
+                    10,
+                );
+                // The installed world's hero joined the empty party, which selected it (`CCParty::Add` 0x006376A3).
+                assert_eq!(selection::selection(w), [hero]);
+                let follower = w.add(ObjectType::Creature, "follower", "", area, start);
+                paragon_core::world::objects::script_commands::set_health(
+                    &mut paragon_core::scripting::delivery::functions(w).game,
+                    follower,
+                    10,
+                );
+                membership::set_follower_state(w, follower, membership::ACTIVE);
+                w.creature_mut(follower).unwrap().perception.set_range(30.0);
+                follower
+            };
+
+            crate::modes::enter_for_test(app.world_mut(), GameMode::Dialog);
+            app.world_mut().run_schedule(FrameSwitched);
+            crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+            app.world_mut().run_schedule(FrameSwitched);
+
+            let after = ScriptWorld::from_ecs(app.world()).place(follower).unwrap().position;
+            if blocks_sight {
+                assert!(
+                    after.distance(CoreVec3::ZERO) < 5.0,
+                    "blocks_sight=true must teleport follower near hero, got {after:?}"
+                );
+            } else {
+                assert_eq!(
+                    after, start,
+                    "blocks_sight=false must not block sight or teleport follower"
+                );
+            }
+        }
     }
 }

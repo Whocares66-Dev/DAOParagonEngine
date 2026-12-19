@@ -8,6 +8,7 @@ use crate::scripting::ScriptTrace;
 use crate::scripting::attack::shot_sight;
 use crate::vector::ToCore;
 use bevy::prelude::info;
+use paragon_core::game::Game;
 use paragon_core::game::carrier::CarrierHost;
 use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -53,6 +54,11 @@ impl CarrierHost for Host<'_, '_> {
         self.body.performer(world)?.clips.get(&row).map(|&(_, length)| length)
     }
 
+    fn animation_length(&self, world: &World, object: u32, row: i32) -> f32 {
+        let trees = self.body.performer(world).map(|p| p.clips.trees());
+        animation_seconds_of(self.install, self.talks, world, object, row, self.body.tree, trees)
+    }
+
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
         if let Some(drawing) = self.body.drawing {
             let mode = if drawn { 1 } else { 2 };
@@ -76,12 +82,23 @@ impl CarrierHost for Host<'_, '_> {
         )
     }
 
-    fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
-        self.body.walker.turn_toward_update(drawn, way, ms as i32); // 0x007A534E
+    fn turn_toward(&mut self, game: &Game<'_>, object: u32, way: CoreVec3, drawn: bool, ms: f32) {
+        // `SetDesiredFacing` at 0x007A5336 and, for a controller not drawn (0x007A534A), its update at 0x007A53D6. The
+        // update's pace reads the controller's combat-speed flag (+0xF9), which the creature's drawing holds with its
+        // combat trees, as the command steps' host answers it (`CommandHost::combat_speed`).
+        let world = &*game.world;
+        let combat_speed = self.body.performer(world).map_or_else(
+            || world.creature(object).is_some_and(|c| c.combat.state().is_in_combat()),
+            crate::scripting::performer::Performer::in_combat,
+        );
+        self.body
+            .walker
+            .turn_toward_step(game, object, way, drawn, ms as i32, combat_speed);
     }
 
     fn turn_done(&mut self) {
-        self.body.walker.turning = None;
+        // `ClearMoveTarget` at 0x007A53FC and `RequestStop` at 0x007A5403.
+        self.body.walker.turn_toward_done();
     }
 
     fn shot_sight(
@@ -119,10 +136,5 @@ impl UseHost for Host<'_, '_> {
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
         let trees = self.body.performer(world).map(|p| p.clips.trees());
         cast_command_seconds_of(self.install, self.talks, world, object, row, self.body.tree, trees)
-    }
-
-    fn animation_length(&self, world: &World, object: u32, row: i32) -> f32 {
-        let trees = self.body.performer(world).map(|p| p.clips.trees());
-        animation_seconds_of(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 }

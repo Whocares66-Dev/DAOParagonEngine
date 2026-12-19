@@ -1,6 +1,6 @@
 //! Scene loading, active-scene access, and static actors.
 
-use super::placeables::Prop;
+use super::placeables::{AddedPlaceable, Prop};
 use super::rooms::{RoomLists, room_visibility};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -34,6 +34,11 @@ pub struct GroundScene {
     pub(super) install: Option<Arc<Index>>,
     /// Each placeable in the scene by its prop: its owner, and what its actors hold for the trigger report ([`Prop`]).
     pub(super) props: Mutex<HashMap<u32, Prop>>,
+    /// Each placeable the scene was asked for, by its object's id: its prop and what was last written of it, or that
+    /// it has no shapes ([`AddedPlaceable`]). The scene's own record, so every system that writes a placeable's state
+    /// into the scene ([`super::placeable_shapes`] after the world pass, `placeable_blocking` ahead of it) writes over
+    /// the same one, and a level's scene read again starts with none.
+    pub(super) placed: Mutex<HashMap<u32, AddedPlaceable>>,
 }
 
 /// The level's collision scene.
@@ -234,6 +239,7 @@ impl Ground {
             rooms: Mutex::default(),
             install,
             props: Mutex::default(),
+            placed: Mutex::default(),
         }))
     }
 

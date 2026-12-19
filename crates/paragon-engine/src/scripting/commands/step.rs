@@ -16,10 +16,20 @@ use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use host::{CommandBody, TargetFigure};
 use paragon_core::ai::ai_slice::SliceState;
+use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::game::carry_out::{StepCx, step_commands};
+use paragon_core::game::carry_out::{Carrying, StepCx, step_commands};
 use paragon_core::game::commands::{MOVE_TO_LOCATION, MOVE_TO_OBJECT};
+use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::ObjectId;
+
+/// Movement and carrying state kept on an undrawn creature's rules entity so `CCObject::StepCommands` (0x0073D320)
+/// executes multi-tick movement, turns, jumps, talks, uses, and animations without a Bevy drawing.
+#[derive(Component, Default)]
+pub(in crate::scripting) struct UndrawnBody {
+    pub(super) carrying: Carrying,
+    pub(super) controller: MovementController<AnimationNodeIndex>,
+}
 
 /// The current command of the creature whose turn it is in the world pass ([`crate::scripting::world_pass::PassCreature`]) carried
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`,
@@ -43,6 +53,7 @@ pub(crate) fn carry_out(
     let (pass_id, pass_entity) = (pass.id, pass.entity);
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
     let now = creature_clock(rules::rules(world));
+    let show_gore = rules::rules(world).interface().show_gore;
     let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
     lines.clear();
@@ -95,15 +106,20 @@ pub(crate) fn carry_out(
                 if orders.current.is_some() {
                     !orders.sub_actions.is_empty()
                 } else if let Some(next) = orders.commands.front() {
-                    // BuildModel (0x006BDC70) changes appearance before the next move. A path
+                    // BuildModel (0x006BDC70) changes appearance or gender before the next move. A path
                     // started here would be lost when redraw_changed replaces this Walker.
+                    let gender_changed = tree.is_some_and(|t| {
+                        let g = paragon_core::world::creature::appearance::gender(rules.creature(object));
+                        g > 0 && t.gender > 0 && g != t.gender
+                    });
                     move_after_redraw = matches!(next.kind, MOVE_TO_LOCATION | MOVE_TO_OBJECT)
                         && world.get::<Player>(entity).is_none()
-                        && world.get::<DrawnAs>(entity).is_some_and(|drawn| {
-                            rules
-                                .model_state(object)
-                                .is_some_and(|m| drawn.needs_redraw(m.appearance))
-                        });
+                        && (gender_changed
+                            || world.get::<DrawnAs>(entity).is_some_and(|drawn| {
+                                rules
+                                    .model_state(object)
+                                    .is_some_and(|m| drawn.needs_redraw(m.appearance))
+                            }));
                     !move_after_redraw
                 } else {
                     !rules.command_ends(object).is_empty()
@@ -119,6 +135,9 @@ pub(crate) fn carry_out(
             world
                 .entity_mut(entity)
                 .insert(crate::world::level::redraw::MoveAfterRedraw);
+        }
+        if world.get::<UndrawnBody>(holder).is_some() {
+            world.entity_mut(holder).remove::<UndrawnBody>();
         }
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
@@ -172,7 +191,7 @@ pub(crate) fn carry_out(
                 walker_changed: false,
                 at,
                 walker,
-                entity,
+                entity: Some(entity),
                 clip_tree: clip_tree.as_ref(),
                 install,
                 talks,
@@ -180,6 +199,7 @@ pub(crate) fn carry_out(
                 lines: &mut lines,
                 log,
                 blow_target,
+                show_gore,
             };
             with_world_functions(rules, install, cache, talks, |f| {
                 let mut cx = StepCx {
@@ -217,19 +237,113 @@ pub(crate) fn carry_out(
             }
         });
         write_trace(world, &mut lines);
-    } else if rules::rules(world).orders(pass_id).is_some_and(|orders| {
-        use paragon_core::game::commands::{EXECUTE_EFFECT, WAIT};
-        // Wait and a pending death can start without a drawing. Never skip a
-        // body-dependent command in front of them.
-        paragon_core::game::effects::animation::effect_command_running(orders)
-            || orders
-                .current
-                .as_ref()
-                .or_else(|| orders.commands.front())
-                .is_some_and(|c| {
-                    c.kind == WAIT || (c.kind == EXECUTE_EFFECT && rules::rules(world).pending_death(pass_id).is_some())
+    } else if let Some(holder) = {
+        let rules = rules::rules(world);
+        rules
+            .get(pass_id)
+            .filter(|o| o.kind == ObjectType::Creature)
+            .and_then(|_| rules.entity_of(pass_id))
+    } {
+        let stepping = {
+            let rules = rules::rules(world);
+            rules.activity(pass_id).is_some_and(|activity| activity.active)
+                && rules.orders(pass_id).is_some_and(|orders| {
+                    if orders.current.is_some() {
+                        !orders.sub_actions.is_empty()
+                    } else {
+                        !orders.commands.is_empty() || !rules.command_ends(pass_id).is_empty()
+                    }
                 })
-    }) {
+        };
+        if !stepping {
+            return;
+        }
+        let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
+        let in_shown_area = world
+            .get_resource::<crate::world::level::ShownArea>()
+            .and_then(|s| s.0)
+            .is_none_or(|shown| rules::rules(world).place(pass_id).is_some_and(|p| p.area == shown));
+        let area = in_shown_area.then(|| crate::scripting::route::Area::new(world));
+        let scene = area.as_ref().map_or(
+            crate::movement::walkgrid::SceneOf(None),
+            crate::scripting::route::Area::scene,
+        );
+        rules::with_scripts(world, |rules, install, cache, talks| {
+            let mut at = Transform::IDENTITY;
+            let began_facing = rules.place(pass_id).map(|place| {
+                at.translation = place.position.glam();
+                at.rotation = crate::vector::yaw_rotation(place.orientation);
+                place.orientation
+            });
+            let had_body = rules.ecs().get::<UndrawnBody>(holder).is_some();
+            let (carrying, mut controller) = rules
+                .ecs_mut()
+                .get_mut::<UndrawnBody>(holder)
+                .map_or_else(Default::default, |mut b| {
+                    (std::mem::take(&mut b.carrying), std::mem::take(&mut b.controller))
+                });
+            if let Some(facing) = began_facing
+                && controller.orientation != facing
+            {
+                controller.orientation = facing;
+            }
+            let step_began_facing = controller.orientation;
+            let mut host = CommandBody {
+                holder,
+                carrying,
+                carrying_changed: false,
+                walker_changed: false,
+                at,
+                walker: Walker {
+                    controller,
+                    ..Walker::default()
+                },
+                entity: None,
+                clip_tree: None,
+                install,
+                talks,
+                ground: scene.0,
+                lines: &mut lines,
+                log,
+                blow_target,
+                show_gore,
+            };
+            with_world_functions(rules, install, cache, talks, |f| {
+                let mut cx = StepCx {
+                    game: &mut f.game,
+                    ctx: crate::scripting::route::Area::context(&scene, focus),
+                    object: pass_id,
+                    now,
+                    frame_ms,
+                    update_ms,
+                };
+                step_commands(&mut cx, &mut host);
+            });
+            sync_step_facing(
+                rules,
+                pass_id,
+                began_facing,
+                step_began_facing,
+                &mut host.walker.controller,
+                &mut host.walker_changed,
+            );
+            if had_body || host.carrying_changed || host.walker_changed {
+                if let Some(mut body) = rules.ecs_mut().get_mut::<UndrawnBody>(holder) {
+                    body.carrying = host.carrying;
+                    body.controller = host.walker.controller;
+                } else if let Ok(mut entity) = rules.ecs_mut().get_entity_mut(holder) {
+                    entity.insert(UndrawnBody {
+                        carrying: host.carrying,
+                        controller: host.walker.controller,
+                    });
+                }
+            }
+        });
+        write_trace(world, &mut lines);
+    } else if rules::rules(world)
+        .orders(pass_id)
+        .is_some_and(|orders| orders.current.is_some() || !orders.commands.is_empty())
+    {
         let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
         rules::with_game(world, |f| {
             paragon_core::game::carry_out::step_object_commands(&mut f.game, pass_id, update_ms);

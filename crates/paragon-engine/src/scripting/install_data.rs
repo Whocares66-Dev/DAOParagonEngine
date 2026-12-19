@@ -19,6 +19,9 @@ pub(crate) struct InstallData<'a> {
     files: paragon_data::install_data::InstallData<'a>,
     /// The install itself, for what is read of a creature's own clips ([`Data::row_root_clip`]).
     install: &'a paragon_assets::Index,
+    /// The game's talk tables, shared with the app's resource, for the order a leader's gender gives them
+    /// ([`Data::set_talk_gender`]); none where the caller holds none.
+    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
 }
 
 /// Functions over the world with the install's data tables and no scripts: what the host's own work
@@ -53,6 +56,7 @@ impl<'a> InstallData<'a> {
         Self {
             files: paragon_data::install_data::InstallData::new(install, talks.map(std::ops::Deref::deref)),
             install,
+            talks,
         }
     }
 
@@ -205,6 +209,16 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     forward_tables!(files);
+
+    fn set_talk_gender(&self, female: bool) -> bool {
+        // The tables are the app's own behind their lock (`Talks`), so the order holds for every reader at once: the
+        // rest of the calling script (`Data::string`), the screens, the conversations.
+        let Some(talks) = self.talks else {
+            return false;
+        };
+        talks.set_gender(female);
+        true
+    }
 
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
         self.files.projectile_length(projectile)

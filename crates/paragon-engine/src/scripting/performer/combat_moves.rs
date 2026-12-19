@@ -4,6 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
+use crate::scripting::performer::clips::{OptionalRowAssets, load_row_in_world};
 use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::performer::weapons::set_weapon_state;
 use bevy::prelude::*;
@@ -58,6 +59,10 @@ fn play_overlay(
 /// [`set_weapon_state`] of the object `object` drawn by `stance`, from a system holding the world (the drive's first run,
 /// the command step's walks).
 pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32) {
+    if let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) {
+        let row = paragon_core::game::performing::overlay_row(wanted);
+        load_row_in_world(world, stance, row);
+    }
     let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
     };
@@ -83,7 +88,15 @@ pub(in crate::scripting) fn additive_animations(
     mut told: Option<MessageReader<AdditivePlay>>,
     drawings: crate::scripting::ObjectDrawings,
     rows: crate::creature::clipset::Rows,
-    mut creatures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet)>,
+    mut assets: OptionalRowAssets,
+    mut creatures: Query<(
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut ClipSet,
+        Option<&AnimationGraphHandle>,
+        Option<&crate::world::level::ClipRest>,
+        Option<&crate::world::level::ClipTree>,
+    )>,
 ) {
     let (Some(clock), Some(told)) = (clock, told.as_mut()) else {
         return;
@@ -91,10 +104,11 @@ pub(in crate::scripting) fn additive_animations(
     if told.is_empty() {
         return;
     }
-    let Some(data) = InstallData::of(install.as_ref().map(|i| i.0.as_ref())) else {
+    let Some(install) = install.as_ref().map(|i| i.0.as_ref()) else {
         told.clear();
         return;
     };
+    let data = InstallData::new(install, None);
     for &AdditivePlay {
         creature: object,
         row,
@@ -108,11 +122,16 @@ pub(in crate::scripting) fn additive_animations(
         if !paragon_core::game::performing::script_command_play_overlay_animation(&data, playing.current()) {
             continue;
         }
-        let Ok((performer, mut player, mut set)) = creatures.get_mut(entity) else {
+        let Ok((mut performer, mut player, mut set, graph, rest, tree)) = creatures.get_mut(entity) else {
             continue;
         };
+        if !performer.clips.contains_key(&row)
+            && let (Some(graph), Some(rest), Some(tree)) = (graph, rest, tree)
+        {
+            assets.load_row(install, graph, rest, *tree, &mut performer, row);
+        }
         if play_overlay(
-            performer,
+            &performer,
             &mut player,
             &mut set,
             row,

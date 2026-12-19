@@ -1,7 +1,8 @@
 //! Gather walkers and step their controllers in movement order.
 
 use super::animation::WalkerAnimation;
-use super::{StepInput, step_and_snap, write_place};
+use super::placement::step_and_land;
+use super::{StepInput, write_place};
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RecordView;
 use crate::movement::ground::Ground;
@@ -173,9 +174,10 @@ struct WalkSnapshot {
 ///   its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A); a model looks along its +y at a facing of 0;
 /// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, core's
 ///   movement/controller.rs): the step taken toward its way, stopped or turned by walls, placeables and other
-///   creatures, its z the floor the capsule stands on; the grid's height only where the level has no collision; a
-///   creature standing with no move or turn is not moved, its z kept (#177); a clip's root motion places it while it
-///   holds;
+///   creatures, its z the floor the capsule stands on, a capsule held shorter than the creature's own standing as the
+///   whole one would (core's `ControllerState::controller_for_move`); the grid's height only where the level has no
+///   collision; a creature standing with no move or turn is not moved, its z kept (#177); a clip's root motion places
+///   it while it holds;
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's (0x006BB9CA), which the
 ///   held world does not run (`World::update_held`); a cut's actors move by its tracks.
 ///
@@ -565,7 +567,9 @@ pub(in crate::movement::walk) fn walk(
                         && state.model.is_some(),
                     stands: state.controller_stands(tables),
                     has_controller: state.has_controller(tables),
-                    capsule: state.controller(tables),
+                    // The capsule as its own move steps it: one held short keeps the creature at its own height's
+                    // place (`CCCreature::SyncPositionFromController` 0x006B2220's half of what the height lacks).
+                    capsule: state.controller_for_move(tables),
                     mover_feet: state.place.map_or(CoreVec3::ZERO, |p| p.position),
                     radius: paragon_core::game::combat::attack::reach::per_space_of(tables, appearance),
                     lift: paragon_core::world::creature::appearance::creature_height(state.creature),
@@ -580,7 +584,7 @@ pub(in crate::movement::walk) fn walk(
                 };
                 let scenes = readers.scenes.as_deref();
                 let area_creatures = scenes.map_or(&[][..], |s| s.of(area));
-                step_and_snap(
+                let landing = step_and_land(
                     &input,
                     state.place,
                     walker.bypass_change_detection(),
@@ -635,7 +639,19 @@ pub(in crate::movement::walk) fn walk(
                             })
                         })
                     },
-                )
+                );
+                // The airborne step's snap, where its search moved the creature, leaves its capsule small
+                // (`CCCreature::SnapToGround` 0x006B1790 after its own SetPosition of the spot,
+                // 0x006B1902..0x006B1977); `UpdateControllerExtents` (0x006B11D0) grows it back where it now stands.
+                if landing.rescued {
+                    let own = view.state(object).controller_wanted(tables);
+                    if let Some(entity) = entry.creature
+                        && let Ok((Some(mut creature), _)) = writers.creatures.get_mut(entity)
+                    {
+                        shrink_rescued_capsule(&mut creature, landing, own);
+                    }
+                }
+                landing.at.glam()
             }
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height(snapshot.at.translation.to_array(), [next.x, next.y])),
@@ -661,6 +677,16 @@ pub(in crate::movement::walk) fn walk(
                 commands.entity(creature).insert(MoveDirection(dir));
             }
         }
+    }
+}
+
+/// The walk's own application of what the snap does to a capsule once its search has moved the creature (the exe's
+/// 0x006B1902..0x006B1977, core's [`placement::Landing::extents_after`]): the extents that had reached the creature's
+/// `own` are held small, for the creature's next client update to grow back. The walk steps the capsule itself, so the
+/// airborne branch's landing (`step_and_land`) comes back to it rather than passing through core's placements.
+fn shrink_rescued_capsule(creature: &mut CreatureData, landing: placement::Landing, own: placement::Controller) {
+    if let Some(shrunk) = landing.extents_after(own, creature.controller.extents) {
+        creature.controller.extents = Some(shrunk);
     }
 }
 
@@ -985,6 +1011,110 @@ mod tests {
         world.run_system_once(walk).unwrap();
         let rules = paragon_core::world::World::from_ecs_mut(&mut world);
         assert!(rules.place(id).unwrap().position.y > 0.0, "the walker was not placed");
+    }
+
+    /// While a walking creature's capsule is held shorter than its own, the walk shall leave the creature standing
+    /// where its whole capsule leaves it. [CCCreature::SyncPositionFromController 0x006B2220: the controller's z less
+    /// +0x784, plus half of what the capsule's height lacks, 0x006B2258..0x006B229E]
+    #[test]
+    fn a_walker_whose_capsule_is_held_short_stands_where_its_whole_capsule_would() {
+        use paragon_core::world::creature::records::Extents;
+        // Fixture: how far over the floor the walker starts, so a z read back from its landed capsule shows.
+        const START_Z: f32 = 0.25;
+        // Fixture: the share of its own height the held capsule has.
+        const HELD_SHARE: f32 = 0.25;
+        let walked = |held: bool| {
+            let start = CoreVec3::new(0.0, 0.0, START_Z);
+            let mut rules = paragon_core::world::World::default();
+            let area = rules.add(ObjectType::Area, "area", "", rules.module(), CoreVec3::ZERO);
+            let id = rules.add(ObjectType::Creature, "c", "", area, start);
+            rules.activity_mut(id).unwrap().active = true;
+            let own = super::placement::controller_wanted(&rules, &paragon_core::game::NoTables, id);
+            let lack = own.height * (1.0 - HELD_SHARE) * 0.5;
+            if held {
+                rules.creature_mut(id).unwrap().controller.extents = Some(Extents {
+                    radius: own.radius,
+                    height: own.height * HELD_SHARE,
+                });
+            }
+            rules.set_walk_grid(
+                area,
+                paragon_core::ai::pathfinding::grid::WalkGrid::new(default()),
+                std::sync::Arc::new(NoPlaceableTypes),
+            );
+            let mut world = World::new();
+            rules.move_into(&mut world);
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_millis(100));
+            world.insert_resource(time);
+            world.insert_resource(super::Ground::test_slope(0.0));
+            world.insert_resource(crate::world::level::ShownArea(Some(area)));
+            world.init_resource::<ClipMotions>();
+            let walker = Walker {
+                controller: paragon_core::ai::movement::movement_controller::MovementController {
+                    path: vec![start, CoreVec3::new(0.0, 8.0, START_Z)],
+                    next: 1,
+                    speed: 5.0,
+                    motion: Motion::Moving,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            spawn_drawing(&mut world, id, (walker, Transform::IDENTITY));
+            world.run_system_once(walk).unwrap();
+            let rules = paragon_core::world::World::from_ecs_mut(&mut world);
+            (rules.place(id).unwrap().position, lack)
+        };
+        let (whole, lack) = walked(false);
+        assert!(
+            whole.y > 0.0,
+            "fixture: the walker was placed by its controller: {whole:?}"
+        );
+        assert!(
+            (whole.z - START_Z).abs() > 0.01,
+            "fixture: its z is its landed capsule's: {whole:?}"
+        );
+        assert!(lack > 0.05, "fixture: the held capsule lacks height: {lack}");
+        let (held, _) = walked(true);
+        assert!((held.z - whole.z).abs() < 0.01, "held short {held:?}, whole {whole:?}");
+    }
+
+    /// When the snap's search has moved a walker, the walk shall set small each extent of its capsule that had reached
+    /// the creature's own; where the search moved nothing, the walk shall leave the capsule as it is.
+    /// [CCCreature::SnapToGround 0x006B1790: the radius and height set to 0.01 where +0x77C and +0x780 are -1,
+    /// 0x006B1902..0x006B1977, which the `JZ` at 0x006B18E7 passes where the search answered 0]
+    #[test]
+    fn a_walker_the_snaps_search_moved_has_its_capsule_set_small() {
+        use paragon_core::world::creature::records::Extents;
+        use paragon_core::world::placement::Landing;
+        /// The extent the snap sets a rescued capsule's to (the 0.01 of its `SetRadius` and `SetHeight`).
+        const SMALL: f32 = 0.01;
+        let mut rules = paragon_core::world::World::default();
+        let area = rules.add(ObjectType::Area, "area", "", rules.module(), CoreVec3::ZERO);
+        let id = rules.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        let own = super::placement::controller_wanted(&rules, &paragon_core::game::NoTables, id);
+        let whole = Extents {
+            radius: own.radius,
+            height: own.height,
+        };
+        let mut landed = |rescued| {
+            let creature = rules.creature_mut(id).unwrap();
+            creature.controller.extents = Some(whole);
+            let landing = Landing {
+                at: CoreVec3::ZERO,
+                rescued,
+            };
+            super::shrink_rescued_capsule(creature, landing, own);
+            creature.controller.extents
+        };
+        assert_eq!(
+            landed(true),
+            Some(Extents {
+                radius: SMALL,
+                height: SMALL
+            })
+        );
+        assert_eq!(landed(false), Some(whole));
     }
 
     #[test]

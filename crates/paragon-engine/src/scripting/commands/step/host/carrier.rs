@@ -13,13 +13,22 @@ use paragon_core::math::Vec3 as CoreVec3;
 
 impl CommandBody<'_> {
     pub(super) fn sheathe(&self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
-        crate::scripting::performer::weapons::sheathing(
-            world,
-            &crate::scripting::install_data::InstallData::new(self.install, self.talks),
-            object,
-            request,
-            self.entity,
-        )
+        let data = crate::scripting::install_data::InstallData::new(self.install, self.talks);
+        if let Some(entity) = self.entity {
+            return crate::scripting::performer::weapons::sheathing(world, &data, object, request, entity);
+        }
+        // `CSSubActionHandler::DrawOrSheathe` (0x007A26E0) without a model (`HasAnimation` false): switches
+        // `WeaponsDrawn` immediately and returns no clip duration.
+        let (was, combat_state) = world.creature(object).map_or(
+            (false, paragon_core::game::combat::combat_data::CombatState::Out),
+            |o| (o.combat.weapons_drawn(), o.combat.state()),
+        );
+        if paragon_core::game::performing::stance_skipped(request, combat_state) {
+            return None;
+        }
+        let drawn = paragon_core::game::performing::sheathing_drawn(request, was);
+        paragon_core::game::performing::play_stance(world, &data, object, drawn, None, |_, _| false);
+        None
     }
 
     fn with_carrier(
@@ -32,12 +41,16 @@ impl CommandBody<'_> {
         // Keep command and carrier lines in the order they were produced. The carrier host takes
         // a mutable trace while its rules can still access the world.
         super::super::write_trace(game.world.ecs_mut(), self.lines);
-        let mut trace = std::mem::take(&mut *game.world.ecs_mut().resource_mut::<ScriptTrace>());
+        let mut trace = game
+            .world
+            .ecs_mut()
+            .get_resource_mut::<ScriptTrace>()
+            .map_or_else(Default::default, |mut t| std::mem::take(&mut *t));
         let mut caster = Caster {
             at: &self.at,
             tree: self.clip_tree.copied(),
             walker: &mut self.walker,
-            drawing: Some(self.entity),
+            drawing: self.entity,
         };
         let mut carrier = Carrier {
             host: Host {
@@ -53,7 +66,9 @@ impl CommandBody<'_> {
             walker_changed: &mut self.walker_changed,
         };
         run(game, &mut carrier);
-        *game.world.ecs_mut().resource_mut::<ScriptTrace>() = trace;
+        if let Some(mut slot) = game.world.ecs_mut().get_resource_mut::<ScriptTrace>() {
+            *slot = trace;
+        }
     }
 
     pub(super) fn attack(
@@ -98,6 +113,7 @@ impl CarrierHost for Carrier<'_, '_> {
         fn here([&] self) -> CoreVec3;
         fn orientation([&] self) -> CoreVec3;
         fn clip([&] self, world: &RulesWorld, row: i32) -> Option<f32>;
+        fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
         fn overlay_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool);
         fn full_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool) -> Option<f32>;
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
@@ -105,9 +121,9 @@ impl CarrierHost for Carrier<'_, '_> {
         fn point_sight([&] self, ray: SightRay) -> bool;
     }
 
-    fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
+    fn turn_toward(&mut self, game: &Game<'_>, object: u32, way: CoreVec3, drawn: bool, ms: f32) {
         *self.walker_changed = true;
-        self.host.turn_toward(way, drawn, ms);
+        self.host.turn_toward(game, object, way, drawn, ms);
     }
 
     fn turn_done(&mut self) {
@@ -120,7 +136,6 @@ impl UseHost for Carrier<'_, '_> {
     delegate! {
         fn plays_clips([&] self) -> bool;
         fn cast_command_seconds([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
-        fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
     }
 
     fn drop_walk(&mut self) {
@@ -165,7 +180,7 @@ mod tests {
         world.ecs_mut().clear_trackers();
         let mut body = CommandBody {
             holder,
-            entity: drawing,
+            entity: Some(drawing),
             at: default(),
             walker: default(),
             clip_tree: None,
@@ -178,6 +193,7 @@ mod tests {
             ground: None,
             log: false,
             blow_target: None,
+            show_gore: true,
         };
         body.with_carrier(&mut Game::bare(&mut world), 0.0, 0.0, |game, carrier| {
             let world = &mut *game.world;

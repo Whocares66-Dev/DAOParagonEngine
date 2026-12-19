@@ -7,6 +7,7 @@ use paragon_assets::Index;
 use paragon_core::modding::ModCoreEvents;
 use paragon_core::tables::TABLE_PROPERTIES;
 use paragon_core::world::game::Data;
+use paragon_data::tables::Tables;
 use paragon_plugin::combat::{ClassMeta, ModTableProvider, ModTables, PropertyMeta, TABLE_RULES_CLASSES};
 use paragon_plugin::hooks::{
     AreaChanged, CombatStateChanged, CommandEnded, CooldownStarted, CreatureDied, DamageDealt, DialogueLine,
@@ -44,7 +45,7 @@ impl ModTableProvider for OwnedTableProvider {
     fn property_table(&self) -> Vec<PropertyMeta> {
         let data = self.reader();
         let mut out = Vec::new();
-        for row in 0..128 {
+        for row in self.install.worksheet_rows(TABLE_PROPERTIES).unwrap_or_default() {
             let name_ref = data.m2da_int(TABLE_PROPERTIES, "NameStrID", row, "");
             let stat_name = data.m2da_string(TABLE_PROPERTIES, "Stat", row, "");
             if name_ref.is_none() && stat_name.is_none() {
@@ -75,7 +76,7 @@ impl ModTableProvider for OwnedTableProvider {
     fn class_table(&self) -> Vec<ClassMeta> {
         let data = self.reader();
         let mut out = Vec::new();
-        for row in 0..64 {
+        for row in self.install.worksheet_rows(TABLE_RULES_CLASSES).unwrap_or_default() {
             let name_ref = data.m2da_int(TABLE_RULES_CLASSES, "NameStrRef", row, "");
             let fallback_label = data.m2da_string(TABLE_RULES_CLASSES, "Label", row, "");
             if name_ref.is_none() && fallback_label.is_none() {
@@ -404,4 +405,107 @@ fn world_state_events_follow_the_shows_and_the_switches() {
         app.update();
         assert_eq!(combats(&mut app), told, "{mode:?}");
     }
+}
+
+/// `OwnedTableProvider` iterates the merged worksheet's actual row IDs (`worksheet_rows`) rather than fixed `0..128`
+/// / `0..64` ranges so Awakening specialization classes (`20000..`) and sparse DLC/mod property rows are visible.
+#[test]
+fn owned_table_provider_reads_sparse_dlc_rows_beyond_fixed_bounds() {
+    use paragon_formats::gda::{Cell, hash};
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec as Field, Writer};
+
+    fn make_gda(names: &[&str], rows: &[&[Cell]]) -> Vec<u8> {
+        let mut table = Writer::new("G2DA", "V0.2");
+        let column = table.add_template(
+            "colm",
+            &[Field::scalar(10001, Type::U32), Field::scalar(10999, Type::U8)],
+        );
+        let kind = |cell: &Cell| match cell {
+            Cell::Text(_) => (Type::String, 0),
+            Cell::Int(_) => (Type::S32, 1),
+            Cell::Float(_) => (Type::F32, 2),
+        };
+        let fields: Vec<_> = rows[0]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Field::scalar(10005 + i as u32, kind(c).0))
+            .collect();
+        let row = table.add_template("rows", &fields);
+        let root = table.root(
+            "gtop",
+            &[
+                Field::of_struct(10002, column, LIST),
+                Field::of_struct(10003, row, LIST),
+            ],
+        );
+        for (i, col) in table.structs(root, 10002, names.len()).into_iter().enumerate() {
+            table.u32(col, 10001, hash(names[i]));
+            table.u8(col, 10999, kind(&rows[0][i]).1);
+        }
+        for (at, cells) in table.structs(root, 10003, rows.len()).into_iter().zip(rows) {
+            for (field, cell) in fields.iter().zip(*cells) {
+                match cell {
+                    Cell::Int(n) => table.i32(at, field.label, *n as i32),
+                    Cell::Float(n) => table.f32(at, field.label, *n as f32),
+                    Cell::Text(s) => table.string(at, field.label, s),
+                }
+            }
+        }
+        table.save()
+    }
+
+    let dir = std::env::temp_dir().join(format!("paragon-mod-sparse-{}", std::process::id()));
+    let index = Arc::new(Index::build(&dir, None, None).unwrap());
+    index.add_virtual_file(
+        "base",
+        "m2da_base.gda",
+        make_gda(
+            &["ID", "Worksheet"],
+            &[
+                &[Cell::Int(i64::from(TABLE_PROPERTIES)), Cell::Text("properties".into())],
+                &[Cell::Int(i64::from(TABLE_RULES_CLASSES)), Cell::Text("cla_data".into())],
+            ],
+        ),
+    );
+    index.add_virtual_file(
+        "base",
+        "properties.gda",
+        make_gda(
+            &["ID", "NameStrID", "Stat", "Precision", "UIMapping"],
+            &[&[
+                Cell::Int(250),
+                Cell::Int(0),
+                Cell::Text("MOD_CUSTOM_STAT".into()),
+                Cell::Int(2),
+                Cell::Int(1),
+            ]],
+        ),
+    );
+    index.add_virtual_file(
+        "base",
+        "cla_data.gda",
+        make_gda(
+            &["ID", "NameStrRef", "Label", "BaseClass", "StartingAbility1", "Icon"],
+            &[&[
+                Cell::Int(20_001),
+                Cell::Int(0),
+                Cell::Text("GUARDIAN".into()),
+                Cell::Int(1),
+                Cell::Int(999),
+                Cell::Text("ico_guardian".into()),
+            ]],
+        ),
+    );
+    let provider = OwnedTableProvider {
+        talks: Talks::new(index.clone()),
+        install: index,
+    };
+    let props = provider.property_table();
+    assert_eq!(props.len(), 1);
+    assert_eq!((props[0].id, props[0].label.as_str()), (250, "MOD_CUSTOM_STAT"));
+
+    let classes = provider.class_table();
+    assert_eq!(classes.len(), 1);
+    assert_eq!((classes[0].id, classes[0].name.as_str()), (20_001, "GUARDIAN"));
 }

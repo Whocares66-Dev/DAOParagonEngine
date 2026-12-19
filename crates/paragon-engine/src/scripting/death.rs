@@ -8,7 +8,6 @@ mod fade;
 mod hooks;
 mod playback;
 
-pub(crate) use fade::{Fading, fade_part};
 pub(super) use fade::{corpse_fades, fade_corpses};
 pub(super) use hooks::{death_hooks, death_noticed};
 pub(super) use playback::{die, die_needed};

@@ -7,7 +7,6 @@ use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::tree_file;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::play::RowPlay;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::abilities::held::Abilities;
@@ -52,8 +51,8 @@ pub(super) fn stop_tree(commands: &mut Commands, entity: Entity, name: String, n
 /// (core's `PlayingRows::trees`, the base's list +0x64, which the rules ask whether a row loops); the performer's clips
 /// follow it. The set's effect is `TreeSet::apply`, which also says when the removed tree was the playing clip's: that
 /// clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else
-/// the pause, by a [`RowPlay`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
-/// of kind 2: the body's `PlayingRows`).
+/// the pause, queued directly on the world (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read
+/// at the head of kind 2: the body's `PlayingRows`).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150),
 /// whose tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a
@@ -112,7 +111,6 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
     items: Query<'w, 's, &'static ItemData>,
     commands: Commands<'w, 's>,
     orders: Local<'s, Vec<TreeOrder>>,
-    rows: MessageWriter<'w, RowPlay>,
     data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
     /// Every performer in this query has a Draws relationship, so the object holds its body rows.
     bodies: Query<'w, 's, &'static mut PlayingRows>,
@@ -199,7 +197,7 @@ impl ModeTrees<'_, '_> {
                             .clips
                             .iter()
                             .filter_map(|(&row, &(node, _))| {
-                                let root = body.trees().names().find(|tree| tree_has(install, tree, row));
+                                let root = body.trees().playable_names().find(|tree| tree_has(install, tree, row));
                                 (root == Some(removed)).then_some(node)
                             })
                             .collect();
@@ -223,10 +221,11 @@ impl ModeTrees<'_, '_> {
                 None => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
-                self.rows.write(RowPlay {
-                    blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
-                    object: id,
-                    row,
+                let blend = paragon_core::game::performing::BLEND_CODE_FIFTH;
+                self.commands.queue(move |world: &mut World| {
+                    crate::scripting::rules::with_tables(world, |game| {
+                        paragon_core::animation::play::played(game.world, game.tables, id, row, 1.0, blend, true);
+                    });
                 });
             }
             if restart_look_at {
@@ -270,6 +269,7 @@ fn apply_tree(install: Option<&paragon_assets::Index>, body: &mut PlayingRows, k
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::animation::play::RowPlay;
     use paragon_core::math::Vec3 as CoreVec3;
     use paragon_core::world::state::object::ObjectType;
 
@@ -342,7 +342,6 @@ mod tests {
     fn clip_sites_missing_appear_row_releases_both_rates() {
         use crate::scripting::performer::play_rows::play_rows;
         use crate::scripting::rules;
-        use paragon_core::animation::play::RowPlay;
         let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
         app.add_message::<RowPlay>().add_systems(Update, play_rows);
         let w = rules::rules_mut(app.world_mut());

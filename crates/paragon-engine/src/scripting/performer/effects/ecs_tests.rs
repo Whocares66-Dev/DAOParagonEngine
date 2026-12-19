@@ -795,12 +795,15 @@ fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
     );
     assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
     let mut rows = paragon_core::animation::playing::PlayingRows::default();
-    // This effect has no lender. Its start releases a borrowed tree, so give the body its own rise node.
+    // This effect has no lender, so the body plays its own rise node: the fixture's tree is the body's own here.
     rows.trees_mut().add("pose");
     rows.play(paragon_core::game::performing::PAUSE_ROW, None);
     let body = world.entity_of(id).unwrap();
     {
         let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+        // A body's trees are one list (`CCCreature::ApplyAnimationTree` 0x006B5B30), and a start with no lender takes
+        // the tree lent before off it: the fixture's tree, the body's own here, is lent no longer.
+        performer.borrowed = None;
         performer.clips.follow(rows.trees(), |_, _| None);
         performer.clips.insert(152, (AnimationNodeIndex::new(2), 1.0));
     }

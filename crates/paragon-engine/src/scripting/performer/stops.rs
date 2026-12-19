@@ -31,7 +31,11 @@ pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut cr
         if enter_idle
             && let Some(pause) = e
                 .get::<super::Performer>()
-                .map(|p| p.pause)
+                .map(|p| {
+                    p.clips
+                        .get(&crate::creature::clipset::PAUSE_ROW)
+                        .map_or(p.pause, |&(node, _)| node)
+                })
                 .or_else(|| e.get::<crate::world::level::Walker>()?.pause)
             && let Some(mut rows) = crate::creature::clipset::rows_in(e.world(), entity).cloned()
             && let Ok((mut player, mut set)) =
@@ -47,6 +51,16 @@ pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut cr
         let mut nodes = e
             .get::<crate::world::level::Walker>()
             .map_or_default(|w| w.locomotion_nodes(e.get::<crate::scripting::performer::Performer>()));
+        if let Some(movement) = e
+            .get::<crate::scripting::performer::Performer>()
+            .and_then(|p| p.movement.as_ref())
+        {
+            for node in movement.all_locomotion_nodes() {
+                if !nodes.contains(&node) {
+                    nodes.push(node);
+                }
+            }
+        }
         if let Some((held, _)) = held
             && !nodes.contains(&held)
         {

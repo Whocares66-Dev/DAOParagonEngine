@@ -53,10 +53,12 @@ pub(in crate::scripting) fn play_stance(
         .filter(|a| crate::creature::anim::sampling::marks_raised(a.weight()))
         .map(|_| wanted);
     let step = paragon_core::game::performing::play_stance(world, data, object, drawn, overlay, |world, row| {
-        world
-            .ecs()
-            .get::<Performer>(drawing)
-            .is_some_and(|p| p.clips.contains_key(&row))
+        data.has_animation(world, object, row).unwrap_or_else(|| {
+            world
+                .ecs()
+                .get::<Performer>(drawing)
+                .is_some_and(|p| p.clips.contains_key(&row))
+        })
     })?;
     let row = match step {
         StanceStep::Clip(row) | StanceStep::Hands { unarmed: Some(row) } => row,
@@ -69,7 +71,19 @@ pub(in crate::scripting) fn play_stance(
             return None;
         }
     };
-    // Flag 3 leaves the clip's last fifth to its own end (0x007A44AE).
+    if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(row)
+        && let Some(mut performer) = world.ecs_mut().get_mut::<Performer>(drawing)
+    {
+        performer.stance_wanted = on;
+    }
+    if let Some(mut walker) = world.ecs_mut().get_mut::<crate::world::level::Walker>(drawing) {
+        walker.drop_walk();
+    }
+    // Flag 3 leaves the clip's last fifth to its own end (`AnimationStepLength` 0x007A44AE, truncated to ms).
+    let ms = data.animation_step_length(world, object, row);
+    if ms > 0 {
+        return Some((ms - ms * 20 / 100) as f32 / 1000.0);
+    }
     Some(paragon_core::game::performing::stance_step(
         world.ecs().get::<Performer>(drawing)?.clips.get(&row)?.1,
     ))
@@ -237,6 +251,11 @@ mod figure_tests {
             let mut body = app.world_mut().get_mut::<Performer>(drawing).unwrap();
             body.clips.insert(row, (node, 1.0));
             body.borrowed_clips.insert(row, (node, 1.0));
+            // `CCObject::HasAnimation` (0x00694E70) asks the creature's trees for the row's node (`GetNodeById`):
+            // the unarmed creature's tree has the unarmed draw row (110) and no weapon draw row (100).
+            if row == 110 {
+                body.borrowed = Some("pose_unarmed.anb".into());
+            }
             rules::with_tables(app.world_mut(), |game| {
                 game.world
                     .creature_mut(id)
@@ -264,10 +283,12 @@ mod figure_tests {
         }
     }
 
-    /// Without a weapon or unarmed clip there is no Played message to change the trees.
+    /// Without a weapon or unarmed clip there is no Played message to change the trees. The creature is lent no tree:
+    /// the fixture's has a node for each draw row, which `CCObject::HasAnimation` (0x00694E70, `GetNodeById`) finds.
     #[test]
     fn a_draw_without_clips_switches_the_live_performers_trees_immediately() {
         let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+        app.world_mut().get_mut::<Performer>(drawing).unwrap().borrowed = None;
         hands(&mut app, id, false);
         crate::scripting::rules::with_tables(app.world_mut(), |game| {
             assert_eq!(play_stance(game.world, game.tables, id, true, drawing), None);

@@ -39,10 +39,21 @@ pub struct StopClips<'a> {
 
 impl paragon_core::ai::movement::frame_step::StopClip for StopClips<'_> {
     fn row_clip(&self, row: i32) -> Option<(CoreVec3, Option<CoreVec3>)> {
-        let (install, tree) = (self.install?, self.tree?);
-        self.performer.filter(|p| !p.in_combat())?.clips.get(&row)?;
-        let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-        let gad = crate::creature::root_motion::gad(install, &file)?;
+        let install = self.install?;
+        let performer = self.performer?;
+        let owned_file;
+        let file = if performer.movement.is_some() {
+            performer.active_transition(row)?.1
+        } else {
+            let tree = self.tree?;
+            if performer.in_combat() {
+                return None;
+            }
+            performer.clips.get(&row)?;
+            owned_file = install.anim_clip(tree.appearance, tree.gender, row)?;
+            owned_file.as_str()
+        };
+        let gad = crate::creature::root_motion::gad(install, file)?;
         Some((
             CoreVec3::from_array(gad.travel()),
             gad.position_at(0.0).map(CoreVec3::from_array),
@@ -92,11 +103,14 @@ pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
 /// A transition row's clip and its root motion for a creature of an appearance and gender (`PlayTransition`'s test that
 /// the row has a node, then `RootMotion::Start`'s that its `.gad` moves), read once a run.
 #[derive(Resource, Default)]
-pub struct ClipMotions(HashMap<(i32, i32, i32), Option<(Arc<Gad>, GadTotals)>>);
+pub struct ClipMotions {
+    by_row: HashMap<(i32, i32, i32), Option<(Arc<Gad>, GadTotals)>>,
+    by_file: HashMap<String, Option<(Arc<Gad>, Option<GadTotals>)>>,
+}
 
 impl ClipMotions {
     pub fn of(&mut self, install: &Index, appearance: i32, gender: i32, row: i32) -> Option<(Arc<Gad>, GadTotals)> {
-        self.0
+        self.by_row
             .entry((appearance, gender, row))
             .or_insert_with(|| {
                 let file = install.anim_clip(appearance, gender, row)?;
@@ -105,6 +119,18 @@ impl ClipMotions {
                 Some((gad, totals))
             })
             .clone()
+    }
+
+    /// Reads a transition clip's `.gad` and optional non-zero root-motion totals by exact `.ani` filename (used for
+    /// both exploring `MovementTree` and combat `CombatMoveTree`, including clips with zero root motion).
+    pub fn of_file(&mut self, install: &Index, file: &str) -> Option<(Arc<Gad>, Option<GadTotals>)> {
+        if let Some(cached) = self.by_file.get(file) {
+            return cached.clone();
+        }
+        let loaded = crate::creature::root_motion::gad(install, file)
+            .map(|gad| (gad, crate::creature::root_motion::totals(install, file)));
+        self.by_file.insert(file.to_owned(), loaded.clone());
+        loaded
     }
 }
 

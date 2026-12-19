@@ -10,8 +10,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::commands::queue::Orders;
 use paragon_core::game::commands::{ATTACK, USE_ABILITY};
-use paragon_core::game::performing::{DEATHBLOW_DEFAULT_CAST, Tree, ability_start_rows, row_transition};
-use paragon_core::game::swing::FIRE;
+use paragon_core::game::performing::{Tree, ability_start_rows, row_transition};
+use paragon_core::game::swing::AIM;
 /// apr_base, the appearances.
 pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 
@@ -35,17 +35,26 @@ pub(in crate::scripting) fn fetch_clips(
     };
     let install = &install.0;
     match command.kind {
-        USE_ABILITY if !orders.sub_actions.plays_animation() => {
+        USE_ABILITY => {
             let data = InstallData::new(install, None);
             figures.load(install, entity, ability_start_rows(&data, command.int(0)), Some(&data));
         }
         ATTACK if !orders.sub_actions.plays_animation() => {
-            let needs_swings = figures.creatures.get(entity).is_ok_and(|(performer, ..)| {
-                !performer.clips.contains_key(&DEATHBLOW_DEFAULT_CAST) && !performer.clips.contains_key(&FIRE)
-            });
+            let needs_swings = figures
+                .creatures
+                .get(entity)
+                .is_ok_and(|(performer, ..)| performer.swings_loaded_stamp != Some(performer.clips.trees().stamp()));
             if needs_swings {
                 let swings = crate::scripting::attack::swings(install);
-                figures.load(install, entity, swings.iter().copied(), None);
+                figures.load(
+                    install,
+                    entity,
+                    swings.iter().copied().chain(std::iter::once(AIM)),
+                    None,
+                );
+                if let Ok((mut performer, ..)) = figures.creatures.get_mut(entity) {
+                    performer.swings_loaded_stamp = Some(performer.clips.trees().stamp());
+                }
             }
         }
         _ => {}
@@ -176,14 +185,19 @@ pub(crate) fn tree_file(
     played_file(install, trees, None, row).map(|(file, _)| file)
 }
 
-/// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation`
-/// 0x00694E70, the test over each tree from index 0).
+/// The file of a row's clip in the first tree of the list that plays the row, with no Replacement: the trees a clip
+/// is found in for playing, from index 0, an override tree passed over (`AnimBase::FindTreeNameForClip` 0x00A5E730
+/// tests `isOverrideTree`, so a creature does not play its own sync-victim tree's clips on itself). Row 0 asks no tree
+/// (`AnimBase::PlayAnimationById` 0x00A5E670 answers false for it before any lookup).
 pub(crate) fn tree_clip(
     install: &paragon_assets::Index,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
-    trees.find_node_by_animation_id(row, |name, row| install.anim_clip_in_tree(&format!("{name}.anb"), row))
+    if row == 0 {
+        return None;
+    }
+    trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
 }
 
 #[derive(SystemParam)]
@@ -234,6 +248,14 @@ impl RowAssets<'_> {
         let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));
         let node = animations.add_clip(handle, 1.0, parent);
         performer.kinds.insert(node, sampling);
+        if sampling == paragon_core::animation::clip_set::Sampling::Additive
+            && performer.rest_baseline.is_none()
+            && let Some(layers) = performer.layers
+            && let Some(baseline) = crate::creature::anim::rest_baseline_clip(rest.0.keys().cloned(), &rest.0, &rest.2)
+        {
+            let baseline_handle = self.clip_assets.assets.add(baseline);
+            performer.rest_baseline = Some(animations.add_clip(baseline_handle, 1.0, layers.base));
+        }
         match from {
             Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
             Tree::Own => {
@@ -243,6 +265,169 @@ impl RowAssets<'_> {
         }
         Some((node, clip.length))
     }
+}
+
+/// Optional clip-loading resources for systems that also run in minimal unit tests without animation asset stores.
+#[derive(SystemParam)]
+pub(in crate::scripting) struct OptionalRowAssets<'w> {
+    graphs: Option<ResMut<'w, Assets<AnimationGraph>>>,
+    clip_assets: Option<crate::audio::creature_sound::NamedClips<'w>>,
+}
+
+impl OptionalRowAssets<'_> {
+    pub(in crate::scripting) fn load_row(
+        &mut self,
+        install: &paragon_assets::Index,
+        graph: &AnimationGraphHandle,
+        rest: &crate::world::level::ClipRest,
+        tree: crate::world::level::ClipTree,
+        performer: &mut Performer,
+        row: i32,
+    ) -> Option<(AnimationNodeIndex, f32)> {
+        // Neither store is written here: a row with no clip to make leaves both as they were.
+        let (Some(graphs), Some(named)) = (self.graphs.as_mut(), self.clip_assets.as_mut()) else {
+            return performer.clips.get(&row).copied();
+        };
+        let Some((file, from)) = row_file(install, tree, performer, row) else {
+            return performer.clips.get(&row).copied();
+        };
+        let have = match from {
+            Tree::Lent => performer.borrowed_clips.get(&row),
+            Tree::Own => performer.clips.get(&row),
+        };
+        if let Some(&have) = have {
+            return Some(have);
+        }
+        if from == Tree::Own
+            && let Some(&made) = performer.clips.file_clip(&file)
+        {
+            performer.clips.insert(row, made);
+            return Some(made);
+        }
+        let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
+        let mut animations = graphs.get_mut(&graph.0)?;
+        let handle = crate::creature::anim::figure_clip(
+            named,
+            install,
+            &file,
+            &clip,
+            &rest.0,
+            rest.1,
+            crate::creature::anim::Marks::Raised,
+        );
+        let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
+        let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));
+        let node = animations.add_clip(handle, 1.0, parent);
+        performer.kinds.insert(node, sampling);
+        if sampling == paragon_core::animation::clip_set::Sampling::Additive
+            && performer.rest_baseline.is_none()
+            && let Some(layers) = performer.layers
+            && let Some(baseline) = crate::creature::anim::rest_baseline_clip(rest.0.keys().cloned(), &rest.0, &rest.2)
+        {
+            let baseline_handle = named.assets.add(baseline);
+            performer.rest_baseline = Some(animations.add_clip(baseline_handle, 1.0, layers.base));
+        }
+        match from {
+            Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
+            Tree::Own => {
+                performer.clips.insert_file(&file, (node, clip.length));
+                performer.clips.insert(row, (node, clip.length));
+            }
+        }
+        Some((node, clip.length))
+    }
+}
+
+/// Loads `row` on demand for `entity` directly against `&mut World` (used by `drive_weapon_state`).
+pub(in crate::scripting) fn load_row_in_world(
+    world: &mut World,
+    entity: Entity,
+    row: i32,
+) -> Option<(AnimationNodeIndex, f32)> {
+    let install = crate::world::level::Install::of(world)?;
+    let graph = world.get::<AnimationGraphHandle>(entity)?.clone();
+    let tree = *world.get::<crate::world::level::ClipTree>(entity)?;
+    let rest = world.get::<crate::world::level::ClipRest>(entity)?.clone();
+    let (file, from) = {
+        let performer = world.get::<Performer>(entity)?;
+        if let Some(&have) = performer.clips.get(&row) {
+            return Some(have);
+        }
+        row_file(&install, tree, performer, row)?
+    };
+    if from == Tree::Own {
+        let cached = world
+            .get::<Performer>(entity)
+            .and_then(|p| p.clips.file_clip(&file).copied());
+        if let Some(made) = cached {
+            if let Some(mut performer) = world.get_mut::<Performer>(entity) {
+                performer.clips.insert(row, made);
+            }
+            return Some(made);
+        }
+    } else if let Some(&have) = world.get::<Performer>(entity)?.borrowed_clips.get(&row) {
+        return Some(have);
+    }
+    if !world.contains_resource::<Assets<AnimationGraph>>()
+        || !world.contains_resource::<Assets<AnimationClip>>()
+        || !world.contains_resource::<crate::audio::creature_sound::ClipNames>()
+        || !world.contains_resource::<crate::creature::anim::ClipCache>()
+    {
+        return None;
+    }
+    let clip = paragon_data::animation_clips::read_clip(&install, &file).ok()?;
+    let mut state = bevy::ecs::system::SystemState::<crate::audio::creature_sound::NamedClips>::new(world);
+    let handle = {
+        let mut named = state.get_mut(world).ok()?;
+        crate::creature::anim::figure_clip(
+            &mut named,
+            &install,
+            &file,
+            &clip,
+            &rest.0,
+            rest.1,
+            crate::creature::anim::Marks::Raised,
+        )
+    };
+    let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
+    let (layers, needs_baseline) = {
+        let performer = world.get::<Performer>(entity)?;
+        (
+            performer.layers,
+            sampling == paragon_core::animation::clip_set::Sampling::Additive && performer.rest_baseline.is_none(),
+        )
+    };
+    let baseline_handle = if needs_baseline
+        && layers.is_some()
+        && let Some(baseline) = crate::creature::anim::rest_baseline_clip(rest.0.keys().cloned(), &rest.0, &rest.2)
+    {
+        Some(world.resource_mut::<Assets<AnimationClip>>().add(baseline))
+    } else {
+        None
+    };
+    let (node, baseline_node) = {
+        let mut graphs = world.resource_mut::<Assets<AnimationGraph>>();
+        let mut animations = graphs.get_mut(&graph.0)?;
+        let parent = layers.map_or(animations.root, |l| l.parent(sampling));
+        let node = animations.add_clip(handle, 1.0, parent);
+        let baseline_node = baseline_handle
+            .zip(layers)
+            .map(|(h, l)| animations.add_clip(h, 1.0, l.base));
+        (node, baseline_node)
+    };
+    let mut performer = world.get_mut::<Performer>(entity)?;
+    performer.kinds.insert(node, sampling);
+    if let Some(bn) = baseline_node {
+        performer.rest_baseline = Some(bn);
+    }
+    match from {
+        Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
+        Tree::Own => {
+            performer.clips.insert_file(&file, (node, clip.length));
+            performer.clips.insert(row, (node, clip.length));
+        }
+    }
+    Some((node, clip.length))
 }
 
 #[test]

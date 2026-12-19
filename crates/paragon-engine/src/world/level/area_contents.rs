@@ -2,14 +2,17 @@
 
 mod creatures;
 mod drawing;
+mod explored;
 mod objects;
 mod placeables;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use self::creatures::creature_looks_of;
 use self::drawing::{AreaDraw, Pen};
+#[cfg(feature = "gui")]
+pub(crate) use self::explored::area_minimap;
 use self::objects::{ContentsEnv, keep_area, make_area_contents, make_area_object};
 use self::placeables::placeable_models;
 use crate::camera::CameraTarget;

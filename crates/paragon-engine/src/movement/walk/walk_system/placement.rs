@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::path_search::Mover;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::game::Data;
-use paragon_core::world::placement::{self, Controller, Placed, SafeProbe};
+use paragon_core::world::placement::{self, Controller, Landing, Placed, SafeProbe};
 use paragon_core::world::state::object::place::Place;
 
 /// Write only the object's place, preserving its change tick when neither value changes.
@@ -24,7 +24,7 @@ pub(crate) fn write_place(mut place: Mut<Place>, translation: Option<Vec3>, orie
     }
 }
 
-/// Inputs for the unified gather-obstacles -> capsule-step -> airborne-snap helper ([`step_and_snap`]).
+/// Inputs for the unified gather-obstacles -> capsule-step -> airborne-snap helper ([`step_and_land`]).
 pub(crate) struct StepInput<'a> {
     pub ground: &'a Ground,
     pub grid: Option<&'a paragon_core::ai::pathfinding::grid::WalkGrid>,
@@ -47,11 +47,8 @@ pub(crate) struct StepInput<'a> {
     pub move_direction: Option<CoreVec2>,
 }
 
-/// Unified production movement step shared by `walk`, root-motion/sync-align (`Move::feet`), and `physics_tests`:
-/// 1. When the creature has no standing controller and is in an area, resolves the step along the walk-line
-///    (`walk_without_capsule`).
-/// 2. Otherwise gathers nearby standing obstacle capsules into `obstacles`, sweeps the physics capsule, and on the
-///    airborne branch runs `placement::snap_ground` + `finish_airborne`.
+/// Where [`step_and_land`] leaves the creature, for a caller that takes the place alone (root-motion/sync-align,
+/// `Move::feet`).
 pub(crate) fn step_and_snap<S>(
     input: &StepInput<'_>,
     place: Option<&Place>,
@@ -63,22 +60,50 @@ pub(crate) fn step_and_snap<S>(
 where
     S: Iterator<Item = Placed>,
 {
+    step_and_land(input, place, walker, obstacles, gather_obstacles, other_controllers)
+        .at
+        .glam()
+}
+
+/// Unified production movement step shared by `walk`, root-motion/sync-align (through [`step_and_snap`]), and
+/// `physics_tests`:
+/// 1. When the creature has no standing controller and is in an area, resolves the step along the walk-line
+///    (`walk_without_capsule`).
+/// 2. Otherwise gathers nearby standing obstacle capsules into `obstacles`, sweeps the physics capsule, and on the
+///    airborne branch runs `placement::snap_ground`.
+///
+/// Answers where the creature is left, and whether the airborne branch's snap moved it there by its search
+/// ([`Landing::rescued`]): the caller then sets the creature's capsule small ([`Landing::extents_after`]), as the snap
+/// does after its own `SetPosition` of the spot (0x006B1790, 0x006B1902..0x006B1977). No other branch snaps.
+pub(super) fn step_and_land<S>(
+    input: &StepInput<'_>,
+    place: Option<&Place>,
+    walker: &mut Walker,
+    obstacles: &mut Vec<(CoreVec3, Controller)>,
+    gather_obstacles: impl FnOnce(&mut Vec<(CoreVec3, Controller)>),
+    other_controllers: impl Fn() -> S,
+) -> Landing
+where
+    S: Iterator<Item = Placed>,
+{
+    let stands_at = |at: CoreVec3| Landing { at, rescued: false };
     if !input.stands
         && input.in_area
         && let Some(place) = place
     {
         let target = input.next.extend(input.at.z).core();
         let scene = crate::movement::walkgrid::SceneOf(Some(input.ground));
-        return paragon_core::ai::movement::controller::walk_without_capsule(
-            &scene,
-            place,
-            target,
-            input.radius,
-            input.lift,
-            input.clearance,
-        )
-        .unwrap_or(place.position)
-        .glam();
+        return stands_at(
+            paragon_core::ai::movement::controller::walk_without_capsule(
+                &scene,
+                place,
+                target,
+                input.radius,
+                input.lift,
+                input.clearance,
+            )
+            .unwrap_or(place.position),
+        );
     }
 
     obstacles.clear();
@@ -114,16 +139,16 @@ where
     // only +0x770), so the creature stays where it is and its capsule where it went.
     if input.manual {
         walker.capsule = Some((input.at.core(), stepped.feet));
-        return input.at;
+        return stands_at(input.at.core());
     }
     if stepped.grounded {
-        return stepped.feet.glam();
+        return stands_at(stepped.feet);
     }
     // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and keeps its z,
     // and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the nearest safe place where it
     // overlaps something, which the creature then takes too.
     let kept = Vec3::new(stepped.feet.x, stepped.feet.y, input.at.z);
-    let snapped = if input.has_controller {
+    let landing = if input.has_controller {
         placement::snap_ground(
             input.tables,
             input.grid,
@@ -155,12 +180,13 @@ where
             },
         )
     } else {
-        kept.core()
-    }
-    .glam();
+        stands_at(kept.core())
+    };
+    let snapped = landing.at.glam();
+    // The spot the snap's search found is the creature's place too (the snap's own `SetPosition` of it, 0x006B18FD).
     // If `kept.z < snapped.z`, the creature ended up below the terrain surface (e.g. walking up a
     // steep slope while momentarily ungrounded): lift it onto `snapped` so it never embeds underground.
-    let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 || snapped.z > kept.z {
+    let creature = if landing.rescued || snapped.truncate().distance(kept.truncate()) > 1e-3 || snapped.z > kept.z {
         snapped
     } else {
         kept
@@ -171,7 +197,10 @@ where
         } else {
             Some((creature.core(), snapped.core()))
         };
-    creature
+    Landing {
+        at: creature.core(),
+        rescued: landing.rescued,
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +275,18 @@ mod physics_tests {
         to: f32,
         walker: &mut Walker,
     ) -> Vec3 {
+        land_x(ground, script, data, id, at, to, walker).at.glam()
+    }
+
+    fn land_x(
+        ground: &Ground,
+        script: &paragon_core::world::World,
+        data: Option<&dyn Data>,
+        id: u32,
+        at: Vec3,
+        to: f32,
+        walker: &mut Walker,
+    ) -> Landing {
         let tables = data.unwrap_or(&paragon_core::game::NoTables);
         let next = Vec2::new(to, 0.0);
         let place = script.place(id);
@@ -282,7 +323,7 @@ mod physics_tests {
         };
         let mut obstacles = Vec::new();
         let positions = std::collections::HashMap::new();
-        step_and_snap(
+        step_and_land(
             &input,
             place,
             walker,
@@ -387,6 +428,99 @@ mod physics_tests {
             Vec3::new(placed.x, placed.y, GROUND_Z),
             "the capsule on the ground"
         );
+    }
+
+    /// When the snap of an airborne step finds its capsule overlapping and its search finds a safe spot, the step shall
+    /// leave the creature and its capsule at that spot and answer a rescue, whose extents set a capsule that had
+    /// reached the creature's own small. [CCCreature::SnapToGround 0x006B1790: `SetPosition` of the spot at
+    /// 0x006B18FD, then the radius and height set to 0.01 where +0x77C and +0x780 are -1, 0x006B1902..0x006B1977]
+    #[test]
+    fn an_airborne_step_the_snaps_search_moves_lands_at_the_spot_as_a_rescue() {
+        use paragon_core::ai::pathfinding::grid::WalkGrid;
+        use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
+        use paragon_core::world::creature::records::Extents;
+        use paragon_core::world::placement::SafeSearch;
+
+        /// Fixture: where the host's search puts a creature.
+        const SPOT: CoreVec3 = CoreVec3::new(3.0, 1.0, GROUND_Z);
+        /// The extent the snap sets a rescued capsule's to (the 0.01 of its `SetRadius` and `SetHeight`).
+        const SMALL: f32 = 0.01;
+
+        /// A host whose ground is at [`GROUND_Z`], where every capsule overlaps a shape and the search for a safe
+        /// place answers [`SPOT`] or finds nothing.
+        struct Cramped {
+            found: bool,
+        }
+        impl Data for Cramped {
+            fn ground_height(&self, _: CoreVec3) -> Option<f32> {
+                Some(GROUND_Z)
+            }
+            fn capsule_overlaps(&self, _: CoreVec3, _: f32, _: f32, _: f32) -> Option<bool> {
+                Some(true)
+            }
+            fn get_safe_location(
+                &self,
+                _: Option<&WalkGrid>,
+                _: CoreVec3,
+                _: SafeLocationAsk,
+                _: &SafeProbe,
+            ) -> Option<SafeSearch> {
+                Some(if self.found {
+                    SafeSearch::Found(SPOT)
+                } else {
+                    SafeSearch::Nothing
+                })
+            }
+        }
+
+        let ground = floor(false);
+        let at = Vec3::new(0.0, 0.0, START_Z);
+        let (script, id) = one_creature(at.to_array());
+        let own = placement::controller_wanted(&script, &paragon_core::game::NoTables, id);
+        let whole = Some(Extents {
+            radius: own.radius,
+            height: own.height,
+        });
+
+        let mut walker = Walker::default();
+        let rescued = land_x(
+            &ground,
+            &script,
+            Some(&Cramped { found: true }),
+            id,
+            at,
+            STEP,
+            &mut walker,
+        );
+        assert_eq!(
+            rescued,
+            Landing {
+                at: SPOT,
+                rescued: true
+            }
+        );
+        assert!(walker.capsule.is_none(), "the capsule is where the creature is");
+        assert_eq!(
+            rescued.extents_after(own, whole),
+            Some(Extents {
+                radius: SMALL,
+                height: SMALL
+            })
+        );
+
+        let mut walker = Walker::default();
+        let stands = land_x(
+            &ground,
+            &script,
+            Some(&Cramped { found: false }),
+            id,
+            at,
+            STEP,
+            &mut walker,
+        );
+        assert!(!stands.rescued, "a search that finds nothing moves nothing");
+        assert_eq!(stands.at.z, START_Z, "its own z, the capsule's on the ground");
+        assert_eq!(stands.extents_after(own, whole), None);
     }
 
     /// A level with no static physics (brc201d, combat2, den510c, lak519d, orz703d): its scene holds nothing under the

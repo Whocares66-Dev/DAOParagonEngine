@@ -432,8 +432,162 @@ fn a_creatures_wait_runs_on_its_timer_without_a_drawing() {
     app.update();
     let orders = rules(app.world()).orders(id).unwrap();
     assert_eq!(orders.previous.as_ref().map(|c| c.kind), Some(WAIT));
-    assert!(orders.current.is_none(), "turn needs a movement controller");
-    assert_eq!(orders.commands.front().unwrap().kind, turn_kind);
+    assert_eq!(
+        orders.current.as_ref().map(|c| c.kind),
+        Some(turn_kind),
+        "undrawn creature starts the queued turn command (`CCObject::StepCommands` 0x0073D320)"
+    );
+    assert!(orders.commands.is_empty());
+}
+
+/// An undrawn creature (`PassCreature.entity == None`) executes `JumpToLocation` and `Turn` directly against its
+/// world `Place` (`CCObject::StepCommands` 0x0073D320, `CSSubActionHandler::JumpToLocation` 0x007A4100,
+/// `CSSubActionHandler::TurnToward` 0x007A51F0).
+#[test]
+fn an_undrawn_creature_executes_jump_and_turn_commands() {
+    use crate::scripting::rules::{rules, rules_mut};
+    use paragon_core::game::commands::{CommandData, JUMP_TO_LOCATION, command_turn};
+    use paragon_core::world::objects::scene::Scene;
+
+    let (mut app, id, _) = waiting_creature(0.0);
+    let destination = CoreVec3::new(6.0, 4.0, 0.0);
+    let area = rules(app.world()).area_of(id);
+    let world = rules_mut(app.world_mut());
+    world.orders_mut(id).unwrap().commands.clear();
+    world.store_property(
+        id,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        100.0,
+    );
+    world.model_state_mut(id).unwrap().scene = Scene::gone();
+    world.add_command(
+        id,
+        CommandData {
+            kind: JUMP_TO_LOCATION,
+            objects: vec![area],
+            vectors: vec![destination, CoreVec3::new(0.0, 1.0, 0.0)],
+            ..default()
+        },
+    );
+    world.add_command(id, command_turn(90.0));
+    app.insert_resource(PassCreature {
+        id,
+        entity: None,
+        ..default()
+    })
+    .add_systems(Update, carry_out);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(50));
+
+    // Tick 1: JumpToLocation moves the undrawn creature immediately.
+    app.update();
+    let world = rules_mut(app.world_mut());
+    assert_eq!(world.place(id).unwrap().position, destination);
+    assert!(world.orders(id).unwrap().sub_actions.is_empty());
+    paragon_core::scripting::events::end_finished_command(world, &paragon_core::game::NoTables, id);
+
+    // Subsequent ticks: Turn rotates the undrawn creature's Place::orientation until within 1 degree.
+    let start_orient = rules(app.world()).place(id).unwrap().orientation;
+    for _ in 0..60 {
+        app.update();
+        if rules(app.world()).orders(id).unwrap().sub_actions.is_empty() {
+            break;
+        }
+    }
+    let end_orient = rules(app.world()).place(id).unwrap().orientation;
+    assert_ne!(end_orient, start_orient, "undrawn turn must update Place::orientation");
+    assert!(
+        rules(app.world()).orders(id).unwrap().sub_actions.is_empty(),
+        "undrawn turn must complete"
+    );
+}
+
+/// Movement clears, hard stops, and LOD updates emitted earlier in a frame drain before `carry_out`, so they update
+/// the walker ahead of `step_commands` and a trailing post-frame drain cannot clobber a walk started in that frame.
+#[test]
+fn pre_step_movement_orders_do_not_clobber_a_same_frame_walk() {
+    use crate::scripting::rules::rules_mut;
+    use crate::world::level::{Install, Walker};
+    use paragon_core::game::commands::{CommandData, MOVE_TO_LOCATION};
+    use paragon_data::placeable_types::InstallPlaceableTypes;
+    use std::sync::Arc;
+
+    let mut made = paragon_core::world::World::default();
+    let area = made.add(ObjectType::Area, "a", "a", made.module(), CoreVec3::ZERO);
+    let here = CoreVec3::new(3.0, 3.0, 0.0);
+    let there = CoreVec3::new(9.0, 3.0, 0.0);
+    let id = made.add(ObjectType::Creature, "walker", "", area, here);
+    let mut app = command_app(made);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(50));
+    let types = InstallPlaceableTypes::new(app.world().resource::<Install>().0.clone());
+    let grid = crate::movement::walkgrid::tests::test_grid(vec![1; 32 * 32], 32);
+    rules_mut(app.world_mut()).set_walk_grid(area, grid, Arc::new(types));
+
+    let entity = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        id,
+        (
+            Performer::new(AnimationNodeIndex::new(0), Default::default()),
+            AnimationPlayer::default(),
+            ClipSet::default(),
+            Transform::from_xyz(here.x, here.y, here.z),
+            Walker {
+                controller: MovementController {
+                    path: vec![CoreVec3::new(1.0, 1.0, 0.0)],
+                    running: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+    );
+    app.insert_resource(PassCreature {
+        id,
+        entity: Some(entity),
+        ..Default::default()
+    });
+    // Mirror `ScriptPlugin`: pre-step drain inside `CreatureStep` before `carry_out`, plus post-`world_frame` drain.
+    app.add_systems(
+        Update,
+        (
+            clear_paths,
+            hard_stops,
+            setup_movement_paths,
+            carry_out,
+            clear_paths,
+            hard_stops,
+            setup_movement_paths,
+        )
+            .chain(),
+    );
+
+    let world = rules_mut(app.world_mut());
+    world.tell(PathCleared { creature: id });
+    world.tell(HardStopped { creature: id });
+    world.tell(MovementPathSetUp {
+        creature: id,
+        model_level: Some(2),
+    });
+    assert!(world.add_command(
+        id,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            vectors: vec![there],
+            ..Default::default()
+        },
+    ));
+
+    app.update();
+    let walker = app.world().get::<Walker>(entity).unwrap();
+    assert_eq!(walker.model_lod, Some(2), "pre-step LOD applied before path setup");
+    assert!(
+        walker.is_walking() && !walker.path.is_empty(),
+        "post-frame drain must not clobber the walk started in carry_out"
+    );
 }
 
 #[test]

@@ -142,6 +142,15 @@ pub(crate) fn direct_host() -> DirectUpdateHost {
     DirectUpdateHost(|world| Box::new(Host::new(world.ecs())))
 }
 
+/// The room table of perceiver `a`'s area (`CCCreature::CheckPerception` 0x006B8540 reads `this->GetArea()`).
+fn perceiver_area_rooms(
+    world: &paragon_core::world::World,
+    perceiver: u32,
+) -> Option<&paragon_core::world::rooms::AreaRooms> {
+    let area = world.place(perceiver)?.area;
+    world.area_rooms(area)
+}
+
 impl CreatureHost for Host {
     fn run_part(&self, rules: &mut paragon_core::world::World, part: HostPart) {
         let world = rules.ecs_mut();
@@ -161,16 +170,14 @@ impl CreatureHost for Host {
     }
 
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
-    // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
-    // perceived, and the party tried and failed to reach it for ever).
+    // at 0x006B88C8) through the doors registered in perceiver `a`'s area (`CCCreature::CheckPerception` 0x006B8540
+    // reads `this->GetArea()`; #213: a sentinel behind a closed door was perceived, and the party tried and failed to
+    // reach it for ever).
     // Door blocking is evaluated lazily against the live `world` only for room pairs that have registered doors.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         match &self.scene {
             Some(g) => {
-                let rooms = self.install.as_ref().and_then(|_| {
-                    let area = world.place(world.hero())?.area;
-                    world.area_rooms(area)
-                });
+                let rooms = self.install.as_ref().and_then(|_| perceiver_area_rooms(world, a));
                 let data = std::cell::OnceCell::new();
                 let blocked = |x: i32, y: i32| {
                     let (Some(rooms), Some(install)) = (rooms, self.install.as_deref()) else {
@@ -503,6 +510,46 @@ mod tests {
         assert!(
             rules::rules(app.world()).has_queued(1001),
             "queued script event must wait while ActiveLoad is in progress"
+        );
+    }
+
+    /// `CCCreature::CheckPerception` (0x006B8540) resolves room-blocking doors from perceiver `a`'s area rather than
+    /// `world.hero()`'s area.
+    #[test]
+    fn perceiver_area_rooms_uses_perceivers_area_not_heros() {
+        use paragon_core::math::Vec3 as CoreVec3;
+        use paragon_core::world::game::Data;
+        use paragon_core::world::state::object::ObjectType;
+
+        struct BlockingDoor;
+        impl Data for BlockingDoor {
+            fn placeable_state_count(&self, _: i32) -> Option<i32> {
+                Some(1)
+            }
+            fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+                Some([0, -1, -1, 0, -1, -1, 1])
+            }
+        }
+
+        let mut world = paragon_core::world::World::default();
+        let module = world.module();
+        let hero_area = world.add(ObjectType::Area, "hero_area", "hero_area", module, CoreVec3::ZERO);
+        let other_area = world.add(ObjectType::Area, "other_area", "other_area", module, CoreVec3::ZERO);
+        let hero = world.hero();
+        world.put_in_area(hero, hero_area);
+        let sentinel = world.add(ObjectType::Creature, "sentinel", "", other_area, CoreVec3::ZERO);
+        let other_door = world.add(ObjectType::Placeable, "other_door", "", other_area, CoreVec3::ZERO);
+        {
+            let rooms = &mut world.placeable_mut(other_door).unwrap().rooms;
+            rooms.room_1 = 1;
+            rooms.room_2 = 2;
+        }
+        world.register_placeable_door(other_area, other_door, &BlockingDoor);
+
+        assert!(perceiver_area_rooms(&world, hero).is_none_or(|r| r.doors_between(1, 2).is_empty()));
+        assert_eq!(
+            perceiver_area_rooms(&world, sentinel).map(|r| r.doors_between(1, 2)),
+            Some([other_door].as_slice())
         );
     }
 }

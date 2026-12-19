@@ -46,7 +46,9 @@ pub use trace::ScriptTrace;
 
 pub(crate) use clocks::creature_clock;
 use dispatch::InstallScripts;
-pub(crate) use dispatch::{InstallHost, exit_area, refresh_script_host_now, run_now_in, with_world_functions};
+pub(crate) use dispatch::{
+    InstallHost, exit_area, refresh_script_host_now, run_now_in, run_script_in, with_world_functions,
+};
 pub(crate) use trace::{log_slice, trace_ran};
 
 /// The single player campaign's module name: the one module Paragon's module load makes ([`world_of_campaign`]).

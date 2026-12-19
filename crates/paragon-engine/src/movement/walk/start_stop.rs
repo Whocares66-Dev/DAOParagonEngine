@@ -13,22 +13,32 @@ use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
-/// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
-/// combat (the combat tree's `Transition` node is empty), none where its trees have no node for the row
-/// (`PlayTransition` 0x00A6A300 falls back, `EndTransition` 0x00A6BF70), and none for a clip whose `.gad` moves
-/// nothing. INFERRED (#169): such a clip would play without root motion in the game; none of the human tree's ten does.
+/// A transition row's clip for a creature (its node in its active movement tree — `MovementTree` while exploring or
+/// `CombatMoveTree` in combat — and its optional `.gad` and non-zero root-motion totals): none where the active tree
+/// has no node for the row (`PlayTransition` 0x00A6A300 falls back, `EndTransition` 0x00A6BF70). Clips whose `.gad`
+/// has zero travel still play without root motion (`EnterStart` 0x00A6AE30, `EnterStop` 0x00A6AD50).
 pub(super) fn transition_clip(
     motions: &mut ClipMotions,
     install: Option<&Install>,
     performer: Option<&Performer>,
     tree: Option<&ClipTree>,
     row: i32,
-) -> Option<(AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals)> {
-    let performer = performer.filter(|p| !p.in_combat())?;
+) -> Option<TransitionClip> {
+    let performer = performer?;
+    if performer.movement.is_some() {
+        let (node, file) = performer.active_transition(row)?;
+        let motion = install.and_then(|i| motions.of_file(&i.0, file));
+        return Some((node, motion));
+    }
+    if performer.in_combat() {
+        return None;
+    }
     let &(node, _) = performer.clips.get(&row)?;
     let tree = tree?;
-    let (gad, totals) = motions.of(&install?.0, tree.appearance, tree.gender, row)?;
-    Some((node, gad, totals))
+    let install = &install?.0;
+    let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+    let motion = motions.of_file(install, &file);
+    Some((node, motion))
 }
 
 /// A walker's movement clips in its animation graph, apart from its controller: the walk and run cycles, the pause and
@@ -41,8 +51,11 @@ pub(super) struct MoveClips {
     pub run_lean: Option<(AnimationNodeIndex, AnimationNodeIndex)>,
 }
 
-/// A transition clip found for a creature: its node, its `.gad` and its totals.
-type TransitionClip = (AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals);
+/// A transition clip found for a creature: its graph node and optional `.gad` + non-zero root-motion totals.
+pub(super) type TransitionClip = (
+    AnimationNodeIndex,
+    Option<(Arc<paragon_assets::Gad>, Option<GadTotals>)>,
+);
 
 /// Part of `MovementAnimController::ClearTransition` (0x00A6A2B0) (the host's fade) for the clip `held`, which the
 /// controller has let go of (with none held, +0x5C 0, nothing is done, 0x00A6A2B8: core's update does not call this).
@@ -100,28 +113,30 @@ pub(super) fn enter_stop(
     transitions: Option<(&mut ClipSet, &mut PlayingRows)>,
 ) -> Option<Held<AnimationNodeIndex>> {
     let row = stop_row_of(walker);
-    let (Some(((node, gad, totals), remaining)), Some(player), Some((transitions, rows))) = (stop, player, transitions)
+    let (Some(((node, motion), remaining)), Some(player), Some((transitions, rows))) = (stop, player, transitions)
     else {
         return None;
     };
-    let scale = stop_translation_scale(remaining, totals.travel);
-    debug!(
-        "stop at {:.3?}: {remaining:.3} m left, travel {:.4}, translation x{scale:.3}",
-        at.translation, totals.travel
-    );
-    root.play(
-        commands,
-        entity,
-        TransitionPlay {
-            gad,
-            row,
-            place: at.translation,
-            orientation: walker.orientation,
-            translation_scale: scale,
-            yaw_scale: 1.0,
-            rate: 1.0,
-        },
-    );
+    if let Some((gad, Some(totals))) = motion {
+        let scale = stop_translation_scale(remaining, totals.travel);
+        debug!(
+            "stop at {:.3?}: {remaining:.3} m left, travel {:.4}, translation x{scale:.3}",
+            at.translation, totals.travel
+        );
+        root.play(
+            commands,
+            entity,
+            TransitionPlay {
+                gad,
+                row,
+                place: at.translation,
+                orientation: walker.orientation,
+                translation_scale: scale,
+                yaw_scale: 1.0,
+                rate: 1.0,
+            },
+        );
+    }
     let next = next_animation_clip(rows, performer);
     transitions.play_transition(rows, player, node, MOVE_BLEND, next);
     Some(Held {
@@ -162,25 +177,27 @@ pub(super) fn enter_start(
     let start = walker.start_clip(running);
     let (row, yaw_scale) = start.unwrap_or_default();
     match (start.and_then(|_| clip_of(row)), player, transitions) {
-        (Some((node, gad, totals)), Some(player), Some((transitions, rows))) => {
-            let scale = start_translation_scale(remaining, totals.travel);
-            debug!(
-                "start row {row} at {:.3?}: translation x{scale:.3}, yaw x{yaw_scale:.3}",
-                at.translation,
-            );
-            root.play(
-                commands,
-                entity,
-                TransitionPlay {
-                    gad,
-                    row,
-                    place: at.translation,
-                    orientation: walker.orientation,
-                    translation_scale: scale,
-                    yaw_scale,
-                    rate: 1.0,
-                },
-            );
+        (Some((node, motion)), Some(player), Some((transitions, rows))) => {
+            if let Some((gad, Some(totals))) = motion {
+                let scale = start_translation_scale(remaining, totals.travel);
+                debug!(
+                    "start row {row} at {:.3?}: translation x{scale:.3}, yaw x{yaw_scale:.3}",
+                    at.translation,
+                );
+                root.play(
+                    commands,
+                    entity,
+                    TransitionPlay {
+                        gad,
+                        row,
+                        place: at.translation,
+                        orientation: walker.orientation,
+                        translation_scale: scale,
+                        yaw_scale,
+                        rate: 1.0,
+                    },
+                );
+            }
             let next = next_animation_clip(rows, performer);
             transitions.play_transition(rows, player, node, MOVE_BLEND, next);
             Some(Held {

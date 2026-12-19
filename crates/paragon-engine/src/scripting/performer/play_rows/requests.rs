@@ -65,8 +65,11 @@ pub(in crate::scripting) fn animation_requests(
                     let playing = set.play_beside(&mut player, node, std::time::Duration::from_secs(1));
                     playing.set_speed(speed);
                     let trees = b.rows.of(entity).map(PlayingRows::trees);
-                    if body_animation_loops(&data, trees, row) {
+                    let looping = body_animation_loops(&data, trees, row);
+                    if looping {
                         playing.repeat();
+                    } else {
+                        set.track_overlay(node, row);
                     }
                     let object = draws.0;
                     commands.queue(move |world: &mut World| {
@@ -86,7 +89,15 @@ pub(in crate::scripting) fn animation_requests(
                 }
                 paragon_core::animation::play::RequestStep::Stop { row } => {
                     if let Some(&(node, _)) = performer.clips.get(&row) {
-                        player.stop(node);
+                        let clip = paragon_core::animation::rows::get_anim_name(&data, row).unwrap_or_default();
+                        if let Some(set) = set.as_deref_mut() {
+                            set.finish_overlay(&mut player, node);
+                        } else {
+                            player.stop(node);
+                        }
+                        commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                            crate::creature::clipset::stop_animation(&mut e, &clip, node);
+                        });
                     }
                 }
             }

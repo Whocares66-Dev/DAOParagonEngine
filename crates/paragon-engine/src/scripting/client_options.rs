@@ -51,14 +51,14 @@ pub(super) fn tutorial_option(
     interface: Res<paragon_core::gui::Interface>,
     mut orders: ResMut<HostOrders>,
     settings: Option<Res<crate::settings::Settings>>,
-    mut loaded: Local<bool>,
 ) {
     let Some(tree) = tree else { return };
     let mut t = tree.0.lock().unwrap();
     if t.options.loaded() {
         // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode
-        // and saves, 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read
-        // once and ordered to the world, then written when the world's word moves.
+        // and saves, 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini.
+        // Monotonically unioned between the stored options and the live world so module unloads or fresh worlds never
+        // clear persisted training bits.
         const SEEN: &str = "GameOptions.CompletedTraining";
 
         orders.set_show_tutorials(t.options.number("GameOptions.ShowTutorials") != 0.0);
@@ -66,12 +66,13 @@ pub(super) fn tutorial_option(
             .options
             .get(&["GameOptions", "CompletedTraining"])
             .and_then(|s| s.parse::<u32>().ok());
-        if !*loaded {
-            *loaded = true;
-            orders.add_completed_training(stored.unwrap_or(0));
+        let stored_bits = stored.unwrap_or(0);
+        let known_in_world = interface.completed_training | orders.completed_training_waiting();
+        let missing_in_world = stored_bits & !known_in_world;
+        if missing_in_world != 0 {
+            orders.add_completed_training(missing_in_world);
         }
-        // The world's word as the next head leaves it: what it holds joined with what is ordered and not yet taken.
-        let completed = interface.completed_training | orders.completed_training_waiting();
+        let completed = stored_bits | known_in_world;
         if stored != Some(completed) && (stored.is_some() || completed != 0) {
             t.options.set(SEEN, &completed.to_string());
             crate::ui::options::commit_to(
@@ -79,5 +80,63 @@ pub(super) fn tutorial_option(
                 settings.as_ref().and_then(|s| s.options_file.as_deref()),
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "gui"))]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::ui::gui::SharedTree;
+    use paragon_core::gui::Interface;
+    use paragon_core::gui::panels::options::Options;
+
+    #[test]
+    fn tutorial_option_never_wipes_stored_completed_training_and_unions_new_bits() {
+        let unique = format!("paragon_test_completed_training_{}.ini", std::process::id());
+        let options_path = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_file(&options_path);
+
+        let tree = SharedTree::default();
+        tree.lock().options = Options::from_texts(None, Some("[GameOptions]\nCompletedTraining=5\n"));
+
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(Interface::default())
+            .init_resource::<HostOrders>()
+            .insert_resource(Settings {
+                options_file: Some(options_path.clone()),
+                ..Default::default()
+            })
+            .add_systems(Update, tutorial_option);
+
+        // Fresh/unloaded world with completed_training == 0 must receive stored bits and never wipe them to 0.
+        app.update();
+        assert_eq!(app.world().resource::<HostOrders>().completed_training_waiting(), 5);
+        assert_eq!(
+            tree.lock().options.get(&["GameOptions", "CompletedTraining"]),
+            Some("5".to_owned())
+        );
+        assert!(!options_path.exists(), "no disk rewrite when stored bits already match");
+
+        // Even after a second frame where world still has 0 (e.g. another unload), stored bits are re-ordered.
+        app.world_mut().insert_resource(HostOrders::default());
+        app.update();
+        assert_eq!(app.world().resource::<HostOrders>().completed_training_waiting(), 5);
+        assert_eq!(
+            tree.lock().options.get(&["GameOptions", "CompletedTraining"]),
+            Some("5".to_owned())
+        );
+
+        // Completing a new training bit merges monotonically with stored bits and persists the union.
+        app.world_mut().resource_mut::<Interface>().completed_training = 0b1000;
+        app.update();
+        assert_eq!(
+            tree.lock().options.get(&["GameOptions", "CompletedTraining"]),
+            Some("13".to_owned())
+        );
+        let written = std::fs::read_to_string(&options_path).expect("options file written");
+        assert!(written.contains("CompletedTraining=13"), "got: {written}");
+        let _ = std::fs::remove_file(&options_path);
     }
 }

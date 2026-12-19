@@ -17,8 +17,10 @@ use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelS
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::sync::Arc;
 
-/// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
-/// (0x00B03C10): each creature's 3-D distance from the camera's point to its model, where it is drawn (another area or
+/// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s (0x00B03C10) of
+/// the frame clock (`GameMode::Update` 0x00694640 hands `LodManager::Update` the step `FrameUpdate` 0x005D7560 read of
+/// the frame timer, which no pause stops and no time scale stretches, so the pass goes on while the game is paused
+/// and in the GUI mode, `GameModeGUI::Update` 0x00717FA0 calling the same): each creature's 3-D distance from the camera's point to its model, where it is drawn (another area or
 /// no model counts 1000; 0x006170F0), the point the area's layout keeps (`[area +0x658]+0x550`, 0x006170B0): in a cut
 /// the player's LOD position, not a camera's (0x007D3A10, `Playing::lod_position`; the player has set the layout's
 /// +0x580, 0x007E3DFE, so nothing else writes it), and in play the explore camera's focus, not its eye (seen in play,
@@ -170,14 +172,21 @@ pub(in crate::scripting) fn lod_bands(
         force,
         copied: copy.map(ToCore::core),
         jumped,
-        context: PassContext {
-            explore: mode == GameMode::Explore,
-            cutscene: mode == GameMode::Cutscene,
-            dt: scene.real.delta_secs(),
-            game_dt: scene.time.delta_secs(),
-        },
+        context: pass_context(mode, scene.real.delta_secs(), scene.frame.delta_secs()),
     };
     commands.run_system_cached_with(apply_bands, update);
+}
+
+/// What a band pass of this frame is handed: the mode's band rules, the render clock's step `real` for the fades it
+/// starts, and for the time between passes (`game_dt`, `LodManager::Update`'s argument) the frame clock's step
+/// `frame`, as `GameMode::Update` (0x00694640) passes its own `dt` on.
+fn pass_context(mode: GameMode, real: f32, frame: f32) -> PassContext {
+    PassContext {
+        explore: mode == GameMode::Explore,
+        cutscene: mode == GameMode::Cutscene,
+        dt: real,
+        game_dt: frame,
+    }
 }
 
 type ShownFigure = (Option<(i32, i32)>, Vec3);
@@ -255,7 +264,9 @@ fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Loc
                 continue;
             };
             let creature = object.kind == ObjectType::Creature;
-            if !(creature || object.kind == ObjectType::Placeable && shown.contains_key(&id)) || !activity.active {
+            // The exe's active test (0x00699FA0): the active byte set and no deactivation pending, so an object a move
+            // deactivates at its end is out of the pass from the move's start.
+            if !(creature || object.kind == ObjectType::Placeable && shown.contains_key(&id)) || !activity.is_active() {
                 continue;
             }
             let (look, position) = shown
@@ -315,8 +326,12 @@ fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Loc
 
 /// The fades of the scene's objects each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update,
 /// paused or not): an object the band pass hid leaves the scene when its half second is over. The render clock's, not
-/// the game's (`paragon_core::world::objects::scene::tick_scene`).
+/// the game's (`paragon_core::world::objects::scene::tick_scene`). The fade that takes an object off the client
+/// master's list also resets its visual state in the same call (`ResetVisualState` 0x00696F50, right after
+/// `UnregisterObject` at the fade's end): its effects' visuals are stopped and the pictures held against it removed
+/// at once (core's `reset_visual_state`), queued here on the world and so done before the client pass takes its turns.
 pub(in crate::scripting) fn scene_fades(
+    mut commands: Commands,
     party: Option<Res<PartyData>>,
     objects: Option<Res<Objects>>,
     real: Option<Res<Time<Real>>>,
@@ -340,6 +355,15 @@ pub(in crate::scripting) fn scene_fades(
         real.delta_secs(),
         unlisted,
     );
+    if !unlisted.is_empty() {
+        let faded_out = unlisted.clone();
+        commands.queue(move |world: &mut World| {
+            let rules = rules::rules_mut(world);
+            for id in faded_out {
+                paragon_core::world::objects::scene::reset_visual_state(rules, id);
+            }
+        });
+    }
     if !defer && !unlisted.is_empty() {
         paragon_core::world::objects::scene::apply_visible_changes(&mut visible, unlisted);
     }
@@ -358,7 +382,7 @@ pub(in crate::scripting) struct SceneBindings<'w, 's> {
 pub(in crate::scripting) struct LodScene<'w, 's> {
     mode: Res<'w, GameModeController>,
     interface: Res<'w, Interface>,
-    time: Res<'w, Time>,
+    frame: Res<'w, Time<crate::frame::Frame>>,
     real: Res<'w, Time<Real>>,
     install: Res<'w, crate::world::level::Install>,
     game_camera: Option<Res<'w, crate::camera::GameCamera>>,
@@ -469,6 +493,75 @@ mod tests {
         rules::rules_mut(app.world_mut()).clock_mut().now += 0.5;
         app.update();
         assert!(app.world().resource::<ClientAiMaster>().turns.is_empty());
+    }
+
+    /// When a hidden object's fade ends and takes it off the client master's list, the fade shall in that frame have
+    /// the pictures held against the object removed at once, exactly once. [CCObject::UpdateFade 0x00695A90:
+    /// `UnregisterObject`, then `ResetVisualState` 0x00696F50 -> `RemoveVisualEffects` 0x006978C0]
+    #[test]
+    fn a_fade_that_unregisters_an_object_resets_its_visual_state() {
+        use paragon_core::game::effects::visuals::VisualOrder;
+        use paragon_core::game::{Game, party::selection::set_selection};
+        use paragon_core::math::Vec3;
+        use paragon_core::world::objects::scene::set_visible;
+
+        /// Fixture: the render clock's step of each frame, half the fade's first step so two frames end it.
+        const FRAME: Duration = Duration::from_millis(250);
+
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
+        let hero = made.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        set_selection(&mut made, hero, false);
+        let id = made.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        made.model_state_mut(id).unwrap().shown_automatic = false;
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        let mut real = Time::<Real>::default();
+        real.advance_by(FRAME);
+        app.init_resource::<Time>()
+            .insert_resource(real)
+            .add_systems(Update, scene_fades);
+        app.update();
+        let removals_told = |app: &App| {
+            rules::rules(app.world())
+                .told_iter::<VisualOrder>()
+                .filter(|order| matches!(order, VisualOrder::Removal(r) if r.object == id && !r.gracefully))
+                .count()
+        };
+
+        // SetVisible takes the first fade step; the next frame reaches zero and leaves the object listed.
+        set_visible(
+            &mut Game::bare(rules::rules_mut(app.world_mut())),
+            id,
+            false,
+            FRAME.as_secs_f32(),
+        );
+        app.update();
+        assert!(rules::rules(app.world()).visible_order().contains(&id));
+        assert_eq!(removals_told(&app), 0, "nothing is reset while the object is listed");
+
+        app.update();
+        assert!(!rules::rules(app.world()).visible_order().contains(&id));
+        assert_eq!(removals_told(&app), 1, "reset in the frame the fade unregisters it");
+
+        app.update();
+        assert_eq!(removals_told(&app), 1, "a fade that has ended resets nothing more");
+    }
+
+    /// When a band pass is due, the time between passes shall be counted in the frame clock's step, whatever the
+    /// game's clock did in the frame (a pause leaves it 0), and the fades it starts in the render clock's.
+    /// [GameMode::Update 0x00694640 -> LodManager::Update 0x00619060 with FrameUpdate's `dt`, 0x005D7560]
+    #[test]
+    fn a_band_pass_counts_its_interval_in_the_frame_clocks_step() {
+        /// Fixture: the two clocks' steps of a frame, unlike each other.
+        const REAL: f32 = 0.016;
+        const FRAME: f32 = 0.033;
+
+        let paused = pass_context(GameMode::Gui, REAL, FRAME);
+        assert_eq!((paused.game_dt, paused.dt), (FRAME, REAL));
+        assert!(!paused.explore && !paused.cutscene);
+        assert!(pass_context(GameMode::Explore, REAL, FRAME).explore);
+        assert!(pass_context(GameMode::Cutscene, REAL, FRAME).cutscene);
     }
 
     #[test]

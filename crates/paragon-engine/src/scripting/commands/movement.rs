@@ -1,5 +1,6 @@
 //! Apply movement requests and tick the client movement controllers.
 
+use super::step::UndrawnBody;
 use crate::scripting::ScriptTrace;
 use crate::scripting::objects::Draws;
 use crate::scripting::performer::Performer;
@@ -16,16 +17,21 @@ use paragon_core::world::state::timer::WorldClock;
 
 /// The movement paths the rules cleared (told [`PathCleared`]: `MovementPath::Clear` 0x00A62F30, which
 /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search
-/// dropped where it stands, no stop asked (`Walker::clear_path`). A creature with no walker here (not drawn) has no
-/// path to clear.
+/// dropped where it stands, no stop asked (`Walker::clear_path`). Drains the message buffer so both the pre-step run
+/// inside `CreatureStep` and the post-`world_frame` run consume each record exactly once, preventing an earlier clear
+/// from clobbering a walk started later in the same frame.
 pub(in crate::scripting) fn clear_paths(
-    mut cleared: MessageReader<PathCleared>,
+    cleared: Option<ResMut<Messages<PathCleared>>>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
+    mut undrawn: Query<(&ObjectId, &mut UndrawnBody)>,
     ids: Query<&ObjectId>,
     mut asked: Local<Vec<u32>>,
 ) {
+    let Some(mut cleared) = cleared else {
+        return;
+    };
     asked.clear();
-    asked.extend(cleared.read().map(|c| c.creature));
+    asked.extend(cleared.drain().map(|c| c.creature));
     if asked.is_empty() {
         return;
     }
@@ -34,20 +40,30 @@ pub(in crate::scripting) fn clear_paths(
             walker.clear_path();
         }
     }
+    for (&ObjectId(id), mut body) in &mut undrawn {
+        if asked.contains(&id) {
+            body.controller.clear_path();
+        }
+    }
 }
 
 /// The movement controllers the rules stopped hard (told [`HardStopped`]: `MovementController::HardStop` 0x00A63AF0,
 /// which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once,
-/// no stop clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
+/// no stop clip (`performer::hard_stop`). Drains the message buffer so pre-step and post-`world_frame` runs consume
+/// each stop exactly once.
 pub(in crate::scripting) fn hard_stops(
     mut commands: Commands,
-    mut stopped: MessageReader<HardStopped>,
+    stopped: Option<ResMut<Messages<HardStopped>>>,
     mut creatures: Query<(Entity, &Draws, &mut crate::world::level::Walker), With<Performer>>,
+    mut undrawn: Query<(&ObjectId, &mut UndrawnBody)>,
     ids: Query<&ObjectId>,
     mut asked: Local<Vec<u32>>,
 ) {
+    let Some(mut stopped) = stopped else {
+        return;
+    };
     asked.clear();
-    asked.extend(stopped.read().map(|s| s.creature));
+    asked.extend(stopped.drain().map(|s| s.creature));
     if asked.is_empty() {
         return;
     }
@@ -56,20 +72,29 @@ pub(in crate::scripting) fn hard_stops(
             crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         }
     }
+    for (&ObjectId(id), mut body) in &mut undrawn {
+        if asked.contains(&id) {
+            body.controller.hard_stop();
+        }
+    }
 }
 
 /// The movement paths the rules set up (told [`MovementPathSetUp`]: `CCCreature::SetupMovementPath` 0x006A2A40, from
 /// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5), the last told where
-/// a creature was set up more than once. A creature with no walker here has no movement controller to set up
-/// (`Movement` null, 0x006A2A4E).
+/// a creature was set up more than once. Drains the message buffer so `RequestPath` inside `CreatureStep` sees the
+/// updated level on the same frame.
 pub(in crate::scripting) fn setup_movement_paths(
-    mut set_up: MessageReader<MovementPathSetUp>,
+    set_up: Option<ResMut<Messages<MovementPathSetUp>>>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
+    mut undrawn: Query<(&ObjectId, &mut UndrawnBody)>,
     ids: Query<&ObjectId>,
     mut asked: Local<Vec<MovementPathSetUp>>,
 ) {
+    let Some(mut set_up) = set_up else {
+        return;
+    };
     asked.clear();
-    asked.extend(set_up.read().copied());
+    asked.extend(set_up.drain());
     if asked.is_empty() {
         return;
     }
@@ -79,6 +104,11 @@ pub(in crate::scripting) fn setup_movement_paths(
         };
         if let Some(last) = asked.iter().rev().find(|s| s.creature == object) {
             walker.model_lod = last.model_level;
+        }
+    }
+    for (&ObjectId(object), mut body) in &mut undrawn {
+        if let Some(last) = asked.iter().rev().find(|s| s.creature == object) {
+            body.controller.model_lod = last.model_level;
         }
     }
 }
@@ -105,7 +135,7 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
         return;
     };
     let now = clock.now as f32;
-    let held = !mode.runs_world() || clock.world_held() || clock.paused();
+    let held = !mode.runs_world() || clock.world_clocks_stopped();
     for (draws, mut performer, mut walker, gate) in &mut creatures {
         let Ok((obj, properties)) = objects.get(draws.0) else {
             continue;
@@ -121,7 +151,8 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
         // the update's whole milliseconds (`ftol(dt x 1000)` at 0x006BB8B0, which truncates; the dt is the throttle's,
         // `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update of
         // every listed object, so a conversation's participant (`Frozen`), whom `CCCreature::Update` skips, goes on
-        // counting; only a held world, a pause or a mode that does not run the world stops it.
+        // counting; only stopped world clocks (the app's byte +0x100, the test at 0x0064A2FC, set by the pause and by a
+        // cut's hold alike) or a mode that does not run the world stops it.
         let tick_dt = (!held)
             .then(|| crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()))
             .flatten();
@@ -175,4 +206,79 @@ pub(in crate::scripting) fn test_move(
         return;
     };
     orders.test_move(tag, x, y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::carry_out_frame;
+    use crate::creature::clipset::ClipSet;
+    use crate::scripting::ScriptTrace;
+    use crate::scripting::performer::Performer;
+    use bevy::platform::collections::HashMap;
+    use bevy::prelude::*;
+    use paragon_core::ai::in_way::Blocked;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::timer::WorldClock;
+
+    /// Fixture: a wait's milliseconds, more than the test's frames count down.
+    const WAIT_MS: i32 = 1_000;
+
+    /// The movement tick is the head of `CCCreature::UpdateMovement` (0x006BB890, slot 0x160 of `ClientAIMaster::Update`
+    /// 0x0064A2D0), which the stopped byte (app +0x100, the test at 0x0064A2FC) holds: a wait for a creature in the way
+    /// stands while the pause stops the clocks, and counts down once a cut's leave has let them go
+    /// (`GameModeCutscene::Leave` 0x00692450 at 0x006925F5) with the pause flag still set.
+    #[test]
+    fn the_movement_tick_counts_by_the_stopped_byte_and_not_by_the_pause_flag() {
+        let mut made = paragon_core::world::World::default();
+        made.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        let creature = made.add(
+            ObjectType::Creature,
+            "walker",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        assert!(made.set_paused(true, false));
+
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<ScriptTrace>();
+        crate::scripting::rules::rules_into(app.world_mut(), made);
+        let mut performer = Performer::new(AnimationNodeIndex::new(1), HashMap::default());
+        performer.carrying.blocked = Blocked::Waiting(WAIT_MS);
+        let drawing = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            creature,
+            (
+                performer,
+                crate::world::level::Walker::default(),
+                AnimationPlayer::default(),
+                ClipSet::new(),
+            ),
+        );
+        app.add_systems(Update, carry_out_frame);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        let wait = |app: &App| app.world().get::<Performer>(drawing).unwrap().carrying.blocked;
+
+        app.update();
+        assert_eq!(
+            wait(&app),
+            Blocked::Waiting(WAIT_MS),
+            "paused: the stopped clocks hold the wait"
+        );
+
+        // A cut entered and left under the pause: its leave starts the clocks, the pause flag standing.
+        let mut clock = app.world_mut().resource_mut::<WorldClock>();
+        clock.set_held(true);
+        clock.set_held(false);
+        assert!(clock.paused() && !clock.world_clocks_stopped());
+        app.update();
+        assert!(
+            matches!(wait(&app), Blocked::Waiting(left) if left < WAIT_MS),
+            "the clocks run under the pause flag: the wait counts down, {:?}",
+            wait(&app)
+        );
+    }
 }

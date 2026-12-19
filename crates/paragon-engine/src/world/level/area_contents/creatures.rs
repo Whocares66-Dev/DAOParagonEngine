@@ -84,7 +84,7 @@ pub(super) fn make_creatures(
         // An undrawn creature without a saved look already has the row read by
         // load_creature_template. Resolving all its starting models here could erase it.
         let appearance = match drawn_as {
-            Some((_, built)) => Some(built.appearance.unwrap_or(0)),
+            Some((_, built)) => built.appearance,
             None => look.as_ref().map(|look| look.appearance),
         };
         if let Some(appearance) = appearance

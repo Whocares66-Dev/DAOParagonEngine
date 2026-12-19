@@ -20,17 +20,17 @@
 //!   (`apply_override`). It is made at the first apply, whatever its weight (`Apply` 0x007F4A50).
 //!
 //! An equip of an item with EquippableSlots bit 0x10 asks slot 0 again at 0.05 whether or not the weights changed
-//! (`ApplyWieldModelTrees` 0x006B78D0, core's `wield_overlay_ask`); the rest of the asks are the per-frame change's.
-//!
-//! Not wired: `Actor::Bind` (0x007E3CD6) setting slot 1 to global 0x17 for a race 1000 actor in a cutscene (slot 1's
-//! request here is the creature's).
+//! (`ApplyWieldModelTrees` 0x006B78D0, core's `wield_overlay_ask`); `Actor::Bind` (0x007E36B0) sets slot 1 to global
+//! 0x17 for a mapped cutscene actor with `appearanceType == 1000` (Shale) and clears it to 0 on release
+//! (`Cutscene.cpp:6255`); the rest of the asks are the per-frame change's.
 
 use super::install_data::InstallData;
 use super::objects::Draws;
 use super::performer::{Performer, clips::RowAssets};
 use crate::creature::anim::ClipKinds;
-use crate::creature::clipset::{ClipSet, apply_override};
+use crate::creature::clipset::{ClipSet, apply_override, sync_overrides_mix};
 use crate::creature::pose_gate::DormantAnimation;
+use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_overlay::weights;
@@ -51,6 +51,10 @@ const WIELD_MODEL_OVERLAY: u32 = 0x543C_C507;
 /// The `globals.gda` rows that give the two overlay slots' weights.
 const GLOBAL_SLOT0: i32 = 0x13;
 const GLOBAL_SLOT1: i32 = 0x14;
+/// Global float row used by `Actor::Bind` (0x007E36B0) for `appearanceType == 1000` (Shale) slot 1.
+const GLOBAL_SHALE_CUTSCENE_SLOT1: i32 = 0x17;
+/// `apr_base` row for Shale (`appearanceType == 1000`).
+const SHALE_APPEARANCE: i32 = 1000;
 const CHEST: i32 = 4;
 
 /// A creature's overlay: what its asks leave (core's `OverlayAsks`: the request list and the weight on its way) and the
@@ -66,6 +70,12 @@ impl BodyOverlay {
     fn clip_made(&mut self, node: Option<AnimationNodeIndex>, blend: f32) {
         self.asks.clip_made(node.is_some(), blend);
         self.node = node;
+    }
+
+    /// Resets the overlay request state and cached node when the creature's figure and animation graph are rebuilt.
+    pub(crate) fn reset(&mut self) {
+        self.asks.reset();
+        self.node = None;
     }
 }
 
@@ -84,6 +94,7 @@ pub(super) struct OverlayBodies<'w, 's> {
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             &'static crate::world::level::ClipTree,
+            Has<crate::conversation::cutscene::Acting>,
         ),
         With<ClipSet>,
     >,
@@ -104,11 +115,12 @@ pub(super) fn overlay(
     };
     let install = &install.0;
     let data = InstallData::new(install, None);
-    let (global_13, global_14) = (
+    let (global_13, global_14, global_17) = (
         paragon_core::global_float(&data, GLOBAL_SLOT0, GLOBAL_VALUE_COLUMN, 0.1),
         paragon_core::global_float(&data, GLOBAL_SLOT1, GLOBAL_VALUE_COLUMN, 0.2),
+        paragon_core::global_float(&data, GLOBAL_SHALE_CUTSCENE_SLOT1, GLOBAL_VALUE_COLUMN, 0.3),
     );
-    for (draws, mut overlay, mut performer, mut player, graph, rest, tree) in &mut bodies.creatures {
+    for (draws, mut overlay, mut performer, mut player, graph, rest, tree, acting) in &mut bodies.creatures {
         let Some(entity) = bodies.ids.get(draws.0).ok().and_then(|id| table.entity(id.0)) else {
             continue;
         };
@@ -140,7 +152,11 @@ pub(super) fn overlay(
         let appearance = model.map_or(0, |m| m.appearance);
         // `SetCombatTrees` sets the combat speed both slots give 0 under, asking them again (0x006A7F97, 0x006A6D90).
         let combat = performer.clips.combat_trees();
-        let (slot0, slot1) = weights(appearance, gender, chest, combat, global_13, global_14);
+        let (slot0, mut slot1) = weights(appearance, gender, chest, combat, global_13, global_14);
+        // `Actor::Bind` (0x007E36B0) sets slot 1 to global 0x17 for appearance type 1000 (Shale) and clears it on release.
+        if acting && appearance == SHALE_APPEARANCE {
+            slot1 = global_17;
+        }
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
         if let Step::Make { blend, .. } = step {
             let made = bodies.assets.load_row(install, graph, rest, *tree, &mut performer, ROW);
@@ -159,10 +175,13 @@ pub(super) fn overlay(
 pub(super) fn step_weight(
     step: Res<Time<crate::frame::Animation>>,
     plain: Local<ClipKinds>,
+    mut graphs: Option<ResMut<Assets<AnimationGraph>>>,
+    clips: Option<Res<Assets<AnimationClip>>>,
     mut creatures: Query<
         (
             &mut BodyOverlay,
             Option<&Performer>,
+            Option<&AnimationGraphHandle>,
             Option<&mut AnimationPlayer>,
             Has<DormantAnimation>,
         ),
@@ -170,13 +189,29 @@ pub(super) fn step_weight(
     >,
 ) {
     let dt = step.delta_secs();
-    for (mut overlay, performer, player, dormant) in &mut creatures {
+    let mut graphs = graphs.as_mut().map(DetectChangesMut::bypass_change_detection);
+    let clips = clips.as_deref();
+    for (mut overlay, performer, graph_handle, player, dormant) in &mut creatures {
         let Some(node) = overlay.node else { continue };
         // The request keeps its own clock while the player sleeps. Only its current weight
         // matters when the player wakes, after the clip set has applied its other weights.
         let weight = overlay.asks.step(dt);
-        if !dormant && let Some(player) = player {
-            apply_override(player, performer.map_or(&*plain, |p| &p.kinds), node, weight);
+        if !dormant && let Some(mut player) = player {
+            if weight > 0.0 && !player.is_playing_animation(node) {
+                player.play(node).repeat().set_weight(0.0);
+            }
+            let layers = performer.and_then(|p| p.layers);
+            let has_override_mix = layers.is_some_and(|l| l.overrides_mix.is_some());
+            let kinds = performer.map_or(&*plain, |p| &p.kinds);
+            apply_override(player.reborrow(), kinds, has_override_mix, node, weight);
+            // The overlay's node is weighed again at once, with the weight just set (the graph's asset reached
+            // untracked: its node weights are read as they stand, and no change of them threads the graph again).
+            if let (Some(layers), Some(handle), Some(graphs), Some(clips)) =
+                (layers, graph_handle, graphs.as_deref_mut(), clips)
+                && let Some(graph) = graphs.get_mut_untracked(&handle.0)
+            {
+                sync_overrides_mix(graph, layers, kinds, &player, clips);
+            }
         }
     }
 }
@@ -247,4 +282,61 @@ fn waking_a_dormant_body_does_not_replay_stale_overlay_weights() {
         0.2
     );
     assert_eq!(body.get_ref::<ClipSet>().unwrap().last_changed(), set_tick);
+}
+
+#[test]
+fn take_away_resets_body_overlay_and_step_weight_restarts_stopped_node() {
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Time<crate::frame::Animation>>()
+        .add_systems(PostUpdate, step_weight);
+
+    let node = AnimationNodeIndex::new(2);
+    let mut overlay = BodyOverlay::default();
+    let Step::Make { blend, .. } = overlay.asks.ask(0.0, 0.25, false, false) else {
+        panic!("expected Make");
+    };
+    overlay.clip_made(Some(node), blend);
+
+    // Cutscene release called `stop_all()` on the player, removing the overlay's active entry.
+    let mut player = AnimationPlayer::default();
+    player.play(node).repeat().set_weight(0.25);
+    player.stop_all();
+    assert!(!player.is_playing_animation(node));
+
+    let creature = app.world_mut().spawn((overlay, ClipSet::default(), player)).id();
+    app.update();
+
+    let active = app
+        .world()
+        .get::<AnimationPlayer>(creature)
+        .unwrap()
+        .animation(node)
+        .expect("step_weight must restart a stopped body overlay with positive weight");
+    assert_eq!(active.weight(), 0.25);
+
+    // Figure rebuild (`take_away`) resets the overlay so the next figure recreates its node cleanly.
+    crate::creature::figure::take_away(app.world_mut(), creature);
+    let reset = app.world().get::<BodyOverlay>(creature).unwrap();
+    assert!(reset.node.is_none());
+    assert_eq!(reset.asks.weight(), 0.0);
+}
+
+#[test]
+fn shale_cutscene_actor_receives_global_17_on_slot1_and_clears_on_release() {
+    let mut overlay = BodyOverlay::default();
+    let (slot0, mut slot1) = weights(SHALE_APPEARANCE, 0, None, false, 0.1, 0.2);
+    assert_eq!((slot0, slot1), (0.0, 0.0));
+
+    // Acting in a cutscene applies global 0x17 (default 0.3) on slot 1 immediately.
+    slot1 = 0.3;
+    let Step::Make { blend, .. } = overlay.asks.ask(slot0, slot1, false, false) else {
+        panic!("expected Make on first ask");
+    };
+    overlay.clip_made(Some(AnimationNodeIndex::new(1)), blend);
+    assert!((overlay.asks.weight() - 0.3).abs() < 1e-6);
+
+    // Leaving the cutscene clears slot 1 back to 0 immediately.
+    assert_eq!(overlay.asks.ask(0.0, 0.0, false, false), Step::None);
+    assert_eq!(overlay.asks.weight(), 0.0);
 }

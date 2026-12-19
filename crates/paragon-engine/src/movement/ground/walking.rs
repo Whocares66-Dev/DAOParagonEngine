@@ -61,11 +61,12 @@ impl Ground {
     /// Part of `Actor::TraceGroundHeight` (0x007D8EB0), a cutscene actor's ray: from `range` above the point straight
     /// down to -[`REACH`] (the constant 0xC7C35000, -100000.0), every hit under mask 0x24 (the scene's slot 0x20 call at
     /// 0x007D8F3A, PUSH 0x24), each with its ignore flag (bit 24, [`NONWALKABLE`]), handed to core's
-    /// `trace_ground_height`.
+    /// `trace_ground_height`. Slot 0x20 is `PhysicsScene::RaycastAllRay` (0x0082E830), whose report
+    /// (`RaycastReportRay::onHit` 0x00829900) keeps a shape with no user record too.
     pub fn cut_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
         let c = self.0.collision.read().ok()?;
         let [x, y, z] = at;
-        let hits = c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, usize::MAX);
+        let hits = c.cast_all_ray([x, y, z + range], [x, y, -REACH], SIGHT_MASK, usize::MAX);
         trace_ground_height(hits.into_iter().map(|h| (h.point[2], h.bits0 & NONWALKABLE != 0)))
     }
 
@@ -96,9 +97,10 @@ impl Ground {
             return ray1;
         }
         // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be
-        // absent.
+        // absent. It is `PhysicsScene::RaycastAllRay` (0x0082E830), whose report (`RaycastReportRay::onHit`
+        // 0x00829900) keeps a shape with no user record too.
         let (from, to) = down(at[2] + RAY2_LIFT);
-        c.cast_all(from, to, SIGHT_MASK, usize::MAX)
+        c.cast_all_ray(from, to, SIGHT_MASK, usize::MAX)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .fold((None, RAY2_REACH), |(best, reach), h| {
@@ -143,6 +145,12 @@ impl Ground {
     /// cached ground 0x006954C0); level where nothing is met (RefreshGroundCache sets the cache's normal to (0, 0, 1)
     /// at 0x006954D6..0x006954F1 before the call, and GroundHeight copies the normal out only after a hit, 0x00685480
     /// and 0x00685493 leaving without it).
+    ///
+    /// The feet answered are the capsule's centre less `capsule.above`, so the creature's own move hands in the
+    /// capsule as core's `ControllerState::controller_for_move` has it: for one held shorter than the creature's own,
+    /// 0x006B2220 raises the place read back by half of what the height lacks (0x006B2279..0x006B229E), which core
+    /// takes off `above`. The capsule as the overlap tests place it (`ControllerState::controller`) would leave such a
+    /// creature that much under the floor.
     pub fn controller_step(
         &self,
         feet: [f32; 3],
@@ -269,5 +277,112 @@ impl Ground {
                 })
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod ray_and_step_tests {
+    use super::super::Ground;
+    use paragon_core::ai::movement::controller;
+    use paragon_core::world::creature::records::Extents;
+    use paragon_core::world::placement::Controller;
+
+    /// Fixture: the half-extent of the level's one box, which stands about the origin.
+    const BOX_HALF: f32 = 1.0;
+
+    /// A scene of a level's static physics with the one actor `actor`, framed as the game's `.opf`: the total
+    /// length, the XML's length, the XML, no actor records and no shape records.
+    fn level(actor: &str) -> Ground {
+        let xml = format!(
+            r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103"><NxSceneDesc>{actor}
+            </NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#
+        );
+        let mut bytes = ((xml.len() + 16) as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let ground = Ground::empty();
+        let shapes = ground.0.collision.write().unwrap().add_level(&bytes).unwrap();
+        assert_eq!(shapes, 1, "fixture: the actor's one box");
+        ground
+    }
+
+    /// A level of one box of static geometry (groups bit 0x20) whose shape has no user record: its token in the
+    /// actor's `userProperties` is -1, which `UserDataEncoder::NXU_notifyActor` (0x0082A6F0) leaves with a null
+    /// userData.
+    fn level_with_a_recordless_box() -> Ground {
+        level(
+            r#"<NxActorDesc hasBody="false" userProperties="-1,-1">
+            <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
+            </NxActorDesc>"#,
+        )
+    }
+
+    /// GroundHeight's second ray shall meet a shape with no user record. [CCArea::GroundHeight 0x00685430: ray 2 is
+    /// PhysicsScene::RaycastAllRay 0x0082E830, whose RaycastReportRay::onHit 0x00829900 reads no userData; the
+    /// segment report's RaycastReportAll::onHit 0x00828400 does and passes such a shape over]
+    #[test]
+    fn ground_height_ray_2_meets_a_shape_with_no_user_record() {
+        let ground = level_with_a_recordless_box();
+        let (from, to) = ([0.0, 0.0, 5.0], [0.0, 0.0, -5.0]);
+        let segment = ground.with_collision(|c| c.cast_all(from, to, super::SIGHT_MASK, 8).len());
+        assert_eq!(segment, Some(0), "fixture: the segment report passes the box over");
+        // Ray 1 starts 3 m over a point far under the box and meets nothing, so ray 2 answers.
+        let hit = ground
+            .ground_height([0.0, 0.0, -50.0])
+            .expect("ray 2 meets the box from above");
+        assert!((hit.point[2] - BOX_HALF).abs() < 1e-3, "{hit:?}");
+    }
+
+    /// A cutscene actor's ground ray shall meet a shape with no user record. [Actor::TraceGroundHeight 0x007D8EB0:
+    /// the scene's slot 0x20, PhysicsScene::RaycastAllRay 0x0082E830]
+    #[test]
+    fn trace_ground_height_meets_a_shape_with_no_user_record() {
+        let ground = level_with_a_recordless_box();
+        let height = ground
+            .cut_ground_height([0.0, 0.0, 0.0], 5.0)
+            .expect("the box under the ray's start");
+        assert!((height - BOX_HALF).abs() < 1e-3, "{height}");
+    }
+
+    /// A level whose floor is a box of static geometry 40 m square about the origin, its top at z 0.
+    fn floor() -> Ground {
+        level(
+            r#"<NxActorDesc hasBody="false"><NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc>
+            <localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="32"/>
+            </NxShapeDesc></NxBoxShapeDesc></NxActorDesc>"#,
+        )
+    }
+
+    /// While a creature's capsule is held shorter than its own, a move over level ground shall leave the creature
+    /// standing where its whole capsule leaves it, not under the floor by half of what the height lacks.
+    /// [CCCreature::SyncPositionFromController 0x006B2220: the controller's z less +0x784, plus half the height's
+    /// difference, 0x006B2258..0x006B229E]
+    #[test]
+    fn a_capsule_held_short_leaves_its_creature_on_the_floor() {
+        const FRAME: f32 = 1.0 / 30.0;
+        let ground = floor();
+        // A creature 1.5 tall with a personal space of 0.5: radius 0.3, cylinder 0.7, centre 0.75 over the feet.
+        let own = Controller::new(1.5, 0.5);
+        let held = Extents {
+            radius: own.radius,
+            height: 0.2,
+        };
+        let lack = (own.height - held.height) * 0.5;
+        let step = |capsule: Controller| {
+            let mut slide = controller::Slide::default();
+            let stepped = ground.controller_step([0.0; 3], [0.1, 0.0], capsule, &[], &mut slide, FRAME);
+            assert!(stepped.grounded, "fixture: the capsule lands on the floor: {stepped:?}");
+            stepped.feet.z
+        };
+        let whole = step(own);
+        let moved = step(own.with_extents_for_move(held));
+        assert!((moved - whole).abs() < 0.01, "held short {moved}, whole {whole}");
+        // The capsule as the overlap tests place it reads the creature back under the floor.
+        let placed = step(own.with_extents(held));
+        assert!(
+            (moved - placed - lack).abs() < 0.01,
+            "{moved} over {placed}, lack {lack}"
+        );
     }
 }

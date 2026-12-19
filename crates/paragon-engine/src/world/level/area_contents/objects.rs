@@ -19,8 +19,10 @@ use std::sync::Arc;
 pub(super) struct MadeObjects {
     triggers: std::collections::HashMap<u32, TriggerShape>,
     pub(super) outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
-    /// The objects of the area's own sound list, in its order.
-    sounds: Vec<u32>,
+    /// The sound objects of the area: its own sound list first, followed by its Type 4 sound regions' sounds
+    /// (`CCTriggerAudioVolume::SetLocation` 0x0079B7D0 -> `CCSoundObject::AddToArea` 0x007C3110), matching the order
+    /// `Ambience` builds its objects.
+    pub(super) sounds: Vec<u32>,
     pub(super) placeables: usize,
     pub(super) creatures: usize,
     pub(super) drawn: usize,
@@ -30,7 +32,8 @@ pub(super) struct MadeObjects {
 
 /// The area as an object of the script world (`CCArea::CCArea`, made by `CSAreaList::LoadAreas` 0x006FABB0 under the id
 /// the save tree's struct holds, else the one its entry of the list holds, else a new one: core's `area_id_asked`): its
-/// file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those.
+/// file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those,
+/// and its explored map ([`super::explored::load_explored_map`]).
 pub(super) fn make_area_object(world: &mut paragon_core::world::World, area: &Area) -> u32 {
     let asked = paragon_core::world::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
     let id = core_area::add_area_object(
@@ -63,6 +66,8 @@ pub(super) fn make_area_object(world: &mut paragon_core::world::World, area: &Ar
     if let Some((vars, effects)) = &area.saved_state {
         area_overlay::apply_area_state(world, id, vars, effects);
     }
+    // Its explored map, the save tree's bits and its linked areas' in it (0x0068BACF to 0x0068BDC0).
+    super::explored::load_explored_map(world, id, area);
     id
 }
 
@@ -124,9 +129,7 @@ pub(super) fn add_placed_waiting(
         area_object,
         placed.at.core(),
     );
-    if let Some(a) = world.activity_mut(object) {
-        a.active = placed.active;
-    }
+    world.set_loaded_active(object, placed.active);
     object
 }
 
@@ -164,7 +167,7 @@ pub(super) fn make_area_contents(
         drawn,
         &mut finish,
     );
-    make_triggers(world, env, &area.triggers, &mut made);
+    let region_sounds = make_triggers(world, env, &area.triggers, &mut made);
     info!("area {}: {} script triggers", area.tag, made.outlines.len());
     make_creatures(
         world,
@@ -176,6 +179,7 @@ pub(super) fn make_area_contents(
         &mut finish,
     );
     made.sounds = make_sounds(world, env.area_object, &area.sounds);
+    made.sounds.extend(region_sounds);
     make_stores(world, env, &area.tag, &area.stores);
     // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
     // name them; the creatures inside cross into them again (savegame::restore_aoe).
@@ -223,8 +227,9 @@ fn make_triggers(
     env: &ContentsEnv<'_>,
     triggers: &[Trigger],
     made: &mut MadeObjects,
-) {
+) -> Vec<u32> {
     let install = env.install;
+    let mut region_sounds = Vec::new();
     for t in triggers {
         // Its template where it names one, whatever its class (`CCTrigger::Load` 0x0079A1D0 loads the TemplateResRef
         // read); a region names none in the files (paragon-formats' area survey), so it is looked for in no other.
@@ -259,16 +264,38 @@ fn make_triggers(
         if let Some(saved) = &t.placed.saved {
             apply_saved_data(world, install, id, saved);
         }
+        // `CCTriggerAudioVolume::SetLocation` (0x0079B7D0) calls `CCSoundObject::AddToArea` (0x007C3110) on each
+        // pannable sound object read by `ReadSoundList` (0x0079A000) / `LoadSoundListFromSave` (0x0079A620),
+        // positioned at the trigger's origin so `ActivateSoundByTag`, `PlaySoundObject`, `StopSoundObject`, and
+        // `GetObjectByTag` reach them.
+        if t.kind == core_area::SOUNDS_REGION {
+            for s in &t.sounds {
+                let sound_id = core_area::add_sound(
+                    world,
+                    env.area_object,
+                    core_area::SoundObject {
+                        id: (s.id != 0).then_some(s.id),
+                        tag: &s.tag,
+                        at: t.placed.at.core(),
+                        turn: paragon_core::math::Quat::from_array(s.turn),
+                        active: s.active,
+                    },
+                );
+                region_sounds.push(sound_id);
+            }
+        }
         if core_area::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
             made.outlines.push((id, t.outline.clone()));
         }
         made.triggers.insert(id, t.shape());
     }
+    region_sounds
 }
 
 /// The sound objects of the area's own list (`CCArea::ReadSoundList` 0x0067DA40), objects of the area under the ids
-/// they were read with, which the scripts' sound commands reach and the audio host follows (`ambience.rs`). A sounds
-/// region's objects stay the audio host's: they are never added to the area (0x0079A620).
+/// they were read with, which the scripts' sound commands reach and the audio host follows (`ambience.rs`). Type 4
+/// sound region objects (`CCSoundObjectPannable`) are added beside their trigger in [`make_triggers`]
+/// (`CCTriggerAudioVolume::SetLocation` 0x0079B7D0 -> `CCSoundObject::AddToArea` 0x007C3110).
 fn make_sounds(
     world: &mut paragon_core::world::World,
     area_object: u32,
@@ -316,6 +343,10 @@ fn make_stores(world: &mut paragon_core::world::World, env: &ContentsEnv<'_>, ar
         ) else {
             continue;
         };
+        // Its orientation as placed or saved (`CCObject::ReadFields` 0x0069AAD0 / `LoadFromStruct` 0x00698ED0).
+        if let Some(o) = world.place_mut(id) {
+            o.load_rotation(st.turn.core());
+        }
         // The rest of CCObject's reader over the instance (`Store::ReadFields` 0x007EBDD0, slot +0x5C at 0x007EB94E,
         // calls `CCObject::ReadFields` 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the
         // listeners, the reaction block, GroupId, AILevel and Conversation, each only where the instance has it.

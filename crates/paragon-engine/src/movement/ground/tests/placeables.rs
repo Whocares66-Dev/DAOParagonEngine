@@ -266,6 +266,59 @@ fn a_scene_scoped_again_keeps_one_prop_a_placeable_and_the_opened_door_lets_the_
     );
 }
 
+/// When a door already in the scene opens after the frame's placeable shapes were put in, the shapes written ahead of
+/// the next world pass shall let a walker through, with no second prop made of the door and before the system after
+/// the pass has run again; and when it shuts again, shall hold the walker. [CCPlaceable::SetState's
+/// UpdateDoorCollision 0x0074E850 -> SetCollisionBlocking 0x0074D350, inside the change of the state]
+#[test]
+fn a_door_opened_after_the_frames_shapes_lets_the_walker_through_ahead_of_the_next_world_pass() {
+    use super::super::placeables::placeable_blocking;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (area, door, appearance) = kitchen_door(&install);
+    let mut w = World::default();
+    let hero_area = w.place(w.hero()).map_or(OBJECT_INVALID, |h| h.area);
+    let (id, _) = add_kitchen_door(&mut w, &door, appearance, hero_area);
+    w.placeable_mut(id).unwrap().load(DOOR_SHUT);
+    let mut app = App::new();
+    app.insert_resource(crate::world::level::Install(install.clone()))
+        .insert_resource(Ground::read(&install, &area.layout));
+    crate::scripting::rules::rules_into(app.world_mut(), w);
+    let load = |app: &mut App, state: i32| {
+        crate::scripting::rules::rules_mut(app.world_mut())
+            .placeable_mut(id)
+            .unwrap()
+            .load(state);
+    };
+    // The frame the door is put in the scene, shut, and the first run of the system ahead of the pass.
+    app.world_mut()
+        .run_system_cached(placeable_shapes)
+        .expect("the shut door's frame");
+    app.world_mut()
+        .run_system_cached(placeable_blocking)
+        .expect("the shut door's next frame");
+    let ground = app.world().resource::<Ground>().clone();
+    assert!(
+        kitchen_walk(&ground, door.at.z + 1.0) > LEAF_X,
+        "the shut leaf holds the walker in the hall"
+    );
+    for (state, through) in [(DOOR_OPEN, true), (DOOR_SHUT, false)] {
+        load(&mut app, state);
+        app.world_mut()
+            .run_system_cached(placeable_blocking)
+            .expect("the frame after the change");
+        let x = kitchen_walk(&ground, door.at.z + 1.0);
+        assert_eq!(x < TO_X + ARRIVED, through, "state {state}: x {x}");
+        let props = ground.0.props.lock().unwrap();
+        assert_eq!(
+            props.values().filter(|p| p.owner == id).count(),
+            1,
+            "one prop of the door"
+        );
+    }
+}
+
 /// `PhysicsObject::CreateTriggerShapes` 0x00839140: every actor of the object (the array at +0xC..+0x10, the loop
 /// 0x00839160..0x00839193) has its trigger twins made, the second actor's box as much as the first's.
 #[test]

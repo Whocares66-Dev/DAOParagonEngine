@@ -294,39 +294,6 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     }
 }
 
-pub(super) fn auto_level_requested(interface: Option<Res<paragon_core::gui::Interface>>) -> bool {
-    interface.is_some_and(|interface| interface.auto_level_count.is_some())
-}
-
-/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter
-/// found a member to send it to: the active party is walked in its order, each member tested when its turn comes
-/// (core's `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's
-/// `handle_message_auto_level_up_message`, 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at
-/// once, before the next member is tested. Exclusive: each member's event runs on the whole world before the next is
-/// tested.
-pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
-    let Some(count) = world
-        .get_resource_mut::<paragon_core::gui::Interface>()
-        .and_then(|mut interface| interface.auto_level_count.take())
-    else {
-        return;
-    };
-    rules::with_scripts(world, |world, install, cache, talks| {
-        let mut at = 0;
-        while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(world, at, count) {
-            at = next;
-            let module = world.module();
-            let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
-                module, creature,
-            );
-            match event_now(world, install, cache, talks, module, event) {
-                Ok(_) => info!("auto level-up on entering explore: {creature}"),
-                Err(e) => warn!("auto level-up of {creature}: {e}"),
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod chargen_tests {
     use super::*;
@@ -785,14 +752,30 @@ pub(crate) mod chargen_tests {
 
     #[test]
     fn tale_of_orzammar_chargen_transitions_to_tapsters_entry_area() {
+        /// Fixture: the profile's `Settings\AddIns.xml` with the campaign as an enabled add-in of type 2.
+        /// `CClientExoApp::BuildModulePath` (0x005D4550) looks in an add-in's `Module` folder only for a module that
+        /// `AddInsManager::IsModuleAddInEnabled` (0x005EF0B0) finds, and the manager has its records from that file
+        /// alone: the folder in the install is no record by itself.
+        const TALE_ADD_INS: &str = "<AddInsList>\n\
+            <AddInItem UID=\"PC_GAMER_TALE\" Name=\"PC_GAMER_TALE\" Priority=\"100\" Enabled=\"1\" Format=\"1\">\n\
+            <Type>2</Type>\n\
+            <GameVersion>1.0</GameVersion>\n\
+            </AddInItem>\n\
+            </AddInsList>\n";
+
         let Some(game) = game() else {
             return;
         };
         if !game.join("Addins/PC_GAMER_TALE/module/PC_GAMER_TALE.cif").is_file() {
             return;
         }
+        let documents = std::env::temp_dir().join(format!("paragon_pcg_documents_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&documents);
+        let settings = documents.join("Settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(settings.join("AddIns.xml"), TALE_ADD_INS).unwrap();
         let install = std::sync::Arc::new(
-            paragon_assets::Index::build_for_campaign_with_copies(&game, None, None, None, "PC_GAMER_TALE")
+            paragon_assets::Index::build_for_campaign_with_copies(&game, Some(&documents), None, None, "PC_GAMER_TALE")
                 .expect("PC_GAMER_TALE index"),
         );
         let profile = std::env::temp_dir().join(format!("paragon_pcg_profile_{}.dap", std::process::id()));
@@ -810,6 +793,7 @@ pub(crate) mod chargen_tests {
             .expect("PC_GAMER_TALE must transition to its cif entry_area after chargen");
         assert_eq!(arrival.area, "pcg100ar_tapsters");
         assert_eq!(arrival.waypoint, "");
+        let _ = std::fs::remove_dir_all(&documents);
     }
 
     pub(crate) fn chargen(

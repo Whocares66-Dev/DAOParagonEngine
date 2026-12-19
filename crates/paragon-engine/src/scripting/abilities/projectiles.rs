@@ -21,13 +21,12 @@ pub(in crate::scripting) fn read_projectile_shapes(
     projectiles: Query<(), With<paragon_core::game::effects::projectiles::Projectile>>,
     mut frame: ResMut<ProjectileShapes>,
 ) {
-    // ClientAIMaster flies projectiles only when its world update runs and game time passes.
+    // ClientAIMaster flies projectiles only when its world update runs and game time passes: core's one gate
+    // (`projectile_update_secs`), the same the frame's walk asks.
     frame.0 = match (time, clock, mode, install) {
         (Some(time), Some(clock), Some(mode), Some(_))
-            if time.delta_secs() > 0.0
-                && mode.runs_world()
-                && !clock.world_held()
-                && !clock.paused()
+            if paragon_core::world::state::client_master::projectile_update_secs(&mode, &clock, time.delta_secs())
+                .is_some()
                 && !projectiles.is_empty() =>
         {
             Some(shapes.held())

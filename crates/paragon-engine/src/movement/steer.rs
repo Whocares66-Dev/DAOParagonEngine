@@ -11,7 +11,6 @@
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
-use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_input};
 use paragon_core::ai::drive::{self, Steer, camera_latch, turn_to_angle, turning_camera, turns_to_camera};
@@ -59,11 +58,8 @@ fn stop_drive(walker: &mut Walker) {
 /// The controlled creature's steering input and camera.
 #[derive(SystemParam)]
 pub(crate) struct Steering<'w, 's> {
-    mouse: Res<'w, ButtonInput<MouseButton>>,
     inputs: Res<'w, crate::input::Inputs>,
-    buttons: Res<'w, crate::input::controls::MouseButtons>,
-    motion: Res<'w, AccumulatedMouseMotion>,
-    time: Res<'w, Time>,
+    time: Res<'w, Time<crate::frame::Frame>>,
     game: ResMut<'w, crate::camera::GameCamera>,
     dialogue: Res<'w, crate::conversation::dialogue::open_conversation::Dialogue>,
     driver: Driver<'w, 's>,
@@ -146,7 +142,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     ) else {
         return;
     };
-    if !scene.game.is_on() {
+    if !mode.mode().is_explore_or_combat() || !scene.game.is_on() {
         return;
     }
     let Some(entity) = scene.driver.entity(party) else {
@@ -162,10 +158,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
         }
         return;
     }
-    if clock.world_held() {
-        return;
-    }
-    if clock.paused() {
+    if clock.world_clocks_stopped() {
         return;
     }
     let (object, flags) = if let Some(drawn) = drawn {
@@ -186,15 +179,10 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     } else {
         (None, 0)
     };
-    let explore_or_combat = mode.mode().is_explore_or_combat();
-    let free_look = scene.inputs.is_down(NumberedInput::FreeLookMode);
-    let look = explore_or_combat && scene.mouse.pressed(scene.buttons.act);
     let down = |input| scene.inputs.is_down(input);
-    let keys = |input| match input {
-        NumberedInput::CameraControlMode => look,
-        input => down(input),
-    };
-    let wanted = read_input(keys, party.run, flags);
+    let free_look = down(NumberedInput::FreeLookMode);
+    let look = down(NumberedInput::CameraControlMode);
+    let wanted = read_input(down, party.run, flags);
     let analog = drive::analog_axes(
         down(NumberedInput::DisableMovement),
         scene.inputs.float_value(NumberedInput::AccelerateCharacterLateral),
@@ -203,7 +191,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     let turning = self::turning_camera(
         look,
         free_look,
-        scene.motion.delta.x.round() as i32,
+        scene.inputs.int_value(NumberedInput::CameraControlModeYaw),
         down(NumberedInput::MoveCameraLeft),
         down(NumberedInput::MoveCameraRight),
     );
@@ -295,16 +283,9 @@ mod tests {
         let mut app = App::new();
         ScriptWorld::install(app.world_mut());
         app.insert_resource(camera)
-            .insert_resource(crate::input::controls::MouseButtons {
-                act: MouseButton::Right,
-                select: MouseButton::Left,
-            })
             .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
             .init_resource::<crate::input::Inputs>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<AccumulatedMouseMotion>()
-            .init_resource::<Time>()
-            .init_resource::<Time<Virtual>>()
+            .init_resource::<Time<crate::frame::Frame>>()
             .add_observer(stop_on_unpause)
             .add_systems(Update, drive_leader);
         app
@@ -407,7 +388,7 @@ mod tests {
         let second =
             crate::scripting::objects::spawn_drawing(app.world_mut(), hero, (Transform::default(), driven_walker()));
         app.world_mut()
-            .resource_mut::<Time>()
+            .resource_mut::<Time<crate::frame::Frame>>()
             .advance_by(std::time::Duration::from_millis(16));
         app.world_mut()
             .resource_mut::<crate::input::Inputs>()
@@ -604,7 +585,7 @@ mod tests {
         let (mut app, entity) = with_creature(false);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         app.world_mut()
-            .resource_mut::<Time>()
+            .resource_mut::<Time<crate::frame::Frame>>()
             .advance_by(std::time::Duration::from_secs(1));
         app.world_mut()
             .resource_mut::<crate::input::Inputs>()
@@ -682,5 +663,100 @@ mod tests {
             "no steering input leaves Walker unchanged"
         );
         assert!(app.world().get::<Walker>(controlled).is_some());
+    }
+
+    /// `PlayerSteering::ReadInput` (0x00763A00) and `UpdateDirection` (0x00763CD0) read gated `CameraControlMode`
+    /// (0x0E) and `CameraControlModeYaw` (0x0B): when a blocking group (such as `Console`) is active, holding RMB and
+    /// moving the mouse must neither latch `turning_camera` nor strafe.
+    #[test]
+    fn camera_control_inputs_are_gated_by_input_modes() {
+        use bevy::input::mouse::AccumulatedMouseMotion;
+        use paragon_core::input::{InputState, tables::Group};
+
+        let (mut app, creature) = with_creature(false);
+        app.world_mut().entity_mut(creature).insert(Walker::default());
+        crate::input::bindings::test_bindings(&mut app);
+        let owner = app.world().get::<crate::scripting::Draws>(creature).unwrap().0;
+
+        // Block all explore inputs with Console while holding raw RMB and moving mouse X.
+        app.world_mut().resource_mut::<InputState>().modes.push(Group::Console);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(20.0, 0.0);
+        app.update();
+        assert!(
+            app.world()
+                .get::<PlayerSteering>(owner)
+                .is_none_or(|s| !s.turning_camera),
+            "Console must bar CameraControlMode and CameraControlModeYaw"
+        );
+
+        // Pop Console: gated CameraControlMode + CameraControlModeYaw now latch turning_camera.
+        app.world_mut().resource_mut::<InputState>().modes.pop(Group::Console);
+        app.update();
+        assert!(
+            app.world().get::<PlayerSteering>(owner).unwrap().turning_camera,
+            "Explore mode must allow CameraControlMode and CameraControlModeYaw"
+        );
+    }
+
+    /// `UpdatePlayerSteering` (0x0070BE60) is only called from `GameModeExplore::Update` (0x00712F90) and
+    /// `GameModeCombat::Update`: outside explore/combat modes, steering must neither drive nor stop a walker.
+    #[test]
+    fn drive_leader_does_not_run_outside_explore_or_combat() {
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+
+        for mode in [GameMode::Gui, GameMode::Dead, GameMode::FlyCam, GameMode::Fixed] {
+            let mut app = app();
+            let controlled = app
+                .world_mut()
+                .spawn((Transform::default(), driven_walker(), Controlled))
+                .id();
+            app.world_mut()
+                .resource_mut::<GameModeController>()
+                .set_mode_for_test(mode);
+            app.update();
+            assert_eq!(
+                app.world().get::<Walker>(controlled).unwrap().motion,
+                Motion::Moving,
+                "{mode:?} must not run player steering"
+            );
+        }
+    }
+
+    /// `GameModeExplore::Update` (0x00712F90) passes frame delta time (`Time<Frame>`) to `LimitTurnRate`, not virtual
+    /// game time: turn easing advances even when virtual time is absent or frozen.
+    #[test]
+    fn steering_turn_limit_uses_frame_clock() {
+        let mut app = app();
+        let entity = app
+            .world_mut()
+            .spawn((Transform::default(), Walker::default(), Controlled))
+            .id();
+        app.world_mut()
+            .resource_mut::<Time<crate::frame::Frame>>()
+            .advance_by(std::time::Duration::from_millis(16));
+        app.world_mut()
+            .resource_mut::<crate::input::Inputs>()
+            .hold(NumberedInput::MoveCharacterForward);
+        app.update();
+        let initial = app.world().get::<PlayerSteering>(entity).unwrap().direction;
+        assert_ne!(initial, CoreVec3::ZERO);
+
+        let mut right = crate::input::Inputs::default();
+        right.hold(NumberedInput::MoveCharacterRight);
+        app.insert_resource(right);
+        app.world_mut()
+            .resource_mut::<Time<crate::frame::Frame>>()
+            .advance_by(std::time::Duration::from_millis(50));
+        app.update();
+        let eased = app.world().get::<PlayerSteering>(entity).unwrap().direction;
+        let dot = initial.dot(eased);
+        assert!(
+            dot > 0.1 && dot < 0.99,
+            "expected partial turn-rate easing by 50ms of Frame clock, got initial={initial:?}, eased={eased:?}"
+        );
     }
 }

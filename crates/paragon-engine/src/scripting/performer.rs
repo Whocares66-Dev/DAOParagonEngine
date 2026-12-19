@@ -72,6 +72,15 @@ pub struct Performer {
     /// normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
+    /// Real Bevy `AnimationNodeType::Blend` movement trees (`MovementTree` and optional `CombatMoveTree`) built into
+    /// this creature's graph, including exploring `walkb`, partial combat strafe leaves, and combat transition clips.
+    pub(crate) movement: Option<crate::creature::anim::MovementGraph>,
+    /// Rest-pose baseline clip under `layers.base` (`REST_BASELINE_WEIGHT`), played whenever an additive clip is
+    /// active so additive deltas add onto the skeleton's rest pose instead of `Vec3::ZERO`/`Quat::IDENTITY`.
+    pub(crate) rest_baseline: Option<AnimationNodeIndex>,
+    /// The `TreeSet::stamp()` at which combat swing rows (`SWINGS`) were last loaded into `clips`, so weapon switches
+    /// or stance/mode tree changes reload swings without collapsing melee and ranged rows onto the same cached slot.
+    pub(crate) swings_loaded_stamp: Option<u64>,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
     /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given
@@ -142,6 +151,9 @@ impl Performer {
             stance_known: false,
             layers: None,
             kinds: Default::default(),
+            movement: None,
+            rest_baseline: None,
+            swings_loaded_stamp: None,
             pose: None,
             trees_built: true,
         }
@@ -181,6 +193,9 @@ impl Performer {
         self.fighting = figure.fighting;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
+        self.movement = figure.movement;
+        self.rest_baseline = figure.rest_baseline;
+        self.swings_loaded_stamp = None;
         // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
         self.borrowed_clips.clear();
         // BuildModel replays the effect after the new graph takes over.
@@ -222,9 +237,26 @@ impl Performer {
         }
     }
 
-    /// Whether it fights (its combat trees and the movement controller's combat flag, +0xF9): no transition clips.
+    /// Whether it fights (its combat trees and the movement controller's combat flag, +0xF9).
     pub fn in_combat(&self) -> bool {
         self.clips.combat_trees()
+    }
+
+    /// Whether the creature's appearance includes a `CombatMoveTree`.
+    pub fn has_combat_movement_tree(&self) -> bool {
+        self.movement.as_ref().is_some_and(|m| m.combat.is_some())
+    }
+
+    /// Transition clip node and `.ani` file for `row` in the creature's active movement tree (`CombatMoveTree` in
+    /// combat, `MovementTree` while exploring).
+    pub(crate) fn active_transition(&self, row: i32) -> Option<(AnimationNodeIndex, &str)> {
+        let movement = self.movement.as_ref()?;
+        let tree = if self.in_combat() {
+            movement.combat.as_ref()?
+        } else {
+            &movement.exploring
+        };
+        tree.transitions.get(&row).map(|(node, file)| (*node, file.as_str()))
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.

@@ -556,6 +556,8 @@ pub(crate) struct PlaceableModels {
     corpse_names: HashMap<i32, Option<String>>,
 }
 
+/// A placeable a scene was asked for ([`GroundScene::placed`]): one with no shapes, or its prop in the scene with what
+/// was last written of it.
 pub(crate) enum AddedPlaceable {
     Empty {
         corpse_tried: bool,
@@ -563,14 +565,34 @@ pub(crate) enum AddedPlaceable {
     Prop {
         prop: u32,
         shapes: Shapes,
+        /// Its model's own groups mask (the placeable's collision mask, `CCPlaceable` +0x4D0), which a state that
+        /// blocks writes back over its shapes.
+        groups_mask: u32,
         position: [f32; 3],
         turn: [f32; 4],
     },
 }
 
+impl AddedPlaceable {
+    /// The prop's shapes written as its state has them `now`, where the scene holds them otherwise
+    /// ([`Ground::apply_shapes_mask`]); nothing for a placeable with no shapes or one already so.
+    fn write_shapes(&mut self, ground: &Ground, now: Shapes) {
+        if let Self::Prop {
+            prop,
+            shapes,
+            groups_mask,
+            ..
+        } = self
+            && *shapes != now
+        {
+            ground.apply_shapes_mask(*prop, now, *groups_mask);
+            *shapes = now;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PlaceableSyncState {
-    added: HashMap<u32, AddedPlaceable>,
     scene: std::sync::Weak<GroundScene>,
     last_hero_area: Option<u32>,
 }
@@ -620,10 +642,8 @@ pub(crate) fn placeable_shapes(
     let (Some(hero), Some(table), Some(ground)) = (hero, table, ground.as_deref()) else {
         return;
     };
+    // A new scene (a level's read again) has no placeable in it yet: its record is its own and starts empty.
     let replaced = ground.replaces(&mut state.scene);
-    if replaced {
-        state.added.clear();
-    }
     let hero_area = table
         .entity(hero.0)
         .and_then(|entity| places.get(entity).ok())
@@ -638,7 +658,10 @@ pub(crate) fn placeable_shapes(
     }
 
     let PlaceableModels { physics, corpse_names } = &mut *models;
-    let added = &mut state.added;
+    let Ok(mut placed) = ground.0.placed.lock() else {
+        return;
+    };
+    let added = &mut *placed;
 
     // A placeable destroyed or relocated out of the hero's area takes its shapes with it (#296: the Alienage's gate,
     // removed when dead; a bricked wall DestroyObject takes; or SetLocation moving a placeable to another area).
@@ -703,27 +726,19 @@ pub(crate) fn placeable_shapes(
         // `kinematic_shapes`' to follow.
         let vacant = match entry {
             Entry::Occupied(mut found) => {
+                let found = found.get_mut();
+                found.write_shapes(ground, shapes);
                 if let AddedPlaceable::Prop {
                     prop,
-                    shapes: was,
                     position: was_pos,
                     turn: was_turn,
-                } = found.get_mut()
+                    ..
+                } = found
+                    && (*was_pos != position || *was_turn != turn)
                 {
-                    if *was != shapes {
-                        let groups_mask = physics
-                            .get(&appearance)
-                            .and_then(|models| models.get(model_key))
-                            .and_then(Option::as_ref)
-                            .map_or(0, |m| m.groups_mask);
-                        ground.apply_shapes_mask(*prop, shapes, groups_mask);
-                        *was = shapes;
-                    }
-                    if *was_pos != position || *was_turn != turn {
-                        ground.set_prop_pose(*prop, position, turn);
-                        *was_pos = position;
-                        *was_turn = turn;
-                    }
+                    ground.set_prop_pose(*prop, position, turn);
+                    *was_pos = position;
+                    *was_turn = turn;
                 }
                 return;
             }
@@ -761,6 +776,7 @@ pub(crate) fn placeable_shapes(
                 vacant.insert(AddedPlaceable::Prop {
                     prop,
                     shapes,
+                    groups_mask: parsed.groups_mask,
                     position,
                     turn,
                 });
@@ -782,6 +798,44 @@ pub(crate) fn placeable_shapes(
             if let Ok(row) = all_placeables.get(entity) {
                 process(row);
             }
+        }
+    }
+}
+
+/// The shapes of the placeables already in the scene written as their states have them now, ahead of the world pass.
+///
+/// The exe writes a placeable's shapes inside the call that changes its state: `CCPlaceable::SetState` calls
+/// `UpdateDoorCollision` (0x0074E850) between its two walk patches, which calls `SetCollisionBlocking` (0x0074D350,
+/// `PhysicsObject::SetGroupsMask`), the health's setter does for a placeable removed when dead, and
+/// `GameModeController` runs `UpdateDoorCollision` over the area's placeables where it saves and restores the roof
+/// fade. So whatever changes
+/// a state after [`placeable_shapes`] has run in a frame (the mode's update, the interface's and the scripts it runs,
+/// a load) is in the scene before the next frame's client pass moves anything, where [`placeable_shapes`] alone would
+/// leave it out of that whole pass: a door opened by a conversation's script held the walkers one frame more.
+///
+/// Only the shapes of a prop the scene has are written, as the exe's call writes the mask of a physics object that is
+/// there: a placeable new to the area, one gone from it and a placeable's place are [`placeable_shapes`]'s, after the
+/// pass. Left: a state changed inside the world pass reaches the scene after it, so a creature whose turn comes later
+/// in that same pass still meets the scene of before, where the exe's meets the new mask at once.
+pub(super) fn placeable_blocking(
+    changed: Query<PlaceableRow<'static>, PlaceableChangeFilter>,
+    install: Option<Res<crate::world::level::Install>>,
+    ground: Option<Res<Ground>>,
+) {
+    let (Some(install), Some(ground)) = (install, ground.as_deref()) else {
+        return;
+    };
+    if changed.is_empty() {
+        return;
+    }
+    let Ok(mut placed) = ground.0.placed.lock() else {
+        return;
+    };
+    let data = InstallData::new(&install.0, None);
+    for (id, _, _, model, activity, placeable) in &changed {
+        if let (Some(activity), Some(added)) = (activity, placed.get_mut(&id.0)) {
+            let (shapes, _) = collision_for(activity, placeable, model, &data);
+            added.write_shapes(ground, shapes);
         }
     }
 }

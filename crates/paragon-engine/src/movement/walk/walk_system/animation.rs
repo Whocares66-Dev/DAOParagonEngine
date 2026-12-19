@@ -164,7 +164,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn combat_tree(&self) -> bool {
-        self.in_combat && self.strafe_clips.is_some()
+        self.in_combat
+            && (self.strafe_clips.is_some()
+                || self
+                    .performer
+                    .is_some_and(crate::scripting::performer::Performer::has_combat_movement_tree))
     }
 
     fn root_motion_clip_held(&self) -> bool {
@@ -181,6 +185,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         remaining: f32,
         target_speed: f32,
     ) -> Option<Held<AnimationNodeIndex>> {
+        let combat_tree = self.combat_tree();
+        if let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
+            && p.movement.is_some()
+        {
+            transitions.activate_transition_group(combat_tree, MOVE_BLEND);
+        }
         let Self {
             commands,
             entity,
@@ -211,6 +221,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn enter_stop(&mut self, controller: &Controller, remaining: f32) -> Option<Held<AnimationNodeIndex>> {
+        let combat_tree = self.combat_tree();
         let stop = transition_clip(
             self.motions,
             self.install,
@@ -218,6 +229,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             self.tree,
             stop_row_of(controller),
         );
+        if stop.is_some()
+            && let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
+            && p.movement.is_some()
+        {
+            transitions.activate_transition_group(combat_tree, MOVE_BLEND);
+        }
         enter_stop(
             self.commands,
             self.entity,
@@ -236,7 +253,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let row = turn_row(degrees, turn.left)?;
         let combat_tree = self.combat_tree();
         let clip = transition_clip(self.motions, self.install, self.performer, self.tree, row);
-        let (Some((node, gad, _)), Some(player), Some(transitions), Some(rows)) = (
+        let (Some((node, Some((gad, _)))), Some(player), Some(transitions), Some(rows)) = (
             clip,
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
@@ -244,6 +261,9 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         ) else {
             return None;
         };
+        if self.performer.is_some_and(|p| p.movement.is_some()) {
+            transitions.activate_transition_group(combat_tree, MOVE_BLEND);
+        }
         // The rate and yaw scale core's `enter_turn_in_place` gives of the clip's gob track.
         let TurnClip { rate, yaw_scale } = enter_turn_in_place(
             &crate::creature::root_motion::GadClip(gad.clone()),
@@ -288,6 +308,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
     fn resume_loops(&mut self, anim: &mut MovementAnimController<AnimationNodeIndex>, running: bool) {
         // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
+        let combat_tree = self.combat_tree();
         if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
             self.performer,
             self.player.as_deref_mut(),
@@ -295,6 +316,9 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             self.rows.as_deref_mut(),
         ) && let Some((cycle, rate)) = p.cycle(running)
         {
+            if p.movement.is_some() {
+                transitions.activate_motion(combat_tree, MOVE_BLEND);
+            }
             let phase = anim.restart_loops_phase();
             transitions
                 .play_movement(rows, player, cycle, MOVE_BLEND)
@@ -308,7 +332,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree
         // (`rows.current() == MOVEMENT_ANIMATION`), play the pause over `MOVE_BLEND`; leave casts, swings,
         // scripted rows, and an already-playing pause untouched.
-        let Some(pause) = self.performer.map(|p| p.pause).or(self.clips.pause) else {
+        let Some(pause) = self
+            .performer
+            .map(|p| p.clips.get(&PAUSE_ROW).map_or(p.pause, |&(node, _)| node))
+            .or(self.clips.pause)
+        else {
             return;
         };
         let Some(player) = self.player.as_deref_mut() else {
@@ -324,6 +352,10 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn play_loops(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
+        if self.performer.is_some_and(|p| p.movement.is_some()) {
+            self.play_loops_hierarchical(controller, input, flags, ms);
+            return;
+        }
         let other_stance = self.other_stance_nodes();
         let strafe_clips = self.strafe_clips;
         let clips = self.clips;
@@ -571,6 +603,260 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 }
 
+impl WalkerAnimation<'_, '_, '_, '_> {
+    /// Hierarchical Bevy `MovementTreeGroups` locomotion loop update (`UpdateMotionWeights` 0x00A6B7A0 /
+    /// `UpdateStrafeWeights` 0x00A6B9B0 / `DeactivateWhenFaded` 0x00A69DF0): supports exploring `walkb`, partial
+    /// combat strafe trees, 4.0/s strafe leaf tweening, and tree-root fade-out to idle.
+    fn play_loops_hierarchical(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
+        let Some(movement) = self.performer.and_then(|p| p.movement.as_ref()) else {
+            return;
+        };
+        let combat_active = self.in_combat && movement.combat.is_some();
+        let active_tree = movement.active(combat_active);
+        let combat = controller.anim.combat();
+        let Some(player) = self.player.as_deref_mut() else {
+            return;
+        };
+        let mut transitions = self.transitions.as_deref_mut();
+        let rows = self.rows.as_deref_mut();
+        let anim_speed = input.speed;
+        let rate = move_rate(
+            anim_speed,
+            (controller.walk_speed, controller.clip_speed),
+            (controller.run_speed, controller.run_clip_speed),
+        );
+        let locomotion_owns_main = rows
+            .as_deref()
+            .is_none_or(|r| r.current() == MOVEMENT_ANIMATION || r.current() == PAUSE_ROW);
+        let moving = locomotion_owns_main && controller.motion == Motion::Moving && controller.speed > 0.01;
+        let strafe_ready = combat_active
+            && controller.move_target.is_some()
+            && active_tree.has_strafe()
+            && movement.strafe_speed.is_some();
+        let strafing = moving && strafe_ready;
+        let cycle_anchor = if flags.backward {
+            active_tree
+                .walk_backward
+                .or(active_tree.walk_forward)
+                .or(active_tree.run)
+        } else if self.run {
+            active_tree.run.or(active_tree.walk_forward)
+        } else {
+            active_tree.walk_forward.or(active_tree.run)
+        };
+        let walking = moving && !strafing && cycle_anchor.is_some();
+
+        let mut active_leaves: Vec<AnimationNodeIndex> = Vec::with_capacity(10);
+        let mut leaf_weights: Vec<(AnimationNodeIndex, f32)> = Vec::with_capacity(10);
+        let mut phase: Option<f32> = None;
+
+        if strafing {
+            let strafe_speed = movement.strafe_speed.unwrap_or(controller.walk_speed);
+            let strafe_pair = (strafe_speed, movement.strafe_clip_speed);
+            let strafe_rate = move_rate(anim_speed, strafe_pair, strafe_pair);
+            let raw_weights = paragon_core::ai::strafe::weights(flags.strafe());
+            controller.anim.set_strafe_weights(flags.backward, raw_weights);
+            let tweened = controller.anim.strafe_weights();
+            let (fwd_w, bwd_w) = controller.anim.walk_direction();
+            let anchor = active_tree
+                .strafe
+                .iter()
+                .flatten()
+                .copied()
+                .next()
+                .expect("checked has_strafe");
+            if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
+                clip_set.activate_motion(true, MOVE_BLEND);
+                if clip_set.main() != Some(anchor) {
+                    clip_set.play_movement(rows, player, anchor, MOVE_BLEND).repeat();
+                }
+            }
+            for (i, slot) in active_tree.strafe.into_iter().enumerate() {
+                let Some(node) = slot else { continue };
+                let leaf_w = tweened[i];
+                if leaf_w > 0.0 || raw_weights[i] > 0.0 || node == anchor {
+                    if ensure_looping(player, node, strafe_rate, None) {
+                        active_leaves.push(node);
+                        leaf_weights.push((node, leaf_w));
+                    }
+                } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                    player.stop(node);
+                }
+            }
+            if let Some(set) = transitions.as_deref_mut() {
+                set.set_movement_group_state((1.0, 0.0, fwd_w, bwd_w), &leaf_weights);
+                set.set_movement_leaves(&active_leaves);
+            }
+        } else if walking {
+            let lean_clips = active_tree.run_lean.is_some();
+            let (walk_speed, run_speed) = (controller.walk_speed, controller.run_speed);
+            let heading = controller.orientation.xy();
+            let lean = controller.anim.lean_mut();
+            let set = paragon_core::ai::movement::motion::update_motion_weights(
+                &flags,
+                combat,
+                anim_speed,
+                walk_speed,
+                run_speed,
+                || {
+                    paragon_core::ai::movement::motion::compute_run_lean(
+                        lean,
+                        lean_clips,
+                        combat,
+                        &flags,
+                        (anim_speed, run_speed),
+                        ms,
+                        heading,
+                    )
+                },
+            );
+            if set.reset_lean {
+                controller.anim.lean_mut().reset();
+            }
+            let has_walk = active_tree.walk_forward.is_some() || active_tree.walk_backward.is_some();
+            let has_run = active_tree.run.is_some();
+            let blended = has_walk && has_run && active_tree.walk_forward != active_tree.run && (self.run || !combat);
+            let run_target = if flags.backward || blended || self.run {
+                set.run
+            } else if has_run {
+                1.0
+            } else {
+                0.0
+            };
+            controller
+                .anim
+                .set_move_weights(true, run_target, set.run_forward, set.run_lean);
+            let now = controller.anim.weights().unwrap_or_default();
+            let (fwd_w, bwd_w) = controller.anim.walk_direction();
+            let walkb_w = controller.anim.walk_backward_leaf();
+            let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
+            let run_weight = now.run.max(run_target);
+            let anchor = cycle_anchor.expect("checked walking");
+            if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
+                clip_set.activate_motion(combat_active, MOVE_BLEND);
+                if !clip_set.main().is_some_and(|m| active_tree.contains_motion_leaf(m)) {
+                    let seek = (!player.is_playing_animation(anchor))
+                        .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                    let active = clip_set
+                        .play_movement(rows, player, anchor, MOVE_BLEND)
+                        .repeat()
+                        .set_speed(rate);
+                    if let Some(at) = seek {
+                        active.set_seek_time(at);
+                    }
+                }
+            }
+            let walk_group = if has_walk && has_run {
+                1.0 - now.run
+            } else if has_walk {
+                1.0
+            } else {
+                0.0
+            };
+            let run_group = if has_walk && has_run {
+                now.run
+            } else if has_run {
+                1.0
+            } else {
+                0.0
+            };
+            let mut drive_leaf = |node: AnimationNodeIndex, wanted: bool, weight: f32, seek_phase: bool| {
+                if wanted {
+                    let seek = (seek_phase && !player.is_playing_animation(node))
+                        .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                    if ensure_looping(player, node, rate, seek) {
+                        active_leaves.push(node);
+                        leaf_weights.push((node, weight));
+                    }
+                } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                    player.stop(node);
+                }
+            };
+            if let Some(wf) = active_tree.walk_forward {
+                let wanted = !flags.backward || fwd_w > 0.0 || active_tree.walk_backward.is_none();
+                let wf_w = if combat { 1.0 } else { now.straight };
+                drive_leaf(wf, wanted, wf_w, true);
+            }
+            if let Some(wb) = active_tree.walk_backward {
+                let wanted = flags.backward || bwd_w > 0.0;
+                drive_leaf(wb, wanted, walkb_w.max(if flags.backward { 1.0 } else { 0.0 }), true);
+            }
+            if let Some(run_node) = active_tree.run {
+                let wanted = Some(run_node) == cycle_anchor || (blended && (self.run || run_weight > 0.0));
+                let run_leaf_w = if combat { 1.0 } else { now.straight };
+                drive_leaf(run_node, wanted, run_leaf_w, true);
+            }
+            if let Some((left, right)) = active_tree.run_lean {
+                drive_leaf(left, !combat && now.left.max(left_target) > 0.0, now.left, false);
+                drive_leaf(right, !combat && now.right.max(right_target) > 0.0, now.right, false);
+            }
+            if let Some(set) = transitions.as_deref_mut() {
+                let fwd_group = if active_tree.walk_backward.is_some() {
+                    fwd_w
+                } else {
+                    1.0
+                };
+                let bwd_group = if active_tree.walk_backward.is_some() {
+                    bwd_w
+                } else {
+                    0.0
+                };
+                set.set_movement_group_state((walk_group, run_group, fwd_group, bwd_group), &leaf_weights);
+                set.set_movement_leaves(&active_leaves);
+            }
+        } else {
+            controller.anim.set_move_weights(false, 0.0, None, None);
+            // When the movement tree root is actively fading out to idle or an action (`DeactivateWhenFaded`
+            // 0x00A69DF0), keep its leaves alive until `ClipSet::advance` finishes the fade and stops them together.
+            if !transitions.as_deref().is_some_and(ClipSet::is_movement_deactivating) {
+                let all: Vec<AnimationNodeIndex> = movement
+                    .all_motion_leaves()
+                    .into_iter()
+                    .filter(|&node| player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node))
+                    .collect();
+                if !all.is_empty() {
+                    match transitions.as_deref_mut() {
+                        Some(set) => set.stop_clip_group(player, &all),
+                        None => {
+                            for node in all {
+                                player.stop(node);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Stop any leaves belonging to the inactive movement tree (e.g. exploring leaves after switching to combat).
+        if walking || strafing {
+            let inactive_tree = if combat_active {
+                Some(&movement.exploring)
+            } else {
+                movement.combat.as_ref()
+            };
+            if let Some(other) = inactive_tree {
+                let mut stale = Vec::new();
+                other.push_motion_leaves(&mut stale);
+                for node in stale {
+                    if !active_leaves.contains(&node)
+                        && player.is_playing_animation(node)
+                        && !is_releasing(transitions.as_deref(), node)
+                    {
+                        player.stop(node);
+                    }
+                }
+            }
+            if let Some(pause) = self
+                .performer
+                .map(|p| p.clips.get(&PAUSE_ROW).map_or(p.pause, |&(node, _)| node))
+                .or(self.clips.pause)
+                && !is_releasing(transitions.as_deref(), pause)
+            {
+                player.stop(pause);
+            }
+        }
+    }
+}
+
 /// Part of `ModelAnimationTree::UpdateWeights` (0x00814340): the movement tree's tweens
 /// ([`paragon_core::ai::movement::MoveTweens::update`]), every frame, whether or not the controller ran (a throttled
 /// frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens step by the
@@ -586,10 +872,17 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 /// paused, and slowed with the time scale in the frame the scale is set.
 pub fn step_move_weights(
     step: Res<Time<crate::frame::Animation>>,
-    mut walkers: Query<(&mut Walker, Option<&mut ClipSet>), Without<crate::conversation::cutscene::Acting>>,
+    mut walkers: Query<
+        (
+            &mut Walker,
+            Option<&mut ClipSet>,
+            Option<&crate::scripting::performer::Performer>,
+        ),
+        Without<crate::conversation::cutscene::Acting>,
+    >,
 ) {
     let dt = step.delta_secs();
-    for (mut walker, set) in &mut walkers {
+    for (mut walker, set, performer) in &mut walkers {
         let Some(before) = walker.anim.weights() else {
             continue;
         };
@@ -597,17 +890,76 @@ pub fn step_move_weights(
             before
         } else {
             let before_loop = walker.anim.loop_weights();
+            let before_strafe = walker.anim.strafe_weights();
+            let before_wb = walker.anim.walk_backward_leaf();
             let Some(after) = walker.bypass_change_detection().anim.step_weights(dt) else {
                 continue;
             };
-            if after != before || walker.anim.loop_weights() != before_loop {
+            if after != before
+                || walker.anim.loop_weights() != before_loop
+                || walker.anim.strafe_weights() != before_strafe
+                || walker.anim.walk_backward_leaf().to_bits() != before_wb.to_bits()
+            {
                 walker.set_changed();
             }
             after
         };
-        if !walker.anim.shares().is_empty()
-            && let Some(mut set) = set
-        {
+        let Some(mut set) = set else { continue };
+        if let Some(movement) = performer.and_then(|p| p.movement.as_ref()) {
+            let combat = walker.anim.combat() && movement.combat.is_some();
+            let tree = movement.active(combat);
+            let (fwd_w, bwd_w) = walker.anim.walk_direction();
+            let has_walk = tree.walk_forward.is_some() || tree.walk_backward.is_some() || tree.has_strafe();
+            let has_run = tree.run.is_some();
+            let walk_group = if has_walk && has_run {
+                1.0 - weights.run
+            } else if has_walk {
+                1.0
+            } else {
+                0.0
+            };
+            let run_group = if has_walk && has_run {
+                weights.run
+            } else if has_run {
+                1.0
+            } else {
+                0.0
+            };
+            let fwd_group = if tree.walk_backward.is_some() || tree.has_strafe() {
+                fwd_w
+            } else {
+                1.0
+            };
+            let bwd_group = if tree.walk_backward.is_some() || tree.has_strafe() {
+                bwd_w
+            } else {
+                0.0
+            };
+            let strafe = walker.anim.strafe_weights();
+            let mut leaf_updates: Vec<(AnimationNodeIndex, f32)> = Vec::with_capacity(10);
+            if combat && tree.has_strafe() {
+                for (slot, w) in tree.strafe.into_iter().zip(strafe) {
+                    if let Some(node) = slot {
+                        leaf_updates.push((node, w));
+                    }
+                }
+            } else {
+                if let Some(wf) = tree.walk_forward {
+                    leaf_updates.push((wf, if combat { 1.0 } else { weights.straight }));
+                }
+                if let Some(wb) = tree.walk_backward {
+                    leaf_updates.push((wb, walker.anim.walk_backward_leaf()));
+                }
+            }
+            if let Some(run_node) = tree.run {
+                leaf_updates.push((run_node, if combat { 1.0 } else { weights.straight }));
+            }
+            if let Some((left, right)) = tree.run_lean {
+                leaf_updates.push((left, weights.left));
+                leaf_updates.push((right, weights.right));
+            }
+            set.update_movement_groups_from_tweens((walk_group, run_group, fwd_group, bwd_group), &leaf_updates);
+        } else if !walker.anim.shares().is_empty() {
             set.set_cycle_shares(walker.anim.shares(), weights);
         }
     }

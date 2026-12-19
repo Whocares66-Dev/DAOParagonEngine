@@ -2,20 +2,41 @@
 
 use super::drawing::{AreaDrawn, Finish};
 use super::objects::{ContentsEnv, add_placed_waiting};
-use crate::save::savegame::saved_objects;
-use crate::scripting::install_data::with_install_data;
+use crate::save::savegame::{SavedObject, saved_objects};
+use crate::scripting::install_data::{InstallData, with_install_data};
 use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::world::objects::placeables::{finish_load, on_model_ready};
+use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::ObjectType;
 
-/// Each placeable's model (`placeable_model`), none for one that has none.
+/// The model name a placed placeable loads (`CCPlaceable::FinishLoad` 0x007528D0): none for an intact body bag
+/// (`IsBodyBag`), `GetBodyBagModelName` (0x0074CB80, falling back to `PLC_BonePile_01_0`) for a decayed corpse bag
+/// with a valid `LootableObject`, else its template's `placeable_types.ModelName`.
+fn placeable_model_for(install: &Index, placed: &Placed) -> Option<String> {
+    if let Some(SavedObject::Placeable(saved)) = &placed.saved {
+        if saved.body_bag == Some(true) {
+            return None;
+        }
+        let valid_lootable = saved
+            .lootable_object
+            .is_some_and(|id| id != 0 && id != paragon_core::scripting::value::OBJECT_INVALID);
+        if valid_lootable {
+            let appearance = i32::from(saved.lootable_appearance.unwrap_or(0));
+            let data = InstallData::new(install, None);
+            return Some(paragon_core::world::doors::body_bag_model_name(&data, appearance));
+        }
+    }
+    crate::world::area::placeable_model(install, &placed.template)
+}
+
+/// Each placeable's model ([`placeable_model_for`]), none for one that has none.
 pub(super) fn placeable_models(install: &Index, area: &Area) -> Vec<Option<String>> {
     area.placeables
         .iter()
-        .map(|placed| crate::world::area::placeable_model(install, &placed.template))
+        .map(|placed| placeable_model_for(install, placed))
         .collect()
 }
 
@@ -26,18 +47,14 @@ pub(super) fn make_placeables(
     world: &mut paragon_core::world::World,
     env: &ContentsEnv<'_>,
     placeables: &[Placed],
-    models: &[Option<String>],
+    _models: &[Option<String>],
     saved_file: Option<&paragon_data::fields::SavedFile>,
     drawn: Option<&AreaDrawn>,
     finish: &mut Vec<Finish>,
 ) -> usize {
     let install = env.install;
     let mut count = 0;
-    for (index, (placed, model)) in placeables.iter().zip(models).enumerate() {
-        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same, the
-        // area's or one the save kept (the area's struct lists every object of the area, 0x00683C80); an entity with
-        // no mesh stands for it, as `draw_made`'s does.
-        let bare = model.is_none();
+    for (index, placed) in placeables.iter().enumerate() {
         // Drawn where the area is shown ([`draw_area`]); an area of the list not shown holds its objects alone, which
         // `draw_made` draws when it is.
         let entity = drawn.and_then(|d| d.placeables[index]);
@@ -72,16 +89,6 @@ pub(super) fn make_placeables(
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             h.rooms.room_1 = placed.rooms.0;
             h.rooms.room_2 = placed.rooms.1;
-            if bare {
-                h.no_model = true;
-            }
-            // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the
-            // door test of slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
-            if let Some(appearance) = appearance
-                && let Some(base) = paragon_data::placeable_types::base_type(install, appearance)
-            {
-                h.base_type = Some(base);
-            }
         }
         if let Some(t) = template {
             if let Some(o) = world.get_mut(object) {
@@ -131,12 +138,19 @@ pub(super) fn make_placeables(
             }
             finish_load(&mut f.game, object); // CALL 0x0074F1D2
         });
+        let has_model = world.placeable(object).is_some_and(|p| !p.no_model);
         // One restored gets no SPAWN; the rest get theirs, once, when the area's waiting list is entered (lib-agent-2:
         // placed objects are added from the area's waiting list before the party is placed,
         // `World::enter_waiting_objects`), after its load (0x0074EFE0) is done: an instance whose EnabledEvents
         // switches SPAWN off gets none.
         if placed.saved.is_some() {
             world.mark_spawned(object);
+        }
+        if has_model {
+            // Its model made: `CSAreaList::LoadAreas` (0x006FABB0) -> `CCPlaceable::OnModelReady` (0x00751FB0) runs
+            // once at list-load for every modelled placeable, including unshown areas in the list, so use points,
+            // blend tree, initial state, collision mask, and door blocking are ready before scripts query them.
+            with_install_data(world, install, |f| on_model_ready(&mut f.game, object, false));
         }
         count += 1;
         let Some(entity) = entity else {
@@ -145,13 +159,9 @@ pub(super) fn make_placeables(
         finish.push(Finish::Placeable {
             entity,
             object,
-            hidden: !world.activity(object).is_some_and(|o| o.active),
-            usable: !bare,
+            hidden: !world.activity(object).is_some_and(Activity::is_active),
+            usable: has_model,
         });
-        if !bare {
-            // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
-            with_install_data(world, install, |f| on_model_ready(&mut f.game, object, false));
-        }
     }
     count
 }

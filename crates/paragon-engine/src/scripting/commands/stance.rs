@@ -4,7 +4,7 @@ use crate::creature::anim::sampling::marks_raised;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Draws;
-use crate::scripting::performer::{Performer, combat_moves::play_overlay_for_weapons};
+use crate::scripting::performer::{Performer, clips::OptionalRowAssets, combat_moves::play_overlay_for_weapons};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
@@ -23,7 +23,6 @@ pub(in crate::scripting) fn stance(
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
     mut frame: super::StanceFrame,
-    mut replays: Option<MessageWriter<paragon_core::animation::play::RowPlay>>,
 ) {
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
@@ -31,7 +30,9 @@ pub(in crate::scripting) fn stance(
     let Some(entity) = pass.and_then(|p| p.entity) else {
         return;
     };
-    let Ok((draws, mut performer, mut player, mut set, mut walker, clip_tree)) = frame.bodies.get_mut(entity) else {
+    let Ok((draws, mut performer, mut player, mut set, mut walker, graph, rest, clip_tree)) =
+        frame.bodies.get_mut(entity)
+    else {
         return;
     };
     let (Ok((obj, creature, pending)), Some(mut rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
@@ -73,6 +74,11 @@ pub(in crate::scripting) fn stance(
                         is_animation_active(playing, overlay, r)
                     }) {
                         let draw = row == combat_state::OVERLAY_DRAW;
+                        if !performer.clips.contains_key(&row)
+                            && let (Some(i), Some(graph), Some(rest), Some(tree)) = (install, graph, rest, clip_tree)
+                        {
+                            frame.assets.load_row(i, graph, rest, *tree, &mut performer, row);
+                        }
                         play_overlay_for_weapons(&performer, &mut player, &mut set, o.combat.weapons_drawn(), draw);
                     }
                 }
@@ -87,7 +93,7 @@ pub(in crate::scripting) fn stance(
             performer.fighting
         } else {
             performer.exploring
-        }?;
+        };
         // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order
         // changes: the exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is,
         // and not otherwise. The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it
@@ -128,35 +134,48 @@ pub(in crate::scripting) fn stance(
         let replay = current.filter(|_| {
             trees_touched && paragon_core::game::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
         });
-        performer.pause = to.pause;
-        if performer.walk.is_some() {
-            performer.walk = to.walk;
-            performer.run = to.run;
+        if let Some(to) = to {
+            performer.pause = to.pause;
+            if performer.walk.is_some() {
+                performer.walk = to.walk;
+                performer.run = to.run;
+            }
+            if walker.walk.is_some() || walker.run.is_some() {
+                walker.walk = to.walk.map(|(node, _)| node);
+                walker.run = to.run.map(|(node, _)| node);
+                walker.pause = Some(to.pause);
+            }
+            walker.walk_speed = to.speed;
+            walker.clip_speed = to.clip_speed;
+            walker.run_speed = to.run_speed;
+            walker.run_clip_speed = to.run_clip_speed;
         }
-        if walker.walk.is_some() || walker.run.is_some() {
-            walker.walk = to.walk.map(|(node, _)| node);
-            walker.run = to.run.map(|(node, _)| node);
-            walker.pause = Some(to.pause);
-        }
-        walker.walk_speed = to.speed;
-        walker.clip_speed = to.clip_speed;
-        walker.run_speed = to.run_speed;
-        walker.run_clip_speed = to.run_clip_speed;
         // The replay, the pause's too, is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301): core's play, which lets
         // go of the pair (0x006AA820); the body shows it in the new stance's clips.
         replay
     })();
-    if let (Some(row), Some(replays)) = (replay, replays.as_mut()) {
-        replays.write(paragon_core::animation::play::RowPlay {
-            blend: paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
-            object,
-            row,
+    if let Some(row) = replay {
+        // Execute the stance replay synchronously within `CreatureStep` (before `fetch_clips` and `carry_out`) so it
+        // never runs post-`world_frame` and clobbers same-turn command animations, root motion, or clip events.
+        commands.queue(move |world: &mut World| {
+            crate::scripting::rules::with_tables(world, |game| {
+                paragon_core::animation::play::played(
+                    game.world,
+                    game.tables,
+                    object,
+                    row,
+                    1.0,
+                    paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
+                    true,
+                );
+            });
         });
     }
 }
 
 #[derive(SystemParam)]
 pub(in crate::scripting) struct StanceFrame<'w, 's> {
+    assets: OptionalRowAssets<'w>,
     bodies: Query<
         'w,
         's,
@@ -166,6 +185,8 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
+            Option<&'static AnimationGraphHandle>,
+            Option<&'static crate::world::level::ClipRest>,
             Option<&'static crate::world::level::ClipTree>,
         ),
     >,

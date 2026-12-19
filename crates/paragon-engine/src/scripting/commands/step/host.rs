@@ -25,7 +25,9 @@ pub(super) struct CommandBody<'a> {
     /// reads of where it stands and faces.
     pub(super) at: Transform,
     pub(super) walker: Walker,
-    pub(super) entity: Entity,
+    /// The creature's Bevy drawing entity; `None` when stepping an undrawn creature (`CCObject::StepCommands`
+    /// 0x0073D320 runs all commands regardless of scene presence).
+    pub(super) entity: Option<Entity>,
     pub(super) clip_tree: Option<&'a crate::world::level::ClipTree>,
     pub(super) install: &'a paragon_assets::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
@@ -35,6 +37,8 @@ pub(super) struct CommandBody<'a> {
     pub(super) log: bool,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     pub(super) blow_target: Option<TargetFigure>,
+    /// The client gore setting (`Interface::show_gore`, `Commands::DeathblowStart` 0x00745E10).
+    pub(super) show_gore: bool,
 }
 
 /// Borrow the animation components from their drawing and the rows from their holder.
@@ -47,11 +51,11 @@ type Playback<'w> = (
 
 impl CommandBody<'_> {
     fn performer<'w>(&self, world: &'w RulesWorld) -> Option<&'w Performer> {
-        world.ecs().get::<Performer>(self.entity)
+        world.ecs().get::<Performer>(self.entity?)
     }
 
     fn playback<'w>(&self, world: &'w mut RulesWorld) -> Option<Playback<'w>> {
-        let [drawing, holder] = world.ecs_mut().get_entity_mut([self.entity, self.holder]).ok()?;
+        let [drawing, holder] = world.ecs_mut().get_entity_mut([self.entity?, self.holder]).ok()?;
         let (performer, player, transitions) = drawing
             .into_components_mut::<(&mut Performer, &mut AnimationPlayer, &mut ClipSet)>()
             .ok()?;
@@ -101,8 +105,15 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn combat_speed(&self, world: &RulesWorld) -> bool {
-        self.performer(world)
-            .is_some_and(crate::scripting::performer::Performer::in_combat)
+        self.performer(world).map_or_else(
+            || {
+                world
+                    .ecs()
+                    .get::<paragon_core::game::combat::CreatureData>(self.holder)
+                    .is_some_and(|c| c.combat.state().is_in_combat())
+            },
+            crate::scripting::performer::Performer::in_combat,
+        )
     }
 
     fn has_clip(&self, world: &RulesWorld, row: i32) -> bool {
@@ -192,21 +203,24 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32) {
-        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode);
+        if let Some(entity) = self.entity {
+            crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), entity, object, mode);
+        }
     }
 
     fn apply_cast_trees(&mut self, world: &mut RulesWorld) {
-        world
-            .ecs_mut()
-            .run_system_cached_with(crate::scripting::performer::mode_trees::apply_cast_trees, self.entity)
-            .expect("the command's drawing can apply its animation trees");
+        if let Some(entity) = self.entity {
+            world
+                .ecs_mut()
+                .run_system_cached_with(crate::scripting::performer::mode_trees::apply_cast_trees, entity)
+                .expect("the command's drawing can apply its animation trees");
+        }
     }
 
     fn deathblow_figures(&self, target: u32) -> carry_out::DeathblowFigures {
         let seen = self.blow_target.filter(|figure| figure.object == target);
         carry_out::DeathblowFigures {
-            // The gore option taken as on (the game's default; its byte, 0x00838210, is not identified).
-            gore: true,
+            gore: self.show_gore,
             attacker_look: self.clip_tree.map(|tree| tree.appearance),
             target_look: seen.and_then(|figure| figure.look),
             target_playing: seen.map(|figure| figure.playing),
@@ -278,7 +292,7 @@ mod tests {
     ) -> CommandBody<'a> {
         CommandBody {
             holder: world.entity_of(world.hero()).unwrap(),
-            entity: world.ecs_mut().spawn(performer).id(),
+            entity: Some(world.ecs_mut().spawn(performer).id()),
             walker: default(),
             at: default(),
             clip_tree: None,
@@ -291,6 +305,7 @@ mod tests {
             ground: None,
             log: false,
             blow_target: None,
+            show_gore: true,
         }
     }
 
@@ -357,5 +372,20 @@ mod tests {
         });
         let travel = host.stop_left(&world, object);
         assert!((travel - 0.0958).abs() < 0.005, "{travel}");
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10) passes the client gore setting (`Interface::show_gore`) rather than a
+    /// hardcoded `true`.
+    #[test]
+    fn deathblow_figures_forwards_show_gore_setting() {
+        let dir = std::env::temp_dir().join(format!("paragon-gore-host-{}", std::process::id()));
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let mut world = RulesWorld::default();
+        let performer = Performer::new(AnimationNodeIndex::new(0), default());
+        let mut lines = Vec::new();
+        let mut host = body(&mut world, &install, performer, &mut lines);
+        assert!(host.deathblow_figures(1).gore);
+        host.show_gore = false;
+        assert!(!host.deathblow_figures(1).gore);
     }
 }

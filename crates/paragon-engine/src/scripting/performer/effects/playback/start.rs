@@ -23,12 +23,20 @@ pub(super) fn start_pose(
 ) {
     let (kind, animation, ability, partner, creator) = top;
     // ExecuteEffect (0x007AACFD) asks SkipToStateLoop about GetNextAnimation.
-    let world = paragon_core::world::World::from_ecs(access.p0());
-    let next = world.playing_rows(object).map_or(
-        paragon_core::game::performing::PAUSE_ROW,
-        paragon_core::animation::playing::PlayingRows::next,
-    );
-    let animation = effect_start_row(world, object, data, next).unwrap_or(animation);
+    // Also read creator's appearance from rules `ModelState` (`GetCreatureById(creatorId)->GetSyncTreeName`) so
+    // offscreen/undrawn creators still lend their `OverrideTree`.
+    let (animation, creator_appearance) = {
+        let world = paragon_core::world::World::from_ecs(access.p0());
+        let next = world.playing_rows(object).map_or(
+            paragon_core::game::performing::PAUSE_ROW,
+            paragon_core::animation::playing::PlayingRows::next,
+        );
+        let animation = effect_start_row(world, object, data, next).unwrap_or(animation);
+        let creator_appearance = (creator != object)
+            .then(|| world.model_state(creator).map(|m| m.appearance))
+            .flatten();
+        (animation, creator_appearance)
+    };
     if replacing_paralysis {
         let mut p = access.p1();
         let Ok((_, _, _, mut player, ..)) = p.creatures.get_mut(entity) else {
@@ -58,26 +66,37 @@ pub(super) fn start_pose(
         // 0. Only a tree lent by the apply whose flag 1 no sub-action took is released by the effect's
         //    removal (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, above); one the sub-action took
         //    stays lent until another pose lends another.
-        let lent = (creator != object)
-            .then(|| {
-                p.bodies
-                    .get(p.objects.entity(creator)?)
-                    .ok()
-                    .and_then(|t| data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, ""))
-            })
-            .flatten()
+        let appearance = creator_appearance.or_else(|| {
+            (creator != object)
+                .then(|| p.bodies.get(p.objects.entity(creator)?).ok().map(|t| t.appearance))
+                .flatten()
+        });
+        let lent = appearance
+            .and_then(|row| data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", row, ""))
             .filter(|name| !name.is_empty());
         if performer.borrowed != lent {
+            let old = performer.borrowed.clone();
             performer.borrowed_clips.clear();
-            performer.borrowed = lent;
+            performer.borrowed.clone_from(&lent);
+            if let Some(mut rows) = p.rows.of_mut(entity) {
+                if let Some(old_tree) = old.as_deref() {
+                    rows.trees_mut()
+                        .apply(paragon_core::animation::trees::REMOVE, old_tree, None);
+                }
+                if let Some(new_tree) = lent.as_deref() {
+                    rows.trees_mut()
+                        .apply(paragon_core::animation::trees::APPLY_FIRST, new_tree, None);
+                }
+                performer.clips.follow(rows.trees(), |set, row| {
+                    crate::scripting::performer::clips::tree_file(install, set, row)
+                });
+            }
         }
     }
     // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal
     // gives back only the rest; not the paralysis's branch, which reaches none of them.
     let repeat = kind != TYPE_PARALYZE && access.p1().loops(data, entity, animation);
-    if kind != TYPE_PARALYZE {
-        access.p3().take_sync_flags(holder, kind, repeat);
-    }
+    let immediate_sync = kind != TYPE_PARALYZE && access.p3().take_sync_flags(holder, kind, repeat);
     // The commands wait and go on after the pose.
     let shown_clip = {
         let mut p = access.p1();
@@ -94,11 +113,12 @@ pub(super) fn start_pose(
             player.pause_all();
             None
         } else {
-            // No clip of the row: nothing is shown.
+            // No clip of the row: nothing is shown, but record the pose so `effect_poses` does not re-enter every frame.
             let Some((_, length)) = p
                 .assets
                 .load_row(install, graph, rest, *tree, &mut performer, animation)
             else {
+                performer.pose = Some(Pose { kind, ending: false });
                 return;
             };
             load_chain(data, animation, |r| {
@@ -127,17 +147,29 @@ pub(super) fn start_pose(
                 .sync
                 .0
                 .retain(|r| *r != SyncRequest::ClearRootMotionFlags(object));
-            // Sub-action 51's play of the row (`ExecuteEffect` 0x007AAC10, Game/CSSubActionHandler.cpp:4012-4048):
-            // core's, through the creature's one play, placed where the effect is (0x007A7290).
+            // Sub-action 51's play of the row (`ExecuteEffect` 0x007AAC10, Game/CSSubActionHandler.cpp:4012-4048), or
+            // `OnSyncEffectApplied` (0x006B9170:10323) `(1.0, -2.0, true)` when `dont_interpolate` carried `Taken::Clip`.
             commands.queue(move |world: &mut World| {
                 rules::with_tables(world, |game| {
-                    paragon_core::game::effects::animation::effect_first_tick(
-                        game.world,
-                        game.tables,
-                        object,
-                        kind,
-                        animation,
-                    );
+                    if immediate_sync {
+                        paragon_core::animation::play::played(
+                            game.world,
+                            game.tables,
+                            object,
+                            animation,
+                            1.0,
+                            paragon_core::game::performing::BLEND_CODE_FIFTH,
+                            true,
+                        );
+                    } else {
+                        paragon_core::game::effects::animation::effect_first_tick(
+                            game.world,
+                            game.tables,
+                            object,
+                            kind,
+                            animation,
+                        );
+                    }
                 });
             });
             let mut p = access.p1();

@@ -658,7 +658,8 @@ mod tests {
         let mut step = PhysicsStep::default();
         step.substeps = 1;
         app.insert_resource(step);
-        app.add_systems(Update, trigger_report);
+        // The report reads the frame's own step, as `register` orders it (after the shapes the clock's set is before).
+        app.add_systems(Update, trigger_report.after(crate::movement::ground::PhysicsClockSet));
         (app, area, hero, trap)
     }
 
