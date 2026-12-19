@@ -17,6 +17,21 @@ use crate::gui::tree::Tree;
 pub(crate) const SHOW_CONTAINER: &str = "GUIInventory.ShowContainer";
 
 impl Tree {
+    /// inventory.gfx's TakeAllItems reads the capacity and repository count immediately after
+    /// AcquireAllItems to decide whether to close. The regular refresh already counted the slots.
+    pub fn refresh_inventory_counts(&mut self, world: &crate::world::World, slots: Option<usize>) {
+        let party = world.party();
+        self.backpack = (
+            slots.unwrap_or_else(|| world.backpack_entries(party)),
+            usize::try_from(world.max_slots(party)).unwrap_or(0),
+        );
+        if let Some(container) = &mut self.container
+            && world.interface().open_container == Some(container.id)
+        {
+            container.inventory_count = world.backpack(container.id).len();
+        }
+    }
+
     /// A path below `GUIInventory`.
     pub(crate) fn inventory_path(&self, rest: &[&str]) -> Option<String> {
         let container = self.container.as_ref();
@@ -49,7 +64,7 @@ impl Tree {
             ["ID"] => Some(c.id.to_string()),
             ["Name"] => Some(c.name.clone()),
             ["Tag"] => Some(c.tag.clone()),
-            ["Inventory"] => Some(c.items.len().to_string()),
+            ["Inventory"] => Some(c.inventory_count.to_string()),
             _ => None,
         }
     }

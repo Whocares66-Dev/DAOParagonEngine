@@ -1,6 +1,6 @@
 use super::dress::{Pair, Parts, dress};
 use crate::render::material::character::DaoCharacter;
-use crate::ui::portrait::{Rig, copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light, unpadded};
+use crate::ui::portrait::{copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light, unpadded};
 use crate::vector::ToGlam;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::Hdr;
@@ -95,7 +95,6 @@ pub(crate) struct ScreenshotFigures<'w, 's> {
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
     models: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
-    locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
     defaults: Option<Res<'w, crate::render::material::DefaultTextures>>,
 }
@@ -180,7 +179,6 @@ pub(crate) fn char_gen_screenshot(
         standards,
         skins,
         models,
-        locals,
         rig,
         defaults,
     } = figures;
@@ -217,16 +215,13 @@ pub(crate) fn char_gen_screenshot(
         if let Some(old) = screenshot.copy.take() {
             commands.entity(old.entity).try_despawn();
         }
-        let entity = copy_of(&mut commands, root, &locals);
-        let scale = locals.get(root).map_or(Vec3::ONE, |t| t.scale);
-        commands.entity(entity).insert((
-            Transform {
-                translation: SCREENSHOT_SCENE + doll.position.glam(),
-                rotation: doll.orientation.glam(),
-                scale,
-            },
-            RenderLayers::layer(SCREENSHOT_LAYER),
-        ));
+        let entity = copy_of(
+            &mut commands,
+            root,
+            SCREENSHOT_LAYER,
+            SCREENSHOT_SCENE + doll.position.glam(),
+            doll.orientation.glam(),
+        );
         screenshot.copy = Some(ScreenshotCopy {
             source: root,
             entity,
@@ -326,10 +321,7 @@ pub(crate) fn char_gen_screenshot(
         } else if held.is_active()
             && let Some(rig) = rig.as_deref()
         {
-            // The paperdoll's rig is at its scene's origin (`Setup` 0x007BB890 adds it to the scene where it is made).
-            let lights = rig
-                .lights
-                .map(|(colour, radius, at)| (crate::coords::to_bevy(SCREENSHOT_SCENE + at), radius, colour));
+            let lights = super::scene_lights(rig, SCREENSHOT_SCENE);
             for handle in &copy.materials {
                 if let Some(mut material) = characters.get_mut(handle) {
                     light(&mut material.params, &lights);

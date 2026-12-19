@@ -135,10 +135,8 @@ pub(super) fn sync_generation(
         commands.entity(c.light).try_despawn();
         commands.entity(c.scene).try_despawn();
     }
+    names.0.clear();
     let mut reg = registered.0.lock().unwrap();
-    for (_, name) in names.0.drain() {
-        reg.remove(&name.to_ascii_lowercase());
-    }
     for key in studio.owned_keys.drain() {
         reg.remove(&key);
     }
@@ -1576,6 +1574,7 @@ mod tests {
             let mut studio = app.world_mut().resource_mut::<Studio>();
             studio.request_portrait(999);
             studio.done = Some(vec![1, 2, 3, 4]);
+            studio.owned_keys.insert("portrait_old".to_owned());
         }
         app.world_mut()
             .resource_mut::<PortraitNames>()
@@ -1636,10 +1635,10 @@ mod tests {
             height: 1,
             rgba: vec![r, 0, 0, 255],
         };
-        app.world_mut()
-            .resource_mut::<PortraitNames>()
-            .0
-            .insert(hero_id, "portrait_Hero0".to_owned());
+        app.world_mut().resource_mut::<PortraitNames>().0.extend([
+            (hero_id, "portrait_Hero0".to_owned()),
+            (hero_id + 1, "portrait_09".to_owned()),
+        ]);
         app.world_mut()
             .resource_mut::<Studio>()
             .owned_keys
@@ -1648,6 +1647,7 @@ mod tests {
             let mut reg = app.world().resource::<Registered>().0.lock().unwrap();
             reg.insert("portrait_hero0".to_owned(), pixel(10));
             reg.insert("portrait_orphan1".to_owned(), pixel(20));
+            reg.insert("portrait_09".to_owned(), pixel(150));
             reg.insert("mod_custom_badge".to_owned(), pixel(200));
         }
 
@@ -1667,6 +1667,10 @@ mod tests {
             !reg.contains_key("portrait_orphan1"),
             "studio-owned portrait key must be cleared"
         );
+        let static_mod_tex = reg
+            .get("portrait_09")
+            .expect("mod img:// texture sharing a static override name must survive rules replacement");
+        assert_eq!(static_mod_tex.rgba, vec![150, 0, 0, 255]);
         let mod_tex = reg
             .get("mod_custom_badge")
             .expect("mod-registered img:// texture must survive rules replacement");

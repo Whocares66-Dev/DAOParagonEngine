@@ -1,7 +1,7 @@
 use crate::gui::tree::{Tree, tests_support::tree};
 
 #[test]
-fn fixed_list_counts_include_empty_bar_slots_and_both_container_aliases() {
+fn fixed_list_counts_include_empty_bar_slots_and_distinct_container_counts() {
     let mut t = Tree::default();
     t.worldmap.pins.resize_with(1, Default::default);
     t.worldmap.before.resize_with(2, Default::default);
@@ -18,10 +18,9 @@ fn fixed_list_counts_include_empty_bar_slots_and_both_container_aliases() {
     t.pool_members.resize_with(5, Default::default);
     t.backpack_items.resize_with(1, Default::default);
     t.plot_items.resize_with(2, Default::default);
-    t.container
-        .get_or_insert_default()
-        .items
-        .resize_with(3, Default::default);
+    let container = t.container.get_or_insert_default();
+    container.inventory_count = 4;
+    container.items.resize_with(3, Default::default);
     t.saves.files.resize_with(1, Default::default);
     t.saves.heroes.resize_with(2, Default::default);
     t.conversation
@@ -46,7 +45,7 @@ fn fixed_list_counts_include_empty_bar_slots_and_both_container_aliases() {
         ("Party.PoolMembers", 5),
         ("GUIInventory.PartyBackpackView", 1),
         ("GUIInventory.PartyPlotItemsView", 2),
-        ("Container.Inventory", 3),
+        ("Container.Inventory", 4),
         ("GUIInventory.ContainerView", 3),
         ("SaveLoad.SaveFileList", 1),
         ("SaveLoad.HeroList", 2),

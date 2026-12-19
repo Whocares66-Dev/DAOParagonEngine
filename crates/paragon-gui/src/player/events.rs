@@ -6,10 +6,34 @@ use crate::bridge;
 use crate::ime;
 use crate::input::EventKind;
 use ruffle_core::PlayerEvent;
-use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton};
+use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton, TextControlCode as Control};
 use ruffle_core::external::Value;
 use ruffle_core::focus_tracker::{BoundsMode, TDisplayObject};
 use ruffle_core::swf::{Point, Twips};
+
+fn text_control(player: &mut ruffle_core::Player, code: Control) {
+    // GFx (0x0099A2D0) takes Home/End from the caret even with a selection.
+    // Ruffle would only collapse the selection, so do that first at its active end.
+    if matches!(
+        code,
+        Control::MoveLeftLine | Control::MoveRightLine | Control::MoveLeftDocument | Control::MoveRightDocument
+    ) {
+        player.mutate_with_update_context(|context| {
+            if let Some(field) = context.focus_tracker.get_as_edit_text()
+                && let Some(range) = field.selection()
+                && !range.is_caret()
+            {
+                let side = if range.to() < range.from() {
+                    Control::MoveLeft
+                } else {
+                    Control::MoveRight
+                };
+                field.text_control_input(side, context);
+            }
+        });
+    }
+    player.handle_event(PlayerEvent::TextControl { code });
+}
 
 impl Gui {
     pub fn mouse_move(&mut self, x: f64, y: f64) {
@@ -156,7 +180,7 @@ impl Gui {
             if event.down {
                 player.handle_event(PlayerEvent::KeyDown { key });
                 if let Some(code) = text {
-                    player.handle_event(PlayerEvent::TextControl { code });
+                    text_control(&mut player, code);
                 }
             } else {
                 player.handle_event(PlayerEvent::KeyUp { key });
@@ -384,5 +408,80 @@ mod tests {
         // Clearing focus turns IME back off.
         gui.invoke("Selection", "setFocus", &[Value::Null]);
         assert_eq!(gui.ime_target(), None, "clearing focus disables IME");
+    }
+
+    #[test]
+    fn home_and_end_collapse_selection_and_move_to_boundary() {
+        use crate::keys::{CTRL, KeyEvent, SHIFT};
+        use ruffle_core::events::KeyCode;
+
+        let view = (400, 300);
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: view.0,
+            height: view.1,
+            scale_factor: 1.0,
+        });
+        let mut gui = Gui::new_with_scale_factor(
+            Box::new(renderer),
+            &empty_swf(view.0, view.1),
+            "text_control_test",
+            view,
+            Box::new(|_| None),
+            None,
+            &[],
+            MovieScaleMode::NoScale,
+            1.0,
+        )
+        .unwrap();
+        gui.tick(0.0);
+        gui.invoke(
+            "_root",
+            "createTextField",
+            &[
+                Value::String("input_box".into()),
+                Value::Number(1.0),
+                Value::Number(10.0),
+                Value::Number(10.0),
+                Value::Number(200.0),
+                Value::Number(30.0),
+            ],
+        );
+        gui.set_variable("_root.input_box.type", Value::String("input".into()));
+        gui.invoke("Selection", "setFocus", &[Value::String("_root.input_box".into())]);
+
+        let text = |gui: &mut Gui| gui.get_variable("_root.input_box.text");
+        let press = |gui: &mut Gui, key: KeyCode, modifiers| {
+            for down in [true, false] {
+                gui.key(KeyEvent {
+                    code: key.value(),
+                    modifiers,
+                    down,
+                });
+            }
+        };
+
+        for c in "ABC".chars() {
+            gui.text_input(c);
+        }
+        assert_eq!(text(&mut gui), "ABC".into());
+        // Select "C", copy, then Home must collapse selection and jump to start of line.
+        press(&mut gui, KeyCode::LEFT, SHIFT);
+        press(&mut gui, KeyCode::C, CTRL);
+        press(&mut gui, KeyCode::HOME, 0);
+        press(&mut gui, KeyCode::V, CTRL);
+        assert_eq!(text(&mut gui), "CABC".into());
+        // Shift+End selects "ABC", Ctrl+X cuts it leaving "C", Ctrl+A + Shift+Insert pastes "ABC".
+        press(&mut gui, KeyCode::END, SHIFT);
+        press(&mut gui, KeyCode::X, CTRL);
+        assert_eq!(text(&mut gui), "C".into());
+        press(&mut gui, KeyCode::A, CTRL);
+        press(&mut gui, KeyCode::INSERT, SHIFT);
+        assert_eq!(text(&mut gui), "ABC".into());
+        // Select "A" from start, then End must move all the way to the end of the line.
+        press(&mut gui, KeyCode::HOME, 0);
+        press(&mut gui, KeyCode::RIGHT, SHIFT);
+        press(&mut gui, KeyCode::END, 0);
+        gui.text_input('Z');
+        assert_eq!(text(&mut gui), "ABCZ".into());
     }
 }

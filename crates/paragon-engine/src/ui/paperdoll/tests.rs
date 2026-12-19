@@ -166,7 +166,7 @@ fn dressed_copy(with_face: bool) {
     use super::dress::{Pair, Parts, dress};
     use crate::render::material::character::DaoCharacter;
     use crate::render::material::character::{FaceHead, base_character};
-    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use crate::ui::portrait::{ClonedFrom, copy_of};
     use bevy::camera::visibility::RenderLayers;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::mesh::skinning::SkinnedMesh;
@@ -199,11 +199,7 @@ fn dressed_copy(with_face: bool) {
     }
 
     let copy = world
-        .run_system_once(
-            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
-                copy_of(&mut commands, source, &locals)
-            },
-        )
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
         .unwrap();
 
     // Simulate selection ring / sustained VFX re-attaching to the redressed companion before dress runs.
@@ -297,11 +293,7 @@ fn attached_effect_visual_mesh_does_not_block_figure_settlement_or_leak_into_pap
     assert_eq!((count, settled), (1, true));
 
     let copy = world
-        .run_system_once(
-            move |mut commands: Commands, locals: Query<&mut Transform, Without<crate::ui::portrait::Rig>>| {
-                copy_of(&mut commands, root, &locals)
-            },
-        )
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, root, 2, Vec3::ZERO, Quat::IDENTITY))
         .unwrap();
     let cloned_map = world.get::<ClonedFrom>(copy).expect("ClonedFrom attached");
     assert!(cloned_map.0.contains_key(&body));
@@ -314,7 +306,7 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
     use crate::render::material::character::{DaoCharacter, base_character, provide_remote_material_params};
     use crate::render::material_fade::{ActiveFade, FadeMode, MaterialOverride};
     use crate::render::render_path::{PathMaterials, Vanilla};
-    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use crate::ui::portrait::{ClonedFrom, copy_of};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::mesh::skinning::SkinnedMesh;
     use bevy::render::render_resource::BlendState;
@@ -368,11 +360,7 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
         .id();
 
     let copy = world
-        .run_system_once(
-            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
-                copy_of(&mut commands, source, &locals)
-            },
-        )
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
         .unwrap();
     let cloned_mesh = *world.get::<ClonedFrom>(copy).unwrap().0.get(&mesh).unwrap();
     let white_for_dress = white.clone();
@@ -475,7 +463,7 @@ fn show_page_tracks_outsider_and_hides_on_container_inventory() {
 #[test]
 fn copy_of_preserves_crust_hooks_weapon_holders_and_remaps_physics_part_scope() {
     use crate::creature::model_parts::{CrustHook, PhysicsPart, WeaponHolder};
-    use crate::ui::portrait::{ClonedFrom, Rig, copy_of};
+    use crate::ui::portrait::{ClonedFrom, copy_of};
     use bevy::ecs::system::RunSystemOnce;
 
     let mut world = World::new();
@@ -502,11 +490,7 @@ fn copy_of_preserves_crust_hooks_weapon_holders_and_remaps_physics_part_scope() 
         .id();
 
     let copy = world
-        .run_system_once(
-            move |mut commands: Commands, locals: Query<&mut Transform, Without<Rig>>| {
-                copy_of(&mut commands, source, &locals)
-            },
-        )
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
         .unwrap();
 
     let map = &world.get::<ClonedFrom>(copy).unwrap().0;

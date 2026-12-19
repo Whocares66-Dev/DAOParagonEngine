@@ -541,7 +541,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     } else {
         decal = textureSample(diffuse_texture, diffuse_sampler, uv);
-        // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
+        if (part == 0u) {
+            // Keep the trunk visible over bright terrain in linear HDR, preserving spt_branch's
+            // height fade (`max(smoothstep(5.0, 14.0, cam_z - world_z), fade)`). Branches have no alpha test.
+            let trunk_fade = select(
+                material.variant.w,
+                mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
+                material.variant.w < 0.999,
+            );
+            let cam_below = game_axes(view.world_position - in.world_position).z;
+            decal.a = max(smoothstep(5.0, 14.0, cam_below), trunk_fade);
+        } else {
+            // D3D9 tests the output of spt_fronds, spt_leafcards and spt_leafmeshes against the LOD
+            // reference. Apply g_fAlphaMultiplier before that test so faded leaves cannot stack up.
+            decal.a *= material.variant.w;
+        }
         // When `PREPASS_ALPHA_TESTED` is set, the depth prepass already alpha-tested this pixel and the
         // main pass runs with `depth_compare = Equal`, restoring hardware Early-Z / TBDR HSR.
         @if(ALPHA_TO_COVERAGE) {
@@ -658,18 +672,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(colour, a2c_alpha);
     }
     @else {
-        // The branch writes max(smoothstep(5.0, 14.0, cam_z - world_z), g_fAlphaMultiplier) (spt_branch.vsh/psh);
-        // fronds and leaves write decal.a * g_fAlphaMultiplier.
-        // In linear HDR blending, vanilla DX9's 0.12 tactical cutoff floor leaves cut-away trees nearly invisible
-        // over bright terrain; remap faded alpha [0.12, 1.0] -> [0.38, 1.0] so tactical trees stay clearly translucent.
-        let fade_mult = select(
-            material.variant.w,
-            mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
-            material.variant.w < 0.999,
-        );
-        let cam_below = game_axes(view.world_position - in.world_position).z;
-        let branch_alpha = max(smoothstep(5.0, 14.0, cam_below), fade_mult);
-        let alpha = select(decal.a * fade_mult, branch_alpha, part == 0u);
-        return vec4<f32>(colour, alpha);
+        return vec4<f32>(colour, decal.a);
     }
 }

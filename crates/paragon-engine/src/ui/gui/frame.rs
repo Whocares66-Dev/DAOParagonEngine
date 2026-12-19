@@ -302,11 +302,18 @@ pub(crate) fn interface_over_frame(
         }
     }
     let frame: &wgpu::Texture = target.main_texture();
-    let size = over.picture.size();
     let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
         return;
     };
-    if over.origin.saturating_add(size.width) > frame.width() || size.height > frame.height() {
+    // A pillarboxed conversation keeps its original layout through a resize. Clip the transfers
+    // to the visible part of the movie, as ScaleformRenderer::BeginDisplay (0x00A20F10) does.
+    let picture_size = over.picture.size();
+    let size = wgpu::Extent3d {
+        width: picture_size.width.min(frame.width().saturating_sub(over.origin)),
+        height: picture_size.height.min(frame.height()),
+        ..picture_size
+    };
+    if size.width == 0 || size.height == 0 {
         return;
     }
     let cached_picture_view = match &mut *picture_view {
@@ -379,7 +386,6 @@ pub(crate) fn interface_over_frame(
             }
         }
     }
-    let picture_size = over.picture.size();
     if !over.hide_movies {
         let mut kept_run = Vec::new();
         for (_, layer) in over.buffers {
@@ -653,9 +659,8 @@ impl SrgbBlit {
             })],
             ..Default::default()
         });
-        if is_decode {
-            pass.set_scissor_rect(origin, 0, size.width, size.height);
-        }
+        // Only the scene has the pillarbox offset. The movie starts at (0, 0).
+        pass.set_scissor_rect(if is_decode { origin } else { 0 }, 0, size.width, size.height);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
         // Pass the pillarbox offset to the shader as the first instance.

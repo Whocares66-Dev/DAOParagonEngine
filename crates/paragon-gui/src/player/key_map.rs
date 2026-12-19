@@ -146,44 +146,35 @@ pub(super) fn key_of(
 }
 
 /// Maps Windows text-editing shortcuts (`GFxTextKeyMap::InitWindowsKeyMap` 0x00926B20) to Ruffle's `TextControlCode`
-/// actions: navigation (`Home`/`End`/`Left`/`Right`/`Up`/`Down`/`PageUp`/`PageDown` with `Shift` selection and `Ctrl`
-/// word/document jumps), deletion (`Backspace`/`Delete`, `Ctrl` word variants), `Enter`, and clipboard/select-all
-/// (`Ctrl+A/C/V/X`, `Ctrl+Insert`, `Shift+Insert`, `Shift+Delete`).
+/// actions: navigation (`Up`/`Down`/`Left`/`Right`/`PageUp`/`PageDown`/`Home`/`End` with `Shift` selection, and
+/// `Ctrl+PageUp`/`PageDown`/`Home`/`End` for document boundaries), plain `Backspace`/`Delete`/`Enter`, and
+/// clipboard/select-all (`Ctrl+A/C/V/X`, `Ctrl+Insert`, `Shift+Insert`, `Shift+Delete`).
 pub(super) fn text_control_of(key: KeyCode, modifiers: u8) -> Option<TextControlCode> {
     if modifiers & ALT != 0 {
         return None;
     }
     let shift = modifiers & SHIFT != 0;
     let ctrl = modifiers & CTRL != 0;
+    let motion = |plain, extend| if shift { extend } else { plain };
     match (key, ctrl, shift) {
-        (KeyCode::HOME, false, false) => Some(TextControlCode::MoveLeftLine),
-        (KeyCode::HOME, false, true) => Some(TextControlCode::SelectLeftLine),
-        (KeyCode::HOME, true, false) => Some(TextControlCode::MoveLeftDocument),
-        (KeyCode::HOME, true, true) => Some(TextControlCode::SelectLeftDocument),
-        (KeyCode::END, false, false) => Some(TextControlCode::MoveRightLine),
-        (KeyCode::END, false, true) => Some(TextControlCode::SelectRightLine),
-        (KeyCode::END, true, false) => Some(TextControlCode::MoveRightDocument),
-        (KeyCode::END, true, true) => Some(TextControlCode::SelectRightDocument),
-        (KeyCode::LEFT, false, false) => Some(TextControlCode::MoveLeft),
-        (KeyCode::LEFT, false, true) => Some(TextControlCode::SelectLeft),
-        (KeyCode::LEFT, true, false) => Some(TextControlCode::MoveLeftWord),
-        (KeyCode::LEFT, true, true) => Some(TextControlCode::SelectLeftWord),
-        (KeyCode::RIGHT, false, false) => Some(TextControlCode::MoveRight),
-        (KeyCode::RIGHT, false, true) => Some(TextControlCode::SelectRight),
-        (KeyCode::RIGHT, true, false) => Some(TextControlCode::MoveRightWord),
-        (KeyCode::RIGHT, true, true) => Some(TextControlCode::SelectRightWord),
-        (KeyCode::UP, false, false) => Some(TextControlCode::MoveUp),
-        (KeyCode::UP, false, true) => Some(TextControlCode::SelectUp),
-        (KeyCode::DOWN, false, false) => Some(TextControlCode::MoveDown),
-        (KeyCode::DOWN, false, true) => Some(TextControlCode::SelectDown),
-        (KeyCode::PAGE_UP, false, false) => Some(TextControlCode::MovePageUp),
-        (KeyCode::PAGE_UP, false, true) => Some(TextControlCode::SelectPageUp),
-        (KeyCode::PAGE_DOWN, false, false) => Some(TextControlCode::MovePageDown),
-        (KeyCode::PAGE_DOWN, false, true) => Some(TextControlCode::SelectPageDown),
-        (KeyCode::BACKSPACE, true, _) => Some(TextControlCode::BackspaceWord),
+        (KeyCode::HOME, false, _) => Some(motion(TextControlCode::MoveLeftLine, TextControlCode::SelectLeftLine)),
+        (KeyCode::HOME | KeyCode::PAGE_UP, true, _) => Some(motion(
+            TextControlCode::MoveLeftDocument,
+            TextControlCode::SelectLeftDocument,
+        )),
+        (KeyCode::END, false, _) => Some(motion(TextControlCode::MoveRightLine, TextControlCode::SelectRightLine)),
+        (KeyCode::END | KeyCode::PAGE_DOWN, true, _) => Some(motion(
+            TextControlCode::MoveRightDocument,
+            TextControlCode::SelectRightDocument,
+        )),
+        (KeyCode::LEFT, false, _) => Some(motion(TextControlCode::MoveLeft, TextControlCode::SelectLeft)),
+        (KeyCode::RIGHT, false, _) => Some(motion(TextControlCode::MoveRight, TextControlCode::SelectRight)),
+        (KeyCode::UP, false, _) => Some(motion(TextControlCode::MoveUp, TextControlCode::SelectUp)),
+        (KeyCode::DOWN, false, _) => Some(motion(TextControlCode::MoveDown, TextControlCode::SelectDown)),
+        (KeyCode::PAGE_UP, false, _) => Some(motion(TextControlCode::MovePageUp, TextControlCode::SelectPageUp)),
+        (KeyCode::PAGE_DOWN, false, _) => Some(motion(TextControlCode::MovePageDown, TextControlCode::SelectPageDown)),
         (KeyCode::BACKSPACE, false, _) => Some(TextControlCode::Backspace),
         (KeyCode::DELETE, false, true) => Some(TextControlCode::Cut),
-        (KeyCode::DELETE, true, false) => Some(TextControlCode::DeleteWord),
         (KeyCode::DELETE, false, false) => Some(TextControlCode::Delete),
         (KeyCode::INSERT, true, false) => Some(TextControlCode::Copy),
         (KeyCode::INSERT, false, true) => Some(TextControlCode::Paste),
@@ -211,29 +202,46 @@ mod tests {
             (KeyCode::END, SHIFT, Some(TextControlCode::SelectRightLine)),
             (KeyCode::END, CTRL, Some(TextControlCode::MoveRightDocument)),
             (KeyCode::END, CTRL | SHIFT, Some(TextControlCode::SelectRightDocument)),
+            (KeyCode::LEFT, 0, Some(TextControlCode::MoveLeft)),
             (KeyCode::LEFT, SHIFT, Some(TextControlCode::SelectLeft)),
-            (KeyCode::LEFT, CTRL, Some(TextControlCode::MoveLeftWord)),
-            (KeyCode::LEFT, CTRL | SHIFT, Some(TextControlCode::SelectLeftWord)),
+            (KeyCode::LEFT, CTRL, None),
+            (KeyCode::LEFT, CTRL | SHIFT, None),
+            (KeyCode::RIGHT, 0, Some(TextControlCode::MoveRight)),
             (KeyCode::RIGHT, SHIFT, Some(TextControlCode::SelectRight)),
-            (KeyCode::RIGHT, CTRL, Some(TextControlCode::MoveRightWord)),
-            (KeyCode::RIGHT, CTRL | SHIFT, Some(TextControlCode::SelectRightWord)),
+            (KeyCode::RIGHT, CTRL, None),
+            (KeyCode::RIGHT, CTRL | SHIFT, None),
             (KeyCode::UP, 0, Some(TextControlCode::MoveUp)),
             (KeyCode::UP, SHIFT, Some(TextControlCode::SelectUp)),
             (KeyCode::DOWN, 0, Some(TextControlCode::MoveDown)),
             (KeyCode::DOWN, SHIFT, Some(TextControlCode::SelectDown)),
             (KeyCode::PAGE_UP, 0, Some(TextControlCode::MovePageUp)),
             (KeyCode::PAGE_UP, SHIFT, Some(TextControlCode::SelectPageUp)),
+            (KeyCode::PAGE_UP, CTRL, Some(TextControlCode::MoveLeftDocument)),
+            (
+                KeyCode::PAGE_UP,
+                CTRL | SHIFT,
+                Some(TextControlCode::SelectLeftDocument),
+            ),
             (KeyCode::PAGE_DOWN, 0, Some(TextControlCode::MovePageDown)),
             (KeyCode::PAGE_DOWN, SHIFT, Some(TextControlCode::SelectPageDown)),
+            (KeyCode::PAGE_DOWN, CTRL, Some(TextControlCode::MoveRightDocument)),
+            (
+                KeyCode::PAGE_DOWN,
+                CTRL | SHIFT,
+                Some(TextControlCode::SelectRightDocument),
+            ),
             (KeyCode::A, CTRL, Some(TextControlCode::SelectAll)),
             (KeyCode::C, CTRL, Some(TextControlCode::Copy)),
             (KeyCode::V, CTRL, Some(TextControlCode::Paste)),
             (KeyCode::X, CTRL, Some(TextControlCode::Cut)),
             (KeyCode::INSERT, CTRL, Some(TextControlCode::Copy)),
             (KeyCode::INSERT, SHIFT, Some(TextControlCode::Paste)),
+            (KeyCode::DELETE, 0, Some(TextControlCode::Delete)),
             (KeyCode::DELETE, SHIFT, Some(TextControlCode::Cut)),
-            (KeyCode::BACKSPACE, CTRL, Some(TextControlCode::BackspaceWord)),
-            (KeyCode::DELETE, CTRL, Some(TextControlCode::DeleteWord)),
+            (KeyCode::DELETE, CTRL, None),
+            (KeyCode::BACKSPACE, 0, Some(TextControlCode::Backspace)),
+            (KeyCode::BACKSPACE, CTRL, None),
+            (KeyCode::ENTER, 0, Some(TextControlCode::Enter)),
             (KeyCode::A, 0, None),
             (KeyCode::C, CTRL | ALT, None),
         ];

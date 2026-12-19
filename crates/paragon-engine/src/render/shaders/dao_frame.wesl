@@ -161,7 +161,7 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let fade = value(5u);
     let direction = value(6u);
     let x = (1.0 - saturate(time - value(7u))) * fade * direction + time * (1.0 - direction);
-    let t = saturate(x / fade);
+    let t = saturate(x / max(fade, 1e-6));
     let original = textureSample(extra, point_sampler, in.uv).rgb;
     let blurred = textureSample(source, linear_sampler, in.uv).rgb;
     let original_srgb = linear_to_srgb_extended(original);

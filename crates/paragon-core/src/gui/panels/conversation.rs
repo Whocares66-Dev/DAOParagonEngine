@@ -16,7 +16,9 @@ impl Tree {
             ["Responses"] => Some(String::new()),
             ["Responses", n, "Text"] => reply(n).map(|r| r.0.clone()),
             ["Responses", n, "Icon"] => reply(n).map(|r| r.1.to_string()),
-            ["ResponsesReady"] => Some(flag(c.is_some_and(|c| c.ready))),
+            // ShowResponses (0x00690B70) finishes even the empty list at the start of an NPC line.
+            // Observers see its final true. Sending false here replays the old reply's exit animation.
+            ["ResponsesReady"] => Some(flag(c.is_some())),
             ["HasVO"] => Some(flag(c.is_some_and(|c| c.has_voice))),
             _ => None,
         }

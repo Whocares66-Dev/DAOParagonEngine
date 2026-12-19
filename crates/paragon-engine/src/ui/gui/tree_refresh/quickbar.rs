@@ -1,11 +1,49 @@
+use super::inventory::hash_item_state;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::{install_data::InstallData, rules};
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::tree::{ItemView, Slot, Tree};
+use paragon_core::gui::tree::{Slot, Tree};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::{Cell, Tables};
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+/// Fingerprints of quickbar and inventory-instance item views so idle frames skip per-frame
+/// `ItemView` construction (strings, properties, and socketed runes).
+#[derive(Default)]
+pub(super) struct QuickbarCache {
+    generation: u64,
+    slots: Vec<Option<u64>>,
+    backpack: Vec<Option<u64>>,
+}
+
+impl QuickbarCache {
+    pub(super) fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.slots.clear();
+        self.backpack.clear();
+    }
+}
+
+fn live_item_fingerprint(w: &paragon_core::world::World, id: u32, generation: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    1u8.hash(&mut hasher);
+    generation.hash(&mut hasher);
+    hash_item_state(w, id, &mut hasher);
+    hasher.finish()
+}
+
+fn gone_item_fingerprint(id: u32, tag: &str, template: &str, generation: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    2u8.hash(&mut hasher);
+    generation.hash(&mut hasher);
+    id.hash(&mut hasher);
+    tag.hash(&mut hasher);
+    template.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
 /// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked
@@ -75,7 +113,7 @@ pub(super) fn refresh(
     install: &paragon_assets::Index,
     talks: &Talks,
     selected_id: u32,
-    (cache, item_names): (&mut HashMap<i32, Slot>, &mut ItemCache),
+    (cache, item_names, quickbar_cache): (&mut HashMap<i32, Slot>, &mut ItemCache, &mut QuickbarCache),
     pressed: Option<usize>,
 ) {
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but
@@ -90,21 +128,35 @@ pub(super) fn refresh(
         .map(paragon_core::game::abilities::held::Abilities::cooldowns);
     let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
 
-    tree.slots
-        .resize_with(paragon_core::gui::quickbar::QUICKSLOTS as usize, Slot::default);
+    let slot_count = paragon_core::gui::quickbar::QUICKSLOTS as usize;
+    tree.slots.resize_with(slot_count, Slot::default);
+    quickbar_cache.slots.resize(slot_count, None);
+    let generation = quickbar_cache.generation;
     let range = pressed.map_or(0..tree.slots.len(), |i| i..i + 1);
     for n in range {
         let Some(slot) = tree.slots.get_mut(n) else { continue };
+        let cached_sig = &mut quickbar_cache.slots[n];
         let record = quickbar.and_then(|bar| bar.slots.get(&(bar.current, n as i32)));
         let tag = record.map_or("", |record| record.tag.as_str());
         if let Some(record) = record.filter(|record| record.ability != 0) {
             let item = record.item(w, selected_id);
-            // A gone item retains its template's icon and name and is shown with a stack of 0 (0x0062D760).
-            let view = item_view(w, install, talks, item_names, item).or_else(|| {
-                record
-                    .is_item()
-                    .then(|| gone_item_view(install, talks, item_names, item, record))
-            });
+            if w.get(item).is_some() && w.item(item).is_some() {
+                let sig = live_item_fingerprint(w, item, generation);
+                if *cached_sig != Some(sig) || slot.source.as_ref().is_none_or(|v| v.id != item) {
+                    slot.source = item_view(w, install, talks, item_names, item);
+                    *cached_sig = Some(sig);
+                }
+            } else if record.is_item() {
+                // A gone item retains its template's icon and name and is shown with a stack of 0 (0x0062D760).
+                let sig = gone_item_fingerprint(item, &record.tag, &record.template, generation);
+                if *cached_sig != Some(sig) || slot.source.as_ref().is_none_or(|v| v.id != item) {
+                    slot.source = Some(gone_item_view(install, talks, item_names, item, record));
+                    *cached_sig = Some(sig);
+                }
+            } else {
+                slot.source = None;
+                *cached_sig = None;
+            }
             let template = w
                 .get(item)
                 .map(|o| o.resref.as_str())
@@ -114,9 +166,12 @@ pub(super) fn refresh(
             let base = cache
                 .entry(ability)
                 .or_insert_with(|| ability_slot(install, talks, ability));
-            refresh_slot(slot, base, view, template);
-        } else if slot.ability != 0 {
-            *slot = Slot::default();
+            refresh_slot_metadata(slot, base, template);
+        } else {
+            if slot.ability != 0 {
+                *slot = Slot::default();
+            }
+            *cached_sig = None;
         }
         // Even an empty slot reads the cooldown for ability 0 and its record's error, where it has a record.
         let active = slot.ability != 0;
@@ -137,21 +192,36 @@ pub(super) fn refresh(
     let data = InstallData::new(install, Some(talks));
     // GUIInventory's entries resolve their ability instances by ability and tag (0x007FB9CB, 0x00719A70).
     tree.backpack_instances.resize_with(tree.backpack_items.len(), || None);
-    for (entry, instance) in tree.backpack_items.iter().zip(&mut tree.backpack_instances) {
+    quickbar_cache.backpack.resize(tree.backpack_items.len(), None);
+    for (entry, (instance, cached_sig)) in tree
+        .backpack_items
+        .iter()
+        .zip(tree.backpack_instances.iter_mut().zip(&mut quickbar_cache.backpack))
+    {
         let (ability, tag) = (entry.instance_key.0, entry.instance_key.1.as_str());
         let Some(source) =
             paragon_core::game::combat::ability::get_ability_gui_info(w, &data, selected_id, ability, tag)
         else {
             *instance = None;
+            *cached_sig = None;
             continue;
         };
-        let view = item_view(w, install, talks, item_names, source);
         let template = w.get(source).map_or("", |o| o.resref.as_str());
         let base = cache
             .entry(ability)
             .or_insert_with(|| ability_slot(install, talks, ability));
         let slot = instance.get_or_insert_with(|| base.clone());
-        refresh_slot(slot, base, view, template);
+        if w.get(source).is_some() && w.item(source).is_some() {
+            let sig = live_item_fingerprint(w, source, generation);
+            if *cached_sig != Some(sig) || slot.source.as_ref().is_none_or(|v| v.id != source) {
+                slot.source = item_view(w, install, talks, item_names, source);
+                *cached_sig = Some(sig);
+            }
+        } else {
+            slot.source = None;
+            *cached_sig = None;
+        }
+        refresh_slot_metadata(slot, base, template);
         slot.cooling = cooling(ability, tag);
         slot.pending = quickbar.is_some_and(|bar| bar.pending(ability, tag));
         slot.error = quickbar.map_or(-1, |bar| bar.error(ability, tag));
@@ -161,22 +231,21 @@ pub(super) fn refresh(
 }
 
 /// Keep each live slot's buffers and copy the worksheet metadata only when its ability changes.
-fn refresh_slot(slot: &mut Slot, base: &Slot, source: Option<ItemView>, template: &str) {
+fn refresh_slot_metadata(slot: &mut Slot, base: &Slot, template: &str) {
     if slot.ability != base.ability {
         slot.ability = base.ability;
         slot.name.clone_from(&base.name);
         slot.columns.clone_from(&base.columns);
     }
-    let icon = source.as_ref().map_or(&base.icon, |item| &item.icon);
+    let icon = slot.source.as_ref().map_or(&base.icon, |item| &item.icon);
     if slot.icon != *icon {
         slot.icon.clone_from(icon);
     }
-    let template = if source.is_some() { template } else { "" };
+    let template = if slot.source.is_some() { template } else { "" };
     if slot.ref_template != template {
         slot.ref_template.clear();
         slot.ref_template.push_str(template);
     }
-    slot.source = source;
 }
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
@@ -275,8 +344,17 @@ mod tests {
             },
         )]);
         let mut items = ItemCache::default();
+        let mut quickbar_cache = QuickbarCache::default();
         for pressed in [None, Some(0)] {
-            refresh(&mut tree, &w, &install, &talks, hero, (&mut cache, &mut items), pressed);
+            refresh(
+                &mut tree,
+                &w,
+                &install,
+                &talks,
+                hero,
+                (&mut cache, &mut items, &mut quickbar_cache),
+                pressed,
+            );
             let field = |name: &str| tree.get(&format!("GUI.SelectedChar.Stats.QuickSlots.0.{name}"));
             assert_eq!(field("SourceItem.ID"), Some(OBJECT_INVALID.to_string()));
             assert_eq!(field("SourceItemTag").as_deref(), Some("a"));
@@ -286,7 +364,111 @@ mod tests {
     }
 
     #[test]
+    fn quickbar_item_view_cache_reuses_unchanged_views_and_rebuilds_on_state_change() {
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::party::item_abilities::ItemInstance;
+        use paragon_core::gui::quickbar::QuickSlot;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut w = paragon_core::world::World::default();
+        let (hero, party) = (w.hero(), w.party());
+        let potion = w.add(ObjectType::Item, "potion", "potion_tpl", party, default());
+        let mut item = ItemData::of(&default());
+        item.owner = party;
+        item.ability = 200260;
+        item.stack = 2;
+        w.insert_part(potion, item);
+        w.holdings_mut(party).unwrap().inventory.push(potion);
+        let mut slot = QuickSlot::ability(200260);
+        slot.tag = "potion".into();
+        slot.template = "potion_tpl".into();
+        w.interface_mut()
+            .quickbars
+            .entry(hero)
+            .or_default()
+            .slots
+            .insert((0, 0), slot);
+        w.party_state_mut().item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: 200260,
+                tag: "potion".into(),
+                item: potion,
+            }],
+        );
+
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-quickslot-cache"), None, None).unwrap();
+        let talks = Talks::from_tables(default());
+        let mut tree = Tree::default();
+        let mut cache = HashMap::from([(
+            200260,
+            Slot {
+                ability: 200260,
+                ..default()
+            },
+        )]);
+        let mut items = ItemCache::default();
+        let mut quickbar_cache = QuickbarCache::default();
+
+        refresh(
+            &mut tree,
+            &w,
+            &install,
+            &talks,
+            hero,
+            (&mut cache, &mut items, &mut quickbar_cache),
+            None,
+        );
+        assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
+        assert_eq!(tree.slots[0].source.as_ref().unwrap().stack, 2);
+
+        // Cache hit leaves the existing ItemView in place without rebuilding.
+        tree.slots[0].source.as_mut().unwrap().name.clear();
+        refresh(
+            &mut tree,
+            &w,
+            &install,
+            &talks,
+            hero,
+            (&mut cache, &mut items, &mut quickbar_cache),
+            None,
+        );
+        assert!(tree.slots[0].source.as_ref().unwrap().name.is_empty());
+
+        // Changing item stack invalidates the fingerprint and rebuilds the view.
+        w.item_mut(potion).unwrap().stack = 5;
+        refresh(
+            &mut tree,
+            &w,
+            &install,
+            &talks,
+            hero,
+            (&mut cache, &mut items, &mut quickbar_cache),
+            None,
+        );
+        assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
+        assert_eq!(tree.slots[0].source.as_ref().unwrap().stack, 5);
+
+        // Invalidating the cache (e.g. talk table swap) also rebuilds.
+        tree.slots[0].source.as_mut().unwrap().name.clear();
+        quickbar_cache.invalidate();
+        refresh(
+            &mut tree,
+            &w,
+            &install,
+            &talks,
+            hero,
+            (&mut cache, &mut items, &mut quickbar_cache),
+            None,
+        );
+        assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
+    }
+
+    #[test]
     fn reused_slot_restores_the_ability_icon_and_clears_the_old_item() {
+        use paragon_core::gui::tree::ItemView;
+
         let ability = Slot {
             ability: 42,
             name: "Ability".into(),
@@ -294,16 +476,14 @@ mod tests {
             columns: HashMap::from([("UseType", 1.0)]),
             ..Slot::default()
         };
-        let mut slot = Slot::default();
-        refresh_slot(
-            &mut slot,
-            &ability,
-            Some(ItemView {
+        let mut slot = Slot {
+            source: Some(ItemView {
                 icon: "item_icon".into(),
                 ..ItemView::default()
             }),
-            "item_template",
-        );
+            ..Slot::default()
+        };
+        refresh_slot_metadata(&mut slot, &ability, "item_template");
         assert_eq!(slot.ability, ability.ability);
         assert_eq!(slot.name, ability.name);
         assert_eq!(slot.columns, ability.columns);
@@ -311,7 +491,8 @@ mod tests {
         assert_eq!(slot.ref_template, "item_template");
         assert!(slot.source.is_some());
 
-        refresh_slot(&mut slot, &ability, None, "");
+        slot.source = None;
+        refresh_slot_metadata(&mut slot, &ability, "");
         assert_eq!(slot.icon, ability.icon);
         assert!(slot.ref_template.is_empty());
         assert!(slot.source.is_none());

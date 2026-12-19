@@ -19,8 +19,11 @@ pub(super) fn attach(surface: &wgpu::Surface<'_>, request: bool) {
             layer.setWantsExtendedDynamicRangeContent(request);
         }
         let space = layer.colorspace().and_then(|s| CGColorSpace::name(Some(&s)));
+        let drawable = layer.drawableSize();
         bevy::log::info!(
-            "HDR CAMetalLayer pixelFormat={} colorSpace={} wantsEDR={}",
+            "HDR CAMetalLayer drawable={}x{} pixelFormat={} colorSpace={} wantsEDR={}",
+            drawable.width,
+            drawable.height,
             layer.pixelFormat().0,
             space
                 .as_deref()

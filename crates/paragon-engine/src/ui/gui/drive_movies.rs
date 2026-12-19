@@ -90,14 +90,6 @@ fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32)
     }
 }
 
-fn should_clear_conversation_line_outro(
-    movie_name: &str,
-    conversation: Option<&paragon_core::gui::views::ConversationView>,
-) -> bool {
-    movie_name == paragon_core::gui::views::CONVERSATION_MOVIE
-        && conversation.is_some_and(|c| c.ready && !c.responses.is_empty())
-}
-
 fn is_loading_cover_movie(name: &str) -> bool {
     matches!(name, "load_town" | "load_light")
 }
@@ -412,6 +404,34 @@ fn update_hud_kept_across_transition(
 fn takes_input<'a>(movies: &'a mut Movies, open: &[bool], i: usize) -> Option<&'a mut crate::ui::gui::movies::Movie> {
     let movie = movies.list.get_mut(i).filter(|_| open.get(i) == Some(&true))?;
     movie.gui.as_ref().is_some_and(Gui::is_ready).then_some(movie)
+}
+
+/// Resolves the `Call::Sync` target and button state for `SendMouseMoves` (0x00515680).
+/// Open movies take full sync; a hidden movie that is still `IsShown()` and holding a button
+/// receives button releases only so capture clears without dispatching presses while hidden.
+fn sync_call_target<'a>(
+    movies: &'a mut Movies,
+    open: &[bool],
+    i: usize,
+    down: [bool; 3],
+) -> Option<(&'a mut crate::ui::gui::movies::Movie, [bool; 3])> {
+    let movie = movies.list.get_mut(i)?;
+    if !movie.gui.as_ref().is_some_and(Gui::is_ready) {
+        return None;
+    }
+    if open.get(i) == Some(&true) {
+        return Some((movie, down));
+    }
+    if !movie.hid || movie.finished || pointer::held_mask(movie.held, movie.double) == 0 {
+        return None;
+    }
+    // `down` is in manager order `[left(0), middle(2), right(1)]`.
+    let release_only = [
+        down[0] && (movie.held[0] || movie.double[0]),
+        down[1] && (movie.held[2] || movie.double[2]),
+        down[2] && (movie.held[1] || movie.double[1]),
+    ];
+    Some((movie, release_only))
 }
 
 /// Returns the active editable text field's viewport position `(x, y)` across open ready movies,
@@ -866,7 +886,7 @@ fn drive_movies(
                     }
                 }
                 Call::Sync { movie, down } => {
-                    if let Some(movie) = takes_input(movies, &keep.open, movie)
+                    if let Some((movie, down)) = sync_call_target(movies, &keep.open, movie, down)
                         && let Some(gui) = movie.gui.as_mut()
                     {
                         sync_buttons(gui, &mut movie.held, &mut movie.double, down, (x, y));
@@ -1030,16 +1050,6 @@ fn drive_movies(
                 continue;
             };
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
-            // `Conversation.HandleResponseSelection` sets `m_bPlayingLineOutro = true` while fading out the chosen
-            // line, and `Conversation.as` only clears it on the `!HasResponses()` branch of `ShowResponses(true)`.
-            // When replies are hidden during an NPC line (`ready = false` -> `ShowResponses(false)` -> early return)
-            // and then offered again (`ready = true`, `!responses.is_empty()`), `m_bPlayingLineOutro` stays `true`,
-            // causing `InitBackground` to skip updating `ResponseBackground_mc` (leaving the gradient hidden behind
-            // 3+ choices after any turn with <= 2 choices). Clear the stale outro latch right before delivering a new
-            // offered response batch so `UpdateResponses()` runs `InitBackground` normally.
-            if runs && should_clear_conversation_line_outro(&movie.name, tree.lock().conversation.as_ref()) {
-                gui.enforce_variable("Conversation.m_bPlayingLineOutro", ExternalValue::Bool(false));
-            }
             // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
             if runs {
                 let _span = bevy::log::info_span!("gui pump_tokens").entered();
@@ -1191,25 +1201,10 @@ fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tr
 mod tests {
     use super::{
         LOAD_INTRO_STEP_MS, LOAD_OUTRO_TIME_SCALE, OUTRO_STEP_SLICE_MS, drawn_in_loading, is_loading_cover_movie,
-        movie_step_dt, should_clear_conversation_line_outro, tick_until_stopped, update_hud_kept_across_transition,
+        movie_step_dt, tick_until_stopped, update_hud_kept_across_transition,
     };
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
-    use paragon_core::gui::views::ConversationView;
-
-    #[test]
-    fn conversation_line_outro_clears_only_when_offered_responses_are_ready() {
-        let mut view = ConversationView::default();
-        assert!(!should_clear_conversation_line_outro("conversation", None));
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-        view.ready = true;
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-        view.responses.push(("Ask about magic".into(), 0));
-        assert!(should_clear_conversation_line_outro("conversation", Some(&view)));
-        assert!(!should_clear_conversation_line_outro("portraits", Some(&view)));
-        view.ready = false;
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-    }
 
     #[test]
     fn load_town_outro_steps_at_accelerated_speed_only_during_outro() {
@@ -1333,6 +1328,82 @@ mod tests {
             pointer.capture, None,
             "capture must clear when buttons release after hide"
         );
+    }
+
+    #[test]
+    fn hidden_shown_movie_receives_sync_button_releases_without_new_presses() {
+        use crate::ui::gui::movies::{Movie, Movies, sync_buttons};
+        use paragon_gui::player::Gui;
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let mut gui = Gui::on_device(
+            device,
+            &swf,
+            "quickbar",
+            (32, 32),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
+        assert!(gui.is_ready());
+
+        let mut world = bevy::prelude::World::new();
+        let mut movies = Movies::default();
+        movies.list.push(Movie {
+            name: "quickbar".into(),
+            node: world.spawn_empty().id(),
+            image: None,
+            gui: Some(gui),
+            size: (32, 32),
+            scale: 1.0,
+            own: (32, 32),
+            elapsed: 0.0,
+            time_scale: std::sync::Arc::new(std::sync::Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            started: true,
+            double: [false; 3],
+            held: [true, false, false],
+            picture_bound: false,
+            portraits_bound: Default::default(),
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: true,
+            last_hit: None,
+            mod_movie: None,
+        });
+
+        // While left stays down and right presses, the hidden movie keeps left held without pressing right.
+        let (movie, down) = super::sync_call_target(&mut movies, &[false], 0, [true, false, true]).unwrap();
+        assert_eq!(down, [true, false, false]);
+        let gui = movie.gui.as_mut().unwrap();
+        sync_buttons(gui, &mut movie.held, &mut movie.double, down, (12.0, 14.0));
+        assert_eq!(movie.held, [true, false, false]);
+
+        // Releasing left delivers the release at the real pointer point and clears held buttons.
+        let (movie, down) = super::sync_call_target(&mut movies, &[false], 0, [false, false, false]).unwrap();
+        assert_eq!(down, [false; 3]);
+        let gui = movie.gui.as_mut().unwrap();
+        sync_buttons(gui, &mut movie.held, &mut movie.double, down, (12.0, 14.0));
+        assert_eq!((movie.held, movie.double), ([false; 3], [false; 3]));
+
+        // Once no buttons are held (or if finished), hidden movies are skipped.
+        assert!(super::sync_call_target(&mut movies, &[false], 0, [true, false, false]).is_none());
+        movies.list[0].held[0] = true;
+        movies.list[0].finished = true;
+        assert!(super::sync_call_target(&mut movies, &[false], 0, [false; 3]).is_none());
     }
 
     /// A call without an argument and a posted stop for a name no movie bears are dropped rather than kept in

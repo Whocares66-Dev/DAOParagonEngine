@@ -347,11 +347,20 @@ fn push_entity_item(
         *initial_bits |= bit_mask;
         return;
     };
-    let center = Vec3::from(aabb.center);
-    let half_extents = Vec3::from(aabb.half_extents);
+    let mut center = Vec3::from(aabb.center);
+    let mut half_extents = Vec3::from(aabb.half_extents);
     if !center.is_finite() || !half_extents.is_finite() {
         *initial_bits |= bit_mask;
         return;
+    }
+    // As in GetWorldBoundingSphere (0x00545540), keep the model origin in the
+    // visibility bounds when the tracked root moves away. Otherwise a frozen
+    // airborne pose can keep itself out of view even after the actor lands.
+    if bit_mask == MODEL_VISIBLE_BIT {
+        let min = (center - half_extents).min(Vec3::ZERO);
+        let max = (center + half_extents).max(Vec3::ZERO);
+        center = (max + min) * 0.5;
+        half_extents = (max - min) * 0.5;
     }
     items.push(GpuOcclusionItem {
         world_from_local: global.to_matrix(),
@@ -802,5 +811,59 @@ mod tests {
         assert_eq!(occ.visibility_for(creature), None);
         occ.active_camera = None;
         assert_eq!(occ.visibility_for(creature), None);
+    }
+
+    #[test]
+    fn model_occlusion_bounds_include_local_origin_while_ring_bounds_stay_tight() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let airborne = Aabb {
+            center: Vec3::new(0.0, 0.0, 6.0).into(),
+            half_extents: Vec3::new(1.0, 1.0, 1.0).into(),
+        };
+        let mesh = world
+            .spawn((ViewVisibility::VISIBLE, GlobalTransform::IDENTITY, airborne))
+            .id();
+        let ring = world
+            .spawn((ViewVisibility::VISIBLE, GlobalTransform::IDENTITY, airborne))
+            .id();
+
+        let items = world
+            .run_system_once(
+                move |views: Query<&ViewVisibility>,
+                      bounds: Query<(&GlobalTransform, Option<&Aabb>, Has<NoFrustumCulling>)>| {
+                    let mut items = Vec::new();
+                    let mut initial_bits = 0;
+                    push_entity_item(
+                        mesh,
+                        0,
+                        MODEL_VISIBLE_BIT,
+                        &views,
+                        &bounds,
+                        &mut items,
+                        &mut initial_bits,
+                    );
+                    push_entity_item(
+                        ring,
+                        0,
+                        RING_VISIBLE_BIT,
+                        &views,
+                        &bounds,
+                        &mut items,
+                        &mut initial_bits,
+                    );
+                    items
+                },
+            )
+            .unwrap();
+
+        assert_eq!(items.len(), 2);
+        // Model bounds expanded to cover local origin (z from 0.0 to 7.0 -> center 3.5, half 3.5).
+        assert_eq!(items[0].aabb_center.truncate(), Vec3::new(0.0, 0.0, 3.5));
+        assert_eq!(items[0].aabb_half_extents.truncate(), Vec3::new(1.0, 1.0, 3.5));
+        // Ring bounds remain untouched.
+        assert_eq!(items[1].aabb_center.truncate(), Vec3::new(0.0, 0.0, 6.0));
+        assert_eq!(items[1].aabb_half_extents.truncate(), Vec3::new(1.0, 1.0, 1.0));
     }
 }

@@ -38,7 +38,7 @@ impl InventoryCache {
     }
 }
 
-fn hash_item_state(w: &paragon_core::world::World, id: u32, hasher: &mut DefaultHasher) {
+pub(super) fn hash_item_state(w: &paragon_core::world::World, id: u32, hasher: &mut DefaultHasher) {
     id.hash(hasher);
     let (Some(o), Some(d)) = (w.get(id), w.item(id)) else {
         0u8.hash(hasher);
@@ -136,12 +136,9 @@ pub(super) fn refresh(
     // Party.BackpackSize and BackpackMaxSize (0x0063AEA8, 0x0063AF2B) exclude the plot and copper locations.
     let inventory_up = tree.container.is_some() || tree.full_screens.base() == Screen::Inventory;
     let show_pack = inventory_up || tree.full_screens.base() == Screen::Store;
-    let slots = if show_pack && !fake {
-        w.party_inventory_lists(&mut cache.backpack_ids, inventory_up.then_some(&mut cache.plot_ids))
-    } else {
-        w.backpack_entries(w.party())
-    };
-    tree.backpack = (slots, usize::try_from(w.max_slots(w.party())).unwrap_or(0));
+    let slots = (show_pack && !fake)
+        .then(|| w.party_inventory_lists(&mut cache.backpack_ids, inventory_up.then_some(&mut cache.plot_ids)));
+    tree.refresh_inventory_counts(w, slots);
     if fake {
         cache.backpack = None;
         if tree.backpack_items != *FAKE_BACKPACK {
@@ -348,6 +345,7 @@ static FAKE_CONTAINER: LazyLock<ContainerView> = LazyLock::new(|| {
         id: 1,
         tag: "chest".into(),
         name: "Chest".into(),
+        inventory_count: 2,
         items: vec![item(10, "Shaper's Amulet", "ico_amulet"), item(11, "Belt", "ico_belt")],
         can_add: true,
         has_plot_items: false,

@@ -452,6 +452,10 @@ fn skip_detaches_mapped_actor_before_despawning_cut_figure() {
     assert!(s.app.world().get::<Acting>(s.owner).is_some());
     s.press(KeyMessage::SkipDialog);
     assert!(!s.mode().is_playing());
+    assert_eq!(s.parent(), target);
+    // This stage has no world pass. Run the controller switch that leaves dialogue.
+    crate::conversation::mode_host::begin_frame(s.app.world_mut(), 1.4, 0.1, 0.1);
+    assert!(!s.mode().holds_conversation());
     assert!(s.app.world().get_entity(target).is_err());
     assert!(s.app.world().get_entity(s.owner).is_ok(), "persistent drawing lost");
     assert_eq!(s.parent(), s.root);
@@ -568,9 +572,9 @@ fn line_cut_updates_the_movie_per_speech_action_without_advancing_the_dialogue()
         let dialogue = s.app.world().resource::<Dialogue>();
         #[cfg(feature = "gui")]
         {
-            let view = dialogue.shown(&talks, true, false, 0.).unwrap();
+            let view = dialogue.shown(&talks, false, 0.).unwrap();
             assert_eq!(view.line, "Second cue");
-            assert!(!view.has_voice && !view.ready && view.responses.is_empty());
+            assert!(!view.has_voice && view.responses.is_empty());
         }
         #[cfg(feature = "remote")]
         {

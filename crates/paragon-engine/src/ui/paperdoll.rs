@@ -19,9 +19,9 @@
 //! picture `paperdoll` when it is made (paragon-gui's `Gui::bind_bitmap`, the Ruffle fork's bitmap handle set from
 //! outside, #191), and the render world copies the image into it each frame (`copy_figure`): so the figure is drawn in
 //! the movie's own order, under the text over the window and the movies after it, on either render path. The camera
-//! looks at the figure from the front, turned by the turn buttons and a drag (the messages
-//! `Paperdoll.RotatePaperdoll*`, the paperdoll orientation's `Quat::yaw`). The copy is made again whenever the figure is (an item
-//! equipped changes its meshes).
+//! looks at the figure from the front. The buttons and dragging turn the figure (the messages
+//! `Paperdoll.RotatePaperdoll*`, the paperdoll orientation's `Stage::turn`). The copy is made again whenever the figure
+//! is (an item equipped changes its meshes).
 //!
 //! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched
 //! down 10 degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's
@@ -66,7 +66,10 @@ pub(crate) fn register(app: &mut App) {
                 vfx::wear_paperdoll_effects,
             )
                 .chain()
-                .in_set(crate::frame::InterfacePhase::Views),
+                // The container and the selected camp follower are resolved together before the movie draws.
+                .in_set(crate::frame::InterfaceUpdateSet)
+                .after(crate::frame::InterfacePhase::TreeRefresh)
+                .before(crate::frame::InterfacePhase::Present),
         );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(target).add_systems(
@@ -76,4 +79,10 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(RenderSystems::Queue),
         );
     }
+}
+
+/// Setup (0x007BB890) places the light rig at the paperdoll scene's origin.
+fn scene_lights(rig: &super::portrait::PortraitRig, origin: Vec3) -> [(Vec3, f32, Vec3); 3] {
+    rig.lights
+        .map(|(colour, radius, at)| (crate::coords::to_bevy(origin + at), radius, colour))
 }

@@ -211,29 +211,27 @@ impl Dialogue {
         self.mode.is_playing() && self.mode.stages_line()
     }
 
-    /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with
-    /// their icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that
-    /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses
-    /// 0x00690B70 clears +0x1B4).
+    /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text and the replies currently
+    /// published by `ShowResponses`. `cut_runs_on` is a line cut that does not wait on its voice (PlayUntilVo 0): it
+    /// takes away an empty reply's "(Continue.)" (ShowResponses 0x00690B70 clears +0x1B4).
     #[cfg(feature = "gui")]
     pub fn shown(
         &self,
         talks: &Talks,
-        held: bool,
         cut_runs_on: bool,
         _now: f32,
     ) -> Option<paragon_core::gui::tree::ConversationView> {
         self.mode.shown_line()?;
         let file = self.mode.file()?;
-        let offered = !self.mode.replies().is_empty() && !held;
         let waits = self.mode.continue_waits_for_click(cut_runs_on);
         Some(paragon_core::gui::tree::ConversationView {
             line: talks.npc_text(&self.mode),
+            // PlayLine publishes an empty list. OfferReplies fills it in the same update that
+            // notifies the movie, even after the input system sampled the cut's hold.
             responses: self
                 .mode
                 .replies()
                 .iter()
-                .filter(|_| offered)
                 .filter_map(|r| match r {
                     Reply::Continue => Some(talks.empty_reply(waits)),
                     Reply::Line(i) => file
@@ -241,7 +239,6 @@ impl Dialogue {
                         .map(|l| talks.reply(l.text, l.inline_text.as_deref(), l.icon, waits)),
                 })
                 .collect(),
-            ready: offered,
             has_voice: self.mode.has_voice(),
             voice_over: self.mode.voice_over(),
             picture: if self.mode.slideshow() {

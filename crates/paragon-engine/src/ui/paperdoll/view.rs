@@ -4,7 +4,7 @@ use crate::render::material::character::DaoCharacter;
 use crate::render::vfx::playing::VisualEffect;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
-    ClonedFrom, DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
+    ClonedFrom, DisplayScale, Rig, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
     pose_sitter, reset_to_rest, scaled_figure_size, stand_in_light,
 };
 use crate::world::level::creature_spawn::ClipTree;
@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use paragon_assets::Clip;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::portrait::{FAR, FOV, NEAR, Pose, framing};
+use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 /// The render layer of the copy (the portraits' is 1).
 pub(super) const LAYER: usize = 2;
+/// Origin of the book scene, in game coordinates, apart from the level and the other offscreen scenes.
+const SCENE: Vec3 = Vec3::new(1000.0, 0.0, 0.0);
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
@@ -55,7 +57,6 @@ pub(super) struct Copied {
     pub(super) entity: Entity,
     dressed: bool,
     aimed: bool,
-    materials: Vec<Handle<DaoCharacter>>,
     /// Lowercased bone/node name → cloned entity, used to reset and animate the standard standing pose.
     bones: HashMap<String, Entity>,
     /// Skeleton rest pose copied from the source figure so unkeyed bones never keep an in-world pose.
@@ -63,8 +64,6 @@ pub(super) struct Copied {
     /// Standard standing idle clip (`PAUSE_ROW`, `anim_base` row 1), played on the real clock.
     idle_clip: Option<Arc<Clip>>,
     idle_time: f32,
-    /// Last rig lights applied to `materials`, to avoid dirtying `Assets<DaoCharacter>` every frame.
-    lit: Option<[(Vec3, f32, Vec3); 3]>,
     /// Last gore threshold applied to the copy's character meshes.
     gore: Option<f32>,
     /// Cached `(appearance, unscaled_depth, unscaled_width, race_c)` from `apr_base` and the root `.mmh` bounding box.
@@ -90,12 +89,10 @@ impl View {
                 entity,
                 dressed: true,
                 aimed: false,
-                materials: Vec::new(),
                 bones: HashMap::new(),
                 rest: None,
                 idle_clip: None,
                 idle_time: 0.0,
-                lit: None,
                 gore: None,
                 bounds: None,
                 effect_rows: None,
@@ -163,9 +160,7 @@ pub(super) struct Figures<'w, 's> {
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     children: Query<'w, 's, &'static Children>,
     cloned_from: Query<'w, 's, &'static ClonedFrom>,
-    named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
-    transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     path_materials: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
@@ -248,9 +243,7 @@ pub(super) fn paperdoll(
         objects,
         children,
         cloned_from,
-        named,
         bone_nodes,
-        transforms,
         meshes,
         materials,
         path_materials,
@@ -274,6 +267,7 @@ pub(super) fn paperdoll(
         .bound_size()
         .unwrap_or_else(|| scaled_figure_size(SIZE, display_scale.factor()));
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
+    let view = &mut *view;
     if let Some(made) = view.made.as_mut() {
         if made.size != desired {
             let handle = gamma_target(&mut images, desired.0, desired.1);
@@ -282,6 +276,9 @@ pub(super) fn paperdoll(
                 .entity(made.camera)
                 .insert(bevy::camera::RenderTarget::Image(handle.into()));
             made.size = desired;
+            if let Some(copy) = view.clone.as_mut() {
+                copy.aimed = false;
+            }
         }
     } else {
         let handle = gamma_target(&mut images, desired.0, desired.1);
@@ -307,7 +304,6 @@ pub(super) fn paperdoll(
             size: desired,
         });
     }
-    let view = &mut *view;
     let made = view.made.as_ref().expect("made above");
     // The figure of the member, and whether it is built (every mesh has its material). With no member selected (nobody
     // controlled) or no figure, the window is the camera's clear, not the green of the movie's picture (inferred: the
@@ -345,8 +341,7 @@ pub(super) fn paperdoll(
         if let Some(c) = view.clone.take() {
             despawn_copy(&mut commands, c, &effects);
         }
-        let entity = copy_of(&mut commands, root, &locals);
-        commands.entity(entity).insert(RenderLayers::layer(LAYER));
+        let entity = copy_of(&mut commands, root, LAYER, SCENE, stage.turn());
         view.clone = Some(Copied {
             member,
             source: root,
@@ -354,12 +349,10 @@ pub(super) fn paperdoll(
             entity,
             dressed: false,
             aimed: false,
-            materials: Vec::new(),
             bones: HashMap::new(),
             rest: None,
             idle_clip: None,
             idle_time,
-            lit: None,
             gore: None,
             bounds: None,
             effect_rows: None,
@@ -368,6 +361,13 @@ pub(super) fn paperdoll(
         return;
     }
     let Some(copy) = view.clone.as_mut() else { return };
+    // RefreshPaperCreature (0x007B8600) turns the model itself. A bone's axes depend on the skeleton
+    // and the current pose (the Mabari pelvis points backwards).
+    if let Ok(mut t) = locals.get_mut(copy.entity)
+        && t.rotation != stage.turn()
+    {
+        t.rotation = stage.turn();
+    }
     let entity = table.entity(member);
     let model = entity.and_then(|e| models.get(e).ok());
     let creature = entity.and_then(|e| creatures.get(e).ok());
@@ -376,6 +376,7 @@ pub(super) fn paperdoll(
         let Ok(cloned) = cloned_from.get(copy.entity) else {
             return;
         };
+        let Some(rig) = rig.as_deref() else { return };
         copy.dressed = true;
         info!("paperdoll: copy dressed");
         let parts = Parts {
@@ -392,9 +393,18 @@ pub(super) fn paperdoll(
             copy: copy.entity,
             layer: LAYER,
         };
-        copy.materials = dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |material| {
-            material
-        });
+        let lights = super::scene_lights(rig, SCENE);
+        dress(
+            &mut commands,
+            &parts,
+            &mut characters,
+            &pair,
+            &cloned.0,
+            |mut material| {
+                light(&mut material.params, &lights);
+                material
+            },
+        );
         copy.bones = collect_bones(copy.entity, &children, &bone_nodes);
         copy.rest = rests.get(root).ok().cloned();
         let (appearance, gender) = clip_trees.get(root).ok().map_or_else(
@@ -424,9 +434,7 @@ pub(super) fn paperdoll(
             }
             pose_sitter(clip, copy.idle_time, copy.rest.as_ref(), &copy.bones, &mut locals);
         }
-        return;
-    }
-    if let Some(clip) = &copy.idle_clip {
+    } else if let Some(clip) = &copy.idle_clip {
         let dt = real_time.as_deref().map_or(0.0, Time::delta_secs);
         if clip.length > 0.0 {
             copy.idle_time = (copy.idle_time + dt) % clip.length;
@@ -446,28 +454,10 @@ pub(super) fn paperdoll(
         );
         copy.gore = Some(wanted_gore);
     }
-    // The camera in front of the figure, looking at the middle of its height; the figure's turn (the constructor's 30
-    // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.
-    let pose = Pose {
-        pitch: 0.0,
-        rotation: stage.orientation.yaw(),
-        distance: 0.0,
-        z: 0.0,
-        x: 0.0,
-        light: Pose::DEFAULT.light,
-        expression: 0.0,
-        tint: 1,
-    };
-    let Some(rig) = rig.as_deref() else { return };
-    let Some(a) = aim(copy.entity, &pose, rig, &children, &named, &transforms) else {
-        if !copy.aimed {
-            debug!("paperdoll: no head to aim at yet");
-        }
+    if copy.aimed {
         return;
-    };
-    let origin = transforms
-        .get(copy.entity)
-        .map_or(Vec3::ZERO, GlobalTransform::translation);
+    }
+    copy.aimed = true;
     let who = entity.and_then(|e| kinds.get(e).ok());
     let gender = paragon_core::world::creature::appearance::gender(creature);
     let appearance = model.map_or(0, |m| m.appearance);
@@ -496,7 +486,7 @@ pub(super) fn paperdoll(
         }
     };
     let scale = locals.get(copy.entity).map_or(1.0, |t| t.scale.x);
-    let aspect = SIZE.0 as f32 / SIZE.1 as f32;
+    let aspect = made.size.0 as f32 / made.size.1 as f32;
     let framing = framing(
         apr_height,
         shale,
@@ -508,32 +498,15 @@ pub(super) fn paperdoll(
     );
     // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the
     // camera is `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
-    let centre = origin + a.up * (framing.half + framing.offset);
-    let back = a.direction * PITCH_DEGREES.to_radians().cos() - a.up * PITCH_DEGREES.to_radians().sin();
+    let centre = crate::coords::to_bevy(SCENE) + Vec3::Y * (framing.half + framing.offset);
+    let back = Quat::from_rotation_x(-PITCH_DEGREES.to_radians()) * Vec3::NEG_Z;
     let place = centre + back * framing.distance;
-    if !copy.aimed {
-        copy.aimed = true;
-        info!("paperdoll: camera at {place:?} on {centre:?}, {framing:?}");
+    info!("paperdoll: camera at {place:?} on {centre:?}, {framing:?}");
+    if let Ok(mut t) = rigs.get_mut(made.camera) {
+        *t = Transform::from_translation(place).looking_at(centre, Vec3::Y);
     }
-    let camera_transform = Transform::from_translation(place).looking_at(centre, a.up);
-    if let Ok(mut t) = rigs.get_mut(made.camera)
-        && *t != camera_transform
-    {
-        *t = camera_transform;
-    }
-    let light_transform = Transform::from_translation(centre + a.direction * 2.0 + a.up).looking_at(centre, a.up);
-    if let Ok(mut t) = rigs.get_mut(made.light)
-        && *t != light_transform
-    {
-        *t = light_transform;
-    }
-    if copy.lit != Some(a.lights) {
-        copy.lit = Some(a.lights);
-        for handle in &copy.materials {
-            if let Some(mut material) = characters.get_mut(handle) {
-                light(&mut material.params, &a.lights);
-            }
-        }
+    if let Ok(mut t) = rigs.get_mut(made.light) {
+        *t = Transform::from_translation(centre + Vec3::NEG_Z * 2.0 + Vec3::Y).looking_at(centre, Vec3::Y);
     }
 }
 
@@ -736,6 +709,64 @@ mod tests {
 
         let (p_depth, p_width, p_race_c) = appearance_box_and_race_c(&install, 1);
         assert_eq!((p_depth, p_width, p_race_c), (0.0, 0.0, false));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paperdoll_turns_figure_in_book_scene_and_frames_without_head_or_pelvis_bones() {
+        let dir = std::env::temp_dir().join(format!("paragon-paperdoll-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+
+        let mut rules = paragon_core::world::World::default();
+        let dog = rules.add(ObjectType::Creature, "dog", "dog", 0, paragon_core::math::Vec3::ZERO);
+        let world = rules.ecs_mut();
+        world.init_resource::<View>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<DaoCharacter>>();
+        world.init_resource::<FigureTarget>();
+        world.init_resource::<crate::ui::stage::Stage>();
+        world.insert_resource(crate::world::level::Install(install));
+        world.insert_resource(crate::ui::portrait::PortraitRig {
+            lights: [
+                (Vec3::new(1.0, 0.5, 0.25), 8.0, Vec3::new(1.0, 2.0, 3.0)),
+                (Vec3::ZERO, 0.0, Vec3::ZERO),
+                (Vec3::ZERO, 0.0, Vec3::ZERO),
+            ],
+            cube: String::new(),
+        });
+
+        let material = world.resource_mut::<Assets<DaoCharacter>>().add(base_character());
+        let (_root, _mesh) = spawn_settled_figure(world, dog, material);
+
+        // Frame 1: clone figure into SCENE at stage.turn().
+        world
+            .run_system_once_with(paperdoll, (Some(Screen::Inventory), Some(dog)))
+            .unwrap();
+        let copy_entity = world.resource::<View>().clone.as_ref().expect("copy spawned").entity;
+        let expected_turn = world.resource::<crate::ui::stage::Stage>().turn();
+        let copy_transform = *world.get::<Transform>(copy_entity).expect("copy transform");
+        assert_eq!(copy_transform.translation, SCENE);
+        assert_eq!(copy_transform.rotation, expected_turn);
+
+        // Frame 2: dress, light from SCENE origin, and frame camera without requiring head/pelvis bones.
+        world
+            .run_system_once_with(paperdoll, (Some(Screen::Inventory), Some(dog)))
+            .unwrap();
+        let view = world.resource::<View>();
+        let copy = view.clone.as_ref().expect("copy dressed");
+        assert!(copy.dressed);
+        assert!(copy.aimed);
+        let camera_pos = world
+            .get::<Transform>(view.made.as_ref().expect("camera made").camera)
+            .unwrap()
+            .translation;
+        assert!(
+            camera_pos.z < 0.0 && (camera_pos.x - crate::coords::to_bevy(SCENE).x).abs() < 1e-4,
+            "camera must sit in front (-Z Bevy = +Y game) of SCENE: {camera_pos:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

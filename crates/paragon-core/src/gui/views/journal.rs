@@ -77,8 +77,8 @@ pub struct JournalView {
     pub completed: Vec<QuestView>,
     pub groups: Vec<GroupView>,
     pub codex: Vec<CodexGroupView>,
-    /// The quest `SetActiveQuest` marked.
-    pub active: String,
+    /// `ActivePlot` is read by both maps independently of the Journal's list.
+    pub active: Option<QuestView>,
     /// The conversation history (`Journal.Conversations`), the journal's records as it keeps them (`World`'s
     /// `journal.conversations`, newest first): each line its speaker's name id, its text's id and whether it is the
     /// player's.

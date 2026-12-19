@@ -57,6 +57,11 @@ pub(super) fn deliver(
     let (pending, fogged) = if matches!(name, "minimap" | "map") && started {
         let t = tree.lock();
         let (built, sent) = if name == "minimap" {
+            // HideMinimap cleans up during input. Discard any unsent batch so reopening gets fresh positions.
+            if !t.minimap_open() {
+                map_batch.0 = t.mapview.minimap_batch.serial;
+                return;
+            }
             (&t.mapview.minimap_batch, &mut map_batch.0)
         } else {
             (&t.mapview.map_batch, &mut map_batch.1)

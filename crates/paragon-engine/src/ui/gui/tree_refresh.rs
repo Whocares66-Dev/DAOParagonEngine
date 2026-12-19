@@ -27,6 +27,9 @@ pub(super) use quickbar::quickbars_update;
 /// made, so the quickbar half (`quickbars_update`) follows in the same frame; before the screen pause's default
 /// character, for a change a movie's message made. A movie's message takes those made before it itself (`dispatch`).
 pub(super) fn selection_changed(world: &mut World) {
+    if !world.contains_resource::<SharedRefreshCache>() {
+        world.init_resource::<SharedRefreshCache>();
+    }
     if !rules::has_rules(world) {
         return;
     }
@@ -38,18 +41,29 @@ pub(super) fn selection_changed(world: &mut World) {
 
 /// Selection and slot bindings may have changed since the last frame. Only the pressed slot is
 /// read by ActivateQuickslot, so leave the rest of the party and inventory to the normal refresh.
-pub(super) fn pressed_slot(world: &World, n: u8) {
+pub(super) fn pressed_slot(world: &mut World, n: u8) {
+    if !world.contains_resource::<SharedRefreshCache>() {
+        world.init_resource::<SharedRefreshCache>();
+    }
+    let mut cache = world.resource::<SharedRefreshCache>().0.lock().unwrap();
     let mut tree = world.resource::<SharedTree>().lock();
     let Some(selected) = tree.screens_creature() else {
         return;
     };
+    let install = &world.resource::<Install>().0;
+    let talks = world.resource::<Talks>();
+    cache.sync_talks(talks);
+    cache.sync_install(install);
+    let RefreshCache {
+        slots, items, quickbar, ..
+    } = &mut *cache;
     quickbar::refresh(
         &mut tree,
         rules::rules(world),
-        &world.resource::<Install>().0,
-        world.resource::<Talks>(),
+        install,
+        talks,
         selected,
-        (&mut HashMap::new(), &mut ItemCache::default()),
+        (slots, items, quickbar),
         Some(usize::from(n.saturating_sub(1))),
     );
 }
@@ -65,6 +79,11 @@ pub(super) struct Refreshed {
     newly_acquired: Option<Vec<paragon_core::gui::tree::ItemView>>,
 }
 
+/// Shared refresh cache stored in the world so both [`refresh_tree`] (read-only `&World`) and
+/// [`pressed_slot`] (invoked on quickbar keypress) reuse the same ability, item, and quickbar caches.
+#[derive(Resource, Default)]
+pub(super) struct SharedRefreshCache(std::sync::Mutex<RefreshCache>);
+
 #[derive(Default)]
 pub(super) struct RefreshCache {
     install: Option<std::sync::Arc<paragon_assets::Index>>,
@@ -73,6 +92,7 @@ pub(super) struct RefreshCache {
     items: ItemCache,
     inventory: inventory::InventoryCache,
     party: party::PartyViewCache,
+    quickbar: quickbar::QuickbarCache,
     text: text::TalkStrings,
 }
 
@@ -84,6 +104,7 @@ impl RefreshCache {
         self.items = ItemCache::default();
         self.inventory.invalidate_localized();
         self.party.clear();
+        self.quickbar.invalidate();
     }
 
     fn sync_talks(&mut self, talks: &Talks) -> bool {
@@ -116,16 +137,16 @@ pub(super) fn refresh_tree(
     install: Res<Install>,
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
-    (dialogue, held): (
-        Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-        Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
-    ),
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     time: Option<Res<Time<crate::frame::Frame>>>,
     load_screen: Res<crate::ui::loadscreen::LoadScreen>,
     under_cursor: Option<Res<crate::input::controls::UnderCursor>>,
-    mut cache: Local<RefreshCache>,
+    shared_cache: Option<Res<SharedRefreshCache>>,
+    mut local_cache: Local<RefreshCache>,
 ) -> Refreshed {
+    let mut guard = shared_cache.as_deref().map(|shared| shared.0.lock().unwrap());
+    let cache = guard.as_deref_mut().unwrap_or(&mut *local_cache);
     cache.sync_talks(&talks);
     cache.sync_install(&install.0);
     let RefreshCache {
@@ -134,9 +155,10 @@ pub(super) fn refresh_tree(
         items,
         inventory,
         party,
+        quickbar,
         text,
         ..
-    } = &mut *cache;
+    } = cache;
     let gui = &crate::settings::Settings::in_world(world).gui;
     let w = rules::rules(world);
     let mut tree = tree.lock();
@@ -206,7 +228,14 @@ pub(super) fn refresh_tree(
     // 0x0068DDD0 takes the frame timer's step from `CClientExoApp::FrameUpdate` 0x005D7560), which a pause does not
     // stop and the time scale does not stretch.
     let now = time.as_deref().map_or(0.0, Time::elapsed_secs);
-    tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, now);
+    tree.conversation = dialogue.shown(&talks, cut_runs_on, now).or_else(|| {
+        // Keep the letterbox while the last shot waits for GameModeDialog::Leave.
+        cutscenes
+            .playing
+            .as_ref()
+            .filter(|p| p.is_line_cut())
+            .map(|_| default())
+    });
     // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
     // ready flag, whatever the two now hold.
     for _ in responses_shown.read() {
@@ -246,7 +275,15 @@ pub(super) fn refresh_tree(
 
     let selected = party::refresh(&mut tree, w, &install.0, &talks, &portraits, party, text, items);
     tree.gui_highlights = w.interface().gui_highlights;
-    quickbar::refresh(&mut tree, w, &install.0, &talks, selected, (slots, items), None);
+    quickbar::refresh(
+        &mut tree,
+        w,
+        &install.0,
+        &talks,
+        selected,
+        (slots, items, quickbar),
+        None,
+    );
     Refreshed {
         world_map,
         loading_closed,
@@ -367,7 +404,6 @@ mod tests {
             .insert_resource(Talks::default())
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
-            .init_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
             .init_resource::<crate::conversation::cutscene::Cutscenes>()
             .init_resource::<LoadScreen>()
             .init_resource::<Time<crate::frame::Frame>>()
@@ -429,5 +465,54 @@ mod tests {
         assert!(cache.slots.is_empty());
         assert!(cache.area_names.0.is_empty());
         assert!(cache.area_names.1.is_empty());
+    }
+
+    #[test]
+    fn pressed_slot_reuses_shared_refresh_cache() {
+        use paragon_core::gui::quickbar::QuickSlot;
+
+        let mut world = World::new();
+        let mut w = paragon_core::world::World::default();
+        let hero = w.hero();
+        w.interface_mut()
+            .quickbars
+            .entry(hero)
+            .or_default()
+            .slots
+            .insert((0, 0), QuickSlot::ability(42));
+        rules::rules_into(&mut world, w);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.members.push(default());
+            t.members[0].id = hero;
+        }
+        world.insert_resource(tree.clone());
+        world.insert_resource(Install(crate::test_support::empty_install()));
+        world.insert_resource(Talks::default());
+        world.init_resource::<SharedRefreshCache>();
+
+        // Pre-populate the shared slot cache as `refresh_tree` does; `pressed_slot` must reuse it.
+        {
+            let mut cache = world.resource::<SharedRefreshCache>().0.lock().unwrap();
+            cache.sync_install(&world.resource::<Install>().0);
+            cache.slots.insert(
+                42,
+                Slot {
+                    ability: 42,
+                    name: "Cached Ability".into(),
+                    icon: "cached_icon".into(),
+                    ..Slot::default()
+                },
+            );
+        }
+
+        pressed_slot(&mut world, 1);
+        let t = tree.lock();
+        assert_eq!(t.slots[0].ability, 42);
+        assert_eq!(t.slots[0].name, "Cached Ability");
+        assert_eq!(t.slots[0].icon, "cached_icon");
     }
 }

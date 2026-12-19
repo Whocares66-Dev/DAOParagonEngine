@@ -1,6 +1,5 @@
 //! Figure framing and the portrait lighting rig.
 
-use super::Aim;
 use crate::render::frame_space::sanitize_authored_rgb;
 use crate::render::material::{character::DaoCharacterParams, static_mesh::PointLight};
 use crate::transforms::head_transform;
@@ -105,63 +104,6 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
         .unwrap_or_default();
     info!("portrait: the rig's figure lights {lights:?}, the probe's cube {cube:?}");
     commands.insert_resource(PortraitRig { lights, cube });
-}
-
-pub(crate) fn aim(
-    root: Entity,
-    pose: &Pose,
-    rig: &PortraitRig,
-    children: &Query<&Children>,
-    named: &Query<(&Name, &GlobalTransform)>,
-    transforms: &Query<&GlobalTransform>,
-) -> Option<Aim> {
-    // A node of the figure by its name, in any case.
-    let node = |name: &str| {
-        children.iter_descendants(root).find_map(|d| {
-            named
-                .get(d)
-                .ok()
-                .filter(|(n, _)| n.as_str().eq_ignore_ascii_case(name))
-                .map(|(_, t)| *t)
-        })
-    };
-    let head = node("head")?;
-    // The figure's axes (the game's: +z up), in the world; its front is where its eyes look (the "eyeLookAt" node is
-    // before the face), else its body's +y.
-    let rotation = transforms.get(root).ok()?.rotation();
-    let up = rotation * Vec3::Z;
-    let eyes = node("eyeLookAt").map(|t| t.translation());
-    let flat = |v: Vec3| (v - up * v.dot(up)).try_normalize();
-    let forward = eyes
-        .and_then(|e| flat(e - head.translation()))
-        .or_else(|| flat(rotation * Vec3::Y))?;
-    // The figure faces as its body does: its pelvis node's own +Z (the nodes' axes are the loader's; the pelvis turns
-    // with the body in an animation, which the walker's own turn does not show), else the creature's +y. (PlaceCamera
-    // reads only the head node's place; the clone it turns is in the pose of its own.)
-    let pelvis = node("pelvis").map(|t| t.rotation());
-    let face = pelvis.and_then(|r| flat(r * Vec3::Z)).unwrap_or(forward);
-    let right = face.cross(up).normalize_or_zero();
-    // The engine's camera (PlaceCamera, as DAOTurnBased read it in the exe): 10 degrees of view, so three times the
-    // table's distance from the head node; the clone is turned by the rotation (the camera goes round it the other way)
-    // and the camera pitched; the Z and X adjusts move the camera and its aim together, in metres, up and right.
-    let origin = transforms.get(root).map_or(Vec3::ZERO, GlobalTransform::translation);
-    let turn = Quat::from_axis_angle(up, pose.rotation.to_radians());
-    let direction = turn * Quat::from_axis_angle(right, pose.pitch.to_radians()) * face;
-    Some(Aim {
-        direction,
-        up,
-        // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its
-        // origin where the clone stands; the camera goes round the figure here instead of the figure round, so the
-        // lights go with it.
-        lights: rig.lights.map(|(colour, radius, at)| {
-            let scene = pose.light.glam() + at;
-            (
-                origin + turn * (face * scene.y + right * scene.x + up * scene.z),
-                radius,
-                colour,
-            )
-        }),
-    })
 }
 
 #[cfg(test)]

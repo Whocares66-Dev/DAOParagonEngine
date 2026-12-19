@@ -210,8 +210,7 @@ impl SharedMapBatches {
     /// is shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host
     /// holds the batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD
     /// closed) the icons keep following their creatures, where the exe's stay and catch up over the first batches after.
-    /// The Minimap scene's other gate, the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor
-    /// and never cleared.
+    /// The host checks `GUI.MinimapOpen` (+0x148, 0x00610E2B) before adding the minimap's step to this shared timer.
     /// Each delivered batch has its own serial, even when its contents repeat.
     /// A reloaded movie can receive its area tokens several frames after the first batch.
     pub fn update(&mut self, dt: f32, minimap: bool, build: impl FnOnce(f32) -> Built) -> Option<Built> {

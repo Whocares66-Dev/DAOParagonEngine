@@ -835,8 +835,6 @@ mod playback {
             if self.hid {
                 return;
             }
-            self.held = [false; 3];
-            self.double = [false; 3];
             self.last_hit = None;
             for call in pointer::hide_movie(true) {
                 match call {
@@ -1347,11 +1345,7 @@ mod tests {
             movie.last_hit = Some(((2, 3), true));
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.hid && movie.gui.is_some());
-            assert_eq!(
-                (movie.held, movie.double, movie.last_hit),
-                ([false; 3], [false; 3], None)
-            );
-            movie.held[0] = true;
+            assert_eq!((movie.held, movie.double, movie.last_hit), ([true; 3], [true; 3], None));
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.held[0]);
             assert_eq!(scene(&mut movie, Some(true)), Scene::Open);

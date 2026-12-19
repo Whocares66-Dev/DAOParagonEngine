@@ -331,11 +331,11 @@ fn on_show_0x007169d0_then_show_book_contents_shows_them() {
     assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));
 }
 
-/// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen,
-/// at 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and
-/// kept, so each show is a fresh movie. The main interface's seven are hidden and kept.
+/// `GameModeDialog::Leave` calls CloseSlideshow (0x00610890) and CloseConversation (0x00610870).
+/// Both calls use CloseScene (slot +0x38).
 #[test]
-fn the_conversation_is_closed_on_its_show_not_kept() {
+fn leaving_dialogue_closes_both_dialogue_movies() {
+    assert!(!hidden_not_closed("slideshow"));
     assert!(!hidden_not_closed("conversation"));
     assert!(HUD_MOVIES.iter().all(|m| hidden_not_closed(m)));
 }
@@ -680,13 +680,6 @@ fn show_slideshow_0x00610880_reports_scene_0x30_not_4() {
     assert!(!up.iter().any(|&(id, _)| id == scenes::CONVERSATION));
 }
 
-/// 0x00610880 goes through `ShowScene` (slot +0x34), whose scenes are hidden, not closed: the slideshow's movie is
-/// kept.
-#[test]
-fn show_slideshow_0x00610880_shows_a_scene_hidden_not_closed() {
-    assert!(hidden_not_closed("slideshow"));
-}
-
 /// Slot 0x90 (0x00610880) is the forced conversation's alone: an unforced one takes slot 0x88's `ShowScene(4)`, the
 /// Conversation scene, and no slideshow.
 #[test]
@@ -697,18 +690,6 @@ fn show_slideshow_0x00610880_is_not_shown_for_an_unforced_conversation() {
     let up = t.scenes_up();
     assert!(up.contains(&(scenes::CONVERSATION, false)));
     assert!(!up.iter().any(|&(id, _)| id == scenes::SLIDESHOW));
-}
-
-/// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the
-/// conversation is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven
-/// are.
-#[test]
-fn close_conversation_0x00610870_closes_rather_than_hides() {
-    assert!(!hidden_not_closed("conversation"));
-    assert!(hidden_not_closed("slideshow"));
-    for name in HUD_MOVIES {
-        assert!(hidden_not_closed(name), "{name}");
-    }
 }
 
 /// `OnGameModeChanged` (0x0060BC60) run on an interface in `mode` with the screens as given: the HUD and whether it

@@ -240,7 +240,7 @@ mod platform {
     struct MemoryStatusEx {
         dw_length: u32,
         _dw_memory_load: u32,
-        ull_total_phys: u64,
+        _ull_total_phys: u64,
         ull_avail_phys: u64,
         _rest: [u64; 5],
     }
@@ -296,20 +296,21 @@ mod platform {
     }
 
     pub(super) fn system_ram_bytes() -> Option<(u64, u64)> {
+        let total = paragon_assets::cache::system_ram_bytes()?;
         let mut status = MemoryStatusEx {
             dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
             _dw_memory_load: 0,
-            ull_total_phys: 0,
+            _ull_total_phys: 0,
             ull_avail_phys: 0,
             _rest: [0; 5],
         };
         // SAFETY: `status.dw_length` is initialized to the exact size of `MEMORYSTATUSEX`.
         let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
-        if ok == 0 || status.ull_total_phys == 0 {
+        if ok == 0 {
             return None;
         }
-        let used = status.ull_total_phys.saturating_sub(status.ull_avail_phys);
-        Some((used, status.ull_total_phys))
+        let used = total.saturating_sub(status.ull_avail_phys);
+        Some((used, total))
     }
 
     pub(super) fn process_cpu_seconds() -> Option<f64> {
@@ -383,22 +384,17 @@ mod platform {
     }
 
     pub(super) fn system_ram_bytes() -> Option<(u64, u64)> {
+        let total = paragon_assets::cache::system_ram_bytes()?;
         let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let mut total_kb: Option<u64> = None;
-        let mut avail_kb: Option<u64> = None;
-        for line in meminfo.lines() {
-            if let Some(rest) = line.strip_prefix("MemTotal:") {
-                total_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
-            } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-                avail_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok());
-            }
-            if total_kb.is_some() && avail_kb.is_some() {
-                break;
-            }
-        }
-        let total = total_kb?.saturating_mul(1024);
-        let avail = avail_kb?.saturating_mul(1024);
-        (total > 0).then_some((total.saturating_sub(avail), total))
+        let avail_kb: u64 = meminfo.lines().find_map(|line| {
+            line.strip_prefix("MemAvailable:")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })?;
+        let avail = avail_kb.saturating_mul(1024);
+        Some((total.saturating_sub(avail), total))
     }
 
     pub(super) fn process_cpu_seconds() -> Option<f64> {

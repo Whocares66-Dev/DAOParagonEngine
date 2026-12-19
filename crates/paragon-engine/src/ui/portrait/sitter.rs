@@ -1,6 +1,6 @@
 //! Preparing a portrait's subject and posing the offscreen figure.
 
-use super::{LAYER, PAPERDOLL, Rig};
+use super::{PAPERDOLL, Rig};
 use crate::render::material::character::{DaoCharacter, FaceHead};
 use crate::world::level::figures::Paperdoll;
 use bevy::camera::visibility::RenderLayers;
@@ -107,11 +107,16 @@ fn sitter_look_inner(
 #[derive(Component)]
 pub(crate) struct ClonedFrom(pub(crate) bevy::ecs::entity::EntityHashMap<Entity>);
 
-/// A copy of a figure for the book's paperdoll (gui::paperdoll.rs): its meshes, bones and materials, none of what moves
-/// it (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
-pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
+/// Copy the figure's meshes, bones and materials into the paperdoll scene, without its animation
+/// player, look-at or script object. Only the scale carries over from the world transform.
+pub(crate) fn copy_of(
+    commands: &mut Commands,
+    root: Entity,
+    layer: usize,
+    translation: Vec3,
+    rotation: Quat,
+) -> Entity {
     let clone = commands.spawn_empty().id();
-    let at = locals.get(root).map_or(Transform::IDENTITY, |t| *t);
     commands.queue(move |world: &mut World| {
         use bevy::ecs::entity::{EntityCloner, EntityHashMap, EntityMapper};
 
@@ -186,14 +191,16 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
                 }
             }
         }
+        let scale = world.get::<Transform>(root).map_or(Vec3::ONE, |t| t.scale);
         if let Ok(mut entity) = world.get_entity_mut(clone) {
             entity.insert((
                 Transform {
-                    translation: at.translation + Vec3::new(1000.0, 0.0, 0.0),
-                    ..at
+                    translation,
+                    rotation,
+                    scale,
                 },
                 Visibility::Inherited,
-                RenderLayers::layer(LAYER),
+                RenderLayers::layer(layer),
                 ClonedFrom(map),
             ));
         }
