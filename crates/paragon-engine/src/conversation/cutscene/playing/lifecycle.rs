@@ -212,7 +212,8 @@ impl Playing {
             // 0x00A3C530), where the frame's other callers of `rand` find it.
             let random = std::cell::Cell::new(*world.random());
             let grid = crate::movement::walk::shown_grid_in(world.ecs());
-            let times = self.step_to(t, before, step.play_all, &random, grid);
+            let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
+            let times = self.step_to(t, before, step.play_all, &random, grid, ground);
             *world.random_mut() = random.get();
             self.start_actions_at(step.play_all, &times, before);
         }

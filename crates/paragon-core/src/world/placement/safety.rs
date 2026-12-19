@@ -2,6 +2,8 @@
 
 use super::{ControllerState, MOVER_MARGIN, Placed};
 use crate::ai::movement::path_search::Mover;
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::math::{TOLERANCE, Vec2, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -363,20 +365,86 @@ pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: V
     };
     // Overlap is a yes/no query. Stop at the level geometry or the first blocking controller.
     let others = controllers_from(world, tables, mobile_creatures(world, area), Some(object));
-    capsule_overlaps(tables, mover, others)
+    capsule_overlaps(&WorldScene(world, tables), mover, others)
+}
+
+/// Physics scene queries needed by [`super::snap_ground`] and [`capsule_overlaps`].
+pub trait PlacementScene {
+    fn ground_height(&self, _at: Vec3) -> Option<f32> {
+        None
+    }
+    fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
+    fn controllers_overlap(&self, _a: Placed, _b: Placed) -> Option<bool> {
+        None
+    }
+    fn nearest_free(
+        &self,
+        _grid: Option<&WalkGrid>,
+        _at: Vec3,
+        _dir: Vec2,
+        _reach: f32,
+        _probe: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        None
+    }
+    fn get_safe_location(
+        &self,
+        _grid: Option<&WalkGrid>,
+        _at: Vec3,
+        _ask: SafeLocationAsk,
+        _probe: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        None
+    }
+}
+
+/// Adapts `(world, tables)` as a [`PlacementScene`] for rules-side snapping and overlap checks.
+pub struct WorldScene<'a>(pub &'a World, pub &'a dyn Data);
+
+impl PlacementScene for WorldScene<'_> {
+    fn ground_height(&self, at: Vec3) -> Option<f32> {
+        self.1.ground_height(self.0, at)
+    }
+    fn capsule_overlaps(&self, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        self.1.capsule_overlaps(self.0, feet, radius, height, above)
+    }
+    fn controllers_overlap(&self, a: Placed, b: Placed) -> Option<bool> {
+        self.1.controllers_overlap(a, b)
+    }
+    fn nearest_free(
+        &self,
+        grid: Option<&WalkGrid>,
+        at: Vec3,
+        dir: Vec2,
+        reach: f32,
+        probe: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        self.1.nearest_free(self.0, grid, at, dir, reach, probe)
+    }
+    fn get_safe_location(
+        &self,
+        grid: Option<&WalkGrid>,
+        at: Vec3,
+        ask: SafeLocationAsk,
+        probe: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        self.1.get_safe_location(self.0, grid, at, ask, probe)
+    }
 }
 
 /// Test a placed capsule against the level and the supplied other controllers.
-pub fn capsule_overlaps(tables: &dyn Data, mover: Placed, others: impl IntoIterator<Item = Placed>) -> bool {
+pub fn capsule_overlaps(scene: &dyn PlacementScene, mover: Placed, others: impl IntoIterator<Item = Placed>) -> bool {
     let Placed { controller, feet } = mover;
-    if tables
+    if scene
         .capsule_overlaps(feet, controller.radius, controller.height, controller.above)
         .unwrap_or(false)
     {
         return true;
     }
     others.into_iter().any(|other| {
-        tables
+        scene
             .controllers_overlap(mover, other)
             .unwrap_or_else(|| controller.overlaps(feet, &other.controller, other.feet))
     })

@@ -1,4 +1,4 @@
-//! Scene loading, active-scene access, and static actors.
+//! Scene loading and static actors.
 
 use super::placeables::{AddedPlaceable, Prop};
 use super::rooms::{RoomLists, room_visibility};
@@ -45,29 +45,6 @@ pub struct GroundScene {
 #[derive(Resource, Clone)]
 pub struct Ground(pub Arc<GroundScene>);
 
-/// The scene of the area shown, for the script host (a `Data` is made in many places).
-static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
-
-/// The scene of the area shown: every area has one (`CCArea::CCArea` 0x00688CB0 calls `EclipseGame::CreateScene`
-/// 0x0040AE60 at 0x006892AE), holding its level's static physics where it has some and its placeables' shapes. The
-/// rays that meet what is there are cast through it whatever it holds: the eye-to-eye ray and the line of sight
-/// (`CCArea::IsSegmentClear` 0x0067C530, `CCArea::LineOfSight` 0x0067C3F0, mask 0x24), the camera's pull-in
-/// (`CameraRig` 0x006C3710), the cursor's pick (`CastCursorRay` 0x0070B590) and a sound's occlusion
-/// (`SoundOcclusionCache::Query` 0x00A2C700), and every other query of the game: the walk, the ground's height, the
-/// creatures' controllers and their snap (`World::CurrentScene` 0x00648B30 has no other). On a level with no static
-/// physics a placeable alone blocks them, and nothing is under a creature: GroundHeight keeps the height asked at.
-pub fn current() -> Option<Ground> {
-    CURRENT.read().ok().and_then(|g| g.clone())
-}
-
-/// Clears [`current`], dropping the active scene on area teardown so a torn-down area's collision scene does not stay
-/// pinned globally.
-pub(crate) fn clear_current() {
-    if let Ok(mut current) = CURRENT.write() {
-        *current = None;
-    }
-}
-
 /// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once
 /// (the exe is called per tree as it is placed, 0x005CC005, every tree of an area with the one scene): whether the
 /// trees' actors were made in `scene`. Nothing is made and false is answered with no scene (0x00531E96) and where the
@@ -96,22 +73,13 @@ pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[TreeActor]) -> b
 impl Ground {
     /// The scene of a level: its static physics (its `.arl`'s, else its `.opf`) where it has readable shapes, else none
     /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
-    /// ([`super::placeable_shapes`]). Replaces [`current`].
+    /// ([`super::placeable_shapes`]).
     pub fn read(install: &Arc<Index>, level: &str) -> Self {
         Self::read_with_collision(install, level, std::env::var_os("PARAGON_NO_GROUND").is_none())
     }
 
-    /// Publishes this scene as [`current`].
-    pub(crate) fn activate(&self) {
-        if let Ok(mut current) = CURRENT.write() {
-            *current = Some(self.clone());
-        }
-    }
-
     pub(crate) fn read_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
-        let ground = Self::scene_with_collision_arl(install, level, collision_enabled, None, None);
-        ground.activate();
-        ground
+        Self::scene_with_collision_arl(install, level, collision_enabled, None, None)
     }
 
     /// Whether this is another scene than the one `seen` held (none at first), `seen` holding this one after: a
@@ -127,10 +95,9 @@ impl Ground {
         new
     }
 
-    /// Pure CPU/IO build of a level's static physics and room visibility graph without publishing it as [`current`],
-    /// optionally reusing already-read `<level>.arl` bytes and its parsed navigation grid/`EnvStatPhysData` so `.arl`
-    /// is parsed only once. Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`]
-    /// on the main thread when the scene takes over.
+    /// Pure CPU/IO build of a level's static physics and room visibility graph, optionally reusing already-read
+    /// `<level>.arl` bytes and its parsed navigation grid/`EnvStatPhysData` so `.arl` is parsed only once. Safe to run
+    /// off the main thread during `BackgroundPrep`.
     pub(crate) fn scene_with_collision_arl(
         install: &Arc<Index>,
         level: &str,

@@ -1,6 +1,5 @@
 //! The level's grid read, its overlay drawn, and the route of a click.
 
-use crate::movement::ground::current;
 use crate::movement::walk::LevelGrid;
 use crate::movement::walkgrid::SceneOf;
 use crate::scripting::rules;
@@ -44,10 +43,6 @@ pub(crate) struct PreparedWalkGrid {
     pub(crate) grid: Option<WalkGrid>,
 }
 
-/// Holds a background-parsed walk grid until the load swap installs it into ECS.
-#[derive(Resource, Default)]
-pub(crate) struct PreparsedWalkGrid(pub(crate) Option<PreparedWalkGrid>);
-
 /// Parse a layout once for both navigation and collision before replacing the live level.
 /// Only a successfully parsed cinematic layout may omit its walk grid.
 pub(crate) fn prepare_grid(
@@ -74,18 +69,18 @@ pub(crate) fn prepare_grid(
 }
 
 pub fn read_grid(
+    In(prepared): In<Option<PreparedWalkGrid>>,
     mut commands: Commands,
     mut route: ResMut<Route>,
     settings: Option<Res<crate::settings::Settings>>,
     install: Res<Install>,
     level: Res<LevelName>,
     trees: Option<Res<crate::render::trees::TreeActors>>,
-    mut preparsed: Option<ResMut<PreparsedWalkGrid>>,
     roots: Query<Entity, With<crate::world::level::LevelRoot>>,
     overlays: Query<Entity, With<Overlay>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+) -> bool {
     use crate::movement::ground::{Ground, attach_to_physics_scene};
 
     let _phase = paragon_assets::profile::phase("read_grid (self)");
@@ -93,19 +88,13 @@ pub fn read_grid(
         commands.entity(entity).try_despawn();
     }
     let collision_enabled = settings.as_ref().is_none_or(|s| !s.no_ground);
-    let prepared = preparsed.as_mut().and_then(|slot| {
-        slot.0
-            .as_ref()
-            .is_some_and(|p| p.level.eq_ignore_ascii_case(&level.0))
-            .then(|| slot.0.take())
-            .flatten()
-    });
+    let prepared = prepared.filter(|p| p.level.eq_ignore_ascii_case(&level.0));
+    let used = prepared.is_some();
     // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
     // The area's one scene, its static physics in it or not.
     let (ground, grid) = if let Some(prepared) = prepared {
-        prepared.ground.activate();
         (prepared.ground, prepared.grid)
     } else {
         let ground = Ground::read_with_collision(&install.0, &level.0, collision_enabled);
@@ -122,10 +111,10 @@ pub fn read_grid(
     if let Some(trees) = &trees {
         attach_to_physics_scene(Some(&ground), &trees.0);
     }
-    commands.insert_resource(ground);
     let Some(grid) = grid else {
+        commands.insert_resource(ground);
         commands.insert_resource(LevelGrid(None));
-        return;
+        return used;
     };
     info!(
         "walk grid: {} x {} cells of {} m, {} walkable; coarse levels {:?}",
@@ -171,11 +160,10 @@ pub fn read_grid(
     // a look without clicking.
     if let Some([x1, y1, x2, y2]) = settings.as_ref().and_then(|s| s.startup.route) {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        let ground = current();
         if let Some(path) = grid.find_path(
             from.core(),
             to.core(),
-            Some(&SceneOf(ground.as_ref())),
+            Some(&SceneOf(Some(&ground))),
             &mut paragon_core::random::Randoms::default(),
         ) {
             let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -185,7 +173,9 @@ pub fn read_grid(
             warn!("no route {from:?} to {to:?}");
         }
     }
+    commands.insert_resource(ground);
     commands.insert_resource(LevelGrid(Some(grid)));
+    used
 }
 
 /// The overlay's cells made again from the world's grid of the area shown whenever the overlay is visible and either
@@ -307,7 +297,14 @@ fn overlay_mesh(grid: &WalkGrid) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query<&mut Visibility, With<Overlay>>) {
+pub(super) fn toggle_overlay(
+    keys: Res<ButtonInput<KeyCode>>,
+    input: Option<Res<paragon_core::input::InputState>>,
+    mut overlay: Query<&mut Visibility, With<Overlay>>,
+) {
+    if input.is_some_and(|i| i.modes.is_pushed(paragon_core::input::tables::Group::GUITextInput)) {
+        return;
+    }
     // Control with it: the game binds F3 alone to SelectPartyMember3 (keymap.gda), Paragon's own key must not take it.
     if keys.just_pressed(KeyCode::F3) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
         for mut shown in &mut overlay {
@@ -348,6 +345,7 @@ fn preview_route(
     In(at): In<Vec3>,
     grids: Option<Res<AreaGrids>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut walkers: Query<(&Transform, &mut Walker), LocalWalker>,
     mut random: ResMut<paragon_core::random::Randoms>,
     mut route: ResMut<Route>,
@@ -355,13 +353,13 @@ fn preview_route(
     let Some(grid) = crate::movement::walk::grid_for_area_opt(grids.as_deref(), shown.as_deref()) else {
         return;
     };
+    let ground = ground.as_deref();
     let hit = at.truncate();
     if let Ok((place, mut walker)) = walkers.single_mut() {
-        let ground = current();
         if let Some(path) = grid.find_path(
             place.translation.truncate().core(),
             hit.core(),
-            Some(&SceneOf(ground.as_ref())),
+            Some(&SceneOf(ground)),
             &mut random,
         ) {
             route.path.clear();
@@ -382,12 +380,7 @@ fn preview_route(
             info!("route from {hit:?}");
         }
         Some(start) => {
-            if let Some(path) = grid.find_path(
-                start.core(),
-                hit.core(),
-                Some(&SceneOf(current().as_ref())),
-                &mut random,
-            ) {
+            if let Some(path) = grid.find_path(start.core(), hit.core(), Some(&SceneOf(ground)), &mut random) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
                 route.path.clear();
@@ -587,5 +580,47 @@ mod tests {
             Visibility::Hidden
         );
         assert!(app.world().entity(entity).get::<Mesh3d>().is_none());
+    }
+
+    #[test]
+    fn ctrl_f3_does_not_toggle_overlay_while_text_input_has_focus() {
+        use paragon_core::input::{InputState, tables::Group};
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.add_systems(Update, toggle_overlay);
+        let entity = app.world_mut().spawn((Overlay, Visibility::Hidden)).id();
+
+        app.world_mut()
+            .resource_mut::<InputState>()
+            .modes
+            .push(Group::GUITextInput);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(KeyCode::F3);
+        }
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        assert_eq!(
+            *app.world().entity(entity).get::<Visibility>().unwrap(),
+            Visibility::Hidden
+        );
+
+        app.world_mut()
+            .resource_mut::<InputState>()
+            .modes
+            .pop(Group::GUITextInput);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(KeyCode::F3);
+        }
+        app.update();
+        assert_eq!(
+            *app.world().entity(entity).get::<Visibility>().unwrap(),
+            Visibility::Visible
+        );
     }
 }

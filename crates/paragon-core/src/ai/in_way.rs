@@ -455,7 +455,9 @@ fn push(
         reachable: false,
         snap: true,
     };
-    let Some(placement::SafeSearch::Found(found)) = game.tables.get_safe_location(grid, spot, ask, &probe_b) else {
+    let Some(placement::SafeSearch::Found(found)) =
+        game.tables.get_safe_location(game.world, grid, spot, ask, &probe_b)
+    else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6

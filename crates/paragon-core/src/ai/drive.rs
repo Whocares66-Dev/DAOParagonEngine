@@ -364,7 +364,6 @@ mod tests {
         w.party_state_mut().selection.put(&[c]);
 
         let mut host = Bare::default();
-        assert!(!host.strafes);
         let mut live = DataArrays::default();
         live.set_flag(FLAG_REFRESHED, 1);
         live.set_float(HEADING, 0.0);

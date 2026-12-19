@@ -349,6 +349,9 @@ mod tests {
         // A drawing's object and an object's drawings (scripting/objects.rs).
         ("Draws", Home::Relationship),
         ("Drawings", Home::Relationship),
+        // A room mesh's room node and a room node's meshes (world/rooms.rs).
+        ("RoomMember", Home::Relationship),
+        ("RoomMembers", Home::Relationship),
         ("VisualEffect", Home::Own),
         ("TrailRibbon", Home::Own),
         // A party picker clone's held crust effect (picker_stage.rs): placed on the clone's hooks and taken away by

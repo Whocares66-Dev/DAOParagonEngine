@@ -2,10 +2,10 @@
 
 mod spawn;
 
+pub(super) use spawn::redraw_character;
 pub use spawn::spawn_character;
 
 use super::drawing::DrawBatch;
-use super::redraw::Redraw;
 use super::{Install, LevelRoot};
 use crate::scripting::performer::{Performer, Stance};
 use bevy::ecs::system::SystemParam;
@@ -132,8 +132,6 @@ pub struct HeroDraw<'w, 's> {
     batch: DrawBatch<'w, 's>,
     install: Res<'w, Install>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
-    /// The hero's entity where it is drawn again (`redraw_hero`).
-    redraw: Option<Res<'w, Redraw>>,
     drawn: Query<
         'w,
         's,

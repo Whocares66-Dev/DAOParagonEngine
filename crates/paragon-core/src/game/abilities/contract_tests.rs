@@ -979,7 +979,7 @@ pub(super) struct SightOf {
 }
 
 impl Data for SightOf {
-    fn attack_line_of_sight(&self, _: Vec3, _: Vec3, ignore: u32, end: Vec3, _: u32) -> Option<bool> {
+    fn attack_line_of_sight(&self, _: &World, _: Vec3, _: Vec3, ignore: u32, end: Vec3, _: u32) -> Option<bool> {
         Some(ignore == self.ignore && end == self.end)
     }
 }

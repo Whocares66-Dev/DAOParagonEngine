@@ -7,6 +7,7 @@ use crate::world::level::drawing::{BodyOptions, build_creature_body};
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::redraw::{HeroDrawnFrom, keep_through_redress};
 use crate::world::level::{ShownArea, StartAt};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -27,20 +28,41 @@ fn loaded_stand(w: &paragon_core::world::World, hero: u32, area: u32) -> Option<
     Some((place.position, place.facing()))
 }
 
+#[derive(SystemParam)]
+pub struct HeroSpawnParams<'w, 's> {
+    params: ParamSet<'w, 's, (&'w World, Option<HeroDraw<'w, 's>>)>,
+    hero: Option<Res<'w, ActiveHero>>,
+    shown: Option<Res<'w, ShownArea>>,
+    grids: Option<Res<'w, AreaGrids>>,
+    start_at: Option<Res<'w, StartAt>>,
+    settings: Option<Res<'w, crate::settings::Settings>>,
+    ground: Option<Res<'w, Ground>>,
+}
+
 /// A creature to walk the level with: PARAGON_CHARACTER's model (a man in heavy armour, hm_arm_hvya_0, unless said).
 /// A saved game's hero is drawn where the rules have it and turned as they have it ([`loaded_stand`]), nothing
 /// written back. Any other is put at a start, which becomes its place ([`place_hero`]): the one asked ([`StartAt`], an
 /// arrival's waypoint), else PARAGON_START ("x,y" in the level), else the walkable cell nearest the grid's middle, on
 /// the ground there. PARAGON_WALK can override the appearance's walk cycle.
-pub fn spawn_character(
-    mut params: ParamSet<(&World, Option<HeroDraw>)>,
-    hero: Option<Res<ActiveHero>>,
-    shown: Option<Res<ShownArea>>,
-    grids: Option<Res<AreaGrids>>,
-    start_at: Option<Res<StartAt>>,
-    settings: Option<Res<crate::settings::Settings>>,
-    ground: Option<Res<Ground>>,
-) {
+pub fn spawn_character(inputs: HeroSpawnParams) {
+    spawn_character_inner(None, inputs);
+}
+
+/// Redraws the hero in place on `entity` after equipment or appearance changes (`redraw_hero`).
+pub(crate) fn redraw_character(In(entity): In<Entity>, inputs: HeroSpawnParams) {
+    spawn_character_inner(Some(entity), inputs);
+}
+
+fn spawn_character_inner(redraw: Option<Entity>, inputs: HeroSpawnParams) {
+    let HeroSpawnParams {
+        mut params,
+        hero,
+        shown,
+        grids,
+        start_at,
+        settings,
+        ground,
+    } = inputs;
     // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero and
     // its looks.
     let (Some(hero), Some(grids)) = (hero, grids) else {
@@ -88,7 +110,6 @@ pub fn spawn_character(
         mut batch,
         install,
         roots,
-        redraw,
         mut drawn,
     }) = params.p1()
     else {
@@ -97,7 +118,6 @@ pub fn spawn_character(
     let Ok(root) = roots.single() else {
         return;
     };
-    let redraw = redraw.map(|r| r.0);
     // Turned as the waypoint it arrives at is, as a creature an area places is, or as its saved game has it (not one
     // drawn again: it keeps its turn).
     let mut turn = turned
@@ -163,7 +183,7 @@ pub fn spawn_character(
             .entity(walker)
             .queue(crate::scripting::objects::drawing_of(hero));
         let lighting = match d.lights {
-            Some(lights) => lights.for_figure(at + Vec3::Z, d.ambient, d.fills_from),
+            Some(lights) => lights.for_figure(d.ground, at + Vec3::Z, d.ambient, d.fills_from),
             None => ObjectLighting {
                 ambient: d.ambient,
                 ..default()

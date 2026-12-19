@@ -42,10 +42,10 @@ impl SnapHost {
 }
 
 impl Data for SnapHost {
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &crate::world::World, _: Vec3) -> Option<f32> {
         Some(SNAP_GROUND)
     }
-    fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _: &crate::world::World, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
         Some(self.overlap)
     }
     fn controllers_overlap(
@@ -57,6 +57,7 @@ impl Data for SnapHost {
     }
     fn get_safe_location(
         &self,
+        _: &crate::world::World,
         _: Option<&WalkGrid>,
         at: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -67,6 +68,7 @@ impl Data for SnapHost {
     }
     fn nearest_free(
         &self,
+        _: &crate::world::World,
         _: Option<&WalkGrid>,
         at: Vec3,
         dir: Vec2,

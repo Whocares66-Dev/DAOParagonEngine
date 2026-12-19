@@ -473,7 +473,7 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
         controller: state.controller_wanted(tables),
         feet: state.place.map_or(Vec3::ZERO, |o| o.position),
     };
-    if let Some(accepted) = grow_controller_extents(tables, own, was)
+    if let Some(accepted) = grow_controller_extents(game.world, tables, own, was)
         && (was != Some(accepted) || current.controller.built.is_none())
         && let Some(c) = game.world.creature_mut(creature)
     {
@@ -485,7 +485,7 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
 
 /// Step a capsule toward its full size as far as the surrounding geometry permits. Returns `None` when both extents
 /// already match the full size.
-pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Extents>) -> Option<Extents> {
+pub fn grow_controller_extents(world: &World, tables: &dyn Data, own: Placed, was: Option<Extents>) -> Option<Extents> {
     let Placed { controller: own, feet } = own;
     let was = was.unwrap_or(Extents {
         radius: EXTENTS_AS_MADE,
@@ -511,7 +511,7 @@ pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Exten
         radius = stepped_radius.unwrap_or(radius);
         height = stepped_height.unwrap_or(height);
         let overlaps = tables
-            .controller_extents_overlap(feet, radius, height, own.above)
+            .controller_extents_overlap(world, feet, radius, height, own.above)
             .unwrap_or(false);
         if overlaps {
             break;
@@ -688,6 +688,10 @@ mod move_and_rescue_tests {
             controller: own,
             feet: Vec3::ZERO,
         };
-        assert_eq!(grow_controller_extents(&NoTables, placed, shrunk), Some(whole(own)));
+        let world = World::default();
+        assert_eq!(
+            grow_controller_extents(&world, &NoTables, placed, shrunk),
+            Some(whole(own))
+        );
     }
 }

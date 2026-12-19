@@ -145,6 +145,7 @@ impl crate::world::game::Data for FreeGround<'_> {
     }
     fn nearest_free(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         dir: Vec2,
@@ -212,6 +213,7 @@ impl crate::world::game::Data for SlotGrid {
     }
     fn nearest_free(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         _: Vec2,
@@ -232,6 +234,7 @@ impl crate::world::game::Data for SlotGrid {
     }
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,

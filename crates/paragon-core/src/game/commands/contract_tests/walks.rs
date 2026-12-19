@@ -295,7 +295,7 @@ impl crate::world::game::Data for Modes {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == crate::TABLE_ABILITIES && column == "BlendTree").then(|| format!("t{row}"))
     }
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
         self.ground
     }
 }

@@ -120,7 +120,7 @@ impl Functions<'_> {
             (Some(a), Some(b)) if b.area == a.area => self
                 .game
                 .tables
-                .line_of_sight(eye(a.position), eye(b.position))
+                .line_of_sight(self.game.world, eye(a.position), eye(b.position))
                 .unwrap_or(true),
             _ => false,
         };
@@ -138,7 +138,12 @@ impl Functions<'_> {
         let from = m.pop_vector()?;
         let to = m.pop_vector()?;
         let in_area = self.placed_object_in_area(m.caller).is_some();
-        let seen = in_area && self.game.tables.line_of_sight(eye(from), eye(to)).unwrap_or(true);
+        let seen = in_area
+            && self
+                .game
+                .tables
+                .line_of_sight(self.game.world, eye(from), eye(to))
+                .unwrap_or(true);
         m.push(Value::Int(seen.into()));
         Ok(())
     }

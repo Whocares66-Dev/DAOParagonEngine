@@ -144,6 +144,31 @@ mod tests {
     /// A clip outside the loop rows: its event 25 names the stop in any mode (`OnAnimEvent` 0x00A6C1CB).
     const STOP_NAMER: i32 = 0;
 
+    #[test]
+    fn row_named_trims_whitespace_and_returns_zero_when_missing() {
+        use crate::scripting::install_data::test_table;
+        use paragon_formats::gda::Cell;
+
+        let index = crate::test_support::fresh_empty_install();
+        index.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(&["ID", "Worksheet"], &[&[Cell::Int(0), Cell::Text("anim_base".into())]]),
+        );
+        index.add_virtual_file(
+            "test",
+            "anim_base.gda",
+            test_table(
+                &["ID", "AnimName"],
+                &[&[Cell::Int(7), Cell::Text(" \tpause\t ".into())]],
+            ),
+        );
+
+        assert_eq!(row_named(&index, "pause"), 7);
+        assert_eq!(row_named(&index, "PAUSE"), 7);
+        assert_eq!(row_named(&index, "missing"), 0);
+    }
+
     /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and
     /// the event 25 names found as rows.
     #[test]

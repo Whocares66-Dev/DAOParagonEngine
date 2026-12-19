@@ -190,7 +190,7 @@ impl FigureTopologyChanges<'_, '_> {
 /// An attached Object uses its figure's room and subset. Hidden Objects retain their material lighting.
 pub(super) fn light_figures(
     lookup: RoomLookup,
-    lights: Option<Res<LevelLights>>,
+    (lights, ground): (Option<Res<LevelLights>>, Option<Res<crate::movement::ground::Ground>>),
     shown: Option<Res<crate::world::level::ShownArea>>,
     grids: Option<Res<paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
@@ -294,7 +294,7 @@ pub(super) fn light_figures(
     if parts.is_empty() {
         return Arc::clone(&scratch);
     }
-    let ground = crate::movement::ground::current();
+    let ground = ground.as_deref();
     let area = shown
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
@@ -327,7 +327,7 @@ pub(super) fn light_figures(
                 .unwrap_or(figure);
             let at = carrier.translation;
             let room = held_room.map(|held| held.0).or_else(|| {
-                let g = ground.as_ref()?;
+                let g = ground?;
                 match (
                     crate::scripting::objects::named_in(&lookup.ids, object),
                     has_script.then_some(table).flatten(),

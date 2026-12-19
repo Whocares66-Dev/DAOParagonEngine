@@ -332,11 +332,11 @@ fn cutscene_bursts_use_each_live_substep_including_the_stop() {
             .into(),
         },
     );
-    playing.step_to(1.5, 0.875, false, &default(), None);
+    playing.step_to(1.5, 0.875, false, &default(), None, None);
     assert_eq!(std::mem::take(&mut playing.actors[0].bursts), ["first", "last"]);
-    playing.step_to(1.75, 1.5, true, &default(), None);
+    playing.step_to(1.75, 1.5, true, &default(), None, None);
     assert!(playing.actors[0].bursts.is_empty());
 
-    playing.step_to(1.0, 1.0, false, &default(), None);
+    playing.step_to(1.0, 1.0, false, &default(), None, None);
     assert_eq!(playing.actors[0].bursts, ["first"]);
 }

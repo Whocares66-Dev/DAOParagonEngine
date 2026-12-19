@@ -353,11 +353,12 @@ fn apply_sun_direction(
 /// outdoor terrain levels keep their true sun direction.
 fn steer_sun(
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut suns: Query<(&mut VanillaSun, &mut Transform, &mut GlobalTransform, Option<&ChildOf>)>,
     parents: Query<&GlobalTransform, Without<VanillaSun>>,
 ) {
     let Some(lights) = lights else { return };
-    if crate::movement::ground::current().is_none_or(|g| g.chunked()) {
+    if ground.is_none_or(|g| g.chunked()) {
         return;
     }
     let going = lights.scene.manager.shadow_direction().glam();

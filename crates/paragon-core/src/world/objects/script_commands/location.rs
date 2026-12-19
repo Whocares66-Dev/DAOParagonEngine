@@ -126,7 +126,7 @@ impl World {
     pub(crate) fn rebuild_physics_at_position(&mut self, data: &dyn Data, o: u32) {
         self.create_physics_controller(data, o);
         if let Some(at) = self.area(o).and(self.place(o)).map(|x| x.position) {
-            let ground = Vec3::new(at.x, at.y, data.ground_height(at).unwrap_or(at.z));
+            let ground = Vec3::new(at.x, at.y, data.ground_height(self, at).unwrap_or(at.z));
             placement::set_position(self, data, o, ground, false);
         }
     }

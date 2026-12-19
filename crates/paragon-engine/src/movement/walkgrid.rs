@@ -82,11 +82,52 @@ pub(crate) fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
     .with_clock(clock())
 }
 
-/// The physics scene the grid's searches ask ([`Scene`]): the area's one scene (`crate::movement::ground::current`,
+/// The physics scene the grid's searches ask ([`Scene`]): the area's one scene (`Res<Ground>`,
 /// `World::CurrentScene` 0x00648B30), whatever it holds: on a level with no static physics its placeables' shapes
 /// alone, so a point's height is the one asked at and the walk line meets the placeables alone, as the engine's are.
 /// A missing scene cannot certify a safe placement (0x0067CFA0), but WalkLine still passes (0x006851D0).
 pub struct SceneOf<'a>(pub Option<&'a Ground>);
+
+impl paragon_core::world::placement::PlacementScene for Ground {
+    fn ground_height(&self, at: Vec3) -> Option<f32> {
+        Some(self.height(at.to_array()))
+    }
+
+    fn capsule_overlaps(&self, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        Some(self.overlaps_capsule(feet.to_array(), radius, height, above))
+    }
+
+    fn controllers_overlap(
+        &self,
+        a: paragon_core::world::placement::Placed,
+        b: paragon_core::world::placement::Placed,
+    ) -> Option<bool> {
+        Some(a.controller.overlaps(a.feet, &b.controller, b.feet))
+    }
+
+    fn nearest_free(
+        &self,
+        grid: Option<&WalkGrid>,
+        at: Vec3,
+        dir: paragon_core::math::Vec2,
+        reach: f32,
+        probe: &SafeProbe,
+    ) -> Option<paragon_core::world::placement::SafeSearch> {
+        let scene = SceneOf(Some(self));
+        grid.map(|grid| grid.nearest_free(Some(&scene), at, dir, reach, probe))
+    }
+
+    fn get_safe_location(
+        &self,
+        grid: Option<&WalkGrid>,
+        at: Vec3,
+        ask: paragon_core::ai::pathfinding::placement::SafeLocationAsk,
+        probe: &SafeProbe,
+    ) -> Option<paragon_core::world::placement::SafeSearch> {
+        let scene = SceneOf(Some(self));
+        grid.map(|grid| grid.get_safe_location(Some(&scene), at, ask, probe))
+    }
+}
 
 impl Scene<SafeProbe> for SceneOf<'_> {
     fn ground_height(&self, at: Vec3) -> f32 {

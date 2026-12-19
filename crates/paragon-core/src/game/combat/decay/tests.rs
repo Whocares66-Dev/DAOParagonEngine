@@ -23,7 +23,7 @@ impl crate::world::game::Data for Behaviours {
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
         Some(appearance)
     }
-    fn ground_height(&self, at: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, at: Vec3) -> Option<f32> {
         Some(at.x * 0.5 - 2.0)
     }
     fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {

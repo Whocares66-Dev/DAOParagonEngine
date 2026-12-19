@@ -55,7 +55,10 @@ impl Functions<'_> {
                 snap: true,
             };
             let probe = placement::safe_probe(self.game.world, self.game.tables, o, true);
-            let Some(placement::SafeSearch::Found(spot)) = self.game.tables.get_safe_location(grid, p, ask, &probe)
+            let Some(placement::SafeSearch::Found(spot)) =
+                self.game
+                    .tables
+                    .get_safe_location(self.game.world, grid, p, ask, &probe)
             else {
                 return Ok(());
             };

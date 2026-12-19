@@ -41,7 +41,7 @@ pub(crate) use creature_spawn::{ClipRest, ClipTree, EyeBind, Weapons, Wielded, a
 #[cfg(feature = "gui")]
 pub(crate) use figures::Paperdoll;
 pub(crate) use hero::{Player, Walker, spawn_character};
-pub(crate) use layout::spawn_level;
+pub(crate) use layout::{SpawnLevelSet, spawn_level};
 pub(crate) use module_events::ModuleLoaded;
 
 /// Where the game is installed (`PARAGON_GAME`, else `[Launcher] GameDir` in `paragon.ini`, else default install):

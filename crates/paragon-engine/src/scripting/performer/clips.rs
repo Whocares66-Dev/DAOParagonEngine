@@ -70,7 +70,7 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
         's,
         (
             &'static mut Performer,
-            &'static AnimationGraphHandle,
+            &'static mut AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             Option<&'static mut crate::creature::clipset::ClipSet>,
         ),
@@ -87,7 +87,7 @@ impl FetchFigures<'_, '_> {
         rows: impl IntoIterator<Item = i32>,
         transitions: Option<&InstallData>,
     ) {
-        let Ok((mut performer, graph, rest, mut clip_set)) = self.creatures.get_mut(entity) else {
+        let Ok((mut performer, mut graph, rest, mut clip_set)) = self.creatures.get_mut(entity) else {
             return;
         };
         for mut row in rows {
@@ -96,7 +96,7 @@ impl FetchFigures<'_, '_> {
                     break;
                 }
                 self.assets
-                    .load_row_into(install, graph, rest, &mut performer, row, clip_set.as_deref_mut());
+                    .load_row_into(install, &mut graph, rest, &mut performer, row, clip_set.as_deref_mut());
                 let Some(data) = transitions else { break };
                 row = row_transition(data, row);
             }
@@ -243,7 +243,7 @@ fn load_row_inner(
     graphs: Option<&mut ResMut<'_, Assets<AnimationGraph>>>,
     named: Option<&mut crate::audio::creature_sound::NamedClips<'_>>,
     install: &paragon_assets::Index,
-    graph: &AnimationGraphHandle,
+    graph: &mut Mut<'_, AnimationGraphHandle>,
     rest: &crate::world::level::ClipRest,
     performer: &mut Performer,
     row: i32,
@@ -272,7 +272,8 @@ fn load_row_inner(
         return None;
     };
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
-    let mut animations = graphs.get_mut(&graph.0)?;
+    let graph_id = graph.id();
+    let animations = graphs.bypass_change_detection().get_mut_untracked(graph_id)?;
     let handle = crate::creature::anim::figure_clip(
         named,
         install,
@@ -294,6 +295,8 @@ fn load_row_inner(
         let baseline_handle = named.assets.add(baseline);
         performer.rest_baseline = Some(animations.add_clip(baseline_handle, 1.0, layers.base));
     }
+    // Let `prime_new_animation_graphs` thread the newly added node before this frame's `AnimationSystems`.
+    graph.set_changed();
     match from {
         Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
         Tree::Own => {
@@ -314,7 +317,7 @@ impl RowAssets<'_> {
     pub(crate) fn load_row(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
@@ -328,7 +331,7 @@ impl RowAssets<'_> {
     pub(crate) fn load_row_with_tree(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         performer: &mut Performer,
         row: i32,
@@ -348,7 +351,7 @@ impl RowAssets<'_> {
     pub(crate) fn load_row_into(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         performer: &mut Performer,
         row: i32,
@@ -373,7 +376,7 @@ impl OptionalRowAssets<'_> {
     pub(in crate::scripting) fn load_row(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
@@ -386,7 +389,7 @@ impl OptionalRowAssets<'_> {
     pub(in crate::scripting) fn load_row_with_tree(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         performer: &mut Performer,
         row: i32,
@@ -406,7 +409,7 @@ impl OptionalRowAssets<'_> {
     pub(in crate::scripting) fn load_row_into(
         &mut self,
         install: &paragon_assets::Index,
-        graph: &AnimationGraphHandle,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
         rest: &crate::world::level::ClipRest,
         performer: &mut Performer,
         row: i32,
@@ -428,7 +431,7 @@ pub(in crate::scripting) fn load_row_system(
     mut creatures: Query<
         (
             &mut Performer,
-            &AnimationGraphHandle,
+            &mut AnimationGraphHandle,
             &crate::world::level::ClipRest,
             Option<&mut crate::creature::clipset::ClipSet>,
         ),
@@ -436,10 +439,17 @@ pub(in crate::scripting) fn load_row_system(
     >,
 ) -> Option<(AnimationNodeIndex, f32)> {
     let install = install?;
-    let Ok((mut performer, graph, rest, mut clip_set)) = creatures.get_mut(entity) else {
+    let Ok((mut performer, mut graph, rest, mut clip_set)) = creatures.get_mut(entity) else {
         return None;
     };
-    assets.load_row_into(&install.0, graph, rest, &mut performer, row, clip_set.as_deref_mut())
+    assets.load_row_into(
+        &install.0,
+        &mut graph,
+        rest,
+        &mut performer,
+        row,
+        clip_set.as_deref_mut(),
+    )
 }
 
 #[test]
@@ -476,4 +486,90 @@ fn replacement_uses_the_current_trees_including_lent_nodes() {
         played_file_with_tree(&install, &trees, Some("pose.anb"), 149),
         Some((file, Tree::Lent, tree)) if file == "rise.ani" && tree == "pose"
     ));
+}
+
+#[test]
+fn adding_a_clip_node_marks_the_graph_handle_changed_while_cached_lookups_do_not() {
+    let (mut app, drawing, _) = super::tests_support::pose_app();
+    {
+        let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+        performer.borrowed = None;
+        let mut trees = paragon_core::animation::trees::TreeSet::default();
+        trees.add("pose");
+        performer.clips.follow(&trees, |_, _| None);
+    }
+    app.update();
+    let initial = app
+        .world()
+        .entity(drawing)
+        .get_ref::<AnimationGraphHandle>()
+        .unwrap()
+        .last_changed();
+
+    // First load of row 152 ("rise.ani") adds a node to the existing graph and marks the handle changed.
+    let first = app
+        .world_mut()
+        .run_system_cached_with(load_row_system, (drawing, 152))
+        .unwrap()
+        .expect("row 152 loads");
+    let after_first = app
+        .world()
+        .entity(drawing)
+        .get_ref::<AnimationGraphHandle>()
+        .unwrap()
+        .last_changed();
+    assert_ne!(after_first, initial, "adding a new clip node must mark handle changed");
+
+    app.update();
+
+    // Cached lookup of row 152 (`have`) leaves the handle unchanged.
+    let cached = app
+        .world_mut()
+        .run_system_cached_with(load_row_system, (drawing, 152))
+        .unwrap()
+        .expect("row 152 cached");
+    assert_eq!(cached.0, first.0);
+    assert_eq!(
+        app.world()
+            .entity(drawing)
+            .get_ref::<AnimationGraphHandle>()
+            .unwrap()
+            .last_changed(),
+        after_first,
+        "cached row lookup must not mark handle changed"
+    );
+
+    // Replacement row 149 maps to the already-loaded "rise.ani" (`file_clip`) and leaves the handle unchanged.
+    let reused = app
+        .world_mut()
+        .run_system_cached_with(load_row_system, (drawing, 149))
+        .unwrap()
+        .expect("row 149 reuses rise.ani");
+    assert_eq!(reused.0, first.0);
+    assert_eq!(
+        app.world()
+            .entity(drawing)
+            .get_ref::<AnimationGraphHandle>()
+            .unwrap()
+            .last_changed(),
+        after_first,
+        "file_clip cache hit must not mark handle changed"
+    );
+
+    // Loading a second distinct clip (row 364, "die.ani") adds another node and marks the handle changed again.
+    let second = app
+        .world_mut()
+        .run_system_cached_with(load_row_system, (drawing, 364))
+        .unwrap()
+        .expect("row 364 loads");
+    assert_ne!(second.0, first.0);
+    assert_ne!(
+        app.world()
+            .entity(drawing)
+            .get_ref::<AnimationGraphHandle>()
+            .unwrap()
+            .last_changed(),
+        after_first,
+        "adding a second distinct clip node must mark handle changed"
+    );
 }

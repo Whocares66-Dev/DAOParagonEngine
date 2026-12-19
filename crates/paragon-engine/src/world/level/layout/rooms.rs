@@ -365,10 +365,8 @@ pub(in crate::world::level) fn spawn(
                         casts_shadow,
                     );
                     source.attach(&mut entity, handle);
-                    if options.room_markers
-                        && let Some(id) = room_id
-                    {
-                        entity.insert(crate::world::rooms::RoomMember(id));
+                    if options.room_markers && room_id.is_some() {
+                        entity.insert(crate::world::rooms::RoomMember(room_entity));
                     }
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
@@ -409,10 +407,8 @@ pub(in crate::world::level) fn spawn(
                     let mut entity = commands.entity(node_entity);
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting, shape_held, false) {
                         drawn += 1;
-                        if options.room_markers
-                            && let Some(id) = room_id
-                        {
-                            entity.insert(crate::world::rooms::RoomMember(id));
+                        if options.room_markers && room_id.is_some() {
+                            entity.insert(crate::world::rooms::RoomMember(room_entity));
                         }
                     }
                     spawned.push((node_entity, local_or_world));

@@ -16,7 +16,6 @@ use paragon_core::game::party::PartyData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::ActiveParty;
 use paragon_core::world::area::creature_tree::SceneCreatures;
-use paragon_core::world::game::Data;
 use paragon_core::world::placement::{self, Controller, ControllerState};
 use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::{
@@ -207,7 +206,6 @@ pub(super) struct Placement<'w, 's> {
     pub(super) places: Query<'w, 's, &'static mut Place>,
     pub(super) ground: Option<Res<'w, Ground>>,
     pub(super) area_grids: Option<Res<'w, AreaGrids>>,
-    pub(super) install: Option<Res<'w, crate::world::level::Install>>,
     bodies: Res<'w, CapsuleBodies>,
     scenes: Res<'w, SceneCreatures>,
     pub(super) objects: Res<'w, Objects>,
@@ -228,7 +226,6 @@ impl Placement<'_, '_> {
         &mut self,
         c: &Creature,
         mut walker: Option<Mut<'_, Walker>>,
-        tables: &dyn Data,
         sweep: &mut Sweep,
         origin: CoreVec3,
         goal: Vec3,
@@ -251,7 +248,6 @@ impl Placement<'_, '_> {
             walker.move_to(origin, at.core(), goal.core(), facing).map(|target| {
                 let step = Move {
                     ground,
-                    tables,
                     object: c.object,
                     at,
                     dt: c.dt,
@@ -309,7 +305,6 @@ pub(super) type Sweep = Vec<(CoreVec3, Controller)>;
 /// The inputs common to the controller moves of root motion and sync alignment.
 pub(super) struct Move<'a> {
     pub(super) ground: &'a Ground,
-    pub(super) tables: &'a dyn Data,
     pub(super) object: u32,
     pub(super) at: Vec3,
     pub(super) dt: f32,
@@ -330,7 +325,7 @@ impl Move<'_> {
         let input = StepInput {
             ground: self.ground,
             grid: frame.area_grids.as_deref().and_then(|g| g.get(place.area)),
-            tables: self.tables,
+            scene: self.ground,
             at: self.at,
             next: to,
             dt: self.dt,

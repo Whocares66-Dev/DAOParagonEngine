@@ -59,7 +59,7 @@ pub(in crate::scripting) struct Poses<'w, 's> {
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
-            &'static AnimationGraphHandle,
+            &'static mut AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             &'static crate::world::level::ClipTree,
             &'static Transform,

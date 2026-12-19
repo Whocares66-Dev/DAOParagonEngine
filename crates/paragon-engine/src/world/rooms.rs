@@ -68,10 +68,15 @@ use visibility::{hide_unseen_objects, prepare_rooms};
 #[derive(Component, Clone, Copy)]
 pub struct RoomNode(pub i32);
 
-/// A mesh of a room, which takes its darkness.
+/// A mesh of a room, pointing to its [`RoomNode`] entity so Bevy maintains [`RoomMembers`].
 #[derive(Component, Clone, Copy)]
-#[component(storage = "SparseSet")]
-pub struct RoomMember(pub i32);
+#[relationship(relationship_target = RoomMembers)]
+pub struct RoomMember(pub Entity);
+
+/// The meshes belonging to a [`RoomNode`] ([`RoomMember`]'s target).
+#[derive(Component, Default)]
+#[relationship_target(relationship = RoomMember)]
+pub struct RoomMembers(Vec<Entity>);
 
 pub(crate) fn register(app: &mut App) {
     app.add_message::<placeables::AiUpdateNow>()

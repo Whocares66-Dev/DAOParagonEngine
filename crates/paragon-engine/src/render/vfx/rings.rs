@@ -26,7 +26,6 @@ use paragon_core::world::state::{
     timer::WorldClock,
 };
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
-use std::cell::Cell;
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's [`Ring`] is the
 /// other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change takes them
@@ -217,18 +216,6 @@ pub(crate) struct RingsSeen {
     creatures: HashMap<u32, RingCreature>,
 }
 
-thread_local! {
-    // Both halves of the pipe run on the same thread and pass the map by value.
-    static RING_CREATURES: Cell<Option<HashMap<u32, RingCreature>>> = const { Cell::new(None) };
-}
-
-impl Drop for RingsSeen {
-    fn drop(&mut self) {
-        self.creatures.clear();
-        RING_CREATURES.set(Some(std::mem::take(&mut self.creatures)));
-    }
-}
-
 #[derive(SystemParam)]
 pub(crate) struct RingInputs<'w, 's> {
     table: Res<'w, Objects>,
@@ -280,7 +267,7 @@ pub(crate) fn ring_creatures(
     // The pass of a world whose clocks are stopped (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A, which
     // `ClientAIMaster::Update` 0x0064A2D0 runs on the app's byte +0x100 alone, 0x0064A2FC) chooses for every creature.
     let paused_pass = read.clock.world_clocks_stopped();
-    let mut creatures = RING_CREATURES.take().unwrap_or_default();
+    let mut creatures = HashMap::default();
     for draws in &objects {
         let Ok((o, c, model, properties, standing)) = read.creatures.get(draws.0) else {
             continue;

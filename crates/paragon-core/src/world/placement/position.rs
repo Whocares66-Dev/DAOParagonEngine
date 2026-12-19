@@ -1,7 +1,10 @@
 //! Ground snapping and position-change bookkeeping.
 
 use super::controller::extents_after_rescue;
-use super::{Controller, ControllerState, SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
+use super::{
+    Controller, ControllerState, PlacementScene, SafeProbe, SafeSearch, WorldScene, has_controller, placement_overlaps,
+    safe_probe,
+};
 use crate::ai::movement::{Motion, creature_stamps};
 use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::combat::aoe;
@@ -227,7 +230,7 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
         .then(|| world.move_direction(object).unwrap_or(Vec2::ZERO));
     let grid = world.place(object).and_then(|p| world.area_grids().get(p.area));
     snap_ground(
-        tables,
+        &WorldScene(world, tables),
         grid,
         at,
         direction,
@@ -242,7 +245,7 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
 /// shrunk after it: a host that steps a creature's capsule itself (the walk's airborne step) applies
 /// [`Landing::extents_after`] to the creature it placed.
 pub fn snap_ground(
-    tables: &dyn Data,
+    scene: &dyn PlacementScene,
     grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
     at: Vec3,
     direction: Option<Vec2>,
@@ -250,7 +253,7 @@ pub fn snap_ground(
     probe: impl FnOnce() -> SafeProbe,
 ) -> Landing {
     let mut ground = at;
-    if let Some(z) = tables.ground_height(at) {
+    if let Some(z) = scene.ground_height(at) {
         ground.z = z;
     }
     let stands = Landing {
@@ -263,7 +266,7 @@ pub fn snap_ground(
     // A moving creature: NearestFree within 1 m (0x006B18A9); else GetSafeLocation within 10 m, reachable 0, snap 1,
     // from radius 0 (0x006B18E0). Only an answer 1 moves it.
     let found = if let Some(direction) = direction {
-        tables.nearest_free(grid, ground, toward(direction), NEAREST_FREE_REACH, &probe())
+        scene.nearest_free(grid, ground, toward(direction), NEAREST_FREE_REACH, &probe())
     } else {
         let ask = SafeLocationAsk {
             min_radius: 0.0,
@@ -271,7 +274,7 @@ pub fn snap_ground(
             reachable: false,
             snap: true,
         };
-        tables.get_safe_location(grid, ground, ask, &probe())
+        scene.get_safe_location(grid, ground, ask, &probe())
     };
     match found {
         Some(SafeSearch::Found(spot)) => Landing {
@@ -343,14 +346,15 @@ mod rescue_shrink_tests {
         found: bool,
     }
     impl crate::world::game::Data for Cramped {
-        fn ground_height(&self, _: Vec3) -> Option<f32> {
+        fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
             Some(0.0)
         }
-        fn capsule_overlaps(&self, feet: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, _: &World, feet: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(feet.x < 1.0)
         }
         fn get_safe_location(
             &self,
+            _: &World,
             _: Option<&WalkGrid>,
             _: Vec3,
             _: SafeLocationAsk,

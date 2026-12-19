@@ -17,14 +17,15 @@ use crate::world::state::object::ObjectType;
 struct Crate;
 
 impl crate::world::game::Data for Crate {
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
         Some(7.0)
     }
-    fn capsule_overlaps(&self, feet: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _: &World, feet: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
         Some((feet.x - 5.0).abs() < 1.0 + radius && feet.y.abs() < 1.0 + radius)
     }
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -42,6 +43,7 @@ impl crate::world::game::Data for Crate {
     }
     fn nearest_free(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         dir: Vec2,
@@ -123,14 +125,15 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
 fn a_created_creature_is_snapped_like_a_placed_one() {
     struct Made;
     impl crate::world::game::Data for Made {
-        fn ground_height(&self, at: Vec3) -> Option<f32> {
-            Crate.ground_height(at)
+        fn ground_height(&self, world: &World, at: Vec3) -> Option<f32> {
+            Crate.ground_height(world, at)
         }
-        fn capsule_overlaps(&self, feet: Vec3, r: f32, h: f32, a: f32) -> Option<bool> {
-            Crate.capsule_overlaps(feet, r, h, a)
+        fn capsule_overlaps(&self, world: &World, feet: Vec3, r: f32, h: f32, a: f32) -> Option<bool> {
+            Crate.capsule_overlaps(world, feet, r, h, a)
         }
         fn get_safe_location(
             &self,
+            world: &World,
             grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
             ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -138,9 +141,9 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         ) -> Option<SafeSearch> {
             // GetSafeLocation answers a spot that is itself safe as it is; the void from x = 40 is not safe though no
             // shape overlaps it.
-            let unsafe_spot = at.x >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
+            let unsafe_spot = at.x >= 40.0 || Crate.capsule_overlaps(world, at, 0.3, 0.0, 0.0) == Some(true);
             if unsafe_spot {
-                Crate.get_safe_location(grid, at, ask, probe)
+                Crate.get_safe_location(world, grid, at, ask, probe)
             } else {
                 Some(SafeSearch::Found(at))
             }
@@ -198,6 +201,7 @@ struct Walled;
 impl crate::world::game::Data for Walled {
     fn location_safe(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         probe: &crate::world::placement::SafeProbe,

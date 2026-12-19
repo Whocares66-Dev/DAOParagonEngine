@@ -173,10 +173,10 @@ fn set_position_refreshes_the_trigger_set_against_the_new_place_inside_the_call(
 /// overlaps: the ground the cache (`CCObject::RefreshGroundCache` 0x006954C0) holds under a place for the snap.
 struct Slope;
 impl crate::world::game::Data for Slope {
-    fn ground_height(&self, at: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, at: Vec3) -> Option<f32> {
         (at.x < 10.0).then_some(at.x / 2.0)
     }
-    fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _: &World, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
         Some(false)
     }
     fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {

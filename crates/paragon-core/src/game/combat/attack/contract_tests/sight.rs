@@ -241,7 +241,7 @@ fn a_transition_placed_under_the_ground_is_aimed_at_its_origin_all_the_same() {
     // arl300ip_to_platform_4 in arl300ar_fade: its origin 0.776 m under the ramp, the user at the walk's end before it.
     struct Ground(f32);
     impl crate::world::game::Data for Ground {
-        fn ground_height(&self, _: Vec3) -> Option<f32> {
+        fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
             Some(self.0)
         }
     }
@@ -368,7 +368,7 @@ fn a_block_just_short_of_the_end_lets_the_sight_through() {
 fn an_attacks_sight_ignores_its_target() {
     struct IgnoresOnly(u32);
     impl crate::world::game::Data for IgnoresOnly {
-        fn attack_line_of_sight(&self, _: Vec3, _: Vec3, ignore: u32, _: Vec3, _: u32) -> Option<bool> {
+        fn attack_line_of_sight(&self, _: &World, _: Vec3, _: Vec3, ignore: u32, _: Vec3, _: u32) -> Option<bool> {
             Some(ignore == self.0)
         }
     }

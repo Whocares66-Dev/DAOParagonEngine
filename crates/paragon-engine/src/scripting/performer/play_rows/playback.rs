@@ -48,12 +48,12 @@ pub(crate) fn show_played(
         let Some(entity) = b.drawings.entity(played.object) else {
             continue;
         };
-        let Ok((mut performer, mut player, mut set, graph, rest)) = b.creatures.get_mut(entity) else {
+        let Ok((mut performer, mut player, mut set, mut graph, rest)) = b.creatures.get_mut(entity) else {
             continue;
         };
         let node = b
             .assets
-            .load_row_into(install, graph, rest, &mut performer, played.row, Some(&mut set))
+            .load_row_into(install, &mut graph, rest, &mut performer, played.row, Some(&mut set))
             .map(|(node, _)| node)
             .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause));
         let (Some(node), Some(rows)) = (node, b.rows.of(entity)) else {
@@ -91,7 +91,7 @@ pub(crate) struct ShowBodies<'w, 's> {
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
-            &'static AnimationGraphHandle,
+            &'static mut AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
         ),
         With<crate::world::level::ClipTree>,

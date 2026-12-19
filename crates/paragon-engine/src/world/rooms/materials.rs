@@ -1,6 +1,6 @@
 //! Room-owned materials and their darkness fades.
 
-use super::{RoomMember, RoomNode, RoomVisibility};
+use super::{RoomMember, RoomMembers, RoomNode, RoomVisibility};
 use crate::render::glow::compose_tint;
 use crate::render::material::{character::DaoCharacter, static_mesh::StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -41,14 +41,11 @@ struct RoomMaterialCopies {
 }
 
 /// A room's own copies of non-static materials its meshes use (a material is shared by rooms, a darkness is a room's),
-/// its indexed room members, and the darkness last given to each room's static and cloned meshes.
+/// and the darkness last given to each room's static and cloned meshes.
 #[derive(Resource, Default)]
 pub(crate) struct RoomLook {
     materials: RoomMaterialCopies,
     applied_dark: HashMap<i32, f32>,
-    room_members: HashMap<i32, Vec<Entity>>,
-    entity_room: HashMap<Entity, i32>,
-    indexed: bool,
     level: String,
 }
 
@@ -59,9 +56,6 @@ impl RoomLook {
         self.materials.copies.clear();
         self.materials.by_room.clear();
         self.applied_dark.clear();
-        self.room_members.clear();
-        self.entity_room.clear();
-        self.indexed = false;
         self.level.clear();
     }
 }
@@ -78,16 +72,7 @@ pub(super) struct RoomMemberQueries<'w, 's> {
         'w,
         's,
         (
-            Query<
-                'w,
-                's,
-                (
-                    Entity,
-                    &'static RoomMember,
-                    &'static mut PathMaterials,
-                    Option<&'static RoomBound>,
-                ),
-            >,
+            Query<'w, 's, (Entity, &'static mut PathMaterials, Option<&'static RoomBound>), With<RoomMember>>,
             Query<
                 'w,
                 's,
@@ -96,7 +81,6 @@ pub(super) struct RoomMemberQueries<'w, 's> {
             >,
         ),
     >,
-    removed: RemovedComponents<'w, 's, RoomMember>,
 }
 
 fn vanilla_id(vanilla: &Vanilla) -> Option<UntypedAssetId> {
@@ -113,9 +97,8 @@ fn apply_member(
     materials_cache: &mut RoomMaterialCopies,
     instances: &mut Option<ResMut<StaticInstances>>,
     assets: (&mut Assets<DaoCharacter>, &mut Assets<StandardMaterial>),
-    (entity, member, mut materials, bound): (Entity, &RoomMember, Mut<PathMaterials>, Option<&RoomBound>),
+    (entity, room, mut materials, bound): (Entity, i32, Mut<PathMaterials>, Option<&RoomBound>),
 ) {
-    let room = member.0;
     let d = vis.dark_of(room);
     if matches!(materials.vanilla, Vanilla::Static(_))
         && let Some(tag) = materials.instance
@@ -173,7 +156,7 @@ pub(super) fn apply_rooms(
     mut look: ResMut<RoomLook>,
     lights: Option<ResMut<LevelLights>>,
     mut instances: Option<ResMut<StaticInstances>>,
-    mut nodes: Query<(&RoomNode, &mut Visibility)>,
+    mut nodes: Query<(&RoomNode, &mut Visibility, Option<&RoomMembers>)>,
     mut member_queries: RoomMemberQueries,
     mut characters: ResMut<Assets<DaoCharacter>>,
     mut standards: ResMut<Assets<StandardMaterial>>,
@@ -185,13 +168,10 @@ pub(super) fn apply_rooms(
         look.materials.copies.clear();
         look.materials.by_room.clear();
         look.applied_dark.clear();
-        look.room_members.clear();
-        look.entity_room.clear();
-        look.indexed = false;
     }
     // Show(darkness != 1) of each room (`CRoom::ApplyDarknessLevel` 0x005D2800 from `CRoom::UpdateDarkness`
     // 0x005D2DF0): both the room's drawable hierarchy and its dynamic layout lights (`CRoom::Show` 0x005D2360).
-    for (node, mut visibility) in &mut nodes {
+    for (node, mut visibility, _) in &mut nodes {
         let wanted = if room_shown(vis.dark_of(node.0)) {
             Visibility::Inherited
         } else {
@@ -236,93 +216,51 @@ pub(super) fn apply_rooms(
 
     // Apply per-instance darkness directly to `DaoStatic` rows (zero cloning), and lazily bind/restore `DaoCharacter`
     // and `StandardMaterial` room copies only while a room is visibly dimmed (`0 < d < 1`). Visit only newly changed
-    // members and the rooms whose darkness actually changed.
-    if look.indexed {
-        for entity in member_queries.removed.read() {
-            if let Some(prev) = look.entity_room.remove(&entity)
-                && let Some(list) = look.room_members.get_mut(&prev)
-                && let Some(pos) = list.iter().position(|&e| e == entity)
-            {
-                list.swap_remove(pos);
-            }
+    // members and the rooms whose darkness actually changed (via Bevy's `RoomMembers` relationship target).
+    dirty_entities.clear();
+    for (entity, member) in &member_queries.set.p1() {
+        if let Ok((node, ..)) = nodes.get(member.0)
+            && !changed_rooms.contains(&node.0)
+        {
+            dirty_entities.push((entity, node.0));
         }
-        dirty_entities.clear();
-        for (entity, member) in &member_queries.set.p1() {
-            dirty_entities.push((entity, member.0));
-        }
+    }
+    if !dirty_entities.is_empty() || !changed_rooms.is_empty() {
+        let mut members = member_queries.set.p0();
         for &(entity, room) in dirty_entities.iter() {
-            match look.entity_room.insert(entity, room) {
-                Some(prev) if prev == room => {}
-                Some(prev) => {
-                    if let Some(list) = look.room_members.get_mut(&prev)
-                        && let Some(pos) = list.iter().position(|&e| e == entity)
-                    {
-                        list.swap_remove(pos);
-                    }
-                    look.room_members.entry(room).or_default().push(entity);
-                }
-                None => {
-                    look.room_members.entry(room).or_default().push(entity);
-                }
+            if let Ok((entity, materials, bound)) = members.get_mut(entity) {
+                apply_member(
+                    &mut commands,
+                    &vis,
+                    &mut look.materials,
+                    &mut instances,
+                    (&mut characters, &mut standards),
+                    (entity, room, materials, bound),
+                );
             }
         }
-        if !dirty_entities.is_empty() || !changed_rooms.is_empty() {
-            let mut members = member_queries.set.p0();
-            for &(entity, room) in dirty_entities.iter() {
-                if changed_rooms.contains(&room) {
+        if !changed_rooms.is_empty() {
+            for (node, _, room_members) in &nodes {
+                if !changed_rooms.contains(&node.0) {
                     continue;
                 }
-                if let Ok(item) = members.get_mut(entity) {
-                    apply_member(
-                        &mut commands,
-                        &vis,
-                        &mut look.materials,
-                        &mut instances,
-                        (&mut characters, &mut standards),
-                        item,
-                    );
-                }
-            }
-            for &room in changed_rooms.iter() {
-                if let Some(entities) = look.room_members.get_mut(&room) {
-                    entities.retain(|&entity| {
-                        if let Ok(item) = members.get_mut(entity) {
-                            apply_member(
-                                &mut commands,
-                                &vis,
-                                &mut look.materials,
-                                &mut instances,
-                                (&mut characters, &mut standards),
-                                item,
-                            );
-                            true
-                        } else {
-                            look.entity_room.remove(&entity);
-                            false
-                        }
-                    });
+                let Some(room_members) = room_members else {
+                    continue;
+                };
+                for entity in room_members.iter() {
+                    if let Ok((entity, materials, bound)) = members.get_mut(entity) {
+                        apply_member(
+                            &mut commands,
+                            &vis,
+                            &mut look.materials,
+                            &mut instances,
+                            (&mut characters, &mut standards),
+                            (entity, node.0, materials, bound),
+                        );
+                    }
                 }
             }
         }
-    } else {
-        look.room_members.clear();
-        look.entity_room.clear();
-        let _ = member_queries.removed.read().count();
-        let mut members = member_queries.set.p0();
-        for item in &mut members {
-            let (entity, room) = (item.0, item.1.0);
-            look.entity_room.insert(entity, room);
-            look.room_members.entry(room).or_default().push(entity);
-            apply_member(
-                &mut commands,
-                &vis,
-                &mut look.materials,
-                &mut instances,
-                (&mut characters, &mut standards),
-                item,
-            );
-        }
-        look.indexed = true;
     }
 
     // Each room's darkness, to its non-static copies.
@@ -440,13 +378,14 @@ mod tests {
                 ..default()
             }))
             .add_systems(Update, apply_rooms);
+        let room1 = app.world_mut().spawn((RoomNode(1), Visibility::default())).id();
         let spawn_member = |world: &mut World| {
             let handle = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
                 base_color: Color::linear_rgb(0.8, 0.4, 0.2),
                 ..default()
             });
             world
-                .spawn((RoomMember(1), PathMaterials::new(Vanilla::Standard(handle), None)))
+                .spawn((RoomMember(room1), PathMaterials::new(Vanilla::Standard(handle), None)))
                 .id()
         };
         let dimmed_material = |world: &World, member| {
@@ -497,6 +436,8 @@ mod tests {
             }))
             .add_systems(Update, apply_rooms);
 
+        let room1 = app.world_mut().spawn((RoomNode(1), Visibility::default())).id();
+        let room2 = app.world_mut().spawn((RoomNode(2), Visibility::default())).id();
         let tag = app
             .world_mut()
             .resource_mut::<StaticInstances>()
@@ -505,7 +446,7 @@ mod tests {
         let static_entity = app
             .world_mut()
             .spawn((
-                RoomMember(1),
+                RoomMember(room1),
                 PathMaterials::new(Vanilla::Static(static_handle.clone()), Some(tag)),
             ))
             .id();
@@ -519,7 +460,7 @@ mod tests {
         let hidden_entity = app
             .world_mut()
             .spawn((
-                RoomMember(2),
+                RoomMember(room2),
                 PathMaterials::new(Vanilla::Standard(hidden_std.clone()), None),
             ))
             .id();
@@ -658,6 +599,8 @@ mod tests {
             }))
             .add_systems(Update, apply_rooms);
 
+        let room1 = app.world_mut().spawn((RoomNode(1), Visibility::default())).id();
+        let room2 = app.world_mut().spawn((RoomNode(2), Visibility::default())).id();
         let tag_room1 = app
             .world_mut()
             .resource_mut::<StaticInstances>()
@@ -667,12 +610,15 @@ mod tests {
             .resource_mut::<StaticInstances>()
             .add_indexed(StaticInstance::default(), []);
         let static_handle = Handle::<DaoStatic>::default();
+        let member1 = app
+            .world_mut()
+            .spawn((
+                RoomMember(room1),
+                PathMaterials::new(Vanilla::Static(static_handle.clone()), Some(tag_room1)),
+            ))
+            .id();
         app.world_mut().spawn((
-            RoomMember(1),
-            PathMaterials::new(Vanilla::Static(static_handle.clone()), Some(tag_room1)),
-        ));
-        app.world_mut().spawn((
-            RoomMember(2),
+            RoomMember(room2),
             PathMaterials::new(Vanilla::Static(static_handle.clone()), Some(tag_room2)),
         ));
 
@@ -717,11 +663,32 @@ mod tests {
             .world_mut()
             .resource_mut::<StaticInstances>()
             .add_indexed(StaticInstance::default(), []);
-        app.world_mut().spawn((
-            RoomMember(2),
-            PathMaterials::new(Vanilla::Static(static_handle), Some(late_tag)),
-        ));
+        let late_member = app
+            .world_mut()
+            .spawn((
+                RoomMember(room2),
+                PathMaterials::new(Vanilla::Static(static_handle), Some(late_tag)),
+            ))
+            .id();
         app.update();
         assert!((alpha_of(&app, late_tag) - factor(0.8)).abs() < 1e-6);
+
+        // Despawning a member removes it from Bevy's `RoomMembers` target cleanly, leaving other members intact.
+        assert_eq!(app.world().get::<RoomMembers>(room1).unwrap().len(), 1);
+        app.world_mut().entity_mut(member1).despawn();
+        assert!(
+            app.world().get::<RoomMembers>(room1).is_none(),
+            "despawning the last RoomMember removes RoomMembers from RoomNode"
+        );
+        assert_eq!(app.world().get::<RoomMembers>(room2).unwrap().len(), 2);
+        app.world_mut().entity_mut(late_member).despawn();
+        assert_eq!(app.world().get::<RoomMembers>(room2).unwrap().len(), 1);
+        app.world_mut()
+            .resource_mut::<RoomVisibility>()
+            .0
+            .dark
+            .insert(2, SineFade::settled(0.4));
+        app.update();
+        assert!((alpha_of(&app, tag_room2) - factor(0.4)).abs() < 1e-6);
     }
 }

@@ -1,6 +1,5 @@
 use super::placement::{CapsuleBodies, Placement, Sweep, read_capsules, turn_walker};
 use super::sync::{SyncRootMotionOut, apply_sync, sync_running};
-use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::ToGlam;
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
@@ -141,9 +140,6 @@ pub(super) fn apply(
     if stepped.creatures.is_empty() {
         return;
     }
-    let install = frame.install.take();
-    let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
-    let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     for &(ref c, pose, origin) in &stepped.creatures {
         if aligns.get(c.held).is_ok_and(sync_running) {
             output.0.insert(c.object, (pose, origin));
@@ -160,7 +156,7 @@ pub(super) fn apply(
             frame.write(c.held, None, orientation);
             continue;
         };
-        frame.place_motion(c, walker, tables, &mut sweep, origin, goal, orientation);
+        frame.place_motion(c, walker, &mut sweep, origin, goal, orientation);
     }
 }
 

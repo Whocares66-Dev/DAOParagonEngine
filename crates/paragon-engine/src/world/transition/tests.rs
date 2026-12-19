@@ -129,6 +129,20 @@ fn despawn_level_resets_room_visibility_and_clears_pending_hero_placement() {
     );
 }
 
+#[test]
+fn despawn_level_removes_ground_resource() {
+    let mut world = World::new();
+    world.insert_resource(crate::movement::ground::Ground::empty());
+    assert!(world.contains_resource::<crate::movement::ground::Ground>());
+
+    despawn_level(&mut world);
+
+    assert!(
+        !world.contains_resource::<crate::movement::ground::Ground>(),
+        "despawn_level must drop Res<Ground> on level teardown"
+    );
+}
+
 fn minimal_loading_app(with_load_screen: bool) -> App {
     let mut app = App::new();
     app.insert_resource(Time::<()>::default())

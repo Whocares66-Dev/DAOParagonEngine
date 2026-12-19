@@ -124,7 +124,8 @@ impl World {
             reachable: false,
             snap: false,
         };
-        if let Some(crate::world::placement::SafeSearch::Found(found)) = tables.get_safe_location(grid, at, ask, &probe)
+        if let Some(crate::world::placement::SafeSearch::Found(found)) =
+            tables.get_safe_location(self, grid, at, ask, &probe)
         {
             crate::world::placement::set_position(self, tables, attacker, found, false);
         }

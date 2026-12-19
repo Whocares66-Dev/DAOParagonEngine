@@ -40,7 +40,7 @@
 //! EnvStatPhysData, the same collection in NXU's binary form, which core reads into the same shapes (DAOLib #197,
 //! checked equal on the 132 levels with both). Eight levels have neither (brc201d, combat2, den510c, lak519d, orz703d
 //! and three test levels). Their scene in the exe holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
-//! returns early at 0x00822B4E and 0x00822B79), and so does the area's one scene here ([`current`]): the rays are cast
+//! returns early at 0x00822B4E and 0x00822B79), and so does the area's one scene here (`Res<Ground>`): the rays are cast
 //! through it, a placeable alone blocking them, and the walk asks it as every query does: GroundHeight finds nothing
 //! there and keeps the height asked at (0x00685430), and a controller that finds no floor keeps its creature's z
 //! (`CCCreature::SyncPositionFromController` 0x006B2220's airborne branch).
@@ -60,8 +60,7 @@ pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_blocking, 
 pub(crate) use queries::{CURSOR_HITS, PlaceableContact};
 pub use queries::{CURSOR_MASK, SIGHT_MASK};
 pub(crate) use rooms::RoomLookup;
-pub(crate) use scene::clear_current;
-pub use scene::{Ground, GroundScene, attach_to_physics_scene, current};
+pub use scene::{Ground, GroundScene, attach_to_physics_scene};
 
 #[cfg(test)]
 mod tests;

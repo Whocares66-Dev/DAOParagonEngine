@@ -607,7 +607,7 @@ fn play_effect_one_shot_placed_0x007a4d6d_lerps_over_the_placements_share_of_the
 struct Slope;
 
 impl Data for Slope {
-    fn ground_height(&self, at: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, at: Vec3) -> Option<f32> {
         Some(at.y)
     }
 }

@@ -5,7 +5,7 @@ use crate::scripting::objects::Draws;
 use crate::scripting::performer::{Performer, Stance};
 use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
-use crate::world::level::hero::{Player, Walker, spawn_character};
+use crate::world::level::hero::{Player, Walker, redraw_character};
 use bevy::prelude::*;
 use paragon_core::animation::{playing::PlayingRows, trees::TreeSet};
 use paragon_core::game::combat::CreatureData;
@@ -150,17 +150,17 @@ fn resume_clip(
             &mut Performer,
             &mut ClipSet,
             &mut AnimationPlayer,
-            &AnimationGraphHandle,
+            &mut AnimationGraphHandle,
             &crate::world::level::ClipRest,
         ),
         With<ClipTree>,
     >,
 ) {
-    let Ok((mut performer, mut set, mut player, graph, rest)) = figures.get_mut(entity) else {
+    let Ok((mut performer, mut set, mut player, mut graph, rest)) = figures.get_mut(entity) else {
         return;
     };
     let found = assets
-        .load_row_into(&install.0, graph, rest, &mut performer, row, Some(&mut set))
+        .load_row_into(&install.0, &mut graph, rest, &mut performer, row, Some(&mut set))
         .map(|(node, _)| node);
     let Some(node) = resumed_node(found, row, performer.pause) else {
         return; // The movement tree has no row clip. The walker supplies its cycles.
@@ -459,20 +459,14 @@ pub fn redraw_hero(
     commands.queue(move |world: &mut World| {
         let body = KeptBody::capture(world, entity, preserve);
         crate::creature::figure::take_away(world, entity);
-        world.insert_resource(Redraw(entity));
-        if let Err(e) = world.run_system_cached(spawn_character) {
+        if let Err(e) = world.run_system_cached_with(redraw_character, entity) {
             warn!("the hero drawn again: {e}");
         }
-        world.remove_resource::<Redraw>();
         if let Some(body) = body {
             body.restore(world, entity);
         }
     });
 }
-
-/// The hero being drawn again (`redraw_hero`): spawn_character dresses this entity instead of making one.
-#[derive(Resource)]
-pub struct Redraw(pub(super) Entity);
 
 /// The looks the hero was drawn from: none where it was drawn before the scripts made it (a game begun directly in an
 /// area is made a second in, after the level's stand-in figure, which has no appearance and so no pause clip: a

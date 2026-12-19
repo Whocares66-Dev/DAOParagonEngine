@@ -18,8 +18,12 @@ pub(in crate::scripting) fn trace_clips(
     time: Res<Time>,
     objects: Query<&Object>,
     mut last: Local<HashMap<Entity, AnimationNodeIndex>>,
+    mut removed: RemovedComponents<ClipSet>,
     creatures: Query<(Entity, &Draws, &Performer, &ClipSet)>,
 ) {
+    for entity in removed.read() {
+        last.remove(&entity);
+    }
     for (entity, draws, performer, transitions) in &creatures {
         let Some(main) = transitions.main() else {
             continue;

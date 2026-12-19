@@ -760,10 +760,10 @@ impl crate::world::game::Data for Placeables {
 /// [`Collision`]'s answers, for itself and for the [`Fixture`] that holds one (`$at` the path to it from `self`).
 macro_rules! collision_answers {
     ($($at:ident)?) => {
-        fn ground_height(&self, _: Vec3) -> Option<f32> {
+        fn ground_height(&self, _: &crate::world::World, _: Vec3) -> Option<f32> {
             self$(.$at)?.ground
         }
-        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, _: &crate::world::World, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             self$(.$at)?.capsule_overlaps
         }
         fn controllers_overlap(
@@ -773,14 +773,23 @@ macro_rules! collision_answers {
         ) -> Option<bool> {
             self$(.$at)?.controllers_overlap
         }
-        fn line_of_sight(&self, _: Vec3, _: Vec3) -> Option<bool> {
+        fn line_of_sight(&self, _: &crate::world::World, _: Vec3, _: Vec3) -> Option<bool> {
             self$(.$at)?.line_of_sight
         }
-        fn attack_line_of_sight(&self, _: Vec3, _: Vec3, _: u32, _: Vec3, _: u32) -> Option<bool> {
+        fn attack_line_of_sight(
+            &self,
+            _: &crate::world::World,
+            _: Vec3,
+            _: Vec3,
+            _: u32,
+            _: Vec3,
+            _: u32,
+        ) -> Option<bool> {
             self$(.$at)?.attack_line_of_sight
         }
         fn location_safe(
             &self,
+            _: &crate::world::World,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: &crate::world::placement::SafeProbe,
@@ -798,6 +807,7 @@ macro_rules! collision_answers {
         }
         fn get_safe_location(
             &self,
+            _: &crate::world::World,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -807,6 +817,7 @@ macro_rules! collision_answers {
         }
         fn nearest_free(
             &self,
+            _: &crate::world::World,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
             _: crate::math::Vec2,

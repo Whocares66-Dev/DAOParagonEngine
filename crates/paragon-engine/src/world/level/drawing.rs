@@ -60,6 +60,7 @@ pub(super) struct FigureAssets<'w> {
     light: Res<'w, AreaLight>,
     settings: Option<Res<'w, crate::settings::Settings>>,
     pub(super) level_lights: Option<Res<'w, LevelLights>>,
+    pub(super) ground: Option<Res<'w, crate::movement::ground::Ground>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     pub(super) clips: crate::audio::creature_sound::NamedClips<'w>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
@@ -84,6 +85,7 @@ impl FigureAssets<'_> {
             graphs: &mut self.graphs,
             cache: &mut self.clips.cache,
             lights: self.level_lights.as_deref(),
+            ground: self.ground.as_deref(),
             ambient: self.light.ambient,
             ambient_override: ambient_override(self.settings.as_deref(), &self.light),
             made_clips: Vec::new(),
@@ -103,6 +105,7 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
     /// The area's figure clips made so far, shared with what a creature fetches later (`creature::anim::ClipCache`).
     pub(super) cache: &'l mut crate::creature::anim::ClipCache,
     pub(super) lights: Option<&'l LevelLights>,
+    pub(super) ground: Option<&'l crate::movement::ground::Ground>,
     pub(super) ambient: Vec3,
     /// PARAGON_AMBIENT's colour where it is set ([`ambient_override`]).
     ambient_override: Option<Vec3>,
@@ -152,7 +155,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        object_lighting(self.lights, at, self.ambient, None, None, None)
+        object_lighting(self.lights, self.ground, at, self.ambient, None, None, None)
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`). It is lit once, as it is drawn
@@ -188,6 +191,7 @@ impl Drawing<'_, '_, '_, '_> {
         let prop = prop_light(self.loader, model, self.ambient_override);
         let lighting = object_lighting(
             self.lights,
+            self.ground,
             transform.translation,
             self.ambient,
             rooms,
@@ -263,7 +267,7 @@ impl Drawing<'_, '_, '_, '_> {
         let entity = self.place_into(entity, format!("creature {template}"), transform);
         let at = transform.translation;
         let lighting = match self.lights {
-            Some(lights) => lights.for_figure(at + Vec3::Z, self.ambient, self.fills_from),
+            Some(lights) => lights.for_figure(self.ground, at + Vec3::Z, self.ambient, self.fills_from),
             None => self.lighting_at(at),
         };
         let built = super::creature_spawn::spawn_creature_with(
@@ -334,6 +338,7 @@ pub(super) fn walk_grid_light_subset(grid: Option<&WalkGrid>, at: Vec3) -> Optio
 /// with no level lights, the ambient alone and full sun (`1.0`).
 fn object_lighting(
     lights: Option<&LevelLights>,
+    ground: Option<&crate::movement::ground::Ground>,
     at: Vec3,
     ambient: Vec3,
     rooms: Option<(i32, i32)>,
@@ -351,7 +356,7 @@ fn object_lighting(
             owner_prop: prop.is_some(),
             sun_scale: 1.0,
         },
-        |lights| lights.for_object(centre, radius, ambient, rooms, prop, light_subset),
+        |lights| lights.for_object(ground, centre, radius, ambient, rooms, prop, light_subset),
     )
 }
 
@@ -494,7 +499,7 @@ mod tests {
         }
         let lights = LevelLights::of_lamps(lamps, Vec::new(), 2);
         for pair in [(1, 2), (2, 1)] {
-            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair), None, None);
+            let lighting = object_lighting(Some(&lights), None, Vec3::ZERO, Vec3::ZERO, Some(pair), None, None);
             assert_eq!(lighting.lamps, [1, 2, 4]);
         }
     }
@@ -503,12 +508,12 @@ mod tests {
     fn object_lighting_keeps_only_ranked_static_lamps_from_level_choice() {
         let ambient = Vec3::splat(0.25);
         let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
-        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None, None, None);
+        let lighting = object_lighting(Some(&high), None, Vec3::ZERO, ambient, None, None, None);
         assert_eq!(lighting.lamps, vec![1, 3, 4]);
         assert_eq!(lighting.ambient, ambient);
 
         let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);
-        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None, None, None);
+        let lighting = object_lighting(Some(&low), None, Vec3::ZERO, ambient, None, None, None);
         assert_eq!(lighting.lamps, vec![3]);
         assert_eq!(lighting.ambient, ambient);
     }
@@ -521,11 +526,11 @@ mod tests {
         let (area, chosen) = (Vec3::splat(0.25), Vec3::new(0.2, 0.3, 0.4));
         let lights = LevelLights::of_ambients(&[(chosen, None)], 2);
         let prop = Some(PropLight::default());
-        let lit = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), prop, None);
+        let lit = object_lighting(Some(&lights), None, Vec3::ZERO, area, Some((1, 2)), prop, None);
         assert_eq!((lit.ambient, lit.owner_prop, lit.sun_scale), (chosen, true, 1.0));
-        let plain = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), None, None);
+        let plain = object_lighting(Some(&lights), None, Vec3::ZERO, area, Some((1, 2)), None, None);
         assert_eq!((plain.ambient, plain.owner_prop, plain.sun_scale), (area, false, 1.0));
-        let unlit = object_lighting(None, Vec3::ZERO, area, None, prop, None);
+        let unlit = object_lighting(None, None, Vec3::ZERO, area, None, prop, None);
         assert_eq!((unlit.ambient, unlit.owner_prop, unlit.sun_scale), (area, true, 1.0));
     }
 
@@ -564,6 +569,7 @@ mod tests {
 
         let prop_under_roof = object_lighting(
             Some(&lights),
+            None,
             under_roof,
             Vec3::ZERO,
             Some((1, 2)),
@@ -574,6 +580,7 @@ mod tests {
 
         let prop_in_open = object_lighting(
             Some(&lights),
+            None,
             in_open,
             Vec3::ZERO,
             Some((1, 2)),
@@ -582,8 +589,15 @@ mod tests {
         );
         assert_eq!(prop_in_open.sun_scale, 1.0);
 
-        let non_prop_under_roof =
-            object_lighting(Some(&lights), under_roof, Vec3::ZERO, Some((1, 2)), None, shaded_subset);
+        let non_prop_under_roof = object_lighting(
+            Some(&lights),
+            None,
+            under_roof,
+            Vec3::ZERO,
+            Some((1, 2)),
+            None,
+            shaded_subset,
+        );
         assert_eq!(non_prop_under_roof.sun_scale, 1.0);
     }
 

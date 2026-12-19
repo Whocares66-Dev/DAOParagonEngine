@@ -171,7 +171,7 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
     if req.ground_height {
         // The place's z the ground's under it (`GetGroundHeight` 0x0073D520 at 0x007A5E62, stored at +0x18), where the
         // host has a ground; moved either way (byte 1 at 0x007A5E6A).
-        if let Some(z) = data.ground_height(position) {
+        if let Some(z) = data.ground_height(world, position) {
             position.z = z;
         }
         moved = true;

@@ -610,6 +610,7 @@ struct Searches<'a> {
 impl crate::world::game::Data for Searches<'_> {
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&WalkGrid>,
         at: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -619,7 +620,15 @@ impl crate::world::game::Data for Searches<'_> {
         self.flags.borrow_mut().push(ask);
         Some((self.answer)(at, None))
     }
-    fn nearest_free(&self, _: Option<&WalkGrid>, at: Vec3, dir: Vec2, reach: f32, _: &SafeProbe) -> Option<SafeSearch> {
+    fn nearest_free(
+        &self,
+        _: &World,
+        _: Option<&WalkGrid>,
+        at: Vec3,
+        dir: Vec2,
+        reach: f32,
+        _: &SafeProbe,
+    ) -> Option<SafeSearch> {
         self.asks.borrow_mut().push((at, reach, Some(dir)));
         Some((self.answer)(at, Some(dir)))
     }
@@ -637,7 +646,9 @@ fn plain_goal_searching(
         asks: Default::default(),
         flags: Default::default(),
     };
+    let world = World::default();
     let goal = plain_goal(
+        &world,
         &searches,
         &row_of_blocks(),
         &SafeProbe::default(),

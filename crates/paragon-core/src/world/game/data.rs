@@ -165,14 +165,22 @@ pub trait Data {
     }
     /// Script sight between the points as given, with eye height already added.
     /// Return None when the host has no collision scene.
-    fn line_of_sight(&self, _from: Vec3, _to: Vec3) -> Option<bool> {
+    fn line_of_sight(&self, _world: &World, _from: Vec3, _to: Vec3) -> Option<bool> {
         None
     }
     /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit
     /// under `mask` between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it
     /// is a placeable that is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies
     /// within 0.1 m of `end` (the target's unraised point). None where the host has no collision.
-    fn attack_line_of_sight(&self, _from: Vec3, _to: Vec3, _ignore: u32, _end: Vec3, _mask: u32) -> Option<bool> {
+    fn attack_line_of_sight(
+        &self,
+        _world: &World,
+        _from: Vec3,
+        _to: Vec3,
+        _ignore: u32,
+        _end: Vec3,
+        _mask: u32,
+    ) -> Option<bool> {
         None
     }
     /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the
@@ -195,6 +203,7 @@ pub trait Data {
     /// the walk as free and tests the creatures' controllers alone.
     fn location_safe(
         &self,
+        _world: &World,
         _grid: Option<&WalkGrid>,
         _at: Vec3,
         _probe: &crate::world::placement::SafeProbe,
@@ -205,7 +214,7 @@ pub trait Data {
     /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
     /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
     /// put on it.
-    fn ground_height(&self, _at: Vec3) -> Option<f32> {
+    fn ground_height(&self, _world: &World, _at: Vec3) -> Option<f32> {
         None
     }
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1
@@ -227,6 +236,7 @@ pub trait Data {
     /// wrote. None where the host has no walk grid.
     fn get_safe_location(
         &self,
+        _world: &World,
         _grid: Option<&WalkGrid>,
         _at: Vec3,
         _ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -239,6 +249,7 @@ pub trait Data {
     /// wrote. None where the host has no walk grid.
     fn nearest_free(
         &self,
+        _world: &World,
         _grid: Option<&WalkGrid>,
         _at: Vec3,
         _dir: Vec2,
@@ -250,14 +261,21 @@ pub trait Data {
     /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask
     /// (0x006B1600, `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long,
     /// its centre `above` the feet. None where the host has no collision.
-    fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _world: &World, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
     /// Whether a creature's controller capsule of `radius` and cylinder `height`, centred `above` the `feet`, overlaps
     /// a shape of the area's collision under the mask its growth asks with ([`crate::world::placement::EXTENTS_MASK`],
     /// `CCCreature::UpdateControllerExtents` 0x006B11D0 through `OverlapCapsule` 0x0082EC20). None where the host has
     /// no collision.
-    fn controller_extents_overlap(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+    fn controller_extents_overlap(
+        &self,
+        _world: &World,
+        _feet: Vec3,
+        _radius: f32,
+        _height: f32,
+        _above: f32,
+    ) -> Option<bool> {
         None
     }
     /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).

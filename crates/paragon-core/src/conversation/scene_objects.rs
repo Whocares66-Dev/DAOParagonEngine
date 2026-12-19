@@ -159,13 +159,17 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
             };
             match game
                 .tables
-                .get_safe_location(game.world.area_grids().get(area), place, ask, &probe)
+                .get_safe_location(game.world, game.world.area_grids().get(area), place, ask, &probe)
             {
                 Some(placement::SafeSearch::Found(spot)) => Some(spot),
                 _ => None,
             }
         } else if game.world.area(creature).is_some() {
-            Some(Vec3::new(x, y, game.tables.ground_height(place).unwrap_or(z)))
+            Some(Vec3::new(
+                x,
+                y,
+                game.tables.ground_height(game.world, place).unwrap_or(z),
+            ))
         } else {
             // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
             // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.

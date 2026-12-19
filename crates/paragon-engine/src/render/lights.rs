@@ -160,6 +160,7 @@ impl Plugin for SceneLightsPlugin {
 /// plays (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
 pub(crate) fn prepare_lights(
     lights: Option<ResMut<LevelLights>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     party: Option<Res<paragon_core::game::party::PartyData>>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<&Transform>,
@@ -172,7 +173,7 @@ pub(crate) fn prepare_lights(
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|t| t.translation);
-    let ground = crate::movement::ground::current();
+    let ground = ground.as_deref();
     let camera = cutscenes
         .as_ref()
         .and_then(|c| c.playing.as_ref())
@@ -180,7 +181,7 @@ pub(crate) fn prepare_lights(
         .map(|(eye, _, _)| eye.core());
     let focus = controlled.and_then(|at| {
         let place = paragon_core::rendering::shadow_partition::focus_place(at.core(), camera);
-        let room = ground.as_ref()?.room_at(place.to_array())?;
+        let room = ground?.room_at(place.to_array())?;
         lights.shadow_rooms.get(&room).copied()
     });
     let manager = &mut lights.scene.manager;

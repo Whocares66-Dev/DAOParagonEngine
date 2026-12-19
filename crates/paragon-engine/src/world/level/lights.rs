@@ -169,8 +169,14 @@ impl LevelLights {
 
     /// A figure's first lights at a place in game space: the layout lamps and probe that reach its body.
     /// Figure lamp indices start at `fills_from` in the loader's lamps.
-    pub(super) fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
-        let room = crate::movement::ground::current().and_then(|g| g.room_at(at.to_array()));
+    pub(super) fn for_figure(
+        &self,
+        ground: Option<&crate::movement::ground::Ground>,
+        at: Vec3,
+        ambient: Vec3,
+        fills_from: usize,
+    ) -> ObjectLighting {
+        let room = ground.and_then(|g| g.room_at(at.to_array()));
         let (lamps, figure_roles, probe) = self.scene.figure_choice(at, room, fills_from);
         ObjectLighting {
             lamps,
@@ -195,6 +201,7 @@ impl LevelLights {
     /// apply to their sun uniform (`surface_materials/static_surface.rs`).
     pub(super) fn for_object(
         &self,
+        ground: Option<&crate::movement::ground::Ground>,
         centre: Vec3,
         radius: f32,
         ambient: Vec3,
@@ -204,10 +211,7 @@ impl LevelLights {
     ) -> ObjectLighting {
         let (room, second_room) = match rooms {
             Some((a, b)) if a >= 0 && b >= 0 && a != b => (Some(a), Some(b)),
-            _ => (
-                crate::movement::ground::current().and_then(|g| g.room_at(centre.to_array())),
-                None,
-            ),
+            _ => (ground.and_then(|g| g.room_at(centre.to_array())), None),
         };
         let owner_prop = prop.is_some();
         let body = LevelBody {
@@ -355,7 +359,7 @@ mod lamp_tests {
         let lights = LevelLights::of_ambients(&[(dim, Some(1)), (bright, Some(7))], 3);
         let area = Vec3::splat(0.25);
         // Its two rooms given, so no room is asked of the level's ground.
-        let lit = |prop| lights.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), prop, None);
+        let lit = |prop| lights.for_object(None, Vec3::ZERO, 1.5, area, Some((1, 2)), prop, None);
 
         let plain = lit(None);
         assert_eq!((plain.ambient, plain.owner_prop, plain.sun_scale), (area, false, 1.0));
@@ -369,7 +373,15 @@ mod lamp_tests {
 
         // A level with no ambient light leaves a prop's group empty: no ambient at all.
         let dark = LevelLights::of_ambients(&[], 3);
-        let unlit = dark.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), Some(PropLight::default()), None);
+        let unlit = dark.for_object(
+            None,
+            Vec3::ZERO,
+            1.5,
+            area,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            None,
+        );
         assert_eq!(
             (unlit.ambient, unlit.owner_prop, unlit.sun_scale),
             (Vec3::ZERO, true, 1.0)
@@ -395,6 +407,7 @@ mod lamp_tests {
         let lights = LevelLights::of_sun_subsets(layout, vec![vec![], vec![-1]], &[], 3);
 
         let shaded_prop = lights.for_object(
+            None,
             Vec3::ZERO,
             1.5,
             Vec3::ZERO,
@@ -405,6 +418,7 @@ mod lamp_tests {
         assert_eq!(shaded_prop.sun_scale, SHADED_SUN);
 
         let sunlit_prop = lights.for_object(
+            None,
             Vec3::ZERO,
             1.5,
             Vec3::ZERO,
@@ -415,6 +429,7 @@ mod lamp_tests {
         assert_eq!(sunlit_prop.sun_scale, 1.0);
 
         let off_grid_prop = lights.for_object(
+            None,
             Vec3::ZERO,
             1.5,
             Vec3::ZERO,
@@ -424,7 +439,7 @@ mod lamp_tests {
         );
         assert_eq!(off_grid_prop.sun_scale, 1.0);
 
-        let non_prop_on_shaded = lights.for_object(Vec3::ZERO, 1.5, Vec3::ZERO, Some((1, 2)), None, Some(0));
+        let non_prop_on_shaded = lights.for_object(None, Vec3::ZERO, 1.5, Vec3::ZERO, Some((1, 2)), None, Some(0));
         assert_eq!(non_prop_on_shaded.sun_scale, 1.0);
     }
 

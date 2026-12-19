@@ -96,7 +96,7 @@ pub(in crate::scripting) fn additive_animations(
         &mut Performer,
         &mut AnimationPlayer,
         &mut ClipSet,
-        Option<&AnimationGraphHandle>,
+        Option<&mut AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
         Has<crate::world::level::ClipTree>,
     )>,
@@ -125,11 +125,11 @@ pub(in crate::scripting) fn additive_animations(
         if !paragon_core::game::performing::script_command_play_overlay_animation(&data, playing.current()) {
             continue;
         }
-        let Ok((mut performer, mut player, mut set, graph, rest, has_tree)) = creatures.get_mut(entity) else {
+        let Ok((mut performer, mut player, mut set, mut graph, rest, has_tree)) = creatures.get_mut(entity) else {
             continue;
         };
         if !performer.clips.contains_key(&row)
-            && let (Some(graph), Some(rest), true) = (graph, rest, has_tree)
+            && let (Some(graph), Some(rest), true) = (graph.as_mut(), rest, has_tree)
         {
             assets.load_row_into(install, graph, rest, &mut performer, row, Some(&mut set));
         }

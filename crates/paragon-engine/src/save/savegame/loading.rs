@@ -721,20 +721,14 @@ pub(crate) fn teardown_and_level_from_save(
         .map_err(|e| (paragon_core::gui::mode_effects::FAIL_LOAD_AREA, format!("load: {e}")))
 }
 
-/// Inserts optional off-thread [`PreparsedLevel`] assets, runs `spawn_level`, and removes any leftover
-/// [`PreparsedLevel`] resource unconditionally. Shared by save loads and area transitions.
+/// Runs `spawn_level` with optional off-thread [`PreparsedLevel`] assets. Shared by save loads and area transitions.
 pub(crate) fn spawn_prepared_level(
     world: &mut World,
     level_assets: Option<crate::world::level::layout::PreparsedLevel>,
 ) -> Result<(), String> {
-    if let Some(level_assets) = level_assets {
-        world.insert_resource(level_assets);
-    }
-    let result = world
-        .run_system_cached(crate::world::level::spawn_level)
-        .map_err(|e| format!("level: {e}"));
-    world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
-    result
+    world
+        .run_system_cached_with(crate::world::level::spawn_level, level_assets)
+        .map_err(|e| format!("level: {e}"))
 }
 
 /// Spawns the playable hero drawing unless `Settings::no_character` is set.
@@ -835,10 +829,10 @@ fn spawn_held_stage(world: &mut World, area: Area) -> Result<(), String> {
 
 fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
     world
-        .run_system_cached(crate::world::level::spawn_level)
+        .run_system_cached_with(crate::world::level::spawn_level, None)
         .map_err(|e| format!("{operation}: level: {e}"))?;
     world
-        .run_system_cached(crate::movement::walk::grid_overlay::read_grid)
+        .run_system_cached_with(crate::movement::walk::grid_overlay::read_grid, None)
         .map_err(|e| format!("{operation}: walk grid: {e}"))?;
     world
         .run_system_cached(crate::world::level::spawn_area)

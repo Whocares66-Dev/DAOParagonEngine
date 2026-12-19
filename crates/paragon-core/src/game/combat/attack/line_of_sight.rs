@@ -50,9 +50,9 @@ pub struct SightRay {
 
 impl SightRay {
     /// Whether `Data::attack_line_of_sight` lets this ray through (defaulting to true without host collision).
-    pub fn is_clear(self, tables: &dyn crate::world::game::Data, ignore: u32) -> bool {
+    pub fn is_clear(self, world: &World, tables: &dyn crate::world::game::Data, ignore: u32) -> bool {
         tables
-            .attack_line_of_sight(self.from, self.to, ignore, self.end, self.mask)
+            .attack_line_of_sight(world, self.from, self.to, ignore, self.end, self.mask)
             .unwrap_or(true)
     }
 }

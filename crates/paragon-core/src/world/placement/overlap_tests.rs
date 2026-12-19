@@ -108,7 +108,7 @@ fn the_capsule_tested_is_the_controllers_at_the_position_given() {
                 _ => None,
             }
         }
-        fn capsule_overlaps(&self, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, _: &World, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
             *self.0.lock().unwrap() = Some((feet, radius, height, above));
             Some(false)
         }

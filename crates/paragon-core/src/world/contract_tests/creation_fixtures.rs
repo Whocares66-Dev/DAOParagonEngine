@@ -23,7 +23,7 @@ pub(super) fn creating_world() -> (World, u32) {
 pub(super) struct Templates;
 
 impl crate::world::game::Data for Templates {
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &crate::world::World, _: Vec3) -> Option<f32> {
         Some(GROUND_Z)
     }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {

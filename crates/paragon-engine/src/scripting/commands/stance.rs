@@ -29,7 +29,7 @@ pub(in crate::scripting) fn stance(
     let install = install.as_ref().map(|i| i.0.as_ref());
     let (object, fighting, clip_tree) = {
         let mut frame = access.p1();
-        let Ok((draws, mut performer, mut player, mut set, _walker, graph, rest, clip_tree)) =
+        let Ok((draws, mut performer, mut player, mut set, _walker, mut graph, rest, clip_tree)) =
             frame.bodies.get_mut(entity)
         else {
             return;
@@ -72,7 +72,8 @@ pub(in crate::scripting) fn stance(
                     }) {
                         let draw = row == combat_state::OVERLAY_DRAW;
                         if !performer.clips.contains_key(&row)
-                            && let (Some(i), Some(graph), Some(rest), Some(tree)) = (install, graph, rest, clip_tree)
+                            && let (Some(i), Some(graph), Some(rest), Some(tree)) =
+                                (install, graph.as_mut(), rest, clip_tree)
                         {
                             frame.assets.load_row(i, graph, rest, *tree, &mut performer, row);
                         }
@@ -192,7 +193,7 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
-            Option<&'static AnimationGraphHandle>,
+            Option<&'static mut AnimationGraphHandle>,
             Option<&'static crate::world::level::ClipRest>,
             Option<&'static crate::world::level::ClipTree>,
         ),

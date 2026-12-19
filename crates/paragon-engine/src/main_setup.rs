@@ -113,7 +113,9 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         Startup,
         (
             take_the_load,
-            world::level::layout::spawn_level,
+            (|| None)
+                .pipe(world::level::layout::spawn_level)
+                .in_set(world::level::SpawnLevelSet),
             world::level::area_contents::spawn_area,
             spawn_camera,
         )

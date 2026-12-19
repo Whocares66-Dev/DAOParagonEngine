@@ -157,7 +157,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
         snap: true,
     };
     let grid = area.and_then(|a| cx.game.world.walk_grid(a));
-    let target = match cx.game.tables.get_safe_location(grid, target, ask, &probe) {
+    let target = match cx
+        .game
+        .tables
+        .get_safe_location(cx.game.world, grid, target, ask, &probe)
+    {
         Some(placement::SafeSearch::Found(spot)) => spot,
         None => target,
         Some(_) => {

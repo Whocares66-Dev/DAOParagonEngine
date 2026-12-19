@@ -154,7 +154,7 @@ pub(super) fn use_placeable<N>(
     let ray = line_of_sight::attack_sight_ray(game, user, target);
     let sees = match &host {
         Some(body) => body.sees(ray, target),
-        None => ray.is_some_and(|r| r.is_clear(game.tables, target)),
+        None => ray.is_some_and(|r| r.is_clear(game.world, game.tables, target)),
     };
     let answer = match carry_out::use_check(game.world, target, user, sees) {
         Err(failure) => failure,
@@ -463,7 +463,9 @@ fn respot_barred<N>(
         // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
         // the normal 1500 ms re-ask still fires.
         let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
-        let goal_at = |spot| crate::ai::move_update::plain_goal(cx.game.tables, g, &probe, spot, here.xy(), (0.0, 0.0));
+        let goal_at = |spot| {
+            crate::ai::move_update::plain_goal(cx.game.world, cx.game.tables, g, &probe, spot, here.xy(), (0.0, 0.0))
+        };
         let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };

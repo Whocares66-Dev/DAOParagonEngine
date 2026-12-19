@@ -100,7 +100,8 @@ pub(super) fn start_pose(
     // The commands wait and go on after the pose.
     let shown_clip = {
         let mut p = access.p1();
-        let Ok((_, _, mut performer, mut player, _, mut walker, graph, rest, tree, _)) = p.creatures.get_mut(entity)
+        let Ok((_, _, mut performer, mut player, _, mut walker, mut graph, rest, tree, _)) =
+            p.creatures.get_mut(entity)
         else {
             return;
         };
@@ -116,14 +117,14 @@ pub(super) fn start_pose(
             // No clip of the row: nothing is shown, but record the pose so `effect_poses` does not re-enter every frame.
             let Some((_, length)) = p
                 .assets
-                .load_row(install, graph, rest, *tree, &mut performer, animation)
+                .load_row(install, &mut graph, rest, *tree, &mut performer, animation)
             else {
                 performer.pose = Some(Pose { kind, ending: false });
                 return;
             };
             load_chain(data, animation, |r| {
                 // 0x007A4D5F
-                p.assets.load_row(install, graph, rest, *tree, &mut performer, r);
+                p.assets.load_row(install, &mut graph, rest, *tree, &mut performer, r);
             });
             Some(length)
         }

@@ -48,6 +48,7 @@ struct FreeAt(Vec3);
 impl crate::world::game::Data for FreeAt {
     fn nearest_free(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         _: crate::math::Vec2,

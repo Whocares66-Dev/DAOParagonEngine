@@ -207,8 +207,6 @@ pub struct Inputs {
     floats: Vec<(NumberedInput, f32)>,
     /// Each pair-bound input's `AxisPair` this frame.
     pairs: HashMap<NumberedInput, (i32, i32)>,
-    /// Custom/mod action names whose chord is currently held this frame.
-    custom_down: HashSet<String>,
 }
 
 impl Inputs {
@@ -225,11 +223,6 @@ impl Inputs {
 
     pub fn float_value(&self, input: NumberedInput) -> f32 {
         self.floats.iter().find(|(i, _)| *i == input).map_or(0.0, |&(_, f)| f)
-    }
-
-    /// Whether a registered custom/mod action (e.g. `"PhotoCamForward"`) is currently held down this frame.
-    pub fn is_custom_down(&self, action: &str) -> bool {
-        self.custom_down.contains(action)
     }
 
     /// A test's input held down, as `read` keeps one whose key is down and the groups let through.
@@ -469,15 +462,6 @@ pub fn read(
             pointer.physical().map(|p| (p.x, p.y)),
         ),
     };
-    inputs.custom_down = action_keys
-        .held_custom_actions(|word| {
-            matches!(
-                devices.state(word),
-                Some(paragon_core::input::bindings::Answer::Bool(true))
-            )
-        })
-        .into_iter()
-        .collect();
     let modal_active = action_keys.has_active_keymap();
     let frame = registered.bindings.read(&devices, |input| {
         if modal_active

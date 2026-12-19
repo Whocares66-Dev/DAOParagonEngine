@@ -382,7 +382,15 @@ pub fn draw_models(
     for (entity, drawn) in &added {
         let prop = prop_light(&mut loader, &drawn.model, overridden);
         let subset = walk_grid_light_subset(grid, drawn.at);
-        let lighting = object_lighting(level_lights, drawn.at, batch.figures.light.ambient, None, prop, subset);
+        let lighting = object_lighting(
+            level_lights,
+            batch.figures.ground.as_deref(),
+            drawn.at,
+            batch.figures.light.ambient,
+            None,
+            prop,
+            subset,
+        );
         let mut own = Assembly {
             skip_vfx_meshes: true,
             ..Assembly::default()

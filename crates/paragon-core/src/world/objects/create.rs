@@ -180,7 +180,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // The factory (0x006861F0) takes only the location's x and y: its z is the
             // ground's (GroundHeight, 0x00685430).
             let mut position = l.position;
-            if let Some(z) = game.tables.ground_height(position) {
+            if let Some(z) = game.tables.ground_height(game.world, position) {
                 position.z = z;
             }
             let id = game.world.add(k, tag, resref, OBJECT_INVALID, position);

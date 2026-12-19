@@ -94,6 +94,7 @@ pub struct Controlled;
 pub(crate) fn mark_controlled(
     mut commands: Commands,
     party: Res<PartyData>,
+    rules_replaced: Option<Res<rules::RulesReplaced>>,
     mut targets: MessageWriter<CameraTarget>,
     mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
     objects: ObjectDrawings,
@@ -101,6 +102,9 @@ pub(crate) fn mark_controlled(
     marked: Query<(Entity, &Transform), With<Controlled>>,
     mut pending_switch: Local<Option<(u32, Vec3)>>,
 ) {
+    if rules_replaced.is_some_and(|r| r.is_changed()) {
+        *pending_switch = None;
+    }
     // Each `SetSelection` whose first creature left (0x00636A61) resets its steering (`PlayerSteering::Reset`
     // 0x00763830), in the calls' order.
     for set in sets.read().filter(|s| s.from != s.to) {
@@ -433,6 +437,78 @@ mod tests {
         assert!(app.world().get::<Controlled>(drawn).is_some());
         let target = app.world_mut().resource_mut::<Messages<CameraTarget>>().drain().last();
         assert!(matches!(target, Some(CameraTarget::Switched { from }) if from == Vec3::ZERO));
+    }
+
+    /// Replacing the rules world (save load or module reset) must clear `mark_controlled`'s `pending_switch` so a
+    /// stale `(object_id, old_position)` cannot trigger a camera switch from an old area when the new world draws a
+    /// creature with the same id.
+    #[test]
+    fn rules_replaced_clears_pending_switch_before_next_controlled_drawing() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), ScriptWorld::default());
+        app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
+
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
+        let hero_drawn = spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
+                Walker::default(),
+                Player,
+                InheritedVisibility::VISIBLE,
+                Transform::from_xyz(10.0, 20.0, 0.0),
+            ),
+        );
+        app.update();
+        assert!(app.world().get::<Controlled>(hero_drawn).is_some());
+
+        let follower = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.module();
+            let follower = w.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                "follower",
+                "follower",
+                area,
+                CoreVec3::ZERO,
+            );
+            paragon_core::game::party::membership::set_follower_state(w, follower, 1);
+            paragon_core::game::party::selection::set_selection_list(w, &[follower], true);
+            follower
+        };
+        // Selecting an undrawn follower parks `(follower, (10, 20, 0))` in `pending_switch`.
+        app.update();
+        assert!(app.world().get::<Controlled>(hero_drawn).is_none());
+
+        // Replace the rules world (simulating a save load) where a controlled creature reuses the same object id.
+        app.world_mut().entity_mut(hero_drawn).despawn();
+        let mut fresh = ScriptWorld::default();
+        let area = fresh.module();
+        let reloaded = fresh.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "follower",
+            "follower",
+            area,
+            CoreVec3::ZERO,
+        );
+        assert_eq!(reloaded, follower);
+        paragon_core::game::party::membership::set_follower_state(&mut fresh, reloaded, 1);
+        paragon_core::game::party::selection::set_selection_list(&mut fresh, &[reloaded], true);
+        rules::rules_into(app.world_mut(), fresh);
+        app.world_mut().resource_mut::<Messages<CameraTarget>>().clear();
+
+        let drawn = spawn_drawing(
+            app.world_mut(),
+            reloaded,
+            (Walker::default(), InheritedVisibility::VISIBLE, Transform::default()),
+        );
+        app.update();
+        assert!(app.world().get::<Controlled>(drawn).is_some());
+        let target = app.world_mut().resource_mut::<Messages<CameraTarget>>().drain().last();
+        assert!(
+            matches!(target, Some(CameraTarget::Entered)),
+            "expected CameraTarget::Entered after RulesReplaced, got {target:?}"
+        );
     }
 
     /// WouldBeLocation (0x0076084C) uses the last movement direction even as the path bends or the leader

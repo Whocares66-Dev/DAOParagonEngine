@@ -371,17 +371,23 @@ mod tests {
         use crate::creature::anim::ClipCache;
         use crate::scripting::performer::play_rows::show_played;
         use paragon_core::animation::play::Played;
-        let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
+        let (mut app, drawing, creature) = crate::scripting::performer::tests_support::pose_app();
         app.init_resource::<crate::scripting::performer::play_rows::Shown>()
             .add_message::<Played>()
             .add_systems(Update, show_played);
         let ticks = |app: &App| {
             let world = app.world();
+            let graph_handle_changed = world
+                .entity(drawing)
+                .get_ref::<AnimationGraphHandle>()
+                .unwrap()
+                .last_changed();
             (
                 world
                     .get_resource_ref::<Assets<AnimationGraph>>()
                     .unwrap()
                     .last_changed(),
+                graph_handle_changed,
                 [
                     world
                         .get_resource_ref::<Assets<AnimationClip>>()
@@ -405,9 +411,11 @@ mod tests {
             });
             app.update();
             let after = ticks(&app);
-            // A missing or cached row does not write the animation graph either.
-            assert_eq!(after.0 != before.0, created);
-            for (old, new) in before.1.into_iter().zip(after.1) {
+            // Adding a clip mutates the graph untracked and marks AnimationGraphHandle changed for same-frame priming;
+            // a missing or cached row touches neither.
+            assert_eq!(after.0, before.0);
+            assert_eq!(after.1 != before.1, created);
+            for (old, new) in before.2.into_iter().zip(after.2) {
                 assert_eq!(old != new, created);
             }
             before = after;

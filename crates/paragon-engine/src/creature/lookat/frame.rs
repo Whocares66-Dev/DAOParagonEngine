@@ -38,7 +38,7 @@ struct FigureHierarchy<'w, 's> {
     animated_by: Query<'w, 's, (), With<bevy::animation::AnimatedBy>>,
     crust_hooks: Query<'w, 's, &'static CrustHook>,
     weapon_holders: Query<'w, 's, (), With<WeaponHolder>>,
-    globals: Query<'w, 's, &'static GlobalTransform>,
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
     level_roots: Query<'w, 's, Entity, With<crate::world::level::LevelRoot>>,
 }
 
@@ -47,7 +47,7 @@ impl FigureHierarchy<'_, '_> {
         self.level_roots
             .single()
             .ok()
-            .and_then(|root| self.globals.get(root).ok())
+            .and_then(|root| crate::transforms::world_transform(&self.transforms, root))
             .map_or(bevy::math::Affine3A::IDENTITY, |g| g.affine().inverse())
     }
 
@@ -105,7 +105,7 @@ impl FigureHierarchy<'_, '_> {
         }
         hooks.clear();
         for &(id, node) in collected.iter() {
-            let Ok(global) = self.globals.get(node) else {
+            let Some(global) = crate::transforms::world_transform(&self.transforms, node) else {
                 continue;
             };
             let at = to_level.transform_point3(global.translation());
@@ -647,6 +647,64 @@ mod tests {
         assert_ne!(
             rng_after_roll, rng_before_roll,
             "next passing cycle after full 240 ms decrements must trigger the glance RNG roll"
+        );
+    }
+
+    #[test]
+    fn live_eye_pose_reads_current_transforms_before_propagation() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::f32::consts::FRAC_PI_2;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::transform::TransformPlugin);
+        let root = app
+            .world_mut()
+            .spawn((
+                crate::world::level::LevelRoot,
+                Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+            ))
+            .id();
+        let actor = app.world_mut().spawn((Transform::IDENTITY, ChildOf(root))).id();
+        let head = app
+            .world_mut()
+            .spawn((Transform::from_xyz(0.0, 0.0, 1.5), ChildOf(actor)))
+            .id();
+        let eye_hook = app
+            .world_mut()
+            .spawn((CrustHook(5), Transform::from_xyz(0.0, 0.1, 0.2), ChildOf(head)))
+            .id();
+
+        // Propagate initial pose so `GlobalTransform` caches the old position.
+        app.update();
+        let stale_global = *app.world().get::<GlobalTransform>(eye_hook).unwrap();
+
+        // Move the head bone without running propagation: `GlobalTransform` stays stale.
+        app.world_mut().get_mut::<Transform>(head).unwrap().translation = Vec3::new(3.0, -2.0, 4.0);
+        assert_eq!(*app.world().get::<GlobalTransform>(eye_hook).unwrap(), stale_global);
+
+        let pose = app
+            .world_mut()
+            .run_system_once(move |hierarchy: FigureHierarchy| {
+                let to_level = hierarchy.to_level();
+                let mut raw = Vec::new();
+                let mut hooks = Vec::new();
+                hierarchy.live_eye_pose(
+                    actor,
+                    paragon_core::math::Quat::IDENTITY,
+                    to_level,
+                    &mut raw,
+                    &mut hooks,
+                )
+            })
+            .unwrap()
+            .expect("eye hook pose resolved");
+        assert_eq!(pose.hooks.len(), 1);
+        assert_eq!(pose.hooks[0].0, 5);
+        let expected = paragon_core::math::Vec3::new(3.0, -1.9, 4.2);
+        assert!(
+            pose.hooks[0].1.distance(expected) < 1e-4,
+            "expected live hook position {expected:?}, got {:?}",
+            pose.hooks[0].1
         );
     }
 }

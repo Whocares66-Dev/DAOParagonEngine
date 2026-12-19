@@ -39,7 +39,7 @@ pub fn first_goals(
     let probe = placement::safe_probe(world, tables, object, false);
     places
         .iter()
-        .map(|&p| plain_goal(tables, grid, &probe, p, here, range))
+        .map(|&p| plain_goal(world, tables, grid, &probe, p, here, range))
         .collect()
 }
 

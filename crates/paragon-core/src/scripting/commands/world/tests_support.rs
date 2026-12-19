@@ -20,7 +20,7 @@ pub(crate) mod tests {
     }
 
     impl Data for Sight {
-        fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
+        fn line_of_sight(&self, _: &crate::world::World, from: Vec3, to: Vec3) -> Option<bool> {
             self.rays.borrow_mut().push((from, to));
             Some(self.clear)
         }

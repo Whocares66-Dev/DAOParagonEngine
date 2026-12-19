@@ -17,7 +17,7 @@ mod loading;
 #[cfg(test)]
 mod tests;
 
-use crate::movement::walk::grid_overlay::{PreparedWalkGrid, PreparsedWalkGrid};
+use crate::movement::walk::grid_overlay::PreparedWalkGrid;
 use crate::save::savegame::loading::{
     LoadOutcome, LoadTracker, PendingLoad, fail_game_load, finish_save_load, new_game_area_list_and_finish,
     new_game_module_and_player, spawn_hero_character, spawn_prepared_level, spawn_save_background_prep,
@@ -748,11 +748,10 @@ fn install_area(
     area_assets: Option<PreparsedAreaAssets>,
 ) -> Result<u32, String> {
     let expects_grid = walk_grid.grid.is_some();
-    world.insert_resource(PreparsedWalkGrid(Some(walk_grid)));
-    let result = world.run_system_cached(crate::movement::walk::grid_overlay::read_grid);
-    let unused = world.remove_resource::<PreparsedWalkGrid>();
-    result.map_err(|e| format!("walk grid: {e}"))?;
-    if unused.is_some_and(|slot| slot.0.is_some()) {
+    let used = world
+        .run_system_cached_with(crate::movement::walk::grid_overlay::read_grid, Some(walk_grid))
+        .map_err(|e| format!("walk grid: {e}"))?;
+    if !used {
         return Err("prepared walk grid did not match the level".into());
     }
     let built = world.run_system_cached_with(area_contents::build_area, area_assets);
@@ -956,7 +955,7 @@ pub(crate) fn despawn_level(world: &mut World) {
     despawn_matching::<With<crate::world::level::Paperdoll>>(world);
     crate::world::rooms::reset_area_rooms(world);
     crate::scripting::performer::level_of_detail::reset_lod_state(world);
-    crate::movement::ground::clear_current();
+    world.remove_resource::<crate::movement::ground::Ground>();
     if let Some(mut orders) = world.get_resource_mut::<paragon_core::app::host_orders::HostOrders>() {
         orders.clear_hero_placement();
     }

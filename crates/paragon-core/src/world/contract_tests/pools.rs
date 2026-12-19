@@ -519,7 +519,7 @@ impl crate::world::game::Data for RaisedGround {
     fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
         Some(crate::world::game::ObjectTemplate::default())
     }
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
         Some(RAISED)
     }
 }

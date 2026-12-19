@@ -279,7 +279,7 @@ pub(super) fn approach_goal(cx: &StepCx<'_, '_>, here: Vec3, goal: Vec3, range: 
         return goal;
     };
     let probe = placement::safe_probe(game.world, game.tables, cx.object, false);
-    plain_goal(game.tables, grid, &probe, goal, here.xy(), range)
+    plain_goal(game.world, game.tables, grid, &probe, goal, here.xy(), range)
 }
 
 /// One update of a walk's search: the move update 0x007A9130 calls RequestPath 0x0073EA80 once (DAOLib

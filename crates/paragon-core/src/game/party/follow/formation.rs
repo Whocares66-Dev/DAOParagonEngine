@@ -296,8 +296,9 @@ pub(crate) fn slot_location(
         let grid = game.world.walk_grid(area);
         let probe = placement::safe_probe_in(game.world, game.tables, follower, area, false);
         let toward = (at - spot).xy();
-        if let Some(placement::SafeSearch::Found(free) | placement::SafeSearch::Stopped(free)) =
-            game.tables.nearest_free(grid, spot, toward, FREE_GROUND_REACH, &probe)
+        if let Some(placement::SafeSearch::Found(free) | placement::SafeSearch::Stopped(free)) = game
+            .tables
+            .nearest_free(game.world, grid, spot, toward, FREE_GROUND_REACH, &probe)
         {
             spot = free; // CALL 0x0073E7F0 at 0x00760703
         }
@@ -322,7 +323,7 @@ fn safe_place(game: &Game<'_>, area: u32, follower: u32, at: Vec3, min: f32, max
     };
     match game
         .tables
-        .get_safe_location(game.world.area_grids().get(area), at, ask, &probe)?
+        .get_safe_location(game.world, game.world.area_grids().get(area), at, ask, &probe)?
     {
         placement::SafeSearch::Found(p) | placement::SafeSearch::Stopped(p) => Some(p),
         placement::SafeSearch::Nothing => None,

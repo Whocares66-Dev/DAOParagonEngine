@@ -33,7 +33,7 @@ pub(in super::super) struct StepHost<'a> {
     pub(super) heights: &'a [f32],
     /// The actors in the player's list order ([`Playing::step_order`]).
     pub(super) order: &'a [usize],
-    pub(super) ground: Option<crate::movement::ground::Ground>,
+    pub(super) ground: Option<&'a crate::movement::ground::Ground>,
     /// Each actor's animation actions whose clip is an overlay.
     pub(super) overlays: &'a [HashSet<usize>],
     /// The world's random streams for the step, whose CRT stream a shake's noise reseeds and draws as it is made
@@ -86,12 +86,11 @@ impl step::Host for StepHost<'_> {
 
     fn trace_ground_height(&self, place: paragon_core::math::Vec3, range: f32) -> Option<f32> {
         self.ground
-            .as_ref()
             .and_then(|ground| ground.cut_ground_height(place.to_array(), range))
     }
 
     fn room_at(&self, place: paragon_core::math::Vec3) -> Option<i32> {
-        self.ground.as_ref().and_then(|ground| ground.room_at(place.to_array()))
+        self.ground.and_then(|ground| ground.room_at(place.to_array()))
     }
 
     fn has_stage_file(&self) -> bool {
@@ -126,7 +125,7 @@ impl step::Host for StepHost<'_> {
             cut: self.cut,
             order: self.order,
             heights: self.heights,
-            ground: self.ground.as_ref(),
+            ground: self.ground,
         };
         let (position, orientation) = stage_pose(self.stage, camera.position, camera.orientation);
         let (position, orientation) = view.place_stage_camera(camera, x.start, position, orientation);
@@ -173,6 +172,7 @@ impl Playing {
         play_all: bool,
         random: &Cell<paragon_core::random::Randoms>,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
+        ground: Option<&crate::movement::ground::Ground>,
     ) -> Vec<f32> {
         self.stepped = t;
         // The step's own time is among them (0x007DA0F0's final rule).
@@ -182,7 +182,7 @@ impl Playing {
             fog: self.fog_action,
             offset: self.offset.core(),
         };
-        self.with_step_ctx(random, grid, |ctx, host, actors, positions| {
+        self.with_step_ctx(random, grid, ground, |ctx, host, actors, positions| {
             step::step_substeps(ctx, host.order, &times, play_all, positions, actors, &mut player);
         });
         self.collect_bursts(before, &times);
@@ -200,6 +200,7 @@ impl Playing {
         &mut self,
         random: &Cell<paragon_core::random::Randoms>,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
+        ground: Option<&crate::movement::ground::Ground>,
         f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted], &mut step::StepPositions) -> R,
     ) -> R {
         let stage = self.stage();
@@ -241,7 +242,7 @@ impl Playing {
             henchman: self.henchman,
             heights: &buffers.heights,
             order: &self.step_order,
-            ground: crate::movement::ground::current(),
+            ground,
             overlays: &buffers.overlays,
             random,
         };
@@ -268,6 +269,6 @@ impl Playing {
     #[cfg(test)]
     pub(in super::super) fn run_to(&mut self, t: f32) {
         let random = std::cell::Cell::new(paragon_core::random::Randoms::default());
-        self.step_to(t, t - (t - self.stepped), true, &random, None);
+        self.step_to(t, t - (t - self.stepped), true, &random, None, None);
     }
 }

@@ -103,8 +103,8 @@ impl View {
 }
 
 /// Unscaled `(depth, width)` of a whole-model creature's root `.mmh` bounding box and whether its `apr_base` row has
-/// `ModelRace == "C"` (case-insensitive). Part-assembled (`P`) models return `(0.0, 0.0)` so humanoid framing stays
-/// unchanged.
+/// `ModelRace == "C"` (case-sensitive, matching `GUIPaperdollScene.cpp:1116` / `Core/ECString.cpp:159-164`).
+/// Part-assembled (`P`) models return `(0.0, 0.0)` so humanoid framing stays unchanged.
 fn appearance_box_and_race_c(install: &paragon_assets::Index, appearance: i32) -> (f32, f32, bool) {
     let table_text = |column: &str| {
         install
@@ -112,7 +112,7 @@ fn appearance_box_and_race_c(install: &paragon_assets::Index, appearance: i32) -
             .ok()
             .and_then(paragon_assets::Cell::into_text)
     };
-    let race_c = table_text("ModelRace").is_some_and(|race| race.eq_ignore_ascii_case("C"));
+    let race_c = table_text("ModelRace").is_some_and(|race| race == "C");
     let kind = paragon_core::animation::character::model_kind_of_row(appearance, || table_text("ModelType"));
     if kind == paragon_core::animation::character::MODEL_KIND_P {
         return (0.0, 0.0, race_c);
@@ -689,7 +689,8 @@ mod tests {
             synthetic_gda(
                 &[("ID", 1), ("ModelType", 0), ("ModelName", 0), ("ModelRace", 0)],
                 &[
-                    vec![("", 34), ("W", 0), ("C_DOGa", 0), ("c", 0)],
+                    vec![("", 34), ("W", 0), ("C_DOGa", 0), ("C", 0)],
+                    vec![("", 35), ("W", 0), ("C_DOGa", 0), ("c", 0)],
                     vec![("", 1), ("P", 0), ("C_DOGa", 0), ("H", 0)],
                 ],
             ),
@@ -706,6 +707,9 @@ mod tests {
         assert!(race_c);
         let dog = framing(1.338, false, false, depth, width, race_c, SIZE.0 as f32 / SIZE.1 as f32);
         assert!((dog.distance - 4.3866).abs() < 1e-3, "dog={dog:?}");
+
+        let (_, _, lower_c) = appearance_box_and_race_c(&install, 35);
+        assert!(!lower_c, "ModelRace comparison is case-sensitive (exact \"C\")");
 
         let (p_depth, p_width, p_race_c) = appearance_box_and_race_c(&install, 1);
         assert_eq!((p_depth, p_width, p_race_c), (0.0, 0.0, false));

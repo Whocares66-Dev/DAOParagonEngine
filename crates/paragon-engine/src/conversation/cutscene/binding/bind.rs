@@ -235,7 +235,8 @@ pub(in super::super) fn bind(
     // pass.
     let random = std::cell::Cell::new(*world.random());
     let grid = crate::movement::walk::shown_grid_in(world.ecs());
-    playing.with_step_ctx(&random, grid, |ctx, _, actors, _| {
+    let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
+    playing.with_step_ctx(&random, grid, ground, |ctx, _, actors, _| {
         for (a, acted) in actors.iter_mut().enumerate() {
             for n in 0..ctx.actors[a].actions.len() {
                 step::action_jump_to_place_on_bind(ctx, a, n, &mut acted.state);

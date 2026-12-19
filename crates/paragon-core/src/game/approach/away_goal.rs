@@ -46,9 +46,10 @@ pub(crate) fn for_creature(
             &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
             &|p| grid.straight_walk(here, p.extend(target.z), mover.size, mover.class, false, true),
             // AwayGoalPoint keeps the target's z until GroundHeight at 0x007A595D.
-            &|p| tables.ground_height(p.extend(target.z)).unwrap_or(target.z),
+            &|_| target.z,
         )
     });
+    let goal = goal.map(|p| p.xy().extend(tables.ground_height(game.world, p).unwrap_or(target.z)));
     crate::ai::movement::creature_stamps::place_obstacle(game.world, object, space, soft);
     goal
 }

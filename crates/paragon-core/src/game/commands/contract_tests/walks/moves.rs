@@ -463,7 +463,6 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
     const EAST_WITHIN: f32 = 0.05;
     const TURNED_BY: f32 = 0.1;
     let (mut s, c) = walker(false);
-    s.bodies.get_mut(&c).unwrap().strafes = true;
     let foe = s.creature(START + Vec3::new(1.5, 0.8, 0.0));
     s.w.place_mut(c).unwrap().orientation = Vec3::X;
     send(&mut s, c, START + Vec3::new(2.0, 0.0, 0.0));

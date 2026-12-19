@@ -190,7 +190,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     let place = place
         .xy()
-        .extend(cx.game.tables.ground_height(place).unwrap_or(place.z));
+        .extend(cx.game.tables.ground_height(cx.game.world, place).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(step.range.0, step.range.1);
     step.walk.sight = step.sight.then_some(Sight::Point(place));
     if melee_ring::within_band(host.here().xy(), place.xy(), most, least)
@@ -537,9 +537,8 @@ mod tests {
         w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
         w.creature_data_mut(c).combat.set_attack_target(Some(foe));
 
-        // `host.strafes` is false and `path.last()` is far out of combat approach range, while `walk.goal` is close.
+        // `path.last()` is far out of combat approach range, while `walk.goal` is close.
         let mut host = Bare::default();
-        assert!(!host.strafes);
         host.controller.path = vec![Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0)];
 
         let mut f = crate::scripting::delivery::functions(&mut w);

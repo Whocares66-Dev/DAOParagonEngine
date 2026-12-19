@@ -288,7 +288,7 @@ impl crate::world::game::Data for Walled {
             _ => None,
         }
     }
-    fn controller_extents_overlap(&self, _: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
+    fn controller_extents_overlap(&self, _: &World, _: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
         Some(radius > self.0)
     }
 }

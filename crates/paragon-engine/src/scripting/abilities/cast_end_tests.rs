@@ -541,7 +541,7 @@ fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
     use crate::scripting::performer::clips::RowAssets;
     use crate::scripting::performer::play_rows::{Shown, show_played};
     use crate::world::level::{ClipRest, ClipTree, Install};
-    use bevy::ecs::system::{RunSystemOnce, SystemState};
+    use bevy::ecs::system::RunSystemOnce;
     use paragon_core::game::combat::ability::AbilityRow;
 
     let Some(install) = install() else { return };
@@ -570,11 +570,7 @@ fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
     let mut performer = Performer::new(pause, default());
     performer.clips.follow(rows.trees(), |_, _| None);
     let berserk = AbilityRow::read(&data, 700).unwrap();
-    let (cast, _) = SystemState::<RowAssets>::new(ecs)
-        .get_mut(ecs)
-        .unwrap()
-        .load_row(&install, &graph, &rest, tree, &mut performer, berserk.cast_anim)
-        .unwrap();
+    let cast_anim = berserk.cast_anim;
     let drawing = crate::scripting::objects::spawn_drawing(
         ecs,
         caster,
@@ -588,6 +584,18 @@ fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
             tree,
         ),
     );
+    let install_for_load = install.clone();
+    let (cast, _) = ecs
+        .run_system_once(
+            move |mut assets: RowAssets,
+                  mut q: Query<(&mut Performer, &mut AnimationGraphHandle, &ClipRest, &ClipTree)>| {
+                let (mut performer, mut graph, rest, tree) = q.get_mut(drawing).unwrap();
+                assets
+                    .load_row(&install_for_load, &mut graph, rest, *tree, &mut performer, cast_anim)
+                    .unwrap()
+            },
+        )
+        .unwrap();
 
     world.complete(&data, caster, CLEARED);
     assert_eq!(world.playing(caster), Some(paragon_core::animation::playing::PAUSE));

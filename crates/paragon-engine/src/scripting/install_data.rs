@@ -274,19 +274,25 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::ui::options::game_ini_value(section, key)
     }
 
-    fn line_of_sight(&self, from: CoreVec3, to: CoreVec3) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.line_of_sight(from.to_array(), to.to_array()))
+    fn line_of_sight(&self, world: &World, from: CoreVec3, to: CoreVec3) -> Option<bool> {
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map(|g| g.line_of_sight(from.to_array(), to.to_array()))
     }
 
     fn attack_line_of_sight(
         &self,
+        world: &World,
         from: CoreVec3,
         to: CoreVec3,
         ignore: u32,
         end: CoreVec3,
         mask: u32,
     ) -> Option<bool> {
-        crate::movement::ground::current()
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
             .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
     }
 
@@ -374,8 +380,11 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             })
     }
 
-    fn ground_height(&self, at: CoreVec3) -> Option<f32> {
-        crate::movement::ground::current().map(|g| g.height(at.to_array()))
+    fn ground_height(&self, world: &World, at: CoreVec3) -> Option<f32> {
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map(|g| g.height(at.to_array()))
     }
 
     fn walk_straight(
@@ -391,19 +400,21 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     fn get_safe_location(
         &self,
+        world: &World,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
         ask: paragon_core::ai::pathfinding::placement::SafeLocationAsk,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
         // Part of `CCArea::GetSafeLocation` (0x0073E370): the one search over the area's scene, as core's caller asks.
-        let ground = crate::movement::ground::current();
-        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
+        let scene = crate::movement::walkgrid::SceneOf(ground);
         grid.map(|grid| grid.get_safe_location(Some(&scene), at, ask, probe))
     }
 
     fn nearest_free(
         &self,
+        world: &World,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
         dir: CoreVec2,
@@ -411,28 +422,42 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
         // Part of `CCArea::NearestFree` (0x0073E7F0): the one search over the area's scene, as core's caller asks.
-        let ground = crate::movement::ground::current();
-        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
+        let scene = crate::movement::walkgrid::SceneOf(ground);
         grid.map(|grid| grid.nearest_free(Some(&scene), at, dir, reach, probe))
     }
 
     fn location_safe(
         &self,
+        world: &World,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<bool> {
-        let ground = crate::movement::ground::current();
-        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
+        let scene = crate::movement::walkgrid::SceneOf(ground);
         grid.map(|grid| grid.is_location_safe_in(Some(&scene), at, probe))
     }
 
-    fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
+    fn capsule_overlaps(&self, world: &World, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
-    fn controller_extents_overlap(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
+    fn controller_extents_overlap(
+        &self,
+        world: &World,
+        feet: CoreVec3,
+        radius: f32,
+        height: f32,
+        above: f32,
+    ) -> Option<bool> {
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
     }
 
     fn controllers_overlap(

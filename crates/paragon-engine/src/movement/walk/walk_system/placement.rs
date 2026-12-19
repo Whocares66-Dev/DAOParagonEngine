@@ -6,8 +6,7 @@ use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::ai::movement::path_search::Mover;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
-use paragon_core::world::game::Data;
-use paragon_core::world::placement::{self, Controller, Landing, Placed, SafeProbe};
+use paragon_core::world::placement::{self, Controller, Landing, Placed, PlacementScene, SafeProbe};
 use paragon_core::world::state::object::place::Place;
 
 /// Write only the object's place, preserving its change tick when neither value changes.
@@ -28,7 +27,7 @@ pub(crate) fn write_place(mut place: Mut<Place>, translation: Option<Vec3>, orie
 pub(crate) struct StepInput<'a> {
     pub ground: &'a Ground,
     pub grid: Option<&'a paragon_core::ai::pathfinding::grid::WalkGrid>,
-    pub tables: &'a dyn Data,
+    pub scene: &'a dyn PlacementScene,
     pub at: Vec3,
     pub next: Vec2,
     pub dt: f32,
@@ -150,14 +149,14 @@ where
     let kept = Vec3::new(stepped.feet.x, stepped.feet.y, input.at.z);
     let landing = if input.has_controller {
         placement::snap_ground(
-            input.tables,
+            input.scene,
             input.grid,
             kept.core(),
             input.move_direction,
             |g| {
                 input.in_area
                     && placement::capsule_overlaps(
-                        input.tables,
+                        input.scene,
                         Placed {
                             controller: input.capsule,
                             feet: g,
@@ -207,6 +206,7 @@ where
 mod physics_tests {
     use super::*;
     use crate::vector::{ToCore, ToGlam};
+    use paragon_core::world::game::Data;
 
     /// Fixture: how far a test's step goes along x.
     const STEP: f32 = 0.3;
@@ -261,7 +261,7 @@ mod physics_tests {
     /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
     struct Ground2;
     impl Data for Ground2 {
-        fn ground_height(&self, _: CoreVec3) -> Option<f32> {
+        fn ground_height(&self, _: &paragon_core::world::World, _: CoreVec3) -> Option<f32> {
             Some(GROUND_Z)
         }
     }
@@ -302,10 +302,11 @@ mod physics_tests {
             })
             && model.is_some();
         let appearance = model.map_or(0, |m| m.appearance);
+        let world_scene = placement::WorldScene(script, tables);
         let input = StepInput {
             ground,
             grid: area.and_then(|a| script.area_grids().get(a)),
-            tables,
+            scene: &world_scene,
             at,
             next,
             dt: FRAME,
@@ -452,14 +453,22 @@ mod physics_tests {
             found: bool,
         }
         impl Data for Cramped {
-            fn ground_height(&self, _: CoreVec3) -> Option<f32> {
+            fn ground_height(&self, _: &paragon_core::world::World, _: CoreVec3) -> Option<f32> {
                 Some(GROUND_Z)
             }
-            fn capsule_overlaps(&self, _: CoreVec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            fn capsule_overlaps(
+                &self,
+                _: &paragon_core::world::World,
+                _: CoreVec3,
+                _: f32,
+                _: f32,
+                _: f32,
+            ) -> Option<bool> {
                 Some(true)
             }
             fn get_safe_location(
                 &self,
+                _: &paragon_core::world::World,
                 _: Option<&WalkGrid>,
                 _: CoreVec3,
                 _: SafeLocationAsk,
@@ -532,7 +541,7 @@ mod physics_tests {
     fn a_creature_on_a_level_with_no_static_physics_walks_on_where_it_stands() {
         struct SceneHeight<'a>(&'a Ground);
         impl Data for SceneHeight<'_> {
-            fn ground_height(&self, at: CoreVec3) -> Option<f32> {
+            fn ground_height(&self, _: &paragon_core::world::World, at: CoreVec3) -> Option<f32> {
                 Some(self.0.height(at.to_array()))
             }
         }

@@ -146,5 +146,5 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
     } else {
         line_of_sight::point_sight_ray(game.world, caster, point).map(|r| (r, line_of_sight::NO_IGNORE))
     };
-    ray.is_some_and(|(ray, ignore)| ray.is_clear(game.tables, ignore))
+    ray.is_some_and(|(ray, ignore)| ray.is_clear(game.world, game.tables, ignore))
 }

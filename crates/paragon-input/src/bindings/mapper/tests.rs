@@ -331,3 +331,60 @@ fn add_mapping_0x00894bb0_keeps_every_mapping_of_an_action() {
     assert!(!sends(&mapper, key, Trigger::Press, "DisableObjectGlowMessage"));
     assert!(!sends(&mapper, key, Trigger::Release, "EnableObjectGlowMessage"));
 }
+
+#[test]
+fn modal_custom_actions_respect_input_modes_and_gui_text_input() {
+    use crate::bindings::CustomActionSpec;
+    use crate::modes::Slot;
+    use crate::tables::Group;
+
+    let key = InputWord::key(0x1E);
+    let event = Event {
+        word: key,
+        trigger: Trigger::Press,
+    };
+    let mut keys = ActionKeys::default();
+    assert!(keys.set_key(Action::QuickSave, 0, key).is_some());
+    keys.register_custom_action(CustomActionSpec {
+        name: "PhotoCapture".into(),
+        label: "Capture".into(),
+        section: "Photo".into(),
+        defaults: [key, InputWord::NONE],
+        allowed_groups: vec![Group::GameModeExplore],
+        keymap: Some("photo_mode".into()),
+    });
+    let mapper = Mapper::build(&keys);
+    let mut modes = InputModes::default();
+    modes.allow_text(
+        Group::GameModeExplore.into(),
+        &format!("{MOD_ACTION_PREFIX}PhotoCapture"),
+    );
+    modes.activate(Slot::GameMode, Group::GameModeExplore);
+    let mut remapping = Remapping::default();
+
+    // Keymap inactive: modal custom action does not fire; underlying vanilla binding fires.
+    let inactive = mapper.dispatch(&[event], &modes, &mut remapping, &mut keys);
+    assert!(inactive.custom_actions.is_empty());
+    assert_eq!(inactive.messages, ["SaveGameMessage -1 2"]);
+
+    // Keymap active and allowed: modal custom action fires and suppresses underlying vanilla binding.
+    keys.set_keymap_active("photo_mode", true);
+    let active = mapper.dispatch(&[event], &modes, &mut remapping, &mut keys);
+    assert_eq!(active.custom_actions, ["PhotoCapture"]);
+    assert!(active.messages.is_empty());
+
+    // Focused text input (`GUITextInput`): blocks modal custom actions just like vanilla bindings.
+    modes.push(Group::GUITextInput);
+    let blocked = mapper.dispatch(&[event], &modes, &mut remapping, &mut keys);
+    assert!(
+        blocked.custom_actions.is_empty(),
+        "GUITextInput must block active modal custom actions"
+    );
+    assert!(blocked.messages.is_empty());
+
+    // Leaving text input restores modal dispatch.
+    modes.pop(Group::GUITextInput);
+    let restored = mapper.dispatch(&[event], &modes, &mut remapping, &mut keys);
+    assert_eq!(restored.custom_actions, ["PhotoCapture"]);
+    assert!(restored.messages.is_empty());
+}

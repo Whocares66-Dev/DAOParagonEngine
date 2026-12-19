@@ -553,12 +553,13 @@ fn a_bump_level_the_table_lacks_is_100() {
         }
         fn get_safe_location(
             &self,
+            world: &World,
             grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
             ask: crate::ai::pathfinding::placement::SafeLocationAsk,
             probe: &SafeProbe,
         ) -> Option<crate::world::placement::SafeSearch> {
-            self.0.get_safe_location(grid, at, ask, probe)
+            self.0.get_safe_location(world, grid, at, ask, probe)
         }
     }
     struct Case {

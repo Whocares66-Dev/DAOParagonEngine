@@ -25,12 +25,6 @@ use paragon_core::rendering::emitter::{
 };
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
-use std::cell::Cell;
-
-thread_local! {
-    // The piped systems pass the owned set on the same thread.
-    static SILENT_EFFECTS: Cell<Option<EntityHashSet>> = const { Cell::new(None) };
-}
 
 /// The effects whose holder does not emit, read over the rules for [`simulate_emitters`]: the Object's emit bit, which
 /// the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin; core's `holder_emits`), of the object the
@@ -42,7 +36,7 @@ pub(crate) fn silent_effects(
     drawings: Query<&Draws>,
     holders: Query<(&Object, Option<&ModelState>, Option<&CreatureData>)>,
 ) -> EntityHashSet {
-    let mut silent = SILENT_EFFECTS.take().unwrap_or_default();
+    let mut silent = EntityHashSet::default();
     for (entity, effect) in &effects {
         let holder = match effect.key {
             Some((id, _)) => table.entity(id),
@@ -110,7 +104,7 @@ fn apart_camera<'a>(
 /// [`silent_effects`] found does not emit. The eye and the frustum are the world camera's, but for an effect of
 /// another scene ([`apart_camera`]), whose camera's they are.
 pub(crate) fn simulate_emitters(
-    In(mut silent): In<bevy::ecs::entity::EntityHashSet>,
+    In(silent): In<bevy::ecs::entity::EntityHashSet>,
     mut commands: Commands,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     globals: Query<&GlobalTransform>,
@@ -132,8 +126,6 @@ pub(crate) fn simulate_emitters(
     cutoff: Res<crate::camera::cutoff::RoofFade>,
 ) {
     let (Ok((root_entity, root)), Ok((camera, world_layers))) = (roots.single(), cameras.single()) else {
-        silent.clear();
-        SILENT_EFFECTS.set(Some(silent));
         return;
     };
     let world_layers = world_layers.unwrap_or_default();
@@ -391,8 +383,6 @@ pub(crate) fn simulate_emitters(
             show(&mut visibility, sim.mesh_entity, written.is_some());
         }
     }
-    silent.clear();
-    SILENT_EFFECTS.set(Some(silent));
 }
 
 /// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags that the emitters' update tests.

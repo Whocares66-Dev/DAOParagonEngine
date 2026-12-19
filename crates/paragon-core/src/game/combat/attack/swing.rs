@@ -387,7 +387,8 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
-    line_of_sight::attack_sight_ray(game, attacker, target).is_some_and(|ray| ray.is_clear(game.tables, target))
+    line_of_sight::attack_sight_ray(game, attacker, target)
+        .is_some_and(|ray| ray.is_clear(game.world, game.tables, target))
 }
 
 // How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`,

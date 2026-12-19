@@ -50,8 +50,8 @@ pub use position::{
 };
 pub(crate) use position::{apply_snap, set_position, set_undrawn_position, should_snap_controller};
 pub use safety::{
-    Disc, RAY_LIFT, SafeProbe, SafeSearch, capsule_overlaps, placement_overlaps, safe_probe, safe_probe_at,
-    segment_clear_except_mover, segment_clear_of_creatures,
+    Disc, PlacementScene, RAY_LIFT, SafeProbe, SafeSearch, WorldScene, capsule_overlaps, placement_overlaps,
+    safe_probe, safe_probe_at, segment_clear_except_mover, segment_clear_of_creatures,
 };
 pub(crate) use safety::{movement_radius, safe_probe_in};
 

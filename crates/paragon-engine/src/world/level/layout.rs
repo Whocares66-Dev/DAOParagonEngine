@@ -58,9 +58,12 @@ type DecodedRooms = Vec<(
     >,
 )>;
 
+/// System set for the startup [`spawn_level`] system so downstream startup systems can order after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SpawnLevelSet;
+
 /// Level layout, room files, and prepared level model batches built off-thread during `BackgroundPrep` so
 /// `spawn_level` only ingests results and spawns ECS entities while `load_town` animates smoothly.
-#[derive(Resource)]
 pub(crate) struct PreparsedLevel {
     level: String,
     layout: Option<Result<LevelLayout, String>>,
@@ -129,6 +132,7 @@ fn decode_level_rooms(install: &paragon_assets::Index, level: &str, chunked: boo
 }
 
 pub fn spawn_level(
+    In(prepared): In<Option<PreparsedLevel>>,
     mut commands: Commands,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
@@ -145,7 +149,7 @@ pub fn spawn_level(
         ResMut<crate::render::trees::WindCounter>,
     ),
     game: Res<GameDir>,
-    (mut bounds, mut clear, mut preparsed): (ResMut<LevelBounds>, ResMut<ClearColor>, Option<ResMut<PreparsedLevel>>),
+    (mut bounds, mut clear): (ResMut<LevelBounds>, ResMut<ClearColor>),
 ) {
     let started = Instant::now();
     let _phase = paragon_assets::profile::phase("spawn_level (self)");
@@ -157,9 +161,7 @@ pub fn spawn_level(
     tree_instances.reset();
     let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
     loader.stream_async = true;
-    let mut pre = preparsed
-        .as_deref_mut()
-        .filter(|p| p.level.eq_ignore_ascii_case(&level.0));
+    let mut pre = prepared.filter(|p| p.level.eq_ignore_ascii_case(&level.0));
     // The level's layout: its sun, fog and glow; and its trees.
     let mut level_layout = None;
     let parsed_layout = pre.as_mut().and_then(|p| p.layout.take()).unwrap_or_else(|| {

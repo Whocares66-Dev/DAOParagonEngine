@@ -5,11 +5,6 @@ use paragon_core::conversation::cutscene::follower_ani_hack::{AniHackRow, AniHac
 use paragon_formats::cutscene::Kind;
 use paragon_formats::gda;
 use paragon_formats::m2da::{Named, Store};
-use std::collections::HashMap;
-use std::sync::OnceLock;
-
-#[derive(Default)]
-struct AnimNameIds(OnceLock<HashMap<String, i32>>);
 
 /// The map 0x00C38E10 (core's [`AniHacks::load`]) from the install's table 289 and the list tables its rows name.
 pub(in super::super) fn ani_hacks(install: &paragon_assets::Index) -> AniHacks {
@@ -47,20 +42,6 @@ fn ani_hacks_in(store: &Store) -> AniHacks {
     })
 }
 
-fn anim_name_ids_in<'a>(cache: &'a OnceLock<HashMap<String, i32>>, store: &Store) -> Option<&'a HashMap<String, i32>> {
-    if let Some(map) = cache.get() {
-        return Some(map);
-    }
-    let table = store.find_table(paragon_core::tables::TABLE_ANIMATIONS)?;
-    let col = table.find_column(gda::hash("AnimName"));
-    Some(cache.get_or_init(|| {
-        paragon_core::animation::rows::load_anim_names((0..table.row_count()).filter_map(|row| {
-            let id = table.int(row, 0)?;
-            Some((id, table.string_at(row, col)))
-        }))
-    }))
-}
-
 /// An animation's row by its `AnimName` for a stripped follower's idle: the clip of the creature's own trees
 /// (`ApplyFollowerAniHack` 0x007E3618 empties the actor's tree name +0x45C, so `AnimBase::PlayAnimationByName`
 /// 0x00A5F860 falls back to `FindTreeNameForClip`).
@@ -69,12 +50,10 @@ pub(in super::super) fn idle_clip(
     tree: crate::world::level::ClipTree,
     idle: &str,
 ) -> Option<String> {
-    // Fetch both `Index::kept` entries sequentially so `GdaTables::of` is never called under `Index::kept`'s lock.
-    let cache = install.kept(AnimNameIds::default);
-    let tables = paragon_assets::GdaTables::of(install);
-    let row = anim_name_ids_in(&cache.0, tables.store(install))?
-        .get(&idle.to_ascii_lowercase())
-        .copied()?;
+    let row = crate::movement::transition::row_named(install, idle);
+    if row == 0 {
+        return None;
+    }
     install.anim_clip(tree.appearance, tree.gender, row)
 }
 
@@ -251,7 +230,6 @@ mod tests {
         let base = gda_table(
             &["ID", "Worksheet"],
             &[
-                text_row(0, &["anim_base"]),
                 text_row(FOLLOWER_ANI_HACK_TABLE, &["follower_ani_hack_tags"]),
                 text_row(900, &["ws_list"]),
             ],
@@ -273,17 +251,10 @@ mod tests {
                 text_row(0, &["second_dup"]),
             ],
         );
-        let anims = gda_table(&["ID", "AnimName"], &[text_row(7, &[" \tpause\t "])]);
 
-        let listing = [
-            "m2da_base.gda",
-            "anim_base.gda",
-            "follower_ani_hack_tags.gda",
-            "ws_list.gda",
-        ];
+        let listing = ["m2da_base.gda", "follower_ani_hack_tags.gda", "ws_list.gda"];
         let mut store = Store::load(&listing, |name| match name {
             "m2da_base.gda" => Some(Arc::clone(&base)),
-            "anim_base.gda" => Some(Arc::clone(&anims)),
             "follower_ani_hack_tags.gda" => Some(Arc::clone(&tags)),
             "ws_list.gda" => Some(Arc::clone(&ws_list)),
             _ => None,
@@ -304,10 +275,5 @@ mod tests {
         assert_eq!(shale.idle, "shale_idle");
         assert!(shale.keeps("first_dup.ani"));
         assert!(shale.keeps("second_dup.ani"), "duplicate row ID preserved by index");
-
-        let cache = OnceLock::new();
-        let ids = anim_name_ids_in(&cache, &store).expect("anim_base loaded");
-        assert_eq!(ids.get("pause").copied(), Some(7));
-        assert_eq!(ids.get("missing").copied(), None);
     }
 }

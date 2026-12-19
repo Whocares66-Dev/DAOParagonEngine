@@ -32,8 +32,10 @@ impl Plugin for WalkPlugin {
             .add_systems(
                 Startup,
                 (
-                    read_grid
-                        .after(crate::world::level::spawn_level)
+                    (|| None)
+                        .pipe(read_grid)
+                        .pipe(|In(_): In<bool>| {})
+                        .after(crate::world::level::SpawnLevelSet)
                         .before(crate::world::level::area_contents::spawn_area),
                     crate::world::level::spawn_character
                         .run_if(move || spawn_hero)
@@ -166,16 +168,11 @@ pub fn find_path(
             blocked_by_door: None,
         };
     };
-    let ground = crate::movement::ground::current();
+    let ground = world.ecs().get_resource::<crate::movement::ground::Ground>();
     let mut rng = paragon_core::random::Randoms::default();
     let from2 = CoreVec2::new(from.x, from.y);
     let to2 = CoreVec2::new(to.x, to.y);
-    if let Some(path) = grid.find_path(
-        from2,
-        to2,
-        Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
-        &mut rng,
-    ) {
+    if let Some(path) = grid.find_path(from2, to2, Some(&crate::movement::walkgrid::SceneOf(ground)), &mut rng) {
         let data = crate::scripting::install_data::InstallData::new(install, None);
         let mut waypoints = Vec::with_capacity(path.len());
         let mut length = 0.0_f32;
@@ -184,7 +181,7 @@ pub fn find_path(
                 length += path[idx - 1].distance(*pt);
             }
             let probe = CoreVec3::new(pt.x, pt.y, from.z.max(to.z) + 1.0);
-            let z = data.ground_height(probe).unwrap_or_else(|| {
+            let z = data.ground_height(world, probe).unwrap_or_else(|| {
                 let t = if path.len() > 1 {
                     idx as f32 / (path.len() - 1) as f32
                 } else {

@@ -74,6 +74,7 @@ pub const PLAIN_GOAL_RADIUS: f32 = 0.5;
 /// searches leave in `out`: a point written where a search stopped as well as one found ([`SafeSearch`]), the point as
 /// first written where none wrote. `range` is (most, least).
 pub fn plain_goal(
+    world: &World,
     tables: &dyn Data,
     grid: &WalkGrid,
     probe: &SafeProbe,
@@ -102,7 +103,7 @@ pub fn plain_goal(
         Some(SafeSearch::Nothing) | None => None,
     };
     let grid = Some(grid);
-    let out = match tables.get_safe_location(grid, raw, ask, probe) {
+    let out = match tables.get_safe_location(world, grid, raw, ask, probe) {
         Some(SafeSearch::Found(found)) => return found,
         search => written(search).unwrap_or(raw),
     };
@@ -114,5 +115,5 @@ pub fn plain_goal(
     } else {
         return out;
     };
-    written(tables.nearest_free(grid, raw, toward, radius, probe)).unwrap_or(out)
+    written(tables.nearest_free(world, grid, raw, toward, radius, probe)).unwrap_or(out)
 }

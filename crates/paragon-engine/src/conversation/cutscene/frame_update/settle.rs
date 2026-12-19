@@ -35,7 +35,7 @@ pub(crate) fn settle(
             Option<&Draws>,
             Has<Released>,
             Option<(
-                &AnimationGraphHandle,
+                &mut AnimationGraphHandle,
                 &crate::world::level::ClipRest,
                 &crate::world::level::ClipTree,
             )>,
@@ -59,7 +59,7 @@ pub(crate) fn settle(
                 .map(|release| (release.creature, (release.shown, release.current))),
         );
     }
-    for (entity, at, player, transitions, performer, walker, object, cut_let_go, figure) in &mut released {
+    for (entity, at, player, transitions, performer, walker, object, cut_let_go, mut figure) in &mut released {
         let release = object
             .and_then(|draws| ids.get(draws.0).ok())
             .and_then(|id| shown.get(&id.0))
@@ -85,9 +85,9 @@ pub(crate) fn settle(
                 vec![PAUSE_ROW]
             };
             for row in rows {
-                let node = match figure {
+                let node = match &mut figure {
                     Some((graph, rest, tree)) => assets
-                        .load_row(&install.0, graph, rest, *tree, &mut performer, row)
+                        .load_row(&install.0, graph, rest, **tree, &mut performer, row)
                         .map(|c| c.0),
                     None => performer.clips.get(&row).map(|c| c.0),
                 }

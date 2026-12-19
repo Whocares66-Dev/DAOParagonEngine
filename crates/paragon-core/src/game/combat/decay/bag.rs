@@ -83,7 +83,7 @@ pub(super) fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creatur
     let Some(b_place) = game.world.place(bag) else {
         return;
     };
-    let ground = game.tables.ground_height(b_place.position);
+    let ground = game.tables.ground_height(game.world, b_place.position);
     let Some(b) = game.world.place_mut(bag) else { return };
     b.set_facing(facing);
     // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.

@@ -113,6 +113,7 @@ impl Data for PushTables {
     }
     fn get_safe_location(
         &self,
+        _: &crate::world::World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,

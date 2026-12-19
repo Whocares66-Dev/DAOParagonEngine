@@ -35,7 +35,7 @@ pub(in crate::scripting) fn animation_requests(
         return;
     }
     let data = InstallData::new(install, None);
-    for (entity, draws, mut performer, mut player, graph, rest, mut set) in &mut b.creatures {
+    for (entity, draws, mut performer, mut player, mut graph, rest, mut set) in &mut b.creatures {
         let Ok((mut requests, activity)) = requests.get_mut(draws.0) else {
             continue;
         };
@@ -58,9 +58,9 @@ pub(in crate::scripting) fn animation_requests(
                     let Some(set) = set.as_deref_mut() else {
                         continue;
                     };
-                    let Some((node, _)) = b
-                        .assets
-                        .load_row_into(install, graph, rest, &mut performer, row, Some(set))
+                    let Some((node, _)) =
+                        b.assets
+                            .load_row_into(install, &mut graph, rest, &mut performer, row, Some(set))
                     else {
                         continue;
                     };
@@ -124,7 +124,7 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
             &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
-            &'static AnimationGraphHandle,
+            &'static mut AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             Option<&'static mut ClipSet>,
         ),

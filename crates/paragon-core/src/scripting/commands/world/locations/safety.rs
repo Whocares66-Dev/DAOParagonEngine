@@ -29,7 +29,7 @@ impl Functions<'_> {
             let grid = self.game.world.area_grids().get(l.area);
             self.game
                 .tables
-                .location_safe(grid, l.position, &probe)
+                .location_safe(self.game.world, grid, l.position, &probe)
                 .unwrap_or_else(|| grid.is_some_and(|g| g.is_location_safe_in(None, l.position, &probe)))
         });
         m.push(Value::Int(safe.into()));
@@ -58,7 +58,7 @@ impl Functions<'_> {
                 reachable: true,
                 snap: true,
             };
-            location.position = match tables.get_safe_location(grid, location.position, ask, &probe) {
+            location.position = match tables.get_safe_location(self.game.world, grid, location.position, ask, &probe) {
                 Some(SafeSearch::Stopped(out)) => out,
                 Some(SafeSearch::Nothing) | None => Vec3::ZERO,
                 Some(SafeSearch::Found(_)) => return Ok(None),

@@ -91,7 +91,7 @@ pub(super) struct OverlayBodies<'w, 's> {
             &'static mut BodyOverlay,
             &'static mut Performer,
             &'static mut AnimationPlayer,
-            &'static AnimationGraphHandle,
+            &'static mut AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             &'static crate::world::level::ClipTree,
             Has<crate::conversation::cutscene::Acting>,
@@ -120,7 +120,7 @@ pub(super) fn overlay(
         paragon_core::global_float(&data, GLOBAL_SLOT1, GLOBAL_VALUE_COLUMN, 0.2),
         paragon_core::global_float(&data, GLOBAL_SHALE_CUTSCENE_SLOT1, GLOBAL_VALUE_COLUMN, 0.3),
     );
-    for (draws, mut overlay, mut performer, mut player, graph, rest, tree, acting) in &mut bodies.creatures {
+    for (draws, mut overlay, mut performer, mut player, mut graph, rest, tree, acting) in &mut bodies.creatures {
         let Some(entity) = bodies.ids.get(draws.0).ok().and_then(|id| table.entity(id.0)) else {
             continue;
         };
@@ -159,7 +159,9 @@ pub(super) fn overlay(
         }
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
         if let Step::Make { blend, .. } = step {
-            let made = bodies.assets.load_row(install, graph, rest, *tree, &mut performer, ROW);
+            let made = bodies
+                .assets
+                .load_row(install, &mut graph, rest, *tree, &mut performer, ROW);
             overlay.clip_made(made.map(|(node, _)| node), blend);
             if let Some((node, _)) = made {
                 player.play(node).repeat().set_weight(0.0);

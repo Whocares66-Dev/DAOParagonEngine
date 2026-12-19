@@ -125,6 +125,7 @@ struct Unsafe;
 impl crate::world::game::Data for Unsafe {
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         ask: crate::ai::pathfinding::placement::SafeLocationAsk,
@@ -167,11 +168,12 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
 struct SearchedFrom(std::cell::RefCell<Vec<Vec3>>);
 
 impl crate::world::game::Data for SearchedFrom {
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
         Some(crate::test_support::GROUND_UNDER)
     }
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
         _: crate::ai::pathfinding::placement::SafeLocationAsk,

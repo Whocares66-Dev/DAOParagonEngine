@@ -554,7 +554,7 @@ pub(in crate::movement::walk) fn walk(
                 let input = StepInput {
                     ground,
                     grid: Some(grid),
-                    tables,
+                    scene: ground,
                     at: snapshot.at.translation,
                     next,
                     dt: snapshot.gated_dt,

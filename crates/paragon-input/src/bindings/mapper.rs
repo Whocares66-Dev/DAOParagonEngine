@@ -136,8 +136,11 @@ impl Mapper {
                         if let Some(km) = keymap
                             && keys.is_keymap_active(km)
                         {
-                            dispatched.custom_actions.push(name.clone());
-                            modal_hit = true;
+                            let gate = format!("{MOD_ACTION_PREFIX}{name}");
+                            if modes.allows_text(&gate) {
+                                dispatched.custom_actions.push(name.clone());
+                                modal_hit = true;
+                            }
                         }
                     }
                 }

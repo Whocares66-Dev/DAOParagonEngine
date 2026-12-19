@@ -4,7 +4,6 @@ use crate::creature::figure::HasFigure;
 use crate::creature::model_parts::CrustHook;
 use crate::creature::tilt::Body;
 use crate::scripting::ObjectDrawings;
-use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::performer::places::NamedNode;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
@@ -116,9 +115,6 @@ pub(super) fn apply_sync(
         }
         return;
     }
-    let install = frame.install.take();
-    let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
-    let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     creatures.clear();
     visual_writes.clear();
     {
@@ -218,7 +214,7 @@ pub(super) fn apply_sync(
             };
             let turned =
                 paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
-            let placed = frame.place_motion(c, walker, tables, &mut sweep, origin, goal.glam(), turned);
+            let placed = frame.place_motion(c, walker, &mut sweep, origin, goal.glam(), turned);
             let (adjusted_pos, adjusted_rot, reached_goal) = if reverse {
                 let ground_z = frame
                     .ground

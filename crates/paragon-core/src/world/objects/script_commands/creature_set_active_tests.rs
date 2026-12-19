@@ -22,10 +22,10 @@ struct Ground {
 }
 
 impl crate::world::game::Data for Ground {
-    fn ground_height(&self, _: Vec3) -> Option<f32> {
+    fn ground_height(&self, _: &World, _: Vec3) -> Option<f32> {
         Some(GROUND)
     }
-    fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _: &World, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
         Some(false)
     }
     fn controllers_overlap(
@@ -37,6 +37,7 @@ impl crate::world::game::Data for Ground {
     }
     fn get_safe_location(
         &self,
+        _: &World,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
         _: crate::ai::pathfinding::placement::SafeLocationAsk,
