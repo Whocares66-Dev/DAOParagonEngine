@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{OptionalRowAssets, load_row_in_world};
+use crate::scripting::performer::clips::{OptionalRowAssets, load_row_system};
 use crate::scripting::performer::stops::hard_stop;
 use crate::scripting::performer::weapons::set_weapon_state;
 use bevy::prelude::*;
@@ -64,7 +64,7 @@ fn play_overlay(
 pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32) {
     if let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) {
         let row = paragon_core::game::performing::overlay_row(wanted);
-        load_row_in_world(world, stance, row);
+        let _ = world.run_system_cached_with(load_row_system, (stance, row));
     }
     let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
@@ -98,7 +98,7 @@ pub(in crate::scripting) fn additive_animations(
         &mut ClipSet,
         Option<&AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
-        Option<&crate::world::level::ClipTree>,
+        Has<crate::world::level::ClipTree>,
     )>,
 ) {
     let (Some(clock), Some(told)) = (clock, told.as_mut()) else {
@@ -125,15 +125,13 @@ pub(in crate::scripting) fn additive_animations(
         if !paragon_core::game::performing::script_command_play_overlay_animation(&data, playing.current()) {
             continue;
         }
-        let Ok((mut performer, mut player, mut set, graph, rest, tree)) = creatures.get_mut(entity) else {
+        let Ok((mut performer, mut player, mut set, graph, rest, has_tree)) = creatures.get_mut(entity) else {
             continue;
         };
         if !performer.clips.contains_key(&row)
-            && let (Some(graph), Some(rest), Some(tree)) = (graph, rest, tree)
-            && let Some((node, _, Some(tree_name))) =
-                assets.load_row_with_tree(install, graph, rest, *tree, &mut performer, row)
+            && let (Some(graph), Some(rest), true) = (graph, rest, has_tree)
         {
-            set.set_node_tree(node, tree_name);
+            assets.load_row_into(install, graph, rest, &mut performer, row, Some(&mut set));
         }
         if play_overlay(
             &performer,

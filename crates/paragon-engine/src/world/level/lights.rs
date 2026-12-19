@@ -151,12 +151,19 @@ impl LevelLights {
         self.lamps.len()
     }
 
+    /// Appends the level's lamps followed by its figure fills into `all`, returning `fills_from`.
+    pub(super) fn extend_into(&self, all: &mut Vec<LevelLamp>) -> usize {
+        all.reserve(self.lamps.len() + self.fills.len());
+        all.extend_from_slice(&self.lamps);
+        let from = all.len();
+        all.extend_from_slice(&self.fills);
+        from
+    }
+
     /// The lamps a loader takes for figures: the level's, then the fills, from `fills_from`.
     pub(super) fn lamps_and_fills(&self) -> (Vec<LevelLamp>, usize) {
-        let from = self.lamps.len();
-        let mut all = Vec::with_capacity(from + self.fills.len());
-        all.extend_from_slice(&self.lamps);
-        all.extend_from_slice(&self.fills);
+        let mut all = Vec::new();
+        let from = self.extend_into(&mut all);
         (all, from)
     }
 

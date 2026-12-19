@@ -1,17 +1,14 @@
 //! Draws objects and standalone models that enter a level after load.
 
-use super::{DrawAssets, DrawBatch, ambient_override, object_lighting, prop_light, walk_grid_light_subset};
-use crate::render::material::DefaultTextures;
-use crate::render::render_path::{AreaLight, AreaLook};
+use super::{DrawBatch, ambient_override, object_lighting, prop_light, walk_grid_light_subset};
 use crate::scripting::objects::Drawings;
 use crate::vector::ToGlam;
 use crate::world::level::creature_spawn::creature_look;
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe};
 use crate::world::level::loader::Loader;
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
-use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea};
+use crate::world::level::{AreaToShow, Install, LevelRoot, ShownArea};
 use bevy::ecs::system::SystemParam;
-use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::world::ActiveHero;
@@ -359,41 +356,41 @@ pub struct DrawModel {
 
 /// Each `DrawModel` added: its model's tree spawned under it, as a placeable's is.
 pub fn draw_models(
-    mut commands: Commands,
+    mut batch: DrawBatch,
     install: Res<Install>,
-    definitions: Res<MaterialDefinitions>,
-    defaults: Res<DefaultTextures>,
-    light: Res<AreaLight>,
-    look: Res<AreaLook>,
-    level_lights: Option<Res<LevelLights>>,
     area_grids: Option<Res<AreaGrids>>,
     shown_area: Option<Res<ShownArea>>,
-    settings: Option<Res<crate::settings::Settings>>,
-    mut assets: DrawAssets,
-    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     added: Query<(Entity, &DrawModel), Added<DrawModel>>,
     mut lighting: Local<DrawLighting>,
 ) {
     if added.is_empty() {
         return;
     }
-    lighting.refresh(level_lights.as_deref());
+    let level_lights = batch.figures.level_lights.as_deref();
+    lighting.refresh(level_lights);
     let (lamps, probes) = lighting.take();
-    let mut loader = assets.loader_with_lights(&install.0, &definitions.0, &defaults, *look, lamps, probes);
-    let overridden = ambient_override(settings.as_deref(), &light);
+    let mut loader = batch.assets.loader_with_lights(
+        &install.0,
+        &batch.definitions.0,
+        &batch.defaults,
+        *batch.look,
+        lamps,
+        probes,
+    );
+    let overridden = ambient_override(batch.figures.settings.as_deref(), &batch.figures.light);
     let grid = crate::movement::walk::grid_for_area_opt(area_grids.as_deref(), shown_area.as_deref());
     for (entity, drawn) in &added {
         let prop = prop_light(&mut loader, &drawn.model, overridden);
         let subset = walk_grid_light_subset(grid, drawn.at);
-        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None, prop, subset);
+        let lighting = object_lighting(level_lights, drawn.at, batch.figures.light.ambient, None, prop, subset);
         let mut own = Assembly {
             skip_vfx_meshes: true,
             ..Assembly::default()
         };
         spawn_model_tree(
             &mut loader,
-            &mut commands,
-            &mut bindposes,
+            &mut batch.commands,
+            &mut batch.figures.bindposes,
             entity,
             &drawn.model,
             &lighting,
@@ -417,9 +414,7 @@ impl DrawLighting {
         self.lamps.clear();
         self.probes.clear();
         let Some(lights) = lights else { return 0 };
-        self.lamps.extend_from_slice(&lights.lamps);
-        let fills_from = self.lamps.len();
-        self.lamps.extend_from_slice(&lights.fills);
+        let fills_from = lights.extend_into(&mut self.lamps);
         self.probes.extend_from_slice(&lights.probes);
         fills_from
     }

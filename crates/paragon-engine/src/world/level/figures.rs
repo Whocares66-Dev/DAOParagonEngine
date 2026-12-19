@@ -29,105 +29,97 @@ pub fn draw_figures(
     if figures.iter().all(|(_, f)| f.drawn) && redressed.is_empty() {
         return;
     }
-    let (mut loader, fills_from) = batch.assets.loader(
-        &install.0,
-        &batch.definitions.0,
-        &batch.defaults,
-        *batch.look,
-        batch.figures.level_lights.as_deref(),
-    );
-    let mut d = batch
-        .figures
-        .drawing(&mut loader, &mut batch.commands, root, fills_from);
-    for (entity, mut figure) in &mut figures {
-        if figure.drawn {
-            continue;
-        }
-        figure.drawn = true;
-        let transform = Transform::from_translation(figure.at).with_rotation(figure.turn);
-        // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
-        // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
-        let look = (figure.inventory != 255)
-            .then(|| crate::creature::character::template_look(&install.0, &figure.template, None))
-            .flatten()
-            .map(|mut look| {
-                let inventory = i32::from(figure.inventory);
-                look.equipment
-                    .retain(|item| paragon_core::animation::character::cut_keeps(inventory, item.slot));
-                look
-            });
-        // A bare cutscene model (`.mmh`) may contain emitters, `nplt` lights, VFX meshes, or a remote material
-        // (`fx*`, `vfx_height_fog_p`, `base_light`, etc.). Inspect the already-cached model once and attach
-        // `CutsceneEffect` + `CutsceneVfxDrive` whenever present (skipping VFX meshes in `spawn_meshes` so they
-        // are drawn only by `DaoVfxMesh`).
-        let has_vfx = figure.bare_model
-            && d.loader.draw_model(&figure.template).is_some_and(|model| {
-                model.source.has_vfx_parts()
-                    || model.nodes().iter().any(|node| {
-                        node.mesh.as_ref().is_some_and(|mesh| {
-                            let lower = mesh.material.to_ascii_lowercase();
-                            let key = lower.strip_suffix(".mao").unwrap_or(&lower);
-                            d.loader
-                                .object(key)
-                                .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
+    batch.with_drawing(&install.0, root, |d| {
+        for (entity, mut figure) in &mut figures {
+            if figure.drawn {
+                continue;
+            }
+            figure.drawn = true;
+            let transform = Transform::from_translation(figure.at).with_rotation(figure.turn);
+            // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
+            // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
+            let look = (figure.inventory != 255)
+                .then(|| crate::creature::character::template_look(&install.0, &figure.template, None))
+                .flatten()
+                .map(|mut look| {
+                    let inventory = i32::from(figure.inventory);
+                    look.equipment
+                        .retain(|item| paragon_core::animation::character::cut_keeps(inventory, item.slot));
+                    look
+                });
+            // A bare cutscene model (`.mmh`) may contain emitters, `nplt` lights, VFX meshes, or a remote material
+            // (`fx*`, `vfx_height_fog_p`, `base_light`, etc.). Inspect the already-cached model once and attach
+            // `CutsceneEffect` + `CutsceneVfxDrive` whenever present (skipping VFX meshes in `spawn_meshes` so they
+            // are drawn only by `DaoVfxMesh`).
+            let has_vfx = figure.bare_model
+                && d.loader.draw_model(&figure.template).is_some_and(|model| {
+                    model.source.has_vfx_parts()
+                        || model.nodes().iter().any(|node| {
+                            node.mesh.as_ref().is_some_and(|mesh| {
+                                let lower = mesh.material.to_ascii_lowercase();
+                                let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+                                d.loader
+                                    .object(key)
+                                    .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
+                            })
                         })
-                    })
+                });
+            let (entity, built) = d.draw_figure_with(entity, &figure.template, transform, look.as_ref(), has_vfx);
+            // The scale its actor's bind gives the model (Actor::Bind 0x007E36B0, the model's slot 0xAC at 0x007E3B5F).
+            if let Some(scale) = figure.scale {
+                d.commands
+                    .entity(entity)
+                    .insert(transform.with_scale(Vec3::splat(scale)));
+            }
+            if has_vfx {
+                d.commands.entity(entity).insert((
+                    crate::render::vfx::CutsceneEffect {
+                        model: figure.template.clone(),
+                        scale: figure.scale.unwrap_or(1.0),
+                        crust_target: None,
+                    },
+                    crate::render::vfx::CutsceneVfxDrive::default(),
+                ));
+            }
+            d.animate_figure(entity, transform.translation, transform.rotation, &built);
+            info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
+        }
+        // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds,
+        // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
+        // leave it.
+        for (entity, mut redress, at, object) in &mut redressed {
+            let Ok((object, _)) = objects.get(object.0) else {
+                continue;
+            };
+            let transform = Transform::from_translation(at.translation).with_rotation(at.rotation);
+            // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
+            // drawn state.
+            let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
+                (
+                    std::mem::replace(
+                        &mut *p,
+                        crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default()),
+                    ),
+                    std::mem::take(&mut *w),
+                )
             });
-        let (entity, built) = d.draw_figure_with(entity, &figure.template, transform, look.as_ref(), has_vfx);
-        // The scale its actor's bind gives the model (Actor::Bind 0x007E36B0, the model's slot 0xAC at 0x007E3B5F).
-        if let Some(scale) = figure.scale {
-            d.commands
-                .entity(entity)
-                .insert(transform.with_scale(Vec3::splat(scale)));
+            let (entity, built) = d.draw_figure(entity, &object.resref, transform, Some(&redress.0));
+            d.animate_figure(entity, transform.translation, transform.rotation, &built);
+            d.commands.entity(entity).remove::<Redress>();
+            if let Some((performer, walker)) = kept {
+                let body = redress.1.take();
+                d.commands.queue(move |world: &mut World| {
+                    keep_through_redress(world, entity, performer, walker);
+                    if let Some(body) = body {
+                        // The new clip set's hooks put the initial rows on the object first.
+                        world
+                            .commands()
+                            .queue(move |world: &mut World| body.restore(world, entity));
+                    }
+                });
+            }
         }
-        if has_vfx {
-            d.commands.entity(entity).insert((
-                crate::render::vfx::CutsceneEffect {
-                    model: figure.template.clone(),
-                    scale: figure.scale.unwrap_or(1.0),
-                    crust_target: None,
-                },
-                crate::render::vfx::CutsceneVfxDrive::default(),
-            ));
-        }
-        d.animate_figure(entity, transform.translation, transform.rotation, &built);
-        info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
-    }
-    // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds,
-    // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
-    // leave it.
-    for (entity, mut redress, at, object) in &mut redressed {
-        let Ok((object, _)) = objects.get(object.0) else {
-            continue;
-        };
-        let transform = Transform::from_translation(at.translation).with_rotation(at.rotation);
-        // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
-        // drawn state.
-        let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
-            (
-                std::mem::replace(
-                    &mut *p,
-                    crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default()),
-                ),
-                std::mem::take(&mut *w),
-            )
-        });
-        let (entity, built) = d.draw_figure(entity, &object.resref, transform, Some(&redress.0));
-        d.animate_figure(entity, transform.translation, transform.rotation, &built);
-        d.commands.entity(entity).remove::<Redress>();
-        if let Some((performer, walker)) = kept {
-            let body = redress.1.take();
-            d.commands.queue(move |world: &mut World| {
-                keep_through_redress(world, entity, performer, walker);
-                if let Some(body) = body {
-                    // The new clip set's hooks put the initial rows on the object first.
-                    world
-                        .commands()
-                        .queue(move |world: &mut World| body.restore(world, entity));
-                }
-            });
-        }
-    }
+    });
 }
 
 /// Draws newly spawned character creation [`Paperdoll`] figures in the same frame `ui::stage` spawns them, so
@@ -143,41 +135,33 @@ pub fn draw_paperdolls(
     if paperdolls.iter().all(|(_, p)| p.drawn) {
         return;
     }
-    let (mut loader, fills_from) = batch.assets.loader(
-        &install.0,
-        &batch.definitions.0,
-        &batch.defaults,
-        *batch.look,
-        batch.figures.level_lights.as_deref(),
-    );
-    let mut d = batch
-        .figures
-        .drawing(&mut loader, &mut batch.commands, root, fills_from);
-    // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It
-    // has no look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
-    for (entity, mut paper) in &mut paperdolls {
-        if paper.drawn {
-            continue;
+    batch.with_drawing(&install.0, root, |d| {
+        // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It
+        // has no look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
+        for (entity, mut paper) in &mut paperdolls {
+            if paper.drawn {
+                continue;
+            }
+            paper.drawn = true;
+            let template = if paper.look.is_some() {
+                "paperdoll"
+            } else {
+                "default_player"
+            };
+            let transform = Transform::from_translation(paper.at).with_rotation(paper.turn);
+            let (entity, built) = d.draw_figure(entity, template, transform, paper.look.as_ref());
+            d.animate_figure(entity, transform.translation, transform.rotation, &built);
+            // The walker leaves it be (walk.rs): the stage turns it.
+            d.commands
+                .entity(built.figure)
+                .remove::<crate::creature::lookat::LookAt>();
+            d.commands.entity(entity).insert(crate::conversation::cutscene::Acting);
+            info!(
+                "paperdoll (appearance {}, gender {}): {} meshes",
+                paper.appearance, paper.gender, built.drawn
+            );
         }
-        paper.drawn = true;
-        let template = if paper.look.is_some() {
-            "paperdoll"
-        } else {
-            "default_player"
-        };
-        let transform = Transform::from_translation(paper.at).with_rotation(paper.turn);
-        let (entity, built) = d.draw_figure(entity, template, transform, paper.look.as_ref());
-        d.animate_figure(entity, transform.translation, transform.rotation, &built);
-        // The walker leaves it be (walk.rs): the stage turns it.
-        d.commands
-            .entity(built.figure)
-            .remove::<crate::creature::lookat::LookAt>();
-        d.commands.entity(entity).insert(crate::conversation::cutscene::Acting);
-        info!(
-            "paperdoll (appearance {}, gender {}): {} meshes",
-            paper.appearance, paper.gender, built.drawn
-        );
-    }
+    });
 }
 
 /// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by

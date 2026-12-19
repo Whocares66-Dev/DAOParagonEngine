@@ -20,6 +20,7 @@ use std::sync::Arc;
 mod animation;
 mod runtime;
 
+pub(super) use animation::{BodyOptions, build_creature_body};
 pub use runtime::{DrawModel, corpse_model_of, draw_made, draw_models};
 
 /// The stores shared by area, runtime, cutscene and paperdoll drawing.
@@ -31,6 +32,26 @@ pub(crate) struct DrawBatch<'w, 's> {
     pub(super) look: Res<'w, AreaLook>,
     pub(super) assets: DrawAssets<'w>,
     pub(super) figures: FigureAssets<'w>,
+}
+
+impl DrawBatch<'_, '_> {
+    /// Builds a [`Loader`] and [`Drawing`] over this batch's stores for `root` and runs `call`.
+    pub(super) fn with_drawing<R>(
+        &mut self,
+        install: &Arc<paragon_assets::Index>,
+        root: Entity,
+        call: impl FnOnce(&mut Drawing<'_, '_, '_, '_>) -> R,
+    ) -> R {
+        let (mut loader, fills_from) = self.assets.loader(
+            install,
+            &self.definitions.0,
+            &self.defaults,
+            *self.look,
+            self.figures.level_lights.as_deref(),
+        );
+        let mut d = self.figures.drawing(&mut loader, &mut self.commands, root, fills_from);
+        call(&mut d)
+    }
 }
 
 /// Separate from DrawAssets so the loader and the drawing can borrow their stores together.

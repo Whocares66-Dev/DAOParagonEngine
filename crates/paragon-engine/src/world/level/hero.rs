@@ -1,20 +1,14 @@
 //! The creature walked: the hero's spawn at the start, its walker and its clips.
 
-mod animation;
-mod performer;
 mod spawn;
 
 pub use spawn::spawn_character;
 
-use super::drawing::DrawAssets;
-use super::lights::LevelLights;
+use super::drawing::DrawBatch;
 use super::redraw::Redraw;
-use super::{Install, LevelRoot, MaterialDefinitions};
-use crate::render::material::DefaultTextures;
-use crate::render::render_path::{AreaLight, AreaLook};
+use super::{Install, LevelRoot};
 use crate::scripting::performer::{Performer, Stance};
 use bevy::ecs::system::SystemParam;
-use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 
 /// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
@@ -135,18 +129,9 @@ impl Walker {
 /// stands when drawn again and what it is doing then.
 #[derive(SystemParam)]
 pub struct HeroDraw<'w, 's> {
-    commands: Commands<'w, 's>,
+    batch: DrawBatch<'w, 's>,
     install: Res<'w, Install>,
-    definitions: Res<'w, MaterialDefinitions>,
-    defaults: Res<'w, DefaultTextures>,
-    area: Res<'w, AreaLight>,
-    look: Res<'w, AreaLook>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
-    assets: DrawAssets<'w>,
-    level_lights: Option<Res<'w, LevelLights>>,
-    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
-    clips: crate::audio::creature_sound::NamedClips<'w>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
     /// The hero's entity where it is drawn again (`redraw_hero`).
     redraw: Option<Res<'w, Redraw>>,
     drawn: Query<

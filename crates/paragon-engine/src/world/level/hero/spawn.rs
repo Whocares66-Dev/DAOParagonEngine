@@ -1,13 +1,14 @@
-use super::{HeroDraw, Player, Walker, animation::animate_hero};
+use super::{HeroDraw, Player};
 use crate::movement::ground::Ground;
+use crate::scripting::performer::Performer;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::creature_spawn::spawn_creature;
+use crate::world::level::drawing::{BodyOptions, build_creature_body};
 use crate::world::level::lights::ObjectLighting;
-use crate::world::level::redraw::HeroDrawnFrom;
+use crate::world::level::redraw::{HeroDrawnFrom, keep_through_redress};
 use crate::world::level::{ShownArea, StartAt};
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
-use paragon_core::game::combat::CreatureData;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::state::{movement_controller::Placed, object::place::Place, object_table::Objects};
@@ -39,14 +40,15 @@ pub fn spawn_character(
     start_at: Option<Res<StartAt>>,
     settings: Option<Res<crate::settings::Settings>>,
     ground: Option<Res<Ground>>,
-    table: Option<Res<Objects>>,
-    creatures: Query<&CreatureData>,
 ) {
-    // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its
-    // looks and its model's level.
-    let (Some(hero), Some(grids), Some(table)) = (hero, grids, table) else {
+    // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero and
+    // its looks.
+    let (Some(hero), Some(grids)) = (hero, grids) else {
         return;
     };
+    if !params.p0().contains_resource::<Objects>() {
+        return;
+    }
     let area = shown.and_then(|area| area.0).unwrap_or(OBJECT_INVALID);
     let Some(grid) = grids.get(area) else { return };
     let _phase = paragon_assets::profile::phase("spawn_character (self)");
@@ -82,65 +84,74 @@ pub fn spawn_character(
         None => start_at.and_then(|s| s.1).map(crate::vector::orientation_of),
     };
     let current_look = crate::creature::character::hero_look(w);
-    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's
-    // level.
-    let band = table
-        .entity(hero)
-        .and_then(|entity| creatures.get(entity).ok())
-        .and_then(|creature| creature.model_levels.level);
-    let model_lod = paragon_core::rendering::model_node::lod_of_band(band) as i32;
-    let (mut commands, started) = {
-        let Some(HeroDraw {
-            mut commands,
-            install,
-            definitions,
-            defaults,
-            area,
-            look,
-            roots,
-            mut assets,
-            level_lights,
-            mut bindposes,
-            mut clips,
-            mut graphs,
-            redraw,
-            mut drawn,
-        }) = params.p1()
-        else {
-            return;
+    let Some(HeroDraw {
+        mut batch,
+        install,
+        roots,
+        redraw,
+        mut drawn,
+    }) = params.p1()
+    else {
+        return;
+    };
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    let redraw = redraw.map(|r| r.0);
+    // Turned as the waypoint it arrives at is, as a creature an area places is, or as its saved game has it (not one
+    // drawn again: it keeps its turn).
+    let mut turn = turned
+        .filter(|_| redraw.is_none())
+        .map_or(Quat::IDENTITY, crate::vector::yaw_rotation);
+    // Drawn again where it stands.
+    let kept = redraw.and_then(|entity| {
+        let (placed, performer, walker) = drawn.get_mut(entity).ok()?;
+        at = placed.translation;
+        turn = placed.rotation;
+        let (Some(mut performer), Some(mut walker)) = (performer, walker) else {
+            return None;
         };
-        let Ok(root) = roots.single() else {
-            return;
-        };
-        let redraw = redraw.map(|r| r.0);
-        // Drawn again where it stands.
-        let (kept_performer, kept_walker) =
-            redraw
-                .and_then(|entity| drawn.get_mut(entity).ok())
-                .map_or((None, None), |(placed, performer, walker)| {
-                    at = placed.translation;
-                    (performer, walker)
-                });
-        // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
-        // placeholder model.
-        let chosen = startup.and_then(|s| s.character.as_deref());
+        Some((
+            std::mem::replace(&mut *performer, Performer::new(AnimationNodeIndex::new(0), default())),
+            std::mem::take(&mut *walker),
+        ))
+    });
+    // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
+    // creature's); the model looks along its +y at a bearing of 0, so the bearing is 180 less it.
+    let facing_override = startup.and_then(|s| s.facing);
+    if let Some(facing) = facing_override {
+        let orientation = paragon_core::math::Vec3::from_angle(paragon_core::math::angle::HALF_TURN - facing);
+        turn = crate::vector::yaw_rotation(orientation);
+    }
+    // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
+    // placeholder model.
+    let chosen = startup.and_then(|s| s.character.as_deref());
+    let file = chosen.unwrap_or(if current_look.is_some() {
+        "hero"
+    } else {
+        "hm_arm_hvya_0"
+    });
+    let (models, meshes, orientation) = batch.with_drawing(&install.0, root, |d| {
         let hero_look = chosen.is_none().then_some(current_look.as_ref()).flatten();
-        let file = chosen.unwrap_or(if hero_look.is_some() { "hero" } else { "hm_arm_hvya_0" });
-        let (mut loader, fills_from) =
-            assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
         // Stream hero assets non-blockingly during initial area/save loads (`redraw.is_none()`);
         // drain synchronously on mid-gameplay equipment redraws (`redraw.is_some()`) to avoid T-pose pops.
-        loader.stream_async = redraw.is_none();
+        d.loader.stream_async = redraw.is_none();
         let walker = match redraw {
             Some(entity) => {
-                commands.entity(entity).insert(Name::new(format!("character {file}")));
+                d.commands.entity(entity).insert(Name::new(format!("character {file}")));
+                if facing_override.is_some() {
+                    d.commands
+                        .entity(entity)
+                        .insert(Transform::from_translation(at).with_rotation(turn));
+                }
                 entity
             }
-            None => commands
+            None => d
+                .commands
                 .spawn((
                     Name::new(format!("character {file}")),
                     Player,
-                    Transform::from_translation(at),
+                    Transform::from_translation(at).with_rotation(turn),
                     Visibility::default(),
                     ChildOf(root),
                 ))
@@ -148,84 +159,58 @@ pub fn spawn_character(
         };
         // The creature walked is the scripts' hero (GetHero, the party, the player conversations speak
         // to), its place theirs.
-        commands
+        d.commands
             .entity(walker)
             .queue(crate::scripting::objects::drawing_of(hero));
-        let lighting = match &level_lights {
-            Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
+        let lighting = match d.lights {
+            Some(lights) => lights.for_figure(at + Vec3::Z, d.ambient, d.fills_from),
             None => ObjectLighting {
-                ambient: area.ambient,
+                ambient: d.ambient,
                 ..default()
             },
         };
         let built = spawn_creature(
-            &mut loader,
-            &mut commands,
-            &mut bindposes,
+            d.loader,
+            d.commands,
+            d.bindposes,
             walker,
             file,
             hero_look,
             &lighting,
             Some(walker),
         );
-        commands.entity(walker).insert(HeroDrawnFrom(current_look));
-        let mut state = Walker::default();
-        // Turned as the waypoint it arrives at is, as a creature an area places is, or as its saved game has it (not one
-        // drawn again: it keeps its turn).
-        if let Some(orientation) = turned.filter(|_| redraw.is_none()) {
-            state.orientation = orientation;
-            commands
-                .entity(walker)
-                .insert(Transform::from_translation(at).with_rotation(crate::vector::yaw_rotation(state.orientation)));
-        }
-        // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
-        // creature's); the model looks along its +y at a bearing of 0, so the bearing is 180 less it.
-        if let Some(facing) = startup.and_then(|s| s.facing) {
-            state.orientation = paragon_core::math::Vec3::from_angle(paragon_core::math::angle::HALF_TURN - facing);
-            commands
-                .entity(walker)
-                .insert(Transform::from_translation(at).with_rotation(crate::vector::yaw_rotation(state.orientation)));
-        }
-
+        d.commands.entity(walker).insert(HeroDrawnFrom(current_look));
         let (models, meshes) = (built.models.len(), built.drawn);
-        let (shape_changed, kept_stance) = animate_hero(
-            &mut commands,
-            &install.0,
-            &mut clips,
-            &mut graphs,
-            walker,
-            built,
-            &mut state,
-            startup.and_then(|s| s.walk.as_deref()),
-            kept_performer,
-            startup.and_then(|s| s.appearance),
-        );
-        let orientation = state.orientation;
-        match kept_walker {
-            Some(mut kept) => {
-                kept.refigure(state, kept_stance);
-                // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
-                kept.model_lod = Some(model_lod);
-                // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
-                // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
-                if shape_changed {
-                    crate::scripting::performer::stops::hard_stop(&mut commands, walker, &mut kept);
-                }
-            }
-            _ => {
-                commands.entity(walker).insert(state);
-            }
+        let body = build_creature_body(
+            d,
+            &built,
+            BodyOptions {
+                turn,
+                walk_override: startup.and_then(|s| s.walk.as_deref()),
+                appearance_override: startup.and_then(|s| s.appearance),
+                allow_missing_pause: true,
+                start: None,
+            },
+        )
+        .expect("allow_missing_pause always builds a body");
+        let orientation = body.walker.orientation;
+        body.insert_onto(d.commands, walker, &built, false);
+        if let Some((old_performer, old_walker)) = kept {
+            d.commands.queue(move |world: &mut World| {
+                keep_through_redress(world, walker, old_performer, old_walker);
+            });
         }
-
-        info!("character {file} at {at:?}: {models} models, {meshes} meshes");
-        (commands, redraw.is_none().then_some((at, orientation)))
-    };
+        (models, meshes, orientation)
+    });
+    info!("character {file} at {at:?}: {models} models, {meshes} meshes");
     // The start's place becomes authoritative once the drawing exists. A redrawn hero keeps its place, and so does a
     // saved game's, which only PARAGON_FACING turns.
-    if let Some((at, orientation)) = started {
+    if redraw.is_none() {
         let position = stands.is_none().then(|| at.core());
-        if position.is_some() || startup.and_then(|s| s.facing).is_some() {
-            commands.run_system_cached_with(place_hero, (position, orientation.to_angle()));
+        if position.is_some() || facing_override.is_some() {
+            batch
+                .commands
+                .run_system_cached_with(place_hero, (position, orientation.to_angle()));
         }
     }
 }

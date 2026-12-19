@@ -145,20 +145,22 @@ fn resume_clip(
     In((entity, row, active)): In<(Entity, i32, bevy::animation::ActiveAnimation)>,
     install: Res<Install>,
     mut assets: crate::scripting::performer::clips::RowAssets,
-    mut figures: Query<(
-        &mut Performer,
-        &mut ClipSet,
-        &mut AnimationPlayer,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &ClipTree,
-    )>,
+    mut figures: Query<
+        (
+            &mut Performer,
+            &mut ClipSet,
+            &mut AnimationPlayer,
+            &AnimationGraphHandle,
+            &crate::world::level::ClipRest,
+        ),
+        With<ClipTree>,
+    >,
 ) {
-    let Ok((mut performer, mut set, mut player, graph, rest, tree)) = figures.get_mut(entity) else {
+    let Ok((mut performer, mut set, mut player, graph, rest)) = figures.get_mut(entity) else {
         return;
     };
     let found = assets
-        .load_row(&install.0, graph, rest, *tree, &mut performer, row)
+        .load_row_into(&install.0, graph, rest, &mut performer, row, Some(&mut set))
         .map(|(node, _)| node);
     let Some(node) = resumed_node(found, row, performer.pause) else {
         return; // The movement tree has no row clip. The walker supplies its cycles.
@@ -308,7 +310,7 @@ pub fn redraw_worn(
     }
 }
 
-pub(super) fn restore_stance(performer: &mut Performer) -> Option<Stance> {
+fn restore_stance(performer: &mut Performer) -> Option<Stance> {
     let stance = performer.fighting.filter(|_| performer.in_combat())?;
     performer.pause = stance.pause;
     if performer.walk.is_some() {
@@ -319,7 +321,7 @@ pub(super) fn restore_stance(performer: &mut Performer) -> Option<Stance> {
 }
 
 /// The new body starts in pause with the trees the retained performer uses (AnimBase::AnimBase, 0x00A60B50).
-pub(super) fn paused_body(
+fn paused_body(
     mut transitions: ClipSet,
     trees: TreeSet,
     pause: AnimationNodeIndex,
@@ -333,7 +335,7 @@ pub(super) fn paused_body(
     (player, transitions, rows)
 }
 
-/// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old
+/// A creature drawn again with a performer and walker already made for the new figure (`build_creature_body`): the old
 /// ones take the new figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and
 /// its new player starts in the pause it should be in.
 pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Performer, old_walk: Walker) {
@@ -383,11 +385,19 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
             world.flush();
         });
     }
-    let transitions = install
+    let mut transitions = install
         .as_ref()
         .map_or_else(ClipSet::new, |i| ClipSet::of_install(&i.0));
+    if let (Some(install), Some(performer)) = (install.as_ref(), e.get::<Performer>())
+        && let Some((_, _, tree_name)) =
+            crate::scripting::performer::clips::row_file_with_tree(&install.0, performer, PAUSE_ROW)
+    {
+        transitions.set_node_tree(pause, tree_name);
+    }
     let trees = e.get::<Performer>().map_or_default(|p| p.clips.trees().clone());
     e.insert(paused_body(transitions, trees, pause));
+    // Flush `ClipSet::bodied` so initial rows are settled on the object before any subsequent `KeptBody::restore`.
+    world.flush();
 }
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
@@ -499,6 +509,73 @@ mod resumed_node_tests {
         assert_eq!(resumed_node(Some(found), OTHER_ROW, own), Some(found));
         assert_eq!(resumed_node(None, PAUSE_ROW, own), Some(own));
         assert_eq!(resumed_node(None, OTHER_ROW, own), None);
+    }
+
+    #[test]
+    fn hero_and_npc_redress_keep_combat_cycles_speeds_and_looping_pause() {
+        use super::keep_through_redress;
+        use crate::creature::clipset::ClipSet;
+        use crate::scripting::performer::{Performer, Stance};
+        use crate::world::level::hero::{Player, Walker};
+        use bevy::animation::RepeatAnimation;
+        use paragon_core::animation::{playing::PlayingRows, trees::TreeSet};
+
+        let node = AnimationNodeIndex::new;
+        let combat = Stance {
+            pause: node(2),
+            walk: Some((node(3), 1.5)),
+            run: Some((node(4), 2.5)),
+            speed: 3.0,
+            clip_speed: 4.0,
+            run_speed: 5.0,
+            run_clip_speed: 6.0,
+        };
+        let mut trees = TreeSet::default();
+        trees.add("retained");
+        let retained = || {
+            let mut p = Performer::new(node(0), default());
+            p.clips.follow(&trees, |_, _| None);
+            p.clips.set_combat_flag(true);
+            p
+        };
+        for has_walk in [true, false] {
+            let figure = || {
+                let mut p = Performer::new(node(1), default());
+                p.walk = has_walk.then_some((node(5), 1.0));
+                p.fighting = Some(combat);
+                p
+            };
+            let mut world = World::new();
+            let hero = world.spawn((Player, figure(), Walker::default())).id();
+            let npc = world.spawn((figure(), Walker::default())).id();
+            keep_through_redress(&mut world, hero, retained(), default());
+            keep_through_redress(&mut world, npc, retained(), default());
+            for entity in [hero, npc] {
+                let e = world.entity(entity);
+                let p = e.get::<Performer>().unwrap();
+                assert!(p.in_combat());
+                assert_eq!(p.pause, combat.pause);
+                assert_eq!(
+                    (p.walk, p.run),
+                    if has_walk {
+                        (combat.walk, combat.run)
+                    } else {
+                        (None, None)
+                    }
+                );
+                let w = e.get::<Walker>().unwrap();
+                assert_eq!((w.pause, w.walk, w.run), (Some(node(2)), Some(node(3)), Some(node(4))));
+                assert_eq!(
+                    (w.walk_speed, w.clip_speed, w.run_speed, w.run_clip_speed),
+                    (3.0, 4.0, 5.0, 6.0)
+                );
+                assert_eq!(e.get::<PlayingRows>().unwrap().trees(), &trees);
+                assert_eq!(e.get::<PlayingRows>().unwrap().current(), PAUSE_ROW);
+                assert_eq!(e.get::<ClipSet>().unwrap().main(), Some(combat.pause));
+                let active = e.get::<AnimationPlayer>().unwrap().animation(combat.pause).unwrap();
+                assert_eq!(active.repeat_mode(), RepeatAnimation::Forever);
+            }
+        }
     }
 }
 

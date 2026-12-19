@@ -72,9 +72,9 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
             &'static mut Performer,
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
-            &'static crate::world::level::ClipTree,
             Option<&'static mut crate::creature::clipset::ClipSet>,
         ),
+        With<crate::world::level::ClipTree>,
     >,
 }
 
@@ -87,7 +87,7 @@ impl FetchFigures<'_, '_> {
         rows: impl IntoIterator<Item = i32>,
         transitions: Option<&InstallData>,
     ) {
-        let Ok((mut performer, graph, rest, tree, mut clip_set)) = self.creatures.get_mut(entity) else {
+        let Ok((mut performer, graph, rest, mut clip_set)) = self.creatures.get_mut(entity) else {
             return;
         };
         for mut row in rows {
@@ -95,13 +95,8 @@ impl FetchFigures<'_, '_> {
                 if row <= 0 || performer.clips.contains_key(&row) {
                     break;
                 }
-                if let Some((node, _, Some(tree_name))) =
-                    self.assets
-                        .load_row_with_tree(install, graph, rest, *tree, &mut performer, row)
-                    && let Some(set) = clip_set.as_deref_mut()
-                {
-                    set.set_node_tree(node, tree_name);
-                }
+                self.assets
+                    .load_row_into(install, graph, rest, &mut performer, row, clip_set.as_deref_mut());
                 let Some(data) = transitions else { break };
                 row = row_transition(data, row);
             }
@@ -170,18 +165,17 @@ fn normalize_tree_name(name: &str) -> String {
 
 pub(crate) fn row_file(
     install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
+    _tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
 ) -> Option<(String, Tree)> {
-    row_file_with_tree(install, tree, performer, row).map(|(file, from, _)| (file, from))
+    row_file_with_tree(install, performer, row).map(|(file, from, _)| (file, from))
 }
 
 /// Like [`row_file`], also returning the normalized root tree name that supplied the clip
 /// (`AnimBase::FindTreeNameForClip` 0x00A5E730).
 pub(crate) fn row_file_with_tree(
     install: &paragon_assets::Index,
-    _tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
 ) -> Option<(String, Tree, String)> {
@@ -246,8 +240,8 @@ fn tree_clip_with_tree(
 }
 
 fn load_row_inner(
-    graphs: &mut ResMut<'_, Assets<AnimationGraph>>,
-    named: &mut crate::audio::creature_sound::NamedClips<'_>,
+    graphs: Option<&mut ResMut<'_, Assets<AnimationGraph>>>,
+    named: Option<&mut crate::audio::creature_sound::NamedClips<'_>>,
     install: &paragon_assets::Index,
     graph: &AnimationGraphHandle,
     rest: &crate::world::level::ClipRest,
@@ -273,6 +267,10 @@ fn load_row_inner(
         performer.clips.insert(row, made);
         return Some((made.0, made.1, Some(tree_name)));
     }
+    // Neither store is written before this point: a missing or cached row leaves both untouched.
+    let (Some(graphs), Some(named)) = (graphs, named) else {
+        return None;
+    };
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let handle = crate::creature::anim::figure_clip(
@@ -318,11 +316,11 @@ impl RowAssets<'_> {
         install: &paragon_assets::Index,
         graph: &AnimationGraphHandle,
         rest: &crate::world::level::ClipRest,
-        tree: crate::world::level::ClipTree,
+        _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        self.load_row_with_tree(install, graph, rest, tree, performer, row)
+        self.load_row_with_tree(install, graph, rest, performer, row)
             .map(|(node, len, _)| (node, len))
     }
 
@@ -332,19 +330,35 @@ impl RowAssets<'_> {
         install: &paragon_assets::Index,
         graph: &AnimationGraphHandle,
         rest: &crate::world::level::ClipRest,
-        _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
         load_row_inner(
-            &mut self.graphs,
-            &mut self.clip_assets,
+            Some(&mut self.graphs),
+            Some(&mut self.clip_assets),
             install,
             graph,
             rest,
             performer,
             row,
         )
+    }
+
+    /// Loads `row` into the creature's graph and registers its root tree name on `clip_set` when present.
+    pub(crate) fn load_row_into(
+        &mut self,
+        install: &paragon_assets::Index,
+        graph: &AnimationGraphHandle,
+        rest: &crate::world::level::ClipRest,
+        performer: &mut Performer,
+        row: i32,
+        clip_set: Option<&mut crate::creature::clipset::ClipSet>,
+    ) -> Option<(AnimationNodeIndex, f32)> {
+        let (node, len, tree_name) = self.load_row_with_tree(install, graph, rest, performer, row)?;
+        if let (Some(set), Some(tree_name)) = (clip_set, tree_name) {
+            set.set_node_tree(node, tree_name);
+        }
+        Some((node, len))
     }
 }
 
@@ -361,11 +375,11 @@ impl OptionalRowAssets<'_> {
         install: &paragon_assets::Index,
         graph: &AnimationGraphHandle,
         rest: &crate::world::level::ClipRest,
-        tree: crate::world::level::ClipTree,
+        _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32)> {
-        self.load_row_with_tree(install, graph, rest, tree, performer, row)
+        self.load_row_with_tree(install, graph, rest, performer, row)
             .map(|(node, len, _)| (node, len))
     }
 
@@ -374,127 +388,58 @@ impl OptionalRowAssets<'_> {
         install: &paragon_assets::Index,
         graph: &AnimationGraphHandle,
         rest: &crate::world::level::ClipRest,
-        _tree: crate::world::level::ClipTree,
         performer: &mut Performer,
         row: i32,
     ) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
-        // Neither store is written here: a row with no clip to make leaves both as they were.
-        let (Some(graphs), Some(named)) = (self.graphs.as_mut(), self.clip_assets.as_mut()) else {
-            return performer.clips.get(&row).map(|&(node, len)| (node, len, None));
-        };
-        load_row_inner(graphs, named, install, graph, rest, performer, row)
+        load_row_inner(
+            self.graphs.as_mut(),
+            self.clip_assets.as_mut(),
+            install,
+            graph,
+            rest,
+            performer,
+            row,
+        )
+    }
+
+    /// Loads `row` into the creature's graph and registers its root tree name on `clip_set` when present.
+    pub(in crate::scripting) fn load_row_into(
+        &mut self,
+        install: &paragon_assets::Index,
+        graph: &AnimationGraphHandle,
+        rest: &crate::world::level::ClipRest,
+        performer: &mut Performer,
+        row: i32,
+        clip_set: Option<&mut crate::creature::clipset::ClipSet>,
+    ) -> Option<(AnimationNodeIndex, f32)> {
+        let (node, len, tree_name) = self.load_row_with_tree(install, graph, rest, performer, row)?;
+        if let (Some(set), Some(tree_name)) = (clip_set, tree_name) {
+            set.set_node_tree(node, tree_name);
+        }
+        Some((node, len))
     }
 }
 
-/// Loads `row` on demand for `entity` directly against `&mut World` (used by `drive_weapon_state`).
-pub(in crate::scripting) fn load_row_in_world(
-    world: &mut World,
-    entity: Entity,
-    row: i32,
-) -> Option<(AnimationNodeIndex, f32)> {
-    let install = crate::world::level::Install::of(world)?;
-    let graph = world.get::<AnimationGraphHandle>(entity)?.clone();
-    let tree = *world.get::<crate::world::level::ClipTree>(entity)?;
-    let rest = world.get::<crate::world::level::ClipRest>(entity)?.clone();
-    let (file, from, tree_name) = {
-        let performer = world.get::<Performer>(entity)?;
-        let Some((file, from, tree_name)) = row_file_with_tree(&install, tree, performer, row) else {
-            return performer.clips.get(&row).copied();
-        };
-        if from == Tree::Own
-            && let Some(&have) = performer.clips.get(&row)
-        {
-            if let Some(mut set) = world.get_mut::<crate::creature::clipset::ClipSet>(entity) {
-                set.set_node_tree(have.0, tree_name);
-            }
-            return Some(have);
-        }
-        (file, from, tree_name)
-    };
-    if from == Tree::Own {
-        let cached = world
-            .get::<Performer>(entity)
-            .and_then(|p| p.clips.file_clip(&file).copied());
-        if let Some(made) = cached {
-            if let Some(mut performer) = world.get_mut::<Performer>(entity) {
-                performer.clips.insert(row, made);
-            }
-            if let Some(mut set) = world.get_mut::<crate::creature::clipset::ClipSet>(entity) {
-                set.set_node_tree(made.0, tree_name);
-            }
-            return Some(made);
-        }
-    } else if let Some(&have) = world.get::<Performer>(entity)?.borrowed_clips.get(&row) {
-        if let Some(mut set) = world.get_mut::<crate::creature::clipset::ClipSet>(entity) {
-            set.set_node_tree(have.0, tree_name);
-        }
-        return Some(have);
-    }
-    if !world.contains_resource::<Assets<AnimationGraph>>()
-        || !world.contains_resource::<Assets<AnimationClip>>()
-        || !world.contains_resource::<crate::audio::creature_sound::ClipNames>()
-        || !world.contains_resource::<crate::creature::anim::ClipCache>()
-    {
-        return None;
-    }
-    let clip = paragon_data::animation_clips::read_clip(&install, &file).ok()?;
-    let mut state = bevy::ecs::system::SystemState::<crate::audio::creature_sound::NamedClips>::new(world);
-    let handle = {
-        let mut named = state.get_mut(world).ok()?;
-        crate::creature::anim::figure_clip(
-            &mut named,
-            &install,
-            &file,
-            &clip,
-            &rest.0,
-            rest.1,
-            crate::creature::anim::Marks::Raised,
-        )
-    };
-    let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
-    let (layers, needs_baseline) = {
-        let performer = world.get::<Performer>(entity)?;
+/// Loads `row` on demand for `entity` as a cached system (used by `drive_weapon_state`).
+pub(in crate::scripting) fn load_row_system(
+    In((entity, row)): In<(Entity, i32)>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut assets: OptionalRowAssets,
+    mut creatures: Query<
         (
-            performer.layers,
-            sampling == paragon_core::animation::clip_set::Sampling::Additive && performer.rest_baseline.is_none(),
-        )
+            &mut Performer,
+            &AnimationGraphHandle,
+            &crate::world::level::ClipRest,
+            Option<&mut crate::creature::clipset::ClipSet>,
+        ),
+        With<crate::world::level::ClipTree>,
+    >,
+) -> Option<(AnimationNodeIndex, f32)> {
+    let install = install?;
+    let Ok((mut performer, graph, rest, mut clip_set)) = creatures.get_mut(entity) else {
+        return None;
     };
-    let baseline_handle = if needs_baseline
-        && layers.is_some()
-        && let Some(baseline) = crate::creature::anim::rest_baseline_clip(rest.0.keys().cloned(), &rest.0, &rest.2)
-    {
-        Some(world.resource_mut::<Assets<AnimationClip>>().add(baseline))
-    } else {
-        None
-    };
-    let (node, baseline_node) = {
-        let mut graphs = world.resource_mut::<Assets<AnimationGraph>>();
-        let mut animations = graphs.get_mut(&graph.0)?;
-        let parent = layers.map_or(animations.root, |l| l.parent(sampling));
-        let node = animations.add_clip(handle, 1.0, parent);
-        let baseline_node = baseline_handle
-            .zip(layers)
-            .map(|(h, l)| animations.add_clip(h, 1.0, l.base));
-        (node, baseline_node)
-    };
-    {
-        let mut performer = world.get_mut::<Performer>(entity)?;
-        performer.kinds.insert(node, sampling);
-        if let Some(bn) = baseline_node {
-            performer.rest_baseline = Some(bn);
-        }
-        match from {
-            Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
-            Tree::Own => {
-                performer.clips.insert_file(&file, (node, clip.length));
-                performer.clips.insert(row, (node, clip.length));
-            }
-        }
-    }
-    if let Some(mut set) = world.get_mut::<crate::creature::clipset::ClipSet>(entity) {
-        set.set_node_tree(node, tree_name);
-    }
-    Some((node, clip.length))
+    assets.load_row_into(&install.0, graph, rest, &mut performer, row, clip_set.as_deref_mut())
 }
 
 #[test]

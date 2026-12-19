@@ -35,7 +35,7 @@ pub(in crate::scripting) fn animation_requests(
         return;
     }
     let data = InstallData::new(install, None);
-    for (entity, draws, mut performer, mut player, graph, rest, tree, mut set) in &mut b.creatures {
+    for (entity, draws, mut performer, mut player, graph, rest, mut set) in &mut b.creatures {
         let Ok((mut requests, activity)) = requests.get_mut(draws.0) else {
             continue;
         };
@@ -55,18 +55,15 @@ pub(in crate::scripting) fn animation_requests(
         for step in steps {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
-                    let Some((node, _, tree_name)) =
-                        b.assets
-                            .load_row_with_tree(install, graph, rest, *tree, &mut performer, row)
-                    else {
-                        continue;
-                    };
                     let Some(set) = set.as_deref_mut() else {
                         continue;
                     };
-                    if let Some(tree_name) = tree_name {
-                        set.set_node_tree(node, tree_name);
-                    }
+                    let Some((node, _)) = b
+                        .assets
+                        .load_row_into(install, graph, rest, &mut performer, row, Some(set))
+                    else {
+                        continue;
+                    };
                     // The blend rate 1: one weight a second (`AnimBase::PlayAnimationByName` 0x00A5F860).
                     let blend = std::time::Duration::from_secs(1);
                     if performer.kinds.of(node) != paragon_core::animation::clip_set::Sampling::Additive {
@@ -129,9 +126,9 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
             &'static mut AnimationPlayer,
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
-            &'static crate::world::level::ClipTree,
             Option<&'static mut ClipSet>,
         ),
+        With<crate::world::level::ClipTree>,
     >,
     rows: crate::creature::clipset::Rows<'w, 's>,
 }

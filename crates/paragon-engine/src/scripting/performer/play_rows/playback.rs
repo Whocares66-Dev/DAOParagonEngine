@@ -48,21 +48,14 @@ pub(crate) fn show_played(
         let Some(entity) = b.drawings.entity(played.object) else {
             continue;
         };
-        let Ok((mut performer, mut player, mut set, graph, rest, tree)) = b.creatures.get_mut(entity) else {
+        let Ok((mut performer, mut player, mut set, graph, rest)) = b.creatures.get_mut(entity) else {
             continue;
         };
-        let node = match b
+        let node = b
             .assets
-            .load_row_with_tree(install, graph, rest, *tree, &mut performer, played.row)
-        {
-            Some((node, _, tree_name)) => {
-                if let Some(tree_name) = tree_name {
-                    set.set_node_tree(node, tree_name);
-                }
-                Some(node)
-            }
-            None => (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause),
-        };
+            .load_row_into(install, graph, rest, &mut performer, played.row, Some(&mut set))
+            .map(|(node, _)| node)
+            .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause));
         let (Some(node), Some(rows)) = (node, b.rows.of(entity)) else {
             continue;
         };
@@ -100,8 +93,8 @@ pub(crate) struct ShowBodies<'w, 's> {
             &'static mut ClipSet,
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
-            &'static crate::world::level::ClipTree,
         ),
+        With<crate::world::level::ClipTree>,
     >,
     rows: crate::creature::clipset::Rows<'w, 's>,
 }

@@ -10,318 +10,406 @@ use paragon_core::game::performing::{DRAWS, TRANSITIONS, UPPER};
 use paragon_data::tables::Tables;
 use std::sync::Arc;
 
-impl Drawing<'_, '_, '_, '_> {
-    /// A figure without a new creature to start (paperdoll, cutscene or redress).
-    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
-        self.animate_body(entity, at, turn, built, None);
-    }
+/// Options for [`build_creature_body`]: facing rotation, hero-only startup overrides, bare-model fallback, and initial row.
+#[derive(Default)]
+pub(in crate::world::level) struct BodyOptions<'a> {
+    pub(in crate::world::level) turn: Quat,
+    pub(in crate::world::level) walk_override: Option<&'a str>,
+    pub(in crate::world::level) appearance_override: Option<i32>,
+    pub(in crate::world::level) allow_missing_pause: bool,
+    pub(in crate::world::level) start: Option<i32>,
+}
 
-    pub(in crate::world::level) fn animate_body(
-        &mut self,
+/// Animation graph, playback state, movement controller, and look-at rig built for a creature's figure.
+pub(in crate::world::level) struct BuiltBody {
+    pub(in crate::world::level) graph: Handle<AnimationGraph>,
+    pub(in crate::world::level) player: AnimationPlayer,
+    pub(in crate::world::level) clip_tree: ClipTree,
+    pub(in crate::world::level) animated: bool,
+    pub(in crate::world::level) performer: Option<crate::scripting::performer::Performer>,
+    pub(in crate::world::level) walker: Walker,
+    pub(in crate::world::level) clipset: Option<crate::creature::clipset::ClipSet>,
+    pub(in crate::world::level) rows: Option<paragon_core::animation::playing::PlayingRows>,
+    pub(in crate::world::level) look: Option<crate::creature::lookat::LookAt>,
+}
+
+impl BuiltBody {
+    /// Attaches the built body components onto `entity` (and `LookAt` / `FaceRig` onto `built.figure`).
+    pub(in crate::world::level) fn insert_onto(
+        self,
+        commands: &mut Commands,
         entity: Entity,
-        _at: Vec3,
-        turn: Quat,
         built: &Creature,
-        start: Option<i32>,
+        start: bool,
     ) {
-        let _phase = paragon_assets::profile::phase("animate_creature (self)");
-        let install = self.loader.install;
-        // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
-        // a skeleton and an appearance.
-        if built.models.is_empty() || built.appearance.is_none() {
-            return;
+        if start {
+            commands
+                .entity(entity)
+                .insert(crate::scripting::performer::play_rows::StartRow);
         }
-        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::ClipKey), in the
-        // area's cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
-        // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved
-        // now.
-        let shared = &self.loader.shared;
-        let mut clip_rest = None;
-        // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the
-        // additive and override layers' (creature::anim::Layers).
-        let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
-        let mut make = |name: &str| -> Option<(Handle<AnimationClip>, f32)> {
-            let clip = paragon_data::animation_clips::read_clip(install, name).ok()?;
-            let sampling = Sampling::of(clip.additive, clip.is_override);
-            let key = crate::creature::anim::ClipKey::new(
-                name,
-                &clip,
-                &built.rest,
-                built.animation_scale,
-                crate::creature::anim::Marks::Raised,
-            );
-            let length = clip.length;
-            let made = self.cache.get_or_make(key, length, || {
-                let handle = self.clips.reserve_handle();
-                self.names.insert(&handle, name, length);
-                let name = name.to_owned();
-                let rest = Arc::clone(clip_rest.get_or_insert_with(|| Arc::new(built.rest.clone())));
-                let install = Arc::clone(shared);
-                let scale = built.animation_scale;
-                let waiting = crate::world::pool::spawn(move || {
-                    paragon_assets::profile::on_pool(|| {
-                        let mut c = {
-                            let _phase = paragon_assets::profile::phase("anim::bevy_clip");
-                            crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
-                        };
-                        let _phase = paragon_assets::profile::phase("creature_sound::add_events");
-                        crate::audio::creature_sound::add_events(&install, &name, &mut c);
-                        c
-                    })
-                });
-                self.made_clips.push((handle.clone(), waiting));
-                handle
-            });
-            sampled.insert(made.0.id(), sampling);
-            Some(made)
-        };
-        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one.
-        // A creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0
-        // tests only for the model's AnimBase), so one without a pause still has all its other rows
-        // (`anim::creature_graph`).
-        let appearance = built.appearance.unwrap_or(1);
-        // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
-        let moves = paragon_core::ai::movement::load_appearance(
-            &crate::scripting::install_data::InstallData::new(install, None),
-            appearance,
-            built.gender,
-            &crate::creature::trees::has_resource(install),
+        if let (Some(performer), Some(clipset), Some(rows)) = (self.performer, self.clipset, self.rows) {
+            commands.entity(entity).insert((
+                self.player,
+                (clipset, rows),
+                AnimationGraphHandle(self.graph),
+                ClipRest(built.rest.clone(), built.animation_scale, built.rest_rotations.clone()),
+                EyeBind(built.bind.clone()),
+                self.clip_tree,
+                performer,
+                self.walker,
+            ));
+            if let Some(look) = self.look {
+                commands.entity(built.figure).insert(look);
+            }
+            if let Some(face) = built.face.clone() {
+                commands.entity(built.figure).insert(face);
+            }
+        } else {
+            if self.animated {
+                commands.entity(entity).insert((
+                    self.player,
+                    AnimationGraphHandle(self.graph),
+                    ClipRest(built.rest.clone(), built.animation_scale, built.rest_rotations.clone()),
+                    EyeBind(built.bind.clone()),
+                    self.clip_tree,
+                ));
+            }
+            commands.entity(entity).insert(self.walker);
+        }
+    }
+}
+
+/// Part of `CCCreature::BuildModel` (0x006BDC70): builds the animation graph, movement trees, combat stance, look-at
+/// rig, and initial pause play for any creature (hero or NPC).
+pub(in crate::world::level) fn build_creature_body(
+    d: &mut Drawing<'_, '_, '_, '_>,
+    built: &Creature,
+    opts: BodyOptions<'_>,
+) -> Option<BuiltBody> {
+    let _phase = paragon_assets::profile::phase("animate_creature (self)");
+    let install = d.loader.install;
+    // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
+    // a skeleton and an appearance; the hero's initial placeholder figure before scripts run (#129)
+    // still builds its movement speeds and optional walk clip via `allow_missing_pause`.
+    if !opts.allow_missing_pause && (built.models.is_empty() || built.appearance.is_none()) {
+        return None;
+    }
+    // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::ClipKey), in the
+    // area's cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
+    // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved
+    // now.
+    let shared = &d.loader.shared;
+    let mut clip_rest = None;
+    // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the
+    // additive and override layers' (creature::anim::Layers).
+    let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
+    let mut make = |name: &str| -> Option<(Handle<AnimationClip>, f32)> {
+        let clip = paragon_data::animation_clips::read_clip(install, name).ok()?;
+        let sampling = Sampling::of(clip.additive, clip.is_override);
+        let key = crate::creature::anim::ClipKey::new(
+            name,
+            &clip,
+            &built.rest,
+            built.animation_scale,
+            crate::creature::anim::Marks::Raised,
         );
-        let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
-        let pause_file_name = clip_of(1);
-        let pause = pause_file_name.as_deref().and_then(&mut make);
-        let mut chosen = Vec::new();
-        let mut fixed_rows = Vec::with_capacity(DRAWS.len() + UPPER.len() + TRANSITIONS.len());
-        // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
-        // differ from exploring's.
-        let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
-        // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of
-        // the list that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb,
-        // Staff.anb and the rest, with anim_combat's rows: the ready pause, swings and casts) come before the
-        // creature's own CombatModelTree (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0),
-        // whatever the combat trees.
-        let ctree = ClipTree {
-            appearance,
-            gender: built.gender,
-        };
-        let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_clip(install, set, id)
-        };
-        // The stamps of the arrangements the list can be in, for the clips made for each.
-        let stamps: Vec<u64> = built
-            .arrangements
-            .iter()
-            .map(paragon_core::animation::trees::TreeSet::stamp)
-            .collect();
-        let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
-        let combat_pause_file_name = tree_in(fighting, 1)
-            .or_else(|| combat_of(1))
-            .filter(|f| Some(f) != pause_file_name.as_ref());
-        let combat_pause = combat_pause_file_name.as_deref().and_then(&mut make);
-        let combat_tree_file = moves.combat_move_tree_file();
-        let combat_run = combat_tree_file
-            .as_deref()
-            .and_then(|t| install.tree_node_clip(t, "runf"))
-            .or_else(|| combat_of(70))
-            .as_deref()
-            .and_then(&mut make);
-        // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
-        let run = install
-            .tree_node_clip(&moves.movement_tree, "runf")
-            .or_else(|| clip_of(70))
-            .as_deref()
-            .and_then(&mut make);
-        let walk = crate::creature::trees::walk_file(install, &moves.movement_tree)
-            .as_deref()
-            .and_then(&mut make);
-        let walk_back = install
-            .tree_node_clip(&moves.movement_tree, "walkb")
-            .as_deref()
-            .and_then(&mut make);
-        let mut chosen_files: Vec<(String, usize)> = Vec::new();
-        let action_clips =
-            crate::creature::trees::action_clips(install, &built.arrangements, pause_file_name.as_deref(), |file| {
-                let made = make(file)?;
-                let slot = chosen.len();
-                chosen_files.push((file.to_owned(), slot));
-                chosen.push(made);
-                Some(slot)
+        let length = clip.length;
+        let made = d.cache.get_or_make(key, length, || {
+            let handle = d.clips.reserve_handle();
+            d.names.insert(&handle, name, length);
+            let name = name.to_owned();
+            let rest = Arc::clone(clip_rest.get_or_insert_with(|| Arc::new(built.rest.clone())));
+            let install = Arc::clone(shared);
+            let scale = built.animation_scale;
+            let waiting = crate::world::pool::spawn(move || {
+                paragon_assets::profile::on_pool(|| {
+                    let mut c = {
+                        let _phase = paragon_assets::profile::phase("anim::bevy_clip");
+                        crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
+                    };
+                    let _phase = paragon_assets::profile::phase("creature_sound::add_events");
+                    crate::audio::creature_sound::add_events(&install, &name, &mut c);
+                    c
+                })
             });
-        // Draw and sheathe, including upper-body equip and unequip (108, 109) on the move.
-        for row in DRAWS.into_iter().chain(UPPER) {
-            if let Some(file) = tree_in(base, row)
-                && let Some(made) = make(&file)
-            {
-                let slot = chosen.len();
-                chosen_files.push((file, slot));
-                chosen.push(made);
-                fixed_rows.push((row, slot));
-            }
-        }
-        let combat_pause_at = combat_pause.map(|c| {
-            let slot = chosen.len();
-            if let Some(file) = &combat_pause_file_name {
-                chosen_files.push((file.clone(), slot));
-            }
-            chosen.push(c);
-            slot
+            d.made_clips.push((handle.clone(), waiting));
+            handle
         });
-        // Transition clips for exploring (`MovementTree`) and combat (`CombatMoveTree`, e.g. Dragons / Desire Demon).
-        let mut explore_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
+        sampled.insert(made.0.id(), sampling);
+        Some(made)
+    };
+    // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one.
+    // A creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0
+    // tests only for the model's AnimBase), so one without a pause still has all its other rows
+    // (`anim::creature_graph`).
+    let appearance = built.appearance.or(opts.appearance_override).unwrap_or(1);
+    // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
+    let moves = paragon_core::ai::movement::load_appearance(
+        &crate::scripting::install_data::InstallData::new(install, None),
+        appearance,
+        built.gender,
+        &crate::creature::trees::has_resource(install),
+    );
+    let clip_of = |id: i32| built.appearance.and_then(|a| install.anim_clip(a, built.gender, id));
+    let pause_file_name = clip_of(1);
+    let pause = pause_file_name.as_deref().and_then(&mut make);
+    let has_pause = pause.is_some() || (built.appearance.is_some() && !built.models.is_empty());
+    let mut chosen = Vec::new();
+    let mut fixed_rows = Vec::with_capacity(DRAWS.len() + UPPER.len() + TRANSITIONS.len());
+    // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
+    // differ from exploring's.
+    let combat_of = |id: i32| {
+        built
+            .appearance
+            .and_then(|a| install.anim_clip_combat(a, built.gender, id))
+    };
+    // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of
+    // the list that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb,
+    // Staff.anb and the rest, with anim_combat's rows: the ready pause, swings and casts) come before the
+    // creature's own CombatModelTree (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0),
+    // whatever the combat trees.
+    let ctree = ClipTree {
+        appearance: built.appearance.unwrap_or(1),
+        gender: built.gender,
+    };
+    let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+        crate::scripting::performer::clips::tree_clip(install, set, id)
+    };
+    // The stamps of the arrangements the list can be in, for the clips made for each.
+    let stamps: Vec<u64> = built
+        .arrangements
+        .iter()
+        .map(paragon_core::animation::trees::TreeSet::stamp)
+        .collect();
+    let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
+    let combat_pause_file_name = built
+        .appearance
+        .and_then(|_| tree_in(fighting, 1).or_else(|| combat_of(1)))
+        .filter(|f| Some(f) != pause_file_name.as_ref());
+    let combat_pause = combat_pause_file_name.as_deref().and_then(&mut make);
+    let combat_tree_file = moves.combat_move_tree_file();
+    let combat_run = combat_tree_file
+        .as_deref()
+        .and_then(|t| install.tree_node_clip(t, "runf"))
+        .or_else(|| combat_of(70))
+        .as_deref()
+        .and_then(&mut make);
+    // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
+    let run_file = install
+        .tree_node_clip(&moves.movement_tree, "runf")
+        .or_else(|| clip_of(70));
+    let run = run_file.as_deref().and_then(&mut make);
+    let walk_file = opts
+        .walk_override
+        .map(str::to_owned)
+        .or_else(|| crate::creature::trees::walk_file(install, &moves.movement_tree));
+    let walk = walk_file.as_deref().and_then(&mut make);
+    let walk_back = install
+        .tree_node_clip(&moves.movement_tree, "walkb")
+        .as_deref()
+        .and_then(&mut make);
+    let mut chosen_files: Vec<(String, usize)> = Vec::new();
+    let action_clips = if built.appearance.is_some() {
+        crate::creature::trees::action_clips(install, &built.arrangements, pause_file_name.as_deref(), |file| {
+            let made = make(file)?;
+            let slot = chosen.len();
+            chosen_files.push((file.to_owned(), slot));
+            chosen.push(made);
+            Some(slot)
+        })
+    } else {
+        Vec::new()
+    };
+    // Draw and sheathe, including upper-body equip and unequip (108, 109) on the move.
+    for row in DRAWS.into_iter().chain(UPPER) {
+        if let Some(file) = tree_in(base, row)
+            && let Some(made) = make(&file)
+        {
+            let slot = chosen.len();
+            chosen_files.push((file, slot));
+            chosen.push(made);
+            fixed_rows.push((row, slot));
+        }
+    }
+    let combat_pause_at = combat_pause.map(|c| {
+        let slot = chosen.len();
+        if let Some(file) = &combat_pause_file_name {
+            chosen_files.push((file.clone(), slot));
+        }
+        chosen.push(c);
+        slot
+    });
+    // Transition clips for exploring (`MovementTree`) and combat (`CombatMoveTree`, e.g. Dragons / Desire Demon).
+    let mut explore_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
+    for row in TRANSITIONS {
+        if let Some(file) = install
+            .anim_clip_in_tree(&moves.movement_tree, row)
+            .or_else(|| clip_of(row))
+            && let Some((handle, length)) = make(&file)
+        {
+            explore_transitions.push((row, file, handle, length));
+        }
+    }
+    let mut combat_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
+    if let Some(combat_tree) = combat_tree_file.as_deref() {
         for row in TRANSITIONS {
-            if let Some(file) = install
-                .anim_clip_in_tree(&moves.movement_tree, row)
-                .or_else(|| clip_of(row))
+            if let Some(file) = install.anim_clip_in_tree(combat_tree, row)
                 && let Some((handle, length)) = make(&file)
             {
-                explore_transitions.push((row, file, handle, length));
+                combat_transitions.push((row, file, handle, length));
             }
         }
-        let mut combat_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
-        if let Some(combat_tree) = combat_tree_file.as_deref() {
-            for row in TRANSITIONS {
-                if let Some(file) = install.anim_clip_in_tree(combat_tree, row)
-                    && let Some((handle, length)) = make(&file)
-                {
-                    combat_transitions.push((row, file, handle, length));
-                }
+    }
+    // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
+    let lean_clips = match (
+        clip_of(66).as_deref().and_then(&mut make),
+        clip_of(65).as_deref().and_then(&mut make),
+    ) {
+        (Some(left), Some(right)) => Some((left, right)),
+        _ => None,
+    };
+    // The combat movement tree's strafe leaves (partial sets supported: Bears/Spiders/Ogres/Dragons/Golems).
+    let strafe_handles: [Option<(Handle<AnimationClip>, f32)>; 6] = match combat_tree_file.as_deref() {
+        Some(tree) => ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
+            .map(|name| install.tree_node_clip(tree, name).as_deref().and_then(&mut make)),
+        None => [None, None, None, None, None, None],
+    };
+    let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
+    let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
+    let pause_length = pause.as_ref().map(|(_, length)| *length);
+    let crate::creature::anim::CreatureGraph {
+        mut graph,
+        layers,
+        pause: pause_node,
+        nodes,
+        mut kinds,
+    } = crate::creature::anim::creature_graph(
+        pause.map(|(h, _)| {
+            let sampling = sampling_of(&h);
+            (h, sampling)
+        }),
+        chosen.into_iter().map(|(h, _)| {
+            let sampling = sampling_of(&h);
+            (h, sampling)
+        }),
+    );
+    // Build real Bevy `AnimationNodeType::Blend` movement trees mirroring `.anb` groups.
+    let hang_in = |graph: &mut AnimationGraph,
+                   kinds: &mut crate::creature::anim::ClipKinds,
+                   parent: AnimationNodeIndex,
+                   handle: Handle<AnimationClip>|
+     -> AnimationNodeIndex {
+        let sampling = sampling_of(&handle);
+        let target = match sampling {
+            Sampling::Normal => parent,
+            Sampling::Override | Sampling::Additive => layers.parent(sampling),
+        };
+        let node = graph.add_clip(handle, 1.0, target);
+        kinds.insert(node, sampling);
+        node
+    };
+    let exploring_groups = crate::creature::anim::MovementTreeGroups::new(&mut graph, layers.base);
+    let mut exploring_tree = crate::creature::anim::MovementTreeNodes::new(exploring_groups);
+    let walk_node = walk.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.walk_forward, h));
+    exploring_tree.walk_forward = walk_node;
+    exploring_tree.walk_backward =
+        walk_back.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.walk_backward, h));
+    let run_node = run.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.run, h));
+    exploring_tree.run = run_node;
+    let lean_nodes = lean_clips.map(|((lh, _), (rh, _))| {
+        (
+            hang_in(&mut graph, &mut kinds, exploring_groups.run, lh),
+            hang_in(&mut graph, &mut kinds, exploring_groups.run, rh),
+        )
+    });
+    exploring_tree.run_lean = lean_nodes;
+    let mut extra_files: Vec<(String, (AnimationNodeIndex, f32))> = Vec::new();
+    let mut explore_transition_rows: Vec<(i32, AnimationNodeIndex, f32)> = Vec::new();
+    for (row, file, h, length) in explore_transitions {
+        let node = hang_in(&mut graph, &mut kinds, exploring_groups.transition, h);
+        extra_files.push((file.clone(), (node, length)));
+        explore_transition_rows.push((row, node, length));
+        exploring_tree.transitions.insert(row, (node, file));
+    }
+    let mut strafe_nodes_opt: [Option<AnimationNodeIndex>; 6] = [None; 6];
+    let (combat_tree_nodes, combat_run_node) = if combat_tree_file.is_some() {
+        let combat_groups = crate::creature::anim::MovementTreeGroups::new(&mut graph, layers.base);
+        let mut tree = crate::creature::anim::MovementTreeNodes::new(combat_groups);
+        for (slot, maybe) in strafe_handles.into_iter().enumerate() {
+            if let Some((h, _)) = maybe {
+                let parent = if slot < 3 {
+                    combat_groups.walk_forward
+                } else {
+                    combat_groups.walk_backward
+                };
+                let node = hang_in(&mut graph, &mut kinds, parent, h);
+                tree.strafe[slot] = Some(node);
+                strafe_nodes_opt[slot] = Some(node);
             }
         }
-        // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
-        let lean_clips = match (
-            clip_of(66).as_deref().and_then(&mut make),
-            clip_of(65).as_deref().and_then(&mut make),
-        ) {
-            (Some(left), Some(right)) => Some((left, right)),
-            _ => None,
-        };
-        // The combat movement tree's strafe leaves (partial sets supported: Bears/Spiders/Ogres/Dragons/Golems).
-        let strafe_handles: [Option<(Handle<AnimationClip>, f32)>; 6] = match combat_tree_file.as_deref() {
-            Some(tree) => ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
-                .map(|name| install.tree_node_clip(tree, name).as_deref().and_then(&mut make)),
-            None => [None, None, None, None, None, None],
-        };
-        let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
-        let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
-        let pause_length = pause.as_ref().map(|(_, length)| *length);
-        let crate::creature::anim::CreatureGraph {
-            mut graph,
-            layers,
-            pause: pause_node,
-            nodes,
-            mut kinds,
-        } = crate::creature::anim::creature_graph(
-            pause.map(|(h, _)| {
-                let sampling = sampling_of(&h);
-                (h, sampling)
-            }),
-            chosen.into_iter().map(|(h, _)| {
-                let sampling = sampling_of(&h);
-                (h, sampling)
-            }),
-        );
-        // Build real Bevy `AnimationNodeType::Blend` movement trees mirroring `.anb` groups.
-        let hang_in = |graph: &mut AnimationGraph,
-                       kinds: &mut crate::creature::anim::ClipKinds,
-                       parent: AnimationNodeIndex,
-                       handle: Handle<AnimationClip>|
-         -> AnimationNodeIndex {
-            let sampling = sampling_of(&handle);
-            let target = match sampling {
-                Sampling::Normal => parent,
-                Sampling::Override | Sampling::Additive => layers.parent(sampling),
-            };
-            let node = graph.add_clip(handle, 1.0, target);
-            kinds.insert(node, sampling);
-            node
-        };
-        let exploring_groups = crate::creature::anim::MovementTreeGroups::new(&mut graph, layers.base);
-        let mut exploring_tree = crate::creature::anim::MovementTreeNodes::new(exploring_groups);
-        let walk_node = walk.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.walk_forward, h));
-        exploring_tree.walk_forward = walk_node;
-        exploring_tree.walk_backward =
-            walk_back.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.walk_backward, h));
-        let run_node = run.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.run, h));
-        exploring_tree.run = run_node;
-        let lean_nodes = lean_clips.map(|((lh, _), (rh, _))| {
-            (
-                hang_in(&mut graph, &mut kinds, exploring_groups.run, lh),
-                hang_in(&mut graph, &mut kinds, exploring_groups.run, rh),
-            )
-        });
-        exploring_tree.run_lean = lean_nodes;
-        let mut extra_files: Vec<(String, (AnimationNodeIndex, f32))> = Vec::new();
-        let mut explore_transition_rows: Vec<(i32, AnimationNodeIndex, f32)> = Vec::new();
-        for (row, file, h, length) in explore_transitions {
-            let node = hang_in(&mut graph, &mut kinds, exploring_groups.transition, h);
+        tree.walk_forward = tree.strafe[0];
+        tree.walk_backward = tree.strafe[3];
+        let run = combat_run.map(|(h, _)| hang_in(&mut graph, &mut kinds, combat_groups.run, h));
+        tree.run = run;
+        for (row, file, h, length) in combat_transitions {
+            let node = hang_in(&mut graph, &mut kinds, combat_groups.transition, h);
             extra_files.push((file.clone(), (node, length)));
-            explore_transition_rows.push((row, node, length));
-            exploring_tree.transitions.insert(row, (node, file));
+            tree.transitions.insert(row, (node, file));
         }
-        let mut strafe_nodes_opt: [Option<AnimationNodeIndex>; 6] = [None; 6];
-        let (combat_tree_nodes, combat_run_node) = if combat_tree_file.is_some() {
-            let combat_groups = crate::creature::anim::MovementTreeGroups::new(&mut graph, layers.base);
-            let mut tree = crate::creature::anim::MovementTreeNodes::new(combat_groups);
-            for (slot, maybe) in strafe_handles.into_iter().enumerate() {
-                if let Some((h, _)) = maybe {
-                    let parent = if slot < 3 {
-                        combat_groups.walk_forward
-                    } else {
-                        combat_groups.walk_backward
-                    };
-                    let node = hang_in(&mut graph, &mut kinds, parent, h);
-                    tree.strafe[slot] = Some(node);
-                    strafe_nodes_opt[slot] = Some(node);
-                }
-            }
-            tree.walk_forward = tree.strafe[0];
-            tree.walk_backward = tree.strafe[3];
-            let run = combat_run.map(|(h, _)| hang_in(&mut graph, &mut kinds, combat_groups.run, h));
-            tree.run = run;
-            for (row, file, h, length) in combat_transitions {
-                let node = hang_in(&mut graph, &mut kinds, combat_groups.transition, h);
-                extra_files.push((file.clone(), (node, length)));
-                tree.transitions.insert(row, (node, file));
-            }
-            (Some(tree), run)
-        } else {
-            let run = combat_run.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.run, h));
-            (None, run)
-        };
-        // Rest-pose baseline clip under `layers.base` whenever any initial clip is additive (A27-05).
-        let rest_baseline = sampled
-            .values()
-            .any(|&s| s == Sampling::Additive)
-            .then(|| {
-                crate::creature::anim::rest_baseline_clip(
-                    built.rest.keys().cloned(),
-                    &built.rest,
-                    &built.rest_rotations,
-                )
-            })
-            .flatten()
-            .map(|clip| graph.add_clip(self.clips.add(clip), 1.0, layers.base));
-        let mut player = AnimationPlayer::default();
-        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
+        (Some(tree), run)
+    } else {
+        let run = combat_run.map(|(h, _)| hang_in(&mut graph, &mut kinds, exploring_groups.run, h));
+        (None, run)
+    };
+    // Rest-pose baseline clip under `layers.base` whenever any initial clip is additive (A27-05).
+    let rest_baseline = sampled
+        .values()
+        .any(|&s| s == Sampling::Additive)
+        .then(|| {
+            crate::creature::anim::rest_baseline_clip(built.rest.keys().cloned(), &built.rest, &built.rest_rotations)
+        })
+        .flatten()
+        .map(|clip| graph.add_clip(d.clips.add(clip), 1.0, layers.base));
+    // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
+    // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
+    // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
+    // itself.
+    let walk_speed = moves.walk_speed;
+    let clip_speed = moves.anim_walk_speed;
+    let run_speed = moves.run_speed;
+    let run_clip_speed = moves.anim_run_speed;
+    let strafe_speed = install
+        .table_number("apr_base.gda", appearance, "Game_CbtStrFSpeed")
+        .ok()
+        .map(|v| v as f32)
+        .filter(|v| *v > 0.0);
+    let legacy_strafe = match (strafe_nodes_opt, strafe_speed) {
+        ([Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)], Some(speed)) => Some(StrafeClips {
+            nodes: [a, b, c, d, e, f],
+            speed,
+            clip_speed: moves.anim_strafe_speed,
+        }),
+        _ => None,
+    };
+    let animated = walk_node.is_some() || has_pause;
+    let mut player = AnimationPlayer::default();
+    let (performer, clipset, rows, look) = if has_pause {
+        let mut transitions = crate::creature::clipset::ClipSet::of_install(&d.loader.shared);
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         *rows.trees_mut() = base.clone();
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         performer.clips.follow(base, |_, _| None);
         if let Some((_, _, tree_name)) = crate::scripting::performer::clips::row_file_with_tree(
             install,
-            ctree,
             &performer,
             crate::creature::clipset::PAUSE_ROW,
         ) {
             transitions.set_node_tree(pause_node, tree_name);
         }
-        if let Some(row) = start {
+        if let Some(row) = opts.start {
             // ChooseAmbientIdle (0x006A26D0) sets next before BuildModel plays it. A saved
             // animation can still take its place before the first world pass.
             rows.set_next(row);
-            self.commands
-                .entity(entity)
-                .insert(crate::scripting::performer::play_rows::StartRow);
         } else {
             transitions
                 .play(
@@ -333,20 +421,6 @@ impl Drawing<'_, '_, '_, '_> {
                 )
                 .repeat();
         }
-        // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
-        // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
-        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
-        // itself.
-        let speed_of = |column: &str| {
-            built
-                .appearance
-                .and_then(|a| install.table_number("apr_base.gda", a, column).ok())
-                .map(|v| v as f32)
-        };
-        let walk_speed = moves.walk_speed;
-        let clip_speed = moves.anim_walk_speed;
-        let run_speed = moves.run_speed;
-        let run_clip_speed = moves.anim_run_speed;
         if let (Some(file), Some(length)) = (&pause_file_name, pause_length) {
             performer.clips.insert_file(file, (pause_node, length));
         }
@@ -356,10 +430,9 @@ impl Drawing<'_, '_, '_, '_> {
         for (file, clip) in extra_files {
             performer.clips.insert_file(&file, clip);
         }
-        performer.appearance_row = built.appearance.unwrap_or(0);
+        performer.appearance_row = appearance;
         performer.layers = Some(layers);
         performer.kinds = kinds;
-        let strafe_speed = speed_of("Game_CbtStrFSpeed").filter(|v| *v > 0.0);
         performer.movement = Some(crate::creature::anim::MovementGraph {
             exploring: exploring_tree,
             combat: combat_tree_nodes,
@@ -404,14 +477,6 @@ impl Drawing<'_, '_, '_, '_> {
                 (moves.combat_speed, moves.anim_combat_speed),
             )
         });
-        let legacy_strafe = match (strafe_nodes_opt, strafe_speed) {
-            ([Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)], Some(speed)) => Some(StrafeClips {
-                nodes: [a, b, c, d, e, f],
-                speed,
-                clip_speed: moves.anim_strafe_speed,
-            }),
-            _ => None,
-        };
         // Its head and eyes turned toward what it looks at (lookat.rs), resolved from its live playable trees.
         let _look_phase = paragon_assets::profile::phase("lookat::make");
         let look = crate::creature::lookat::make_from_trees(
@@ -421,36 +486,87 @@ impl Drawing<'_, '_, '_, '_> {
             built.animation_scale,
             Some((appearance, built.gender)),
         );
-        self.commands.entity(entity).insert((
-            player,
-            (transitions, rows),
-            AnimationGraphHandle(self.graphs.add(graph)),
-            ClipRest(built.rest.clone(), built.animation_scale, built.rest_rotations.clone()),
-            EyeBind(built.bind.clone()),
-            ctree,
-            performer,
-            Walker {
-                controller: paragon_core::ai::movement::movement_controller::MovementController {
-                    walk_speed,
-                    clip_speed,
-                    run_speed,
-                    run_clip_speed,
-                    orientation: crate::vector::orientation_of(turn),
-                    ..Default::default()
-                },
-                walk: walk_node,
-                pause: Some(pause_node),
-                run: run_node,
-                run_lean: lean_nodes,
-                strafe: legacy_strafe,
+        (Some(performer), Some(transitions), Some(rows), look)
+    } else {
+        (None, None, None, None)
+    };
+    let graph = if animated {
+        d.graphs.add(graph)
+    } else {
+        Handle::default()
+    };
+    let walker = Walker {
+        controller: paragon_core::ai::movement::movement_controller::MovementController {
+            walk_speed,
+            clip_speed,
+            run_speed,
+            run_clip_speed,
+            orientation: crate::vector::orientation_of(opts.turn),
+            ..Default::default()
+        },
+        walk: walk_node,
+        pause: has_pause.then_some(pause_node),
+        run: run_node,
+        run_lean: lean_nodes,
+        strafe: legacy_strafe,
+    };
+    debug!(
+        "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",
+        walker.walk_speed, walker.clip_speed
+    );
+    debug!(
+        "appearance {appearance} clips: pause {:?}, walk {:?}, run {:?}",
+        if built.appearance.is_some() {
+            pause_file_name
+        } else {
+            install.anim_clip(appearance, built.gender, 1)
+        },
+        walk_file,
+        if built.appearance.is_some() {
+            run_file
+        } else {
+            install.anim_clip(appearance, built.gender, 70)
+        }
+    );
+    Some(BuiltBody {
+        graph,
+        player,
+        clip_tree: ctree,
+        animated,
+        performer,
+        walker,
+        clipset,
+        rows,
+        look,
+    })
+}
+
+impl Drawing<'_, '_, '_, '_> {
+    /// A figure without a new creature to start (paperdoll, cutscene or redress).
+    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
+        self.animate_body(entity, at, turn, built, None);
+    }
+
+    pub(in crate::world::level) fn animate_body(
+        &mut self,
+        entity: Entity,
+        _at: Vec3,
+        turn: Quat,
+        built: &Creature,
+        start: Option<i32>,
+    ) {
+        let Some(body) = build_creature_body(
+            self,
+            built,
+            BodyOptions {
+                turn,
+                start,
+                ..Default::default()
             },
-        ));
-        if let Some(look) = look {
-            self.commands.entity(built.figure).insert(look);
-        }
-        if let Some(face) = built.face.clone() {
-            self.commands.entity(built.figure).insert(face);
-        }
+        ) else {
+            return;
+        };
+        body.insert_onto(self.commands, entity, built, start.is_some());
         // Replay stored statue state when a creature's drawing is created or rebuilt (matching the
         // exe's replay at 0x006C062B): `statues` drains `StatueChange` in `WorldPassSet` before
         // `draw_made` runs, and `redraw_changed` despawns/rebuilds without emitting a new message.
@@ -611,8 +727,8 @@ mod tests {
                         Int(1),
                         Text("c".into()),
                         Text("statue_body".into()),
-                        Text("hm_base".into()),
-                        Text("mh_o_cbt".into()),
+                        Text("hm_base.anb".into()),
+                        Text("mh_o_cbt.anb".into()),
                         Text(String::new()),
                         Text(String::new()),
                         Float(1.5),
@@ -626,8 +742,8 @@ mod tests {
                         Int(2),
                         Text("c".into()),
                         Text("statue_body".into()),
-                        Text("hm_base".into()),
-                        Text("mh_o_cbt".into()),
+                        Text("hm_base.anb".into()),
+                        Text("mh_o_cbt.anb".into()),
                         Text(String::new()),
                         Text(String::new()),
                         Float(1.5),
@@ -757,14 +873,9 @@ mod tests {
             let mut state = SystemState::<DrawBatch>::new(app.world_mut());
             {
                 let mut batch = state.get_mut(app.world_mut()).unwrap();
-                let (mut loader, fills_from) =
-                    batch
-                        .assets
-                        .loader(&install, &batch.definitions.0, &batch.defaults, *batch.look, None);
-                let mut d = batch
-                    .figures
-                    .drawing(&mut loader, &mut batch.commands, root, fills_from);
-                d.animate_figure(entity, Vec3::ZERO, Quat::IDENTITY, &built);
+                batch.with_drawing(&install, root, |d| {
+                    d.animate_figure(entity, Vec3::ZERO, Quat::IDENTITY, &built);
+                });
             }
             state.apply(app.world_mut());
         }
@@ -965,6 +1076,263 @@ mod tests {
             rules::rules(app.world()).playing(creature_id),
             Some(PAUSE_ROW),
             "statue played its start pause row"
+        );
+    }
+
+    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting/performer.rs's
+    /// `deathblow` among them: AnimationGraphHandle, ClipRest and ClipTree), so its deathblow is carried out; its
+    /// ClipTree is its appearance's, 1 when it has none, as `animate_body` gives a placed creature's.
+    #[test]
+    fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
+        let install = synthetic_install("hero_clip_tree");
+        let materials = synthetic_materials("hero_clip_tree");
+        let mut app = App::new();
+        init_draw_resources(&mut app, install.clone(), materials);
+
+        let root = app.world_mut().spawn(LevelRoot).id();
+        let hero = app.world_mut().spawn_empty().id();
+        let hero_figure = app.world_mut().spawn_empty().id();
+        let fallback = app.world_mut().spawn_empty().id();
+        let fallback_figure = app.world_mut().spawn_empty().id();
+        let mut base = TreeSet::default();
+        base.add("hm_base");
+        let make_creature = |figure, appearance, gender| Creature {
+            figure,
+            models: vec!["statue_body".into()],
+            appearance,
+            gender,
+            drawn: 0,
+            rest: default(),
+            rest_rotations: default(),
+            animation_scale: Vec3::ONE,
+            bind: default(),
+            arrangements: [base.clone(), base.clone(), base.clone(), base.clone(), base.clone()],
+            look_bones: default(),
+            face: None,
+        };
+        let hero_built = make_creature(hero_figure, Some(15), 2);
+        let fallback_built = make_creature(fallback_figure, None, 1);
+
+        {
+            let mut state = SystemState::<DrawBatch>::new(app.world_mut());
+            {
+                let mut batch = state.get_mut(app.world_mut()).unwrap();
+                batch.with_drawing(&install, root, |d| {
+                    let body = build_creature_body(
+                        d,
+                        &hero_built,
+                        BodyOptions {
+                            allow_missing_pause: true,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("hero body built");
+                    assert_eq!(body.clip_tree.appearance, 15);
+                    assert_eq!(body.clip_tree.gender, 2);
+                    body.insert_onto(d.commands, hero, &hero_built, false);
+
+                    let fallback_body = build_creature_body(
+                        d,
+                        &fallback_built,
+                        BodyOptions {
+                            walk_override: Some("pause.ani"),
+                            allow_missing_pause: true,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("fallback hero body built");
+                    assert_eq!(fallback_body.clip_tree.appearance, 1);
+                    assert_eq!(fallback_body.clip_tree.gender, 1);
+                    fallback_body.insert_onto(d.commands, fallback, &fallback_built, false);
+                });
+            }
+            state.apply(app.world_mut());
+        }
+
+        let mut q = app
+            .world_mut()
+            .query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
+        let trees: Vec<(Entity, i32, i32)> = q
+            .iter(app.world())
+            .map(|(e, _, _, t)| (e, t.appearance, t.gender))
+            .collect();
+        assert!(trees.contains(&(hero, 15, 2)), "{trees:?}");
+        assert!(trees.contains(&(fallback, 1, 1)), "{trees:?}");
+    }
+
+    /// Hero spawn through `build_creature_body` (Part of `CCCreature::BuildModel` 0x006BDC70) must:
+    /// (a) register `pause_node`'s root animation tree (`hm_base`) on `ClipSet` immediately for cross-tree fades,
+    /// (b) start `pause_node` looping immediately on `AnimationPlayer`, and
+    /// (c) deduplicate `combat_pause` when the combat tree uses the same file as normal pause (while still creating
+    ///     a distinct node when the combat pause file differs).
+    #[test]
+    fn hero_body_registers_pause_tree_starts_pause_and_deduplicates_combat_pause() {
+        use bevy::animation::RepeatAnimation;
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let anb = |nodes: &[(&str, &str)]| {
+            let mut tree = Writer::new("ANBT", "V1.0");
+            let node = tree.add_template(
+                "NODE",
+                &[
+                    FieldSpec::scalar(4024, Type::String),
+                    FieldSpec::scalar(4025, Type::String),
+                    FieldSpec::scalar(4027, Type::U32),
+                ],
+            );
+            let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+            for (at, &(name, file)) in tree.structs(root, 4021, nodes.len()).into_iter().zip(nodes) {
+                tree.string(at, 4024, name);
+                tree.string(at, 4025, file);
+                tree.u32(at, 4027, 1);
+            }
+            tree.save()
+        };
+
+        let install = synthetic_install("hero_unify");
+        // Same-file combat pause (`pause.ani`) vs distinct-file combat pause (`cbt_pause.ani`).
+        install.add_virtual_file(
+            "test",
+            "same_cbt.anb",
+            anb(&[("pause", "pause.ani"), ("swing", "swing.ani")]),
+        );
+        install.add_virtual_file(
+            "test",
+            "diff_cbt.anb",
+            anb(&[("pause", "cbt_pause.ani"), ("swing", "swing.ani")]),
+        );
+        {
+            let mut clip = Writer::new("ANI", "V1.0");
+            let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
+            clip.f32(root, 4009, 1.0);
+            install.add_virtual_file("test", "cbt_pause.ani", clip.save());
+        }
+        let materials = synthetic_materials("hero_unify");
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(ClipSetPlugin);
+        init_draw_resources(&mut app, install.clone(), materials);
+
+        let root = app.world_mut().spawn(LevelRoot).id();
+        let make_hero = |app: &mut App, combat_tree: &str| {
+            let entity = app.world_mut().spawn_empty().id();
+            let figure = app.world_mut().spawn_empty().id();
+            let mut base = TreeSet::default();
+            base.add("hm_base");
+            let mut fighting = TreeSet::default();
+            fighting.add(combat_tree);
+            fighting.add("hm_base");
+            let built = Creature {
+                figure,
+                models: vec!["statue_body".into()],
+                appearance: Some(1),
+                gender: 1,
+                drawn: 0,
+                rest: default(),
+                rest_rotations: default(),
+                animation_scale: Vec3::ONE,
+                bind: default(),
+                arrangements: [base.clone(), fighting, base.clone(), base.clone(), base],
+                look_bones: default(),
+                face: None,
+            };
+            let mut state = SystemState::<DrawBatch>::new(app.world_mut());
+            {
+                let mut batch = state.get_mut(app.world_mut()).unwrap();
+                batch.with_drawing(&install, root, |d| {
+                    let body = build_creature_body(
+                        d,
+                        &built,
+                        BodyOptions {
+                            allow_missing_pause: true,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("hero body");
+                    body.insert_onto(d.commands, entity, &built, false);
+                });
+            }
+            state.apply(app.world_mut());
+            entity
+        };
+
+        let same_hero = make_hero(&mut app, "same_cbt");
+        let diff_hero = make_hero(&mut app, "diff_cbt");
+
+        // (c) Combat pause deduplication: same file reuses `performer.pause` with one fewer graph node.
+        let same_perf = app.world().get::<Performer>(same_hero).unwrap();
+        let diff_perf = app.world().get::<Performer>(diff_hero).unwrap();
+        assert_eq!(same_perf.fighting.unwrap().pause, same_perf.pause);
+        assert_ne!(diff_perf.fighting.unwrap().pause, diff_perf.pause);
+        let graphs = app.world().resource::<Assets<AnimationGraph>>();
+        let same_nodes = graphs
+            .get(&app.world().get::<AnimationGraphHandle>(same_hero).unwrap().0)
+            .unwrap()
+            .nodes()
+            .count();
+        let diff_nodes = graphs
+            .get(&app.world().get::<AnimationGraphHandle>(diff_hero).unwrap().0)
+            .unwrap()
+            .nodes()
+            .count();
+        assert_eq!(
+            same_nodes + 1,
+            diff_nodes,
+            "identical normal and combat pause files must share one graph node"
+        );
+
+        // (b) Pause starts immediately and loops on `AnimationPlayer`.
+        let pause_node = same_perf.pause;
+        assert_eq!(app.world().get::<ClipSet>(same_hero).unwrap().main(), Some(pause_node));
+        let active = app
+            .world()
+            .get::<AnimationPlayer>(same_hero)
+            .unwrap()
+            .animation(pause_node)
+            .expect("hero pause must start immediately");
+        assert_eq!(active.repeat_mode(), RepeatAnimation::Forever);
+
+        // (a) `pause_node`'s root tree (`hm_base`) is registered on `ClipSet`: crossfade to `same_cbt`
+        // fades both leaf and `hm_base` root, giving `(1 - 0.5)^2 = 0.25`.
+        let combat_node = {
+            let graph_handle = app.world().get::<AnimationGraphHandle>(same_hero).unwrap().0.clone();
+            let clip = app
+                .world_mut()
+                .resource_mut::<Assets<AnimationClip>>()
+                .add(AnimationClip::default());
+            app.world_mut()
+                .resource_mut::<Assets<AnimationGraph>>()
+                .get_mut(&graph_handle)
+                .unwrap()
+                .add_clip(clip, 1.0, AnimationNodeIndex::new(0))
+        };
+        {
+            let mut rows = app
+                .world()
+                .get::<paragon_core::animation::playing::PlayingRows>(same_hero)
+                .unwrap()
+                .clone();
+            let mut set = app.world().get::<ClipSet>(same_hero).unwrap().clone();
+            let mut player = app.world().get::<AnimationPlayer>(same_hero).unwrap().clone();
+            set.set_node_tree(combat_node, "same_cbt");
+            set.play(&mut rows, &mut player, 107, combat_node, Duration::from_secs(1));
+            app.world_mut().entity_mut(same_hero).insert((set, rows, player));
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(500));
+        app.world_mut().run_schedule(PostUpdate);
+
+        let weight = app
+            .world()
+            .get::<AnimationPlayer>(same_hero)
+            .unwrap()
+            .animation(pause_node)
+            .expect("outgoing hero pause still fading at t = 0.5")
+            .weight();
+        assert!(
+            (weight - 0.25).abs() < 1e-4,
+            "expected cross-tree faded hero pause weight 0.25 ((1 - 0.5)^2), got {weight}"
         );
     }
 }
