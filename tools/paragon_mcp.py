@@ -115,12 +115,15 @@ def rpc(method, params=None, timeout=10.0, port=PORT):
 
 
 def has_remote(exe):
-    """Whether the exe was built with the remote control: its method names are in the binary. tools/check.ps1 ends
+    """Whether the exe was built with the remote control: its method or plugin names are in the binary.
+    Release LTO builds can inline short literals like `paragon/status` (14 bytes) into immediate loads, while
+    `ParagonRemotePlugin` (compiled only under `cfg(feature = "remote")`) stays in `.rdata`. tools/check.ps1 ends
     with a plain `cargo build`, which leaves an exe without it, and a launch then waits for an answer that never
     comes."""
     try:
         with open(exe, "rb") as f:
-            return b"paragon/status" in f.read()
+            data = f.read()
+        return b"paragon/status" in data or b"ParagonRemotePlugin" in data
     except OSError:
         return False
 

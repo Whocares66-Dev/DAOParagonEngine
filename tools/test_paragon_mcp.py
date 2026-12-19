@@ -352,6 +352,17 @@ class LaunchAndInstances(unittest.TestCase):
             f.write(b"paragon/status" if with_remote else b"plain binary")
         return exe
 
+    def test_has_remote_accepts_lto_plugin_marker(self):
+        with tempfile.TemporaryDirectory() as root:
+            exe = paragon_mcp.default_exe(root)
+            os.makedirs(os.path.dirname(exe), exist_ok=True)
+            with open(exe, "wb") as f:
+                f.write(b"paragon_engine::remote::ParagonRemotePlugin")
+            self.assertTrue(paragon_mcp.has_remote(exe))
+            with open(exe, "wb") as f:
+                f.write(b"plain binary")
+            self.assertFalse(paragon_mcp.has_remote(exe))
+
     # #29: stale exited instances must not forward commands or reuse port associations.
     def test_stale_instance_cannot_send_commands_to_replacement_on_same_port(self):
         with tempfile.TemporaryDirectory() as root:
