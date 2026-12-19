@@ -174,8 +174,11 @@ pub(super) fn voice_of(
     voices.voice(bank, text, female)
 }
 
-/// Applies every `CTlkTable::SetGender` call told by the rules (`ForScript_SetPartyLeader` 0x006361D5 and leader
-/// `CCCreature::SetGender` 0x006A68C0) in call order.
+/// Makes every `CTlkTable::SetGender` call the rules told (`ForScript_SetPartyLeader` 0x006361D5 and the leader's
+/// `CCCreature::SetGender` 0x006A68C0) in call order. The rules tell a call only where the script world's machine held
+/// no talk tables to order inside it (`membership::order_talk_tables`: a world not yet the app's, a machine installed
+/// before these tables were read); a call the machine took is ordered there, inside the script's command
+/// (`InstallData::set_talk_gender`), and is not told, so no call is made twice.
 pub(super) fn talk_tables_follow_hero(
     mut genders: MessageReader<paragon_core::game::party::TalkGender>,
     talks: Res<Talks>,
@@ -199,17 +202,64 @@ mod tests {
         }
     }
 
-    #[test]
-    fn repeated_same_gender_messages_reorder_tables_every_call() {
+    /// Two plain tables and two female ones, each answering string 1 with its own name.
+    fn tables() -> talk_tables::TalkTables {
         let mut tables = talk_tables::TalkTables::new();
         tables.push(entry("core", false, &[(1, Some("core_m"))]));
         tables.push(entry("sp", false, &[(1, Some("sp_m"))]));
         tables.push(entry("core_f", true, &[(1, Some("core_f"))]));
         tables.push(entry("sp_f", true, &[(1, Some("sp_f"))]));
+        tables
+    }
+
+    /// `ForScript_SetPartyLeader` (0x00636180) calls `CTlkTable::SetGender` inside itself (0x006361D5): with the script
+    /// world's machine installed over the app's talk tables, the string read straight after the call is the new
+    /// leader's gender's, nothing is told, and the frame after makes no second call (which would move the female
+    /// tables again and put `core_f` in front).
+    #[test]
+    fn a_leader_named_through_the_installed_machine_orders_the_tables_at_once_and_once() {
+        use paragon_core::game::party::TalkGender;
+        use paragon_core::game::party::membership::for_script_set_party_leader;
+        let string_1 = |app: &App| app.world().resource::<Talks>().string(1);
 
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.insert_resource(Talks::from_tables(tables));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("talk_gender_host"), None, None).unwrap();
+        app.insert_resource(crate::world::level::Install(Arc::new(index)));
+        app.insert_resource(crate::scripting::ScriptCache::default());
+        app.insert_resource(Talks::from_tables(tables()));
+        app.add_systems(PreUpdate, talk_tables_follow_hero);
+        crate::scripting::refresh_script_host_now(app.world_mut());
+        assert_eq!(string_1(&app).as_deref(), Some("core_m"));
+
+        let rules = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        let hero = rules.hero();
+        rules.creature_mut(hero).expect("the hero").identity.gender = paragon_core::gui::portrait::GENDER_FEMALE;
+        for_script_set_party_leader(rules, hero);
+        let told = rules.told::<TalkGender>();
+        assert!(told.is_empty(), "ordered inside the call, not told: {told:?}");
+        assert_eq!(string_1(&app).as_deref(), Some("sp_f"), "before the call returns");
+        app.update();
+        let after = string_1(&app);
+        assert_eq!(after.as_deref(), Some("sp_f"), "no second call the frame after");
+
+        // Without the app's tables behind the machine the call is told, and the frame's system makes it, once.
+        app.world_mut().remove_resource::<Talks>();
+        crate::scripting::refresh_script_host_now(app.world_mut());
+        app.insert_resource(Talks::from_tables(tables()));
+        let rules = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        for_script_set_party_leader(rules, hero);
+        assert_eq!(rules.told::<TalkGender>(), [TalkGender(true)]);
+        assert_eq!(string_1(&app).as_deref(), Some("core_m"), "not ordered inside the call");
+        app.update();
+        assert_eq!(string_1(&app).as_deref(), Some("sp_f"));
+    }
+
+    #[test]
+    fn repeated_same_gender_messages_reorder_tables_every_call() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.insert_resource(Talks::from_tables(tables()));
         app.add_systems(PreUpdate, talk_tables_follow_hero);
 
         // One male call reverses plain tables -> sp_m wins.

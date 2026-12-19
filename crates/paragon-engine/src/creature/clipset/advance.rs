@@ -5,7 +5,7 @@ use paragon_core::animation::clip_end::{EndedClip, clip_done};
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::state::object_table::ObjectId;
 
-use super::weights::advance_weights_mut;
+use super::weights::{advance_weights_mut, sync_movement_graph, sync_overrides_mix, sync_rest_baseline};
 use super::{ClipSet, RowsMut};
 use crate::creature::anim::ClipKinds;
 use crate::scripting::rules;
@@ -72,9 +72,15 @@ pub(crate) fn finish_world_clips(
 
 /// Advance fades before Bevy advances the players. Only a standalone model
 /// such as the paperdoll follows a local chain of clips.
+///
+/// A graph's node weights (its movement groups', its override clips') are written to the asset untracked
+/// (`Assets::get_mut_untracked`): Bevy's blend reads them from the asset as it evaluates, and an
+/// `AssetEvent::Modified` for every creature every frame would thread each graph again for nothing.
 pub fn advance(mut frame: super::Advancing) {
     let dt = frame.time.delta_secs();
-    for (entity, mut set, mut player, performer, bound) in &mut frame.sets {
+    let mut graphs = frame.graphs.as_mut().map(DetectChangesMut::bypass_change_detection);
+    let clips = frame.clips.as_deref();
+    for (entity, mut set, mut player, performer, graph_handle, bound) in &mut frame.sets {
         if !bound
             && !set.next.is_empty()
             && set.done(&player)
@@ -83,7 +89,22 @@ pub fn advance(mut frame: super::Advancing) {
             set.play_next(&mut rows, &mut player, frame.random.as_deref_mut());
         }
         let kinds = performer.map_or(&*frame.plain, |p| &p.kinds);
-        advance_weights_mut(&mut set, &mut player, kinds, dt);
+        let layers = performer.and_then(|p| p.layers);
+        let has_override_mix = layers.is_some_and(|l| l.overrides_mix.is_some());
+        advance_weights_mut(&mut set, &mut player, kinds, has_override_mix, dt);
+        if let Some(p) = performer {
+            sync_rest_baseline(&mut player, kinds, p.rest_baseline);
+        }
+        if let (Some(graphs), Some(handle)) = (graphs.as_deref_mut(), graph_handle)
+            && let Some(graph) = graphs.get_mut_untracked(handle)
+        {
+            if let Some(movement) = performer.and_then(|p| p.movement.as_ref()) {
+                sync_movement_graph(&mut set, movement, graph, &mut player);
+            }
+            if let (Some(layers), Some(clips)) = (layers, clips) {
+                sync_overrides_mix(graph, layers, kinds, &player, clips);
+            }
+        }
     }
 }
 
@@ -92,6 +113,9 @@ pub fn advance(mut frame: super::Advancing) {
 pub struct Advancing<'w, 's> {
     time: Res<'w, Time>,
     random: Option<ResMut<'w, paragon_core::random::Randoms>>,
+    graphs: Option<ResMut<'w, Assets<AnimationGraph>>>,
+    /// The clips the graphs' nodes play: which bones an override clip keys ([`sync_overrides_mix`]).
+    clips: Option<Res<'w, Assets<AnimationClip>>>,
     plain: Local<'s, ClipKinds>,
     rows: RowsMut<'w, 's>,
     sets: Query<
@@ -102,6 +126,7 @@ pub struct Advancing<'w, 's> {
             &'static mut ClipSet,
             &'static mut AnimationPlayer,
             Option<&'static crate::scripting::performer::Performer>,
+            Option<&'static AnimationGraphHandle>,
             Has<crate::scripting::Draws>,
         ),
         Without<crate::creature::pose_gate::DormantAnimation>,

@@ -46,7 +46,8 @@ pub(super) struct Creature {
     /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure
     /// are made for each.
     pub(super) arrangements: [TreeSet; 5],
-    /// The bones its look-at turns (lookat.rs), by name in lower case.
+    /// Every bone of its figure by name in lower case ([`figure_bones`]), which its look-at's clips find theirs in
+    /// (lookat.rs).
     pub(super) look_bones: HashMap<String, Entity>,
     /// Its face's animation: the actor its head names and the bones that actor moves (face.rs).
     pub(super) face: Option<crate::creature::face::FaceRig>,
@@ -80,6 +81,18 @@ pub struct ClipRest(
     pub Vec3,
     pub bevy::platform::collections::HashMap<String, Quat>,
 );
+
+/// Every bone of a figure by name in lower case, for its look-at's clips: the skeleton's, and the head parts' own
+/// nodes where the skeleton has none of the name. The look-at plays its part clips as nodes of the animation base
+/// (`PartLookAtController::StartClips` 0x007F5A20), found in whichever trees the creature has then (a bow's, a
+/// crossbow's and a staff's overlay trees bring the body's three rows, which key the chest and the lower back; a
+/// creature that is no humanoid has its own tree's clips over its own model's bone names), so the bones a clip turns
+/// are the ones its channels name, and no list of names chosen as the figure is built can stand for them.
+fn figure_bones(skeleton: &HashMap<String, Entity>, head_parts: &HashMap<String, Entity>) -> HashMap<String, Entity> {
+    let mut bones = head_parts.clone();
+    bones.extend(skeleton.iter().map(|(name, &bone)| (name.clone(), bone)));
+    bones
+}
 
 pub(super) fn spawn_creature(
     loader: &mut Loader,
@@ -239,10 +252,7 @@ pub(super) fn spawn_creature_with(
     commands
         .entity(body_node)
         .insert(crate::creature::model_lod::ModelLods::new(lods));
-    let look_bones = crate::creature::lookat::BONES
-        .iter()
-        .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
-        .collect();
+    let look_bones = figure_bones(&assembly.bones, &assembly.face_bones);
     assembly.bones.extend(assembly.face_bones);
     let face = crate::creature::face::rig(
         loader.install,
@@ -267,5 +277,35 @@ pub(super) fn spawn_creature_with(
         arrangements,
         look_bones,
         face,
+    }
+}
+
+#[cfg(test)]
+mod figure_bones_tests {
+    use super::figure_bones;
+    use bevy::platform::collections::HashMap;
+    use bevy::prelude::*;
+
+    fn by_name<const N: usize>(bones: [(&str, Entity); N]) -> HashMap<String, Entity> {
+        bones.into_iter().map(|(name, bone)| (name.to_owned(), bone)).collect()
+    }
+
+    /// When a figure is built, its look-at shall be handed every bone of the figure by name, whatever the names are,
+    /// the skeleton's own bone before a head part's node of the same name. [PartLookAtController::StartClips
+    /// 0x007F5A20 plays the part clips as nodes of the animation base, over the model's own nodes]
+    #[test]
+    fn the_look_at_is_handed_every_bone_of_the_figure_the_skeletons_first() {
+        let mut world = World::new();
+        let mut bone = || world.spawn_empty().id();
+        let (head, chest, tail, head_of_part, jaw) = (bone(), bone(), bone(), bone(), bone());
+        let skeleton = by_name([("head", head), ("chest", chest), ("tail_01", tail)]);
+        let head_parts = by_name([("head", head_of_part), ("jaw", jaw)]);
+        let bones = figure_bones(&skeleton, &head_parts);
+        assert_eq!(bones.len(), 4);
+        assert_eq!(bones.get("head"), Some(&head), "the skeleton's own bone");
+        assert_eq!(bones.get("chest"), Some(&chest));
+        // A bone no humanoid has: a creature's own look clips key their own model's names.
+        assert_eq!(bones.get("tail_01"), Some(&tail));
+        assert_eq!(bones.get("jaw"), Some(&jaw), "a head part's own node");
     }
 }

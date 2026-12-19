@@ -52,8 +52,10 @@ pub(super) struct SteppedRecords {
     pub(super) creatures: Vec<(Creature, Pose, CoreVec3)>,
 }
 
-/// Step each record using its creature's gated time. Requests are consumed even on a throttled frame, while a held
-/// world keeps both the requests and the records for the next update.
+/// Step each record using its creature's gated time. Requests are consumed even on a throttled frame, while a world
+/// whose clocks are stopped (the app's byte +0x100, which `ClientAIMaster::Update` 0x0064A2D0 tests at 0x0064A2FC before
+/// any object's slot 0x160: the game's pause or a cut's hold) keeps both the requests and the records for the next
+/// update.
 pub(super) fn step_records(
     frame: Placed,
     clock: Option<Res<WorldClock>>,
@@ -66,7 +68,7 @@ pub(super) fn step_records(
         stepped_records.creatures.clear();
     }
     let Some(time) = frame.time else { return };
-    if clock.as_ref().is_none_or(|clock| clock.world_held()) {
+    if clock.as_ref().is_none_or(|clock| clock.world_clocks_stopped()) {
         return;
     }
     // The engine's own pair stops, applied to the persistent record in issue order.
@@ -209,5 +211,40 @@ impl Creature {
             facing: walker.map(|w| w.orientation),
             dt,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::moving_creature;
+    use super::{SteppedRecords, step_records};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::world::state::timer::WorldClock;
+
+    /// The root motion is the client pass's (`CCCreature::UpdateMovement` 0x006BB890, slot 0x160 of
+    /// `ClientAIMaster::Update` 0x0064A2D0), which the stopped byte (app +0x100, the test at 0x0064A2FC) holds: no
+    /// record steps while the pause stops the clocks, and one steps once a cut's leave has let them go
+    /// (`GameModeCutscene::Leave` 0x00692450 at 0x006925F5) with the pause flag still set.
+    #[test]
+    fn the_records_step_by_the_stopped_byte_and_not_by_the_pause_flag() {
+        let (mut world, _, _) = moving_creature();
+        assert!(paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false));
+        world.run_system_once(step_records).unwrap();
+        assert!(
+            world.resource::<SteppedRecords>().creatures.is_empty(),
+            "paused: the stopped clocks hold the record"
+        );
+
+        // A cut entered and left under the pause: its leave starts the clocks, the pause flag standing.
+        let mut clock = world.resource_mut::<WorldClock>();
+        clock.set_held(true);
+        clock.set_held(false);
+        assert!(clock.paused() && !clock.world_clocks_stopped());
+        world.run_system_once(step_records).unwrap();
+        assert_eq!(
+            world.resource::<SteppedRecords>().creatures.len(),
+            1,
+            "the clocks run under the pause flag: the record steps"
+        );
     }
 }

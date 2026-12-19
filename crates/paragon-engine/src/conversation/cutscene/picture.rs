@@ -240,7 +240,9 @@ pub(super) fn drive_frame_effects(
     let playing = cutscenes.playing.as_ref();
     let mut files = crate::render::frame::InstallFiles(&install.0);
     effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);
-    effects.list_dialogue_dof(playing.is_none() && dialogue.is_playing() && !dialogue.mode.plays_cut());
+    effects.list_dialogue_dof(
+        playing.is_none() && dialogue.is_playing() && dialogue.mode.stages_line() && !dialogue.mode.plays_cut(),
+    );
 }
 
 #[cfg(test)]
@@ -433,5 +435,112 @@ mod tests {
             Vec::<Option<f32>>::new(),
             "cleared once, nothing more to clear"
         );
+    }
+
+    /// `GameModeDialog::ShowLine` (0x0068E250) skips staging and `da_dof` for slideshows (`forced == true`,
+    /// `stages_line() == false`), enabling `da_dof` only for staged ordinary dialogue lines.
+    #[test]
+    fn drive_frame_effects_disables_dialogue_dof_for_slideshows() {
+        use paragon_core::conversation::{
+            Files, ambient::AmbientDialogs, file::ConversationFile, file::FileLine, walk::Talk,
+        };
+        use paragon_core::gui::ConversationRequest;
+        use paragon_core::rendering::frame_effects::FrameEffects;
+        use paragon_core::rendering::frame_effects::effect_file::{EffectFiles, Program};
+        use paragon_core::rendering::frame_target::SharedTargets;
+        use paragon_core::world::state::object::ObjectType;
+        use std::sync::Arc;
+
+        struct DofFile;
+        impl EffectFiles for DofFile {
+            fn load_effect_file(&mut self, name: &str, _: &mut SharedTargets) -> Option<Arc<Program>> {
+                Some(Arc::new(Program {
+                    id: name.to_owned(),
+                    ..Default::default()
+                }))
+            }
+        }
+
+        struct OneFile(Arc<ConversationFile>);
+        impl Files for OneFile {
+            fn open(&self, _: &str) -> Option<Arc<ConversationFile>> {
+                Some(Arc::clone(&self.0))
+            }
+            fn text_empty(&self, id: u32) -> bool {
+                id == u32::MAX
+            }
+        }
+
+        struct NoScripts;
+        impl paragon_core::conversation::Scripts for NoScripts {
+            fn run(&mut self, _: &mut paragon_core::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+                Ok(None)
+            }
+            fn release_look_at(
+                &mut self,
+                _: &mut paragon_core::world::World,
+                _: u32,
+            ) -> Option<paragon_core::conversation::scene_objects::ReleaseShown> {
+                None
+            }
+            fn with_game(
+                &mut self,
+                _: &mut paragon_core::world::World,
+                _: &mut dyn FnMut(&mut paragon_core::game::Game<'_>),
+            ) {
+            }
+        }
+
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        let files = OneFile(Arc::new(ConversationFile {
+            name: "slide".into(),
+            starts: vec![0],
+            lines: vec![Some(FileLine {
+                text: 7,
+                inline_text: Some("Slide.".into()),
+                no_vo_in_game: true,
+                ..Default::default()
+            })],
+            ..Default::default()
+        }));
+
+        for forced in [false, true] {
+            let mut world = paragon_core::world::World::default();
+            let area = world.add(ObjectType::Area, "a", "a", world.module(), Default::default());
+            let hero = world.hero();
+            world.put_in_area(hero, area);
+            let owner = world.add(ObjectType::Creature, "o", "o", area, Default::default());
+            let mut dialogue = crate::conversation::dialogue::open_conversation::Dialogue::default();
+            let mut barks = AmbientDialogs::default();
+            let mut scripts = NoScripts;
+            let mut talk = Talk {
+                world: &mut world,
+                scripts: &mut scripts,
+                files: &files,
+            };
+            let request = ConversationRequest {
+                owner,
+                other: hero,
+                file: "slide".into(),
+                forced,
+                ..Default::default()
+            };
+            assert!(dialogue.mode.accept(&mut talk, &mut barks, request, None));
+            dialogue.mode.enter(&mut talk, &mut barks);
+
+            let mut effects = FrameEffects::default();
+            effects.make_dialogue_dof(&[], &mut DofFile);
+
+            let mut app = App::new();
+            app.insert_resource(crate::world::level::Install(Arc::clone(&install)))
+                .insert_resource(dialogue)
+                .insert_resource(effects)
+                .init_resource::<Cutscenes>()
+                .add_systems(Update, drive_frame_effects);
+            app.update();
+            let listed = app.world().resource::<FrameEffects>().screen_effect("da_dof").is_some();
+            assert_eq!(listed, !forced, "forced = {forced}");
+        }
     }
 }

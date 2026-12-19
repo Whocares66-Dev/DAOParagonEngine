@@ -27,9 +27,9 @@ pub(in super::super) fn release(
 ) {
     // Restore every link before any temporary parent can recursively despawn a mapped drawing.
     playing.unlink(&mut Commands::new(queue, world.ecs()), |_| false);
-    // Each sound action's destructor (0x007D91A0): stopped where the player's +0x1B4 byte is set (0x007D9209), else
-    // pinned to play out.
-    let stop = playing.shows_continue();
+    // Each sound action's destructor (0x007D91A0): stopped where `CutscenePlayer::skipped` (+0x1B4) is set
+    // (0x007D9209), else pinned to play out.
+    let stop = playing.player.skipped_to_end();
     queue.push(move |w: &mut World| {
         if let Some(mut sounds) = w.get_resource_mut::<bevy::ecs::message::Messages<CutsceneSound>>() {
             sounds.write(CutsceneSound::Release { stop });
@@ -89,7 +89,7 @@ pub(in super::super) fn release(
     // An event without a face is only freed when the player requested stop on release.
     let speak_line_stop = paragon_core::conversation::cutscene::actions::action_speak_line_destructor(
         playing.player.played_through(),
-        playing.shows_continue(),
+        playing.player.skipped_to_end(),
     );
     if speak_line_stop.stop_voice && playing.voiced.is_some() {
         let slot = if playing.line.is_some() {

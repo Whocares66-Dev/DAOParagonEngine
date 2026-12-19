@@ -316,7 +316,7 @@ mod tests {
         dialogue.mode.enter(&mut talk, &mut barks);
         dialogue
             .mode
-            .line_voiced(&mut talk, Some(owner), true, Some(2.0), false, 0.0);
+            .line_voiced_with_barks(&mut talk, &mut barks, (Some(owner), true, Some(2.0), false), 0.0);
         dialogue.mode.voice_began(0.0, 2.0);
         world.insert_resource(dialogue);
 
@@ -325,33 +325,38 @@ mod tests {
                 .run_system_once_with(choose, Some(json!({ "reply": reply })))
                 .unwrap()
         };
-        let mut update = |world: &mut World, talk: &mut Talk<'_>, dt, now| {
+        let update = |world: &mut World, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, dt, now| {
             world
                 .resource_mut::<Dialogue>()
                 .mode
-                .update(talk, &mut barks, dt, now, Default::default(), false);
+                .update(talk, barks, dt, now, Default::default(), false);
+        };
+        let voiced = |world: &mut World, talk: &mut Talk<'_>, barks: &mut AmbientDialogs| {
+            world.resource_mut::<Dialogue>().mode.line_voiced_with_barks(
+                talk,
+                barks,
+                (Some(owner), false, Some(0.0), false),
+                0.0,
+            );
         };
         let shown_line = |world: &World| world.resource::<Dialogue>().mode.shown_line();
 
         assert!(request(&mut world, 1).unwrap_err().message.contains("offered yet"));
-        update(&mut world, &mut talk, 1.8, 1.8);
+        update(&mut world, &mut talk, &mut barks, 1.8, 1.8);
         assert!(request(&mut world, 1).unwrap_err().message.contains("automatically"));
         assert!(request(&mut world, 2).unwrap_err().message.contains("offered range"));
         assert!(request(&mut world, 0).unwrap_err().message.contains("from 1"));
         assert_eq!(world.resource::<DialogueInput>().0, None);
-        update(&mut world, &mut talk, 0.1, 1.9);
+        update(&mut world, &mut talk, &mut barks, 0.1, 1.9);
         assert_eq!(shown_line(&world), Some(0));
 
-        update(&mut world, &mut talk, 0.2, 2.1);
-        update(&mut world, &mut talk, 0.0, 2.1);
+        update(&mut world, &mut talk, &mut barks, 0.2, 2.1);
+        update(&mut world, &mut talk, &mut barks, 0.0, 2.1);
         assert_eq!(shown_line(&world), Some(2));
-        world
-            .resource_mut::<Dialogue>()
-            .mode
-            .line_voiced(&mut talk, Some(owner), false, Some(0.0), false, 0.0);
+        voiced(&mut world, &mut talk, &mut barks);
         assert!(request(&mut world, 1).unwrap_err().message.contains("lockout"));
 
-        update(&mut world, &mut talk, 1.0, 3.1);
+        update(&mut world, &mut talk, &mut barks, 1.0, 3.1);
         let view = world.run_system_once_with(super::dialogue, None).unwrap().unwrap();
         assert_eq!(view["file"], "talk");
         assert_eq!(view["lineId"], 2);
@@ -362,13 +367,10 @@ mod tests {
         assert!(request(&mut world, 2).unwrap_err().message.contains("offered range"));
         assert_eq!(world.resource::<DialogueInput>().0, None);
         assert_eq!(shown_line(&world), Some(2));
-        update(&mut world, &mut talk, 0.0, 3.1);
+        update(&mut world, &mut talk, &mut barks, 0.0, 3.1);
         assert_eq!(shown_line(&world), Some(4));
-        world
-            .resource_mut::<Dialogue>()
-            .mode
-            .line_voiced(&mut talk, Some(owner), false, Some(0.0), false, 0.0);
-        update(&mut world, &mut talk, 0.0, 3.1);
+        voiced(&mut world, &mut talk, &mut barks);
+        update(&mut world, &mut talk, &mut barks, 0.0, 3.1);
         assert_eq!(shown_line(&world), Some(4));
         let skip = world.run_system_once_with(choose, None).unwrap().unwrap();
         assert_eq!(skip, json!({ "chosen": null }));

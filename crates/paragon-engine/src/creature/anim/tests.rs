@@ -53,10 +53,10 @@ fn a_flagged_clip_is_on_the_additive_layer() {
 }
 
 /// A clip flagged override (AnimationIsOverride, ModelAnimation +0x2C) is the override list's (0x008149D0), not the
-/// normal tree's: it hangs on the override layer, over the normal layer and blended after it (Bevy blends a node's
+/// normal tree's: it hangs on the override layer, beside the normal layer and blended after it (Bevy blends a node's
 /// children by index, and the normal layer is made first), so its weight replaces the normal pose rather than being
 /// a ratio of it (#473). Its node is recorded as an override's, whose weight the clip set plays as the override
-/// share.
+/// share, and a creature's graph weighs its override clips by their nodes.
 #[test]
 fn a_clip_flagged_override_is_on_the_override_layer_after_the_normal_one() {
     let clips = [
@@ -72,9 +72,10 @@ fn a_clip_flagged_override_is_on_the_override_layer_after_the_normal_one() {
         ..
     } = creature_graph(Some(unloaded(Sampling::Normal)), clips);
     let edges = edges(&graph);
+    assert_eq!(layers.overrides_mix, Some(layers.over));
     assert!(
         edges.contains(&(layers.over, nodes[0])),
-        "the override clip on the override layer"
+        "the override clip hangs on the override layer, beside the normal one"
     );
     assert!(
         !edges.contains(&(layers.base, nodes[0])),
@@ -666,4 +667,186 @@ fn additive_translation_and_rotation_preserve_rest_pose_with_baseline_and_base_c
         brow2_t.abs_diff_eq(expected_brow2, 1e-4),
         "brow double-counted rest: got {brow2_t:?}, expected {expected_brow2:?}"
     );
+}
+
+/// While a creature's own override clips play at once, the animation shall weigh each bone by the total of the
+/// override clips that key it: two clips of one bone at a half each replace the normal pose there, a half each (and
+/// at 0.8 and 0.2 four to one), and a clip of another bone at 1 leaves a clip of this bone at 0.2 a fifth of it.
+/// [ExportValue::BlendRotations 0x00544510: only the override entries with a track for the bone are taken up;
+/// UpdateRotationController 0x00545020: the normal blend is left one less that bone's total]
+#[test]
+fn simultaneous_override_clips_total_a_bone_at_a_time() {
+    /// Fixture: how near a posed value is to the one asked. An override total of 1 is played at 0.9999 of the pose
+    /// (`sampling::override_weight`'s clamp), a ten-thousandth of the fixture's greatest value (30) short of the whole.
+    const NEAR: f32 = 0.02;
+    let rest_t = HashMap::default();
+    let const_clip = |bones: &[(&str, f32)], is_override: bool| Clip {
+        length: 1.0,
+        additive: false,
+        is_override,
+        ignore_scale: false,
+        channels: bones
+            .iter()
+            .map(|&(bone, x)| ClipChannel {
+                node: bone.into(),
+                what: "translation".into(),
+                is_rotation: false,
+                keys: vec![(0.0, [x, 0.0, 0.0, 0.0]), (1.0, [x, 0.0, 0.0, 0.0])],
+            })
+            .collect(),
+    };
+    let mut app = animation_app();
+    let mut add = |clip: Clip| {
+        app.world_mut()
+            .resource_mut::<Assets<AnimationClip>>()
+            .add(bevy_clip_scaled(&clip, &rest_t, Vec3::ONE))
+    };
+    let base_clip = add(const_clip(&[("arm", 0.0), ("leg", 0.0)], false));
+    let override_clips = [
+        add(const_clip(&[("arm", 10.0)], true)),
+        add(const_clip(&[("arm", 20.0)], true)),
+        add(const_clip(&[("leg", 30.0)], true)),
+    ];
+
+    let mut graph = AnimationGraph::new();
+    let layers = Layers::new_for_creature(&mut graph);
+    let base_node = graph.add_clip(base_clip, 1.0, layers.base);
+    let mut kinds = ClipKinds::default();
+    let override_nodes = override_clips.map(|clip| {
+        let node = graph.add_clip(clip, 1.0, layers.parent(Sampling::Override));
+        kinds.insert(node, Sampling::Override);
+        node
+    });
+    let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+    let mut player = AnimationPlayer::default();
+    player.play(base_node).repeat().set_weight(1.0);
+    for node in override_nodes {
+        player.play(node).repeat().set_weight(0.0);
+    }
+    let root = app
+        .world_mut()
+        .spawn((player, AnimationGraphHandle(graph_handle.clone())))
+        .id();
+    let [arm, leg] = ["arm", "leg"].map(|bone| {
+        app.world_mut()
+            .spawn((Transform::IDENTITY, target_of(bone), AnimatedBy(root)))
+            .id()
+    });
+
+    // The two arm clips and the leg clip at these weights, their nodes weighed as the clip set's advance weighs them,
+    // then posed: where the arm and the leg come to.
+    let mut posed = |weights: [f32; 3]| {
+        let world = app.world_mut();
+        let mut player = world.get_mut::<AnimationPlayer>(root).unwrap();
+        for (node, weight) in override_nodes.into_iter().zip(weights) {
+            player.animation_mut(node).unwrap().set_weight(weight);
+        }
+        world.resource_scope(|world, mut graphs: Mut<Assets<AnimationGraph>>| {
+            crate::creature::clipset::sync_overrides_mix(
+                graphs
+                    .bypass_change_detection()
+                    .get_mut_untracked(&graph_handle)
+                    .unwrap(),
+                layers,
+                &kinds,
+                world.get::<AnimationPlayer>(root).unwrap(),
+                world.resource::<Assets<AnimationClip>>(),
+            );
+        });
+        for _ in 0..3 {
+            app.update();
+        }
+        let x = |bone: Entity| app.world().get::<Transform>(bone).unwrap().translation.x;
+        (x(arm), x(leg))
+    };
+
+    // Two halves of one bone: none of the base (0) is left, and the two (10, 20) are a half each.
+    let (arm_x, _) = posed([0.5, 0.5, 0.0]);
+    assert!((arm_x - 15.0).abs() < NEAR, "{arm_x}");
+    // 0.8 and 0.2 of one bone: four to one.
+    let (arm_x, _) = posed([0.8, 0.2, 0.0]);
+    assert!((arm_x - 12.0).abs() < NEAR, "{arm_x}");
+    // A clip of the arm at 0.2 beside a clip of the leg at 1: the arm stays a fifth override (10), four fifths base
+    // (0), and the leg is its clip's (30).
+    let (arm_x, leg_x) = posed([0.2, 0.0, 1.0]);
+    assert!((arm_x - 2.0).abs() < NEAR, "{arm_x}");
+    assert!((leg_x - 30.0).abs() < NEAR, "{leg_x}");
+}
+
+/// Real Bevy `MovementTreeGroups` (`AnimationNodeType::Blend`) preserve group normalization:
+/// with `walk = 0.5`, `run = 0.5`, `runf = 0.6`, `runleanl = 0.4`, `walkf = 0.6`, the `Walk` group normalizes `walkf`
+/// to 100% before blending 50/50 against `Run` (`60% runf + 40% runleanl`), yielding `50% walkf + 30% runf + 20% lean`
+/// instead of flattening to `37.5% walkf + 37.5% runf + 25% lean`.
+#[test]
+fn movement_tree_blend_groups_preserve_vanilla_walk_run_lean_ratio() {
+    let rest_t = HashMap::default();
+    let const_clip = |x: f32| Clip {
+        length: 1.0,
+        additive: false,
+        is_override: false,
+        ignore_scale: false,
+        channels: vec![ClipChannel {
+            node: "pelvis".into(),
+            what: "translation".into(),
+            is_rotation: false,
+            keys: vec![(0.0, [x, 0.0, 0.0, 0.0]), (1.0, [x, 0.0, 0.0, 0.0])],
+        }],
+    };
+    let mut app = animation_app();
+    let walk_clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(bevy_clip_scaled(&const_clip(0.0), &rest_t, Vec3::ONE));
+    let run_clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(bevy_clip_scaled(&const_clip(10.0), &rest_t, Vec3::ONE));
+    let lean_clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(bevy_clip_scaled(&const_clip(20.0), &rest_t, Vec3::ONE));
+
+    let mut graph = AnimationGraph::new();
+    let layers = Layers::new_for_creature(&mut graph);
+    let groups = MovementTreeGroups::new(&mut graph, layers.base);
+    let walk_node = graph.add_clip(walk_clip, 1.0, groups.walk_forward);
+    let run_node = graph.add_clip(run_clip, 1.0, groups.run);
+    let lean_node = graph.add_clip(lean_clip, 1.0, groups.run);
+    let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+    let mut player = AnimationPlayer::default();
+    player.play(walk_node).repeat().set_weight(0.6);
+    player.play(run_node).repeat().set_weight(0.6);
+    player.play(lean_node).repeat().set_weight(0.4);
+    let root = app
+        .world_mut()
+        .spawn((player, AnimationGraphHandle(graph_handle.clone())))
+        .id();
+    let pelvis = app
+        .world_mut()
+        .spawn((Transform::IDENTITY, target_of("pelvis"), AnimatedBy(root)))
+        .id();
+
+    for _ in 0..2 {
+        app.update();
+    }
+    // Write the interior Blend weights to the asset untracked (no change event, so no graph re-threading).
+    {
+        let mut graphs = app.world_mut().resource_mut::<Assets<AnimationGraph>>();
+        let g = graphs
+            .bypass_change_detection()
+            .get_mut_untracked(&graph_handle)
+            .unwrap();
+        g.get_mut(groups.root).unwrap().weight = 1.0;
+        g.get_mut(groups.motion).unwrap().weight = 1.0;
+        g.get_mut(groups.walk).unwrap().weight = 0.5;
+        g.get_mut(groups.run).unwrap().weight = 0.5;
+        g.get_mut(groups.walk_forward).unwrap().weight = 1.0;
+    }
+    app.update();
+    // Expected: 0.5 * 0.0 (walkf) + 0.5 * (0.6 * 10.0 + 0.4 * 20.0) = 0.5 * 14.0 = 7.0.
+    // Flat blending would give (0.3 * 0.0 + 0.3 * 10.0 + 0.2 * 20.0) / 0.8 = 8.75.
+    let x = app.world().get::<Transform>(pelvis).unwrap().translation.x;
+    assert!((x - 7.0).abs() < 1e-3, "expected hierarchical 7.0, got {x}");
 }

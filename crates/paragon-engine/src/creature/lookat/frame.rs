@@ -23,14 +23,104 @@ use super::rig::{LookAt, orientation_of};
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
+use crate::creature::model_parts::{CrustHook, WeaponHolder, collect_owner_hooks};
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::{Naming, named_in};
 use crate::vector::ToCore;
 
-/// Where a cut's head tracking looks on an actor that is no creature of the script world (no model's eyes to find):
-/// above its place.
-const NO_MODEL_EYES: f32 = 1.6;
+/// Read-only figure hierarchy queries shared by bone discovery and live eye-hook lookup (disjoint from
+/// `LookFrame::figures`).
+#[derive(SystemParam)]
+struct FigureHierarchy<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    names: Query<'w, 's, &'static Name>,
+    animated_by: Query<'w, 's, (), With<bevy::animation::AnimatedBy>>,
+    crust_hooks: Query<'w, 's, &'static CrustHook>,
+    weapon_holders: Query<'w, 's, (), With<WeaponHolder>>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+    level_roots: Query<'w, 's, Entity, With<crate::world::level::LevelRoot>>,
+}
+
+impl FigureHierarchy<'_, '_> {
+    fn to_level(&self) -> bevy::math::Affine3A {
+        self.level_roots
+            .single()
+            .ok()
+            .and_then(|root| self.globals.get(root).ok())
+            .map_or(bevy::math::Affine3A::IDENTITY, |g| g.affine().inverse())
+    }
+
+    /// Collects a figure's skeleton bone entities by lowercase name (stopping at held [`WeaponHolder`] subtrees and
+    /// preferring skeleton nodes carrying `AnimatedBy` over duplicate merged-part nodes).
+    fn collect_bones(&self, figure: Entity, out: &mut HashMap<String, Entity>) {
+        out.clear();
+        let mut stack = Vec::new();
+        if let Ok(direct) = self.children.get(figure) {
+            stack.extend(direct.iter().rev());
+        }
+        while let Some(node) = stack.pop() {
+            if self.weapon_holders.contains(node) {
+                continue;
+            }
+            if let Ok(name) = self.names.get(node) {
+                let key = name.as_str().to_ascii_lowercase();
+                let is_skel = self.animated_by.contains(node);
+                match out.entry(key) {
+                    bevy::platform::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(node);
+                    }
+                    bevy::platform::collections::hash_map::Entry::Occupied(mut slot) => {
+                        if is_skel && !self.animated_by.contains(*slot.get()) {
+                            slot.insert(node);
+                        }
+                    }
+                }
+            }
+            if let Ok(kids) = self.children.get(node) {
+                stack.extend(kids.iter().rev());
+            }
+        }
+    }
+
+    /// Builds a [`ModelPose`] from an unmapped `.utc` cutscene figure's live [`CrustHook`] descendants (matching
+    /// `places_to_world`'s level-space transform conversion) when no script `ModelState` holds posed hooks for it.
+    fn live_eye_pose(
+        &self,
+        actor_entity: Entity,
+        actor_turn: paragon_core::math::Quat,
+        to_level: bevy::math::Affine3A,
+        collected: &mut Vec<(u8, Entity)>,
+        hooks: &mut Vec<(i32, paragon_core::math::Vec3, paragon_core::math::Quat)>,
+    ) -> Option<ModelPose> {
+        collect_owner_hooks(
+            collected,
+            actor_entity,
+            &self.children,
+            &self.crust_hooks,
+            &self.weapon_holders,
+        );
+        if collected.is_empty() {
+            return None;
+        }
+        hooks.clear();
+        for &(id, node) in collected.iter() {
+            let Ok(global) = self.globals.get(node) else {
+                continue;
+            };
+            let at = to_level.transform_point3(global.translation());
+            let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+            hooks.push((i32::from(id), at.core(), turn.core()));
+        }
+        if hooks.is_empty() {
+            return None;
+        }
+        Some(ModelPose {
+            hooks: std::mem::take(hooks),
+            turn: actor_turn,
+        })
+    }
+}
 
 /// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
 pub(crate) fn update_look_at(
@@ -38,6 +128,8 @@ pub(crate) fn update_look_at(
     objects: Option<LookObjects>,
     mut tracks: Local<HashMap<Entity, Track>>,
     mut hooks: Local<Vec<(i32, paragon_core::math::Vec3, paragon_core::math::Quat)>>,
+    mut raw_hooks: Local<Vec<(u8, Entity)>>,
+    mut figure_bones: Local<HashMap<String, Entity>>,
 ) {
     let (Some(mut f), Some(objects)) = (frame, objects) else {
         return;
@@ -53,6 +145,7 @@ pub(crate) fn update_look_at(
     let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
     let world_runs = f.mode.as_ref().is_none_or(|m| m.runs_world());
     let data = InstallData::of(f.install.as_deref().map(|install| install.0.as_ref()));
+    let to_level = f.hierarchy.to_level();
     let mut cut = f
         .cutscenes
         .as_mut()
@@ -60,23 +153,39 @@ pub(crate) fn update_look_at(
     tracks.clear();
     if let Some(cut) = &cut {
         tracks.extend(cut.headtracks().into_iter().map(|(entity, track, target)| {
-            let eyes = target.and_then(|t| {
-                let at = f.places.get(t).ok()?;
-                let object = f.creatures.get(t).ok().and_then(|(n, _, _)| named_in(&f.ids, n));
-                let entity = object.and_then(|id| objects.table.entity(id));
-                let position = at.translation.core();
-                let Some((owner, model)) = entity
-                    .filter(|&e| objects.objects.contains(e))
-                    .and_then(|e| objects.models.get(e).ok().map(|m| (e, m)))
-                else {
-                    return Some(position + paragon_core::math::Vec3::Z * NO_MODEL_EYES);
-                };
-                // Only the position from GetModelPlacement is read for the target.
-                if !objects.creatures.contains(owner) {
-                    return Some(position);
-                }
-                Some(eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None))
-            });
+            let eyes = if let Some(t) = target {
+                f.places.get(t).ok().map(|at| {
+                    let position = at.translation.core();
+                    let object = f.creatures.get(t).ok().and_then(|(n, _, _)| named_in(&f.ids, n));
+                    let owner = object.and_then(|id| objects.table.entity(id));
+                    if let Some((owner, model)) = owner
+                        .filter(|&e| objects.objects.contains(e))
+                        .and_then(|e| objects.models.get(e).ok().map(|m| (e, m)))
+                    {
+                        // Only the position from GetModelPlacement is read for the target.
+                        if !objects.creatures.contains(owner) {
+                            return position;
+                        }
+                        return eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None);
+                    }
+                    // Unmapped `.utc` cutscene figure (`assembledEntity`, `object == None`): inspect its live eye hook
+                    // (crust hook 5) if present; otherwise fall back directly to `position` (zero offset, matching
+                    // `Actor::GetModelPlacement` 0x007D07A0).
+                    if let Some(pose) =
+                        f.hierarchy
+                            .live_eye_pose(t, at.rotation.core(), to_level, &mut raw_hooks, &mut hooks)
+                    {
+                        let placement =
+                            object_eye_placement(Some(&pose), position, orientation_of(at).core(), None, None);
+                        *hooks = pose.hooks;
+                        return placement.position;
+                    }
+                    position
+                })
+            } else {
+                // Empty / undrawn target actor (camera or dummy point): aim at exact `track.target_position`.
+                track.target_position
+            };
             (
                 entity,
                 Track {
@@ -87,12 +196,20 @@ pub(crate) fn update_look_at(
             )
         }));
     }
-    for (of, mut figure_look, lods) in &mut f.figures {
+    for (figure_entity, of, mut figure_look, lods) in &mut f.figures {
         let entity = of.0;
         // A step expires even if the figure's owner updates its own look-at.
         let cut_steps = cut.as_mut().map_or_default(|cut| cut.take_head_steps(entity));
         if figure_look.by_owner {
             continue;
+        }
+        let animated = f.performers.get(entity).ok();
+        let tree_stamp = animated.map(|(p, _)| p.clips.trees().stamp());
+        if figure_look.needs_clip_sync(tree_stamp)
+            && let Some(install) = f.install.as_deref()
+        {
+            f.hierarchy.collect_bones(figure_entity, &mut figure_bones);
+            figure_look.sync_clips(&install.0, animated.map(|(p, _)| p.clips.trees()), &figure_bones);
         }
         let (Ok((naming, acting, gate)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity)) else {
             continue;
@@ -117,7 +234,6 @@ pub(crate) fn update_look_at(
             continue;
         }
         let look = &mut figure_look.look;
-        let animated = f.performers.get(entity).ok();
         let playing = animated
             .and_then(|_| f.rows.of(entity))
             .map(paragon_core::animation::playing::PlayingRows::current);
@@ -166,6 +282,13 @@ pub(crate) fn update_look_at(
                     hooks: std::mem::take(&mut *hooks),
                     turn: m.posed.model_turn.unwrap_or(paragon_core::math::Quat::IDENTITY),
                 }
+            })
+            .or_else(|| {
+                if object.is_some() {
+                    return None;
+                }
+                f.hierarchy
+                    .live_eye_pose(entity, at.rotation.core(), to_level, &mut raw_hooks, &mut hooks)
             });
         let placement = object_eye_placement(
             pose.as_ref(),
@@ -177,8 +300,9 @@ pub(crate) fn update_look_at(
         // A head-tracking actor a cut has bound: the crossing's reset (0x007D8692 and 0x007D86A0), then placed as
         // `RealignOrientation` places it (0x007D0850, which `UpdateBetweenCategories` calls at 0x007D871F for an actor
         // `HasHeadtrackingAction` says has one, 0x007D86B9): at a step that made the call only, from the actor's
-        // placement (`GetModelPlacement` 0x007D07A0: the model's eyes, else its own place and whole turn). Any other is
-        // placed from the model each update (core's `LookAt::place_eyes`).
+        // placement (`GetModelPlacement` 0x007D07A0: the model's eyes, else its own place and whole turn). Bound
+        // cutscene actors without headtracking do not run `place_eyes` (`BindObjectForScene` 0x007F2460 disables
+        // `LookAt::Update`). Any unbound creature is placed from the model each update (core's `LookAt::place_eyes`).
         let bound_acting = look.is_bound() && acting;
         let mut forward = paragon_core::math::Vec3::new(0.0, 1.0, 0.0);
         let playing_cut = cut.as_deref_mut().filter(|_| bound_acting);
@@ -187,18 +311,14 @@ pub(crate) fn update_look_at(
                 if cut.take_reset_to_neutral(entity) {
                     look.reset_for_cut();
                 }
-                match cut.take_realign(entity) {
-                    Some((realign, true)) => {
-                        let actor = get_model_placement(
-                            pose.as_ref(),
-                            Some(look.parts()),
-                            at.translation.core(),
-                            at.rotation.core(),
-                        );
-                        look.realign(&actor, realign);
-                    }
-                    Some((_, false)) => {}
-                    None => forward = look.place_eyes(&placement, dead, far),
+                if let Some((realign, true)) = cut.take_realign(entity) {
+                    let actor = get_model_placement(
+                        pose.as_ref(),
+                        Some(look.parts()),
+                        at.translation.core(),
+                        at.rotation.core(),
+                    );
+                    look.realign(&actor, realign);
                 }
             }
             None => forward = look.place_eyes(&placement, dead, far),
@@ -277,6 +397,7 @@ pub(crate) struct LookFrame<'w, 's> {
         'w,
         's,
         (
+            Entity,
             &'static crate::creature::figure::FigureOf,
             &'static mut LookAt,
             Option<&'static crate::creature::model_lod::ModelLods>,
@@ -297,4 +418,5 @@ pub(crate) struct LookFrame<'w, 's> {
     rows: crate::creature::clipset::Rows<'w, 's>,
     controlled: Query<'w, 's, Option<&'static Draws>, With<crate::movement::follow::Controlled>>,
     places: Query<'w, 's, &'static Transform, Without<LookAt>>,
+    hierarchy: FigureHierarchy<'w, 's>,
 }

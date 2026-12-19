@@ -65,9 +65,9 @@ pub enum ClipEventKind {
     WeaponMoves(u32),
     /// 7: the current animation's ability impact (RaiseAbilityImpact 0x006AF430).
     AbilityImpact,
-    /// 8: a number kept on the creature (its +0xCF4, 0x006C0C6B). Not handed out here: no code of ours reads the
-    /// number.
-    StoredNumber,
+    /// 8: a number kept on the creature (`animationSignal`, its +0xCF4, 0x006C0C6B): the mark's text, read as a number
+    /// ([`CreatureData::animation_signal`](crate::game::combat::CreatureData::animation_signal)).
+    AnimationSignal,
     /// 9 and 10: a projectile is made in the hand, and leaves it (`OnAnimEventProjectileLoad` 0x006B6F60,
     /// `RaiseProjectileLaunched` 0x006AFA40).
     ProjectileLoad,
@@ -150,7 +150,7 @@ clip_event_ids! {
     1 => AttackImpact,
     2 => AttackImpactReaction,
     7 => AbilityImpact,
-    8 => StoredNumber,
+    8 => AnimationSignal,
     9 => ProjectileLoad,
     10 => ProjectileLaunch,
     11 => BlendStart,
@@ -322,6 +322,14 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
                 crate::game::combat::ability::animation_impact(game.world, game.tables, creature, text);
             }
         }
+        // Case 8 (0x006C0C6B): the mark's text as `wcstol` base 0 reads it (`ECString::WideToLongSigned` 0x004C0950)
+        // is kept on the creature. The case leaves the event untaken, so the object's reader is asked after it.
+        ClipEventKind::AnimationSignal => {
+            if let Some(owner) = game.world.creature_mut(creature) {
+                owner.animation_signal = crate::scripting::strings::wcstol(text);
+            }
+            return false;
+        }
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = swing::on_anim_event_attack_impact(game, creature, text) {
                 let now = game.world.clock().now;
@@ -429,6 +437,7 @@ mod tests {
 
     /// The numbers a clip's file holds for the marks the tests raise (events.gda).
     const FOOTSTEP: u32 = 17;
+    const ANIMATION_SIGNAL: u32 = 8;
     const DECAPITATE: u32 = 28;
     const CONTROLLER_ON: u32 = 36;
     const VFX_INSTANT: u32 = 38;
@@ -626,6 +635,37 @@ mod tests {
         }
     }
 
+    /// When a creature's clip crosses an AnimationSignal mark, the creature shall immediately keep the mark's text as
+    /// the number `wcstol` base 0 reads from it, a later mark's replacing an earlier one's; a creature whose clips
+    /// cross none keeps the 0 it was made with. [CCCreature::OnAnimationEvent 0x006C0BF0, case 8 at 0x006C0C6B:
+    /// `animationSignal = ECString(value).WideToLongSigned()`; the constructor's `animationSignal(0)`]
+    #[test]
+    fn an_animation_signal_mark_keeps_its_number_on_the_creature() {
+        let mut s = Stage::new();
+        let (owner, other) = (shown_creature(&mut s), shown_creature(&mut s));
+        let signal = |s: &Stage, c: u32| s.w.creature(c).unwrap().animation_signal;
+        assert_eq!((signal(&s, owner), signal(&s, other)), (0, 0));
+        // (the mark's text, the number kept)
+        for (text, kept) in [
+            ("1", 1),
+            (" -3", -3),
+            ("0x10", 16),
+            ("7 crust", 7),
+            ("", 0),
+            ("crust", 0),
+        ] {
+            s.raise(owner, ANIMATION_SIGNAL, text);
+            s.frame(FRAME_MS);
+            assert_eq!(signal(&s, owner), kept, "text {text:?}");
+            assert_eq!(signal(&s, other), 0, "text {text:?}");
+        }
+        // Two marks in one pass: the later one's number stands.
+        s.raise(owner, ANIMATION_SIGNAL, "4");
+        s.raise(owner, ANIMATION_SIGNAL, "5");
+        s.frame(FRAME_MS);
+        assert_eq!(signal(&s, owner), 5);
+    }
+
     /// events.gda IDs used by CCCreature::OnAnimationEvent (0x006C0BF0), the movement
     /// controller (0x00A6BFA0) and CCObject::OnAnimationEvent (0x00694EE0).
     #[test]
@@ -636,7 +676,7 @@ mod tests {
             (1, AttackImpact),
             (2, AttackImpactReaction),
             (7, AbilityImpact),
-            (8, StoredNumber),
+            (8, AnimationSignal),
             (9, ProjectileLoad),
             (10, ProjectileLaunch),
             (11, BlendStart),

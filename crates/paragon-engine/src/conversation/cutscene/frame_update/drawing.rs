@@ -1,6 +1,6 @@
 //! Apply the timeline's actor poses, animation weights, lighting and visibility to the drawings.
 
-use crate::conversation::cutscene::playing::{face_moves_head, line_text};
+use crate::conversation::cutscene::playing::{face_level, line_text};
 use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
 use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
@@ -38,7 +38,7 @@ fn insert_if_changed<T: Component + PartialEq>(commands: &mut Commands, entity: 
 
 #[derive(Default)]
 pub(super) struct DrawScratch {
-    faces_begun: Vec<(usize, usize, u32, f32, bool)>,
+    faces_begun: Vec<(usize, usize, u32, f32, i32)>,
     playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)>,
     stale: Vec<AnimationNodeIndex>,
     set: Vec<(AnimationNodeIndex, f32, f32)>,
@@ -71,7 +71,7 @@ pub(super) fn draw_step(
         let x = &playing.cut.actors[i].actions[n];
         faces_begun.retain(|b| b.0 != i || b.3 > x.start);
         if !faces_begun.iter().any(|b| b.0 == i) {
-            faces_begun.push((i, n, line_text(x), x.start, face_moves_head(x)));
+            faces_begun.push((i, n, line_text(x), x.start, face_level(x)));
         }
     }
     // The light subset `SetModelPlace` (0x007CF450) set on the model, held by the figure until the cut lets it go.
@@ -141,10 +141,9 @@ pub(super) fn draw_step(
         }
         // A line's face the cut begins (ActionAnimateFace's first run, `Play(name, anim, 0, level, 0)` through the
         // player's slot 6): `PlayAnimation` stops whatever face it had first, whose pose eases out under the new one.
-        if let Some(&(_, n, text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
+        if let Some(&(_, n, text, _, level)) = faces_begun.iter().find(|b| b.0 == i)
             && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"))
         {
-            let level = i32::from(head_move);
             // A set without the animation still stops the face (PlayAnimation runs, its PlayAnim fails): not begun.
             let played = face.is_some();
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {

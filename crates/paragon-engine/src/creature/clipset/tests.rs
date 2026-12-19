@@ -885,15 +885,18 @@ fn an_override_overlay_is_its_weight_of_the_whole() {
     for (base, weight) in [(1.0, 0.5), (1.0, 0.0), (0.4, 0.25)] {
         set.tweens.get_mut(&a).unwrap().set_immediate(base);
         advance_weights(&mut set, &mut player, &kinds, 0.0);
-        apply_override(&mut player, &kinds, o, weight);
-        apply_override(&mut player, &kinds, normal, weight);
+        apply_override(&mut player, &kinds, false, o, weight);
+        apply_override(&mut player, &kinds, false, normal, weight);
         let wo = player.animation(o).unwrap().weight();
         assert!((override_share(wo) - weight).abs() < 1e-3, "{base} {weight}: {wo}");
         assert_eq!(player.animation(normal).unwrap().weight(), weight);
     }
     advance_weights(&mut set, &mut player, &kinds, 0.0);
-    apply_override(&mut player, &kinds, o, 1.0);
+    apply_override(&mut player, &kinds, false, o, 1.0);
     assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
+    // With `overrides_mix` enabled, override clips keep their raw linear weight for the blend group.
+    apply_override(&mut player, &kinds, true, o, 0.35);
+    assert_eq!(player.animation(o).unwrap().weight(), 0.35);
 }
 
 #[test]
@@ -947,6 +950,25 @@ fn finishing_an_overlay_during_a_fade_clears_it_before_replay() {
     set.advance(&mut player, 0.1);
     assert_eq!(set.tweens[&node].weight(), 0.25);
     assert!(set.take_released().is_empty());
+}
+
+/// Replaying an overlay or beside clip while it is still mid-fade ramps from its current weight rather than
+/// snapping back to 0.0 (`ModelAnimationTree::PlayNode` 0x00813D70 + `WeightTween::SetLinear` 0x00815130).
+#[test]
+fn play_beside_ramps_from_existing_weight_without_resetting_to_zero() {
+    let (_, node) = nodes();
+    let (mut set, mut player) = body();
+    set.play_beside(&mut player, node, Duration::from_secs(1));
+    set.advance(&mut player, 0.6);
+    assert!((set.tweens[&node].weight() - 0.6).abs() < 1e-5);
+
+    set.play_beside(&mut player, node, Duration::from_secs(1));
+    assert!(
+        (player.animation(node).unwrap().weight() - 0.6).abs() < 1e-5,
+        "replaying mid-fade keeps existing weight 0.6"
+    );
+    set.advance(&mut player, 0.2);
+    assert!((set.tweens[&node].weight() - 0.8).abs() < 1e-5);
 }
 
 /// A main clip flagged override (a row whose clip is an overlay's, played through the set) is played at its tween's

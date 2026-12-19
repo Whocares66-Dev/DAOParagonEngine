@@ -250,7 +250,9 @@ fn stage_line(
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
-                dialogue.mode.resolve_line_cut(playing.line_length());
+                dialogue
+                    .mode
+                    .resolve_line_cut(playing.line_length(), playing.cut.play_until_vo_completes);
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
                 // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
                 if set_stage.is_some() {
@@ -356,7 +358,7 @@ fn show_line_cut(state: &mut ConversationState, playing: &Playing) {
 /// Offering the replies can execute their NSS conditions.
 pub(crate) fn hold_replies(
     mut commands: Commands,
-    time: Option<Res<Time>>,
+    time: Option<Res<Time<crate::frame::Frame>>>,
     cutscenes: Option<ResMut<Cutscenes>>,
     dialogue: Option<Res<Dialogue>>,
     held: Option<ResMut<RepliesHeld>>,
@@ -372,8 +374,7 @@ pub(crate) fn hold_replies(
     {
         let playing = cutscenes.playing.as_mut().expect("finished line cut");
         playing.continued = true;
-        let shows_continue = playing.shows_continue();
-        commands.queue(move |world: &mut World| offer_cut_replies(world, shows_continue));
+        commands.queue(offer_cut_replies);
     } else if let Some(mut held) = held
         && held.0 != dialogue.mode.cut_holds_replies()
     {
@@ -381,9 +382,9 @@ pub(crate) fn hold_replies(
     }
 }
 
-fn offer_cut_replies(world: &mut World, shows_continue: bool) {
+fn offer_cut_replies(world: &mut World) {
     let mut dialogue = std::mem::take(&mut *world.resource_mut::<Dialogue>());
-    dialogue.cut_finished(world, shows_continue);
+    dialogue.cut_finished(world);
     *world.resource_mut::<Dialogue>() = dialogue;
     let hold = world.resource::<Dialogue>().mode.cut_holds_replies();
     if let Some(mut held) = world.get_resource_mut::<RepliesHeld>()

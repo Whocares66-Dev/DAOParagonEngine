@@ -40,7 +40,10 @@ impl World {
             kind,
             name: name.to_owned(),
         });
-        if temporary && matches!(kind, APPLY | APPLY_FIRST) {
+        if temporary
+            && matches!(kind, APPLY | APPLY_FIRST)
+            && !c.temporary_trees.iter().any(|existing| existing == name)
+        {
             c.temporary_trees.push(name.to_owned());
         }
     }

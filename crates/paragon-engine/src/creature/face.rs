@@ -403,11 +403,11 @@ pub fn named(install: &Index, name: &str) -> Option<Option<FacePlay>> {
     }))
 }
 
-/// The level `PlayVO` (0x00A5DA60) plays a line's face at: 0, every bound bone.
-const VOICE_LEVEL: i32 = 0;
-
 /// Part of `AnimBase::PlayVoice` (0x00A5DA60) and `StopVoice` (0x00A5D360): a voice `PlayVoice` let through
-/// (`audio::speak`'s answer, [`VoiceAnswered`]) starts its speaker's face; a voice stopped stops it.
+/// (`audio::speak`'s answer, [`VoiceAnswered`]) starts its speaker's face; a voice stopped stops it. A cut line's voice
+/// (`ActionSpeakLine::Update` 0x007CF840, which hands it to its actor's own player at the line's `faHeadMove`) is
+/// answered the same way and begins here too: the face is the one of the drawing the voice names
+/// ([`crate::audio::SpeakerEntities::face_owner`]) at the voice's level.
 #[allow(clippy::too_many_arguments)]
 fn begin(
     mut commands: Commands,
@@ -456,7 +456,8 @@ fn begin(
     }
     for answer in answered.read().filter(|a| a.stopped_previous) {
         let s = &answer.speak;
-        let speaker_entity = s.speaker.and_then(resolve_speaker);
+        let speaker_entity = entities.face_owner(s);
+        let level = s.face_level;
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
                 stop(&mut commands, e, p);
@@ -469,8 +470,11 @@ fn begin(
         }
         // A speaker with no face to play starts its voice at once (`PlayVoice` 0x00A5DCFB, in the same call: its five
         // face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine`
-        // still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
-        let Some(speaker) = s.speaker else { continue };
+        // still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at). One that names neither a
+        // drawing nor a script object was started by `audio::speak` already.
+        if !s.has_face_owner() {
+            continue;
+        }
         let line = s.clip.line.as_str();
         let face = speaker_entity
             .and_then(|e| speakers.get(e).ok())
@@ -480,9 +484,11 @@ fn begin(
                 let Some(anim) = set.find(line) else {
                     // The set loaded (slot 0x20 at 0x00A5DCA0), so the player's `PlayAnimation` runs (0x00A5DCD4): it
                     // stops the face the player has, then its `PlayAnim` fails and the voice starts at once.
-                    commands.entity(entity).queue_silenced(|mut creature: EntityWorldMut| {
-                        play_animation(&mut creature, None, VOICE_LEVEL);
-                    });
+                    commands
+                        .entity(entity)
+                        .queue_silenced(move |mut creature: EntityWorldMut| {
+                            play_animation(&mut creature, None, level);
+                        });
                     return None;
                 };
                 Some((entity, set, anim))
@@ -492,7 +498,10 @@ fn begin(
         let voice = match paragon_core::audio::voice_play::play_voice_start(face.is_some(), true) {
             paragon_core::audio::voice_play::VoiceStart::Face { voice } => voice,
             paragon_core::audio::voice_play::VoiceStart::Now => {
-                debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
+                debug!(
+                    "face {line}: speaker {:?} has no face or the line no animation, the voice alone",
+                    s.speaker
+                );
                 starts.write(StartVoice { slot: s.slot });
                 continue;
             }
@@ -510,7 +519,7 @@ fn begin(
         };
         commands
             .entity(entity)
-            .queue_silenced(move |mut creature: EntityWorldMut| play_animation(&mut creature, Some(face), VOICE_LEVEL));
+            .queue_silenced(move |mut creature: EntityWorldMut| play_animation(&mut creature, Some(face), level));
     }
 }
 
@@ -523,15 +532,14 @@ fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
     }
 }
 
-/// Each face player's update (`FacialAnimationPlayer::Update` 0x00850FB0): a face playing is ticked at its time (the
-/// voice's position once it is heard, else the frame clock less the lead), its first tick past 0 starts the voice, and
-/// its pose is put on with the fade's snapshot; one that has run its length is held until its voice is stopped
-/// (`begin`) while its fade eases out; with no face playing, the fade alone.
+/// Each face player's update (`FacialAnimationPlayer::Update` 0x00850FB0, driven by
+/// `IGraphicsInternal::TickScene` 0x0052A090 with `g_graphics->sceneTime` = `Time<Real>`): a face playing is ticked at
+/// its time (the voice's position once it is heard, else the real clock less the lead), its first tick past 0 starts
+/// the voice, and its pose is put on with the fade's snapshot; one that has run its length is held until its voice is
+/// stopped (`begin`) while its fade eases out; with no face playing, the fade alone.
 #[allow(clippy::too_many_arguments)]
 fn clock(
-    time: Res<Time<Virtual>>,
-    #[cfg(feature = "gui")] real_time: Option<Res<Time<Real>>>,
-    #[cfg(feature = "gui")] clones: Query<(), With<crate::ui::picker_stage::PickerClone>>,
+    time: Res<Time<Real>>,
     voices: Query<(Entity, &Speaking, Option<&crate::audio::MixerVoice>)>,
     sinks: Query<&AudioSink>,
     mixer: Option<Res<crate::audio::mixer::Mixer>>,
@@ -543,16 +551,8 @@ fn clock(
     mut restarts: MessageWriter<RestartVoice>,
     mut bones_scratch: Local<Vec<HandedBone>>,
 ) {
-    let virtual_now = time.elapsed_secs_f64();
-    #[cfg(feature = "gui")]
-    let real_now = real_time.as_ref().map_or(virtual_now, |t| t.elapsed_secs_f64());
+    let now = time.elapsed_secs_f64();
     for (of, mut rig) in &mut rigs {
-        // Party picker clones run on the real clock (matching `PickerPose::tick` and `PartyPickerEntry::Update`
-        // 0x00765880).
-        #[cfg(feature = "gui")]
-        let now = if clones.contains(of.0) { real_now } else { virtual_now };
-        #[cfg(not(feature = "gui"))]
-        let now = virtual_now;
         let mut play = playing.get_mut(of.0).ok().map(|(_, play)| play);
         let instance_playing = play.as_ref().is_some_and(|p| p.instance.is_playing());
         let (what, w) = rig.bypass_change_detection().pose.update(now, instance_playing);
@@ -782,7 +782,7 @@ mod tests {
         let actor = actor(&install, "humanmale.fxa").expect("actor");
         let bone_count = actor.bone_names().len();
         let mut app = App::new();
-        app.init_resource::<Time<Virtual>>()
+        app.init_resource::<Time<Real>>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
             .add_systems(Update, (clock, restore, apply).chain());
@@ -817,6 +817,38 @@ mod tests {
             app.world().entity(bone).get_ref::<Transform>().unwrap().last_changed(),
             bone_tick
         );
+    }
+
+    /// `IGraphicsInternal::TickScene` (0x0052A090:1350) drives every `FacialAnimationPlayer` on `g_graphics->sceneTime`
+    /// (`Time<Real>`), so world and dialogue faces continue ticking and emitting `StartVoice` even while
+    /// `Time<Virtual>` is paused.
+    #[test]
+    fn world_creature_face_ticks_on_real_time_while_virtual_clock_is_paused() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.init_resource::<Time<Virtual>>()
+            .init_resource::<Time<Real>>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, clock);
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let creature = app.world_mut().spawn(Visibility::Inherited).id();
+        attach_line_face(app.world_mut(), creature, &install);
+        app.update();
+        assert!(app.world().resource::<Messages<StartVoice>>().is_empty());
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(250));
+        app.update();
+        let starts: Vec<VoiceSlot> = app
+            .world()
+            .resource::<Messages<StartVoice>>()
+            .iter_current_update_messages()
+            .map(|m| m.slot)
+            .collect();
+        assert_eq!(starts, vec![VoiceSlot::Conversation]);
     }
 
     /// Party picker clones must tick their face player on `Time<Real>` and emit `StartVoice` even while
@@ -907,7 +939,7 @@ mod tests {
         assert_eq!(play.instance.local_time(), -0.15);
         assert!(play.voice_pending);
         app.world_mut()
-            .resource_mut::<Time<Virtual>>()
+            .resource_mut::<Time<Real>>()
             .advance_by(std::time::Duration::from_millis(250));
         app.update();
         let starts: Vec<VoiceSlot> = app
@@ -932,6 +964,7 @@ mod tests {
         let count = actor.bone_names().len();
         let mut app = App::new();
         app.add_plugins(crate::frame::FrameOrderPlugin)
+            .init_resource::<Time<Real>>()
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
             // These sets bracket the clip systems' temporary generic clock in FrameOrderPlugin.
@@ -987,7 +1020,7 @@ mod tests {
         let (start, end) = (set.anim_start(anim), set.anim_end(anim));
         let bone_count = actor.bone_names().len();
         let mut app = App::new();
-        app.init_resource::<Time<Virtual>>()
+        app.init_resource::<Time<Real>>()
             .insert_resource(crate::audio::mixer::tests::test_mixer())
             .add_message::<StartVoice>()
             .add_message::<RestartVoice>()
@@ -1040,7 +1073,7 @@ mod tests {
         let mut starts = Vec::new();
         for seconds in [0.0, lead + end / 2.0] {
             app.world_mut()
-                .resource_mut::<Time<Virtual>>()
+                .resource_mut::<Time<Real>>()
                 .advance_by(std::time::Duration::from_secs_f32(seconds));
             app.update();
             starts.extend(

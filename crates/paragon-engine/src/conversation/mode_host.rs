@@ -134,6 +134,35 @@ impl FrameHost for ModeHost<'_> {
         }
     }
 
+    #[cfg(feature = "gui")]
+    fn enter_chargen(&mut self, world: &mut World) {
+        use paragon_core::gui::full_screen::Screen;
+
+        let Some(tree) = world.ecs().get_resource::<crate::ui::gui::SharedTree>().cloned() else {
+            return;
+        };
+        let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+        let mut tree = tree.lock();
+        // The screens' creature the controlled one (`SetSelectedChar` 0x0060C830 at 0x00719641).
+        let entered = paragon_core::gui::mode_effects::game_mode_char_gen_entered(
+            controlled,
+            &world.interface().chargen,
+            &mut tree,
+        );
+        // `ShowOnlyFullScreen` (0x00611740) of the level-up's scene (0x2E, 0x00719652) or of creation's (1,
+        // 0x0071965B). Creation's scene is no full-screen panel and is the front end's to show, so its show here is
+        // the pop of every scene on the stack.
+        if entered.screen == Screen::LevelUp.id() {
+            tree.full_screens.show_only(Screen::LevelUp);
+            world.interface_mut().open_container = None;
+        } else {
+            tree.full_screens.pop_all();
+        }
+        // Told the interface before the enter returns: the switch's `OnGameModeChanged` (0x0060BC60) then finds the
+        // level-up's panel shown (`IsFullScreenPanelShown` 0x00606DB0) and keeps the HUD's scenes over it.
+        tree.report_screens(world.interface_mut());
+    }
+
     fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
         let open_at = world.ecs_mut().resource_mut::<OpenAt>().0.take();
         self.dialogue(world, open_at, |host, world| host.accept_conversation(world, request))
@@ -269,5 +298,57 @@ mod tests {
             assert!(!world.save_asked());
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// `GameModeCharGen::Enter` (0x00719540) inside the controller's switch: the screens' creature is the controlled
+    /// one (0x00719641) and `ShowOnlyFullScreen` (0x00611740) leaves the level-up's scene alone on the stack
+    /// (0x00719652) before `OnGameModeChanged` (0x0060BC60) asks `IsFullScreenPanelShown` (0x00606DB0), so the
+    /// level-up keeps the HUD's scenes over its panel; creation's scene is no panel, a panel found up is popped
+    /// (0x0071965B), and the HUD is closed.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn game_mode_char_gen_enter_0x00719540_shows_its_screen_before_the_switch_asks_of_the_hud() {
+        use crate::ui::gui::SharedTree;
+        use paragon_core::game_modes::game_mode_controller::NoHost;
+        use paragon_core::gui::full_screen::Screen;
+        use paragon_core::gui::views::Hud;
+
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-mode-host-chargen"), None, None).unwrap();
+        for (level_up, stack, panel, hud, closed) in [
+            (true, vec![Screen::LevelUp], true, Hud::Panel, false),
+            (false, Vec::new(), false, Hud::Down, true),
+        ] {
+            let tree = SharedTree::default();
+            // A panel found up as the mode is entered: `ShowOnlyFullScreen` pops it.
+            tree.lock().full_screens.show_and_push(Screen::Journal);
+            let mut world = World::default();
+            world.ecs_mut().insert_resource(tree.clone());
+            world.set_game_mode(GameMode::Explore, true);
+            world.update_game_mode(&mut NoHost);
+            world.interface_mut().chargen.level_up = level_up;
+            world.set_game_mode(GameMode::CharGen, false);
+            let mut host = ModeHost {
+                queue: &mut CommandQueue::default(),
+                install: &install,
+                cache: &mut ScriptCache::default(),
+                talks: &Talks::default(),
+                data: &paragon_core::game::NO_TABLES,
+            };
+            let switch = world.update_game_mode(&mut host).unwrap();
+            assert_eq!(switch.entered, GameMode::CharGen);
+            let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+            let tree = tree.lock();
+            assert_eq!(tree.full_screens.ids(), stack.as_slice(), "level-up {level_up}");
+            assert!(!tree.up(Screen::Journal), "level-up {level_up}");
+            assert_eq!(tree.selected_asks, [controlled], "level-up {level_up}");
+            let interface = world.interface();
+            assert_eq!(interface.full_screen_panel, panel, "level-up {level_up}");
+            assert_eq!(
+                (interface.hud, interface.hud_closed),
+                (hud, closed),
+                "level-up {level_up}"
+            );
+        }
     }
 }

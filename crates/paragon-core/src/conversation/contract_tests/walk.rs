@@ -1093,3 +1093,46 @@ fn a_replys_own_switches_never_act() {
         assert_eq!(actives(&world, &[a, b]), [false, true], "{case}");
     }
 }
+
+/// `Conversation::Advance` (0x007F1910): passes `this->ambient != 0` (`Kind::Bark`) to `RunLineAction` even when a
+/// specific reply index is given, and writes back `currentLine = startLine` when `currentLine == -1` before advancing.
+#[test]
+fn advance_0x007f1910_passes_bark_ambient_flag_and_writes_back_current_from_start() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    let mut log = Log::default();
+    let mut start_line = npc(10, &[1]);
+    start_line.ambient = true;
+    let mut reply_line = r(&[]);
+    reply_line.action = script("bark_reply_action");
+    let conv_file = Arc::new(file(vec![Some(start_line), Some(reply_line)], &[0]));
+    let library = Library::default();
+    let mut barks = AmbientDialogs::default();
+    let mut conv = Conversation::open(conv_file, owner, OBJECT_INVALID);
+    let mut talk = Talk {
+        world: &mut world,
+        scripts: &mut log,
+        files: &library,
+    };
+    assert!(!conv.start(&mut talk, &mut barks, StartAt::FirstAvailable));
+    assert_eq!(conv.current_line(), None);
+    // Turn into a bark without setting `current` yet: `start` is Some(0), `current` is None.
+    conv.become_bark(&mut talk);
+    // Advance with explicit `Some(1)` reply (which has no NPC children, so `advance` returns `None`).
+    let next = conv.advance(&mut talk, Some(1));
+    assert_eq!(next, None);
+    assert_eq!(
+        conv.current_line(),
+        Some(0),
+        "currentLine written back from startLine even when Advance returns None"
+    );
+    assert!(
+        matches!(
+            log.steps.as_slice(),
+            [Step::Ran { name, globals, .. }] if name == "bark_reply_action" && globals.ambient
+        ),
+        "RunLineAction receives DialogIsAmbient == 1 for Kind::Bark even with explicit reply: {:?}",
+        log.steps
+    );
+}

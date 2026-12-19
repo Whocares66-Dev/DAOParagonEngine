@@ -14,8 +14,11 @@ use paragon_core::world::state::timer::WorldClock;
 use super::ClipEventCrossed;
 use super::body::write_body;
 
+/// Whether the client pass hands the crossed marks out this frame: the mode runs the world (its slot +0x48) and the
+/// world clocks are not stopped (the app's byte +0x100, which `ClientAIMaster::Update` 0x0064A2D0 tests at 0x0064A2FC:
+/// the game's pause and a cut's hold both set it, and neither is asked apart from it).
 pub(super) fn dispatching(clock: Option<Res<WorldClock>>, mode: Option<Res<GameModeController>>) -> bool {
-    !clock.is_some_and(|c| c.world_held() || c.paused()) && mode.is_none_or(|m| m.runs_world())
+    !clock.is_some_and(|c| c.world_clocks_stopped()) && mode.is_none_or(|m| m.runs_world())
 }
 
 /// Collect every frame. Modes such as the party picker can advance animation without
@@ -167,5 +170,47 @@ impl ClipEventBody for EventBody<'_> {
 
     fn say(&mut self, line: String) {
         self.asked.push(Asked::Say(line));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dispatching;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::state::timer::WorldClock;
+
+    fn dispatches(world: &mut World) -> bool {
+        world.run_system_once(dispatching).unwrap()
+    }
+
+    /// The animation events are handed out by `ClientAIMaster::Update` (0x0064A2D0) past its test of the stopped byte
+    /// (app +0x100, 0x0064A2FC): none while the pause stops the clocks or the mode does not run the world, and again
+    /// once a cut's leave has let the clocks go (`GameModeCutscene::Leave` 0x00692450 at 0x006925F5) with the pause
+    /// flag still set.
+    #[test]
+    fn the_marks_are_handed_out_by_the_stopped_byte_and_not_by_the_pause_flag() {
+        let mut world = World::new();
+        paragon_core::world::World::install(&mut world)
+            .game_mode_controller_mut()
+            .set_mode_for_test(GameMode::Explore);
+        assert!(dispatches(&mut world), "explore, the clocks running");
+
+        assert!(paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false));
+        assert!(!dispatches(&mut world), "paused: the clocks stopped");
+
+        // A cut entered and left under the pause: its leave starts the clocks, the pause flag standing.
+        let mut clock = world.resource_mut::<WorldClock>();
+        clock.set_held(true);
+        assert!(clock.world_clocks_stopped());
+        clock.set_held(false);
+        assert!(clock.paused() && !clock.world_clocks_stopped());
+        assert!(dispatches(&mut world), "the clocks run under the pause flag");
+
+        paragon_core::world::World::from_ecs_mut(&mut world)
+            .game_mode_controller_mut()
+            .set_mode_for_test(GameMode::Cutscene);
+        assert!(!dispatches(&mut world), "a mode that does not run the world");
     }
 }

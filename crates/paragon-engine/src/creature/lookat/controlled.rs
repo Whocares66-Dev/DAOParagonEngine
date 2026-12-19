@@ -29,12 +29,15 @@ pub(crate) struct ControlledLookState {
 /// stepped only where the cursor's choice reaches it (core's `cursor_hover_step`: not while panning, the select button
 /// held or an ability aimed). The mode's leave clears the hover.
 ///
+/// The hover counts down by the frame clock's step, whole: `GameMode::Update` (0x00694640) hands `UpdateCursorShape`
+/// the `dt` `FrameUpdate` (0x005D7560) read of the frame timer, which the game's pause does not stop and its time
+/// scale does not stretch, so a creature hovered while the game is paused is still looked at when its delay is over.
+///
 /// The creature under the cursor is read from the rules' objects first ([`cursor_spot`]); the hover's draws are the
 /// world's random's.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn controlled_look(
     In(spot): In<Option<(u32, bool)>>,
-    time: Res<Time>,
+    frame: Res<Time<crate::frame::Frame>>,
     mut random: ResMut<paragon_core::random::Randoms>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     input: Res<paragon_core::input::InputState>,
@@ -52,7 +55,7 @@ pub(crate) fn controlled_look(
     mut state: Local<ControlledLookState>,
     mut resets: MessageWriter<ResetCursor>,
 ) {
-    let dt = time.delta_secs().min(0.1);
+    let dt = frame.delta_secs();
     let lead = controlled.iter().next();
     let camera = camera.as_deref().filter(|c| c.is_on());
     let active = controller.mode().is_explore_or_combat() && lead.is_some() && camera.is_some();
@@ -156,5 +159,37 @@ pub(super) fn cursor_spot(
             .ok()
             .map(|o| (*id, o.concealment.stealthed())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Fixture: a frame clock's step.
+    const FRAME: Duration = Duration::from_millis(33);
+
+    /// While the app has no game clock at all (as a pause leaves it with no step), the controlled creature's look
+    /// shall still run each frame from the frame clock. [GameMode::Update 0x00694640 -> UpdateCursorShape 0x0070F600
+    /// with FrameUpdate's `dt`, 0x005D7560: the frame timer's, not the world timer's]
+    #[test]
+    fn the_controlled_look_reads_the_frame_clock_and_no_game_clock() {
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), default());
+        let mut frame = Time::<crate::frame::Frame>::default();
+        frame.advance_by(FRAME);
+        app.insert_resource(frame)
+            .add_message::<ResetCursor>()
+            .add_systems(Update, cursor_spot.pipe(controlled_look));
+        // A reader of `Time` or `Time<Virtual>` would fail the system's parameters here: neither clock exists.
+        assert!(app.world().get_resource::<Time>().is_none());
+        assert!(app.world().get_resource::<Time<Virtual>>().is_none());
+        app.update();
+        assert_eq!(
+            app.world().resource::<Time<crate::frame::Frame>>().delta(),
+            FRAME,
+            "the look leaves the frame clock as it found it"
+        );
     }
 }

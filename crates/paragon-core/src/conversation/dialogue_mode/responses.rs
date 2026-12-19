@@ -1,7 +1,7 @@
 use super::super::Files;
 use super::super::ambient::AmbientDialogs;
 use super::super::line_rules::NO_REPLY;
-use super::super::walk::Talk;
+use super::super::walk::{Played, ReplyOffer, Talk};
 use super::{DialogueMode, LineCut};
 use crate::game_modes::staging::{self, VoiceEnd};
 
@@ -75,9 +75,10 @@ impl DialogueMode {
         &self.screen.replies
     }
 
-    /// The line's time is up and its replies are offered (the timer below 0).
+    /// Whether replies are currently offered (`offeredReplies`, cleared on `ShowLine` and populated by
+    /// `ShowResponses`).
     pub fn offered(&self) -> bool {
-        self.screen.timer.offered()
+        !self.screen.replies.is_empty()
     }
 
     fn reply_is_empty(&self, files: &dyn Files, reply: Reply) -> bool {
@@ -105,13 +106,14 @@ impl DialogueMode {
     pub fn select(
         &mut self,
         files: &dyn Files,
+        finished: bool,
         cut_runs_on: bool,
         index: usize,
     ) -> Result<crate::gui::views::Invoke, SelectReplyError> {
-        if !self.is_playing() {
+        if !self.is_playing() || finished {
             return Err(SelectReplyError::NoConversation);
         }
-        if !self.offered() || self.screen.replies.is_empty() {
+        if self.screen.replies.is_empty() {
             return Err(SelectReplyError::NotOffered);
         }
         if self.screen.lockout.locked() {
@@ -133,25 +135,18 @@ impl DialogueMode {
         })
     }
 
-    /// `HandleMessage_SkipDialogMessage` (0x0068DC10): ignored while the lockout runs (0x0068DC5A). Otherwise the face
-    /// fade is cut (+0x2C9); a line's cut playing (`seek`) is asked for its next skip marker, and one found is all the
-    /// Skip does (0x0068DCB1); with none, the replies are offered where the timer has not (`OfferReplies` at
-    /// 0x0068DCFD), and a first reply that is a continue is queued (`TakeReply(0)` 0x0068DD89); with none to take the
-    /// fade is put back (0x0068DDA3).
-    ///
-    /// The exe takes that continue inside the message's handler (`return TakeReply(0)`), where here it is queued and
-    /// the update takes it. The host sends a Skip and runs the update in one system, the take first in the update
-    /// ([`DialogueMode::update`]'s first step), so the continue is taken in the same frame and before anything else of
-    /// the mode runs. What is not reproduced: a reply selected and a Skip in one frame. The exe takes the continue at
-    /// once and then the selected index among the next line's replies at its update (`TakeReply(queuedReply)`,
-    /// 0x0068DDF7); here the selection stays queued and the continue is not taken. Taking it at once wants the bark
-    /// manager [`DialogueMode::take_reply`] is given, which a Skip from a line's cut does not reach.
+    /// `HandleMessage_SkipDialogMessage` (0x0068DC10): ignored while the mode is finished or the lockout runs
+    /// (0x0068DC5A). Otherwise the face fade is cut (+0x2C9); a line's cut playing (`seek`) is asked for its next skip
+    /// marker, and one found is all the Skip does (0x0068DCB1); with none, the replies are offered where the timer has
+    /// not (`OfferReplies` at 0x0068DCFD), and a first reply that is a continue is taken synchronously (`TakeReply(0)`
+    /// 0x0068DD89); with none to take the fade is put back (0x0068DDA3).
     pub fn skip(
         &mut self,
         talk: &mut Talk<'_>,
+        barks: &mut AmbientDialogs,
         seek: Option<&mut dyn FnMut(&mut crate::world::World) -> bool>,
     ) -> SkipDialog {
-        if self.conversation.is_none() || self.screen.lockout.locked() {
+        if self.conversation.is_none() || talk.world.mode_states().dialog.finished || self.screen.lockout.locked() {
             return SkipDialog::Ignored;
         }
         self.screen.cancel_fade.skip();
@@ -164,10 +159,12 @@ impl DialogueMode {
             }
             None => false,
         };
-        self.offer_pending(talk);
-        let took = staging::skip_takes_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
+        self.offer_pending(talk, barks);
+        let took = !talk.world.mode_states().dialog.finished
+            && self.conversation.is_some()
+            && staging::skip_takes_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
         if took {
-            self.screen.queued.get_or_insert(0);
+            self.take_reply(talk, barks, 0);
         } else {
             self.screen.cancel_fade.skip_took_nothing();
         }
@@ -177,40 +174,60 @@ impl DialogueMode {
     /// ShowLine (0x0068E250) reads HasVoice and GetVoiceLength after PlayVoice. An ordinary
     /// request stops its previous voice before Resolve (0x00A5DA60), so a refusal leaves no
     /// event and a zero-length line. Offer its replies once, even if the sample had a duration.
-    pub fn voice_refused(&mut self, talk: &mut Talk<'_>, speaker: u32) {
+    pub fn voice_refused(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, speaker: u32) {
         if self.speaker() != Some(speaker) || self.plays_cut() || !self.waiting_for_voice() {
             return;
         }
         self.screen.has_voice = false;
         self.screen.voice_until = None;
-        self.offer_pending(talk);
+        self.offer_pending(talk, barks);
     }
 
-    fn offer_pending(&mut self, talk: &mut Talk<'_>) {
+    fn offer_pending(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
         self.screen.timer_pending = false;
         if self.screen.timer.offer() {
-            self.offer_shown(talk);
+            self.offer_shown(talk, barks);
         }
     }
 
     /// The replies of the NPC line last played offered now (`OfferReplies` 0x007F1A40 on +0x2C0, from the timer, a
-    /// finished cut or a Skip): the line shown, or the last line passed over after it, whose own offer showed these
-    /// replies when the walk reached it. Nothing is passed on from here: the walk passes on from a line passed over in
-    /// its own offer, as it plays it (the walk's `play`).
-    pub(super) fn offer_shown(&mut self, talk: &mut Talk<'_>) {
+    /// finished cut or a Skip): the line shown, or the last line passed over after it. A line that passes on
+    /// ([`ReplyOffer::PassedOn`]) goes on through its first empty reply to the next line, which is played
+    /// (`return Advance(firstEmpty)` at 0x007F1E78). Each of the three callers drops `OfferReplies`'s answer
+    /// (0x0068DCFD, 0x0068DE8E, 0x0068E210), so a walk that ends here leaves the mode as it is: `MarkFinished`
+    /// (0x0068D810) is `TakeReply`'s alone (0x0068DBD5). A line that turns the dialogue into a bark is handed over
+    /// inside `PlayLine` (0x007F2033), whatever the answer.
+    pub(super) fn offer_shown(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
         let (Some(conversation), Some(line)) = (self.conversation.as_mut(), self.screen.npc_line) else {
             return;
         };
-        conversation.offer_replies(talk, line, Some(&mut self.screen));
+        let ReplyOffer::PassedOn(first) = conversation.offer_replies(talk, line, Some(&mut self.screen)) else {
+            return;
+        };
+        let Some(next) = conversation.advance(talk, first) else {
+            return;
+        };
+        let played = conversation.play(talk, next, Some(&mut self.screen), barks);
+        if let Played::BecameBark { line } = played {
+            self.hand_to_barks(talk, barks, line);
+        }
     }
 
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `Update` sees it: the replies offered
-    /// at once where the timer has not (0x0068DE8E), and a lone continue that does not wait for its click taken by this
-    /// update (0x0068DED1).
-    pub fn cut_finished(&mut self, talk: &mut Talk<'_>, waits_for_click: bool) {
-        self.offer_pending(talk);
+    /// at once where the timer has not (0x0068DE8E), and a lone continue that does not wait for its click (+0x1B4,
+    /// written by `ShowResponses`) taken by this update (0x0068DED1).
+    pub fn cut_finished(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
+        if self.conversation.is_none() || talk.world.mode_states().dialog.finished {
+            return;
+        }
+        let before = self.screen.presentation;
+        self.offer_pending(talk, barks);
+        if talk.world.mode_states().dialog.finished || self.conversation.is_none() || self.screen.presentation != before
+        {
+            return;
+        }
         let first_empty = self.first_reply_empty(talk.files);
-        if !waits_for_click && staging::lone_reply(self.screen.replies.len(), first_empty) {
+        if !self.screen.continue_waits_for_click && staging::lone_reply(self.screen.replies.len(), first_empty) {
             self.screen.continue_now = true;
         }
     }
@@ -243,10 +260,13 @@ impl DialogueMode {
             return;
         }
         if held {
+            if talk.world.mode_states().dialog.finished {
+                return;
+            }
             self.update_cut_voice(now);
             self.screen.lockout.tick(dt);
             self.fade_camera_partner(talk.world);
-            self.run_timer(talk, dt);
+            self.run_timer(talk, barks, dt);
             return;
         }
         if let Some(index) = self.screen.queued.take() {
@@ -254,6 +274,9 @@ impl DialogueMode {
             if self.conversation.is_none() {
                 return;
             }
+        }
+        if talk.world.mode_states().dialog.finished {
+            return;
         }
         self.screen.lockout.tick(dt);
         self.fade_camera_partner(talk.world);
@@ -279,11 +302,11 @@ impl DialogueMode {
         if std::mem::take(&mut self.screen.continue_now) {
             self.screen.lockout.start();
             self.take_reply(talk, barks, 0);
-            if self.conversation.is_none() {
+            if self.conversation.is_none() || talk.world.mode_states().dialog.finished {
                 return;
             }
         }
-        self.run_timer(talk, dt);
+        self.run_timer(talk, barks, dt);
     }
 
     /// Part of `GameModeDialog::Update` (0x0068DDD0): while the mode is not finished, the camera partner's fade
@@ -301,9 +324,9 @@ impl DialogueMode {
 
     /// The update's tail (0x0068E1C7): a timer not below 0 runs down by the frame, and at 0 the replies of the line
     /// shown are offered (`OfferReplies` at 0x0068E210); not while the line's length is still the host's to write.
-    fn run_timer(&mut self, talk: &mut Talk<'_>, dt: f32) {
+    fn run_timer(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, dt: f32) {
         if !self.screen.timer_pending && self.screen.timer.tick(dt) {
-            self.offer_shown(talk);
+            self.offer_shown(talk, barks);
         }
     }
 

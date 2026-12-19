@@ -20,13 +20,13 @@ pub(in super::super) fn line_text(x: &Action) -> u32 {
     text.map_or(NULL, |t| t.strref)
 }
 
-/// Whether a face's player moves the head (CutsceneActionSpeakLineFaHeadMove, 5564: its level, on for any byte but 0);
-/// clear for an action of another type.
-pub(in super::super) fn face_moves_head(x: &Action) -> bool {
+/// The facial animation layer of a spoken line or face action (`CutsceneActionSpeakLineFaHeadMove`, field 5564:
+/// 0 = face only, 1 = face + head, 2 = mouthBase); 0 for an action of another type.
+pub(in super::super) fn face_level(x: &Action) -> i32 {
     match &x.kind {
-        Kind::SpeakLine(line) => line.face_level != 0,
-        Kind::AnimateFace(face) => face.face_level != 0,
-        _ => false,
+        Kind::SpeakLine(line) => i32::from(line.face_level),
+        Kind::AnimateFace(face) => i32::from(face.face_level),
+        _ => 0,
     }
 }
 
@@ -81,10 +81,11 @@ impl Playing {
     /// (face.rs).
     ///
     /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30,
-    /// the project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
-    /// [`Playing::shows_continue`] reads, which stops it ([`crate::conversation::cutscene::CutsceneSound::Release`]). A script cutscene's skip to its
-    /// end sets that byte (0x00691E32), so its sounds stop as it is let go. `play_all` is the step's (`Step`'s `playAll`): clear, a seek's step or the cut's first, no
-    /// sound starts (core's `player::starts`).
+    /// the project pinned until it ends) unless the player's `skipped` byte (+0x1B4,
+    /// [`paragon_core::conversation::cutscene::cutscene_player::CutscenePlayer::skipped_to_end`]) is set (0x007D9209),
+    /// which stops it ([`crate::conversation::cutscene::CutsceneSound::Release`]). A skip to the end sets that byte
+    /// (0x00691E32 / 0x0068DCB4), so its sounds stop as it is let go. `play_all` is the step's (`Step`'s `playAll`):
+    /// clear, a seek's step or the cut's first, no sound starts (core's `player::starts`).
     pub(super) fn start_actions_at(&mut self, play_all: bool, times: &[f32], before: f32) {
         let plain = self.plain.get_or_insert_with(|| plain_actors(&self.cut, &self.actors));
         self.face_requests.clear();
@@ -134,8 +135,8 @@ impl Playing {
                         .push(CutsceneSound::Curves { actor, action, values });
                 }
                 Started::Line(a, n) => {
-                    let (text, inline_text, bank, no_vo) =
-                        spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, None, "", false));
+                    let action = &self.cut.actors[a].actions[n];
+                    let (text, inline_text, bank, no_vo) = spoken(action).unwrap_or((NULL, None, "", false));
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips
                     // the project load, the event and the face.
                     let voice =
@@ -146,6 +147,8 @@ impl Playing {
                         text: paragon_core::conversation::cutscene::actions::action_speak_line_update(text),
                         inline_text,
                         voice,
+                        face_level: face_level(action),
+                        no_vo_in_game: no_vo,
                         actor: a,
                     });
                 }

@@ -324,7 +324,9 @@ impl Stage {
         let speaker = self.mode.speaker();
         let length = crate::game_modes::staging::line_length(seconds.unwrap_or(0.0), no_vo);
         let now = self.now;
-        self.with(|mode, _, talk| mode.line_voiced(talk, speaker, seconds.is_some(), Some(length), false, 0.0));
+        self.with(|mode, barks, talk| {
+            mode.line_voiced_with_barks(talk, barks, (speaker, seconds.is_some(), Some(length), false), 0.0);
+        });
         if let Some(seconds) = seconds {
             self.mode.voice_began(now, seconds);
         }
@@ -340,11 +342,13 @@ impl Stage {
     }
 
     fn select(&mut self, index: usize) -> bool {
-        self.mode.select(&self.library, false, index).is_ok()
+        self.mode
+            .select(&self.library, self.world.mode_states().dialog.finished, false, index)
+            .is_ok()
     }
 
     fn skip(&mut self) {
-        self.with(|mode, _, talk| mode.skip(talk, None));
+        self.with(|mode, barks, talk| mode.skip(talk, barks, None));
     }
 
     /// The line shown voiced with none and its second gone, then reply `index` taken (it must be offered) and the next

@@ -72,6 +72,9 @@ pub fn take_away(world: &mut World, creature: Entity) {
     }
     if let Ok(mut entity) = world.get_entity_mut(creature) {
         entity.remove::<Animation>();
+        if let Some(mut overlay) = entity.get_mut::<crate::scripting::body_overlay::BodyOverlay>() {
+            overlay.reset();
+        }
     }
 }
 

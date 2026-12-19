@@ -38,14 +38,23 @@ pub struct Cutscenes {
     /// [`crate::conversation::mode_host::ModeHost`]).
     pub(crate) finished: Option<Playing>,
     pub skip: bool,
+    /// True during a frame when [`crate::conversation::cutscene::frame_update::skip`] handled a line-cut
+    /// `SkipDialog`, preventing [`crate::conversation::dialogue::lines::choose`] from double-skipping a new
+    /// ordinary line on the same frame. Each of the two reads the frame's keys with its own reader, and `skip` is the
+    /// first by the sets' order (`CutsceneStepSet` before `DialogueUpdate`, the cutscene plugin's `configure_sets`):
+    /// it clears the flag at its head and sets it before `choose` reads it.
+    pub(crate) dialog_skip_handled: bool,
 }
 
 /// A spoken line whose first run the step reached (`ActionSpeakLine::Update` 0x007CF840): its text, for the cutscene
-/// mode's subtitle, and, where it asks for a voice, its bank and its speaker.
+/// mode's subtitle, its facial animation layer (field 5564), whether its action suppresses voice/face (field 5565),
+/// and, where it asks for a voice, its bank and its speaker.
 pub(crate) struct LineStart {
     pub(super) text: Option<u32>,
     pub(super) inline_text: Option<String>,
     pub(super) voice: Option<(String, u32, Option<u32>)>,
+    pub(super) face_level: i32,
+    pub(super) no_vo_in_game: bool,
     pub(super) actor: usize,
 }
 
@@ -144,8 +153,9 @@ pub struct Playing {
     pub(super) engine_sounds: Vec<&'static str>,
     /// The spoken lines started since the host took them.
     pub(super) line_starts: Vec<LineStart>,
-    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's
-    /// own, read in 0x007DC0D0 at 0x007DC2A7, is `Action::no_vo_in_game`, honoured when the voice is asked for).
+    /// The owning DLG line's `NoVOIngame` flag, read by `GameModeDialog::ShowLine` (0x0068E5BE) to clamp a
+    /// `PlayUntilVo` line cut's `lineTimer` to 1.0 s. `ActionSpeakLine` reads only its own field 5565
+    /// (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0 at 0x007DC2A7).
     pub(super) no_voice: bool,
     /// The line (a string reference) whose voice was found and started last, and that voice seen sounding (its
     /// `Speaking` entity, spawned the frame after the request): its end clears the line's subtitle.

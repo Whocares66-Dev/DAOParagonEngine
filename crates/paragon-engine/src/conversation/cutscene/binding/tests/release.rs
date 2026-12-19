@@ -484,3 +484,43 @@ fn flushing_release_before_next_line_bind_preserves_placeable_original_transform
     assert_eq!(final_tf.translation, original.translation);
     assert!(final_tf.rotation.dot(original.rotation).abs() > 0.9999);
 }
+
+/// `CutscenePlayer::skipped` (+0x1B4) is distinct from `GameModeDialog::continueWaitsForClick` (+0x1B4): an unskipped
+/// `NoVOIngame` line cut with `PlayUntilVo` lets its `ActionSound` / `ActionSpeakLine` audio play out on release,
+/// while a skipped line cut stops both (0x007D9209, 0x007D9760).
+#[test]
+fn unskipped_no_vo_line_cut_release_lets_sounds_and_voice_play_out() {
+    use crate::audio::{Hush, VoiceSlot};
+    use crate::conversation::cutscene::CutsceneSound;
+
+    for skipped in [false, true] {
+        let mut ecs = World::new();
+        ecs.init_resource::<Messages<Hush>>();
+        ecs.init_resource::<Messages<CutsceneSound>>();
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, _) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], Some(a_line()));
+        playing.cut.play_until_vo_completes = true;
+        playing.no_voice = true;
+        playing.voiced = Some(36454);
+        playing.cut.actors[0]
+            .actions
+            .push(action_of(crate::conversation::cutscene::SPEAK_LINE));
+        if skipped {
+            playing.player.mark_skipped_to_end();
+        }
+        release_now(&mut ecs, playing, &mut world, None);
+        let sounds: Vec<_> = ecs
+            .resource::<Messages<CutsceneSound>>()
+            .iter_current_update_messages()
+            .cloned()
+            .collect();
+        assert_eq!(sounds, [CutsceneSound::Release { stop: skipped }]);
+        let hushes: Vec<_> = ecs
+            .resource::<Messages<Hush>>()
+            .iter_current_update_messages()
+            .map(|h| h.0)
+            .collect();
+        assert_eq!(hushes, skipped.then_some(VoiceSlot::Conversation).as_slice());
+    }
+}

@@ -7,7 +7,7 @@ use crate::scripting::{Draws, ScriptCache};
 use bevy::prelude::*;
 use paragon_core::animation::play::RowPlay;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
+use paragon_core::gui::{ConversationRequest, GameMode, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveModule;
 use paragon_core::world::module::TagIndex;
@@ -67,37 +67,27 @@ pub(super) fn entry_acts(
     }
 }
 
-/// The dialogue mode's entry: the conversations asked for this frame filed with the game mode controller
-/// (`SetGameMode(4, 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for
-/// the controller's next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under
-/// mode 4: [`crate::conversation::mode_host::ModeHost`]).
+/// The dialogue mode's entry: the conversations the host asked for this frame filed with the game mode controller
+/// (`SetGameMode(4, 1, data)`, `World::ask_conversation`), for the controller's next update to take (`AcceptData`
+/// 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4:
+/// [`crate::conversation::mode_host::ModeHost`]). A script's conversation or slideshow is not among them: its command
+/// files the request itself as it runs (`ScriptCommand::BEGINSLIDESHOW` 0x0065DC30).
 pub(super) fn start(
     mut starts: MessageReader<StartConversation>,
-    mode: Option<(ResMut<GameModeController>, ResMut<Interface>)>,
+    controller: Option<ResMut<GameModeController>>,
     talk_parts: Option<(Res<crate::world::level::Install>, Res<ScriptCache>, Res<Talks>)>,
 ) {
-    let (Some((mut controller, mut interface)), Some(_)) = (mode, talk_parts) else {
+    let (Some(mut controller), Some(_)) = (controller, talk_parts) else {
         return;
     };
-    let asked = starts.read().map(|s| ConversationRequest {
-        owner: s.owner,
-        other: s.other,
-        tag: s.tag.clone(),
-        file: s.file.clone(),
-        forced: s.forced,
-    });
-    let slideshow = if interface.slideshow.is_some() {
-        interface.slideshow.take().map(|file| ConversationRequest {
-            owner: OBJECT_INVALID,
-            other: OBJECT_INVALID,
-            tag: String::new(),
-            file,
-            forced: true,
-        })
-    } else {
-        None
-    };
-    for request in asked.chain(slideshow) {
+    for s in starts.read() {
+        let request = ConversationRequest {
+            owner: s.owner,
+            other: s.other,
+            tag: s.tag.clone(),
+            file: s.file.clone(),
+            forced: s.forced,
+        };
         controller.set_game_mode(GameMode::Dialog, true, Some(ModeData::Conversation(request)));
     }
 }

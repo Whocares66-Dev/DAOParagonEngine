@@ -34,4 +34,6 @@ mod tests;
 
 pub use cache::{ClipCache, ClipKey, Marks, figure_clip};
 pub use clip::{REST_BASELINE_WEIGHT, bevy_clip, bevy_clip_scaled, rest_baseline_clip, target_of};
-pub use graph::{ClipKinds, CreatureGraph, Layers, creature_graph};
+pub use graph::{
+    ClipKinds, CreatureGraph, Layers, MovementGraph, MovementTreeGroups, MovementTreeNodes, creature_graph,
+};

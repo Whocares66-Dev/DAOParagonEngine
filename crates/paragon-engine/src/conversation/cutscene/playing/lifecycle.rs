@@ -188,13 +188,6 @@ impl Playing {
         )
     }
 
-    /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's
-    /// NoVOIngame and ShowResponses clears for a cut that does not wait on its voice; a skip to the end sets it,
-    /// 0x00691E32).
-    pub(in super::super) fn shows_continue(&self) -> bool {
-        self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo_completes)
-    }
-
     /// Part of `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes
     /// (+0x11C), with no line still speaking (+0xE8).
     pub(in super::super) fn finished(&self, speaking: bool) -> bool {
@@ -236,7 +229,9 @@ impl Playing {
         let ecs = world.ecs_mut();
         let slot = match self.line {
             Some(line) => {
-                let now = ecs.get_resource::<Time>().map_or(0.0, Time::elapsed_secs);
+                let now = ecs
+                    .get_resource::<Time<crate::frame::Frame>>()
+                    .map_or(0.0, Time::elapsed_secs);
                 if let Some(mut dialogue) =
                     ecs.get_resource_mut::<crate::conversation::dialogue::open_conversation::Dialogue>()
                 {
@@ -248,6 +243,18 @@ impl Playing {
         };
         ecs.write_message(crate::audio::Hush(slot));
         ecs.write_message(crate::conversation::cutscene::CutsceneSound::StopAll);
+        for (actor, acted) in self.cut.actors.iter().zip(&self.actors) {
+            if acted.object.is_none()
+                && let Some(entity) = acted.entity
+                && actor
+                    .actions
+                    .iter()
+                    .any(|x| x.kind.number() == crate::conversation::cutscene::SPEAK_LINE)
+                && let Ok(mut e) = ecs.get_entity_mut(entity)
+            {
+                crate::creature::face::stop_animation(&mut e, false, true, false);
+            }
+        }
     }
 
     /// One update of a frame's seconds in a world of its own; true where it jumped to a skip marker (tests).

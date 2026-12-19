@@ -74,15 +74,24 @@ fn without_extension<'a>(name: &'a str, extensions: &[&str]) -> &'a str {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TreeEntry {
+    name: String,
+    /// `TreeRecord::isOverrideTree` (`AnimBase::AddTree` 0x00A61B10, `(flags >> 4) & 1`): skipped by
+    /// `AnimBase::FindTreeNameForClip` (0x00A5E730) so a creature's own sync-victim `OverrideTree` is not selected as
+    /// a normal clip source on the creature itself.
+    is_override_tree: bool,
+}
+
 /// The trees of an animation set, by name, the first searched first: the one list a creature's clips are found in (its
 /// appearance's trees, its weapon set's and wielded items', its modes' and abilities'), in the order the animation set
 /// (`AnimBase` +0x64) holds them and the exe's functions move them. Nothing else keeps that order. The names are shared
 /// between copies until one is changed, so a copy (a body's held out of the world for a call) costs no names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeSet {
-    names: std::sync::Arc<Vec<String>>,
-    /// The list's arrangement as a number (the names, without case, in order): what a cache of the clips the list finds
-    /// is keyed by, so it can never be of an order the list is no longer in.
+    entries: std::sync::Arc<Vec<TreeEntry>>,
+    /// The list's arrangement as a number (the names, without case, and override flags, in order): what a cache of the
+    /// clips the list finds is keyed by, so it can never be of an order the list is no longer in.
     stamp: u64,
 }
 
@@ -97,25 +106,55 @@ impl TreeSet {
     }
 
     fn restamp(&mut self) {
-        // FNV-1a over each name's lower-cased bytes and a separator.
+        // FNV-1a over each name's lower-cased bytes, override flag, and a separator.
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for name in self.names.iter() {
-            for byte in name.bytes().map(|b| b.to_ascii_lowercase()).chain([0]) {
+        for entry in self.entries.iter() {
+            for byte in entry
+                .name
+                .bytes()
+                .map(|b| b.to_ascii_lowercase())
+                .chain([u8::from(entry.is_override_tree), 0])
+            {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
         self.stamp = hash;
     }
 
-    /// The names to change, this copy's own.
-    fn names_mut(&mut self) -> &mut Vec<String> {
-        std::sync::Arc::make_mut(&mut self.names)
+    /// The entries to change, this copy's own.
+    fn entries_mut(&mut self) -> &mut Vec<TreeEntry> {
+        std::sync::Arc::make_mut(&mut self.entries)
     }
 
     /// A tree added after the others, as the set is built, its name as given.
     pub fn add(&mut self, name: &str) {
-        self.names_mut().push(name.to_owned());
+        self.entries_mut().push(TreeEntry {
+            name: name.to_owned(),
+            is_override_tree: false,
+        });
         self.restamp();
+    }
+
+    /// Registers a tree with `is_override_tree = true` (`AnimBase::AddTree` 0x00A61B10 with bit 4 `0x10` set,
+    /// `LoadAppearanceTree` 0x006A1470 for `OverrideTree`) so it stays in the set without shadowing normal animation
+    /// lookups (`FindTreeNameForClip` 0x00A5E730 skips `isOverrideTree`).
+    pub fn add_override(&mut self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let added = added_name(name);
+        if let Some(pos) = self.entries.iter().position(|e| e.name == added) {
+            if !self.entries[pos].is_override_tree {
+                self.entries_mut()[pos].is_override_tree = true;
+                self.restamp();
+            }
+        } else {
+            self.entries_mut().push(TreeEntry {
+                name: added.to_owned(),
+                is_override_tree: true,
+            });
+            self.restamp();
+        }
     }
 
     /// `ApplyAnimationTree`'s effect on the set (see [`APPLY`]), and the row it plays again, if any, for the caller to
@@ -129,7 +168,14 @@ impl TreeSet {
         match kind {
             APPLY | APPLY_FIRST => {
                 let added = added_name(name);
-                if !self.names.iter().any(|n| n == added) {
+                if let Some(pos) = self.entries.iter().position(|e| e.name == added) {
+                    // `AnimBase::AddTree` (0x00A61B10) always writes `record->isOverrideTree = (flags >> 4) & 1`,
+                    // and `ApplyAnimationTree` passes `0x0f` (bit 4 clear).
+                    if self.entries[pos].is_override_tree {
+                        self.entries_mut()[pos].is_override_tree = false;
+                        self.restamp();
+                    }
+                } else {
                     self.add(added);
                 }
                 if kind == APPLY_FIRST {
@@ -138,14 +184,16 @@ impl TreeSet {
                 None
             }
             REMOVE => {
-                // GetClipRootTreeName starts empty and uses a case-sensitive comparison
-                // with the requested name after its .anb extension is stripped.
+                // GetClipRootTreeName -> FindTreeNameForClip (0x00A5E730) skips `isOverrideTree` entries and compares
+                // case-sensitively with the requested name after its `.anb` extension is stripped.
                 let replay = playing.and_then(|p| {
-                    let root = self.names().find(|t| (p.has)(t, p.row)).unwrap_or_default();
+                    let root = self.playable_names().find(|t| (p.has)(t, p.row)).unwrap_or_default();
                     (root == bare(name)).then_some(if p.loops { p.row } else { 1 })
                 });
-                if let Some(at) = self.index_of(name) {
-                    self.names_mut().remove(at);
+                // `AnimBase::RemoveTree` (0x00A62030) strips `.anb`, `.cub`, or `.dlb` and matches case-sensitively.
+                let removed = added_name(name);
+                if let Some(at) = self.entries.iter().position(|e| e.name == removed) {
+                    self.entries_mut().remove(at);
                     self.restamp();
                 }
                 replay
@@ -155,7 +203,16 @@ impl TreeSet {
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().map(String::as_str)
+        self.entries.iter().map(|e| e.name.as_str())
+    }
+
+    /// Trees eligible for unnamed clip resolution (`AnimBase::FindTreeNameForClip` 0x00A5E730): every tree in priority
+    /// order except `OverrideTree` entries (`flags & 0x10`).
+    pub fn playable_names(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .filter(|e| !e.is_override_tree)
+            .map(|e| e.name.as_str())
     }
 
     pub fn index_of(&self, name: &str) -> Option<usize> {
@@ -163,7 +220,9 @@ impl TreeSet {
         if name.is_empty() {
             return None;
         }
-        self.names.iter().position(|n| bare(n).eq_ignore_ascii_case(name))
+        self.entries
+            .iter()
+            .position(|e| bare(&e.name).eq_ignore_ascii_case(name))
     }
 
     /// `AnimBase::FindTreeIndex` (0x00A5E150): where the tree is in the list, the name asked cut of an `.anb` that ends
@@ -171,7 +230,7 @@ impl TreeSet {
     /// with case, against the names as the list holds them (`AddTree` has cut their extensions).
     fn find_tree_index(&self, name: &str) -> Option<usize> {
         let name = bare(name);
-        self.names.iter().position(|n| n == name)
+        self.entries.iter().position(|e| e.name == name)
     }
 
     /// `AnimBase::SwapTreesIfOutOfOrder` (0x00A5E090): where both trees are in the set and `second` is before `first`,
@@ -182,7 +241,7 @@ impl TreeSet {
         if let (Some(a), Some(b)) = (self.find_tree_index(first), self.find_tree_index(second))
             && b < a
         {
-            self.names_mut().swap(a, b);
+            self.entries_mut().swap(a, b);
             self.restamp();
         }
     }
@@ -219,7 +278,7 @@ impl TreeSet {
             return;
         };
         let destination = if to == LAST {
-            self.names.len() - 1
+            self.entries.len() - 1
         } else if let Ok(index) = usize::try_from(to) {
             index
         } else {
@@ -231,17 +290,19 @@ impl TreeSet {
     }
 
     fn relocate(&mut self, from: usize, to: usize) {
-        let names = self.names_mut();
-        let tree = names.remove(from);
-        names.insert(to.min(names.len()), tree);
+        let entries = self.entries_mut();
+        let tree = entries.remove(from);
+        entries.insert(to.min(entries.len()), tree);
         self.restamp();
     }
 
-    /// `AnimBase::FindNodeByAnimationId` (0x00A5E500): the node the first tree of the list, from index 0, holds for the
-    /// animation row, `node` answering for one tree (the tree found by its name in the set's map at +0x38, 0x00A5E5C7,
-    /// and its id map at +4 asked for the row, `Core::MapFindValue` 0x005D0AB0 at 0x00A5E620). A tree with no node for
-    /// the row passes on to the next (0x00A5E62F); none where no tree has one, and none for row 0, which asks no tree
-    /// (0x00A5E533).
+    /// `AnimBase::FindNodeByAnimationId` (0x00A5E500): the node the first tree of the list, from index 0, holds for
+    /// the animation row, `node` answering for one tree (the tree found by its name in the set's map at +0x38,
+    /// 0x00A5E5C7, and its id map at +4 asked for the row, `Core::MapFindValue` 0x005D0AB0 at 0x00A5E620). A tree with
+    /// no node for the row passes on to the next (0x00A5E62F); none where no tree has one, and none for row 0, which
+    /// asks no tree (0x00A5E533). Every tree of the list is asked, an override tree as any other: the walk tests the
+    /// record's id map alone, and `isOverrideTree` is read by `FindTreeNameForClip` (0x00A5E730) only
+    /// ([`Self::playable_names`]).
     pub fn find_node_by_animation_id<T>(&self, row: i32, node: impl Fn(&str, i32) -> Option<T>) -> Option<T> {
         if row == 0 {
             return None;
@@ -249,12 +310,13 @@ impl TreeSet {
         self.names().find_map(|tree| node(tree, row))
     }
 
-    /// The facade's query: `ask` of the tree named, or, with no name, of each tree in order until one answers.
+    /// The facade's query: `ask` of the tree named, or, with no name, of each non-override tree in order until one
+    /// answers (`AnimBase::FindTreeNameForClip` 0x00A5E730 skips `isOverrideTree`).
     pub fn ask<T>(&self, tree: &str, ask: impl Fn(&str) -> Option<T>) -> Option<T> {
         if tree.is_empty() {
-            self.names().find_map(ask)
+            self.playable_names().find_map(ask)
         } else {
-            self.index_of(tree).and_then(|i| ask(&self.names[i]))
+            self.index_of(tree).and_then(|i| ask(&self.entries[i].name))
         }
     }
 }

@@ -309,18 +309,27 @@ fn a_no_voice_lines_continue_waits_for_its_click() {
     assert!(!s.mode.is_playing(), "the continue goes on to no line");
 }
 
-/// When the player skips, the dialogue mode shall immediately offer the line's replies, and take a lone continue at the
-/// next update. [HandleMessage_SkipDialogMessage 0x0068DC10: 0x0068DCE6]
+/// When the player skips, the dialogue mode shall immediately offer the line's replies, and take a lone continue
+/// synchronously inside the skip call (never waiting for the next update). [HandleMessage_SkipDialogMessage 0x0068DC10:
+/// 0x0068DCE6, 0x0068DD89]
 #[test]
 fn a_skip_offers_the_replies_at_once_and_takes_a_continue() {
+    // Worded reply: offered immediately inside skip, staying on line 0.
+    let worded = vec![Some(npc(10, &[1])), Some(reply(11, &[2])), Some(npc(12, &[]))];
+    let mut s = Stage::new(file(worded, &[0]));
+    s.begin();
+    s.voice(Some(5.0));
+    s.skip();
+    assert!(s.mode.offered(), "worded reply offered in the call");
+    assert_eq!(s.mode.shown_line(), Some(0));
+
+    // Lone empty continue: offered and taken synchronously inside skip, advancing to line 2 immediately.
     let lines = vec![Some(npc(10, &[1])), Some(reply(0, &[2])), Some(npc(12, &[]))];
     let mut s = Stage::new(file(lines, &[0]));
     s.begin();
     s.voice(Some(5.0));
     s.skip();
-    assert!(s.mode.offered(), "in the call");
-    s.update(0.0);
-    assert_eq!(s.mode.shown_line(), Some(2));
+    assert_eq!(s.mode.shown_line(), Some(2), "continue taken synchronously in skip");
 }
 
 /// Once the dialogue mode is finished, the dialogue mode shall refuse any reply chosen, a worded one in range included.
@@ -336,9 +345,123 @@ fn a_finished_dialogue_refuses_a_reply_chosen() {
     s.update(0.0);
     assert!(!s.mode.is_playing());
     assert!(matches!(
-        s.mode.select(&s.library, false, 0),
+        s.mode
+            .select(&s.library, s.world.mode_states().dialog.finished, false, 0),
         Err(SelectReplyError::NoConversation)
     ));
+}
+
+/// When `dialog.finished` is set while the conversation is still held until `Leave` (e.g. a bark's
+/// `AbortConversation`), `select`, `skip`, and `update` shall do nothing on the aborted dialogue.
+/// [HandleMessage_SelectResponseMessage 0x0068D050; HandleMessage_SkipDialogMessage 0x0068DC10; Update 0x0068DDD0]
+#[test]
+fn an_aborted_dialogue_with_finished_set_ignores_select_skip_and_update() {
+    use crate::conversation::dialogue_mode::SkipDialog;
+    let lines = vec![Some(npc(10, &[1])), Some(reply(0, &[2])), Some(npc(12, &[]))];
+    let mut s = Stage::new(file(lines, &[0]));
+    s.begin();
+    s.voice(Some(5.0));
+    s.world.mode_states_mut().dialog.finished = true;
+
+    assert!(s.mode.is_playing(), "conversation stays held until Leave");
+    assert_eq!(
+        s.mode
+            .select(&s.library, s.world.mode_states().dialog.finished, false, 0),
+        Err(SelectReplyError::NoConversation)
+    );
+    let skipped = s.with(|mode, barks, talk| mode.skip(talk, barks, None));
+    assert_eq!(skipped, SkipDialog::Ignored);
+    // The mode's update alone: the controller's update at the next frame's head leaves a finished mode, its screen
+    // with it.
+    s.with(|mode, barks, talk| mode.update(talk, barks, 10.0, 10.0, Default::default(), false));
+    assert_eq!(
+        s.mode.shown_line(),
+        Some(0),
+        "update does not advance or offer on finished dialog"
+    );
+    assert!(!s.mode.offered());
+}
+
+/// Passed-over chains: when a shown line's continue walks through a passed-over node (setting `lineTimer = 0.0`) into
+/// another passed-over node that offers worded replies, replies are immediately offered and selectable despite
+/// `lineTimer == 0.0`; and if a later `offer_shown` finds those replies unavailable (`ReplyOffer::PassedOn`), it
+/// advances through `Advance(first)` instead of stalling. [OfferReplies 0x007F1A40; ShowResponses 0x00690B70;
+/// HandleMessage_SelectResponseMessage 0x0068D050]
+#[test]
+fn passed_over_chain_offers_immediately_and_advances_on_passed_on() {
+    let make_lines = || {
+        let mut pass_a = npc(0, &[3]);
+        pass_a.skip = true;
+        let mut pass_b = npc(0, &[5, 6]);
+        pass_b.skip = true;
+        let mut conditional_worded = reply(20, &[7]);
+        conditional_worded.condition = script("show_worded");
+        vec![
+            Some(npc(10, &[1])),      // 0: shown line
+            Some(reply(0, &[2])),     // 1: empty continue -> pass_a
+            Some(pass_a),             // 2: passed over -> empty reply 3 -> pass_b (calls passed_on, timer = 0.0)
+            Some(reply(0, &[4])),     // 3: empty continue -> pass_b
+            Some(pass_b),             // 4: passed over -> conditional worded 5, empty continue 6
+            Some(conditional_worded), // 5: worded reply gated by script
+            Some(reply(0, &[7])),     // 6: empty continue -> line 7
+            Some(npc(12, &[])),       // 7: next shown line
+        ]
+    };
+
+    // Case 1: immediately selectable on the frame passed_on() left lineTimer == 0.0.
+    let mut s = Stage::new(file(make_lines(), &[0]));
+    s.book.returns.insert("show_worded", 1);
+    s.begin();
+    s.voice(None);
+    s.update(1.0);
+    s.skip();
+    assert_eq!(s.mode.shown_line(), Some(0));
+    assert_eq!(s.mode.replies(), [Reply::Line(5)]);
+    assert!(s.mode.offered(), "replies offered immediately despite lineTimer == 0.0");
+    assert!(!s.mode.cut_holds_replies());
+    assert!(s.select(0), "reply selectable immediately while lineTimer == 0.0");
+    s.update(0.0);
+    assert_eq!(s.mode.shown_line(), Some(7));
+
+    // Case 2: if the worded reply becomes unavailable before lineTimer == 0.0 ticks, offer_shown
+    // handles ReplyOffer::PassedOn(Some(6)) by advancing to line 7 instead of softlocking.
+    let mut s = Stage::new(file(make_lines(), &[0]));
+    s.book.returns.insert("show_worded", 1);
+    s.begin();
+    s.voice(None);
+    s.update(1.0);
+    s.skip();
+    assert_eq!(s.mode.replies(), [Reply::Line(5)]);
+    s.book.returns.insert("show_worded", 0);
+    s.update(0.1);
+    assert_eq!(
+        s.mode.shown_line(),
+        Some(7),
+        "offer_shown advances through ReplyOffer::PassedOn instead of softlocking"
+    );
+}
+
+/// `GameModeDialog::continueWaitsForClick` (+0x1B4) is written by `ShowResponses` (0x00690B70) from `OfferReplies`'s
+/// `npc_line` NoVOIngame when offering a lone continue, and cleared when offering worded replies or for a line cut that
+/// does not wait on its voice.
+#[test]
+fn continue_waits_for_click_follows_show_responses_not_shown_line() {
+    let mut shown_no_vo = npc(10, &[1, 2]);
+    shown_no_vo.no_vo_in_game = true;
+    let lines = vec![Some(shown_no_vo), Some(reply(11, &[])), Some(reply(12, &[]))];
+    let mut s = Stage::new(file(lines, &[0]));
+    s.begin();
+    assert!(
+        !s.mode.continue_waits_for_click(false),
+        "cleared by PlayLine's empty ShowResponses"
+    );
+    s.voice(None);
+    s.update(1.0);
+    assert_eq!(s.mode.replies(), [Reply::Line(1), Reply::Line(2)]);
+    assert!(
+        !s.mode.continue_waits_for_click(false),
+        "worded replies keep continueWaitsForClick false even when shown_line has NoVOIngame"
+    );
 }
 
 // ---- How a reply reads.

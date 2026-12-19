@@ -246,16 +246,28 @@ fn a_line_cuts_timer_and_finish() {
     };
     let mut waits = play_line(cut(true));
     assert!((waits.line_length() - 5.0).abs() < 1e-6);
-    assert!(!waits.shows_continue());
-    // PlayUntilVo with a NoVOIngame line: 1.0, and the "(Continue.)" shown.
+    assert!(!waits.player.skipped_to_end());
+    assert!(!paragon_core::conversation::line_rules::continue_waits_for_click(
+        waits.no_voice,
+        Some(waits.cut.play_until_vo_completes),
+    ));
+    // PlayUntilVo with a NoVOIngame line: 1.0, and "(Continue.)" waits without marking the player skipped.
     waits.no_voice = true;
     assert!((waits.line_length() - 1.0).abs() < 1e-6);
-    assert!(waits.shows_continue());
+    assert!(!waits.player.skipped_to_end());
+    assert!(paragon_core::conversation::line_rules::continue_waits_for_click(
+        waits.no_voice,
+        Some(waits.cut.play_until_vo_completes),
+    ));
     // Not waiting on its voice: the run time, whatever the line.
     let mut runs_on = play_line(cut(false));
     runs_on.no_voice = true;
     assert!((runs_on.line_length() - 5.0).abs() < 1e-6);
-    assert!(!runs_on.shows_continue());
+    assert!(!runs_on.player.skipped_to_end());
+    assert!(!paragon_core::conversation::line_rules::continue_waits_for_click(
+        runs_on.no_voice,
+        Some(runs_on.cut.play_until_vo_completes),
+    ));
     // Finished: ended, and a PlayUntilVo cut also with no line speaking.
     assert!(!waits.finished(false));
     for _ in 0..3 {
@@ -469,7 +481,7 @@ fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
     assert!(playing.player.is_over() && !playing.player.played_through());
     let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
         playing.player.played_through(),
-        playing.shows_continue(),
+        playing.player.skipped_to_end(),
     );
     assert!(stop.stop_voice && stop.cancel_fade);
 }
@@ -519,4 +531,42 @@ fn a_jump_stops_the_cut_voice_inside_the_player_update() {
         playing.update(0.1, &mut world);
     }
     assert_eq!(world.ecs().resource::<Messages<crate::audio::Hush>>().len(), 1);
+}
+
+/// `ActionSpeakLine` (0x007DC0D0) and `ActionAnimateFace` (0x007DD1B0) both read field 5564 (`faHeadMove`) as a
+/// three-level facial layer (0 = face, 1 = face + head, 2 = mouthBase), never truncated to a boolean.
+#[test]
+fn face_level_preserves_mouth_base_layer_for_speak_and_animate_face() {
+    use paragon_formats::cutscene::AnimateFace;
+    for level in [0_u8, 1, 2] {
+        let speak = timed(
+            Kind::SpeakLine(SpeakLine {
+                text: Some(LocalisedString {
+                    strref: 10,
+                    text: String::new(),
+                }),
+                face_level: level,
+                ..blank_line()
+            }),
+            0.0,
+            1.0,
+        );
+        let animate = timed(
+            Kind::AnimateFace(AnimateFace {
+                text: Some(LocalisedString {
+                    strref: 10,
+                    text: String::new(),
+                }),
+                face_level: level,
+            }),
+            0.0,
+            1.0,
+        );
+        assert_eq!(playing::face_level(&speak), i32::from(level));
+        assert_eq!(playing::face_level(&animate), i32::from(level));
+        let mut playing = play(cut_of(2.0, vec![acting(vec![speak])]));
+        playing.start_actions(true, 0.0, 0.0);
+        assert_eq!(playing.line_starts.len(), 1);
+        assert_eq!(playing.line_starts[0].face_level, i32::from(level));
+    }
 }

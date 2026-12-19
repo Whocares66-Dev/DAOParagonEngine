@@ -128,7 +128,29 @@ fn action_headtracking_0x007d0d00_target_is_the_named_other_actor() {
         playing.stepped = 1.0;
         let tracks = playing.headtracks();
         assert_eq!((tracks[0].0, tracks[0].2), (a, None), "{none}");
+        assert_eq!(tracks[0].1.target_position, None, "{none}");
     }
+}
+
+/// `ActionHeadtracking::Update` (0x007D0D00 -> `Actor::GetModelPlacement` 0x007D07A0 -> `Actor::GetPosition`
+/// 0x007CDD30): when the target actor exists in the cut without a drawn entity (e.g. a camera or empty point actor),
+/// `headtracks` still reports its world position (or `Vec3::ZERO` if unpositioned) instead of resetting to neutral.
+#[test]
+fn action_headtracking_0x007d0d00_keeps_position_for_empty_target_actor() {
+    let (mut playing, a, _) = head_tracking_cut(8);
+    playing.stepped = 1.0;
+    playing.actors[1].entity = None;
+    playing.actors[1].position = Some(paragon_core::math::Vec3::new(3.0, 4.0, 5.0));
+    let tracks = playing.headtracks();
+    assert_eq!((tracks[0].0, tracks[0].2), (a, None));
+    assert_eq!(
+        tracks[0].1.target_position,
+        Some(paragon_core::math::Vec3::new(3.0, 4.0, 5.0))
+    );
+
+    playing.actors[1].position = None;
+    let tracks = playing.headtracks();
+    assert_eq!(tracks[0].1.target_position, Some(paragon_core::math::Vec3::ZERO));
 }
 
 /// 0x007D0D48-0x007D0D56: the look-at's turn-speed multiplier is the action's speed (+0x2C), read from it.

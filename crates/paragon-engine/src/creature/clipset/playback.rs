@@ -42,7 +42,11 @@ impl ClipSet {
         restart: bool,
     ) -> &'p mut ActiveAnimation {
         if row != MOVEMENT_ANIMATION {
-            self.release_movement_leaves(player, node, blend);
+            if self.movement.enabled {
+                self.fade_movement_tree(blend);
+            } else {
+                self.release_movement_leaves(player, node, blend);
+            }
         }
         self.next.clear();
         self.play_node_leaving(player, row, node, blend, blend, restart)
@@ -105,6 +109,9 @@ impl ClipSet {
         // locomotion leaves together via `StopClipGroup` (`StopLeafClips` 0x00A69AA0).
         let restart = rows.play(idle.row, self.table_ref());
         self.next.clear();
+        if self.movement.enabled {
+            self.fade_movement_tree(blend);
+        }
         let active = self.play_node_leaving(player, idle.row, pause, blend, blend, restart);
         rows.set_next(idle.next);
         Some(active)
@@ -165,7 +172,11 @@ impl ClipSet {
             LeftFade::Tree => blend,
             LeftFade::Animation => Duration::from_secs_f32(1.0 / LEFT_ANIMATION_RATE),
         };
-        self.release_movement_leaves(player, node, left);
+        if self.movement.enabled {
+            self.activate_transition_group(self.movement.combat, blend);
+        } else {
+            self.release_movement_leaves(player, node, left);
+        }
         self.next.clear();
         self.play_node_leaving(player, MOVEMENT_ANIMATION, node, blend, left, true)
     }
@@ -195,8 +206,10 @@ impl ClipSet {
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
         // (0x00A5F9C0: `SetWeightById(previous, 0, blend)`, the node's own `SetLinear(1, blend)`).
+        // When hierarchical movement blending owns `old`, the tree/motion group fades all leaves uniformly together.
         if let Some(old) = self.main.replace(node)
             && old != node
+            && !(self.movement.enabled && self.movement_leaves.contains(&old))
         {
             self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
@@ -216,9 +229,10 @@ impl ClipSet {
     }
 
     /// `AnimBase::PlayAnimationById` (0x00A5E670) for a clip played beside the main one (an animation request,
-    /// `CCObject::UpdateMovement` 0x00697C90): started at weight 0, rising to 1 over `blend` (the node's
-    /// `WeightTween::SetLinear` 0x00815130 from a tween begun at 0). Its root motion's start with the byte set is
-    /// core's [`begin_root_motion`](paragon_core::animation::play::begin_root_motion), which the caller asks.
+    /// `CCObject::UpdateMovement` 0x00697C90): rises to 1 over `blend` from its existing tween weight (or 0 when first
+    /// played), matching `ModelAnimationTree::PlayNode` (0x00813D70) + `WeightTween::SetLinear` (0x00815130). Its root
+    /// motion's start with the byte set is core's
+    /// [`begin_root_motion`](paragon_core::animation::play::begin_root_motion), which the caller asks.
     pub fn play_beside<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
@@ -226,16 +240,25 @@ impl ClipSet {
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
         self.releasing.retain(|&n| n != node);
-        let mut tween = WeightTween::at(0.0);
+        let tween = self
+            .tweens
+            .entry(node)
+            .or_insert_with(|| WeightTween::at(WeightTween::START));
         tween.set_linear(1.0, blend);
-        self.tweens.insert(node, tween);
+        let start_weight = tween.weight();
         let active = player.start(node);
-        active.set_weight(0.0);
+        active.set_weight(start_weight);
         active
     }
 
     pub(crate) fn overlays(&self) -> &[(AnimationNodeIndex, i32)] {
         &self.overlays
+    }
+
+    /// Registers a non-looping beside/request clip so `finish_overlays` cleans it up once finished.
+    pub(crate) fn track_overlay(&mut self, node: AnimationNodeIndex, row: i32) {
+        self.overlays.retain(|&(n, _)| n != node);
+        self.overlays.push((node, row));
     }
 
     pub(crate) fn play_overlay(

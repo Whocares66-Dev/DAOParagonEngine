@@ -48,7 +48,7 @@ pub(crate) use advance::{event_row, finish_world_clips};
 pub use playback::stop_animation;
 pub use rows::{Rows, RowsMut, rows_holder, rows_in};
 pub(crate) use rows::{put_rows, take_rows};
-pub(crate) use weights::{apply_override, expire};
+pub(crate) use weights::{apply_override, expire, sync_overrides_mix};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -87,6 +87,30 @@ impl Next {
     }
 }
 
+/// Hierarchical blend weights driven onto a creature's Bevy `MovementTreeGroups` (`AnimationNodeType::Blend`) each
+/// frame. Inactive for headless unit tests without a `MovementGraph`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MovementBlend {
+    /// Whether this clip set is driving a hierarchical `MovementGraph` (false in flat unit tests).
+    pub(crate) enabled: bool,
+    /// Active movement tree (`false` = exploring, `true` = combat).
+    pub(crate) combat: bool,
+    /// Root weight tween of the active movement tree (`MovementTree` / `CombatMoveTree`).
+    pub(crate) tree_weight: WeightTween,
+    /// `Motion` blend group weight tween under the movement tree root.
+    pub(crate) motion_weight: WeightTween,
+    /// `Transition` blend group weight tween under the movement tree root.
+    pub(crate) transition_weight: WeightTween,
+    /// Live group weights synced from `MoveTweens`: `(walk, run, walk_forward, walk_backward)`.
+    pub(crate) group_weights: (f32, f32, f32, f32),
+    /// Active movement leaf weights `(node, local_leaf_weight)` driven directly on `AnimationPlayer`.
+    pub(crate) leaf_weights: Vec<(AnimationNodeIndex, f32)>,
+    /// Waiting for `tree_weight` to reach 0 so `DeactivateWhenFaded` (0x00A69DF0) stops leaves.
+    pub(crate) deactivating: bool,
+    /// Waiting for `motion_weight` to reach 0 during a transition so motion leaves stop cleanly.
+    pub(crate) motion_deactivating: bool,
+}
+
 /// A creature's clip set; on the entity of its [`AnimationPlayer`](bevy::animation::AnimationPlayer). Put on a drawing, it brings its body's rows to the
 /// drawing's object ([`ClipSet::bodied`]); taken off, it takes them away ([`ClipSet::unbodied`]).
 #[derive(Component, Default, Clone, Debug)]
@@ -106,6 +130,8 @@ pub struct ClipSet {
     next: Vec<Next>,
     /// The movement tree's leaves, kept across frames in which the controller is throttled.
     shares: Vec<weights::MovementShare>,
+    /// Hierarchical movement blend-tree state when driven via `Performer::movement`.
+    movement: MovementBlend,
     /// The locomotion loop leaves currently driven by the movement controller (walk, run, run leans, and combat strafe
     /// leaves), so a non-movement play (`DIE`, `PAUSE`, attacks, casts) or `HardStop` (`StopLeafClips` 0x00A69AA0) can
     /// fade or stop every active companion leaf together.

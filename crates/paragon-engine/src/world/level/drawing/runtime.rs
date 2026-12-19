@@ -1,6 +1,6 @@
 //! Draws objects and standalone models that enter a level after load.
 
-use super::{DrawAssets, DrawBatch, object_lighting};
+use super::{DrawAssets, DrawBatch, ambient_override, object_lighting, prop_light};
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
 use crate::scripting::objects::Drawings;
@@ -40,8 +40,19 @@ fn corpse_appearance(placeable: Option<&paragon_core::world::objects::placeable:
     placeable?.container.decayed_appearance()
 }
 
+/// Whether drawing a placeable's model is its model's load, which calls `CCPlaceable::OnModelReady` (0x00751FB0) back:
+/// not for one whose model was made ready already (`loadFinished`, +0x6D4, [`Placeable::load_finished`]). The exe makes
+/// a model ready once, as the area list loads (`CSAreaList::LoadAreas` 0x006FABB0) or as the object is made, and a
+/// change of the area shown within the list (`GameModeLoading::UpdateLightLoading` 0x006C8420) loads nothing; here a
+/// kept area's placeables are drawn again each time it is shown, and making them ready again would set each one's
+/// state at once over a change its area's load scripts began. One still to be made ready is one made since
+/// (`CreateObject`), or a body bag whose corpse has decayed: its readiness also clears the mark of having no model.
+fn model_ready_due(placeable: Option<&Placeable>) -> bool {
+    placeable.is_none_or(|placeable| !placeable.load_finished())
+}
+
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
-/// a body bag): each drawn where the script world has it, with its clips, once.
+/// a body bag), and those of a kept area shown again: each drawn where the script world has it, with its clips, once.
 pub fn draw_made(
     install: Option<Res<Install>>,
     mut tried: Local<TriedModels>,
@@ -163,6 +174,7 @@ pub fn draw_made(
             active: w.activity(id).is_some_and(|a| a.active),
             creature,
             model: model.map(str::to_owned),
+            model_ready_due: !creature && model_ready_due(w.placeable(id)),
             rooms: w.placeable(id).map(|p| (p.rooms.room_1, p.rooms.room_2)),
             look: creature.then(|| creature_look(install, w, id)).flatten(),
         });
@@ -226,6 +238,7 @@ pub fn draw_made(
             active,
             creature,
             model,
+            model_ready_due,
             rooms,
             look,
         } in made.drain(..)
@@ -243,7 +256,9 @@ pub fn draw_made(
             } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
                 d.draw_placeable_into(entity, &template, transform, &model, rooms);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
-                modelled.push(id);
+                if model_ready_due {
+                    modelled.push(id);
+                }
             } else {
                 // Drawn as nothing, but known, so as not to be tried again.
                 d.place_into(entity, format!("placeable {template}"), transform);
@@ -304,6 +319,8 @@ struct MadeObject {
     active: bool,
     creature: bool,
     model: Option<String>,
+    /// Whether drawing its model makes the model ready ([`model_ready_due`]).
+    model_ready_due: bool,
     rooms: Option<(i32, i32)>,
     look: Option<paragon_assets::Look>,
 }
@@ -341,6 +358,7 @@ pub fn draw_models(
     light: Res<AreaLight>,
     look: Res<AreaLook>,
     level_lights: Option<Res<LevelLights>>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut assets: DrawAssets,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     added: Query<(Entity, &DrawModel), Added<DrawModel>>,
@@ -352,8 +370,10 @@ pub fn draw_models(
     lighting.refresh(level_lights.as_deref());
     let (lamps, probes) = lighting.take();
     let mut loader = assets.loader_with_lights(&install.0, &definitions.0, &defaults, *look, lamps, probes);
+    let overridden = ambient_override(settings.as_deref(), &light);
     for (entity, drawn) in &added {
-        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None);
+        let prop = prop_light(&mut loader, &drawn.model, overridden);
+        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None, prop);
         let mut own = Assembly {
             skip_vfx_meshes: true,
             ..Assembly::default()
@@ -422,10 +442,41 @@ fn made_rotation(creature: bool, object: &Object, place: &Place, placeable: Opti
 
 #[cfg(test)]
 mod tests {
-    use super::made_rotation;
+    use super::{made_rotation, model_ready_due};
     use bevy::prelude::Quat;
     use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
+    use paragon_core::world::objects::placeables::on_model_ready;
     use paragon_core::world::{World as RulesWorld, state::object::ObjectType};
+
+    /// `CCPlaceable::OnModelReady` (0x00751FB0) is called once for a model's load: a placeable as made, with no model
+    /// marked (a body bag), is due it when its model is drawn; a model that failed to load leaves it due; once made
+    /// ready it is marked as having a model and is not due again, however often its area is shown.
+    #[test]
+    fn on_model_ready_0x00751fb0_is_due_once_for_a_placeable_drawn_again() {
+        let dir = std::env::temp_dir().join(format!("paragon-made-fixtures-{}", std::process::id()));
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        let mut world = RulesWorld::default();
+        let area = world.add(ObjectType::Area, "yard", "", 0, CoreVec3::ZERO);
+        let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, CoreVec3::ZERO);
+        world.placeable_mut(bag).expect("a placeable's part").no_model = true;
+        assert!(model_ready_due(world.placeable(bag)));
+
+        let ready = |world: &mut RulesWorld, failed| {
+            crate::scripting::install_data::with_install_data(world, &install, |f| {
+                on_model_ready(&mut f.game, bag, failed);
+            });
+        };
+        ready(&mut world, true);
+        assert!(model_ready_due(world.placeable(bag)));
+        assert!(world.placeable(bag).unwrap().no_model);
+
+        ready(&mut world, false);
+        assert!(!model_ready_due(world.placeable(bag)));
+        assert!(!world.placeable(bag).unwrap().no_model);
+
+        // An object with no placeable's part has nothing marked: drawing a model for it is its load.
+        assert!(model_ready_due(None));
+    }
 
     #[test]
     fn draw_made_preserves_placeable_pitch_and_roll_while_keeping_creatures_level() {

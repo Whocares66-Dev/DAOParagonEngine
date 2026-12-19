@@ -170,11 +170,16 @@ pub struct CutHidden;
 #[derive(Component)]
 pub(crate) struct Released;
 
-/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start and the
-/// look-at multiplier it sets on its first frame (5621). Its realign flags (5628, 5629) change only the look-at's
-/// offset (+0x110, 0x007D0850), taken as no turn (lookat.rs).
+/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start, the
+/// look-at multiplier it sets on its first frame (5621), and the target actor's world position (game coordinates)
+/// when `FindActorById` resolves a non-self target (`ActionHeadtracking::Update` 0x007D0D00 -> `GetModelPlacement`
+/// 0x007D07A0 -> `Actor::GetPosition` 0x007CDD30, zero when unpositioned). Its realign flags (5628, 5629) change
+/// only the look-at's offset (+0x110, 0x007D0850), taken as no turn (lookat.rs).
 #[derive(Clone, Copy, Debug)]
 pub struct Headtrack {
     pub start: f32,
     pub speed: f32,
+    /// Target actor position for `SetTargetPosition(1, &pos)` when the target has no eye-hooked entity (empty,
+    /// camera, or unmapped point actors); `None` when the target is self, `-1`, or absent (`SetTargetPosition(0, 0)`).
+    pub target_position: Option<paragon_core::math::Vec3>,
 }

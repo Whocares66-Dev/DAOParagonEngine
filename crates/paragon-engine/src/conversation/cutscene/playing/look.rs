@@ -6,8 +6,9 @@ use paragon_formats::cutscene::Kind;
 
 impl Playing {
     /// The head tracking live at t, by the entity that draws each actor that has one (the latest begun): the action
-    /// ([`Headtrack`]: its start and speed, core's reading of 5621, DAOLib #245), and the
-    /// entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).
+    /// ([`Headtrack`]: its start, speed from field 5621, and target position for non-self targets resolved by
+    /// `FindActorById` 0x007D0470), and the entity of the target actor when it is drawn (none for an empty/null-model
+    /// target actor whose position is still carried on [`Headtrack::target_position`], or for self/`-1`/missing).
     pub fn headtracks(&self) -> Vec<(Entity, Headtrack, Option<Entity>)> {
         let t = self.stepped;
         self.cut
@@ -26,13 +27,16 @@ impl Playing {
                     .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
                 // -1 for none finds no actor: one of id -1 is dropped as the cut is made (`AddActor` 0x007E0D20).
                 let id = look.target.cast_unsigned();
-                let target = (id != actor.id)
+                let target_index = (id != actor.id)
                     .then_some(id)
-                    .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
-                    .and_then(|i| self.actors[i].entity);
+                    .and_then(|id| self.cut.actors.iter().position(|a| a.id == id));
+                let target = target_index.and_then(|i| self.actors[i].entity);
+                let target_position =
+                    target_index.map(|i| self.actors[i].position.unwrap_or(paragon_core::math::Vec3::ZERO));
                 let track = Headtrack {
                     start: x.start,
                     speed: look.speed,
+                    target_position,
                 };
                 Some((entity, track, target))
             })

@@ -4,17 +4,36 @@ use paragon_formats::character;
 
 use super::morph::HeroMorphs;
 
+/// The heraldry row for an inventory slot (`CAppearance::SetSlotHeraldry` 0x00747D90 / `SetItemHeraldry`
+/// 0x0065D7D0): the appearance slot's stored heraldry byte when written, else the item's own heraldry.
+pub fn slot_heraldry(
+    slot_looks: Option<&paragon_core::animation::character::SlotLooks>,
+    slot: i32,
+    item_heraldry: i32,
+) -> i32 {
+    let appearance_slot = usize::from(paragon_core::animation::character::slot_of_inventory_slot(slot));
+    slot_looks
+        .and_then(|looks| looks.heraldry.get(appearance_slot).copied().flatten())
+        .map_or(item_heraldry, i32::from)
+}
+
 /// What a creature wears as its looks take it, from the item objects (CCCreature::OnItemEquipped 0x006C16E0 ->
 /// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation,
 /// material and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the
 /// engine made has no template.
 pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<LookItem> {
-    worn_items_from_parts(world.holdings(creature), |id| Some((world.get(id)?, world.item(id)?)))
+    worn_items_with_looks(
+        world.holdings(creature),
+        world.creature(creature).map(|c| &c.slot_looks),
+        |id| Some((world.get(id)?, world.item(id)?)),
+    )
 }
 
-/// Typed-ECS counterpart to [`worn_items`] so systems can collect equipped look items without borrowing `&World`.
-pub fn worn_items_from_parts<'a>(
+/// Typed-ECS counterpart to [`worn_items`] that overlays `CreatureData::slot_looks` heraldry
+/// (`CAppearance::SetSlotHeraldry` 0x00747D90) over each equipped item's own heraldry.
+pub fn worn_items_with_looks<'a>(
     holdings: Option<&paragon_core::game::items::list_item_location::Holdings>,
+    slot_looks: Option<&paragon_core::animation::character::SlotLooks>,
     item_of: impl Fn(
         u32,
     ) -> Option<(
@@ -34,10 +53,23 @@ pub fn worn_items_from_parts<'a>(
             base_item: item.base_item,
             variation: item.variation,
             material: item.material,
-            heraldry: item.heraldry,
+            heraldry: slot_heraldry(slot_looks, slot, item.heraldry),
         })
     }));
     equipment
+}
+
+/// Typed-ECS counterpart to [`worn_items`] so systems can collect equipped look items without borrowing `&World`.
+pub fn worn_items_from_parts<'a>(
+    holdings: Option<&paragon_core::game::items::list_item_location::Holdings>,
+    item_of: impl Fn(
+        u32,
+    ) -> Option<(
+        &'a paragon_core::world::state::object::Object,
+        &'a paragon_core::game::items::ItemData,
+    )>,
+) -> Vec<LookItem> {
+    worn_items_with_looks(holdings, None, item_of)
 }
 
 /// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active
@@ -123,16 +155,20 @@ pub fn hero_look_from_parts(
             player_form,
             appearance,
             gender: paragon_core::world::creature::appearance::gender(Some(creature)),
-            // The hero's head morph: CharGen sliders' in-memory head first, else core's `hero_head_morph` (the
+            // The hero's head morph: CharGen sliders' in-memory head when in the hero's own form
+            // (`SetAppearanceType` 0x00674C80 clears `morphRef` on shapeshift), else core's `hero_head_morph` (the
             // creature's own named morph, e.g. `default_player.utc`'s `hf_lel000_leliana` in Leliana's Song, else the
             // save's embedded morph in its own appearance; none leaves the head to the model).
-            head_morph: morphs.and_then(HeroMorphs::made_head).unwrap_or_else(|| {
-                paragon_core::animation::character::hero_head_morph(
-                    player_form,
-                    morphs.and_then(HeroMorphs::embedded_morph),
-                    saved_morph_name(&creature.morph_name).map(str::to_owned),
-                )
-            }),
+            head_morph: morphs
+                .filter(|_| player_form)
+                .and_then(HeroMorphs::made_head)
+                .unwrap_or_else(|| {
+                    paragon_core::animation::character::hero_head_morph(
+                        player_form,
+                        morphs.and_then(HeroMorphs::embedded_morph),
+                        saved_morph_name(&creature.morph_name).map(str::to_owned),
+                    )
+                }),
             hair_color: 0,
             skin_tint: 0,
             eyes_color: 0,
@@ -184,4 +220,79 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
         head_rows: template.head_rows,
         equipment,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::game::combat::CreatureData;
+    use paragon_core::game::items::list_item_location::Holdings;
+    use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_OFFHAND};
+    use paragon_core::world::state::object::{Object, ObjectType};
+
+    /// `SetAppearanceType` (0x00674C80) clears `morphRef` when shapeshifted (`!player_form`), so an in-memory
+    /// CharGen `HeroMorphs::made_head` must only apply while `player_form` is true.
+    #[test]
+    fn hero_look_gates_made_head_on_player_form() {
+        let mut morphs = HeroMorphs::default();
+        morphs.make_head(Some((
+            paragon_assets::Morph {
+                parts: Vec::new(),
+                tints: Vec::new(),
+                meshes: Vec::new(),
+                bones: Vec::new(),
+                parameters: Vec::new(),
+            },
+            vec![1, 2, 3],
+        )));
+        let expected = morphs.made_head().expect("composed head name");
+        let creature = CreatureData {
+            original_appearance: Some(15),
+            ..CreatureData::default()
+        };
+
+        let normal = hero_look_from_parts(&creature, 15, Vec::new(), Some(&morphs)).expect("hero look");
+        assert!(normal.player_form);
+        assert_eq!(normal.head_morph, expected);
+
+        let shifted = hero_look_from_parts(&creature, 47, Vec::new(), Some(&morphs)).expect("shifted look");
+        assert!(!shifted.player_form);
+        assert!(
+            shifted.head_morph.is_empty(),
+            "shapeshifted hero must not attach CharGen made_head: {:?}",
+            shifted.head_morph
+        );
+    }
+
+    /// `worn_items_with_looks` reads `CreatureData::slot_looks.heraldry` (`CAppearance::SetSlotHeraldry` 0x00747D90)
+    /// over the equipped item's own heraldry, falling back to `item.heraldry` when the slot byte is unset.
+    #[test]
+    fn worn_items_with_looks_prefers_slot_looks_heraldry() {
+        let mut holdings = Holdings::default();
+        holdings.equipped.insert(SLOT_OFFHAND, 10);
+        let obj = Object {
+            id: 10,
+            kind: ObjectType::Item,
+            tag: "shield".into(),
+            resref: "gen_im_shd_lrg".into(),
+            list: String::new(),
+            name: Default::default(),
+            dialog: Default::default(),
+        };
+        let item = ItemData::of(&ItemTemplate {
+            base_item: 6,
+            variation: 2,
+            material: 50,
+            heraldry: 1,
+            ..Default::default()
+        });
+        let mut slot_looks = paragon_core::animation::character::SlotLooks::default();
+        let unset = worn_items_with_looks(Some(&holdings), Some(&slot_looks), |_| Some((&obj, &item)));
+        assert_eq!(unset[0].heraldry, 1);
+
+        let offhand_slot = usize::from(paragon_core::animation::character::slot_of_inventory_slot(SLOT_OFFHAND));
+        slot_looks.heraldry[offhand_slot] = Some(7);
+        let overridden = worn_items_with_looks(Some(&holdings), Some(&slot_looks), |_| Some((&obj, &item)));
+        assert_eq!(overridden[0].heraldry, 7);
+    }
 }

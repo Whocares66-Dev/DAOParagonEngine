@@ -451,11 +451,9 @@ fn update_head_part_visibility_0x006a6b90_shows_the_stump_and_hides_the_rest_whe
     let helmet = node("HelmetM1", Visibility::Inherited);
     let run = |app: &mut App, headless: bool| {
         app.world_mut()
-            .run_system_once(
-                move |children: Query<&Children>, names: Query<&Name>, mut visibility: Query<&mut Visibility>| {
-                    update_head_part_visibility(figure, headless, None, &children, &names, &mut visibility);
-                },
-            )
+            .run_system_once(move |mut nodes: FigureNodes| {
+                update_head_part_visibility(&mut nodes, figure, headless, None);
+            })
             .unwrap();
     };
     run(&mut app, true);
@@ -758,4 +756,103 @@ fn a_draw_crossing_the_party_picker_switch_delivers_each_hand_once_on_return() {
         );
         assert_eq!(state(&app), (true, true, 2));
     }
+}
+
+/// Multi-wrap playback (`dt * speed > 2 * length`) on any active looping animation (including non-main movement or
+/// overlay clips without a `ClipSet::main()` match) replays every in-range `.evt` event and `ClipSound` for the
+/// intermediate cycles (`SweepEvents` 0x00815990).
+#[test]
+fn multi_wrap_looping_clip_replays_all_events_and_sounds_even_without_clipset_main() {
+    use crate::audio::creature_sound::{ClipNames, ClipSound};
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_core::animation::clip_events::ClipEventKind;
+    use std::time::Duration;
+
+    #[derive(Resource, Default)]
+    struct Heard {
+        crossed: Vec<u32>,
+        sounds: Vec<u32>,
+    }
+
+    /// One frame's step: two and a half cycles of the one-second clip.
+    const STEP: Duration = Duration::from_millis(2500);
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+        .init_resource::<ClipNames>()
+        .init_resource::<Heard>()
+        .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
+        .add_systems(
+            Last,
+            |mut events: MessageReader<ClipEventCrossed>,
+             mut sounds: MessageReader<ClipSound>,
+             mut heard: ResMut<Heard>| {
+                heard.crossed.extend(
+                    events
+                        .read()
+                        .filter(|m| m.id != ClipEventKind::AnimationDone.id())
+                        .map(|m| m.id),
+                );
+                heard.sounds.extend(sounds.read().map(|m| m.id));
+            },
+        );
+    // The animation's clock is `Time<Virtual>`, which cuts a frame's step to its cap (a quarter second unless set).
+    app.world_mut().resource_mut::<Time<Virtual>>().set_max_delta(STEP);
+
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.0);
+    let marks = [
+        paragon_assets::ClipEvent {
+            time: 0.25,
+            id: 1, // attack impact (non-AbilityImpact)
+            target: 1,
+            text: "hit".into(),
+        },
+        paragon_assets::ClipEvent {
+            time: 0.75,
+            id: 100, // footstep sound mark
+            target: 1,
+            text: "step".into(),
+        },
+    ];
+    add_events("mov.walkf.ani", &marks, &mut clip, |id| id == 100);
+    let handle = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    app.world_mut()
+        .resource_mut::<ClipNames>()
+        .insert(&handle, "mov.walkf.ani", 1.0);
+    let (graph, node) = AnimationGraph::from_clip(handle);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+    // No `ClipSet` component at all (covering movement, overlay, and cutscene looping nodes).
+    let mut player = AnimationPlayer::default();
+    player.play(node).repeat();
+    app.world_mut().spawn((player, AnimationGraphHandle(graph)));
+
+    // First update is Bevy's zero-delta warmup; second update steps by 2.5 s across 2.5 cycles of the 1.0 s clip:
+    // cycle 0 tail (0.25, 0.75) + cycle 1 intermediate (0.25, 0.75) + cycle 2 head (0.25) = 3 impacts, 2 sounds.
+    app.update();
+    app.update();
+
+    let heard = app.world().resource::<Heard>();
+    assert_eq!(
+        heard.crossed.iter().filter(|&&id| id == 1).count(),
+        3,
+        "expected 3 attack-impact marks across 2.5 cycles, got {:?}",
+        heard.crossed
+    );
+    assert_eq!(
+        heard.crossed.iter().filter(|&&id| id == 100).count(),
+        2,
+        "expected 2 footstep marks across 2.5 cycles, got {:?}",
+        heard.crossed
+    );
+    assert_eq!(
+        heard.sounds.len(),
+        2,
+        "expected 2 ClipSound messages across 2.5 cycles, got {:?}",
+        heard.sounds
+    );
 }

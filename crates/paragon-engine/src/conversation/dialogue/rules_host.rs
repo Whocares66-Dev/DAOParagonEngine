@@ -15,9 +15,15 @@ pub(crate) struct Installed<'a> {
     pub talks: Option<&'a Talks>,
 }
 
+/// RunScript's third argument as a conversation's two calls give it (`RunScript(script, ownerId, 1, -1)`:
+/// `Conversation::RunAction` 0x007EEDC0 at 0x007EEE37 and `Conversation::RunLineConditionScript` 0x007F0420 at
+/// 0x007F04FA): OBJECT_SELF counts as valid whatever the owner's id, so in a conversation of no owner too (a
+/// slideshow's, owned by OBJECT_INVALID), where the id alone would say it has no self.
+const SELF_VALID: bool = true;
+
 impl rules::Scripts for Installed<'_> {
     fn run(&mut self, world: &mut paragon_core::world::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
-        let ran = crate::scripting::run_now_in(world, self.install, self.cache, self.talks, name, owner);
+        let ran = crate::scripting::run_script_in(world, self.install, self.cache, self.talks, name, owner, SELF_VALID);
         if let Err(e) = &ran {
             warn!("conversation script {name}: {e}");
         }
@@ -80,4 +86,51 @@ pub(crate) fn talk<R>(world: &mut World, rule: impl FnOnce(&mut rules::walk::Tal
         }))
     })
     .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Installed;
+    use crate::scripting::ScriptCache;
+    use paragon_core::conversation::Scripts as _;
+    use paragon_core::scripting::commands::names::GET_PC_SPEAKER;
+    use paragon_core::scripting::machine::{Op, Pair, Script};
+    use paragon_core::scripting::value::{OBJECT_INVALID, Value};
+
+    /// A conversation's script runs with a valid OBJECT_SELF whoever owns the conversation (`RunScript`'s third
+    /// argument 1 at 0x007EEE37 and 0x007F04FA, stored apart from the id by `RunScript` 0x00A31E70): GetPCSpeaker
+    /// (0x00661870), which answers a creature in a run with a valid self alone, answers one for a conversation of no
+    /// owner as for the hero's.
+    #[test]
+    fn a_conversations_script_has_a_valid_self_with_no_owner() {
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("conversation_self_valid"), None, None).unwrap();
+        let mut world = paragon_core::world::World::default();
+        let hero = world.hero();
+        // Whether GetPCSpeaker answers a creature.
+        let mut cache = ScriptCache::holding(Script::assemble(
+            "asks_self",
+            vec![
+                Op::Const(Value::Object(OBJECT_INVALID)),
+                Op::Action {
+                    command: GET_PC_SPEAKER,
+                    args: 0,
+                },
+                Op::NotEqual(Pair::ObjectObject),
+                Op::Retn,
+            ],
+        ));
+        let mut scripts = Installed {
+            install: &install,
+            cache: &mut cache,
+            talks: None,
+        };
+        for owner in [OBJECT_INVALID, hero] {
+            assert_eq!(
+                scripts.run(&mut world, "asks_self", owner),
+                Ok(Some(1)),
+                "owner {owner:x}"
+            );
+        }
+    }
 }

@@ -98,6 +98,11 @@ impl OverlayAsks {
     pub fn weight(&self) -> f32 {
         self.tween.weight()
     }
+
+    /// Reset all overlay state when a creature's figure is rebuilt.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[cfg(test)]

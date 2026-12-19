@@ -30,7 +30,7 @@ pub struct Dialogue {
 
 impl Dialogue {
     /// The install's reading of the active conversation's file, read once a conversation.
-    pub(super) fn follow_source(&mut self, install: &paragon_assets::Index) {
+    pub(in crate::conversation) fn follow_source(&mut self, install: &paragon_assets::Index) {
         let Some(name) = self.mode.file().map(|f| &f.name) else {
             self.source = None;
             return;
@@ -132,9 +132,23 @@ impl Dialogue {
             return None;
         }
         let mut mode = std::mem::take(&mut dialogue.bypass_change_detection().mode);
-        let result = talk(world, |talk| mode.skip(talk, Some(seek)));
+        let mut ambient = world
+            .get_resource_mut::<crate::conversation::dialogue::barks::Barks>()
+            .map_or_default(|mut b| std::mem::take(&mut b.0));
+        let result = talk(world, |talk| mode.skip(talk, &mut ambient, Some(seek)));
+        if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
+            barks.0 = ambient;
+        }
+        let install = world
+            .get_resource::<crate::world::level::Install>()
+            .map(|i| i.0.clone());
         let mut dialogue = world.resource_mut::<Self>();
         dialogue.bypass_change_detection().mode = mode;
+        if let Some(install) = install
+            && matches!(result, Some(SkipDialog::Passed { .. }))
+        {
+            dialogue.bypass_change_detection().follow_source(&install);
+        }
         if matches!(result, Some(SkipDialog::Sought | SkipDialog::Passed { .. })) {
             dialogue.set_changed();
         }
@@ -143,9 +157,19 @@ impl Dialogue {
 
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the
     /// replies offered over the app's rules' world, as a Skip's are ([`Dialogue::cut_skipped`]).
-    pub fn cut_finished(&mut self, world: &mut World, shows_continue: bool) {
+    pub fn cut_finished(&mut self, world: &mut World) {
         let mode = &mut self.mode;
-        talk(world, |talk| mode.cut_finished(talk, shows_continue));
+        let mut ambient = world
+            .get_resource_mut::<crate::conversation::dialogue::barks::Barks>()
+            .map_or_default(|mut b| std::mem::take(&mut b.0));
+        talk(world, |talk| mode.cut_finished(talk, &mut ambient));
+        if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
+            barks.0 = ambient;
+        }
+        if let Some(install) = world.get_resource::<crate::world::level::Install>() {
+            let install = install.0.clone();
+            self.follow_source(&install);
+        }
     }
 
     /// The conversation's camera offset (+0x80): what the last line's cut left, which the next one begins with.
@@ -214,7 +238,7 @@ impl Dialogue {
     ) -> Option<paragon_core::gui::tree::ConversationView> {
         self.mode.shown_line()?;
         let file = self.mode.file()?;
-        let offered = self.mode.offered() && !held;
+        let offered = !self.mode.replies().is_empty() && !held;
         let waits = self.mode.continue_waits_for_click(cut_runs_on);
         Some(paragon_core::gui::tree::ConversationView {
             line: talks.npc_text(&self.mode),

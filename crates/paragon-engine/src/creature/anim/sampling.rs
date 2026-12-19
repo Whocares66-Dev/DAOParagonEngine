@@ -10,7 +10,7 @@ pub(crate) const MIN_WEIGHT: f32 = 1e-5;
 /// under any weight a tween holds (the least is the 1e-6 a BlendStart leaves, `clip_end::BLEND_START_WEIGHT`), so the
 /// body can tell an entry of no weight from one of little, and still more than 0, which Bevy's blend needs of a clip
 /// that is the whole of it.
-const SILENT_WEIGHT: f32 = 1e-12;
+pub(crate) const SILENT_WEIGHT: f32 = 1e-12;
 
 /// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its
 /// weights (divided by their sum, `GraphicsStructures::Object` slot 49 at 0x0054D6C1..0x0054D70E), so it is the whole,
@@ -49,7 +49,7 @@ pub(crate) fn share_weight(leaf: f32, share: f32, tree_weight: f32) -> f32 {
 
 /// The weight of an override clip asked at `weight` of the whole, against what the base clips `total`: the ratio that
 /// makes it that share of the blend.
-fn override_weight(weight: f32, total: f32) -> f32 {
+pub(crate) fn override_weight(weight: f32, total: f32) -> f32 {
     let w = weight.clamp(0.0, 0.9999);
     w / (1.0 - w) * total.max(MIN_WEIGHT)
 }

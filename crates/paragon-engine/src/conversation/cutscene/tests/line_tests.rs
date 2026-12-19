@@ -548,7 +548,10 @@ fn line_cut_updates_the_movie_per_speech_action_without_advancing_the_dialogue()
     assert_eq!(s.mode().npc_text(), (12, None));
     assert_eq!(s.mode().cut_speaker_tag(), Some("player"));
     assert_eq!(s.mode().speaker(), Some(speaker));
-    assert!(s.mode().voice_speaking(s.app.world().resource::<Time>().elapsed_secs()));
+    assert!(
+        s.mode()
+            .voice_speaking(s.app.world().resource::<Time<crate::frame::Frame>>().elapsed_secs())
+    );
     assert!(!s.mode().has_voice());
     assert!(!s.mode().offered());
 
@@ -627,6 +630,7 @@ fn silent_cue_drops_the_wait_for_a_voice_that_never_started() {
 #[test]
 fn first_cut_starts_blank_and_shows_text_even_when_voice_is_disabled() {
     let mut s = Stage::new(vec![cut_line(None)], Some(scene(Track::Lines)));
+    s.app.insert_resource(audio::Voices(Arc::new(audio::Silent)));
     s.tick(2);
     assert_eq!(s.mode().npc_text(), (u32::MAX, None));
     assert!(s.mode().has_voice(), "BeginConversation initializes HasVO");
@@ -656,7 +660,7 @@ fn voice_started_by_choice_cut_keeps_its_deadline() {
             .read(s.app.world().resource::<Messages<Speak>>())
             .any(|s| s.slot == VoiceSlot::Conversation)
         {
-            let now = s.app.world().resource::<Time>().elapsed_secs();
+            let now = s.app.world().resource::<Time<crate::frame::Frame>>().elapsed_secs();
             assert!(s.mode().voice_speaking(now));
             s.tick(1);
             assert!(s.mode().voice_speaking(now + 4.));
@@ -747,6 +751,8 @@ fn dialogue_wait_ends_when_its_pending_voice_is_stopped_or_replaced() {
                 clip,
                 reverb: String::new(),
                 keep_previous: Some(true),
+                face_level: Speak::VOICE_LEVEL,
+                actor_entity: None,
             });
             world.write_message(audio::StartVoice { slot });
         }
@@ -802,4 +808,189 @@ fn aborting_a_line_does_not_play_its_revert() {
     stage.app.insert_resource(Dialogue::default());
     stage.tick(1);
     assert!(stage.app.world().resource::<Messages<PlayRow>>().is_empty());
+}
+
+/// `ActionSpeakLine::Update` (0x007CF840) never checks the owning DLG line's `NoVOIngame`; only the action's own
+/// field 5565 (`CutsceneActionSpeakLineNoVOIngame`, 0x007DC2A7) suppresses its voice.
+#[test]
+fn line_cut_speak_line_ignores_dlg_no_vo_in_game_and_honors_action_flag() {
+    let mut w = Writer::new("CUT", "V0.1");
+    let action = w.add_template(
+        "ACTN",
+        &[
+            Field::scalar(5300, Type::U8),
+            Field::scalar(5301, Type::F32),
+            Field::scalar(5302, Type::F32),
+            Field::scalar(22, Type::TlkString),
+            Field::scalar(5563, Type::String),
+            Field::scalar(5565, Type::U8),
+        ],
+    );
+    let actor = w.add_template(
+        "ACTR",
+        &[
+            Field::scalar(5201, Type::U32),
+            Field::scalar(5216, Type::String),
+            Field::of_struct(5206, action, LIST),
+        ],
+    );
+    let root = w.root(
+        "CUT",
+        &[Field::scalar(5000, Type::F32), Field::of_struct(5200, actor, LIST)],
+    );
+    w.f32(root, 5000, 4.0);
+    let actors = w.structs(root, 5200, 1);
+    w.u32(actors[0], 5201, 1);
+    w.string(actors[0], 5216, "OWNER");
+    let actions = w.structs(actors[0], 5206, 2);
+    for (act, at, strref, no_vo) in [(actions[0], 0.5, 10, 0_u8), (actions[1], 1.5, 12, 1)] {
+        w.u8(act, 5300, ActionKind::SpeakLine as u8);
+        w.f32(act, 5301, at);
+        w.f32(act, 5302, at + 0.75);
+        w.u32(act, 22, strref);
+        w.string(act, 5563, "voice");
+        w.u8(act, 5565, no_vo);
+    }
+
+    // DLG line has `no_vo_in_game = Some(1)`, yet action 0 (field 5565 = 0) must still speak.
+    let mut s = Stage::new(vec![cut_line(None)], Some(w.save()));
+    let mut speaks = s.app.world().resource::<Messages<Speak>>().get_cursor_current();
+    // A message lives two frames, so the asks are counted after each frame.
+    let mut conversation_speaks = |s: &mut Stage, frames: usize| {
+        let mut count = 0;
+        for _ in 0..frames {
+            s.tick(1);
+            count += speaks
+                .read(s.app.world().resource::<Messages<Speak>>())
+                .filter(|m| m.slot == VoiceSlot::Conversation)
+                .count();
+        }
+        count
+    };
+    let first_speaks = conversation_speaks(&mut s, 10);
+    assert_eq!(s.mode().npc_text(), (10, None));
+    assert!(
+        s.mode().has_voice(),
+        "DLG NoVOIngame must not silence ActionSpeakLine with field 5565 == 0"
+    );
+    assert_eq!(first_speaks, 1);
+
+    // Action 1 has field 5565 = 1, so it must NOT emit a voice.
+    let second_speaks = conversation_speaks(&mut s, 10);
+    assert_eq!(s.mode().npc_text(), (12, None));
+    assert!(!s.mode().has_voice());
+    assert_eq!(second_speaks, 0);
+}
+
+/// `GameModeDialog::HandleMessage_SkipDialogMessage` (0x0068DC10) takes a lone empty continue synchronously and
+/// releases the skipped line cut before `update` can step it an extra frame, without double-skipping the next line
+/// on the same frame.
+#[test]
+fn skipping_line_cut_with_lone_continue_releases_cut_before_update_and_does_not_double_skip() {
+    let mut w = Writer::new("CUT", "V0.1");
+    let action = w.add_template(
+        "ACTN",
+        &[
+            Field::scalar(5300, Type::U8),
+            Field::scalar(5301, Type::F32),
+            Field::scalar(5302, Type::F32),
+            Field::scalar(22, Type::TlkString),
+            Field::scalar(5563, Type::String),
+        ],
+    );
+    let actor = w.add_template(
+        "ACTR",
+        &[
+            Field::scalar(5201, Type::U32),
+            Field::scalar(5216, Type::String),
+            Field::of_struct(5206, action, LIST),
+        ],
+    );
+    let root = w.root(
+        "CUT",
+        &[
+            Field::scalar(5000, Type::F32),
+            Field::scalar(5018, Type::U8),
+            Field::of_struct(5200, actor, LIST),
+        ],
+    );
+    w.f32(root, 5000, 5.0);
+    w.u8(root, 5018, 0);
+    let actors = w.structs(root, 5200, 1);
+    w.u32(actors[0], 5201, 1);
+    w.string(actors[0], 5216, "OWNER");
+    // Scheduled at 1.05 s (inside the [1.0, 1.1] step if `update` ran on the skip frame): must never fire.
+    let actions = w.structs(actors[0], 5206, 1);
+    w.u8(actions[0], 5300, ActionKind::SpeakLine as u8);
+    w.f32(actions[0], 5301, 1.05);
+    w.f32(actions[0], 5302, 2.0);
+    w.u32(actions[0], 22, 99);
+    w.string(actions[0], 5563, "voice");
+
+    let mut s = Stage::new(
+        vec![
+            cut_line(Some(1)),
+            line(Kind::Player, u32::MAX, Some(2)),
+            line(Kind::Npc, 22, Some(3)),
+            line(Kind::Player, 30, None),
+        ],
+        Some(w.save()),
+    );
+    // 2 warm-up frames + 10 frames of 0.1 s = 1.0 s (just before the 1.05 s SpeakLine).
+    s.tick(12);
+    assert_eq!(s.mode().shown_line(), Some(0));
+    let t = s.playing().player.time();
+    assert!(
+        t < 1.05 && t + 0.1 >= 1.05,
+        "cut clock at {t} should straddle 1.05 on next step"
+    );
+    let mut speaks = s.app.world().resource::<Messages<Speak>>().get_cursor_current();
+    s.press(KeyMessage::SkipDialog);
+
+    // Line cut released synchronously before `update` ran: t = 1.05 s SpeakLine never fired!
+    assert!(s.app.world().resource::<Cutscenes>().playing.is_none());
+    let late_cut_speaks = speaks
+        .read(s.app.world().resource::<Messages<Speak>>())
+        .filter(|m| m.slot == VoiceSlot::Conversation)
+        .count();
+    assert_eq!(late_cut_speaks, 0, "skipped line cut must not step an extra frame");
+    // Advanced to line 2 (ordinary NPC line) and NOT double-skipped on the same frame.
+    assert!(s.mode().is_playing());
+    assert_eq!(s.mode().shown_line(), Some(2));
+    assert_eq!(s.mode().npc_text(), (22, Some("Line 22.")));
+}
+
+/// `GameModeDialog::Update` (0x0068DDD0) uses the unscaled frame delta (`Time<Frame>`), not `Time<Virtual>`, so
+/// dialogue `lineTimer`, `inputLockout`, and voice duration tracking advance even when `Time<Virtual>` is frozen.
+#[test]
+fn dialogue_timers_advance_on_frame_clock_when_virtual_time_is_frozen() {
+    let mut npc = line(Kind::Npc, 11, Some(1));
+    npc.no_vo_in_game = Some(0);
+    let mut s = Stage::new(vec![npc, line(Kind::Player, 20, None)], None);
+    let dt = Duration::from_millis(100);
+    let step_frame_only = |s: &mut Stage, frames: usize| {
+        for _ in 0..frames {
+            s.app
+                .world_mut()
+                .resource_mut::<Time<crate::frame::Frame>>()
+                .advance_by(dt);
+            s.app.update();
+        }
+    };
+    // Start voice with virtual time stuck at 0.0: voice_began timestamps on Time<Frame>.
+    step_frame_only(&mut s, 2);
+    assert_eq!(s.app.world().resource::<Time>().elapsed_secs(), 0.0);
+    assert!(s.mode().voice_speaking(0.2));
+    assert!(!s.mode().offered());
+    // Advance 5.5 s on Time<Frame> alone (clip is 5.0 s): voice expires and replies are offered.
+    step_frame_only(&mut s, 55);
+    assert_eq!(s.app.world().resource::<Time>().elapsed_secs(), 0.0);
+    assert!(
+        s.mode().offered(),
+        "replies must offer on Time<Frame> even if Time<Virtual> is frozen"
+    );
+    // Selecting a reply also succeeds (inputLockout advanced on Time<Frame>).
+    s.app.world_mut().resource_mut::<Press>().0 = Some(KeyMessage::SelectResponse(0));
+    step_frame_only(&mut s, 1);
+    assert!(!s.mode().is_playing());
 }

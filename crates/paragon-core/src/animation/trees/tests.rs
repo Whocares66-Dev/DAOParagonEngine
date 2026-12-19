@@ -404,3 +404,95 @@ fn get_node_length_by_name_0x00a5ee50_no_tree_with_the_clip_is_missing_node_ms()
         .is_empty()
     );
 }
+
+/// `AnimBase::AddTree` (0x00A61B10) sets `isOverrideTree = (flags >> 4) & 1` for `OverrideTree` (`0x1f`), and
+/// `AnimBase::FindTreeNameForClip` (0x00A5E730) skips `isOverrideTree` entries so monsters do not play their own
+/// victim sync animations on themselves. Lending the same tree via `ApplyAnimationTree` (`0x0f`) clears the flag.
+#[test]
+fn override_tree_is_skipped_by_unnamed_lookups_until_applied_normally() {
+    let appearance = AppearanceTrees {
+        model: "c_ogrea.anb".into(),
+        override_tree: "c_ogre_ov.anb".into(),
+        ..AppearanceTrees::default()
+    };
+    let mut s = TreeSet::for_appearance(&appearance, false, &|_| false);
+    assert_eq!(order(&s), ["c_ogrea", "c_ogre_ov"]);
+    assert_eq!(s.playable_names().collect::<Vec<_>>(), ["c_ogrea"]);
+
+    assert_eq!(s.ask("", |tree| (tree == "c_ogre_ov").then_some(tree.to_owned())), None);
+    // Explicit named tree lookup still sees it.
+    assert_eq!(
+        s.ask("c_ogre_ov", |tree| Some(tree.to_owned())).as_deref(),
+        Some("c_ogre_ov")
+    );
+
+    // Lending via APPLY_FIRST clears `is_override_tree` (flags 0x0f) and moves it to index 0.
+    s.apply(APPLY_FIRST, "c_ogre_ov.anb", None);
+    assert_eq!(s.playable_names().collect::<Vec<_>>(), ["c_ogre_ov", "c_ogrea"]);
+    assert_eq!(
+        s.ask("", |tree| (tree == "c_ogre_ov").then_some(tree.to_owned()))
+            .as_deref(),
+        Some("c_ogre_ov")
+    );
+}
+
+/// When a row's node is sought by its id, the animation set shall ask every tree of its list in order, an override
+/// tree as any other, and answer the first node found: the walk tests each record's id map alone
+/// (AnimBase.cpp:1043-1058), and `isOverrideTree` is read by `FindTreeNameForClip` only (0x00A5E730).
+/// [AnimBase::FindNodeByAnimationId 0x00A5E500]
+#[test]
+fn find_node_by_animation_id_0x00a5e500_asks_an_override_tree_as_any_other() {
+    let appearance = AppearanceTrees {
+        model: "c_ogrea.anb".into(),
+        override_tree: "c_ogre_ov.anb".into(),
+        ..AppearanceTrees::default()
+    };
+    let s = TreeSet::for_appearance(&appearance, false, &|_| false);
+    assert_eq!(order(&s), ["c_ogrea", "c_ogre_ov"]);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let found = s.find_node_by_animation_id(99, |tree, row| {
+        asked.borrow_mut().push((tree.to_owned(), row));
+        (tree == "c_ogre_ov").then(|| tree.to_owned())
+    });
+    assert_eq!(found.as_deref(), Some("c_ogre_ov"));
+    assert_eq!(
+        asked.into_inner(),
+        [("c_ogrea".to_owned(), 99), ("c_ogre_ov".to_owned(), 99)]
+    );
+    // A node both trees hold is the first tree's, the list's order deciding.
+    assert_eq!(
+        s.find_node_by_animation_id(99, |tree, _| Some(tree.to_owned()))
+            .as_deref(),
+        Some("c_ogrea")
+    );
+    assert_eq!(s.find_node_by_animation_id(0, |tree, _| Some(tree.to_owned())), None);
+}
+
+/// `AnimBase::RemoveTree` (0x00A62030) strips `.anb`, `.cub`, and `.dlb` and removes by exact case match.
+#[test]
+fn remove_tree_strips_cub_and_dlb_and_matches_case_sensitively() {
+    let mut s = set(&["a", "b", "Scene"]);
+    s.apply(REMOVE, "a.cub", None);
+    s.apply(REMOVE, "b.DLB", None);
+    s.apply(REMOVE, "scene.anb", None);
+    assert_eq!(order(&s), ["Scene"]);
+    s.apply(REMOVE, "Scene.anb", None);
+    assert!(order(&s).is_empty());
+}
+
+/// `CCCreature::ApplyAnimationTree` (0x006B5B30) deduplicates `temporaryAnimationTrees` via `FindOrAppend`.
+#[test]
+fn apply_animation_tree_deduplicates_temporary_trees() {
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    let mut world = World::default();
+    let creature = world.add(ObjectType::Creature, "hero", "", world.module(), Default::default());
+    world.apply_animation_tree(creature, APPLY_FIRST, "temp.anb", true);
+    world.apply_animation_tree(creature, APPLY_FIRST, "temp.anb", true);
+    world.apply_animation_tree(creature, APPLY, "other.anb", true);
+    assert_eq!(
+        world.creature(creature).unwrap().temporary_trees,
+        vec!["temp.anb".to_owned(), "other.anb".to_owned()]
+    );
+}

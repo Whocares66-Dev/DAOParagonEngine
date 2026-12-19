@@ -1,41 +1,54 @@
 //! Head part visibility for decapitation (`CAppearance::UpdateHeadPartVisibility` 0x006A6B90).
 
 use crate::creature::figure::HasFigure;
-use crate::creature::model_lod::ModelLods;
+use crate::creature::model_lod::{ModelLods, NodeHidden};
 use crate::scripting::Draws;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 
-/// The model's node lookup `UpdateHeadPartVisibility` (0x006A6B90) is handed: the figure's node of that name, in any
-/// letter case, is given the hidden flag (its `Visibility`, apart from the level of detail's, [`ModelLods::shows`]);
-/// whether the figure has the node.
-pub(super) fn set_head_node(
+/// The commands and queries that set a figure's nodes' semantic visibility ([`NodeHidden`] + `Visibility`) on the
+/// figure's descendants.
+#[derive(SystemParam)]
+pub struct FigureNodes<'w, 's> {
+    commands: Commands<'w, 's>,
+    children: Query<'w, 's, &'static Children>,
+    names: Query<'w, 's, &'static Name>,
+    visibility: Query<'w, 's, (&'static mut Visibility, Option<&'static mut NodeHidden>)>,
+}
+
+/// Sets the semantic [`NodeHidden`] flag (`IRenderableNode::flags` bit `0x400`) and updates `Visibility` alongside
+/// [`ModelLods::shows`] on every descendant of `figure` matching `name` case-insensitively (across all pre-spawned
+/// LODs). Returns whether any matching node was found.
+pub(super) fn set_node_hidden(
+    nodes: &mut FigureNodes<'_, '_>,
     figure: Entity,
     lods: Option<&ModelLods>,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-    visibility: &mut Query<&mut Visibility>,
     name: &str,
     hidden: bool,
 ) -> bool {
-    let Some(node) = children
-        .iter_descendants(figure)
-        .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
-    else {
-        return false;
-    };
-    if let Ok(mut v) = visibility.get_mut(node) {
-        let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
-        let want = if drawn {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *v != want {
-            *v = want;
+    let mut found = false;
+    for node in nodes.children.iter_descendants(figure) {
+        if !nodes.names.get(node).is_ok_and(|n| n.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        found = true;
+        if let Ok((mut v, node_hidden)) = nodes.visibility.get_mut(node) {
+            if let Some(mut node_hidden) = node_hidden {
+                node_hidden.set_if_neq(NodeHidden(hidden));
+            } else {
+                nodes.commands.entity(node).insert(NodeHidden(hidden));
+            }
+            let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
+            let want = if drawn {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            v.set_if_neq(want);
         }
     }
-    true
+    found
 }
 
 /// A creature drawn with its decapitated byte already set (a saved one) has its head parts hidden as its figure is
@@ -45,21 +58,12 @@ pub(super) fn hide_heads_of_the_decapitated(
     creatures: Query<&CreatureData>,
     fresh: Query<(&Draws, &HasFigure), Added<HasFigure>>,
     figures: Query<&ModelLods>,
-    children: Query<&Children>,
-    names: Query<&Name>,
-    mut visibility: Query<&mut Visibility>,
+    mut nodes: FigureNodes,
 ) {
     for (draws, figure) in &fresh {
         if creatures.get(draws.0).is_ok_and(|o| o.decapitated) {
             let figure = figure.entity();
-            super::update_head_part_visibility(
-                figure,
-                true,
-                figures.get(figure).ok(),
-                &children,
-                &names,
-                &mut visibility,
-            );
+            super::update_head_part_visibility(&mut nodes, figure, true, figures.get(figure).ok());
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
 use crate::world::level::{AreaToShow, Install};
+use bevy::animation::graph::AnimationNodeType;
 use bevy::ecs::system::{InMut, SystemParam};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
@@ -291,6 +292,53 @@ pub(super) fn release_line(
     release(later, playing, ScriptWorld::from_ecs_mut(world), participants, None);
 }
 
+/// The layers a cut's clips hang under on `graph`: the ones the graph was made with where it is a creature's own
+/// (`own`, its performer's, still wired under this graph's root), else new ones under its root, made once for a graph
+/// the cut holds alone (a figure of the cut's, a placeable's graph swapped in for the cut). A creature's graph
+/// outlives the cut, and a line's cut is prepared on it for every line spoken: new layers each time left one more
+/// `add -> over -> base` chain under the root for every line.
+///
+/// The cut weighs each override clip against the normal layer by itself (`layer_weight`), so its override clips hang
+/// under `over`, not under the creature's `overrides_mix` group, whose weight the creature's own override clips set.
+fn cut_layers(graph: &mut AnimationGraph, own: Option<Layers>) -> Layers {
+    let wired = |l: &Layers| {
+        graph.graph.contains_edge(graph.root, l.add)
+            && graph.graph.contains_edge(l.add, l.over)
+            && graph.graph.contains_edge(l.over, l.base)
+    };
+    match own.filter(wired) {
+        Some(own) => Layers {
+            overrides_mix: None,
+            ..own
+        },
+        None => Layers::new(graph),
+    }
+}
+
+/// The node of `clip` under `parent` on `graph`: the one a cut hung there before, else a new one. A creature's graph
+/// outlives the cut, and a line's cut is prepared on it for every line spoken: a new node each time left one more
+/// under the layer for every clip of every line. A cut's clips are made with their marks left out
+/// ([`crate::creature::anim::Marks::Left`]) and its baselines are its own ([`Baselines`]), so no other maker of a
+/// creature's clips hangs one of them: a node of `clip` under `parent` is a cut's, stopped when that cut let it go.
+fn clip_node(
+    graph: &mut AnimationGraph,
+    clip: Handle<AnimationClip>,
+    parent: AnimationNodeIndex,
+) -> AnimationNodeIndex {
+    let hung = graph.graph.neighbors(parent).find(|&node| {
+        matches!(
+            graph.get(node).map(|n| &n.node_type),
+            Some(AnimationNodeType::Clip(held)) if held.id() == clip.id()
+        )
+    });
+    hung.unwrap_or_else(|| graph.add_clip(clip, 1.0, parent))
+}
+
+/// The rest-pose baseline clips made for cuts, by the graph each hangs on and the bones it covers (in lower case,
+/// sorted): a cut prepared again on a graph, with additive clips over the same bones, is given the clip made before,
+/// whose node [`clip_node`] then finds. One is let go with its graph.
+type Baselines = HashMap<(AssetId<AnimationGraph>, Vec<String>), Handle<AnimationClip>>;
+
 /// Each actor's clips made ready once it is drawn: its animations' clips from the cut's own blend
 /// tree, and its pose's, added to its graph; what it was playing stopped, its walk stopped.
 pub(super) fn prepare(
@@ -304,7 +352,7 @@ pub(super) fn prepare(
     creatures: Query<&CreatureData>,
     tags: Query<&Object>,
     mut dialogue: ResMut<crate::conversation::dialogue::open_conversation::Dialogue>,
-    mut hacks: Local<Option<AniHacks>>,
+    (mut hacks, mut baselines): (Local<Option<AniHacks>>, Local<Baselines>),
     figures: Query<&crate::world::level::ClipTree>,
     objects: crate::scripting::ObjectDrawings,
     mut actors: Query<(
@@ -321,6 +369,7 @@ pub(super) fn prepare(
         Has<crate::creature::figure::CutPrepared>,
         Option<&crate::world::level::ClipTree>,
         Has<crate::render::vfx::CutsceneVfxDrive>,
+        Option<&crate::scripting::performer::Performer>,
     )>,
     bodies: crate::creature::clipset::Rows,
 ) {
@@ -330,6 +379,7 @@ pub(super) fn prepare(
     let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
         return;
     };
+    baselines.retain(|(graph, _), _| graphs.contains(*graph));
     let tree_name = &playing.cut.blend_tree;
     // The height a creature's appearance keeps (+0x64, core's `appearance::height`): what its sizing stored, else its
     // figure's row's at its gender.
@@ -391,11 +441,23 @@ pub(super) fn prepare(
             acted.prepared = true;
             continue;
         };
-        let Ok((graph, (rest, placeable), player, transitions, walker, figure, placed, _, tree, has_vfx_drive)) =
-            actors.get_mut(entity)
+        let Ok((
+            graph,
+            (rest, placeable),
+            player,
+            transitions,
+            walker,
+            figure,
+            placed,
+            _,
+            tree,
+            has_vfx_drive,
+            performer,
+        )) = actors.get_mut(entity)
         else {
             continue;
         };
+        let own_layers = performer.and_then(|p| p.layers);
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
         if figure.is_some_and(|f| !f.drawn || placed.is_none()) {
             continue;
@@ -486,6 +548,7 @@ pub(super) fn prepare(
         };
         commands.entity(entity).insert(crate::creature::figure::CutPrepared);
         acted.on_graph = true;
+        let graph_id = graph.0.id();
         let Some(mut graph) = graphs.get_mut(&graph.0) else {
             continue;
         };
@@ -523,9 +586,11 @@ pub(super) fn prepare(
                         // clip (a face's `cs_f.*`, `mh_o.rct_odmg_v1`) replaces the pose where it keys by its weight.
                         // The rest is blended in the normal layer, as it was under the root.
                         let sampling = Sampling::of(clip.additive, clip.is_override);
-                        let parent = layers.get_or_insert_with(|| Layers::new(graph)).parent(sampling);
+                        let parent = layers
+                            .get_or_insert_with(|| cut_layers(graph, own_layers))
+                            .parent(sampling);
                         Some(Clip {
-                            node: graph.add_clip(handle, 1.0, parent),
+                            node: clip_node(graph, handle, parent),
                             length: clip.length,
                             sampling,
                         })
@@ -611,10 +676,20 @@ pub(super) fn prepare(
         acted.rest_baseline = if !additive_bones.is_empty()
             && let Some(layers) = layers
             && let Some(rest) = rest
-            && let Some(baseline) = crate::creature::anim::rest_baseline_clip(additive_bones, &rest.0, &rest.2)
         {
-            let handle = clip_assets.assets.add(baseline);
-            Some(graph.add_clip(handle, 1.0, layers.base))
+            for bone in &mut additive_bones {
+                bone.make_ascii_lowercase();
+            }
+            additive_bones.sort_unstable();
+            additive_bones.dedup();
+            let key = (graph_id, additive_bones);
+            let kept = baselines.get(&key).cloned().or_else(|| {
+                let baseline = crate::creature::anim::rest_baseline_clip(key.1.iter().cloned(), &rest.0, &rest.2)?;
+                let handle = clip_assets.assets.add(baseline);
+                baselines.insert(key, handle.clone());
+                Some(handle)
+            });
+            kept.map(|baseline| clip_node(&mut graph, baseline, layers.base))
         } else {
             None
         };
@@ -631,5 +706,68 @@ pub(super) fn prepare(
             actor.name,
             acted.clips.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A creature's graph keeps its three layers however many cuts are prepared on it: each prepare hangs its clips
+    /// under the layers the graph was made with, its override clips under `over` itself.
+    #[test]
+    fn a_cut_prepared_again_on_a_creatures_graph_adds_no_layers() {
+        let mut graph = AnimationGraph::new();
+        let own = Layers::new_for_creature(&mut graph);
+        let nodes = graph.graph.node_count();
+        for _ in 0..3 {
+            let layers = cut_layers(&mut graph, Some(own));
+            assert_eq!((layers.add, layers.over, layers.base), (own.add, own.over, own.base));
+            assert_eq!(layers.parent(Sampling::Override), own.over);
+            assert_eq!(layers.parent(Sampling::Normal), own.base);
+            assert_eq!(layers.parent(Sampling::Additive), own.add);
+        }
+        assert_eq!(graph.graph.node_count(), nodes);
+        assert_eq!(graph.graph.neighbors(graph.root).count(), 1);
+    }
+
+    /// A graph the cut holds alone gets layers of its own: one with no performer's, and one swapped in for the cut
+    /// under an entity whose performer's layers are another graph's nodes.
+    #[test]
+    fn a_graph_without_the_given_layers_gets_its_own() {
+        let mut creature = AnimationGraph::new();
+        let own = Layers::new_for_creature(&mut creature);
+        for given in [None, Some(own)] {
+            let mut held = AnimationGraph::new();
+            let layers = cut_layers(&mut held, given);
+            assert!(held.graph.contains_edge(held.root, layers.add));
+            assert!(held.graph.contains_edge(layers.add, layers.over));
+            assert!(held.graph.contains_edge(layers.over, layers.base));
+            assert_eq!(layers.overrides_mix, None);
+            assert_eq!(held.graph.neighbors(held.root).count(), 1);
+        }
+    }
+
+    /// A creature's graph keeps one node for each clip its cuts hang under a layer, however many lines' cuts hang it:
+    /// the later cut is given the node the first made, while another clip, and the same clip under another layer, each
+    /// get their own.
+    #[test]
+    fn a_cut_clip_hung_again_under_its_layer_is_the_node_already_there() {
+        let mut clips = Assets::<AnimationClip>::default();
+        let pose = clips.add(AnimationClip::default());
+        let wave = clips.add(AnimationClip::default());
+        let mut graph = AnimationGraph::new();
+        let own = Layers::new_for_creature(&mut graph);
+        let layers = cut_layers(&mut graph, Some(own));
+        let first = clip_node(&mut graph, pose.clone(), layers.base);
+        let nodes = graph.graph.node_count();
+        for _ in 0..3 {
+            assert_eq!(clip_node(&mut graph, pose.clone(), layers.base), first);
+        }
+        assert_eq!(graph.graph.node_count(), nodes);
+        let other_clip = clip_node(&mut graph, wave, layers.base);
+        let other_layer = clip_node(&mut graph, pose, layers.over);
+        assert!(first != other_clip && first != other_layer && other_clip != other_layer);
+        assert_eq!(graph.graph.node_count(), nodes + 2);
     }
 }

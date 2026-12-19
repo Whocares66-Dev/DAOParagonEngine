@@ -103,7 +103,7 @@ pub(super) fn read_capsules(
     mut active_areas: Local<Vec<u32>>,
 ) {
     let any_sync = aligns.iter().any(|(a, _)| sync_running(a));
-    if clock.world_held() || clock.paused() || (stepped.creatures.is_empty() && !any_sync) {
+    if clock.world_clocks_stopped() || (stepped.creatures.is_empty() && !any_sync) {
         if !bodies.in_order.is_empty() {
             bodies.by_id.clear();
             bodies.in_order.clear();
@@ -178,7 +178,7 @@ pub(super) fn read_capsules(
         let has_controller = state.has_controller(tables);
         let body = CapsuleBody {
             entity,
-            capsule: state.controller(tables),
+            capsule: state.controller_for_move(tables),
             has_controller,
             stands: state.controller_stands(tables),
             included: capsule_included(&creature.controller, model),

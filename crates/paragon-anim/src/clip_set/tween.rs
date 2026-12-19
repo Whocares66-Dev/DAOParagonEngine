@@ -187,9 +187,9 @@ impl WeightTween {
         self.weight
     }
 
-    /// Whether it is gone to nothing: at 0 and staying there.
+    /// Whether it is gone to nothing: at rest at or below 0.
     pub fn is_out(&self) -> bool {
-        self.weight <= 0.0 && self.target <= 0.0
+        matches!(self.shape, Shape::Still) && self.weight <= 0.0
     }
 }
 
@@ -237,6 +237,24 @@ mod tests {
         assert_eq!(t.weight(), 0.0);
         assert_eq!(t.update(1.0), 0.0);
         assert!(t.is_out());
+    }
+
+    /// A curve tween starting from weight 0 has not run out until the curve finishes and settles at rest.
+    #[test]
+    fn set_curve_is_not_out_before_its_first_step() {
+        let mut t = WeightTween::at(0.0);
+        t.set_curve(FADE, false);
+        assert!(!t.is_out(), "active curve at initial weight 0 must not report out");
+        assert!(t.update(0.1) > 0.0);
+        assert!(!t.is_out());
+        assert_eq!(t.update(1.0), 0.0);
+        assert!(t.is_out());
+
+        let mut incoming = WeightTween::at(0.0);
+        incoming.set_curve(FADE, true);
+        assert!(!incoming.is_out());
+        assert_eq!(incoming.update(1.0), 1.0);
+        assert!(!incoming.is_out());
     }
 
     /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0, in

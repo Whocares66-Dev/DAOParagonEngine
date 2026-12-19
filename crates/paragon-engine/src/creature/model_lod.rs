@@ -56,6 +56,12 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
+/// Semantic node visibility (`IRenderableNode::flags` bit `0x400`: decapitation neck stump, decapitated head parts,
+/// `HideNode`/`ShowNode` clip events), tracked independently from [`ModelLods`] so LOD switches never unhide a
+/// semantically hidden node.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeHidden(pub bool);
+
 /// A creature's meshes, each with the levels of detail it is drawn at, and the logical and visual levels active now:
 /// a component of its figure (figure.rs).
 #[derive(Component)]
@@ -238,8 +244,8 @@ fn show_lod(
         }
         if visual_changed {
             for &(mesh, levels) in &lods.meshes {
-                if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
-                    let next = if levels & level_bit(drawn_lod) != 0 {
+                if let Ok((mut shown, hidden)) = frame.visibility.get_mut(mesh) {
+                    let next = if !hidden.is_some_and(|h| h.0) && levels & level_bit(drawn_lod) != 0 {
                         Visibility::Inherited
                     } else {
                         Visibility::Hidden
@@ -289,7 +295,7 @@ struct LodFrame<'w, 's> {
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
     models: Query<'w, 's, (Option<&'static ModelState>, Option<&'static CreatureData>)>,
     levels: Query<'w, 's, &'static mut ModelLevel>,
-    visibility: Query<'w, 's, &'static mut Visibility>,
+    visibility: Query<'w, 's, (&'static mut Visibility, Option<&'static NodeHidden>)>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
     cameras: Query<'w, 's, &'static GlobalTransform, With<crate::render::render_path::PathCamera>>,
 }
@@ -509,6 +515,42 @@ mod tests {
         for &(l0, l2, l3) in &f.parts {
             assert!(f.shown(l0) && !f.shown(l2) && !f.shown(l3));
         }
+    }
+
+    /// LOD switches must respect semantic [`NodeHidden`] state (e.g. `NeckM1` decapitation stump hidden at spawn,
+    /// decapitated head parts, or `HideNode` clip events) so hidden nodes never pop back into view on LOD transitions.
+    #[test]
+    fn lod_switch_preserves_semantic_node_hidden_state() {
+        let mut f = fixture();
+        let (stump_l0, stump_l2, stump_l3) = f.parts[0];
+        let (head_l0, head_l2, _) = f.parts[1];
+        for mesh in [stump_l0, stump_l2, stump_l3] {
+            f.app
+                .world_mut()
+                .entity_mut(mesh)
+                .insert((Visibility::Hidden, NodeHidden(true)));
+        }
+
+        // Switching LOD0 -> LOD2 -> LOD0 must keep semantically hidden meshes hidden.
+        f.band(0);
+        f.band(2);
+        assert!(!f.shown(stump_l0) && !f.shown(stump_l2) && !f.shown(stump_l3));
+        assert!(!f.shown(head_l0) && f.shown(head_l2));
+
+        // Simulate decapitation: head parts become semantically hidden, stump becomes semantically shown.
+        for mesh in [head_l0, head_l2] {
+            f.app
+                .world_mut()
+                .entity_mut(mesh)
+                .insert((Visibility::Hidden, NodeHidden(true)));
+        }
+        for mesh in [stump_l0, stump_l2, stump_l3] {
+            f.app.world_mut().entity_mut(mesh).insert(NodeHidden(false));
+        }
+
+        f.band(0);
+        assert!(f.shown(stump_l0) && !f.shown(stump_l2) && !f.shown(stump_l3));
+        assert!(!f.shown(head_l0) && !f.shown(head_l2));
     }
 }
 

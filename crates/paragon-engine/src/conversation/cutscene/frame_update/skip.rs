@@ -26,6 +26,7 @@ pub(in crate::conversation::cutscene) fn skip(
     let (Some(mut f), Some(mut cutscenes), Some(_)) = (frame, cutscenes, movies) else {
         return;
     };
+    cutscenes.bypass_change_detection().dialog_skip_handled = false;
     let asked = cutscenes.skip;
     if asked {
         cutscenes.skip = false;
@@ -61,6 +62,7 @@ pub(in crate::conversation::cutscene) fn skip(
         return;
     }
     if line {
+        cutscenes.bypass_change_detection().dialog_skip_handled = true;
         // Offering replies can execute NSS conditions. Keep only that call exclusive, at this system's flush.
         commands.queue(skip_dialogue);
         return;
@@ -92,11 +94,17 @@ fn skip_script_cut(world: &mut World) {
     cutscenes.playing = Some(playing);
 }
 
-/// A line skip offers replies whose availability conditions can run arbitrary scripts.
+/// A line skip offers replies whose availability conditions can run arbitrary scripts. When skipping a line cut
+/// synchronously advances past the line (lone empty continue without `(Continue.)`, `0x0068DC10`), release the
+/// skipped cut immediately so `update` does not step it an extra frame.
 fn skip_dialogue(world: &mut World) {
     use paragon_core::conversation::dialogue_mode::SkipDialog;
-    let mut cutscenes = world.resource_mut::<Cutscenes>();
-    let Some(mut playing) = cutscenes.bypass_change_detection().playing.take() else {
+    let Some(mut playing) = world
+        .resource_mut::<Cutscenes>()
+        .bypass_change_detection()
+        .playing
+        .take()
+    else {
         return;
     };
     let result = Dialogue::cut_skipped(world, &mut |world| playing.player.seek_to_next_skip_marker(world));
@@ -111,6 +119,22 @@ fn skip_dialogue(world: &mut World) {
         }
         _ => false,
     };
+    if matches!(result, Some(SkipDialog::Passed { .. }))
+        && world.resource::<Dialogue>().mode.presentation() != playing.line
+    {
+        world.resource_mut::<Dialogue>().set_camera_offset(playing.offset);
+        let mut participants = world.resource_mut::<Dialogue>().participants_mut().map(std::mem::take);
+        let mut later = bevy::ecs::world::CommandQueue::default();
+        crate::conversation::cutscene::loading::release_line(world, &mut later, playing, participants.as_mut());
+        if let Some(participants) = participants
+            && let Some(slot) = world.resource_mut::<Dialogue>().participants_mut()
+        {
+            *slot = participants;
+        }
+        later.apply(world);
+        world.resource_mut::<Cutscenes>().set_changed();
+        return;
+    }
     let mut cutscenes = world.resource_mut::<Cutscenes>();
     cutscenes.bypass_change_detection().playing = Some(playing);
     if changed {

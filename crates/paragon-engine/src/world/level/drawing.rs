@@ -8,7 +8,7 @@ use crate::render::material::{
 };
 use crate::render::render_path::{AreaLight, AreaLook};
 use crate::world::level::creature_spawn::{Creature, DrawnAs};
-use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting};
+use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting, PropLight};
 use crate::world::level::loader::{AreaRenderCache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -35,6 +35,7 @@ pub(crate) struct DrawBatch<'w, 's> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct FigureAssets<'w> {
     light: Res<'w, AreaLight>,
+    settings: Option<Res<'w, crate::settings::Settings>>,
     pub(super) level_lights: Option<Res<'w, LevelLights>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     pub(super) clips: crate::audio::creature_sound::NamedClips<'w>,
@@ -61,6 +62,7 @@ impl FigureAssets<'_> {
             cache: &mut self.clips.cache,
             lights: self.level_lights.as_deref(),
             ambient: self.light.ambient,
+            ambient_override: ambient_override(self.settings.as_deref(), &self.light),
             made_clips: Vec::new(),
         }
     }
@@ -79,6 +81,8 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
     pub(super) cache: &'l mut crate::creature::anim::ClipCache,
     pub(super) lights: Option<&'l LevelLights>,
     pub(super) ambient: Vec3,
+    /// PARAGON_AMBIENT's colour where it is set ([`ambient_override`]).
+    ambient_override: Option<Vec3>,
     pub(super) fills_from: usize,
     pub(super) root: Entity,
     /// Clips being made on the pool, under handles reserved in `clips` and filled when the drawing ends (issue #93).
@@ -125,21 +129,12 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        object_lighting(self.lights, at, self.ambient, None)
+        object_lighting(self.lights, at, self.ambient, None, None)
     }
 
-    /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
-    ///
-    /// Left: the model's light subset. `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model
-    /// (its slot 0x38, `AnimBase::SetFlaggedMeshValue` 0x00A61920) the light subset of the walk grid's cell under the
-    /// placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's `WalkGrid::light_subset`; -1 with no
-    /// area or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500) writes into each mesh where the
-    /// model's Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is
-    /// the light manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel`
-    /// 0x00464310 for such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf`
-    /// 0x00462470) and the subset given to the static lights' choice. A placeable here is lit once, as it is drawn
-    /// (`object_lighting`, including both linked rooms), by a material that holds the whole sun for every object drawn with
-    /// it: the state's eased share of the sun is not kept, so the index that would shade it is not either.
+    /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`). It is lit once, as it is drawn
+    /// ([`object_lighting`], including both linked rooms), and as a prop where its model's Object has the prop flag
+    /// ([`prop_light`]); the model's light subset is left ([`LevelLights::for_object`]).
     pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
         let entity = self.commands.spawn_empty().id();
         self.draw_placeable_into(
@@ -160,7 +155,8 @@ impl Drawing<'_, '_, '_, '_> {
         rooms: Option<(i32, i32)>,
     ) -> (Entity, usize) {
         let entity = self.place_into(entity, format!("placeable {template}"), transform);
-        let lighting = object_lighting(self.lights, transform.translation, self.ambient, rooms);
+        let prop = prop_light(self.loader, model, self.ambient_override);
+        let lighting = object_lighting(self.lights, transform.translation, self.ambient, rooms, prop);
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
@@ -272,7 +268,33 @@ pub(crate) struct StaticLevelLamps {
     pub(crate) first: u32,
 }
 
-fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3, rooms: Option<(i32, i32)>) -> ObjectLighting {
+/// PARAGON_AMBIENT's colour where the switch is set: the area's ambient is then that colour (layout.rs), and it is drawn
+/// in place of the level's ambient light, a prop's included.
+fn ambient_override(settings: Option<&crate::settings::Settings>, light: &AreaLight) -> Option<Vec3> {
+    settings
+        .is_some_and(|settings| settings.graphics.ambient.is_some())
+        .then_some(light.ambient)
+}
+
+/// What the light's choice takes of `model` where its Object has the prop flag (some mesh of it is drawn with a
+/// prop-class material, [`ObjectLighting::owner_prop`]): known before the model is lit, so that the choice made for it
+/// is a prop's. None for any other model, and for one that does not load.
+fn prop_light(loader: &mut Loader, model: &str, ambient_override: Option<Vec3>) -> Option<PropLight> {
+    let model = loader.draw_model(model)?;
+    model.owner_prop(loader).then_some(PropLight {
+        ambient: ambient_override,
+    })
+}
+
+/// An object's light at its place: the choice made for a ball of a metre and a half about a point a metre above it
+/// ([`LevelLights::for_object`]), as a prop's where `prop` is given; with no level lights, the ambient alone.
+fn object_lighting(
+    lights: Option<&LevelLights>,
+    at: Vec3,
+    ambient: Vec3,
+    rooms: Option<(i32, i32)>,
+    prop: Option<PropLight>,
+) -> ObjectLighting {
     let centre = at + Vec3::Z;
     let radius = 1.5;
     lights.map_or_else(
@@ -281,9 +303,9 @@ fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3, rooms:
             figure_roles: Vec::new(),
             ambient,
             probe: None,
-            owner_prop: false,
+            owner_prop: prop.is_some(),
         },
-        |lights| lights.for_object(centre, radius, ambient, rooms),
+        |lights| lights.for_object(centre, radius, ambient, rooms, prop),
     )
 }
 
@@ -392,8 +414,8 @@ impl DrawAssets<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::object_lighting;
-    use crate::world::level::lights::{LevelLamp, LevelLights};
+    use super::{ambient_override, object_lighting};
+    use crate::world::level::lights::{LevelLamp, LevelLights, PropLight};
     use bevy::prelude::*;
 
     fn test_lamps() -> Vec<LevelLamp> {
@@ -426,7 +448,7 @@ mod tests {
         }
         let lights = LevelLights::of_lamps(lamps, Vec::new(), 2);
         for pair in [(1, 2), (2, 1)] {
-            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair));
+            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair), None);
             assert_eq!(lighting.lamps, [1, 2, 4]);
         }
     }
@@ -435,13 +457,46 @@ mod tests {
     fn object_lighting_keeps_only_ranked_static_lamps_from_level_choice() {
         let ambient = Vec3::splat(0.25);
         let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
-        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None);
+        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None, None);
         assert_eq!(lighting.lamps, vec![1, 3, 4]);
         assert_eq!(lighting.ambient, ambient);
 
         let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);
-        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None);
+        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None, None);
         assert_eq!(lighting.lamps, vec![3]);
         assert_eq!(lighting.ambient, ambient);
+    }
+
+    /// A model whose Object has the prop flag is lit as a prop from the first (`ChooseLightsOf` 0x004654E0): with the
+    /// level's lights it takes the ambient group's light, both linked rooms given; with none it is flagged still and
+    /// keeps the ambient it was given.
+    #[test]
+    fn a_prop_placeable_is_lit_as_a_prop_when_it_is_drawn() {
+        let (area, chosen) = (Vec3::splat(0.25), Vec3::new(0.2, 0.3, 0.4));
+        let lights = LevelLights::of_ambients(&[(chosen, None)], 2);
+        let prop = Some(PropLight::default());
+        let lit = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), prop);
+        assert_eq!((lit.ambient, lit.owner_prop), (chosen, true));
+        let plain = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), None);
+        assert_eq!((plain.ambient, plain.owner_prop), (area, false));
+        let unlit = object_lighting(None, Vec3::ZERO, area, None, prop);
+        assert_eq!((unlit.ambient, unlit.owner_prop), (area, true));
+    }
+
+    /// PARAGON_AMBIENT set makes the area's ambient the colour drawn in place of the level's ambient light; unset, or
+    /// with no settings, the level's own is drawn.
+    #[test]
+    fn the_ambient_switch_overrides_only_when_it_is_set() {
+        use crate::render::render_path::AreaLight;
+        use crate::settings::Settings;
+
+        let light = AreaLight {
+            ambient: Vec3::new(0.5, 0.25, 0.125),
+        };
+        let mut settings = Settings::default();
+        assert_eq!(ambient_override(None, &light), None);
+        assert_eq!(ambient_override(Some(&settings), &light), None);
+        settings.graphics.ambient = Some(light.ambient);
+        assert_eq!(ambient_override(Some(&settings), &light), Some(light.ambient));
     }
 }

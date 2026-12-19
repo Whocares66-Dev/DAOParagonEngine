@@ -18,7 +18,8 @@ mod tests;
 
 pub use assemble::{assemble, assemble_look, has_template, lod_file};
 pub use look::{
-    hero_look, hero_look_from_parts, saved_look, template_look, worn_in_cut, worn_items, worn_items_from_parts,
+    hero_look, hero_look_from_parts, saved_look, slot_heraldry, template_look, worn_in_cut, worn_items,
+    worn_items_from_parts, worn_items_with_looks,
 };
 pub use morph::HeroMorphs;
 

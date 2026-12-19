@@ -33,6 +33,7 @@ use bevy::prelude::*;
 use std::sync::Arc;
 
 pub(crate) use dispatch::hand_out;
+pub use head::FigureNodes;
 
 /// Part of `CAppearance::UpdateHeadPartVisibility` (0x006A6B90): the host's nodes of a figure, called by
 /// `OnDecapitateEvent` (0x006AAC20, the call at 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which
@@ -40,15 +41,13 @@ pub(crate) use dispatch::hand_out;
 /// among the figure's nodes by its name in any letter case and its `Visibility` set. The flag is the node's own bit,
 /// apart from the level of detail's ([`ModelLods::shows`]).
 pub fn update_head_part_visibility(
+    nodes: &mut FigureNodes<'_, '_>,
     figure: Entity,
     headless: bool,
     lods: Option<&ModelLods>,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-    visibility: &mut Query<&mut Visibility>,
 ) {
     paragon_core::animation::character::update_head_part_visibility(headless, |name, hidden| {
-        head::set_head_node(figure, lods, children, names, visibility, name, hidden)
+        head::set_node_hidden(nodes, figure, lods, name, hidden)
     });
 }
 
@@ -90,7 +89,8 @@ impl Plugin for ClipEventsPlugin {
     }
 }
 
-/// Resolve the actual clip on the main node, including borrowed animation trees.
+/// The node of `entity`'s main clip where that clip is `file`'s, whichever tree it was found in (its own or a lent
+/// one): the clip its clip set plays as the row playing.
 fn main_clip(world: &World, entity: Entity, file: &str) -> Option<bevy::animation::graph::AnimationNodeIndex> {
     let node = world.get::<crate::creature::clipset::ClipSet>(entity)?.main()?;
     let handle = world.get::<AnimationGraphHandle>(entity)?;
@@ -102,13 +102,32 @@ fn main_clip(world: &World, entity: Entity, file: &str) -> Option<bevy::animatio
         .then_some(node)
 }
 
+/// Finds an active looping animation on `entity`'s player whose clip matches `file` (covering main, overlay, movement,
+/// and borrowed-tree looping clips alike).
+fn active_looping_clip<'w>(
+    world: &'w World,
+    entity: Entity,
+    file: &str,
+) -> Option<&'w bevy::animation::ActiveAnimation> {
+    let player = world.get::<AnimationPlayer>(entity)?;
+    let handle = world.get::<AnimationGraphHandle>(entity)?;
+    let graph = world.get_resource::<Assets<AnimationGraph>>()?.get(&handle.0)?;
+    let names = world.get_resource::<crate::audio::creature_sound::ClipNames>()?;
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    player.playing_animations().find_map(|(&node, active)| {
+        if active.is_finished() || active.repeat_mode() == bevy::animation::RepeatAnimation::Never {
+            return None;
+        }
+        let (name, _) = names.at_node(graph, node)?;
+        name.eq_ignore_ascii_case(stem).then_some(active)
+    })
+}
+
 /// Bevy delivers the tail and head at a wrap. SweepEvents (0x00815990) also
 /// delivers each complete cycle between them. The difference between the
 /// player's step and its change in seek position is a whole number of wraps.
 fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -> u32 {
-    let Some(active) =
-        main_clip(world, entity, clip).and_then(|node| world.get::<AnimationPlayer>(entity)?.animation(node))
-    else {
+    let Some(active) = active_looping_clip(world, entity, clip) else {
         return 0;
     };
     let Some(last) = active.last_seek_time() else { return 0 };
@@ -118,6 +137,13 @@ fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -
     let step = world.resource::<Time>().delta_secs() * active.speed();
     let wraps = ((last + step - active.seek_time()) / length).round() as u32;
     wraps.saturating_sub(1)
+}
+
+struct ReplayMark {
+    time: f64,
+    id: u32,
+    text: Arc<str>,
+    is_sound: bool,
 }
 
 /// Each in-range mark of a clip's `.evt` file writes a [`ClipEventCrossed`] with the clip's
@@ -142,21 +168,25 @@ pub(crate) fn add_events(
 ) {
     let raising: Arc<str> = Arc::from(file);
     let name = paragon_core::audio::clip_sounds::clip_name(file);
-    let impact = paragon_core::animation::clip_events::ClipEventKind::AbilityImpact.id();
+    let sound_clip = name.clone();
     // SweepEvents (0x00815990) ends at the animation length. Bevy extends
     // the clip for later events, adding three extra impacts to dragon Overwhelm.
     let length = clip.duration();
-    let mut impacts = Vec::new();
+    let mut replay_marks = Vec::new();
     for e in events {
         let time = e.time as f32;
         if time > length {
             continue;
         }
-        let sound = is_sound(e.id).then(|| name.clone());
+        let sound_flag = is_sound(e.id);
+        let sound = sound_flag.then(|| name.clone());
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
-        if id == impact {
-            impacts.push((e.time, text.clone()));
-        }
+        replay_marks.push(ReplayMark {
+            time: e.time,
+            id,
+            text: text.clone(),
+            is_sound: sound_flag,
+        });
         clip.add_event_fn(time, move |commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
@@ -179,23 +209,33 @@ pub(crate) fn add_events(
         });
     }
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
-    impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let impacts = (!impacts.is_empty()).then(|| Arc::new(impacts));
+    replay_marks.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let replay_marks = (!replay_marks.is_empty()).then(|| Arc::new(replay_marks));
     clip.add_event_fn(length, move |commands, entity, _time, weight| {
-        if let Some(marks) = &impacts
+        if let Some(marks) = &replay_marks
             && crate::creature::anim::sampling::marks_raised(weight)
         {
             let marks = marks.clone();
             let clip = raising.clone();
+            let sound_clip = sound_clip.clone();
             commands.queue(move |world: &mut World| {
                 for _ in 0..intermediate_cycles(world, entity, &clip, length) {
-                    for (_, text) in marks.iter() {
+                    for mark in marks.as_slice() {
                         world.write_message(ClipEventCrossed {
                             entity,
-                            id: impact,
+                            id: mark.id,
                             clip: clip.clone(),
-                            text: text.clone(),
+                            text: mark.text.clone(),
                         });
+                        if mark.is_sound {
+                            world.write_message(crate::audio::creature_sound::ClipSound {
+                                entity,
+                                clip: sound_clip.clone(),
+                                id: mark.id,
+                                text: mark.text.to_string(),
+                                weight,
+                            });
+                        }
                     }
                 }
             });

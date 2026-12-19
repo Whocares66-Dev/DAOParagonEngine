@@ -69,6 +69,16 @@ impl AmbientDialogs {
         !self.events.is_empty()
     }
 
+    /// Whether any barks read from a save are waiting to be made again.
+    pub fn has_saved(&self) -> bool {
+        !self.saved.is_empty()
+    }
+
+    /// Whether the gate was shut on the last update (`gateWasShut`, +0).
+    pub fn gate_was_shut(&self) -> bool {
+        self.gate_was_shut
+    }
+
     pub fn entry(&self, owner: u32) -> Option<&BarkEntry> {
         self.entries.iter().find(|e| e.owner == owner)
     }

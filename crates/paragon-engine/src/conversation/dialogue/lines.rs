@@ -25,7 +25,7 @@ use paragon_core::world::state::object_table::Objects;
 pub(super) fn voice_began(
     mut began: MessageReader<crate::audio::VoiceBegan>,
     mut dialogue: ResMut<Dialogue>,
-    time: Res<Time>,
+    time: Option<Res<Time<crate::frame::Frame>>>,
     voices: Option<Res<crate::audio::SpeakScratch>>,
 ) {
     // A cut owns its slot. An ordinary line follows the model (0x0068DDD0),
@@ -36,6 +36,9 @@ pub(super) fn voice_began(
         .read()
         .filter(|v| speaker.map_or(v.slot == VoiceSlot::Conversation, |who| v.speaker == Some(who)))
         .last();
+    let Some(time) = time else {
+        return;
+    };
     if !mode.waiting_for_voice() {
         return;
     }
@@ -58,9 +61,15 @@ pub(super) fn voice_refused(mut answers: MessageReader<crate::audio::VoiceAnswer
             && let Some(speaker) = answer.speak.speaker
         {
             commands.queue(move |world: &mut World| {
+                let mut ambient = world
+                    .get_resource_mut::<Barks>()
+                    .map_or_default(|mut b| std::mem::take(&mut b.0));
                 with_dialogue_mode(world, |mode, world| {
-                    talk(world, |talk| mode.voice_refused(talk, speaker));
+                    talk(world, |talk| mode.voice_refused(talk, &mut ambient, speaker));
                 });
+                if let Some(mut barks) = world.get_resource_mut::<Barks>() {
+                    barks.0 = ambient;
+                }
             });
         }
     }
@@ -72,7 +81,7 @@ pub(super) struct Choice<'w> {
     _barks: Res<'w, Barks>,
     dialogue: Res<'w, Dialogue>,
     input: ResMut<'w, DialogueInput>,
-    time: Res<'w, Time>,
+    time: Res<'w, Time<crate::frame::Frame>>,
     held: Res<'w, RepliesHeld>,
     cuts: Option<Res<'w, crate::conversation::cutscene::Cutscenes>>,
 }
@@ -103,6 +112,7 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
     let playing_cut = choice.cuts.as_ref().and_then(|c| c.playing.as_ref());
     let runs_on = playing_cut.is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
     let line_cut = playing_cut.is_some_and(crate::conversation::cutscene::Playing::is_line_cut);
+    let cut_handled_skip = choice.cuts.as_ref().is_some_and(|c| c.dialog_skip_handled);
     commands.queue(move |world: &mut World| {
         let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
         with_dialogue_mode(world, |mode, world| {
@@ -112,8 +122,8 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
                     VoiceNow::default()
                 } else {
                     let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
-                    let skipped = !line_cut && (skipped || given == Some(0));
-                    advance_line(talk, mode, selected, runs_on, skipped)
+                    let skipped = !line_cut && !cut_handled_skip && (skipped || given == Some(0));
+                    advance_line(talk, &mut ambient, mode, selected, runs_on, skipped)
                 };
                 mode.update(talk, &mut ambient, dt, now, voice, held);
             });
@@ -134,6 +144,7 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
 
 fn advance_line(
     talk: &mut paragon_core::conversation::walk::Talk<'_>,
+    barks: &mut paragon_core::conversation::ambient::AmbientDialogs,
     mode: &mut DialogueMode,
     selected: Option<usize>,
     runs_on: bool,
@@ -143,7 +154,7 @@ fn advance_line(
         let _ = select_reply(talk.world.ecs(), mode, talk.files, runs_on, index);
     }
     if skipped {
-        mode.skip(talk, None);
+        mode.skip(talk, barks, None);
     }
     let world = talk.world.ecs();
     let face_playing = mode
@@ -165,7 +176,9 @@ pub(crate) fn select_reply(
     cut_runs_on: bool,
     index: usize,
 ) -> Result<(), SelectReplyError> {
-    let call = mode.select(files, cut_runs_on, index)?;
+    // The message goes to the current mode, the dialogue's, whose handler reads its finished byte first (0x0068D050).
+    let finished = crate::scripting::rules::has_rules(world) && crate::scripting::rules::rules(world).mode_finished();
+    let call = mode.select(files, finished, cut_runs_on, index)?;
     debug!(reply=index+1,speaker=?mode.speaker(),"dialogue reply chosen");
     #[cfg(feature = "gui")]
     if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
@@ -180,7 +193,7 @@ pub(crate) fn select_reply(
 /// (whether a conversation played, the speaker to put back in its pause).
 #[derive(SystemParam)]
 pub(super) struct VoiceScene<'w, 's> {
-    time: Res<'w, Time>,
+    time: Res<'w, Time<crate::frame::Frame>>,
     voices: Res<'w, Voices>,
     table: Res<'w, Objects>,
     party: Res<'w, PartyData>,
@@ -199,7 +212,7 @@ struct VoiceOut {
     stop: Option<StopVoice>,
 }
 
-/// The line's voicing the mode is told of (`DialogueMode::line_voiced`).
+/// The line's voicing the mode is told of (`DialogueMode::line_voiced_with_barks`).
 struct Voiced {
     speaker: u32,
     has_voice: bool,
@@ -225,11 +238,22 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
         if !crate::scripting::rules::ScriptResources::available(world) {
             return;
         }
+        let mut ambient = world
+            .get_resource_mut::<Barks>()
+            .map_or_default(|mut b| std::mem::take(&mut b.0));
         with_dialogue_mode(world, |mode, world| {
             talk(world, |talk| {
-                mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
+                mode.line_voiced_with_barks(
+                    talk,
+                    &mut ambient,
+                    (Some(v.speaker), v.has_voice, v.length, v.by_cut),
+                    v.dt,
+                );
             });
         });
+        if let Some(mut barks) = world.get_resource_mut::<Barks>() {
+            barks.0 = ambient;
+        }
     });
     commands.run_system_cached_with(write_voice, out);
 }
@@ -305,6 +329,8 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             speaker: Some(speaker),
             reverb: String::new(),
             keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
     } else if speaks && !l.no_vo_in_game {
         // ShowLine still calls PlayVoice for a missing clip (0x0068E916).

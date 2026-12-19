@@ -20,6 +20,9 @@ pub(crate) struct Barks(pub(crate) AmbientDialogs);
 pub(crate) struct Bark {
     owner: u32,
     speaker: u32,
+    /// Raw talk-table text for Flash `FloatyLayer` (`CAmbientDialogManager::PlayLine` 0x006FE4A0), preserving HTML
+    /// and designer tags while the fallback Bevy `Text` holds `plain_line`.
+    raw_text: String,
     /// `PlayVoice` has answered for the line's voice, or none was asked: the text is shown (or not) only once it has
     /// (`PlayLine` 0x006FE4A0 tests `HasVoice` after the call).
     answered: bool,
@@ -62,6 +65,8 @@ pub(super) struct BarkFrame<'w> {
     barks: Res<'w, Barks>,
     time: Res<'w, Time<crate::frame::Frame>>,
     clears: Option<Res<'w, BarkClears>>,
+    clock: Option<Res<'w, paragon_core::world::state::timer::WorldClock>>,
+    controller: Option<Res<'w, paragon_core::game_modes::game_mode_controller::GameModeController>>,
 }
 
 pub(super) fn bark_on(
@@ -74,11 +79,17 @@ pub(super) fn bark_on(
     let Some(frame) = frame else { return };
     let clear = frame.clears.is_some_and(|clears| !clears.0.is_empty());
     let has_entries = !frame.barks.0.entries().is_empty();
+    let has_saved = frame.barks.0.has_saved();
+    let gate_was_shut = frame.barks.0.gate_was_shut();
+    let gate_open = frame.clock.as_deref().is_none_or(|c| !c.paused())
+        && frame.controller.as_deref().is_none_or(|c| c.mode().ambient_barks());
+    let gate_changed = gate_open == gate_was_shut;
     let has_events = frame.barks.0.has_events();
-    if !has_entries && !clear && !has_events {
+    let needs_update = has_entries || clear || (has_saved && gate_open) || gate_changed;
+    if !needs_update && !has_events {
         return;
     }
-    if has_entries || clear {
+    if needs_update {
         // Keep the voice state from before any entry runs its line actions this frame: an entry whose line is over
         // waits while its speaker's voice, of any source, or the face playing it is not finished (`Update` 0x006FF570:
         // `HasVoice` 0x00A5C9D0 and `IsVoiceFinished` 0x00A5D440 on the speaker's animation), voiced line or not.
@@ -220,15 +231,15 @@ fn play_events(
         match event {
             BarkEvent::Play(play) => {
                 // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a
-                // speaker of another kind plays the gesture alone.
-                let text = if play.speaks {
-                    paragon_core::conversation::text::plain_line(
-                        tags,
-                        world,
-                        &talks.line_text(play.text, play.inline_text.as_deref()),
-                    )
+                // speaker of another kind plays the gesture alone. Flash `FloatyLayer` takes the raw talk-table text
+                // (`MessageFloaty::SetMessage` 0x00765120) so ActionScript expands tags and renders HTML; the Bevy
+                // `Text` fallback strips markup with `plain_line`.
+                let (raw_text, plain_text) = if play.speaks {
+                    let raw = talks.line_text(play.text, play.inline_text.as_deref());
+                    let plain = paragon_core::conversation::text::plain_line(tags, world, &raw);
+                    (raw, plain)
                 } else {
-                    String::new()
+                    (String::new(), String::new())
                 };
                 let voice = play
                     .speaks
@@ -237,13 +248,14 @@ fn play_events(
                 let bark = Bark {
                     owner: play.owner,
                     speaker: play.speaker,
+                    raw_text: raw_text.clone(),
                     answered: voice.is_none(),
                 };
                 let entity = if let Some(entity) = entity_of(play.owner, &made) {
-                    commands.entity(entity).insert((bark, Text::new(text.clone())));
+                    commands.entity(entity).insert((bark, Text::new(plain_text)));
                     entity
                 } else {
-                    let entity = commands.spawn((bark, bark_text(text.clone()))).id();
+                    let entity = commands.spawn((bark, bark_text(plain_text))).id();
                     made.push((play.owner, entity));
                     entity
                 };
@@ -254,7 +266,7 @@ fn play_events(
                         bark: entity,
                         speaker: play.speaker,
                         has_voice: has_voice(play.speaker),
-                        text,
+                        text: raw_text,
                     });
                 }
                 if let Some(clip) = voice {
@@ -266,6 +278,8 @@ fn play_events(
                         // (`&creature->soundEmitter.reverbPreset`), as `PlaySoundSetVoice` 0x0069FE50 passes it.
                         reverb: reverb(play.speaker),
                         keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
+                        face_level: Speak::VOICE_LEVEL,
+                        actor_entity: None,
                     });
                 }
                 if let Some(row) = play.animation {
@@ -313,14 +327,14 @@ fn play_events(
 /// takes any time off it, as inside the exe's call.
 pub(super) fn bark_voiced(
     mut answered: MessageReader<crate::audio::VoiceAnswered>,
-    mut shown: Query<(&mut Bark, &Text)>,
+    mut shown: Query<&mut Bark>,
     mut texts: MessageWriter<BarkText>,
     barks: Option<ResMut<Barks>>,
 ) {
     let Some(mut barks) = barks else { return };
     for answer in answered.read() {
         if let VoiceSlot::Bark(entity) = answer.speak.slot
-            && let Ok((mut bark, text)) = shown.get_mut(entity)
+            && let Ok(mut bark) = shown.get_mut(entity)
         {
             bark.answered = true;
             if answer.started {
@@ -330,7 +344,7 @@ pub(super) fn bark_voiced(
                 bark: entity,
                 speaker: bark.speaker,
                 has_voice: answer.has_voice,
-                text: text.0.clone(),
+                text: bark.raw_text.clone(),
             });
         }
     }
@@ -379,7 +393,10 @@ pub(super) fn restore_barks(
     mut commands: Commands,
     loaded: Option<Res<crate::save::savegame::LoadedGame>>,
     mut barks: ResMut<Barks>,
-    shown: Query<Entity, With<Bark>>,
+    shown: Query<(Entity, &Bark)>,
+    mut hush: Option<MessageWriter<Hush>>,
+    mut cancel: Option<MessageWriter<crate::audio::CancelFadeOut>>,
+    mut text: Option<MessageWriter<BarkText>>,
 ) {
     let Some(loaded) = loaded.filter(DetectChanges::is_changed) else {
         return;
@@ -397,8 +414,20 @@ pub(super) fn restore_barks(
         })
         .collect();
     barks.0.read_from_save(&saved);
-    barks.0.take_events();
-    for entity in &shown {
+    let events = barks.0.take_events();
+    for (entity, bark) in &shown {
+        let cancel_fade = events
+            .iter()
+            .any(|event| matches!(event, BarkEvent::Ended { owner, cancel_fade: true } if *owner == bark.owner));
+        if cancel_fade && let Some(writer) = &mut cancel {
+            writer.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
+        }
+        if let Some(writer) = &mut hush {
+            writer.write(Hush(VoiceSlot::Bark(entity)));
+        }
+        if let Some(writer) = &mut text {
+            writer.write(BarkText::Remove(entity));
+        }
         commands.entity(entity).despawn();
     }
 }

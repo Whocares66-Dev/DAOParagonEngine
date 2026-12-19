@@ -80,6 +80,78 @@ mod figure_tests {
         assert!(sample(&keys, 1.0).abs_diff_eq(a.slerp(b, 0.5), 1e-5));
         assert!(sample(&keys, 2.0).abs_diff_eq(b.slerp(c, 0.5), 1e-5));
     }
+
+    #[test]
+    fn sample_vec3_holds_ends_and_interpolates_interior_keys() {
+        use super::super::rig::sample_vec3;
+        assert_eq!(sample_vec3(&[], 0.5), Vec3::ZERO);
+        let a = Vec3::new(0.0, 0.0, 0.0);
+        let b = Vec3::new(0.2, 0.4, 0.0);
+        let c = Vec3::new(0.6, 0.0, 0.2);
+        let keys = [(0.5, a), (1.5, b), (2.5, c)];
+        assert_eq!(sample_vec3(&keys, 0.0), a);
+        assert_eq!(sample_vec3(&keys, 3.0), c);
+        assert!(sample_vec3(&keys, 1.0).abs_diff_eq(Vec3::new(0.1, 0.2, 0.0), 1e-5));
+        assert!(sample_vec3(&keys, 2.0).abs_diff_eq(Vec3::new(0.4, 0.2, 0.1), 1e-5));
+    }
+
+    /// Multiple look-at parts keying the same bone compose cleanly in one pass (`delta_body * delta_head * base`)
+    /// without clobbering, and additive translation channels (e.g. High Dragon neck translations) apply and peel
+    /// cleanly across repeated frames without drifting.
+    #[test]
+    fn shared_bone_composes_across_parts_and_applies_additive_translation_without_drift() {
+        let mut app = App::new();
+        app.add_systems(Update, look_at);
+        let base_rot = Quat::from_rotation_x(0.15);
+        let base_pos = Vec3::new(1.0, 2.0, 3.0);
+        let bone = app
+            .world_mut()
+            .spawn((
+                Name::new("neck04"),
+                Transform::from_translation(base_pos).with_rotation(base_rot),
+            ))
+            .id();
+        let head_rot = Quat::from_rotation_z(0.2);
+        let body_rot = Quat::from_rotation_z(0.3);
+        let head_trans = Vec3::new(0.05, -0.02, 0.01);
+        let body_trans = Vec3::new(0.02, 0.04, 0.03);
+        let rot_track = |q: Quat| {
+            let keys: Box<[(f32, Quat)]> = vec![(0.0, q), (1.0, q)].into_boxed_slice();
+            [vec![(0, keys.clone())], vec![(0, keys.clone())], vec![(0, keys)]]
+        };
+        let trans_track = |v: Vec3| {
+            let keys: Box<[(f32, Vec3)]> = vec![(0.0, v), (1.0, v)].into_boxed_slice();
+            [vec![(0, keys.clone())], vec![(0, keys.clone())], vec![(0, keys)]]
+        };
+        let look = LookAt::with_test_channels(
+            vec![bone],
+            (Default::default(), Default::default()),
+            (rot_track(head_rot), trans_track(head_trans)),
+            (rot_track(body_rot), trans_track(body_trans)),
+        );
+        app.world_mut().spawn(look);
+
+        let expected_rot = body_rot * head_rot * base_rot;
+        let expected_pos = base_pos + head_trans + body_trans;
+        // Run several consecutive frames without resetting the bone transform to verify peel-off never drifts or
+        // clobbers one part's delta with the other's.
+        for frame in 0..4 {
+            app.update();
+            let t = app.world().get::<Transform>(bone).unwrap();
+            assert!(
+                t.rotation.abs_diff_eq(expected_rot, 1e-4) || t.rotation.abs_diff_eq(-expected_rot, 1e-4),
+                "frame {frame}: rotation {:?} != expected {:?}",
+                t.rotation,
+                expected_rot
+            );
+            assert!(
+                t.translation.abs_diff_eq(expected_pos, 1e-5),
+                "frame {frame}: translation {:?} != expected {:?}",
+                t.translation,
+                expected_pos
+            );
+        }
+    }
 }
 
 mod core_quat_tests {

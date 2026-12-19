@@ -240,12 +240,6 @@ pub fn is_finished(ended: bool, play_until_vo: bool, speaking: bool) -> bool {
     ended && !(play_until_vo && speaking)
 }
 
-/// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame
-/// and ShowResponses clears for a cut that does not wait on its voice).
-pub fn shows_continue(no_voice: bool, play_until_vo: bool) -> bool {
-    no_voice && play_until_vo
-}
-
 #[cfg(test)]
 #[path = "playback_tests.rs"]
 mod tests;

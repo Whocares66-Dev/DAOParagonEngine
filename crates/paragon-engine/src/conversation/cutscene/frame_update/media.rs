@@ -12,6 +12,8 @@ use paragon_core::world::state::object_table::Objects;
 /// The audio and movies that a cutscene step can start or stop.
 #[derive(SystemParam)]
 pub(super) struct CutMedia<'w, 's> {
+    commands: Commands<'w, 's>,
+    install: Res<'w, crate::world::level::Install>,
     movies: ResMut<'w, crate::ui::video::Movies>,
     voices: Res<'w, crate::audio::Voices>,
     speak: MessageWriter<'w, crate::audio::Speak>,
@@ -47,8 +49,8 @@ pub(super) fn play_media(
     f.sounds.write_batch(playing.sound_requests.drain(..));
     for start in playing.line_starts.drain(..) {
         let mut voiced = false;
+        let actor_entity = playing.actors.get(start.actor).and_then(|a| a.entity);
         if let Some((bank, text, speaker)) = start.voice
-            && (playing.line.is_none() || !playing.no_voice)
             && let Some(clip) = f.voices.voice(&bank, text, female)
         {
             // At the line's start, where the player has an area, the line's event takes the reverb preset of the
@@ -85,12 +87,32 @@ pub(super) fn play_media(
             };
             playing.voiced = Some(text);
             voiced = true;
+            // `ActionSpeakLine::Update` (0x007CF840) hands the voice to the actor's own face player
+            // (`actor->GetFacialAnimationPlayer()`, `PlayAnimation(set, group, sound, faHeadMove, false)`), whether the
+            // actor is mapped to a script object or is a figure of the cut's: the voice names the actor's drawing and
+            // the line's level, and the face begins where every voice's does (`face::begin`).
             f.speak.write(crate::audio::Speak {
                 slot,
                 clip,
                 speaker,
                 reverb: reverb(),
                 keep_previous: None,
+                face_level: start.face_level,
+                actor_entity,
+            });
+        }
+        // With no voice event (`sound` 0: the event did not resolve or the bank is empty) the same call still loads
+        // the set and plays the face, which then holds no voice.
+        if let Some(entity) = actor_entity
+            && let Some(text) = start.text.filter(|_| !voiced && !start.no_vo_in_game)
+            && let Some(face) = female
+                .then(|| crate::creature::face::named(&f.install.0, &format!("{text}_f")))
+                .flatten()
+                .or_else(|| crate::creature::face::named(&f.install.0, &format!("{text}_m")))
+        {
+            let level = start.face_level;
+            f.commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                crate::creature::face::play_animation(&mut e, face, level);
             });
         }
         // Even an action without a voice replaces the previous text. Dialogue keeps the text

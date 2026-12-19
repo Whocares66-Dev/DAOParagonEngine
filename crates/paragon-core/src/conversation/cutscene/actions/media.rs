@@ -133,8 +133,9 @@ pub struct FaceStop {
 /// stopped (`StopAnimation`, slot 0x1C, CALL at 0x007D9932) with its first argument 0 and its second set where the
 /// player's skipped byte (+0x119, [`skip`](crate::conversation::cutscene::cutscene_player::CutscenePlayer::skip)) is
 /// clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut was skipped past its
-/// run time; then where the player's +0x1B4 byte (`stop_on_release`,
-/// [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue)) is set (0x007D9944) its fade is
+/// run time; then where the player's `skipped` byte (+0x1B4,
+/// [`CutscenePlayer::skipped_to_end`](crate::conversation::cutscene::cutscene_player::CutscenePlayer::skipped_to_end))
+/// is set (0x007D9944) its fade is
 /// cancelled. A second face action of the same actor finds the face stopped already and only sets the rest flag and
 /// cancels again, which changes nothing.
 ///

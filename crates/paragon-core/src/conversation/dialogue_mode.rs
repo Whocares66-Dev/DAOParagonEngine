@@ -52,7 +52,9 @@ enum LineCut {
     #[default]
     Ordinary,
     Pending,
-    Playing,
+    Playing {
+        play_until_vo: bool,
+    },
 }
 
 /// The dialogue mode's line on screen: `GameModeDialog`'s fields but its conversation.
@@ -81,6 +83,9 @@ pub struct Screen {
     revert: bool,
     /// The replies offered, in the order shown (+0x1A4).
     replies: Vec<Reply>,
+    /// Whether an empty continue shows "(Continue.)" and waits for its click (+0x1B4, set by `ShowResponses`
+    /// 0x00690B70 and cleared by `ResetConversationState` 0x0068F420).
+    continue_waits_for_click: bool,
     /// The line's timer (+0x2C4).
     timer: LineTimer,
     /// The line's length is the host's to write (`ShowLine` writes it from `GetVoiceLength` 0x0068E959 or the cut's run

@@ -54,14 +54,14 @@ impl TreeSet {
     /// no earlier trees for the call to take out.
     pub fn for_appearance(a: &AppearanceTrees, female: bool, has_resource: &dyn Fn(&str) -> bool) -> Self {
         let mut set = Self::default();
-        for column in [
-            &a.model,
-            &a.ambient,
-            &a.movement,
-            &a.combat_model,
-            &a.combat_move,
-            &a.overlay,
-            &a.override_tree,
+        for (column, is_override) in [
+            (&a.model, false),
+            (&a.ambient, false),
+            (&a.movement, false),
+            (&a.combat_model, false),
+            (&a.combat_move, false),
+            (&a.overlay, false),
+            (&a.override_tree, true),
         ] {
             if column.is_empty() {
                 continue;
@@ -70,7 +70,12 @@ impl TreeSet {
                 .then(|| paragon_formats::anb::female_tree(column))
                 .flatten()
                 .filter(|name| has_resource(name));
-            set.apply(APPLY, fem.as_deref().unwrap_or(column), None);
+            let chosen = fem.as_deref().unwrap_or(column);
+            if is_override {
+                set.add_override(chosen);
+            } else {
+                set.apply(APPLY, chosen, None);
+            }
         }
         set
     }

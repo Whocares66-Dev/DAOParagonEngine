@@ -161,7 +161,7 @@ impl Conversation {
         }
         let played = self.finish_line(talk, line, Some(screen));
         if played == Played::GoesOn && !passed {
-            screen.offer(talk.world, Vec::new());
+            screen.offer(talk.world, Vec::new(), false);
         }
         (played, passed)
     }
@@ -245,7 +245,8 @@ impl Conversation {
                 file.line(i)
                     .map_or((false, false), |r| (!talk.files.line_shows_no_text(r), r.fast_path))
             });
-            screen.offer(talk.world, offered);
+            let waits = !worded && l.no_vo_in_game;
+            screen.offer(talk.world, offered, waits);
         }
         self.spoken.passed = 0;
         ReplyOffer::Shown
@@ -254,18 +255,23 @@ impl Conversation {
     /// `Conversation::Advance` (0x007F1910) applies the current line's phase 1 switches,
     /// acts the chosen reply and finds its first available NPC child. A dialogue continue
     /// looks directly under the current line (0x007F197E). A bark chooses its own reply
-    /// and re-enters Advance (0x007F1974), so the same switches run twice.
+    /// and re-enters Advance (0x007F1974), so the same switches run twice. The start line is asked for only where
+    /// there is no current line (0x007F1910's `currentLine == -1` block), which it then becomes: the probe's walk on
+    /// from a start passed over has a current line and no start line yet.
     pub(in crate::conversation) fn advance(&mut self, talk: &mut Talk<'_>, reply: Option<u32>) -> Option<u32> {
-        let left = self.file.line(self.current.or(self.start)?)?;
+        if self.current.is_none() {
+            self.current = Some(self.start?);
+        }
+        let left = self.file.line(self.current?)?;
         let lines = &self.file.lines;
         let owner = self.owner;
         let world = &mut *talk.world;
         let scripts = &mut *talk.scripts;
         switch(world, scripts, owner, left, false);
-        let automatic = reply.is_none() && self.kind == Kind::Bark;
+        let bark = self.kind == Kind::Bark;
         let reply = match reply {
             Some(index) => index,
-            None if automatic => {
+            None if bark => {
                 let index = first_available(world, scripts, owner, lines, &left.children, true, &self.spoken)?;
                 switch(world, scripts, owner, left, false);
                 index
@@ -275,7 +281,7 @@ impl Conversation {
         let line = self.file.line(reply)?;
         // The mark survives a failed action (0x007F199D). A reply's own switches never run.
         spoken(world, &mut self.spoken.used, reply, line);
-        if !run_action(world, scripts, owner, &line.action, automatic) {
+        if !run_action(world, scripts, owner, &line.action, bark) {
             return None;
         }
         first_available(world, scripts, owner, lines, &line.children, false, &self.spoken)

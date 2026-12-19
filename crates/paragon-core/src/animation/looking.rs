@@ -304,6 +304,12 @@ impl LookAt {
         self.parts.start_clips();
     }
 
+    /// Part of `LookAt::StartPartClips` (0x006C9EF0): refreshes each part's centre-clip presence and sweep length from
+    /// the creature's current animation trees before restarting its clips.
+    pub fn start_part_clips_with_lengths(&mut self, clip_lengths: [Option<f32>; 3]) {
+        self.parts.start_clips_with_lengths(clip_lengths);
+    }
+
     /// `CCCreature::ResumeLookAt` (0x006A0040): with no animation object nothing; a row with DisableLookAt puts it to
     /// neutral and off (`ResetToNeutralNoRestart` 0x006CAB40); otherwise an off look-at is enabled (`LookAt::Enable`
     /// 0x006CAB00), one following or returning (state 1 or 2) left as it is.
@@ -496,9 +502,12 @@ pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots
         }
     }
     // A new binding can follow a release within the same frame (StageAtCurrentLocation).
+    // `Actor::Bind` (0x007E36B0 -> `Conversation::BindObjectForScene` 0x007F2460) clears the eye offset rotation
+    // alongside ResetToNeutral.
     if !look.is_bound() && heard.acting {
         look.cut = Cut::Bound { track: None };
         look.aim.reset_to_neutral(&mut look.parts);
+        look.aim.clear_eye_offset_rotation();
     }
     if resume {
         look.resume(heard);

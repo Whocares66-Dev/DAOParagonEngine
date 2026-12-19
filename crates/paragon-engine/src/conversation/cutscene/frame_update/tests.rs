@@ -231,7 +231,7 @@ fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
         "the second update goes to the marker and resets"
     );
     assert!(playing.player.time() >= SEEK_MARKER && !playing.player.clock().has_ended());
-    assert!(!playing.shows_continue(), "a seek leaves +0x1B4 clear");
+    assert!(!playing.player.skipped_to_end(), "a seek leaves +0x1B4 clear");
     // No marker left: the cut ends, and no stop of its own: its sounds are stopped as it is let go (each
     // ActionSound's destructor, 0x007D91A0, by the player's +0x1B4, which the skip set at 0x00691E32).
     app.world_mut().resource_mut::<Cutscenes>().skip = true;
@@ -239,7 +239,10 @@ fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
     let cuts = app.world().resource::<Cutscenes>();
     let playing = cuts.playing.as_ref().unwrap();
     assert!(playing.player.is_over());
-    assert!(playing.shows_continue(), "+0x1B4 set: the release stops the sounds");
+    assert!(
+        playing.player.skipped_to_end(),
+        "+0x1B4 set: the release stops the sounds"
+    );
     assert_eq!(stops(&mut app).1, 0);
 }
 
@@ -269,14 +272,15 @@ fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
             .playing
             .as_ref()
             .unwrap()
-            .shows_continue(),
+            .player
+            .skipped_to_end(),
         "clear before the skip"
     );
     app.world_mut().write_message(crate::input::KeyMessage::SkipCutscene);
     app.update();
     let playing = app.world().resource::<Cutscenes>().playing.as_ref().unwrap();
     assert!(playing.player.is_over());
-    assert!(playing.shows_continue());
+    assert!(playing.player.skipped_to_end());
     // The seek with no marker left hands the music back (`SeekToNextSkipMarker` 0x007CF2E0, told by core's port).
     let music: Vec<_> = app
         .world_mut()

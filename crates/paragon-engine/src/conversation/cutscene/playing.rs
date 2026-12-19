@@ -14,7 +14,7 @@ mod tests;
 #[cfg(test)]
 pub(super) use adapter::step_times;
 pub(super) use animations::{ani_hacks, idle_clip};
-pub(super) use media::{face_moves_head, line_text};
+pub(super) use media::{face_level, line_text};
 pub(crate) use sampling::value_at;
 pub(super) use sampling::{live, quat, stage_pose};
 pub(super) use stepping::StepBuffers;

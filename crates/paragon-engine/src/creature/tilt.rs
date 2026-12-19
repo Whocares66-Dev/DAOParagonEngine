@@ -77,6 +77,9 @@ pub struct Body {
     seen_rot: Quat,
     seen_yaw: f32,
     seen_plays: u32,
+    /// True while [`crate::creature::root_motion`] is driving this figure's 3D visual model offset/orientation for an
+    /// active `SyncAlign` (`currentModel->SetPlace` / `SetOrientation` in `CCCreature::ApplyRootMotion` 0x006A3150).
+    sync_posed: bool,
 }
 
 impl Default for Body {
@@ -88,7 +91,19 @@ impl Default for Body {
             seen_rot: Quat::IDENTITY,
             seen_yaw: 0.0,
             seen_plays: 0,
+            sync_posed: false,
         }
+    }
+}
+
+impl Body {
+    /// Records whether `SyncAlign` currently owns this visual model root's 3D offset and orientation. When sync
+    /// finishes (`false`), marks terrain tilt dirty so slope alignment snaps cleanly back to ground.
+    pub(crate) fn set_sync_posed(&mut self, active: bool) {
+        if self.sync_posed && !active {
+            self.tilt.mark_placement_dirty(true);
+        }
+        self.sync_posed = active;
     }
 }
 
@@ -174,6 +189,21 @@ fn tilt(
         let Ok((place, drawn, walker, clips, gate, object)) = frame.creatures.get(parent) else {
             continue;
         };
+        let sync_active = object
+            .and_then(|draws| frame.aligns.get(draws.0).ok())
+            .is_some_and(|sync| sync.is_rate_positive() || sync.is_rate_negative());
+        if sync_active {
+            continue;
+        }
+        if body.sync_posed {
+            body.set_sync_posed(false);
+            if transform.translation != Vec3::ZERO {
+                transform.translation = Vec3::ZERO;
+            }
+            if transform.rotation != Quat::IDENTITY {
+                transform.rotation = Quat::IDENTITY;
+            }
+        }
         let clips = clips.and_then(|_| frame.rows.of(parent));
         // Watch placement and animation state changes even on throttled frames.
         let rot_changed = body.seen_at.is_none() || body.seen_rot != place.rotation;
@@ -280,5 +310,6 @@ struct Tilting<'w, 's> {
         Without<Body>,
     >,
     objects: Query<'w, 's, TiltObject>,
+    aligns: Query<'w, 's, &'static paragon_core::animation::sync_align::SyncAlign>,
     rows: crate::creature::clipset::Rows<'w, 's>,
 }

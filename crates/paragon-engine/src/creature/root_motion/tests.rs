@@ -10,7 +10,11 @@ use paragon_core::animation::sync_align::SyncRequest;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::resources::SyncRequests;
-use paragon_core::world::state::{object::place::Place, object_table::Objects, timer::WorldClock};
+use paragon_core::world::state::{
+    object::place::Place,
+    object_table::{ObjectId, Objects},
+    timer::WorldClock,
+};
 use std::sync::Arc;
 
 use crate::scripting::rules;
@@ -483,4 +487,188 @@ fn an_idle_hard_stop_keeps_the_effect_clip() {
             .root_motion
             .is_root_motion_clip_held()
     );
+}
+
+/// Tactical pause (`WorldClock::paused()`) must halt `step_records` just like `read_capsules` and `apply_sync` so root
+/// motion timers neither advance nor expire while paused, and queued `SyncRequests` remain pending until unpause.
+#[test]
+fn step_records_halted_when_tactically_paused() {
+    let (mut world, owner, _) = moving_creature();
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false);
+    let owner_id = world.get::<ObjectId>(owner).unwrap().0;
+    world.resource_mut::<SyncRequests>().0.push(
+        paragon_core::animation::sync_align::SyncRequest::ClearRootMotionFlags(owner_id),
+    );
+    let mut schedule = Schedule::default();
+    schedule.add_systems(step_records);
+    world
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(500));
+    schedule.run(&mut world);
+
+    assert!(
+        world.resource::<SteppedRecords>().creatures.is_empty(),
+        "step_records must not advance root motion while tactically paused"
+    );
+    assert_eq!(
+        world.resource::<SyncRequests>().0.len(),
+        1,
+        "queued sync requests must stay pending while tactically paused"
+    );
+    assert!(
+        world.get::<CreatureData>(owner).unwrap().root_motion.runs(),
+        "root motion clip must remain active during tactical pause"
+    );
+}
+
+/// `CCCreature::ApplyRootMotion` (0x006A3150) snaps the capsule `Place` to ground height and yaw-only orientation while
+/// applying full 3D visual elevation (Z) and 3D orientation (slerped pitch/roll) onto the visual model root
+/// (`FigureOf`/`Body`), smoothly lowering it back to ground during reverse sync before clearing `rate = 0`.
+#[test]
+fn apply_sync_preserves_3d_visual_elevation_and_orientation_and_lowers_on_reverse() {
+    use crate::creature::figure::FigureOf;
+    use crate::creature::model_parts::CrustHook;
+    use crate::creature::tilt::Body;
+    use crate::scripting::performer::places::{NamedNode, draw_places};
+    use paragon_core::animation::sync_align::{HOOK_ID, SyncAlign};
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut core = paragon_core::world::World::default();
+    let area = core.add(ObjectType::Area, "area", "", core.module(), CoreVec3::ZERO);
+    let victim = core.add(ObjectType::Creature, "victim", "", area, CoreVec3::new(0.0, 0.0, 0.0));
+    let ogre = core.add(ObjectType::Creature, "ogre", "", area, CoreVec3::new(2.0, 0.0, 0.0));
+
+    let mut sync = SyncAlign::new(victim);
+    sync.bound = Some(ogre);
+    {
+        let r = sync.record_mut();
+        r.creature = Some(ogre);
+        // The partner's hook and the own root node `UpdateRecord` (0x007C17C0) finds: `SetRate` (0x007C1690) stores 0
+        // for any rate while either is missing, which would end the reverse below before it began.
+        r.a = Some(1);
+        r.b = Some(1);
+        r.rate = 20.0;
+        r.reached = false;
+        r.dwarf_offset = 1.0;
+    }
+    core.insert_part(victim, sync);
+
+    let mut world = World::new();
+    rules::rules_into(&mut world, core);
+    let victim_obj = world.resource::<Objects>().entity(victim).unwrap();
+
+    // Ground at Z = 0, while the ogre's grab hook is elevated to Z = 1.8. Start victim figure with a 3D slope pitch
+    // to verify `apply_sync` reads and preserves 3D visual orientation while stepping toward the hook.
+    world.insert_resource(crate::movement::ground::Ground::empty_static());
+    let victim_draw = crate::scripting::objects::spawn_drawing(
+        &mut world,
+        victim,
+        (
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            crate::world::level::hero::Walker::default(),
+        ),
+    );
+    let slope_pitch = Quat::from_rotation_x(0.45);
+    let victim_figure = world
+        .spawn((
+            FigureOf(victim_draw),
+            Body::default(),
+            Transform::from_rotation(slope_pitch),
+            ChildOf(victim_draw),
+        ))
+        .id();
+    world.spawn((
+        ChildOf(victim_figure),
+        NamedNode::Root,
+        Transform::IDENTITY,
+        GlobalTransform::IDENTITY,
+    ));
+
+    let ogre_draw = crate::scripting::objects::spawn_drawing(&mut world, ogre, Transform::from_xyz(2.0, 0.0, 0.0));
+    world.spawn((
+        ChildOf(ogre_draw),
+        CrustHook(HOOK_ID as u8),
+        Transform::from_xyz(0.0, 0.0, 1.8),
+        GlobalTransform::IDENTITY,
+    ));
+
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_millis(16));
+    world.insert_resource(time);
+    world.init_resource::<SteppedRecords>();
+    world.init_resource::<CapsuleBodies>();
+    world.init_resource::<SyncRootMotionOut>();
+
+    let mut schedule = Schedule::default();
+    schedule.add_systems((step_records, read_capsules, apply, apply_sync, draw_places).chain());
+
+    // Step 1: intermediate forward sync lifts visual Z > 0 and preserves non-zero slerped pitch while capsule stays on ground Z = 0.
+    schedule.run(&mut world);
+    let capsule = world.get::<Place>(victim_obj).unwrap().position;
+    let body_step = *world.get::<Transform>(victim_figure).unwrap();
+    assert!(
+        capsule.z.abs() < 1e-4,
+        "capsule must remain ground-snapped, got {capsule:?}"
+    );
+    assert!(
+        body_step.translation.z > 0.05 && body_step.translation.z < 1.8,
+        "forward sync step must lift visual Z above ground, got {:?}",
+        body_step.translation
+    );
+    let (_, pitch_step, _) = body_step.rotation.to_euler(EulerRot::ZXY);
+    assert!(
+        pitch_step.abs() > 0.05,
+        "visual model must preserve intermediate 3D pitch during step, got {pitch_step}"
+    );
+
+    // Reach full hook height Z = 1.8 while capsule stays on ground Z = 0.
+    for _ in 0..80 {
+        schedule.run(&mut world);
+        if world
+            .get::<SyncAlign>(victim_obj)
+            .unwrap()
+            .record()
+            .is_some_and(|r| r.reached)
+        {
+            break;
+        }
+    }
+    schedule.run(&mut world);
+    let capsule = world.get::<Place>(victim_obj).unwrap().position;
+    let body_lifted = *world.get::<Transform>(victim_figure).unwrap();
+    assert!(
+        capsule.z.abs() < 1e-4,
+        "capsule must remain ground-snapped, got {capsule:?}"
+    );
+    assert!(
+        (body_lifted.translation.z - 1.8).abs() < 1e-3,
+        "visual model must reach full 3D lift Z = 1.8, got {:?}",
+        body_lifted.translation
+    );
+
+    // Reverse sync steps smoothly down through intermediate Z rather than terminating immediately.
+    world.get_mut::<SyncAlign>(victim_obj).unwrap().set_rate(-6.0);
+    schedule.run(&mut world);
+    let mid_tf = *world.get::<Transform>(victim_figure).unwrap();
+    assert!(
+        mid_tf.translation.z > 0.1 && mid_tf.translation.z < 1.8,
+        "reverse sync must step smoothly downward from 3D lift, got {:?}",
+        mid_tf.translation
+    );
+    assert!(
+        world.get::<SyncAlign>(victim_obj).unwrap().is_rate_negative(),
+        "reverse sync must stay active until visual model reaches ground Z"
+    );
+
+    // Once reverse sync finishes, rate clears to 0 and figure root resets cleanly to identity.
+    for _ in 0..80 {
+        schedule.run(&mut world);
+        if !world.get::<SyncAlign>(victim_obj).unwrap().is_rate_negative() {
+            break;
+        }
+    }
+    assert!(!world.get::<SyncAlign>(victim_obj).unwrap().is_rate_negative());
+    let final_tf = *world.get::<Transform>(victim_figure).unwrap();
+    assert_eq!(final_tf.translation, Vec3::ZERO);
+    assert_eq!(final_tf.rotation, Quat::IDENTITY);
 }

@@ -1,5 +1,5 @@
 use super::{DialogueMode, LineCut, LinePresentation, Reply, Screen};
-use crate::conversation::file::FileLine;
+use crate::conversation::ambient::AmbientDialogs;
 use crate::conversation::line_rules::continue_waits_for_click;
 use crate::conversation::participants::enters_dialogue;
 use crate::conversation::walk::{Conversation, Talk, speaker_name_strref};
@@ -22,11 +22,17 @@ impl Screen {
         (self.npc_line, &self.replies)
     }
 
-    /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up, and the run told
-    /// the interface ([`crate::gui::ResponsesShown`]), whose observers of the replies and the ready flag each run tells.
-    pub(in crate::conversation) fn offer(&mut self, world: &mut crate::world::World, replies: Vec<u32>) {
+    /// `ShowResponses` (0x00690B70): the replies offered, an empty list until the line's time is up, `continueWaits`
+    /// stored into +0x1B4 (cleared where the active line cut does not wait on its voice), and the run told the
+    /// interface ([`crate::gui::ResponsesShown`]), whose observers of the replies and the ready flag each run tells.
+    pub(in crate::conversation) fn offer(&mut self, world: &mut crate::world::World, replies: Vec<u32>, waits: bool) {
         self.replies.clear();
         self.replies.extend(replies.into_iter().map(Reply::of));
+        let cut_play_until_vo = match self.cut {
+            LineCut::Playing { play_until_vo } => Some(play_until_vo),
+            LineCut::Ordinary | LineCut::Pending => None,
+        };
+        self.continue_waits_for_click = continue_waits_for_click(waits, cut_play_until_vo);
         world.tell(crate::gui::ResponsesShown);
     }
 
@@ -252,16 +258,11 @@ impl DialogueMode {
         self.shown_line().is_some() && self.screen.cut != LineCut::Ordinary
     }
 
-    fn shown_file_line(&self) -> Option<&FileLine> {
-        let line = self.shown_line()?;
-        self.file()?.line(line)
-    }
-
-    /// The continue waits for its click (+0x1B4): the line's NoVOIngame, cleared where its cut does not play until its
+    /// The continue waits for its click (+0x1B4): written by `ShowResponses` (0x00690B70) from `OfferReplies`'s
+    /// `npc_line` NoVOIngame when offering a lone continue, cleared where the active line cut does not play until its
     /// voice.
     pub fn continue_waits_for_click(&self, cut_runs_on: bool) -> bool {
-        let no_vo = self.shown_file_line().is_some_and(|l| l.no_vo_in_game);
-        continue_waits_for_click(no_vo, cut_runs_on.then_some(false))
+        continue_waits_for_click(self.screen.continue_waits_for_click, cut_runs_on.then_some(false))
     }
 
     pub fn has_entry_acts(&self) -> bool {
@@ -284,17 +285,18 @@ impl DialogueMode {
         std::mem::take(&mut self.screen.unvoiced)
     }
 
+    /// [`Self::line_voiced_with_barks`] for a test stage that voices its line without its bark manager: one made for
+    /// the call is given, so a line of the stage's that passes on into a bark loses the hand-over.
     /// The host played the shown line's voice (or none): who speaks it, whether it has one, and the line's length, the
     /// voice's or 1.0 for a NoVOIngame line (`ShowLine` 0x0068E944, 0x0068E959), none for a slideshow's line or one
     /// whose speaker is gone, whose timer keeps what it held; less the lead (0x0068EC02). The update that showed the
-    /// line runs its tail on the new timer, `dt` its seconds (0x0068E1C7). A line cut's voice and length are the cut's.
-    pub fn line_voiced(
+    /// line runs its tail on the new timer, `dt` its seconds (0x0068E1C7), with the bark manager, so an offer passing
+    /// on into an ambient line hands the conversation over. A line cut's voice and length are the cut's.
+    pub fn line_voiced_with_barks(
         &mut self,
         talk: &mut Talk<'_>,
-        speaker: Option<u32>,
-        has_voice: bool,
-        length: Option<f32>,
-        line_cut: bool,
+        barks: &mut AmbientDialogs,
+        (speaker, has_voice, length, line_cut): (Option<u32>, bool, Option<f32>, bool),
         dt: f32,
     ) {
         self.screen.voice_speaker = speaker;
@@ -308,7 +310,7 @@ impl DialogueMode {
         if std::mem::take(&mut self.screen.timer_pending) {
             self.screen.timer.show(length);
             if self.screen.timer.tick(dt) {
-                self.offer_shown(talk);
+                self.offer_shown(talk, barks);
             }
         }
     }
@@ -342,7 +344,7 @@ impl DialogueMode {
         speaker_tag: Option<String>,
         voiced: bool,
     ) {
-        if self.presentation() != Some(line) || self.screen.cut != LineCut::Playing {
+        if self.presentation() != Some(line) || !matches!(self.screen.cut, LineCut::Playing { .. }) {
             return;
         }
         self.screen.npc_text = (text.unwrap_or(u32::MAX), inline);
@@ -364,13 +366,13 @@ impl DialogueMode {
         self.screen.voice_until.is_some_and(|t| now < t)
     }
 
-    /// Resolve the pending load once. A loaded cut supplies its length (0x0068E5BE) and
-    /// can have voice only through its speak-line actions.
-    pub fn resolve_line_cut(&mut self, length: f32) {
+    /// Resolve the pending load once. A loaded cut supplies its length (0x0068E5BE) and whether it waits on its
+    /// voice (`playUntilVoCompletes`, +0x11C), and can have voice only through its speak-line actions.
+    pub fn resolve_line_cut(&mut self, length: f32, play_until_vo: bool) {
         if self.screen.cut != LineCut::Pending {
             return;
         }
-        self.screen.cut = LineCut::Playing;
+        self.screen.cut = LineCut::Playing { play_until_vo };
         if std::mem::take(&mut self.screen.timer_pending) {
             self.screen.timer.show(Some(length));
         }
@@ -391,8 +393,8 @@ impl DialogueMode {
         stage_ordinary(&mut self.screen, talk, conversation, speaker, line);
     }
 
-    /// The line's cut holds its replies back: it plays, and they are not yet offered.
+    /// The line's cut holds its replies back: it plays, and none are offered yet.
     pub fn cut_holds_replies(&self) -> bool {
-        self.plays_cut() && !self.screen.timer.offered()
+        self.plays_cut() && self.screen.replies.is_empty()
     }
 }

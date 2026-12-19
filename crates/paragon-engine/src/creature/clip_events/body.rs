@@ -12,7 +12,7 @@ use paragon_core::animation::clip_end::{BlendStart, blend_start};
 use paragon_core::animation::clip_events::ClipEvent;
 
 use super::dispatch::Asked;
-use super::head::set_head_node;
+use super::head::{FigureNodes, set_node_hidden};
 
 pub(super) fn write_body(In(asked): In<Vec<Asked>>, mut of: Bodies) {
     let mut writes = BodyWrites { of: &mut of };
@@ -28,9 +28,7 @@ pub(super) struct Bodies<'w, 's> {
     drawings: ObjectDrawings<'w, 's>,
     figures: Query<'w, 's, &'static HasFigure>,
     lods: Query<'w, 's, &'static ModelLods>,
-    children: Query<'w, 's, &'static Children>,
-    names: Query<'w, 's, &'static Name>,
-    visibility: Query<'w, 's, &'static mut Visibility>,
+    nodes: FigureNodes<'w, 's>,
     performers: Query<'w, 's, &'static Performer>,
     sets: Query<'w, 's, &'static mut ClipSet>,
     rows: crate::creature::clipset::Rows<'w, 's>,
@@ -71,36 +69,7 @@ impl BodyWrites<'_, '_, '_> {
     /// bit, apart from the level of detail's: a node shown again is still not drawn if its level of detail is not the
     /// one drawn ([`ModelLods::shows`]).
     fn show_node(&mut self, object: u32, node: &str, shown: bool) {
-        let Bodies {
-            drawings,
-            figures,
-            lods,
-            children,
-            names,
-            visibility,
-            ..
-        } = &mut *self.of;
-        let Some((figure, lods)) = figure_of(drawings, figures, lods, object) else {
-            return;
-        };
-        let Some(found) = children
-            .iter_descendants(figure)
-            .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(node)))
-        else {
-            return;
-        };
-        let Ok(mut visibility) = visibility.get_mut(found) else {
-            return;
-        };
-        let drawn = shown && lods.is_none_or(|l| l.shows(found));
-        let want = if drawn {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
+        self.set_head_node(object, node, !shown);
     }
 
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) {
@@ -108,15 +77,13 @@ impl BodyWrites<'_, '_, '_> {
             drawings,
             figures,
             lods,
-            children,
-            names,
-            visibility,
+            nodes,
             ..
         } = &mut *self.of;
         let Some((figure, lods)) = figure_of(drawings, figures, lods, object) else {
             return;
         };
-        set_head_node(figure, lods, children, names, visibility, node, hidden);
+        set_node_hidden(nodes, figure, lods, node, hidden);
     }
 
     /// An event the creature's movement animation hears, written as the message the walk's reader takes

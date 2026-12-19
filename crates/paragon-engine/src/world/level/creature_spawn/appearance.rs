@@ -70,8 +70,29 @@ pub fn creature_look_from_parts(
         return None;
     }
     let template = crate::creature::character::template_look(install, &object.resref, Some(Vec::new()));
-    if appearance > 0 && template.as_ref().map(|look| look.appearance) != Some(appearance) {
-        return Some(paragon_assets::Look {
+    let appearance_changed = appearance > 0 && template.as_ref().map(|look| look.appearance) != Some(appearance);
+    // LoadEquipItemList has already run for a live creature. Empty hands are
+    // intentional, for example after capture at Fort Drakon.
+    if !live && !appearance_changed {
+        return None;
+    }
+    let mut look = match template {
+        Some(mut look) => {
+            if appearance_changed {
+                // `SetAppearanceType` (0x00674C80) copies the full `CAppearance` (`CopyFrom` 0x0074A610), preserving
+                // tints, head part variations, and equipment while clearing `morphRef` on an override appearance.
+                look.appearance = appearance;
+                look.head_morph.clear();
+            }
+            if let Some(c) = creature {
+                let g = paragon_core::world::creature::appearance::gender(Some(c));
+                if g > 0 {
+                    look.gender = g;
+                }
+            }
+            look
+        }
+        None if appearance > 0 => paragon_assets::Look {
             appearance,
             gender: paragon_core::world::creature::appearance::gender(creature),
             head_morph: String::new(),
@@ -85,16 +106,13 @@ pub fn creature_look_from_parts(
             tattoo: 0,
             head_rows: [0xFF; 6],
             equipment: Vec::new(),
-        });
+        },
+        None => return None,
+    };
+    if live {
+        look.equipment = worn();
+        crate::creature::character::worn_in_cut(creature, &mut look.equipment);
     }
-    // LoadEquipItemList has already run for a live creature. Empty hands are
-    // intentional, for example after capture at Fort Drakon.
-    if !live {
-        return None;
-    }
-    let mut look = template?;
-    look.equipment = worn();
-    crate::creature::character::worn_in_cut(creature, &mut look.equipment);
     Some(look)
 }
 
@@ -352,5 +370,74 @@ pub(super) fn load_appearance(
         body,
         lod_undrawn,
         animation_scale,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::creature_look_from_parts;
+    use crate::test_support::fixture::{F, gff3};
+    use paragon_assets::{Index, LookItem};
+    use paragon_core::game::combat::CreatureData;
+    use paragon_core::game::items::list_item_location::Holdings;
+    use paragon_core::world::state::object::{Object, ObjectType};
+
+    /// `SetAppearanceType` (0x00674C80 -> `CAppearance::CopyFrom` 0x0074A610) preserves template tints, head part
+    /// variations, and live equipment while updating appearance, overriding gender from `CreatureData::identity`, and
+    /// clearing `head_morph` only when appearance differs from the template.
+    #[test]
+    fn creature_look_preserves_tints_equipment_and_live_gender_across_appearance_changes() {
+        let dir = std::env::temp_dir().join(format!("paragon-look-parts-{}", std::process::id()));
+        let install = Index::build(&dir, None, None).unwrap();
+        let utc = gff3(
+            *b"UTC ",
+            vec![(
+                "Appearance Data",
+                F::Struct(vec![
+                    ("Appearance_Type", F::Int(1)),
+                    ("Gender", F::Byte(1)),
+                    ("HeadMorph", F::Str("hm_orig")),
+                    ("HairColor", F::Int(5)),
+                    ("SkinTint", F::Int(3)),
+                    ("EyesColor", F::Int(4)),
+                ]),
+            )],
+        );
+        install.add_virtual_file("fixture", "npc.utc", utc);
+        let object = Object {
+            id: 1,
+            kind: ObjectType::Creature,
+            tag: "npc".into(),
+            resref: "npc".into(),
+            list: String::new(),
+            name: Default::default(),
+            dialog: Default::default(),
+        };
+        let mut creature = CreatureData::default();
+        creature.identity.gender = 2;
+        let holdings = Holdings::default();
+        let armour = LookItem::of_template(4, "gen_im_arm_cht");
+
+        // Same appearance: keeps head_morph, updates gender from CreatureData, keeps equipment.
+        let same = creature_look_from_parts(&install, &object, Some(&creature), 1, Some(&holdings), || {
+            vec![armour.clone()]
+        })
+        .expect("same appearance look");
+        assert_eq!(same.appearance, 1);
+        assert_eq!(same.gender, 2);
+        assert_eq!(same.head_morph, "hm_orig");
+        assert_eq!((same.hair_color, same.skin_tint, same.eyes_color), (5, 3, 4));
+        assert_eq!(same.equipment, std::slice::from_ref(&armour));
+
+        // Overridden appearance: keeps tints, live gender, and equipment; clears head_morph.
+        let changed = creature_look_from_parts(&install, &object, Some(&creature), 2, Some(&holdings), || {
+            vec![armour.clone()]
+        })
+        .expect("changed appearance look");
+        assert_eq!(changed.appearance, 2);
+        assert_eq!(changed.gender, 2);
+        assert!(changed.head_morph.is_empty());
+        assert_eq!((changed.hair_color, changed.skin_tint, changed.eyes_color), (5, 3, 4));
+        assert_eq!(changed.equipment, [armour]);
     }
 }

@@ -257,19 +257,27 @@ impl Controller {
         self.speed = -1.0;
     }
 
+    /// Part of `PartLookAtController::StartClips` (0x007F5A20): refreshes whether the part has a centre clip
+    /// (`HasAnimationById` 0x007F5A9C) and its sweep length (`GetNodeLengthById` 0x007F5AC8), then forces a write at
+    /// the current rotation if the clip is present.
+    pub fn start_clips_with_length(&mut self, clip_length: Option<f32>) {
+        self.sweep_length = clip_length.map(|l| start_clips_sweep_length(self.config.rows[0], l));
+        self.start_clips();
+    }
+
     /// `PartLookAtController::StartClips` (0x007F5A20) on a controller that has run: where the part has its centre clip
     /// (`HasAnimationById` of the centre row, the byte at +0x1C) the clips are begun again and one update with a dt of
     /// 0, the part's own quaternion (+0x24 to +0x30, 0x007F5B72) and the write forced (`PUSH 1` at 0x007F5B75, the last
     /// argument of the `Update` call) puts them at where the part is. A part without clips does nothing (the JZ at
     /// 0x007F5AB9).
     ///
-    /// Left: the exe asks `HasAnimationById` (0x007F5A9C) and the centre clip's length (0x007F5AC8) anew on each call,
-    /// so a tree `CCCreature::ApplyAnimationTree` (0x006B5B30) has just added can give a part its clips or another
-    /// length. Paragon's host reads a creature's look clips once, from its appearance's trees (`make`,
-    /// crates/paragon/src/creature/lookat.rs), so the answer stored at [`Self::new`] is the one read here. The stops
-    /// and plays of the three clip nodes (slot +0x60 at 0x007F5A54 to 0x007F5A76, slot +0x58 at 0x007F5B12 to
-    /// 0x007F5B70: the centre at weight 1, up and down at 0) are the host's too, which plays the clips from
-    /// [`Self::pose`] as the forced update leaves it.
+    /// The exe asks `HasAnimationById` (0x007F5A9C) and the centre clip's length (0x007F5AC8) anew on each call, so a
+    /// tree `CCCreature::ApplyAnimationTree` (0x006B5B30) has just added can give a part its clips or another length.
+    /// That asking is [`Self::start_clips_with_length`]'s: the host resolves the part's clips again from the creature's
+    /// trees as they stand once they have changed and hands the centre clip's length in, and this runs on the answer
+    /// last stored, there or at [`Self::new`]. The stops and plays of the three clip nodes (slot +0x60 at 0x007F5A54
+    /// to 0x007F5A76, slot +0x58 at 0x007F5B12 to 0x007F5B70: the centre at weight 1, up and down at 0) are the host's
+    /// too, which plays the clips from [`Self::pose`] as the forced update leaves it.
     pub fn start_clips(&mut self) {
         if self.sweep_length.is_some() {
             self.step(0.0, self.current, true);
@@ -462,6 +470,14 @@ impl Parts {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.forget_turn();
         }
+    }
+
+    /// Part of `LookAt::StartPartClips` (0x006C9EF0) (`crate::animation::looking::LookAt::start_part_clips`):
+    /// refreshes each part's centre-clip length from the live animation trees and restarts its clips.
+    pub fn start_clips_with_lengths(&mut self, clip_lengths: [Option<f32>; 3]) {
+        self.eyes.start_clips_with_length(clip_lengths[0]);
+        self.head.start_clips_with_length(clip_lengths[1]);
+        self.body.start_clips_with_length(clip_lengths[2]);
     }
 
     /// Part of `LookAt::StartPartClips` (0x006C9EF0) (`crate::animation::looking::LookAt::start_part_clips`):

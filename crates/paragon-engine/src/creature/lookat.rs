@@ -62,8 +62,8 @@ mod tests;
 
 pub(crate) use controlled::controlled_look;
 pub(crate) use frame::update_look_at;
-pub(crate) use rig::look_at;
 pub use rig::{LookAt, make};
+pub(crate) use rig::{look_at, make_from_trees};
 
 /// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
 pub const BONES: [&str; 9] = [
