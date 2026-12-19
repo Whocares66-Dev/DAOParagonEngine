@@ -109,6 +109,7 @@ impl Plugin for LauncherUiPlugin {
                 committed_status: status.clone(),
                 draft: initial,
                 draft_status: status,
+                draft_game_dir_edited: false,
                 resolutions,
                 monitor_queried: false,
                 configure_open: false,
@@ -166,6 +167,7 @@ struct LauncherState {
     committed_status: InstallStatus,
     draft: LauncherConfig,
     draft_status: InstallStatus,
+    draft_game_dir_edited: bool,
     resolutions: Vec<(u32, u32)>,
     monitor_queried: bool,
     configure_open: bool,
@@ -179,6 +181,7 @@ impl LauncherState {
     fn open_configure(&mut self) {
         self.draft = self.committed.clone();
         self.draft_status = validate_install(&self.draft.paragon.game_dir);
+        self.draft_game_dir_edited = false;
         self.modal_notice = None;
         self.configure_open = true;
         self.dirty = true;
@@ -187,6 +190,7 @@ impl LauncherState {
     fn cancel_configure(&mut self) {
         self.draft = self.committed.clone();
         self.draft_status = self.committed_status.clone();
+        self.draft_game_dir_edited = false;
         self.modal_notice = None;
         self.configure_open = false;
         self.dirty = true;
@@ -196,20 +200,58 @@ impl LauncherState {
         let Some(paths) = self.paths.as_ref() else {
             return Err("Could not determine Paragon settings directory.".to_owned());
         };
-        self.draft
-            .save_to_disk(paths)
+        let (saved_options, saved_paragon) = self
+            .draft
+            .save_changes_to_disk(&self.committed, self.draft_game_dir_edited, paths)
             .map_err(|err| format!("Failed to save settings: {err}"))?;
         self.committed = self.draft.clone();
         self.committed_status = validate_install(&self.committed.paragon.game_dir);
         self.draft_status = self.committed_status.clone();
+        self.draft_game_dir_edited = false;
         self.configure_open = false;
         self.modal_notice = None;
-        self.main_notice = Some(Notice {
-            text: "Settings saved to options.ini & paragon.ini".to_owned(),
-            kind: NoticeKind::Info,
-        });
+        self.main_notice = match (saved_options, saved_paragon) {
+            (true, true) => Some(Notice {
+                text: "Settings saved to options.ini & paragon.ini".to_owned(),
+                kind: NoticeKind::Info,
+            }),
+            (true, false) => Some(Notice {
+                text: "Settings saved to options.ini".to_owned(),
+                kind: NoticeKind::Info,
+            }),
+            (false, true) => Some(Notice {
+                text: "Settings saved to paragon.ini".to_owned(),
+                kind: NoticeKind::Info,
+            }),
+            (false, false) => None,
+        };
         self.dirty = true;
         Ok(())
+    }
+
+    /// Validates the committed install folder and prepares a launch plan without rewriting
+    /// `options.ini` or `paragon.ini` (Configure -> Save already persists user-edited settings).
+    fn request_play_with(&mut self, prepare: impl FnOnce(&Path) -> Result<LaunchPlan, String>) -> Option<LaunchPlan> {
+        self.committed_status = validate_install(&self.committed.paragon.game_dir);
+        if !self.committed_status.is_valid() {
+            self.main_notice = Some(Notice {
+                text: "Select a valid Dragon Age: Origins install folder in Configure first.".to_owned(),
+                kind: NoticeKind::Warning,
+            });
+            self.dirty = true;
+            return None;
+        }
+        match prepare(&self.committed.paragon.game_dir) {
+            Ok(plan) => Some(plan),
+            Err(err) => {
+                self.main_notice = Some(Notice {
+                    text: err,
+                    kind: NoticeKind::Error,
+                });
+                self.dirty = true;
+                None
+            }
+        }
     }
 
     fn step_setting(&mut self, setting: SettingId, delta: isize) {
@@ -1205,6 +1247,7 @@ fn poll_folder_picker(mut state: ResMut<LauncherState>) {
     if let Some(chosen) = result {
         state.draft.paragon.game_dir = chosen;
         state.draft_status = validate_install(&state.draft.paragon.game_dir);
+        state.draft_game_dir_edited = true;
         state.modal_notice = None;
     }
     state.dirty = true;
@@ -1276,39 +1319,11 @@ fn on_button_click(
     event.propagate(false);
     match action {
         ButtonAction::Play => {
-            state.committed_status = validate_install(&state.committed.paragon.game_dir);
-            if !state.committed_status.is_valid() {
-                state.main_notice = Some(Notice {
-                    text: "Select a valid Dragon Age: Origins install folder in Configure first.".to_owned(),
-                    kind: NoticeKind::Warning,
-                });
-                state.dirty = true;
-                return;
-            }
-            if let Some(paths) = state.paths.as_ref()
-                && let Err(err) = state.committed.save_to_disk(paths)
-            {
-                state.main_notice = Some(Notice {
-                    text: format!("Failed to save settings: {err}"),
-                    kind: NoticeKind::Error,
-                });
-                state.dirty = true;
-                return;
-            }
-            match prepare_launch(&state.committed.paragon.game_dir) {
-                Ok(plan) => {
-                    if let Some(pending) = pending_launch {
-                        pending.set(plan);
-                    }
-                    exit.write(AppExit::Success);
+            if let Some(plan) = state.request_play_with(prepare_launch) {
+                if let Some(pending) = pending_launch {
+                    pending.set(plan);
                 }
-                Err(err) => {
-                    state.main_notice = Some(Notice {
-                        text: err,
-                        kind: NoticeKind::Error,
-                    });
-                    state.dirty = true;
-                }
+                exit.write(AppExit::Success);
             }
         }
         ButtonAction::OpenConfigure => {
@@ -1622,6 +1637,7 @@ mod tests {
             committed_status: InstallStatus::Unset,
             draft: initial,
             draft_status: InstallStatus::Unset,
+            draft_game_dir_edited: false,
             resolutions: build_resolution_list(&[], None, Some((1024, 768))),
             monitor_queried: false,
             configure_open: false,
@@ -1657,6 +1673,125 @@ mod tests {
         let disk_paragon = std::fs::read_to_string(&paths.paragon_ini).unwrap();
         assert!(disk_options.contains("UseVSync=1"));
         assert!(disk_paragon.contains("ControlledCharacterTactics = true"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn play_without_edits_does_not_rewrite_options_or_persist_env_game() {
+        let dir = std::env::temp_dir().join(format!("paragon-launcher-play-noop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg_dir = dir.join("cfg");
+        let game_dir = dir.join("env-dao-install");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(game_dir.join("packages").join("core")).unwrap();
+        let paths = ConfigPaths::resolve(Some(&cfg_dir.join("options.ini"))).unwrap();
+
+        // Load with a one-off PARAGON_GAME override and no existing options.ini / paragon.ini.
+        let initial = LauncherConfig::load_from_disk(Some(&paths), Some(&game_dir));
+        assert_eq!(initial.paragon.game_dir, game_dir);
+        let status = validate_install(&initial.paragon.game_dir);
+        assert!(status.is_valid());
+
+        let mut state = LauncherState {
+            paths: Some(paths.clone()),
+            committed: initial.clone(),
+            committed_status: status.clone(),
+            draft: initial,
+            draft_status: status,
+            draft_game_dir_edited: false,
+            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
+            monitor_queried: false,
+            configure_open: false,
+            main_notice: None,
+            modal_notice: None,
+            picker: None,
+            dirty: false,
+        };
+
+        let plan = state
+            .request_play_with(|dir| {
+                Ok(LaunchPlan {
+                    binary: std::path::PathBuf::from("paragon"),
+                    game_dir: dir.to_path_buf(),
+                })
+            })
+            .expect("valid install produces launch plan");
+        assert_eq!(plan.game_dir, game_dir);
+        assert!(!paths.options_ini.exists(), "Play must not create options.ini");
+        assert!(
+            !paths.paragon_ini.exists(),
+            "Play must not persist PARAGON_GAME to paragon.ini"
+        );
+
+        // Pre-existing minimal files must also remain untouched across Play.
+        let existing_options = "[GameOptions]\nDifficultyLevel=2\n";
+        let existing_paragon = "[UI]\nui_scale = Large (115%)\n";
+        std::fs::write(&paths.options_ini, existing_options).unwrap();
+        std::fs::write(&paths.paragon_ini, existing_paragon).unwrap();
+
+        let plan2 = state
+            .request_play_with(|dir| {
+                Ok(LaunchPlan {
+                    binary: std::path::PathBuf::from("paragon"),
+                    game_dir: dir.to_path_buf(),
+                })
+            })
+            .expect("valid install produces launch plan");
+        assert_eq!(plan2.game_dir, game_dir);
+        assert_eq!(std::fs::read_to_string(&paths.options_ini).unwrap(), existing_options);
+        assert_eq!(std::fs::read_to_string(&paths.paragon_ini).unwrap(), existing_paragon);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_save_preserves_unedited_files_and_persists_explicit_game_dir_only() {
+        let dir = std::env::temp_dir().join(format!("paragon-launcher-selective-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg_dir = dir.join("cfg");
+        let env_game = dir.join("env-dao");
+        let picked_game = dir.join("picked-dao");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(env_game.join("packages").join("core")).unwrap();
+        std::fs::create_dir_all(picked_game.join("packages").join("core")).unwrap();
+        let paths = ConfigPaths::resolve(Some(&cfg_dir.join("options.ini"))).unwrap();
+
+        let initial = LauncherConfig::load_from_disk(Some(&paths), Some(&env_game));
+        let status = validate_install(&initial.paragon.game_dir);
+        let mut state = LauncherState {
+            paths: Some(paths.clone()),
+            committed: initial.clone(),
+            committed_status: status.clone(),
+            draft: initial,
+            draft_status: status,
+            draft_game_dir_edited: false,
+            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
+            monitor_queried: false,
+            configure_open: false,
+            main_notice: None,
+            modal_notice: None,
+            picker: None,
+            dirty: false,
+        };
+
+        // Toggling only ShowStats in Configure does not touch options.ini or persist PARAGON_GAME.
+        state.open_configure();
+        state.step_setting(SettingId::ShowStats, 1);
+        state.save_configure().unwrap();
+        assert!(!paths.options_ini.exists());
+        let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
+        assert!(paragon_text.contains("ShowStats = true"));
+        assert!(!paragon_text.contains("GameDir"));
+
+        // Explicitly picking a folder in Configure persists GameDir to paragon.ini.
+        state.open_configure();
+        state.draft.paragon.game_dir = picked_game.clone();
+        state.draft_game_dir_edited = true;
+        state.save_configure().unwrap();
+        let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
+        assert!(paragon_text.contains(&format!("GameDir = {}", picked_game.display())));
+        assert!(!paths.options_ini.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

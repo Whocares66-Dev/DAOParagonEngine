@@ -593,6 +593,150 @@ impl LauncherConfig {
         doc.render()
     }
 
+    /// Produces updated `options.ini` content with only the keys that differ from `baseline`,
+    /// preserving all unrelated sections, keys, and comments (and leaving unedited keys free to
+    /// inherit from `DragonAge.ini`). Returns `None` when no display/audio option changed.
+    pub fn apply_options_changes(&self, baseline: &OptionsConfig, existing: Option<&str>) -> Option<String> {
+        if self.options == *baseline {
+            return None;
+        }
+        let mut doc = existing.map_or_default(IniDocument::parse);
+        if self.options.resolution != baseline.resolution {
+            let (width, height) = self.options.resolution;
+            doc.set("VideoOptions", "ResolutionWidth", &width.to_string(), false);
+            doc.set("VideoOptions", "ResolutionHeight", &height.to_string(), false);
+        }
+        if self.options.display_mode != baseline.display_mode {
+            doc.set(
+                "VideoOptions",
+                "FullScreen",
+                self.options.display_mode.ini_value(),
+                false,
+            );
+        }
+        if self.options.vsync != baseline.vsync {
+            doc.set(
+                "VideoOptions",
+                "UseVSync",
+                if self.options.vsync { "1" } else { "0" },
+                false,
+            );
+        }
+        if self.options.msaa != baseline.msaa {
+            doc.set(
+                "VideoOptions",
+                "AntialiasingLevel",
+                self.options.msaa.ini_value(),
+                false,
+            );
+        }
+        if self.options.graphics_detail != baseline.graphics_detail {
+            doc.set(
+                "VideoOptions",
+                "GraphicsDetailLevel",
+                self.options.graphics_detail.ini_value(),
+                false,
+            );
+        }
+        if self.options.texture_detail != baseline.texture_detail {
+            doc.set(
+                "VideoOptions",
+                "TexturePack",
+                self.options.texture_detail.ini_value(),
+                false,
+            );
+        }
+        if self.options.sound_enabled != baseline.sound_enabled {
+            doc.set(
+                "AudioOptions",
+                "SoundDisabled",
+                if self.options.sound_enabled { "0" } else { "1" },
+                false,
+            );
+        }
+        Some(doc.render())
+    }
+
+    /// Produces updated `paragon.ini` content with only the keys that differ from `baseline`
+    /// (writing `[Launcher] GameDir` only when `game_dir_edited` or `game_dir` changed so a one-off
+    /// `PARAGON_GAME` env var or auto-detected folder is never persisted implicitly).
+    pub fn apply_paragon_changes(
+        &self,
+        baseline: &ParagonConfig,
+        game_dir_edited: bool,
+        existing: Option<&str>,
+    ) -> Option<String> {
+        let write_game_dir = game_dir_edited || self.paragon.game_dir != baseline.game_dir;
+        if !write_game_dir && self.paragon == *baseline {
+            return None;
+        }
+        let mut doc = existing.map_or_default(IniDocument::parse);
+        if write_game_dir {
+            let game_dir_str = self.paragon.game_dir.to_string_lossy();
+            let trimmed_dir = game_dir_str.trim();
+            if trimmed_dir.is_empty() {
+                doc.remove("Launcher", "GameDir");
+            } else {
+                doc.set("Launcher", "GameDir", trimmed_dir, true);
+            }
+        }
+        if self.paragon.controlled_tactics != baseline.controlled_tactics {
+            doc.set(
+                "Gameplay",
+                "ControlledCharacterTactics",
+                bool_str(self.paragon.controlled_tactics),
+                true,
+            );
+        }
+        if self.paragon.smaa != baseline.smaa {
+            doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
+        }
+        if self.paragon.lod_distance != baseline.lod_distance {
+            doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
+        }
+        if self.paragon.ao != baseline.ao {
+            doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
+        }
+        if self.paragon.bloom != baseline.bloom {
+            doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
+        }
+        if self.paragon.show_stats != baseline.show_stats {
+            doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
+        }
+        Some(doc.render())
+    }
+
+    /// Atomically writes only the settings that changed relative to `baseline`, returning
+    /// `(wrote_options_ini, wrote_paragon_ini)`.
+    pub fn save_changes_to_disk(
+        &self,
+        baseline: &Self,
+        game_dir_edited: bool,
+        paths: &ConfigPaths,
+    ) -> std::io::Result<(bool, bool)> {
+        let mut wrote_options = false;
+        if self.options != baseline.options {
+            let existing_options = std::fs::read_to_string(&paths.options_ini).ok();
+            if let Some(updated_options) = self.apply_options_changes(&baseline.options, existing_options.as_deref()) {
+                write_file_atomic(&paths.options_ini, &updated_options)?;
+                wrote_options = true;
+            }
+        }
+
+        let mut wrote_paragon = false;
+        if game_dir_edited || self.paragon != baseline.paragon {
+            let existing_paragon = std::fs::read_to_string(&paths.paragon_ini).ok();
+            if let Some(updated_paragon) =
+                self.apply_paragon_changes(&baseline.paragon, game_dir_edited, existing_paragon.as_deref())
+            {
+                write_file_atomic(&paths.paragon_ini, &updated_paragon)?;
+                wrote_paragon = true;
+            }
+        }
+
+        Ok((wrote_options, wrote_paragon))
+    }
+
     /// Atomically writes `options.ini` and `paragon.ini`, preserving unrelated content in both files.
     pub fn save_to_disk(&self, paths: &ConfigPaths) -> std::io::Result<()> {
         let existing_options = std::fs::read_to_string(&paths.options_ini).ok();
@@ -878,6 +1022,54 @@ AntialiasingLevel=4
 
         let reloaded = LauncherConfig::load_from_texts(None, Some(&saved_options), Some(&saved_paragon));
         assert_eq!(reloaded, config);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_changes_to_disk_writes_only_modified_keys_and_skips_unchanged_files() {
+        let dir = std::env::temp_dir().join(format!("paragon-launcher-diff-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = ConfigPaths::resolve(Some(&dir.join("options.ini"))).unwrap();
+
+        let mut baseline = LauncherConfig::default();
+        baseline.paragon.game_dir = PathBuf::from("/one-off/env-game");
+
+        // No changes -> writes neither file.
+        assert_eq!(
+            baseline.save_changes_to_disk(&baseline, false, &paths).unwrap(),
+            (false, false)
+        );
+        assert!(!paths.options_ini.exists());
+        assert!(!paths.paragon_ini.exists());
+
+        // Toggling only VSync writes only UseVSync to options.ini (leaving DragonAge.ini keys unmasked)
+        // and does not create paragon.ini or persist GameDir.
+        let mut only_vsync = baseline.clone();
+        only_vsync.options.vsync = true;
+        assert_eq!(
+            only_vsync.save_changes_to_disk(&baseline, false, &paths).unwrap(),
+            (true, false)
+        );
+        let options_text = std::fs::read_to_string(&paths.options_ini).unwrap();
+        assert!(options_text.contains("UseVSync=1"));
+        assert!(!options_text.contains("ResolutionWidth"));
+        assert!(!options_text.contains("FullScreen"));
+        assert!(!options_text.contains("SoundDisabled"));
+        assert!(!paths.paragon_ini.exists());
+
+        // Toggling only ShowStats writes only ShowStats to paragon.ini without persisting GameDir.
+        let mut only_stats = only_vsync.clone();
+        only_stats.paragon.show_stats = true;
+        assert_eq!(
+            only_stats.save_changes_to_disk(&only_vsync, false, &paths).unwrap(),
+            (false, true)
+        );
+        let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
+        assert!(paragon_text.contains("ShowStats = true"));
+        assert!(!paragon_text.contains("GameDir"));
+        assert!(!paragon_text.contains("LodDistance"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -24,16 +24,11 @@ fn names(index: &Index, extension: &str) -> BTreeSet<String> {
 
 /// FNV-1a over a run of 32-bit words: the bits of a vertex element's floats, a chunk's indices, a channel's keys.
 fn hash(words: impl IntoIterator<Item = u32>) -> u64 {
-    /// FNV-1a's 64-bit offset basis and prime.
-    const BASIS: u64 = 0xCBF2_9CE4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01B3;
-    let mut h = BASIS;
+    let mut hasher = paragon_formats::hash::Fnv1a64::new();
     for word in words {
-        for byte in word.to_le_bytes() {
-            h = (h ^ u64::from(byte)).wrapping_mul(PRIME);
-        }
+        hasher.update(&word.to_le_bytes());
     }
-    h
+    hasher.finish()
 }
 
 fn float_bits(values: &[[f32; 4]]) -> u64 {

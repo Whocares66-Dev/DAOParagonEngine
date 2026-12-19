@@ -12,76 +12,23 @@ fn trim_c_spaces(mut b: &[u8]) -> &[u8] {
 /// The base `atol` (0x008E53AC) passes the CRT's `strtol` (0x008E53AC pushes 0xA).
 const ATOL_BASE: u32 = 10;
 
-/// The sign, value and overflow of a number as the CRT's integer parsers read it: with base 0, `0x` or `0X` hex, else a
-/// leading `0` octal, else decimal; with base 10, decimal; as far as digits go.
-fn crt_integer(s: &str, base: u32) -> (bool, u64, bool) {
-    let b = trim_c_spaces(s.as_bytes());
-    let (negative, b) = match b {
-        [b'-', rest @ ..] => (true, rest),
-        [b'+', rest @ ..] => (false, rest),
-        _ => (false, b),
-    };
-    let (radix, digits) = if base != 0 {
-        (base, b)
-    } else {
-        match b {
-            [b'0', b'x' | b'X', rest @ ..] => (16, rest),
-            [b'0', ..] => (8, b),
-            _ => (10, b),
-        }
-    };
-    let (mut value, mut overflow) = (0u64, false);
-    for d in digits.iter().map_while(|&c| (c as char).to_digit(radix)) {
-        match value
-            .checked_mul(u64::from(radix))
-            .and_then(|v| v.checked_add(u64::from(d)))
-        {
-            Some(v) => value = v,
-            None => overflow = true,
-        }
-    }
-    (negative, value, overflow)
-}
-
 /// `wcstol(s, &end, 0)`, which `ForScript_StringToInt` (0x004C0950) is, for StringToInt and HexStringToInt alike (one
 /// handler, 0x0064F510): blanks, a sign, the base from the prefix, read as far as digits go; 0 for none, the type's end
 /// where it overflows (a 32-bit `long`). Nothing reports a parse error.
 pub fn wcstol(s: &str) -> i32 {
-    long(crt_integer(s, 0))
+    paragon_formats::crt::wcstol(s, 0)
 }
 
 /// `atol` (0x008E53AC, the `atoi` the exe's GUI commands call): `strtol(s, NULL, 10)` (0x008E5CAC): blanks, a sign,
 /// decimal digits as far as they go; 0 for none, the type's end where it overflows (a 32-bit `long`).
 pub fn atol(s: &str) -> i32 {
-    long(crt_integer(s, ATOL_BASE))
-}
-
-/// A parsed sign, value and overflow as a 32-bit `long`, clamped to its ends as `strtol` and `wcstol` do.
-fn long((negative, value, overflow): (bool, u64, bool)) -> i32 {
-    if negative {
-        if overflow || value > 1 << 31 {
-            i32::MIN
-        } else {
-            (value as i64).wrapping_neg() as i32
-        }
-    } else if overflow || value > i32::MAX as u64 {
-        i32::MAX
-    } else {
-        value as i32
-    }
+    paragon_formats::crt::wcstol(s, ATOL_BASE)
 }
 
 /// `wcstoul(s, &end, 0)`, which `String::WideToLong` (0x004C0990) is: as `wcstol` but unsigned: past the end
 /// `u32::MAX`, and a minus sign negates the value modulo 2^32 (the CRT's).
 pub fn wcstoul(s: &str) -> u32 {
-    let (negative, value, overflow) = crt_integer(s, 0);
-    if overflow || value > u64::from(u32::MAX) {
-        u32::MAX
-    } else if negative {
-        (value as u32).wrapping_neg()
-    } else {
-        value as u32
-    }
+    paragon_formats::crt::wcstoul(s, 0)
 }
 
 /// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float (read
@@ -136,4 +83,26 @@ pub const SPACE_AND_TAB: [char; 2] = [' ', '\t'];
 /// `CheckedSubstring` gives the empty string: so does this.
 pub fn trim<'a>(text: &'a str, chars: &[char]) -> &'a str {
     text.trim_matches(chars)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_parsers_delegate_to_crt_semantics() {
+        assert_eq!(wcstol(" \t0x10rest"), 16);
+        assert_eq!(wcstol("010"), 8);
+        assert_eq!(wcstol("-2147483649"), i32::MIN);
+        assert_eq!(wcstol("2147483648"), i32::MAX);
+
+        assert_eq!(atol("  010"), 10);
+        assert_eq!(atol("0x10"), 0);
+        assert_eq!(atol("-42abc"), -42);
+        assert_eq!(atol("999999999999"), i32::MAX);
+
+        assert_eq!(wcstoul("0xFF"), 255);
+        assert_eq!(wcstoul("-1"), u32::MAX);
+        assert_eq!(wcstoul("0x100000000"), u32::MAX);
+    }
 }

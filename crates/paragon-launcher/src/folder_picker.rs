@@ -63,25 +63,32 @@ fn pick_folder_blocking(initial_dir: Option<&std::path::Path>) -> Option<PathBuf
     parse_picked_path(&String::from_utf8_lossy(&output.stdout))
 }
 
-#[cfg(windows)]
-fn pick_folder_blocking(initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = "\
+#[cfg(any(windows, test))]
+const WINDOWS_PICKER_SCRIPT: &str = "\
+[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
 Add-Type -AssemblyName System.Windows.Forms; \
 $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
 $d.Description = 'Select your Dragon Age: Origins install folder'; \
-$d.UseDescriptionForTitle = $true; \
 if ($env:PARAGON_PICKER_DIR -and (Test-Path -LiteralPath $env:PARAGON_PICKER_DIR)) { \
     $d.SelectedPath = $env:PARAGON_PICKER_DIR \
 }; \
 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
     [Console]::Out.WriteLine($d.SelectedPath) \
 }";
+
+#[cfg(windows)]
+fn pick_folder_blocking(initial_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.creation_flags(CREATE_NO_WINDOW)
-        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+    cmd.creation_flags(CREATE_NO_WINDOW).args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+        WINDOWS_PICKER_SCRIPT,
+    ]);
     if let Some(dir) = initial_dir.filter(|p| p.is_dir()) {
         cmd.env("PARAGON_PICKER_DIR", dir);
     }
@@ -138,4 +145,19 @@ fn parse_picked_path(stdout: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     let normalized = trimmed;
     (!normalized.is_empty()).then(|| PathBuf::from(normalized))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_picker_script_uses_utf8_and_powershell_5_compatible_dialog_properties() {
+        assert!(WINDOWS_PICKER_SCRIPT.starts_with("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"));
+        assert!(!WINDOWS_PICKER_SCRIPT.contains("UseDescriptionForTitle"));
+        assert_eq!(
+            parse_picked_path("  C:\\Games\\Dragon Age — Édition\\日本語\r\n"),
+            Some(PathBuf::from("C:\\Games\\Dragon Age — Édition\\日本語"))
+        );
+    }
 }
