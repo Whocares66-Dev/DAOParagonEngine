@@ -71,7 +71,7 @@ unknown,crates/core/src/material_instance.rs,for the water pair's specular,seed
 0x00C35E74,crates/paragon/src/render/vfx/rings.rs,the,seed
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
 unknown,crates/paragon/src/ui/paperdoll.rs,the,seed
-0x00543010,crates/paragon/src/ui/paperdoll.rs,"the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent (the figure","runtime-state: screenshot: the paperdoll figure's height against its window's in the inventory (85% for a human male, which the distance without the box gives)"
+0x00543010,crates/paragon-engine/src/ui/paperdoll.rs,"for part-assembled (`P`) models only, `GetWorldBoundingBoxCorners` 0x00543010 gives no extent (whole-model appearances use their root `.mmh` bounding box)","runtime-state: screenshot: the paperdoll figure's height against its window's in the inventory (85% for a human male, which the distance without the box gives)"
 0x0057D430,crates/paragon/src/world/level.rs,"(inferred, #169).",seed
 0x00A66B70,crates/paragon/src/world/level.rs,"fallback, its callers going on (DAOLib dev/CHARACTERS.md, ""A node the body lacks"", 44788f4). Inferred",seed
 0x007B4BB0,crates/paragon/src/world/level.rs,on the parent the studio puts it under.,seed
