@@ -44,7 +44,6 @@ pub(crate) fn encode_cosave(world: &World) -> Option<String> {
 }
 
 /// Begins a save capture cycle by clearing stale mod entries and raising [`ModSaveLifecycle::capturing`].
-#[cfg(any(feature = "remote", test))]
 pub(crate) fn begin_save_capture(world: &mut World) {
     if let Some(mut cosave) = world.get_resource_mut::<ModCoSave>() {
         cosave.clear();

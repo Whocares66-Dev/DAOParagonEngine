@@ -132,13 +132,9 @@ impl Dialogue {
             return None;
         }
         let mut mode = std::mem::take(&mut dialogue.bypass_change_detection().mode);
-        let mut ambient = world
-            .get_resource_mut::<crate::conversation::dialogue::barks::Barks>()
-            .map_or_default(|mut b| std::mem::take(&mut b.0));
-        let result = talk(world, |talk| mode.skip(talk, &mut ambient, Some(seek)));
-        if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
-            barks.0 = ambient;
-        }
+        let result = crate::conversation::mode_host::with_ambient(world, |ambient, world| {
+            talk(world, |talk| mode.skip(talk, ambient, Some(seek)))
+        });
         let install = world
             .get_resource::<crate::world::level::Install>()
             .map(|i| i.0.clone());
@@ -159,13 +155,9 @@ impl Dialogue {
     /// replies offered over the app's rules' world, as a Skip's are ([`Dialogue::cut_skipped`]).
     pub fn cut_finished(&mut self, world: &mut World) {
         let mode = &mut self.mode;
-        let mut ambient = world
-            .get_resource_mut::<crate::conversation::dialogue::barks::Barks>()
-            .map_or_default(|mut b| std::mem::take(&mut b.0));
-        talk(world, |talk| mode.cut_finished(talk, &mut ambient));
-        if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
-            barks.0 = ambient;
-        }
+        crate::conversation::mode_host::with_ambient(world, |ambient, world| {
+            talk(world, |talk| mode.cut_finished(talk, ambient));
+        });
         if let Some(install) = world.get_resource::<crate::world::level::Install>() {
             let install = install.0.clone();
             self.follow_source(&install);
@@ -208,11 +200,6 @@ impl Dialogue {
     }
 
     /// The NPC line shown: the conversation's file, the line's index, the line as the install read it, and the owner.
-    pub fn current_line(&self) -> Option<(String, u32, Line, u32)> {
-        self.current_line_ref()
-            .map(|(file, line, source, owner)| (file.to_owned(), line, source.clone(), owner))
-    }
-
     pub(in crate::conversation) fn current_line_ref(&self) -> Option<(&str, u32, &Line, u32)> {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?.name.as_str();

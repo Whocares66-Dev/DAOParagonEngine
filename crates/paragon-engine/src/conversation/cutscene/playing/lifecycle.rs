@@ -241,11 +241,22 @@ impl Playing {
 
     /// Part of `CutscenePlayer::Update` (0x007E3D30): a jump runs every actor's `Actor::StopActions` (0x007D0B20, at
     /// 0x007E4354 and 0x007E4365) and clears the speaking count (+0xE8, 0x007E4377): each movie action's and sound
-    /// action's `Stop` (0x007CE880, 0x007CD2D0), each speaking actor's voice and face (`ActionSpeakLine::Stop`
-    /// `0x007CE660`, ending a line cut's voice wait) and every sound the cut started.
+    /// action's `Stop` (0x007CE880, 0x007CD2D0), each speaking or face-animated actor's voice and face snapped to rest
+    /// (`ActionSpeakLine::Stop` `0x007CE660`, `ActionAnimateFace::Stop` `0x007CE960`: `StopAnimation(true, true)`,
+    /// ending a line cut's voice wait) and every sound the cut started.
     fn stop_actions(&mut self, world: &mut paragon_core::world::World) {
         self.stop_movies();
         self.stop_sounds();
+        for (a, actor) in self.cut.actors.iter().enumerate() {
+            for (n, x) in actor.actions.iter().enumerate() {
+                if matches!(
+                    x.kind.number(),
+                    crate::conversation::cutscene::SPEAK_LINE | crate::conversation::cutscene::ANIMATE_FACE
+                ) {
+                    self.started.remove(&(a, n));
+                }
+            }
+        }
         let slots = self.speak_line_slots();
         let ecs = world.ecs_mut();
         if let Some(line) = self.line {
@@ -258,20 +269,32 @@ impl Playing {
                 dialogue.mode.cut_voice_until(line, now);
             }
         }
-        for slot in slots {
+        for &slot in &slots {
             ecs.write_message(crate::audio::Hush(slot));
         }
         ecs.write_message(crate::conversation::cutscene::CutsceneSound::StopAll);
         for (actor, acted) in self.cut.actors.iter().zip(&self.actors) {
-            if acted.object.is_none()
-                && let Some(entity) = acted.entity
-                && actor
-                    .actions
-                    .iter()
-                    .any(|x| x.kind.number() == crate::conversation::cutscene::SPEAK_LINE)
+            if !actor.actions.iter().any(|x| {
+                matches!(
+                    x.kind.number(),
+                    crate::conversation::cutscene::SPEAK_LINE | crate::conversation::cutscene::ANIMATE_FACE
+                )
+            }) {
+                continue;
+            }
+            let entity = acted.entity.or_else(|| {
+                acted
+                    .object
+                    .and_then(|id| crate::scripting::objects::drawing_in(ecs, id))
+            });
+            if let Some(entity) = entity
                 && let Ok(mut e) = ecs.get_entity_mut(entity)
             {
-                crate::creature::face::stop_animation(&mut e, false, true, false);
+                let stop_voice = e
+                    .get::<crate::creature::face::FacePlay>()
+                    .and_then(crate::creature::face::FacePlay::slot)
+                    .is_none_or(|slot| !slots.contains(&slot));
+                crate::creature::face::stop_animation(&mut e, true, stop_voice, false);
             }
         }
     }
@@ -309,6 +332,147 @@ mod tests {
         assert_eq!(
             playing.actors[0].state.weapons, None,
             "old action in [1.0, 2.0] must not replay when advancing from 3.0 to 3.1"
+        );
+    }
+
+    /// Jumping to a skip marker runs `Actor::StopActions` (`0x007D0B20`): `ActionSpeakLine::Stop` (`0x007CE660`) and
+    /// `ActionAnimateFace::Stop` (`0x007CE960`) both call `StopAnimation(true, true)`, stopping active `AnimateFace`
+    /// playback and snapping speaking faces to rest for both mapped creatures and unmapped figures, while normal
+    /// end-of-cut release (`~ActionSpeakLine` / `~ActionAnimateFace`) keeps `rest = false`.
+    #[test]
+    fn skip_marker_jump_stops_animate_face_and_snaps_speaking_faces_to_rest() {
+        use crate::audio::{Hush, VoiceSlot};
+        use crate::conversation::cutscene::tests_support::{blank_kind, blank_line};
+        use crate::conversation::cutscene::{CutsceneSound, SKIP_MARKER};
+        use crate::creature::face::{FacePlay, FaceRig, attach_synthetic_face, tick_face_clock};
+        use paragon_formats::cutscene::{AnimateFace, SpeakLine};
+        use paragon_formats::plot::LocalisedString;
+
+        let speak = || {
+            timed(
+                Kind::SpeakLine(SpeakLine {
+                    text: Some(LocalisedString {
+                        strref: 42,
+                        text: String::new(),
+                    }),
+                    ..blank_line()
+                }),
+                0.0,
+                3.0,
+            )
+        };
+        let animate = || {
+            timed(
+                Kind::AnimateFace(AnimateFace {
+                    text: Some(LocalisedString {
+                        strref: 43,
+                        text: String::new(),
+                    }),
+                    face_level: 0,
+                }),
+                0.0,
+                3.0,
+            )
+        };
+        let cut = cut_of(
+            10.0,
+            vec![
+                acting(vec![speak(), timed(blank_kind(SKIP_MARKER), 5.0, 5.0)]),
+                acting(vec![speak()]),
+                acting(vec![animate()]),
+            ],
+        );
+
+        let mut world = paragon_core::world::World::default();
+        world.ecs_mut().init_resource::<bevy::prelude::Messages<Hush>>();
+        world
+            .ecs_mut()
+            .init_resource::<bevy::prelude::Messages<CutsceneSound>>();
+        let mapped_id = world.hero();
+        let mapped = world.ecs_mut().spawn_empty().id();
+        let unmapped = world.ecs_mut().spawn_empty().id();
+        let face_only = world.ecs_mut().spawn_empty().id();
+        let mapped_fig = attach_synthetic_face(world.ecs_mut(), mapped, Some(VoiceSlot::Cutscene(0)));
+        let unmapped_fig = attach_synthetic_face(world.ecs_mut(), unmapped, Some(VoiceSlot::Cutscene(1)));
+        let face_only_fig = attach_synthetic_face(world.ecs_mut(), face_only, None);
+
+        // First clock tick puts non-rest poses on all three rigs.
+        tick_face_clock(world.ecs_mut());
+        assert!(!world.ecs().get::<FaceRig>(mapped_fig).unwrap().is_at_rest());
+        assert!(!world.ecs().get::<FaceRig>(unmapped_fig).unwrap().is_at_rest());
+        assert!(!world.ecs().get::<FaceRig>(face_only_fig).unwrap().is_at_rest());
+
+        let mut playing = play(cut);
+        playing.actors[0].object = Some(mapped_id);
+        playing.actors[0].entity = Some(mapped);
+        playing.actors[1].object = None;
+        playing.actors[1].entity = Some(unmapped);
+        playing.actors[2].object = Some(mapped_id);
+        playing.actors[2].entity = Some(face_only);
+        playing.started.insert((0, 0));
+        playing.started.insert((1, 0));
+        playing.started.insert((2, 0));
+
+        assert!(playing.player.seek_to_next_skip_marker(&mut world));
+        let mut jumped = false;
+        for _ in 0..3 {
+            if matches!(
+                playing.update(0.1, &mut world),
+                super::PlayerUpdate::Step { step, .. } if step.jumped
+            ) {
+                jumped = true;
+            }
+        }
+        assert!(jumped, "skip marker seek must jump");
+
+        // All three FacePlay components and started flags are cleared.
+        assert!(world.ecs().get::<FacePlay>(mapped).is_none());
+        assert!(world.ecs().get::<FacePlay>(unmapped).is_none());
+        assert!(world.ecs().get::<FacePlay>(face_only).is_none());
+        assert!(!playing.started.contains(&(0, 0)));
+        assert!(!playing.started.contains(&(1, 0)));
+        assert!(!playing.started.contains(&(2, 0)));
+
+        // Hush emitted once per speaking actor (no duplicates).
+        let hushes: Vec<VoiceSlot> = world
+            .ecs_mut()
+            .resource_mut::<bevy::prelude::Messages<Hush>>()
+            .drain()
+            .map(|Hush(slot)| slot)
+            .collect();
+        assert_eq!(hushes, [VoiceSlot::Cutscene(0), VoiceSlot::Cutscene(1)]);
+
+        // Same timestamp tick (dt == 0 -> fade weight 0): all three snap immediately to rest (`rest = true`).
+        tick_face_clock(world.ecs_mut());
+        assert!(
+            world.ecs().get::<FaceRig>(mapped_fig).unwrap().is_at_rest(),
+            "mapped speaking actor must snap to rest on skip-marker jump"
+        );
+        assert!(
+            world.ecs().get::<FaceRig>(unmapped_fig).unwrap().is_at_rest(),
+            "unmapped speaking figure must snap to rest on skip-marker jump"
+        );
+        assert!(
+            world.ecs().get::<FaceRig>(face_only_fig).unwrap().is_at_rest(),
+            "AnimateFace actor must stop and snap to rest on skip-marker jump"
+        );
+
+        // Contrast: normal end-of-cut release (`~ActionSpeakLine` / `~ActionAnimateFace`) leaves `rest = false`.
+        let released_actor = world.ecs_mut().spawn_empty().id();
+        let released_fig = attach_synthetic_face(world.ecs_mut(), released_actor, None);
+        tick_face_clock(world.ecs_mut());
+        assert!(!world.ecs().get::<FaceRig>(released_fig).unwrap().is_at_rest());
+        let mut release_playing = play(cut_of(5.0, vec![acting(vec![animate()])]));
+        release_playing.actors[0].object = Some(mapped_id);
+        release_playing.actors[0].entity = Some(released_actor);
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        crate::conversation::cutscene::binding::release(&mut queue, release_playing, &mut world, None, None);
+        queue.apply(world.ecs_mut());
+        assert!(world.ecs().get::<FacePlay>(released_actor).is_none());
+        tick_face_clock(world.ecs_mut());
+        assert!(
+            !world.ecs().get::<FaceRig>(released_fig).unwrap().is_at_rest(),
+            "normal end-of-cut release must keep rest = false"
         );
     }
 }

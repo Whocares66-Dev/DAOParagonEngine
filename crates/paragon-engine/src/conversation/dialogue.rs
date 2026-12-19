@@ -11,7 +11,7 @@
 //! - `rules_host.rs`: the scripts and the install's files as core's rules take them;
 //! - `talks.rs`, `text.rs`: the talk tables, a reply's text, Paragon's own text where the interface is not played.
 //!
-//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on
+//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 6 choose a reply, Space goes on
 //! past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, bark_voiced, restore_barks};

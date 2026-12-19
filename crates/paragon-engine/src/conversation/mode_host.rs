@@ -83,19 +83,18 @@ impl ModeHost<'_> {
             install: self.install,
             talks: self.talks,
         };
-        let mut barks = std::mem::take(&mut world.ecs_mut().resource_mut::<Barks>().0);
-        let answer = with_dialogue_mode(world.ecs_mut(), |mode, world| {
-            let mut host = DialogueHost {
-                mode,
-                barks: &mut barks,
-                scripts: &mut scripts,
-                files: &files,
-                open_at,
-            };
-            rule(&mut host, World::from_ecs_mut(world))
-        });
-        world.ecs_mut().resource_mut::<Barks>().0 = barks;
-        answer
+        with_ambient(world.ecs_mut(), |barks, world| {
+            with_dialogue_mode(world, |mode, world| {
+                let mut host = DialogueHost {
+                    mode,
+                    barks,
+                    scripts: &mut scripts,
+                    files: &files,
+                    open_at,
+                };
+                rule(&mut host, World::from_ecs_mut(world))
+            })
+        })
     }
 }
 
@@ -108,6 +107,22 @@ pub(crate) fn with_dialogue_mode<R>(
     let mut mode = std::mem::take(&mut world.resource_mut::<Dialogue>().mode);
     let answer = rule(&mut mode, world);
     world.resource_mut::<Dialogue>().mode = mode;
+    answer
+}
+
+/// Lend the ambient bark manager to a core operation that can run scripts over the world. Where the world holds no
+/// [`Barks`] resource, an empty manager is lent and dropped afterward.
+pub(crate) fn with_ambient<R>(
+    world: &mut bevy::prelude::World,
+    rule: impl FnOnce(&mut paragon_core::conversation::ambient::AmbientDialogs, &mut bevy::prelude::World) -> R,
+) -> R {
+    let mut ambient = world
+        .get_resource_mut::<Barks>()
+        .map_or_default(|mut b| std::mem::take(&mut b.0));
+    let answer = rule(&mut ambient, world);
+    if let Some(mut barks) = world.get_resource_mut::<Barks>() {
+        barks.0 = ambient;
+    }
     answer
 }
 
@@ -186,6 +201,13 @@ impl FrameHost for ModeHost<'_> {
 
     fn delete_conversation(&mut self, world: &mut World) {
         self.dialogue(world, None, |host, world| host.delete_conversation(world));
+        if let Some(mut input) = world
+            .ecs_mut()
+            .get_resource_mut::<crate::conversation::dialogue::DialogueInput>()
+            && input.0.is_some()
+        {
+            input.0 = None;
+        }
         crate::save::capture::save_slots::autosave(world.ecs_mut());
         let_go_line_into(world.ecs_mut(), self.queue);
     }

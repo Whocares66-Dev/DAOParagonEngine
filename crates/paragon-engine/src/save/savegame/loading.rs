@@ -505,7 +505,7 @@ pub(crate) fn switch_campaign_if_needed(
             let profile = crate::save::profile::profile_file_in(world);
             let fresh = crate::scripting::world_of_module_with_profile(&game, &install, &profile, &module_name);
             if stage.is_some() {
-                teardown_session(world, "campaign switch");
+                teardown_session(world);
             }
             rules::unload_module(world, fresh);
             clear_area_list(world);
@@ -629,13 +629,17 @@ pub(crate) fn spawn_save_background_prep(
 }
 
 /// Shared teardown run before replacing the active module world (save load or exit to start menu):
-/// drops queued conversation requests and any active line cutscene, resets session-scoped bark and
-/// cutscene state so stale IDs/scripts cannot leak into the next world, and despawns level entities.
-fn teardown_session(world: &mut World, operation: &str) {
+/// drops queued conversation requests and stale dialogue input, releases any active or finished
+/// cutscene (including script cutscenes and their crust `Acting` entities), resets session-scoped
+/// bark and cutscene state so stale IDs/scripts cannot leak into the next world, and despawns level entities.
+fn teardown_session(world: &mut World) {
     crate::conversation::dialogue::open_conversation::let_go_requests(world);
-    if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
-        warn!("{operation}: the line's cut: {e}");
+    if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>()
+        && input.0.is_some()
+    {
+        input.0 = None;
     }
+    crate::conversation::cutscene::loading::let_go_session(world);
     if let Some(mut barks) = world.get_resource_mut::<crate::conversation::dialogue::barks::Barks>() {
         *barks = Default::default();
     }
@@ -697,7 +701,7 @@ pub(crate) fn teardown_and_level_from_save(
     if code != 0 {
         return Err((code, format!("failed to restore the hero of {}", loaded.name)));
     }
-    teardown_session(world, "load");
+    teardown_session(world);
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // Step 0xD (`LoadPhase::AreaList`, 0x006C7F9F): ensure interruptible is clear as area loading begins.
@@ -775,7 +779,7 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
         dialogue.stop(world);
         *world.resource_mut::<Dialogue>() = dialogue;
     }
-    teardown_session(world, "start menu");
+    teardown_session(world);
     let game = &world.resource::<GameDir>().0;
     let profile = crate::save::profile::profile_file_in(world);
     let active_module = world.get_resource::<ActiveCampaign>().map_or_else(
@@ -1465,5 +1469,64 @@ mod tests {
         world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
         assert_eq!(load_opened(&mut world, missing).unwrap(), "test_area");
         assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+    }
+
+    /// Session teardown during an active script cutscene must release the cutscene and despawn all
+    /// cutscene crust `Acting` entities (including those whose `CutsceneEffect` was already consumed)
+    /// and clear stale `DialogueInput` so nothing leaks across save loads or exits to the start menu.
+    #[test]
+    fn teardown_session_releases_script_cutscene_crust_acting_entities_and_clears_dialogue_input() {
+        use crate::conversation::cutscene::{Acting, Cutscenes};
+        use crate::conversation::dialogue::open_conversation::OpenAt;
+        use crate::conversation::dialogue::{DialogueInput, StartConversation};
+
+        let mut world = bevy::ecs::world::World::new();
+        rules::rules_into(&mut world, paragon_core::world::World::default());
+        world.init_resource::<Messages<StartConversation>>();
+        world.init_resource::<OpenAt>();
+        world.init_resource::<DialogueInput>();
+        world.init_resource::<Cutscenes>();
+        world.init_resource::<crate::conversation::dialogue::barks::Barks>();
+        world.resource_mut::<DialogueInput>().0 = Some(1);
+
+        // Crust entity owned by an active script cutscene (after VFX start removed `CutsceneEffect`).
+        let crust = world
+            .spawn((
+                Name::new("cutscene crust fx"),
+                Transform::IDENTITY,
+                Visibility::default(),
+                Acting,
+                crate::render::vfx::CutsceneVfxDrive::default(),
+            ))
+            .id();
+        // Stray crust `Acting` entity not referenced by `Cutscenes` (cleaned by `despawn_level`).
+        let stray_crust = world
+            .spawn((
+                Name::new("stray crust"),
+                Transform::IDENTITY,
+                Visibility::default(),
+                Acting,
+            ))
+            .id();
+
+        crate::conversation::cutscene::loading::insert_test_script_cutscene_with_figure(&mut world, crust);
+
+        teardown_session(&mut world);
+
+        assert!(world.resource::<Cutscenes>().playing.is_none());
+        assert_eq!(world.resource::<DialogueInput>().0, None);
+        assert!(
+            world.get_entity(crust).is_err(),
+            "script cutscene crust entity must be despawned"
+        );
+        assert!(
+            world.get_entity(stray_crust).is_err(),
+            "stray crust Acting entity must be despawned"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, With<Acting>>().iter(&world).count(),
+            0,
+            "zero Acting entities may survive session teardown"
+        );
     }
 }

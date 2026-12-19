@@ -3,10 +3,14 @@
 //! `levelup.rs`'s `plan`); this is the host side, which gives them the install's tables and scripts and runs the events
 //! a spending raises on the module.
 
-use super::chargen::chargen_event_on;
+use super::chargen::{char_gen_end, chargen_event_on};
 use super::{ScriptCache, with_world_functions};
+use paragon_core::game_modes::chargen::gui_char_gen_base::{CHAR_GEN_END_HERO_EXIT, CharGenEnd};
 use paragon_core::gui::levelup::{Points, Spending, Step};
 use paragon_core::world::World;
+
+/// `PROPERTY_ATTRIBUTE_LEVEL` (properties.gda row 15).
+const LEVEL_PROPERTY: i32 = 15;
 
 /// One use of an item ordered, as the quickbar's click does: the item's own ability (or `ability` where given) on
 /// `target` (the user itself where none), as a `CommandUseAbility` carrying the item, put in place of what `caster` was
@@ -85,7 +89,12 @@ pub fn level_up(
     for (kind, ints) in &steps {
         run(*kind, ints.clone()).map_err(|e| format!("{e} (after some of the events were applied)"))?;
     }
-    run(paragon_core::gui::levelup::CHARGEN_END, vec![1, 1])?;
+    let end = CharGenEnd {
+        creature,
+        mode: 1,
+        exit: CHAR_GEN_END_HERO_EXIT,
+    };
+    char_gen_end(world, install, cache, talks, &end, false, |_| {}, |_| {})?;
     let (after, attributes) = with_world_functions(world, install, cache, talks, |f| {
         let attributes = paragon_core::gui::levelup::ATTRIBUTES
             .map(|a| {
@@ -100,7 +109,11 @@ pub fn level_up(
         (paragon_core::gui::levelup::points(&mut f.game, creature), attributes)
     });
     let tag = world.get(creature).map(|o| o.tag.as_str());
-    let level = world.property(creature, 15, paragon_core::world::properties::PropertyValue::Total);
+    let level = world.property(
+        creature,
+        LEVEL_PROPERTY,
+        paragon_core::world::properties::PropertyValue::Total,
+    );
     bevy::log::info!(
         tag,
         level,
@@ -116,4 +129,37 @@ pub fn level_up(
         events: steps,
         attributes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripting::chargen::chargen_tests::{chargen, made};
+
+    /// Remote `level_up` routes its end through `chargen::char_gen_end` (`0x007FCA90`) so completing a
+    /// hero's level-up records `story_so_far.level_ups` (`0x00646740`) just like the GUI level-up screen.
+    #[test]
+    fn remote_level_up_records_story_so_far_through_char_gen_end() {
+        let c = chargen(3, 1, 2, 4, &[(4, 3), (3, 2)], &[100011, 10001, 10104]);
+        let Some((mut world, install)) = made(&c) else { return };
+        let hero = world.hero();
+        world.store_property(
+            hero,
+            paragon_core::gui::levelup::ATTRIBUTE_POINTS,
+            paragon_core::world::properties::PropertyValue::Base,
+            1.0,
+        );
+        world.interface_mut().story_so_far.level_ups.clear();
+        world.interface_mut().can_level_up.insert(hero);
+
+        let spend = Spending {
+            attributes: vec![(1, 1)],
+            ..Default::default()
+        };
+        let report = level_up(&mut world, &install, &ScriptCache::default(), None, hero, &spend).unwrap();
+        assert_eq!(report.before.attribute, 1.0);
+        assert_eq!(report.after.attribute, 0.0);
+        assert!(!world.interface().can_level_up.contains(&hero));
+        assert_eq!(world.interface().story_so_far.level_ups.len(), 1);
+    }
 }

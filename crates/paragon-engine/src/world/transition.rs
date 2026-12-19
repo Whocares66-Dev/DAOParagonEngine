@@ -949,6 +949,7 @@ pub(crate) fn despawn_level(world: &mut World) {
             With<crate::movement::walk::grid_overlay::Overlay>,
             With<crate::conversation::dialogue::barks::Bark>,
             With<crate::conversation::cutscene::Figure>,
+            With<crate::conversation::cutscene::Acting>,
         )>,
     >(world);
     #[cfg(feature = "gui")]

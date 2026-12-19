@@ -110,16 +110,16 @@ pub(super) fn bark_on(
             .collect();
         let dt = frame.time.delta_secs();
         commands.queue(move |world: &mut World| {
-            let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
-            talk(world, |talk| {
-                if clear {
-                    ambient.clear_asked(talk);
-                }
-                ambient.update(talk, dt, &|owner| {
-                    done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
+            crate::conversation::mode_host::with_ambient(world, |ambient, world| {
+                talk(world, |talk| {
+                    if clear {
+                        ambient.clear_asked(talk);
+                    }
+                    ambient.update(talk, dt, &|owner| {
+                        done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
+                    });
                 });
             });
-            world.resource_mut::<Barks>().0 = ambient;
         });
     }
     commands.run_system_cached(draw_events);
@@ -452,7 +452,7 @@ pub(super) fn bark_place(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        // Over the head: the speaker's place two metres up, in Bevy's axes.
+        // Over the head: the speaker's place 2.1 metres up, in Bevy's axes.
         let head = objects
             .entity(bark.speaker)
             .and_then(|e| speakers.get(e).ok())

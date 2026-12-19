@@ -186,7 +186,8 @@ fn drain_core_events(events: Option<ResMut<ModCoreEvents>>, mut writers: CoreEve
 /// Emits high-level state-transition messages ([`AreaChanged`], [`CombatStateChanged`], [`DialogueLine`]), each on
 /// the event that makes it, not on a value seen to differ:
 /// - [`AreaChanged`] when an area is shown (`AreaToShow` is inserted at each area transition and each load, a load of
-///   the same area included), once the hero stands in it, with the area shown before;
+///   the same area included), once the hero stands in it, with the area shown before (reset to `None` when
+///   [`crate::scripting::rules::RulesReplaced`] changes across a load or module replacement);
 /// - [`CombatStateChanged`] at each switch of the game mode into or out of combat (`StateTransitionEvent<GameMode>`,
 ///   core's switch as published), not at the first mode;
 /// - [`DialogueLine`] at each line the dialogue mode shows (`ShowLine` bumps the line's presentation), the same line
@@ -200,8 +201,9 @@ pub(super) fn emit_world_state_events(
     objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
     places: Query<&paragon_core::world::state::object::place::Place>,
     base_objects: Query<&paragon_core::world::state::object::Object>,
-    (area_shown, switches): (
+    (area_shown, rules_replaced, switches): (
         Option<Res<crate::world::level::AreaToShow>>,
+        Option<Res<crate::scripting::rules::RulesReplaced>>,
         Option<MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>>,
     ),
     dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
@@ -211,12 +213,18 @@ pub(super) fn emit_world_state_events(
         MessageWriter<CombatStateChanged>,
         MessageWriter<DialogueLine>,
     ),
-    (mut last_area, mut area_pending, mut last_line): (
+    (mut last_area, mut last_rules, mut area_pending, mut last_line): (
+        Local<Option<u32>>,
         Local<Option<u32>>,
         Local<bool>,
         Local<Option<paragon_core::conversation::dialogue_mode::LinePresentation>>,
     ),
 ) {
+    let rules_generation = rules_replaced.as_deref().map(|r| r.0);
+    if *last_rules != rules_generation {
+        *last_rules = rules_generation;
+        *last_area = None;
+    }
     if area_shown.is_some_and(|a| a.is_changed()) {
         *area_pending = true;
     }
@@ -254,17 +262,17 @@ pub(super) fn emit_world_state_events(
 
     if let Some(dialogue) = dialogue {
         let shown = dialogue.mode.presentation();
-        if let (Some(presentation), Some(speaker), Some(line), Some(file)) = (
+        if let (Some(presentation), Some(speaker), Some(_), Some(_)) = (
             shown,
             dialogue.speaker(),
             dialogue.mode.shown_line(),
             dialogue.mode.file(),
         ) && *last_line != Some(presentation)
         {
-            let text = file
-                .line(line)
-                .and_then(|npc| talks.as_deref().and_then(|t| t.string(npc.text)))
-                .unwrap_or_default();
+            let text = talks.as_deref().map_or_else(
+                || dialogue.mode.npc_text().1.unwrap_or_default().to_owned(),
+                |t| t.npc_text(&dialogue.mode),
+            );
             dialogue_line.write(DialogueLine { speaker, text });
         }
         *last_line = shown;
@@ -508,4 +516,123 @@ fn owned_table_provider_reads_sparse_dlc_rows_beyond_fixed_bounds() {
     let classes = provider.class_table();
     assert_eq!(classes.len(), 1);
     assert_eq!((classes[0].id, classes[0].name.as_str()), (20_001, "GUARDIAN"));
+}
+
+/// Inline dialogue text (`Talks::npc_text`) reaches mods via [`DialogueLine`], and bumping
+/// [`crate::scripting::rules::RulesReplaced`] resets `last_area` so [`AreaChanged::previous_area`]
+/// is `None` after a load.
+#[test]
+fn dialogue_line_emits_inline_text_and_rules_replaced_resets_previous_area() {
+    use paragon_core::conversation::ambient::AmbientDialogs;
+    use paragon_core::conversation::file::{ConversationFile, FileLine};
+    use paragon_core::conversation::walk::Talk;
+    use paragon_core::gui::ConversationRequest;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::state::object::ObjectType;
+
+    struct SingleFile(Arc<ConversationFile>);
+    impl paragon_core::conversation::Files for SingleFile {
+        fn open(&self, _: &str) -> Option<Arc<ConversationFile>> {
+            Some(Arc::clone(&self.0))
+        }
+
+        fn text_empty(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    let mut rules = paragon_core::world::World::default();
+    let area = rules.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        rules.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let speaker = rules.add(ObjectType::Creature, "npc", "npc", area, paragon_core::math::Vec3::ZERO);
+    let hero = rules.hero();
+    rules.put_in_area(hero, area);
+
+    let file = SingleFile(Arc::new(ConversationFile {
+        name: "inline_dlg".into(),
+        starts: vec![0],
+        lines: vec![Some(FileLine {
+            text: u32::MAX,
+            inline_text: Some("Inline mod greeting".into()),
+            no_vo_in_game: true,
+            ..FileLine::default()
+        })],
+        ..ConversationFile::default()
+    }));
+    let install = crate::test_support::empty_install();
+    let mut cache = crate::scripting::ScriptCache::default();
+    let talks = Talks::default();
+    let mut scripts = crate::conversation::dialogue::rules_host::Installed {
+        install: &install,
+        cache: &mut cache,
+        talks: Some(&talks),
+    };
+    let mut talk = Talk {
+        world: &mut rules,
+        scripts: &mut scripts,
+        files: &file,
+    };
+    let mut barks = AmbientDialogs::default();
+    let mut dialogue = crate::conversation::dialogue::Dialogue::default();
+    assert!(dialogue.mode.accept(
+        &mut talk,
+        &mut barks,
+        ConversationRequest {
+            owner: speaker,
+            other: OBJECT_INVALID,
+            file: "inline_dlg".into(),
+            tag: "npc".into(),
+            forced: false,
+        },
+        None,
+    ));
+    dialogue.mode.enter(&mut talk, &mut barks);
+
+    let mut app = App::new();
+    crate::scripting::rules::rules_into(app.world_mut(), rules);
+    app.add_plugins(crate::modes::ModesPlugin)
+        .insert_resource(dialogue)
+        .insert_resource(talks)
+        .add_message::<AreaChanged>()
+        .add_message::<CombatStateChanged>()
+        .add_message::<DialogueLine>()
+        .add_systems(Update, emit_world_state_events);
+
+    app.insert_resource(crate::world::level::AreaToShow(None));
+    app.update();
+
+    let lines: Vec<(u32, String)> = app
+        .world_mut()
+        .resource_mut::<Messages<DialogueLine>>()
+        .drain()
+        .map(|d| (d.speaker, d.text))
+        .collect();
+    assert_eq!(lines, [(speaker, "Inline mod greeting".to_owned())]);
+
+    let areas = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Messages<AreaChanged>>()
+            .drain()
+            .map(|a| (a.previous_area, a.area))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(areas(&mut app), [(None, area)]);
+
+    // Simulate an in-session transition without module replacement: previous_area is retained.
+    app.insert_resource(crate::world::level::AreaToShow(None));
+    app.update();
+    assert_eq!(areas(&mut app), [(Some(area), area)]);
+
+    // Simulate a save load / module replacement (`RulesReplaced` bumped): previous_area resets to None.
+    app.world_mut()
+        .resource_mut::<crate::scripting::rules::RulesReplaced>()
+        .0 += 1;
+    app.insert_resource(crate::world::level::AreaToShow(None));
+    app.update();
+    assert_eq!(areas(&mut app), [(None, area)]);
 }

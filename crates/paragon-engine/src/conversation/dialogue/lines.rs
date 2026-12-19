@@ -7,7 +7,7 @@ use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::rules_host::talk;
 use crate::conversation::dialogue::talks::Talks;
-use crate::conversation::mode_host::with_dialogue_mode;
+use crate::conversation::mode_host::{with_ambient, with_dialogue_mode};
 use crate::input::KeyMessage;
 use crate::scripting::ScriptCache;
 use bevy::ecs::system::SystemParam;
@@ -61,15 +61,11 @@ pub(super) fn voice_refused(mut answers: MessageReader<crate::audio::VoiceAnswer
             && let Some(speaker) = answer.speak.speaker
         {
             commands.queue(move |world: &mut World| {
-                let mut ambient = world
-                    .get_resource_mut::<Barks>()
-                    .map_or_default(|mut b| std::mem::take(&mut b.0));
-                with_dialogue_mode(world, |mode, world| {
-                    talk(world, |talk| mode.voice_refused(talk, &mut ambient, speaker));
+                with_ambient(world, |ambient, world| {
+                    with_dialogue_mode(world, |mode, world| {
+                        talk(world, |talk| mode.voice_refused(talk, ambient, speaker));
+                    });
                 });
-                if let Some(mut barks) = world.get_resource_mut::<Barks>() {
-                    barks.0 = ambient;
-                }
             });
         }
     }
@@ -104,6 +100,9 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
         }
     }
     if !choice.dialogue.is_playing() {
+        if choice.input.0.is_some() {
+            choice.input.0 = None;
+        }
         return;
     }
     let (dt, now) = (choice.time.delta_secs(), choice.time.elapsed_secs());
@@ -114,21 +113,21 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
     let line_cut = playing_cut.is_some_and(crate::conversation::cutscene::Playing::is_line_cut);
     let cut_handled_skip = choice.cuts.as_ref().is_some_and(|c| c.dialog_skip_handled);
     commands.queue(move |world: &mut World| {
-        let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
-        with_dialogue_mode(world, |mode, world| {
-            talk(world, |talk| {
-                let voice = if held {
-                    // The cut owns skips and replies. The dialogue still advances its timers.
-                    VoiceNow::default()
-                } else {
-                    let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
-                    let skipped = !line_cut && !cut_handled_skip && (skipped || given == Some(0));
-                    advance_line(talk, &mut ambient, mode, selected, runs_on, skipped)
-                };
-                mode.update(talk, &mut ambient, dt, now, voice, held);
+        with_ambient(world, |ambient, world| {
+            with_dialogue_mode(world, |mode, world| {
+                talk(world, |talk| {
+                    let voice = if held {
+                        // The cut owns skips and replies. The dialogue still advances its timers.
+                        VoiceNow::default()
+                    } else {
+                        let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
+                        let skipped = !line_cut && !cut_handled_skip && (skipped || given == Some(0));
+                        advance_line(talk, ambient, mode, selected, runs_on, skipped)
+                    };
+                    mode.update(talk, ambient, dt, now, voice, held);
+                });
             });
         });
-        world.resource_mut::<Barks>().0 = ambient;
         if !held {
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let mut dialogue = world.resource_mut::<Dialogue>();
@@ -238,22 +237,18 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
         if !crate::scripting::rules::ScriptResources::available(world) {
             return;
         }
-        let mut ambient = world
-            .get_resource_mut::<Barks>()
-            .map_or_default(|mut b| std::mem::take(&mut b.0));
-        with_dialogue_mode(world, |mode, world| {
-            talk(world, |talk| {
-                mode.line_voiced_with_barks(
-                    talk,
-                    &mut ambient,
-                    (Some(v.speaker), v.has_voice, v.length, v.by_cut),
-                    v.dt,
-                );
+        with_ambient(world, |ambient, world| {
+            with_dialogue_mode(world, |mode, world| {
+                talk(world, |talk| {
+                    mode.line_voiced_with_barks(
+                        talk,
+                        ambient,
+                        (Some(v.speaker), v.has_voice, v.length, v.by_cut),
+                        v.dt,
+                    );
+                });
             });
         });
-        if let Some(mut barks) = world.get_resource_mut::<Barks>() {
-            barks.0 = ambient;
-        }
     });
     commands.run_system_cached_with(write_voice, out);
 }
@@ -391,5 +386,39 @@ mod tests {
         let switched = order_of(&mut app, crate::scripting::world_pass::FrameSwitched);
         let at = |id: std::any::TypeId| switched.iter().position(|t| *t == id).expect("registered");
         assert!(at(id_of(entry_acts)) < at(settle));
+    }
+
+    /// Stale `DialogueInput` (reply or skip sent after a conversation ends or outside dialogue) must be
+    /// discarded when no conversation is active so it can never leak into the next conversation
+    /// (`0x0068F0F0` / `0x0068F1F0` / `0x0068D050`).
+    #[test]
+    fn stale_dialogue_input_is_dropped_when_no_conversation_is_playing() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
+            .init_resource::<ScriptCache>()
+            .init_resource::<Talks>()
+            .init_resource::<Barks>()
+            .init_resource::<Dialogue>()
+            .init_resource::<DialogueInput>()
+            .init_resource::<RepliesHeld>()
+            .init_resource::<Time<crate::frame::Frame>>()
+            .add_message::<KeyMessage>()
+            .add_systems(Update, choose);
+
+        for stale in [Some(0), Some(1), Some(3)] {
+            app.world_mut().resource_mut::<DialogueInput>().0 = stale;
+            app.update();
+            assert_eq!(
+                app.world().resource::<DialogueInput>().0,
+                None,
+                "stale DialogueInput({stale:?}) must be cleared while no conversation is playing"
+            );
+        }
+
+        // Session teardown (`end_session`) also clears stale `DialogueInput`.
+        app.world_mut().resource_mut::<DialogueInput>().0 = Some(2);
+        crate::conversation::cutscene::end_session(app.world_mut());
+        assert_eq!(app.world().resource::<DialogueInput>().0, None);
     }
 }

@@ -302,10 +302,11 @@ pub(crate) fn advance_time_scale(
     multiplier: f32,
 ) -> f32 {
     scale.advance(if time.delta().is_zero() { 0.0 } else { frame });
-    // A neutral override keeps the engine's unbounded scale. Only a mod changing it
-    // imposes the mod speed limit. Negative engine speeds reach animation alone.
+    // A neutral override keeps the engine's unbounded scale. Only a mod changing a
+    // non-negative scale imposes the mod speed limit; negative engine speeds reach
+    // animation alone without being zeroed into the world timer.
     let mut current = scale.current();
-    if multiplier != 1.0 {
+    if current >= 0.0 && multiplier != 1.0 {
         current = (current * multiplier).clamp(0.0, 8.0);
     }
     if current >= 0.0 && time.relative_speed() != current {

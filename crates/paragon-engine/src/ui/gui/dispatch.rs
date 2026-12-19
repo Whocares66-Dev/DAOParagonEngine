@@ -408,6 +408,16 @@ fn paperdoll_message(
     stage.message(message, time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND)
 }
 
-fn dialogue_response(In(response): In<usize>, mut input: ResMut<crate::conversation::dialogue::DialogueInput>) {
+fn dialogue_response(
+    In(response): In<usize>,
+    dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
+    mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
+) {
+    if dialogue.is_some_and(|d| !d.is_playing()) {
+        if input.0.is_some() {
+            input.0 = None;
+        }
+        return;
+    }
     input.0 = Some(response);
 }

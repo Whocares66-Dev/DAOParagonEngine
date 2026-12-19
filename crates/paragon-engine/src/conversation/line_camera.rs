@@ -87,7 +87,9 @@ pub(crate) fn dialogue_view(
     // The partner is faded to 0 every update of a line with no cut and to 1 on a line with a cut (core's
     // `DialogueMode::update`, `Update` 0x0068DDD0 at 0x0068E0C2 and 0x0068DE58): its stored fade, drawn as any fade.
     let Some((speaker_entity, at, facing)) = speaking else {
-        origin.0 = None;
+        if origin.0.is_some() {
+            origin.0 = None;
+        }
         return;
     };
     // A creature's eyes (its nodes' bind places in the model); anything else is given none (its (0, 0, 1)).
@@ -99,7 +101,23 @@ pub(crate) fn dialogue_view(
         partner.map(|(_, p)| p.core()),
     );
     let (from, look) = (from.glam(), look.glam());
-    origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
+    match dialogue.current_line_ref() {
+        Some((file, line, ..)) => {
+            let unchanged = origin.0.as_ref().is_some_and(|(cur_file, cur_line, cur_from)| {
+                cur_file == file
+                    && *cur_line == line
+                    && cur_from.to_array().map(f32::to_bits) == from.to_array().map(f32::to_bits)
+            });
+            if !unchanged {
+                origin.0 = Some((file.to_owned(), line, from));
+            }
+        }
+        None => {
+            if origin.0.is_some() {
+                origin.0 = None;
+            }
+        }
+    }
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
     let fov = paragon_core::game_modes::staging::dialogue_fov(aspect);

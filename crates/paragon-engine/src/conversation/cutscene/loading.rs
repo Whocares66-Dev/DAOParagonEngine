@@ -274,6 +274,45 @@ pub(crate) fn let_go_line_into(world: &mut World, later: &mut CommandQueue) -> b
     true
 }
 
+/// Release any active or finished cutscene (line cut or script cut) during session teardown
+/// (save load, campaign switch, exit to start menu) without running end scripts against the
+/// outgoing world, so figures and crust `Acting` entities are always cleaned up.
+pub(crate) fn let_go_session(world: &mut World) {
+    let cuts = world
+        .get_resource_mut::<Cutscenes>()
+        .map_or([None, None], |mut c| [c.playing.take(), c.finished.take()]);
+    let has_rules = seam::has_rules(world);
+    let mut later = CommandQueue::default();
+    for playing in cuts.into_iter().flatten() {
+        if has_rules {
+            release_line(world, &mut later, playing, None);
+        } else {
+            for acted in &playing.actors {
+                if acted.figure
+                    && let Some(entity) = acted.entity
+                {
+                    later.push(move |w: &mut World| {
+                        if let Ok(e) = w.get_entity_mut(entity) {
+                            e.despawn();
+                        }
+                    });
+                }
+            }
+        }
+    }
+    later.apply(world);
+}
+
+/// Insert a minimal active script cutscene holding `entity` as a figure/crust actor, for session-teardown tests.
+#[cfg(test)]
+pub(crate) fn insert_test_script_cutscene_with_figure(world: &mut World, entity: Entity) {
+    use crate::conversation::cutscene::tests_support::{blank_actor, cut_of, play};
+    let mut playing = play(cut_of(5.0, vec![blank_actor()]));
+    playing.actors[0].entity = Some(entity);
+    playing.actors[0].figure = true;
+    world.resource_mut::<Cutscenes>().playing = Some(playing);
+}
+
 /// Restoring visibility and moving bound actors can call script-side effects.
 fn queue_release(commands: &mut Commands, old: Playing) {
     commands.queue(move |world: &mut World| {

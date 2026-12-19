@@ -130,7 +130,8 @@ pub(crate) fn carry_out(
             let clips = (walker.walk, walker.pause, walker.run, walker.run_lean, walker.strafe);
             (carrying, clips)
         });
-        let (mut at, clip_tree) = (*at, tree.copied());
+        let at = *at;
+        let clip_tree = tree.copied();
         if move_after_redraw {
             world
                 .entity_mut(entity)
@@ -144,16 +145,8 @@ pub(crate) fn carry_out(
         let area = crate::scripting::route::Area::new(world);
         let scene = area.scene();
         rules::with_scripts(world, |rules, install, cache, talks| {
-            // The creature as the rules have it: its step reads its place and facing there (`here`,
-            // `forward`), and its controller turns from its orientation vector as the rules last left it (a
-            // script's facing set before its turn, #417).
-            let began_facing = rules.place(object).map(|place| {
-                at.translation = place.position.glam();
-                at.rotation = crate::vector::yaw_rotation(place.orientation);
-                place.orientation
-            });
             let Some((carrying, (walk, pause, run, run_lean, strafe))) = carrying_and_clips else {
-                if let Some(facing) = began_facing
+                if let Some(facing) = rules.place(object).map(|place| place.orientation)
                     && let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity)
                     && walker.orientation != facing
                 {
@@ -168,72 +161,47 @@ pub(crate) fn carry_out(
             else {
                 return;
             };
-            let mut walker = Walker {
-                controller,
-                walk,
-                pause,
-                run,
-                run_lean,
-                strafe,
-            };
-            let mut synced_facing = false;
-            if let Some(facing) = began_facing
-                && walker.orientation != facing
-            {
-                walker.orientation = facing;
-                synced_facing = true;
-            }
-            let step_began_facing = walker.orientation;
-            let mut host = CommandBody {
-                holder,
-                carrying,
-                carrying_changed: false,
-                walker_changed: false,
-                at,
-                walker,
-                entity: Some(entity),
-                clip_tree: clip_tree.as_ref(),
+            let outcome = run_creature_step(
+                rules,
                 install,
+                cache,
                 talks,
-                ground: scene.0,
-                lines: &mut lines,
-                log,
-                blow_target,
-                show_gore,
-            };
-            with_world_functions(rules, install, cache, talks, |f| {
-                let mut cx = StepCx {
-                    game: &mut f.game,
-                    ctx: crate::scripting::route::Area::context(&scene, focus),
+                &mut lines,
+                StepInputs {
                     object,
+                    holder,
+                    entity: Some(entity),
+                    at,
+                    carrying,
+                    walker: Walker {
+                        controller,
+                        walk,
+                        pause,
+                        run,
+                        run_lean,
+                        strafe,
+                    },
+                    clip_tree: clip_tree.as_ref(),
+                    scene,
+                    focus,
                     now,
                     frame_ms,
                     update_ms,
-                };
-                step_commands(&mut cx, &mut host);
-            });
-            // A turn the step made of its controller's orientation vector is the creature's
-            // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
-            // `SetPositionBase`). If a synchronous script modified `Place::orientation` during
-            // `step_commands`, preserve the script's facing instead of overwriting it.
-            sync_step_facing(
-                rules,
-                object,
-                began_facing,
-                step_began_facing,
-                &mut host.walker.controller,
-                &mut host.walker_changed,
+                    log,
+                    blow_target,
+                    show_gore,
+                },
             );
             if let Some(mut walker) = rules.ecs_mut().get_mut::<Walker>(entity) {
-                walker.bypass_change_detection().controller = host.walker.controller;
-                if host.walker_changed || synced_facing {
+                walker.bypass_change_detection().controller = outcome.controller;
+                if outcome.walker_changed || outcome.synced_facing {
                     walker.set_changed();
                 }
             }
-            if host.carrying_changed
+            if outcome.carrying_changed
                 && let Some(mut performer) = rules.ecs_mut().get_mut::<Performer>(entity)
             {
-                performer.carrying = host.carrying;
+                performer.carrying = outcome.carrying;
             }
         });
         write_trace(world, &mut lines);
@@ -269,72 +237,48 @@ pub(crate) fn carry_out(
             crate::scripting::route::Area::scene,
         );
         rules::with_scripts(world, |rules, install, cache, talks| {
-            let mut at = Transform::IDENTITY;
-            let began_facing = rules.place(pass_id).map(|place| {
-                at.translation = place.position.glam();
-                at.rotation = crate::vector::yaw_rotation(place.orientation);
-                place.orientation
-            });
             let had_body = rules.ecs().get::<UndrawnBody>(holder).is_some();
-            let (carrying, mut controller) = rules
+            let (carrying, controller) = rules
                 .ecs_mut()
                 .get_mut::<UndrawnBody>(holder)
                 .map_or_else(Default::default, |mut b| {
                     (std::mem::take(&mut b.carrying), std::mem::take(&mut b.controller))
                 });
-            if let Some(facing) = began_facing
-                && controller.orientation != facing
-            {
-                controller.orientation = facing;
-            }
-            let step_began_facing = controller.orientation;
-            let mut host = CommandBody {
-                holder,
-                carrying,
-                carrying_changed: false,
-                walker_changed: false,
-                at,
-                walker: Walker {
-                    controller,
-                    ..Walker::default()
-                },
-                entity: None,
-                clip_tree: None,
+            let outcome = run_creature_step(
+                rules,
                 install,
+                cache,
                 talks,
-                ground: scene.0,
-                lines: &mut lines,
-                log,
-                blow_target,
-                show_gore,
-            };
-            with_world_functions(rules, install, cache, talks, |f| {
-                let mut cx = StepCx {
-                    game: &mut f.game,
-                    ctx: crate::scripting::route::Area::context(&scene, focus),
+                &mut lines,
+                StepInputs {
                     object: pass_id,
+                    holder,
+                    entity: None,
+                    at: Transform::IDENTITY,
+                    carrying,
+                    walker: Walker {
+                        controller,
+                        ..Walker::default()
+                    },
+                    clip_tree: None,
+                    scene,
+                    focus,
                     now,
                     frame_ms,
                     update_ms,
-                };
-                step_commands(&mut cx, &mut host);
-            });
-            sync_step_facing(
-                rules,
-                pass_id,
-                began_facing,
-                step_began_facing,
-                &mut host.walker.controller,
-                &mut host.walker_changed,
+                    log,
+                    blow_target,
+                    show_gore,
+                },
             );
-            if had_body || host.carrying_changed || host.walker_changed {
+            if had_body || outcome.carrying_changed || outcome.walker_changed {
                 if let Some(mut body) = rules.ecs_mut().get_mut::<UndrawnBody>(holder) {
-                    body.carrying = host.carrying;
-                    body.controller = host.walker.controller;
+                    body.carrying = outcome.carrying;
+                    body.controller = outcome.controller;
                 } else if let Ok(mut entity) = rules.ecs_mut().get_entity_mut(holder) {
                     entity.insert(UndrawnBody {
-                        carrying: host.carrying,
-                        controller: host.walker.controller,
+                        carrying: outcome.carrying,
+                        controller: outcome.controller,
                     });
                 }
             }
@@ -360,6 +304,106 @@ pub(crate) struct StepBody {
     at: &'static Transform,
     walker: &'static Walker,
     tree: Option<&'static ClipTree>,
+}
+
+struct StepInputs<'a> {
+    object: u32,
+    holder: Entity,
+    entity: Option<Entity>,
+    at: Transform,
+    carrying: Carrying,
+    walker: Walker,
+    clip_tree: Option<&'a ClipTree>,
+    scene: crate::movement::walkgrid::SceneOf<'a>,
+    focus: Option<paragon_core::math::Vec3>,
+    now: f32,
+    frame_ms: f32,
+    update_ms: f32,
+    log: bool,
+    blow_target: Option<TargetFigure>,
+    show_gore: bool,
+}
+
+struct StepOutcome {
+    carrying: Carrying,
+    carrying_changed: bool,
+    controller: MovementController<AnimationNodeIndex>,
+    walker_changed: bool,
+    synced_facing: bool,
+}
+
+/// Shared step setup and facing reconciliation for both drawn and undrawn creatures.
+fn run_creature_step(
+    rules: &mut paragon_core::world::World,
+    install: &paragon_assets::Index,
+    cache: &crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    lines: &mut Vec<String>,
+    mut inputs: StepInputs<'_>,
+) -> StepOutcome {
+    // The creature as the rules have it: its step reads its place and facing there (`here`,
+    // `forward`), and its controller turns from its orientation vector as the rules last left it (a
+    // script's facing set before its turn, #417).
+    let began_facing = rules.place(inputs.object).map(|place| {
+        inputs.at.translation = place.position.glam();
+        inputs.at.rotation = crate::vector::yaw_rotation(place.orientation);
+        place.orientation
+    });
+    let mut synced_facing = false;
+    if let Some(facing) = began_facing
+        && inputs.walker.orientation != facing
+    {
+        inputs.walker.orientation = facing;
+        synced_facing = true;
+    }
+    let step_began_facing = inputs.walker.orientation;
+    let mut host = CommandBody {
+        holder: inputs.holder,
+        carrying: inputs.carrying,
+        carrying_changed: false,
+        walker_changed: false,
+        at: inputs.at,
+        walker: inputs.walker,
+        entity: inputs.entity,
+        clip_tree: inputs.clip_tree,
+        install,
+        talks,
+        ground: inputs.scene.0,
+        lines,
+        log: inputs.log,
+        blow_target: inputs.blow_target,
+        show_gore: inputs.show_gore,
+    };
+    with_world_functions(rules, install, cache, talks, |f| {
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::scripting::route::Area::context(&inputs.scene, inputs.focus),
+            object: inputs.object,
+            now: inputs.now,
+            frame_ms: inputs.frame_ms,
+            update_ms: inputs.update_ms,
+        };
+        step_commands(&mut cx, &mut host);
+    });
+    // A turn the step made of its controller's orientation vector is the creature's
+    // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
+    // `SetPositionBase`). If a synchronous script modified `Place::orientation` during
+    // `step_commands`, preserve the script's facing instead of overwriting it.
+    sync_step_facing(
+        rules,
+        inputs.object,
+        began_facing,
+        step_began_facing,
+        &mut host.walker.controller,
+        &mut host.walker_changed,
+    );
+    StepOutcome {
+        carrying: host.carrying,
+        carrying_changed: host.carrying_changed,
+        controller: host.walker.controller,
+        walker_changed: host.walker_changed,
+        synced_facing,
+    }
 }
 
 /// Reconciles `Place::orientation` and the movement controller's orientation after `step_commands`:

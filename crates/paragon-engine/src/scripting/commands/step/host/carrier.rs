@@ -14,21 +14,7 @@ use paragon_core::math::Vec3 as CoreVec3;
 impl CommandBody<'_> {
     pub(super) fn sheathe(&self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
         let data = crate::scripting::install_data::InstallData::new(self.install, self.talks);
-        if let Some(entity) = self.entity {
-            return crate::scripting::performer::weapons::sheathing(world, &data, object, request, entity);
-        }
-        // `CSSubActionHandler::DrawOrSheathe` (0x007A26E0) without a model (`HasAnimation` false): switches
-        // `WeaponsDrawn` immediately and returns no clip duration.
-        let (was, combat_state) = world.creature(object).map_or(
-            (false, paragon_core::game::combat::combat_data::CombatState::Out),
-            |o| (o.combat.weapons_drawn(), o.combat.state()),
-        );
-        if paragon_core::game::performing::stance_skipped(request, combat_state) {
-            return None;
-        }
-        let drawn = paragon_core::game::performing::sheathing_drawn(request, was);
-        paragon_core::game::performing::play_stance(world, &data, object, drawn, None, |_, _| false);
-        None
+        crate::scripting::performer::weapons::sheathing(world, &data, object, request, self.entity)
     }
 
     fn with_carrier(

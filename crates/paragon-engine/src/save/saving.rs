@@ -212,14 +212,6 @@ fn raise_module_presave(world: &mut World) {
     });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct SaveTakeParams<'w> {
-    cosave: Option<ResMut<'w, paragon_plugin::options::ModCoSave>>,
-    lifecycle: Option<ResMut<'w, paragon_plugin::hooks::ModSaveLifecycle>>,
-    #[cfg(feature = "gui")]
-    picture: Option<Res<'w, crate::ui::picture::Picture>>,
-}
-
 /// Advance the save worker in Last.
 /// The full-world write is deferred to the command flush.
 fn advance_save(
@@ -228,13 +220,20 @@ fn advance_save(
     marks: Res<SaveMarks>,
     mut loading: ResMut<GameModeLoading>,
     time: Res<Time<Real>>,
-    mut take_params: SaveTakeParams,
+    #[cfg(feature = "gui")] picture: Option<Res<crate::ui::picture::Picture>>,
     exits: Option<MessageReader<AppExit>>,
     mut commands: Commands,
 ) {
     let exiting = exits.is_some_and(|mut r| r.read().next().is_some());
     if saving.run.is_none() {
-        take(&mut saving, &controller, &marks, &mut take_params);
+        take(
+            &mut saving,
+            &controller,
+            &marks,
+            #[cfg(feature = "gui")]
+            picture.as_deref(),
+            &mut commands,
+        );
         if !exiting || saving.run.is_none() {
             return;
         }
@@ -291,15 +290,8 @@ fn advance_save(
         {
             let run = saving.run.as_mut().expect("save run is active");
             let picture_missing = run.picture.as_ref().is_some_and(|dest| dest.lock().unwrap().is_none());
-            let picture_pending = take_params
-                .picture
-                .as_deref()
-                .is_some_and(crate::ui::picture::Picture::is_pending);
-            let wait_limit = if take_params
-                .picture
-                .as_deref()
-                .is_some_and(|picture| !picture.is_ready())
-            {
+            let picture_pending = picture.as_deref().is_some_and(crate::ui::picture::Picture::is_pending);
+            let wait_limit = if picture.as_deref().is_some_and(|picture| !picture.is_ready()) {
                 MAX_LOAD_PICTURE_WAIT
             } else {
                 MAX_PICTURE_WAIT
@@ -317,7 +309,13 @@ fn advance_save(
 /// The save asked for, once the controller's update has taken its request (`TakeRequest` 0x00640C60 asking the loading
 /// mode's `AcceptData` 0x006C6D90): taken, the loading mode marks the save and the clock is paused and the picture
 /// asked for; dropped, no request and no mark remain.
-fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &SaveMarks, params: &mut SaveTakeParams) {
+fn take(
+    saving: &mut ResMut<Saving>,
+    controller: &GameModeController,
+    marks: &SaveMarks,
+    #[cfg(feature = "gui")] picture: Option<&crate::ui::picture::Picture>,
+    commands: &mut Commands,
+) {
     if saving.asked.is_none() {
         return;
     }
@@ -330,19 +328,14 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         return;
     }
     let what = saving.asked.take().expect("save request is pending");
-    if let Some(cosave) = params.cosave.as_deref_mut() {
-        cosave.clear();
-    }
-    if let Some(life) = params.lifecycle.as_deref_mut() {
-        life.capturing = true;
-    }
+    commands.queue(crate::mods::cosave::begin_save_capture);
     #[cfg(feature = "gui")]
     let picture = what.asked.kind.takes_picture().then(|| {
-        let picture = Arc::new(Mutex::new(None));
-        if let Some(res) = params.picture.as_deref() {
-            res.ask(picture.clone());
+        let dest = Arc::new(Mutex::new(None));
+        if let Some(res) = picture {
+            res.ask(dest.clone());
         }
-        picture
+        dest
     });
     saving.screen.key_frame = false;
     saving.screen.outro = false;

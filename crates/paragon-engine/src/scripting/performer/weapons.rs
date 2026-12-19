@@ -20,7 +20,7 @@ pub(in crate::scripting) fn sheathing(
     data: &dyn Data,
     object: u32,
     request: &DataArrays,
-    drawing: Entity,
+    drawing: Option<Entity>,
 ) -> Option<f32> {
     let (was, combat_state) = world.creature(object).map_or(
         (false, paragon_core::game::combat::combat_data::CombatState::Out),
@@ -30,7 +30,14 @@ pub(in crate::scripting) fn sheathing(
         return None; // RET 0x007A298A
     }
     let drawn = paragon_core::game::performing::sheathing_drawn(request, was);
-    play_stance(world, data, object, drawn, drawing)
+    if let Some(entity) = drawing {
+        play_stance(world, data, object, drawn, entity)
+    } else {
+        // `CSSubActionHandler::DrawOrSheathe` (0x007A26E0) without a model (`HasAnimation` false): switches
+        // `WeaponsDrawn` immediately and returns no clip duration.
+        paragon_core::game::performing::play_stance(world, data, object, drawn, None, |_, _| false);
+        None
+    }
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon
@@ -264,7 +271,7 @@ mod figure_tests {
                     .play(None, CoreVec3::Y, CoreVec3::Y, 1.0);
                 let mut draw = DataArrays::default();
                 draw.set_int(0, 1);
-                assert_eq!(sheathing(game.world, game.tables, id, &draw, drawing), Some(0.8));
+                assert_eq!(sheathing(game.world, game.tables, id, &draw, Some(drawing)), Some(0.8));
                 assert_eq!(game.world.creature(id).unwrap().root_motion.origin(), CoreVec3::ZERO);
                 assert_eq!(game.world.creature(id).unwrap().combat.main_hand_drawn(), row == 110);
             });

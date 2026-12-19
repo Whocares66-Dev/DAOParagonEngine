@@ -132,6 +132,11 @@ impl FacePlay {
         self.slot.is_some() && self.instance.is_playing()
     }
 
+    /// The voice slot attached to this face playback, if any.
+    pub(crate) fn slot(&self) -> Option<VoiceSlot> {
+        self.slot
+    }
+
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9),
     // which acts only in the cut player's state 5, never entered (conversation/cutscene.rs); so no face is ever sought,
     // and neither core nor the app has a seek (`PlayAnimAt` 0x00A0C370 is not ported).
@@ -432,17 +437,20 @@ fn begin(
     cancelled.clear();
     cancelled.extend(cancels.read().map(|c| c.0));
     let cancelled = cancelled.as_slice();
-    let stop = |commands: &mut Commands, e: Entity, p: &FacePlay| {
+    let stop = |commands: &mut Commands, e: Entity, p: &FacePlay, rest: bool| {
         let cancel_fade = p.slot.is_some_and(|slot| cancelled.contains(&slot));
         // The stop's voice argument is set, but the voice is the one this Hush already stops.
         commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
-            stop_animation(&mut creature, false, false, cancel_fade);
+            stop_animation(&mut creature, rest, false, cancel_fade);
         });
     };
     for Hush(slot) in hushes.read() {
+        // A cutscene slot's Hush without fade cancellation comes from a skip-marker jump
+        // (`ActionSpeakLine::Stop` 0x007CE660: `StopAnimation(true, true)`), snapping the face to rest.
+        let rest = slot.is_cutscene() && !cancelled.contains(slot);
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
-                stop(&mut commands, e, p);
+                stop(&mut commands, e, p, rest);
             }
         }
     }
@@ -460,7 +468,7 @@ fn begin(
         let level = s.face_level;
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
-                stop(&mut commands, e, p);
+                stop(&mut commands, e, p, false);
             }
         }
         // AnimBase::PlayVoice stops the old animation before a non-keeping
@@ -692,6 +700,221 @@ pub(crate) fn apply(
             rig.applied.push((bone, Applied { base, out }));
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn attach_synthetic_face(world: &mut World, creature: Entity, slot: Option<VoiceSlot>) -> Entity {
+    struct Buf(Vec<u8>);
+    impl Buf {
+        fn new(magic: [u8; 4]) -> Self {
+            Self(magic.to_vec())
+        }
+        fn u16(&mut self, v: u16) {
+            self.0.extend_from_slice(&v.to_le_bytes());
+        }
+        fn u32(&mut self, v: u32) {
+            self.0.extend_from_slice(&v.to_le_bytes());
+        }
+        fn f32(&mut self, v: f32) {
+            self.0.extend_from_slice(&v.to_le_bytes());
+        }
+        fn string(&mut self, s: &str) {
+            self.u32(s.len() as u32);
+            self.0.extend_from_slice(s.as_bytes());
+        }
+        fn header(&mut self, versions: &[(&str, u16)], names: &[&str]) {
+            self.u32(1710);
+            self.string("Bioware Edmonton");
+            self.string("Dragon Age");
+            self.u32(1);
+            self.u16(1);
+            self.u32(1);
+            self.u32(0);
+            self.u32(versions.len() as u32);
+            for &(class, ver) in versions {
+                self.string(class);
+                self.u16(ver);
+            }
+            self.u32(names.len() as u32);
+            for &name in names {
+                self.string(name);
+            }
+        }
+    }
+
+    let mut fxa = Buf::new(*b"FACE");
+    fxa.header(
+        &[
+            ("FxActor", 3),
+            ("FxMasterBoneList", 2),
+            ("FxBone", 0),
+            ("FxCompiledFaceGraph", 0),
+            ("FxAnimGroup", 0),
+            ("FxName", 1),
+            ("FxLinkFnParameters", 1),
+        ],
+        &[
+            "synth",
+            "Jaw",
+            "open",
+            "jaw_bone",
+            "emo",
+            "Material parameter index",
+            "Default",
+        ],
+    );
+    fxa.u32(0);
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(1);
+    for f in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        fxa.f32(f);
+    }
+    for f in [1.0, 0.0, 0.0, 0.0] {
+        fxa.f32(f);
+    }
+    fxa.u32(0);
+    fxa.f32(1.0);
+    fxa.u32(1);
+    fxa.u32(1);
+    fxa.u32(1);
+    for f in [10.0, 20.0, 30.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] {
+        fxa.f32(f);
+    }
+    fxa.u32(3);
+    // node 0: open
+    fxa.u32(0);
+    fxa.u32(2);
+    for f in [0.0, 0.0, 1.0, 1.0] {
+        fxa.f32(f);
+    }
+    for _ in 0..3 {
+        fxa.u32(0);
+    }
+    // node 1: jaw_bone <- linear(2.0) from open
+    fxa.u32(4);
+    fxa.u32(3);
+    for f in [0.0, 0.0, 1.0, 1.0] {
+        fxa.f32(f);
+    }
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(1);
+    fxa.f32(2.0);
+    fxa.u32(0);
+    // node 2: emo <- linear(1.0) from open, slot 3
+    fxa.u32(8);
+    fxa.u32(4);
+    for f in [0.0, 0.0, 1.0, 1.0] {
+        fxa.f32(f);
+    }
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.u32(5);
+    fxa.u32(0);
+    fxa.u32(3);
+    fxa.f32(0.0);
+    fxa.u32(0);
+    // node map
+    fxa.u32(1);
+    fxa.u32(0);
+    fxa.u32(1);
+    fxa.string("open");
+    fxa.u32(0);
+    // default group, groups, phonemes
+    fxa.u32(6);
+    fxa.u32(0);
+    fxa.u32(0);
+    fxa.u32(0);
+    fxa.u32(0);
+
+    let mut fxe = Buf::new(*b"BIOE");
+    fxe.header(
+        &[
+            ("FxAnimSet", 0),
+            ("FxAnim", 6),
+            ("FxAnimCurve", 1),
+            ("FxAnimGroup", 0),
+            ("FxName", 1),
+        ],
+        &["synth_line", "Default", "open"],
+    );
+    fxe.u32(0);
+    fxe.u32(0);
+    fxe.u32(1);
+    fxe.u32(1);
+    fxe.u32(1);
+    fxe.u32(0);
+    fxe.u32(1);
+    fxe.u32(2);
+    fxe.u32(paragon_formats::face_fx::Interpolation::Linear as u32);
+    fxe.u32(2);
+    for (t, v) in [(0.0f32, 0.5f32), (2.0, 1.0)] {
+        fxe.f32(t);
+        fxe.f32(v);
+        fxe.f32(0.0);
+        fxe.f32(0.0);
+    }
+    fxe.u32(1);
+    fxe.u32(2);
+    fxe.f32(0.0);
+    fxe.f32(0.0);
+    fxe.u32(0);
+    fxe.string("");
+    fxe.string("");
+    fxe.u32(0xFFFF_FFFF);
+
+    let actor = Arc::new(FaceActor::parse(&fxa.0).expect("synthetic actor"));
+    let set = Arc::new(FaceSet::parse(&fxe.0).expect("synthetic set"));
+    let bone_count = actor.bone_names().len();
+    let mut pose = FacePose::new(vec![Some(0); bone_count]);
+    pose.play_animation(false, 0);
+    let figure = world
+        .spawn((
+            FigureOf(creature),
+            FaceRig {
+                actor,
+                bones: vec![None; bone_count],
+                pose,
+                head_base: vec![false; bone_count],
+                applied: Vec::new(),
+            },
+        ))
+        .id();
+    world.entity_mut(creature).insert((
+        Visibility::Inherited,
+        FacePlay {
+            instance: Instance::play(0.0, set.anim_end(0)),
+            end: set.anim_end(0),
+            voice_pending: false,
+            set,
+            anim: 0,
+            slot,
+            looping: false,
+        },
+    ));
+    figure
+}
+
+#[cfg(test)]
+impl FaceRig {
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.pose.bones().iter().all(|b| b.node == HandedBone::REST) && self.pose.emotions() == [0.0; 8]
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn tick_face_clock(world: &mut World) {
+    world.init_resource::<Time<Real>>();
+    world.init_resource::<Messages<StartVoice>>();
+    world.init_resource::<Messages<RestartVoice>>();
+    world.run_system_cached(clock).expect("face clock");
 }
 
 #[cfg(test)]
@@ -1090,5 +1313,58 @@ mod tests {
             "and is not finished by the other voice"
         );
         assert!(!face.voice_pending);
+    }
+
+    /// `ActionSpeakLine::Stop` (0x007CE660) calls `StopAnimation(true, true)` on a skip-marker jump:
+    /// a cutscene `Hush` without `CancelFadeOut` snaps the face to rest on the same tick (`PlayerUpdate::Rest`),
+    /// whereas a bark `Hush` and a `Hush` paired with `CancelFadeOut` leave `rest = false`.
+    #[test]
+    fn cutscene_hush_without_cancel_fade_snaps_speaking_face_to_rest() {
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
+            .init_resource::<Time<Real>>()
+            .add_message::<VoiceAnswered>()
+            .add_message::<Hush>()
+            .add_message::<paragon_core::animation::play::StopVoice>()
+            .add_message::<CancelFadeOut>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, (begin, clock).chain());
+
+        let cut_actor = app.world_mut().spawn_empty().id();
+        let cut_fig = attach_synthetic_face(app.world_mut(), cut_actor, Some(VoiceSlot::Cutscene(0)));
+        let bark_actor = app.world_mut().spawn_empty().id();
+        let bark_fig = attach_synthetic_face(app.world_mut(), bark_actor, Some(VoiceSlot::Bark(bark_actor)));
+        let cancelled_actor = app.world_mut().spawn_empty().id();
+        let cancelled_fig = attach_synthetic_face(app.world_mut(), cancelled_actor, Some(VoiceSlot::Cutscene(1)));
+
+        // First tick applies non-rest facial animation on all three figures.
+        app.update();
+        assert!(!app.world().get::<FaceRig>(cut_fig).unwrap().is_at_rest());
+        assert!(!app.world().get::<FaceRig>(bark_fig).unwrap().is_at_rest());
+        assert!(!app.world().get::<FaceRig>(cancelled_fig).unwrap().is_at_rest());
+
+        // Same timestamp (dt == 0 -> fade weight 0): only `rest = true` snaps bones to rest immediately.
+        app.world_mut().write_message(Hush(VoiceSlot::Cutscene(0)));
+        app.world_mut().write_message(Hush(VoiceSlot::Bark(bark_actor)));
+        app.world_mut().write_message(Hush(VoiceSlot::Cutscene(1)));
+        app.world_mut().write_message(CancelFadeOut(VoiceSlot::Cutscene(1)));
+        app.update();
+
+        assert!(app.world().get::<FacePlay>(cut_actor).is_none());
+        assert!(app.world().get::<FacePlay>(bark_actor).is_none());
+        assert!(app.world().get::<FacePlay>(cancelled_actor).is_none());
+        assert!(
+            app.world().get::<FaceRig>(cut_fig).unwrap().is_at_rest(),
+            "cutscene Hush without CancelFadeOut must snap to rest"
+        );
+        assert!(
+            !app.world().get::<FaceRig>(bark_fig).unwrap().is_at_rest(),
+            "bark Hush must keep rest = false"
+        );
+        assert!(
+            !app.world().get::<FaceRig>(cancelled_fig).unwrap().is_at_rest(),
+            "cutscene Hush with CancelFadeOut must keep rest = false"
+        );
     }
 }

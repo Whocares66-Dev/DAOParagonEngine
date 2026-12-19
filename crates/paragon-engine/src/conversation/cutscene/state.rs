@@ -70,8 +70,8 @@ pub(crate) struct CutsceneDrives {
     pub(super) weapons: bevy::platform::collections::HashMap<u32, (Entity, (bool, bool))>,
 }
 
-/// A session's cuts let go: the cut playing, the line followed and what the drivers kept, as a load or a return to
-/// the menu ends the world they played in.
+/// A session's cuts let go: the cut playing, the line followed, what the drivers kept, and any stale dialogue input,
+/// as a load or a return to the menu ends the world they played in.
 pub(crate) fn end_session(world: &mut World) {
     if let Some(mut cutscenes) = world.get_resource_mut::<Cutscenes>() {
         *cutscenes = Default::default();
@@ -81,6 +81,11 @@ pub(crate) fn end_session(world: &mut World) {
     }
     if let Some(mut drives) = world.get_resource_mut::<CutsceneDrives>() {
         *drives = Default::default();
+    }
+    if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>()
+        && input.0.is_some()
+    {
+        input.0 = None;
     }
 }
 

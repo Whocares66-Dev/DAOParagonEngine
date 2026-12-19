@@ -10,7 +10,6 @@ use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::combat::combat_state::{self, PendingCombatBody};
 use paragon_core::game::performing::is_animation_active;
-use paragon_core::world::game::Data;
 use paragon_core::world::state::object::Object;
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
@@ -22,37 +21,35 @@ pub(in crate::scripting) fn stance(
     mut commands: Commands,
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
-    mut frame: super::StanceFrame,
+    mut access: ParamSet<(&World, super::StanceFrame)>,
 ) {
-    // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
-    const ABILITIES_WORKSHEET: i32 = 1;
-
     let Some(entity) = pass.and_then(|p| p.entity) else {
         return;
     };
-    let Ok((draws, mut performer, mut player, mut set, mut walker, graph, rest, clip_tree)) =
-        frame.bodies.get_mut(entity)
-    else {
-        return;
-    };
-    let (Ok((obj, creature, pending)), Some(mut rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
-    else {
-        return;
-    };
-    let object = obj.id;
-    let asked = if let Some(mut pending) = pending {
-        commands.entity(draws.0).try_remove::<PendingCombatBody>();
-        std::mem::take(&mut pending.0)
-    } else {
-        Vec::new()
-    };
-    // `SetCombatTrees` (0x006A7F30) has no dead test: a creature's trees follow its asks dead or alive, so a
-    // `LeaveCombat` (0x006ABBF0) that reaches them on a corpse is not lost to its revival.
-    let Some(o) = creature else {
-        return;
-    };
     let install = install.as_ref().map(|i| i.0.as_ref());
-    let replay = (|| {
+    let (object, fighting, clip_tree) = {
+        let mut frame = access.p1();
+        let Ok((draws, mut performer, mut player, mut set, _walker, graph, rest, clip_tree)) =
+            frame.bodies.get_mut(entity)
+        else {
+            return;
+        };
+        let (Ok((obj, creature, pending)), Some(rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
+        else {
+            return;
+        };
+        let object = obj.id;
+        let asked = if let Some(mut pending) = pending {
+            commands.entity(draws.0).try_remove::<PendingCombatBody>();
+            std::mem::take(&mut pending.0)
+        } else {
+            Vec::new()
+        };
+        // `SetCombatTrees` (0x006A7F30) has no dead test: a creature's trees follow its asks dead or alive, so a
+        // `LeaveCombat` (0x006ABBF0) that reaches them on a corpse is not lost to its revival.
+        let Some(o) = creature else {
+            return;
+        };
         if !performer.stance_known {
             // The creature's load.
             let keeps_drawn = o.combat.keeps_weapons_drawn();
@@ -86,9 +83,31 @@ pub(in crate::scripting) fn stance(
             }
         }
         if performer.stance_wanted == performer.in_combat() {
-            return None;
+            return;
         }
-        let fighting = performer.stance_wanted;
+        (object, performer.stance_wanted, clip_tree.copied())
+    };
+    // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance
+    // whose ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not
+    // reached).
+    let tree_switch = install.zip(clip_tree).map(|(i, tree)| {
+        let data = InstallData::new(i, None);
+        let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+        let ecs = access.p0();
+        let modes = if ecs.contains_resource::<paragon_core::world::state::object_table::Objects>() {
+            paragon_core::animation::trees::mode_trees(crate::scripting::rules::rules(ecs), &data, object)
+        } else {
+            Vec::new()
+        };
+        (i, appearance, modes)
+    });
+    let replay = {
+        let mut frame = access.p1();
+        let (Ok((_, mut performer, _, _, mut walker, _, _, _)), Some(mut rows)) =
+            (frame.bodies.get_mut(entity), frame.rows.of_mut(entity))
+        else {
+            return;
+        };
         let to = if fighting {
             performer.fighting
         } else {
@@ -102,27 +121,15 @@ pub(in crate::scripting) fn stance(
         let file_of = |performer: &Performer, row: i32| {
             install
                 .zip(clip_tree)
-                .and_then(|(i, tree)| crate::scripting::performer::clips::row_file(i, *tree, performer, row))
+                .and_then(|(i, tree)| crate::scripting::performer::clips::row_file(i, tree, performer, row))
                 .map(|(file, _)| file)
         };
         let before = current.and_then(|row| file_of(&performer, row));
-        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance
-        // whose ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not
-        // reached).
         let mut trees_touched = false;
-        if let (Some(i), Some(tree)) = (install, clip_tree) {
-            let data = InstallData::new(i, None);
-            let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+        if let Some((i, appearance, modes)) = tree_switch {
             trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
-            frame.modes.clear();
-            frame.modes.extend(
-                o.modal
-                    .iter()
-                    .filter_map(|&ability| data.m2da_string(ABILITIES_WORKSHEET, "BlendTree", ability, ""))
-                    .filter(|tree| !tree.is_empty()),
-            );
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
-            rows.trees_mut().set_combat_trees(fighting, &appearance, &frame.modes);
+            rows.trees_mut().set_combat_trees(fighting, &appearance, &modes);
             performer.clips.follow(rows.trees(), |set, row| {
                 crate::scripting::performer::clips::tree_file(i, set, row)
             });
@@ -153,7 +160,7 @@ pub(in crate::scripting) fn stance(
         // The replay, the pause's too, is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301): core's play, which lets
         // go of the pair (0x006AA820); the body shows it in the new stance's clips.
         replay
-    })();
+    };
     if let Some(row) = replay {
         // Execute the stance replay synchronously within `CreatureStep` (before `fetch_clips` and `carry_out`) so it
         // never runs post-`world_frame` and clobbers same-turn command animations, root motion, or clip events.
@@ -200,5 +207,4 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
         ),
     >,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
-    modes: Local<'s, Vec<String>>,
 }
