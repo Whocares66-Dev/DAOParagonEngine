@@ -215,7 +215,7 @@ impl Drawing<'_, '_, '_, '_> {
             rows.set_next(row);
             self.commands
                 .entity(entity)
-                .insert(crate::scripting::performer::play_rows::StartRow);
+                .insert(crate::scripting::performer::play_rows::StartRow::New);
         } else {
             transitions
                 .play(

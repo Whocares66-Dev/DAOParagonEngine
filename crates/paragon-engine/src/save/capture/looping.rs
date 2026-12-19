@@ -31,11 +31,9 @@ mod tests {
         let mut rows = paragon_core::animation::playing::KeptRows::default();
         rows.keep(kept, SITTING);
         ecs.insert_resource(crate::scripting::performer::play_rows::LoopingRows(rows));
-        let mut set = crate::creature::clipset::ClipSet::new();
+        let set = crate::creature::clipset::ClipSet::new();
         let mut recorded = paragon_core::animation::playing::PlayingRows::default();
-        let mut player = bevy::animation::AnimationPlayer::default();
-        let node = bevy::animation::graph::AnimationNodeIndex::new(1);
-        set.load_saved(&mut recorded, &mut player, SITTING, node, std::time::Duration::ZERO);
+        recorded.load_saved(SITTING, None);
         crate::scripting::objects::spawn_drawing(&mut ecs, drawn, (set, recorded));
         let record = |id| SavedCreature {
             id: Some(id),

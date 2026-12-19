@@ -150,7 +150,7 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         auto_level_up: _,    // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
         module_names: _,     // kept from the file by the capture
         module_overrides: _,
-        looping_animation: _, // played by the drawn creature's clips (area_contents.rs, `SavedAnimation`)
+        looping_animation: _, // restored when the creature is drawn (LoopingRows)
     } = c;
     // The load's first step (0x006BE980's head, before the common object read): the first-entry flag (+0xC54) set, so
     // that being put in an area sends the creature no SPAWN again (`CCCreature::SetLocation` 0x006B6BC0); a hero's
