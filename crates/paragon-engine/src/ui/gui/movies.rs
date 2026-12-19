@@ -937,7 +937,14 @@ mod playback {
                 }
                 movie.outro_played = false;
             }
-            let outro_active = !open && is_outro_scene && movie.outro_played && movie.gui.is_some();
+            // `outro_active` only keeps `FullScreenStack`-managed outro scenes (e.g. `load_fade`) alive after
+            // their stack entry closes; `load_town` and `savescreen` remain `open` for the full duration of their
+            // outro and close synchronously once `loading_closed` / `saving_closed` or timeout brings them down.
+            let outro_active = !open
+                && is_outro_scene
+                && movie.outro_played
+                && movie.gui.is_some()
+                && !matches!(movie.name.as_str(), "load_town" | "savescreen");
             let forced_hud_hidden = mod_hide_hud && (is_hud_movie(&movie.name) || HUD.contains(&movie.name.as_str()));
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
@@ -965,24 +972,7 @@ mod playback {
                 if movie.gui.is_some() || movie.started {
                     // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
                     // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
-                    for call in pointer::close_screen(true, true, || true) {
-                        match call {
-                            // A movie the closing above has told is not told again.
-                            pointer::CloseCall::Stop => {
-                                if movie.started && !movie.finished {
-                                    movie.stop(at);
-                                }
-                            }
-                            pointer::CloseCall::Remove { .. } => {
-                                movie.gui = None;
-                            }
-                        }
-                    }
-                    movie.reset_session_state(true);
-                    if movie.name == "floatylayer" {
-                        tree.lock().floaty_removed();
-                    }
-                    shared.0.frames.lock().unwrap()[i] = None;
+                    movie.close_and_remove(at, tree, shared, i);
                     return Scene::Removed;
                 }
                 if movie.name == "floatylayer" {
@@ -991,6 +981,35 @@ mod playback {
                 return Scene::Hidden;
             }
             Scene::Open
+        }
+
+        /// Runs `pointer::close_screen`'s stop and remove calls on this movie, resets per-session state, and clears
+        /// its exported frame slot.
+        pub(in crate::ui::gui) fn close_and_remove(
+            &mut self,
+            at: (i32, i32),
+            tree: &SharedTree,
+            shared: &Shared,
+            i: usize,
+        ) {
+            for call in pointer::close_screen(true, true, || true) {
+                match call {
+                    // A movie the closing above has told is not told again.
+                    pointer::CloseCall::Stop => {
+                        if self.started && !self.finished {
+                            self.stop(at);
+                        }
+                    }
+                    pointer::CloseCall::Remove { .. } => {
+                        self.gui = None;
+                    }
+                }
+            }
+            self.reset_session_state(true);
+            if self.name == "floatylayer" {
+                tree.lock().floaty_removed();
+            }
+            shared.0.frames.lock().unwrap()[i] = None;
         }
 
         /// Resets per-session movie flags on both full close (`removed = true`) and same-frame close+reopen
@@ -1123,12 +1142,12 @@ mod playback {
             ExternalValue::Undefined,
             paragon_gui::sticky::SetType::Pending,
         );
+        *played = false;
         let mut tree = tree.lock();
         match name {
             "load_town" => tree.loading_closed = true,
             "savescreen" => tree.saving_closed = true,
             _ => {
-                *played = false;
                 if let Some(s) = Screen::named(&screen) {
                     tree.full_screens.close(s);
                 }
@@ -1838,5 +1857,98 @@ mod tests {
         assert!(draw_and_take_submitted(&mut movie, true));
         // Following idle sub-30Hz frame skips rendering again.
         assert!(!draw_and_take_submitted(&mut movie, false));
+    }
+
+    /// When any `SCENE_B_OUTRO` movie (`load_town`, `savescreen`, `load_fade`) sets `_root.WaitingToBeStopped` on its
+    /// final outro frame, `advance_outro` clears `outro_played` and marks the scene closed so `screen_open`
+    /// immediately returns false and `close_and_remove` tears down the movie on the same frame without wrapping or
+    /// rewinding to Frame 1 (e.g. the opaque solid-black cover on `load_town.gfx`).
+    #[test]
+    fn outro_waiting_to_be_stopped_clears_outro_played_and_closes_without_reopen() {
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+
+        for (movie_name, scene_name) in [
+            ("load_town", "Loading"),
+            ("savescreen", "Saving"),
+            ("load_fade", "FadeToBlackLoading"),
+        ] {
+            let shared = crate::ui::gui::Shared::default();
+            shared.0.frames.lock().unwrap().push(None);
+            let mut gui = Gui::on_device(
+                device.clone(),
+                &swf,
+                movie_name,
+                (32, 32),
+                Box::new(|_| None),
+                None,
+                &[],
+                (shared.0.layers.clone(), 0),
+            )
+            .unwrap();
+            gui.tick(0.0);
+            assert!(gui.is_ready());
+
+            let tree = crate::ui::gui::SharedTree::default();
+            {
+                let mut t = tree.lock();
+                match movie_name {
+                    "load_town" => {
+                        t.loading_up = true;
+                        t.loading_outro = true;
+                    }
+                    "savescreen" => {
+                        t.saving_up = true;
+                        t.saving_outro = true;
+                    }
+                    _ => {
+                        // `FadeToBlackLoading` is already popped from `full_screens` when its outro begins.
+                    }
+                }
+            }
+            let mut movie = test_movie(movie_name, true);
+            movie.gui = Some(gui);
+            movie.started = true;
+            movie.outro_played = true;
+            assert!(
+                movie
+                    .gui
+                    .as_mut()
+                    .unwrap()
+                    .set_variable("_root.WaitingToBeStopped", ExternalValue::String(scene_name.into()))
+            );
+
+            assert!(advance_outro(
+                movie.gui.as_mut().unwrap(),
+                &movie.name,
+                &mut movie.outro_played,
+                &tree,
+                false,
+            ));
+            assert!(
+                !movie.outro_played,
+                "{movie_name}: outro_played must be cleared so outro_active never keeps the movie alive"
+            );
+            assert!(
+                !tree.lock().screen_open(movie_name),
+                "{movie_name}: screen_open must become false immediately once outro closes"
+            );
+
+            movie.close_and_remove((0, 0), &tree, &shared, 0);
+            assert!(movie.gui.is_none());
+            assert!(!movie.outro_played);
+            // Even before `LoadScreen` / `Saving` clears `loading_up` / `saving_up`, the next frame stays closed.
+            assert_eq!(
+                movie.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, None, false),
+                Scene::Hidden
+            );
+        }
     }
 }

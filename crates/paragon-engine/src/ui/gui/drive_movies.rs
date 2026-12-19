@@ -40,12 +40,14 @@ const LOAD_OUTRO_TIME_SCALE: f32 = 5.0;
 /// the 3D scene blanks, rather than freezing on an alpha-0 black intro frame while level teardown/spawning runs.
 const LOAD_INTRO_WARMUP_STEPS: usize = 75;
 const LOAD_INTRO_STEP_MS: f64 = 1000.0 / 30.0;
-/// Maximum step slice while playing an outro timeline (`load_town`, `savescreen`).
+/// Maximum step slice while playing an outro timeline (`load_town`, `savescreen`, `load_fade`).
 ///
-/// Half a 30 Hz Flash frame guarantees Ruffle's `Player::tick` executes at most one `run_frame()` per slice so an
-/// accelerated outro can stop right on the final frame that sets `_root.WaitingToBeStopped` instead of wrapping to
-/// Frame 1 (an opaque black cover on `load_town.gfx`) inside the same tick.
-const OUTRO_STEP_SLICE_MS: f64 = 1000.0 / 60.0;
+/// Half a 60 Hz Flash frame (`8.333 ms` — the highest authored frame rate across DAO's `.gfx` movies, used by
+/// `load_fade.gfx` and `savescreen.gfx`) guarantees Ruffle's `Player::tick` executes at most one `run_frame()` per
+/// slice even under `TickMode::ConstantRate` (`early_frame_tolerance = slice / 2`, so `1.5 * slice = 12.5 ms < 16.67 ms`).
+/// That lets every outro stop on its exact final frame (`_root.WaitingToBeStopped` without `stop()`) instead of
+/// wrapping to Frame 1 inside the same tick.
+const OUTRO_STEP_SLICE_MS: f64 = 1000.0 / 120.0;
 
 /// Token-observer pump and observer-batch poll cadence: matches DAO's 30 Hz Flash movie frame rate so high-FPS
 /// host frames (60–240 Hz) do not redundantly walk observers or read `TokenManager` arrays between Flash frames.
@@ -1097,7 +1099,16 @@ fn drive_movies(
                 gui.invoke(&call.target, &call.method, &args);
                 keep.touched[i] = true;
             }
-            keep.outro_done[i] = advance_outro(gui, &movie.name, &mut movie.outro_played, &tree, loading_task);
+            if advance_outro(gui, &movie.name, &mut movie.outro_played, &tree, loading_task) {
+                // `GuiMovie::Step` (0x0051ADA0) calls `GUISystem::CloseScreen` synchronously when
+                // `_root.WaitingToBeStopped` is consumed so the outro movie stops and drops on this frame instead
+                // of remaining live to wrap or rewind to Frame 1 (an opaque solid-black cover on `load_town.gfx`).
+                movie.close_and_remove(at, &tree, &shared, i);
+                keep.pointer.forget(i);
+                keep.open[i] = false;
+                keep.outro_done[i] = true;
+                continue;
+            }
             // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
             // places or recreates the clip on a later frame).
             if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
@@ -1134,7 +1145,7 @@ fn drive_movies(
                     || keep.stepped_frame[i]
                     || is_loading_cover_movie(&movie.name);
                 if let Some(pump_dt) = take_token_pump_dt(&mut movie.token_accum, delta, immediate) {
-                    let _span = bevy::log::info_span!("gui pump_tokens").entered();
+                    let _span = bevy::log::info_span!("gui pump_tokens", movie = movie.name.as_str()).entered();
                     gui.pump_tokens(pump_dt, || tree.lock(), |t, path| t.walk(path));
                     if movie.name == "quickbar" {
                         keep.quickbar.refresh(&tree, gui, keep.pointer.front() == Some(i));
@@ -1309,7 +1320,20 @@ mod tests {
 
     #[test]
     fn tick_until_stopped_halts_immediately_on_stop_and_never_exceeds_slice() {
-        // Stops after reaching a simulated final outro frame at 33.33 ms, never running a trailing wrap slice.
+        // Stops after reaching a simulated final outro frame on a 60 Hz movie (16.67 ms), never running a wrap slice.
+        let frame_60hz = 1000.0 / 60.0;
+        let mut elapsed_60 = 0.0;
+        let mut calls_60 = 0;
+        tick_until_stopped(50.0, OUTRO_STEP_SLICE_MS, |slice| {
+            assert!(slice <= OUTRO_STEP_SLICE_MS + 1e-9);
+            elapsed_60 += slice;
+            calls_60 += 1;
+            elapsed_60 >= frame_60hz - 1e-6
+        });
+        assert_eq!(calls_60, 2);
+        assert!((elapsed_60 - frame_60hz).abs() < 1e-6);
+
+        // Stops after reaching a simulated final outro frame on a 30 Hz movie (33.33 ms), never running a wrap slice.
         let mut elapsed = 0.0;
         let mut calls = 0;
         tick_until_stopped(83.33, OUTRO_STEP_SLICE_MS, |slice| {
@@ -1318,7 +1342,7 @@ mod tests {
             calls += 1;
             elapsed >= LOAD_INTRO_STEP_MS - 1e-6
         });
-        assert_eq!(calls, 2);
+        assert_eq!(calls, 4);
         assert!((elapsed - LOAD_INTRO_STEP_MS).abs() < 1e-6);
 
         // When not stopped, sums to the full requested duration.

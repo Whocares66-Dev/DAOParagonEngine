@@ -114,11 +114,11 @@ impl Tree {
             "slideshow" => {
                 tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow)
             }
-            // The loading screen's scene, over the rest while the area is built.
-            "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
-            "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
+            // The loading screen's scene, over the rest while the area is built (down once its outro closes it).
+            "load_town" => tree.loading_up && !tree.loading_closed && !tree.loading_light && !tree.loading_map,
+            "load_light" => tree.loading_up && !tree.loading_closed && tree.loading_light && !tree.loading_map,
             // The Saving scene, from the save's mode's enter until its movie's outro has ended.
-            "savescreen" => tree.saving_up,
+            "savescreen" => tree.saving_up && !tree.saving_closed,
             // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD
             // not at all (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone). The
             // alerts are not shown in a conversation, and in explore and combat a training mode under way hides them

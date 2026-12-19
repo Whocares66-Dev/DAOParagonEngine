@@ -146,12 +146,13 @@ fn publish_input(
     (InRef(movies), InRef(keep)): (InRef<Movies>, InRef<Kept>),
     tree: Res<SharedTree>,
     mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
+    mut load_screen: Option<ResMut<crate::ui::loadscreen::LoadScreen>>,
 ) {
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
     pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the
     // pointer's.
-    {
+    let loading_closed = {
         let mut t = tree.lock();
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         pointer_over.asked.append(&mut t.cursor_asks);
@@ -175,6 +176,14 @@ fn publish_input(
             pointer_over.cursor.clear();
             pointer_over.cursor.push_str(name);
         }
+        t.loading_closed
+    };
+    if loading_closed
+        && let Some(screen) = load_screen.as_deref_mut()
+        && screen.up
+        && !screen.closed
+    {
+        screen.closed = true;
     }
     pointer_over.targeted_player = tree
         .lock()
