@@ -11,12 +11,40 @@ use bevy::prelude::*;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// Per-frame wall-clock budget for draining completed background assets into Bevy asset stores so a
-/// cold level load's burst of 1,000+ decoded textures/clips spreads smoothly across frames while
-/// `load_town` animates at 60 FPS instead of causing a single-frame GPU upload hitch.
+/// Per-frame limits for draining completed background assets during live gameplay so streaming
+/// textures and clips never cause a single-frame upload hitch.
 const POLL_BUDGET: Duration = Duration::from_millis(5);
 const POLL_MAX_IMAGES_PER_FRAME: usize = 48;
 const POLL_MAX_CLIPS_PER_FRAME: usize = 96;
+
+/// Higher per-frame limits while an opaque loading screen covers the 3D scene (`LoadScreen::loading_in_progress`),
+/// keeping the 30 Hz loading spinner smooth while draining ready assets without artificial frame throttling.
+const LOAD_POLL_BUDGET: Duration = Duration::from_millis(16);
+const LOAD_POLL_MAX_IMAGES_PER_FRAME: usize = 256;
+const LOAD_POLL_MAX_CLIPS_PER_FRAME: usize = 512;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PollLimits {
+    pub(crate) budget: Duration,
+    pub(crate) max_images: usize,
+    pub(crate) max_clips: usize,
+}
+
+impl PollLimits {
+    const GAMEPLAY: Self = Self {
+        budget: POLL_BUDGET,
+        max_images: POLL_MAX_IMAGES_PER_FRAME,
+        max_clips: POLL_MAX_CLIPS_PER_FRAME,
+    };
+
+    fn for_load(delta: Duration) -> Self {
+        Self {
+            budget: (delta / 4).clamp(LOAD_POLL_BUDGET, Duration::from_millis(40)),
+            max_images: LOAD_POLL_MAX_IMAGES_PER_FRAME,
+            max_clips: LOAD_POLL_MAX_CLIPS_PER_FRAME,
+        }
+    }
+}
 
 /// In-flight background asset builds owned by the world across frames.
 #[derive(Resource, Default)]
@@ -87,13 +115,13 @@ impl PendingAssets {
         images: &mut Assets<Image>,
         picture_stats: &mut PictureStats,
         clips: &mut Assets<AnimationClip>,
-        budget: Duration,
+        limits: PollLimits,
     ) {
         let started = Instant::now();
         let mut drained_images = 0usize;
         let mut i = 0;
         while i < self.pictures.len() {
-            if drained_images >= POLL_MAX_IMAGES_PER_FRAME || (drained_images > 0 && started.elapsed() >= budget) {
+            if drained_images >= limits.max_images || (drained_images > 0 && started.elapsed() >= limits.budget) {
                 break;
             }
             if let Some(made) = self.pictures[i].task.try_take() {
@@ -108,8 +136,8 @@ impl PendingAssets {
         let mut drained_clips = 0usize;
         let mut j = 0;
         while j < self.clips.len() {
-            if drained_clips >= POLL_MAX_CLIPS_PER_FRAME
-                || ((drained_images > 0 || drained_clips > 0) && started.elapsed() >= budget)
+            if drained_clips >= limits.max_clips
+                || ((drained_images > 0 || drained_clips > 0) && started.elapsed() >= limits.budget)
             {
                 break;
             }
@@ -151,14 +179,15 @@ pub(crate) fn poll_pending_assets(
     ) else {
         return;
     };
-    // At 5 FPS a fixed 5 ms per frame gives loading just 25 ms per second. Allow a quarter
-    // frame behind the load screen, still bounded by the item limits and a wall-clock cap.
-    let budget = if screen.is_some_and(|s| s.loading_in_progress()) {
-        (time.delta() / 4).clamp(POLL_BUDGET, Duration::from_millis(40))
+    // Behind an active loading cover, drain ready textures and clips aggressively so large areas do not
+    // artificially trickle 48 images per frame across dozens of VSync intervals while still keeping `load_town`
+    // responsive; during live gameplay, keep the tight 5 ms / 48-image cap to prevent streaming hitches.
+    let limits = if screen.is_some_and(|s| s.loading_in_progress()) {
+        PollLimits::for_load(time.delta())
     } else {
-        POLL_BUDGET
+        PollLimits::GAMEPLAY
     };
-    pending.poll(images, picture_stats, clips, budget);
+    pending.poll(images, picture_stats, clips, limits);
 }
 
 #[cfg(test)]
@@ -186,7 +215,7 @@ mod tests {
 
         // Poll until the trivial pool clip finishes (usually within <1 ms).
         for _ in 0..200 {
-            pending.poll(&mut images, &mut stats, &mut clips, POLL_BUDGET);
+            pending.poll(&mut images, &mut stats, &mut clips, PollLimits::GAMEPLAY);
             if pending.is_empty() {
                 break;
             }
@@ -207,7 +236,7 @@ mod tests {
         pending.push_clips([(stale_clip.clone(), crate::world::pool::spawn(AnimationClip::default))]);
         pending.advance_generation();
         assert!(pending.is_empty());
-        pending.poll(&mut images, &mut stats, &mut clips, POLL_BUDGET);
+        pending.poll(&mut images, &mut stats, &mut clips, PollLimits::GAMEPLAY);
         assert!(images.get(&stale_handle).is_none());
         assert!(clips.get(&stale_clip).is_none());
     }
