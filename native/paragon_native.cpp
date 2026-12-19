@@ -138,8 +138,8 @@ struct MaskedMeshes
         // The shape's NxShapeFlag and whether it has a user record (Asks).
         std::uint32_t flags = 0;
         bool recorded = true;
-        // Each triangle's level shape, for the overlap's per-shape test (Mesh::MeetsCapsuleAndBox); empty for a
-        // placeable's mesh, one shape.
+        // Each triangle's level shape, for per-shape mesh queries (Mesh::MeetsCapsuleAndBox, Mesh::RayAll,
+        // Mesh::SweepAll); empty when the cooked mesh comes from a single shape.
         std::vector<std::uint32_t> shapeOf;
     };
     std::vector<Entry> entries;
@@ -173,9 +173,14 @@ struct MaskedMeshes
         for (auto &[key, meshes] : pending)
             for (auto &made : meshes)
                 if (!made.triangles.empty())
+                {
+                    if (!made.shapes.empty() &&
+                        std::ranges::all_of(made.shapes, [&](std::uint32_t s) { return s == made.shapes.front(); }))
+                        made.shapes.clear();
                     entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
                                        std::make_shared<const physics::Mesh>(made.triangles), Pose{}, Pose{},
                                        std::get<3>(key), std::get<4>(key), std::get<5>(key), std::move(made.shapes)});
+                }
         pending.clear();
     }
 };
@@ -1251,7 +1256,9 @@ extern "C"
                     auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                     for (const auto &tree : trees.entries)
                         if (physics::Meets(bits(tree.bits0), mask) && Asks(Query::CameraSweep, tree))
-                            keep(tree.mesh->Sweep(capsule, motion, tree.pose, tree.doubleSided));
+                            tree.mesh->SweepAll(
+                                capsule, motion, tree.shapeOf,
+                                [&](const physics::SweepHit &h) { report.push_back(h); }, tree.pose, tree.doubleSided);
                     if (index)
                     {
                         index->Sweep(capsule, motion, [&](std::uint32_t at, float &) -> bool {

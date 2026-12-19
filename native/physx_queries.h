@@ -94,6 +94,23 @@ class Mesh
     // Each query takes the mesh's pose: a cooked mesh is kept in its own frame and shared by every placement.
     std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Pose &pose = {},
                                   bool doubleSided = false) const;
+    // At most one earliest sweep hit per original NxTriangleMeshShape (`shapeOf`, empty when the mesh is one shape),
+    // matching PhysicsScene::SweepCapsule (0x0082F600, NX_SF_ALL_HITS) so World::SweepCapsuleNearest (0x006490B0) can
+    // select the hit whose contact point is nearest the sweep's start.
+    void SweepAll(const Capsule &capsule, const Point &motion, std::span<const std::uint32_t> shapeOf,
+                  void (*visit)(const SweepHit &hit, void *ctx), void *ctx, const Pose &pose = {},
+                  bool doubleSided = false) const;
+
+    template <class F>
+    void SweepAll(const Capsule &capsule, const Point &motion, std::span<const std::uint32_t> shapeOf, F &&visit,
+                  const Pose &pose = {}, bool doubleSided = false) const
+    {
+        auto *fn = &visit;
+        SweepAll(
+            capsule, motion, shapeOf,
+            [](const SweepHit &hit, void *ctx) { (*static_cast<std::remove_reference_t<F> *>(ctx))(hit); }, fn, pose,
+            doubleSided);
+    }
     bool Overlaps(const Capsule &capsule, const Pose &pose = {}) const;
     // Whether one of the mesh's shapes meets both the capsule and an axis-aligned box of the level, given by its centre
     // and half sizes: PhysicsScene::OverlapCapsule (0x0082EC20) asks each mesh shape the capsule overlaps whether a

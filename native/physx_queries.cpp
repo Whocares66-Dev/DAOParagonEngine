@@ -252,6 +252,50 @@ std::optional<RayHit> Raycast(const Point &from, const Point &unit, float most,
     return RayHit{hit.distance, ToPoint(origin + direction * hit.distance), ToPoint(normal)};
 }
 
+std::uint32_t ShapeOfFace(const PxU32 *remap, std::span<const std::uint32_t> shapeOf, PxU32 face)
+{
+    if (shapeOf.empty())
+        return 0U;
+    const std::uint32_t orig = remap ? remap[face] : face;
+    return orig < shapeOf.size() ? shapeOf[orig] : 0U;
+}
+
+// Gathers every triangle index of `geometry` at `pose` overlapping `volume` at `where`.
+// PhysX 5.9's BVH34 midphase (`intersectBoxVsMesh_BV4`, `intersectCapsuleVsMesh_BV4`) ignores `startIndex`, so
+// overflow is handled by growing the buffer with `startIndex = 0` up to the mesh's triangle count.
+template <class F>
+void OverlapTriangles(const PxGeometry &volume, const PxTransform &where, const PxTriangleMeshGeometry &geometry,
+                      const PxTransform &pose, F &&visit)
+{
+    constexpr PxU32 kStackFaces = 256;
+    PxU32 stack[kStackFaces];
+    bool overflow = false;
+    PxU32 count = PxMeshQuery::findOverlapTriangleMesh(volume, where, geometry, pose, stack, kStackFaces, 0, overflow);
+    const PxU32 *faces = stack;
+    std::vector<PxU32> heap;
+    if (overflow)
+    {
+        const PxU32 total = geometry.triangleMesh->getNbTriangles();
+        std::size_t cap = kStackFaces;
+        while (overflow && cap < total)
+        {
+            cap = std::min<std::size_t>(cap * 2, total);
+            heap.resize(cap);
+            count = PxMeshQuery::findOverlapTriangleMesh(volume, where, geometry, pose, heap.data(),
+                                                         static_cast<PxU32>(heap.size()), 0, overflow);
+        }
+        if (!heap.empty())
+            faces = heap.data();
+    }
+    visit(std::span<const PxU32>(faces, count));
+}
+
+PxTriangleMeshGeometry MeshGeometry(PxTriangleMesh *mesh, bool doubleSided)
+{
+    const PxMeshGeometryFlags flags = doubleSided ? PxMeshGeometryFlag::eDOUBLE_SIDED : PxMeshGeometryFlags();
+    return PxTriangleMeshGeometry(mesh, PxMeshScale(), flags);
+}
+
 // At most one closest valid hit per original NxTriangleMeshShape (`shapeOf`, empty for a single shape), matching
 // PhysX 2.8.1 Scene::raycastAllShapes (0x100CCE20) calling shape->raycast() once per NxShape.
 void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSided,
@@ -292,16 +336,12 @@ void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSi
         raw = overflow.data();
     }
     const auto *remap = geometry.triangleMesh->getTrianglesRemap();
-    const auto shapeOfFace = [&](PxU32 face) -> std::uint32_t {
-        const std::uint32_t orig = remap ? remap[face] : face;
-        return orig < shapeOf.size() ? shapeOf[orig] : 0U;
-    };
     // Group by original NxTriangleMeshShape ID, nearest face first within each shape, so each original shape
     // emits strictly its closest valid hit (never multiple triangles of one shape, and never collapsing two
     // distinct coplanar shapes merged into the same cooked mesh).
     std::sort(raw, raw + count, [&](const PxGeomRaycastHit &a, const PxGeomRaycastHit &b) {
-        const std::uint32_t sa = shapeOfFace(a.faceIndex);
-        const std::uint32_t sb = shapeOfFace(b.faceIndex);
+        const std::uint32_t sa = ShapeOfFace(remap, shapeOf, a.faceIndex);
+        const std::uint32_t sb = ShapeOfFace(remap, shapeOf, b.faceIndex);
         if (sa != sb)
             return sa < sb;
         return a.distance != b.distance ? a.distance < b.distance : a.faceIndex < b.faceIndex;
@@ -311,7 +351,7 @@ void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSi
     for (PxU32 i = 0; i < count; ++i)
     {
         const PxU32 face = raw[i].faceIndex;
-        const std::uint32_t shapeId = shapeOfFace(face);
+        const std::uint32_t shapeId = ShapeOfFace(remap, shapeOf, face);
         if (hasEmitted && shapeId == emittedShape)
             continue;
         const float distance = raw[i].distance;
@@ -326,8 +366,17 @@ void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSi
     }
 }
 
+SweepHit ToSweepHit(const PxGeomSweepHit &hit, const Capsule &capsule, float distance)
+{
+    // Initial overlaps have no valid contact point. The controller drops t=0
+    // below; do not read an unspecified PhysX hit position in that case.
+    const bool initial = hit.hadInitialOverlap();
+    return SweepHit{hit.distance / distance, initial ? capsule.p0 : ToPoint(hit.position), ToPoint(hit.normal),
+                    initial};
+}
+
 std::optional<SweepHit> Cast(const Capsule &capsule, const Point &motion, const PxGeometry &target,
-                                   const PxTransform &pose)
+                             const PxTransform &pose)
 {
     const auto runtime = GetRuntime();
     const auto delta = Vector(motion);
@@ -340,11 +389,93 @@ std::optional<SweepHit> Cast(const Capsule &capsule, const Point &motion, const 
     if (!PxGeometryQuery::sweep(delta / distance, distance, moving.geometry, moving.pose, target, pose, hit,
                                 PxHitFlag::eDEFAULT | PxHitFlag::ePRECISE_SWEEP))
         return std::nullopt;
-    // Initial overlaps have no valid contact point. The controller drops t=0
-    // below; do not read an unspecified PhysX hit position in that case.
-    const bool initial = hit.hadInitialOverlap();
-    return SweepHit{hit.distance / distance, initial ? capsule.p0 : ToPoint(hit.position), ToPoint(hit.normal),
-                          initial};
+    return ToSweepHit(hit, capsule, distance);
+}
+
+// At most one earliest sweep hit per original NxTriangleMeshShape (`shapeOf`, empty for a single shape), matching
+// PhysicsScene::SweepCapsule (0x0082F600, NX_SF_ALL_HITS) so World::SweepCapsuleNearest (0x006490B0) can select the
+// hit whose contact point is nearest the sweep's start rather than the earliest merged sweep distance.
+void SweepMesh(const Capsule &capsule, const Point &motion, std::span<const std::uint32_t> shapeOf,
+               const PxTriangleMeshGeometry &geometry, const PxTransform &pose, bool doubleSided,
+               void (*visit)(const SweepHit &hit, void *ctx), void *ctx)
+{
+    if (shapeOf.size() <= 1)
+    {
+        if (const auto hit = Cast(capsule, motion, geometry, pose))
+            visit(*hit, ctx);
+        return;
+    }
+    const auto runtime = GetRuntime();
+    const auto delta = Vector(motion);
+    const float distance = delta.magnitude();
+    const PxCapsule moving(capsule);
+    if (!std::isfinite(distance) || distance <= 0 || !delta.isFinite() || !moving.geometry.isValid() ||
+        !moving.pose.isValid() || !pose.isValid())
+        return;
+    const float clampedDistance = std::min(distance, PX_MAX_SWEEP_DISTANCE);
+    const PxVec3 unitDir = delta / distance;
+    const PxVec3 p0 = Vector(capsule.p0);
+    const PxVec3 p1 = Vector(capsule.p1);
+    const PxVec3 halfAxis = (p1 - p0) * 0.5F;
+    const PxVec3 center = (p0 + p1) * 0.5F + unitDir * (clampedDistance * 0.5F);
+    PxVec3 axis1 = halfAxis - unitDir * halfAxis.dot(unitDir);
+    if (axis1.magnitudeSquared() > 1e-12F)
+        axis1.normalize();
+    else
+    {
+        const PxVec3 ref = std::abs(unitDir.x) < 0.9F ? PxVec3(1.0F, 0.0F, 0.0F) : PxVec3(0.0F, 1.0F, 0.0F);
+        axis1 = unitDir.cross(ref).getNormalized();
+    }
+    const PxVec3 axis2 = unitDir.cross(axis1);
+    const float coordScale = std::max({1.0F, clampedDistance, p0.abs().maxElement(), p1.abs().maxElement()});
+    const float pad = std::max(1e-4F, 1e-5F * coordScale);
+    const PxBoxGeometry sweptBox(clampedDistance * 0.5F + std::abs(unitDir.dot(halfAxis)) + capsule.radius + pad,
+                                 std::abs(axis1.dot(halfAxis)) + capsule.radius + pad,
+                                 std::abs(axis2.dot(halfAxis)) + capsule.radius + pad);
+    PxQuat boxRot(PxMat33(unitDir, axis1, axis2));
+    boxRot.normalize();
+    const PxTransform sweptPose(center, boxRot);
+    if (!sweptBox.isValid() || !sweptPose.isValid())
+        return;
+
+    struct FaceRef
+    {
+        std::uint32_t shapeId;
+        PxU32 face;
+    };
+    const auto *remap = geometry.triangleMesh->getTrianglesRemap();
+    std::vector<FaceRef> grouped;
+    OverlapTriangles(sweptBox, sweptPose, geometry, pose, [&](std::span<const PxU32> faces) {
+        grouped.reserve(faces.size());
+        for (const PxU32 face : faces)
+            grouped.push_back({ShapeOfFace(remap, shapeOf, face), face});
+    });
+    if (grouped.empty())
+        return;
+    std::ranges::sort(grouped, [](const FaceRef &a, const FaceRef &b) {
+        return std::tie(a.shapeId, a.face) < std::tie(b.shapeId, b.face);
+    });
+    std::vector<PxTriangle> tris;
+    const PxHitFlags hitFlags = PxHitFlag::eDEFAULT | PxHitFlag::ePRECISE_SWEEP;
+    for (std::size_t start = 0; start < grouped.size();)
+    {
+        const std::uint32_t shapeId = grouped[start].shapeId;
+        std::size_t end = start + 1;
+        while (end < grouped.size() && grouped[end].shapeId == shapeId)
+            ++end;
+        tris.clear();
+        tris.reserve(end - start);
+        for (std::size_t i = start; i < end; ++i)
+        {
+            PxTriangle &tri = tris.emplace_back();
+            PxMeshQuery::getTriangle(geometry, pose, grouped[i].face, tri);
+        }
+        PxGeomSweepHit hit;
+        if (PxMeshQuery::sweep(unitDir, clampedDistance, moving.geometry, moving.pose,
+                               static_cast<PxU32>(tris.size()), tris.data(), hit, hitFlags, nullptr, 0.0F, doubleSided))
+            visit(ToSweepHit(hit, capsule, distance), ctx);
+        start = end;
+    }
 }
 } // namespace
 
@@ -939,15 +1070,11 @@ bool Mesh::MeetsCapsuleAndBox(const Capsule &capsule, const Point &centre, const
     const auto *remap = impl_->mesh->getTrianglesRemap();
     const auto shapes = [&](const physx::PxGeometry &volume, const physx::PxTransform &where) {
         std::vector<std::uint32_t> met;
-        physx::PxU32 faces[256];
-        bool overflow = true;
-        for (physx::PxU32 start = 0; overflow; start += 256)
-        {
-            const auto n =
-                physx::PxMeshQuery::findOverlapTriangleMesh(volume, where, geometry, placed, faces, 256, start, overflow);
-            for (physx::PxU32 i = 0; i < n; ++i)
-                met.push_back(shapeOf.empty() ? 0 : shapeOf[remap ? remap[faces[i]] : faces[i]]);
-        }
+        OverlapTriangles(volume, where, geometry, placed, [&](std::span<const physx::PxU32> faces) {
+            met.reserve(faces.size());
+            for (const physx::PxU32 face : faces)
+                met.push_back(ShapeOfFace(remap, shapeOf, face));
+        });
         std::ranges::sort(met);
         return met;
     };
@@ -976,10 +1103,14 @@ void Mesh::RayAll(const Point &from, const Point &unit, float most, bool doubleS
 std::optional<SweepHit> Mesh::Sweep(const Capsule &capsule, const Point &motion, const Pose &pose,
                                     bool doubleSided) const
 {
-    const physx::PxMeshGeometryFlags flags =
-        doubleSided ? physx::PxMeshGeometryFlag::eDOUBLE_SIDED : physx::PxMeshGeometryFlags();
-    const physx::PxTriangleMeshGeometry geometry(impl_->mesh, physx::PxMeshScale(), flags);
-    return Cast(capsule, motion, geometry, Transform(pose));
+    return Cast(capsule, motion, MeshGeometry(impl_->mesh, doubleSided), Transform(pose));
+}
+
+void Mesh::SweepAll(const Capsule &capsule, const Point &motion, std::span<const std::uint32_t> shapeOf,
+                    void (*visit)(const SweepHit &hit, void *ctx), void *ctx, const Pose &pose, bool doubleSided) const
+{
+    SweepMesh(capsule, motion, shapeOf, MeshGeometry(impl_->mesh, doubleSided), Transform(pose), doubleSided, visit,
+              ctx);
 }
 
 std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, Kind kind,

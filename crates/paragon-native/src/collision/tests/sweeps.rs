@@ -176,8 +176,10 @@ fn proof_capsule_overlap_needs_both_tests_on_the_same_mesh_shape() {
 }
 
 /// PhysX 2.8.1 `TriangleMeshShape::sweepCapsule` (0x100edf70 -> `sweepCapsuleTriangle` 0x100e8670, flags = 7)
-/// unconditionally culls backfaces (`dot(N, motion) >= 0`). Sweeping into a single-sided wall hits from the front
-/// and passes cleanly through from the back across `sweep_capsule`, `sweep_first`, and `sweep_static`.
+/// culls backfaces (`dot(N, motion) >= 0`); `Mesh::Sweep` and `Mesh::SweepAll` honour `doubleSided`, and all
+/// 9,176 `.opf` + 24,908 `.arl` shipped mesh shapes have `doubleSided = false`. Sweeping into a single-sided wall
+/// hits from the front and passes cleanly through from the back across `sweep_capsule`, `sweep_first`, and
+/// `sweep_static`.
 #[test]
 fn mesh_sweeps_cull_backfaces_like_physx_2_8() {
     let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
@@ -396,4 +398,98 @@ fn controller_move_preserves_static_wall_slide_and_slides_along_steep_non_static
         centre[0] > 1.8 && (centre[2] - 1.10).abs() < 0.04,
         "flat kinematic mesh bridge is walked onto: {centre:?}"
     );
+}
+
+/// `PhysicsScene::SweepCapsule` (0x0082F600, `NX_SF_ALL_HITS`) reports at least one hit per original `NxShape`, and
+/// `World::SweepCapsuleNearest` (0x006490B0) picks the hit whose contact point is nearest `from` (not the earliest
+/// sweep distance). Two level mesh shapes sharing the same merge key (`bits0`, `room`, `sound`, `doubleSided`,
+/// `flags`, `recorded`) are cooked into one merged mesh, yet `sweep_capsule` must still report both shapes' hits:
+/// - `front`: vertical wall at x = 1.0 facing -X -> touched earlier at d = 0.75, contact (1.0, 0.0, z), |P| >= 1.00 m.
+/// - `flank`: angled wall through (0.92, 0.24, 0) with unit normal (-0.28, -0.96, 0) -> touched later at d = 0.85,
+///   contact (0.92, 0.24, z), |P| ~= 0.95 m < 1.00 m -> `Pick::Nearest` chooses `flank` (centre [0.85, 0.0, z]).
+///
+/// Also exercises the >256 overlapping-triangle buffer-growth path in `OverlapTriangles` (`Mesh::SweepAll`).
+#[test]
+fn sweep_capsule_reports_per_original_shape_hits_for_merged_level_meshes() {
+    let pack_recorded_level = |front_mesh: &str, shape_order: [&str; 2]| {
+        let xml = format!(
+            r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+              <NxTriangleMeshDesc id="front"><NxSimpleTriangleMesh>{front_mesh}</NxSimpleTriangleMesh></NxTriangleMeshDesc>
+              <NxTriangleMeshDesc id="flank"><NxSimpleTriangleMesh>
+                <points>0.44 0.38 -1  1.40 0.10 -1  1.40 0.10 1  0.44 0.38 1</points>
+                <triangles>0 1 2  0 2 3</triangles>
+              </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+              <NxSceneDesc><NxActorDesc hasBody="false" userProperties="0,0,0">
+                <NxTriangleMeshShapeDesc meshData="{}"><NxShapeDesc><NxGroupsMask bits0="32"/>
+                </NxShapeDesc></NxTriangleMeshShapeDesc>
+                <NxTriangleMeshShapeDesc meshData="{}"><NxShapeDesc><NxGroupsMask bits0="32"/>
+                </NxShapeDesc></NxTriangleMeshShapeDesc>
+              </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#,
+            shape_order[0], shape_order[1]
+        );
+        // Header (8) + xml + actor_count (0) + shape_count (2) + 2 * 3 u32 shape-record words = xml + 40.
+        let mut bytes = ((xml.len() + 40) as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        for word in [0_u32, 2, 0, 0, 0, 0, 0, 0] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        let mut scene = Collision::new();
+        assert_eq!(scene.add_level(&bytes).unwrap(), 2);
+        scene
+    };
+
+    let simple_front = "<points>1 -0.5 -1  1 0.5 -1  1 0.5 1  1 -0.5 1</points><triangles>0 2 1  0 3 2</triangles>";
+
+    // Subdivided front wall (160 strips -> 320 triangles, all overlapping the swept capsule OBB) to exercise
+    // `OverlapTriangles` overflow (> 256 triangles).
+    let strips = 160_u32;
+    let mut pts = String::new();
+    let mut tris = String::new();
+    for i in 0..=strips {
+        let y = -0.2 + 0.4 * (i as f32) / (strips as f32);
+        pts.push_str(&format!("1 {y:.5} -0.2  1 {y:.5} 0.3  "));
+    }
+    for i in 0..strips {
+        let b = i * 2;
+        tris.push_str(&format!("{b} {} {}  {b} {} {}  ", b + 3, b + 2, b + 1, b + 3));
+    }
+    let dense_front = format!("<points>{pts}</points><triangles>{tris}</triangles>");
+
+    for front_mesh in [simple_front, dense_front.as_str()] {
+        for order in [["front", "flank"], ["flank", "front"]] {
+            let scene = pack_recorded_level(front_mesh, order);
+            // `sweep_first` wants the overall earliest sweep distance (d = 0.75 on `front`, t = 0.75 / 4.0 = 0.1875).
+            let first = scene
+                .sweep_first(
+                    [0.0; 3],
+                    SWEEP_CAPSULE_HEIGHT,
+                    SWEEP_RADIUS,
+                    [4.0, 0.0, 0.0],
+                    STATIC_GEOMETRY,
+                    &[],
+                )
+                .expect("earliest merged mesh touch");
+            assert!(
+                (first.t - 0.1875).abs() < 1e-3 && (first.point[0] - 1.0).abs() < 1e-2,
+                "order {order:?}: sweep_first must still hit `front` earliest: {first:?}"
+            );
+
+            // `sweep_capsule` reports both original shapes and picks `flank`'s closer contact point,
+            // yielding centre = (0.92, 0.24, z) + (-0.28, -0.96, 0) * 0.25 = (0.85, 0.0, z).
+            let centre = scene
+                .sweep_capsule(
+                    [0.0; 3],
+                    [4.0, 0.0, 0.0],
+                    SWEEP_RADIUS,
+                    SWEEP_CAPSULE_HEIGHT,
+                    STATIC_GEOMETRY,
+                )
+                .expect("merged level mesh hits");
+            assert!(
+                (centre[0] - 0.85).abs() < 0.01 && centre[1].abs() < 0.01,
+                "order {order:?}: expected nearer contact on `flank` (x ~= 0.85), got {centre:?}"
+            );
+        }
+    }
 }
