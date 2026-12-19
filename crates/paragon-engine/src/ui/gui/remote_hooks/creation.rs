@@ -297,7 +297,6 @@ mod tests {
         tree.lock().front_end = 1;
         assert!(create_hero(world, c, preset).unwrap_err().contains("not begun"));
         let hero = rules::rules(world).hero();
-        crate::ui::stage::start_creation(world, install, hero);
         super::super::send(world, &format!("GUICharGen.CharGenStart {hero} 0"));
         (rules_world, tree)
     }

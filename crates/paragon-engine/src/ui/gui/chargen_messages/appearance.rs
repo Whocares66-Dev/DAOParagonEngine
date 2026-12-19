@@ -420,11 +420,7 @@ pub(super) fn appearance_message(
                 world,
                 |w, hero| {
                     let template = paragon_core::game::party::player::hero_template(None);
-                    if !crate::scripting::hero_template_script(w, install, hero, &template) {
-                        return false;
-                    }
-                    crate::ui::stage::dress_as_default_player(w, install, hero);
-                    true
+                    crate::scripting::hero_template_script(w, install, hero, &template)
                 },
             );
             for step in steps {

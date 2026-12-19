@@ -209,43 +209,17 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
     }
 }
 
-/// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate`
-/// gives them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
-pub(crate) fn dress_as_default_player(
-    world: &mut paragon_core::world::World,
-    install: &paragon_assets::Index,
-    hero: u32,
-) {
-    // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
-    crate::scripting::install_data::with_install_data(world, install, |f| {
-        paragon_core::game::items::inventory::load_items_from_template(&mut f.game, hero, "default_player", true);
-        // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
-        paragon_core::world::creature::restore_state::restore_state(f.game.world, f.game.tables, hero);
-    });
-    crate::scripting::lay_template_looks(world, install, hero, "default_player");
-    if let (Some(m), Some(held)) = (world.model_state(hero), world.holdings(hero)) {
-        info!(
-            "character creation: the hero as default_player has it: appearance {}, {:?}",
-            m.appearance, held.equipped
-        );
-    }
-}
-
-/// Creation's opening, the rules' part: the paperdoll made anew and placed, the hero dressed as default_player, and
-/// CHARGEN_START raised. Run on the frame the screen opens, before [`keep_figure`] draws the figure from the hero.
+/// Creation's opening, the rules' part: the paperdoll made anew and placed (`GUICharGen::OnShow` 0x007354D0). Run on
+/// the frame the screen opens, before [`keep_figure`] draws the figure from the hero. The hero already carries
+/// `default_player.utc`'s looks and equipment from `CCPlayer::CreateHero` (`world_of_module` / `CharGenResetCreature`),
+/// and `EVENT_TYPE_CHARGEN_START` (44) is delivered when `chargen.gfx` sends `GUICharGen.CharGenStart` (0x00736680).
 fn open_creation(
     tree: Option<Res<SharedTree>>,
-    hero: Option<Res<ActiveHero>>,
-    install: Option<Res<crate::world::level::Install>>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     area: Option<Res<AreaToShow>>,
     random: Option<ResMut<Randoms>>,
     stage: Option<ResMut<Stage>>,
-    mut commands: Commands,
 ) {
-    let (Some(tree), Some(hero), Some(install), Some(_), Some(area), Some(mut random), Some(mut stage)) =
-        (tree, hero, install, talks, area, random, stage)
-    else {
+    let (Some(tree), Some(area), Some(mut random), Some(mut stage)) = (tree, area, random, stage) else {
         return;
     };
     let open = open(&tree);
@@ -264,22 +238,6 @@ fn open_creation(
         .map_or_else(|| waypoint(MARK, MARK_TURN), |w| waypoint(w.at, w.turn));
     stage.construct(|| random.crt_rand());
     stage.opened(Some(mark));
-
-    let hero = hero.0;
-    let install = install.0.clone();
-    // Loading equipment creates rules objects, and the start script can change the hero before keep_figure.
-    commands.queue(move |world: &mut World| start_creation(world, &install, hero));
-}
-
-/// Creation's opening on the rules' world, as [`open_creation`] has it run when the screen opens: ensures a brand-new
-/// hero not yet in the party pool has `default_player.utc`'s template items and state without overwriting an already
-/// customized in-game character. `EVENT_TYPE_CHARGEN_START` (44) is delivered solely when `chargen.gfx` sends
-/// `GUICharGen.CharGenStart` (0x00736680).
-pub(crate) fn start_creation(world: &mut World, install: &paragon_assets::Index, hero: u32) {
-    let rules = paragon_core::world::World::from_ecs_mut(world);
-    if !paragon_core::game::party::membership::in_pool(rules, hero) {
-        dress_as_default_player(rules, install, hero);
-    }
 }
 
 /// Character creation's lists as the install has them (`chargenmorphcfg.xml`; `CharGenMorphConfig::Load` 0x00802290

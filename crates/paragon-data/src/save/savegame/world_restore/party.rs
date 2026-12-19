@@ -22,6 +22,9 @@ pub(super) fn restore_map_settings(interface: &mut Interface, save: &Save) {
 /// its saved state, the hero first.
 pub(super) fn make_party(world: &mut World, save: &Save) {
     let party = world.party();
+    for old in world.backpack(party).to_vec() {
+        world.destroy(old);
+    }
     world.rekey(party, save.party.as_ref().map_or(0, |p| p.id));
     paragon_core::game::party::membership::empty_for_load(world);
 }

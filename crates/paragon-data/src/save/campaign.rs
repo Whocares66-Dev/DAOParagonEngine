@@ -45,14 +45,15 @@ pub fn normalize_module_name(raw: &str) -> String {
     }
 }
 
-/// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads
-/// `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose
-/// `CCCreature::Load` reads the whole template) for a new game or character creation reset.
-/// Returns false when the template cannot be read.
+/// The hero's template's script, variables, sound set, looks, equipment and state (`CCPlayer::CreateHero` 0x0069D910
+/// loads `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790,
+/// whose `CCCreature::Load` 0x006ABDC0 reads the whole template, including `LoadEquipItemList` 0x006BCC30 when not
+/// loading from a save, followed by `OnCreated` and `RestoreState` 0x006A8AC0) for a new game or character creation
+/// reset. Returns false when the template cannot be read.
 ///
 /// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its
-/// template's appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276:
-/// with none, it was drawn as a bare model with no performer, and its commands never began).
+/// template's appearance and equipment it is drawn as itself, with its trees and the pause its commands are carried out
+/// from (#276: with none, it was drawn as a bare model with no performer, and its commands never began).
 pub fn hero_template_script(
     world: &mut World,
     install: &paragon_assets::Index,
@@ -62,10 +63,22 @@ pub fn hero_template_script(
 ) -> bool {
     let mut game = Game::bare(world);
     game.tables = data;
-    if !read_hero_template(&mut game, install, hero, template) {
+    if !read_hero_template_with(
+        &mut game,
+        install,
+        hero,
+        template,
+        paragon_core::game::abilities::giving::Acquisition::Live,
+    ) {
         return false;
     }
+    // `CCCreature::ReadFields` (0x006C06F0) calls `LoadEquipItemList` (0x006BCC30) whenever `loading == 0`
+    // (no save record), equipping `Equip_ItemList` (for `default_player.utc`, `gen_im_cth_com_a01`) and loading
+    // `ItemList`.
+    paragon_core::game::items::inventory::load_items_from_template(&mut game, hero, template, true);
     paragon_core::world::creature::model_loaded::on_created(&mut game, hero);
+    // `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) ends in `CCCreature::RestoreState` (0x006A8AC0).
+    paragon_core::world::creature::restore_state::restore_state(game.world, game.tables, hero);
     for line in game.take_printed() {
         info!("script: {line}");
     }
@@ -75,6 +88,22 @@ pub fn hero_template_script(
 /// CCCreature::Load calls OnCreated once at 0x006AC060, after any saved locals and appearance
 /// have replaced the template's. A saved or imported hero finishes in restore_hero.
 pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
+    read_hero_template_with(
+        game,
+        install,
+        hero,
+        template,
+        paragon_core::game::abilities::giving::Acquisition::FromSave,
+    )
+}
+
+fn read_hero_template_with(
+    game: &mut Game<'_>,
+    install: &paragon_assets::Index,
+    hero: u32,
+    template: &str,
+    how: paragon_core::game::abilities::giving::Acquisition,
+) -> bool {
     let file = paragon_core::world::area::creature_file(template);
     let Some(object) = game.world.get_mut(hero) else {
         return false;
@@ -83,15 +112,9 @@ pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, 
         return false;
     };
     template.clone_into(&mut object.resref);
-    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet, as
-    // `CCCreature::Load` (0x006ABDC0) holds its loading word over the template's lists.
-    paragon_core::world::objects::create::load_creature_template(
-        game,
-        hero,
-        &file,
-        t,
-        paragon_core::game::abilities::giving::Acquisition::FromSave,
-    );
+    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet
+    // when restoring from a save (`CCCreature::Load` 0x006ABDC0 holds its loading word over the template's lists).
+    paragon_core::world::objects::create::load_creature_template(game, hero, &file, t, how);
     lay_template_looks(game.world, install, hero, template, game.tables);
     true
 }
@@ -99,7 +122,7 @@ pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, 
 /// A creature template's looks laid over a creature, as `CCCreature::Load` reads them from the template that
 /// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its
 /// race. A save's record laid over after replaces them; creation's choices change them through the scripts.
-pub fn lay_template_looks(
+fn lay_template_looks(
     world: &mut World,
     install: &paragon_assets::Index,
     creature: u32,
@@ -163,9 +186,18 @@ pub fn world_of_module(
     // before default_player.utc initializes the hero's template properties.
     paragon_core::world::properties::read_property_tables(&mut world, data);
     // The hero is the engine's player creature, default_player.utc's (its event script
-    // player_core and its variables), which character creation then changes in place.
+    // player_core, variables, looks and equipment), which character creation then changes in place.
+    // `CCPlayer::CreateHero` (0x0069D910) loads the template before `RestoreState` (0x006A8AC0) joins the hero to
+    // the party pool, so template items load onto the creature without firing party acquisition notices.
     let hero = world.hero();
-    hero_template_script(&mut world, install, hero, "default_player", data);
+    paragon_core::game::party::membership::empty_for_load(&mut world);
+    if !hero_template_script(&mut world, install, hero, "default_player", data) {
+        paragon_core::game::party::membership::set_follower_state(
+            &mut world,
+            hero,
+            paragon_core::game::party::membership::ACTIVE,
+        );
+    }
     let install_profile = install.add_in_context().1;
     let stripped: String = module_name.trim().chars().filter(|&c| c != ' ').collect();
     let named_cif = format!("{stripped}.cif");

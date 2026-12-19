@@ -35,7 +35,7 @@ mod dispatch;
 mod plugin;
 mod trace;
 
-pub use campaign::{hero_template_script, lay_template_looks, module_file_opens, world_of_campaign};
+pub use campaign::{hero_template_script, module_file_opens, world_of_campaign};
 pub(crate) use campaign::{
     normalize_index_campaign, normalize_module_name, world_of_campaign_with_profile, world_of_module_with_profile,
 };
