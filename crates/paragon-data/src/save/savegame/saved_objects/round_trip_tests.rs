@@ -248,6 +248,7 @@ impl paragon_core::world::game::Data for Modal {
 
 fn loaded_mode(saved: &SavedCreature) -> (World, u32) {
     let (mut world, id, _) = creature_in_area();
+    world.save_marks_mut().mark_loaded_from_save();
     let mut f = functions(&mut world);
     f.game.tables = &Modal;
     apply_creature(&mut f, id, saved);

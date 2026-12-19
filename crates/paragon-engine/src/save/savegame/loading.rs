@@ -3,7 +3,6 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::save::savegame::area_overlay::overlay_area;
-use crate::save::savegame::saved_objects::hero_turn;
 use crate::save::savegame::{LoadedGame, SaveTree};
 use crate::scripting::rules;
 use crate::world::area::Area;
@@ -519,19 +518,16 @@ fn teardown_session(world: &mut World, operation: &str) {
 
 /// Install the saved state kept by the host before either startup or an in-game load builds the level.
 /// Keep the party's animation rows until each creature is drawn, including companions left in camp.
+///
+/// No start is asked for the hero: its place is the one its record gave it in the rules' world (position, all three
+/// axes, and orientation), which the party's placement keeps and the area's load steps may change before the hero is
+/// drawn there (`crate::world::level::spawn_character`).
 pub(crate) fn install_saved_game(world: &mut World, loaded: LoadedGame) {
     use crate::world::level::{ModuleLoaded, StartAt};
 
     let save = &loaded.save;
     world.insert_resource(ModuleLoaded::RESTORED);
-    let h_pos = save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
-    let h_ori = save
-        .hero
-        .as_ref()
-        .and_then(|h| h.orientation)
-        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-    let turn = hero_turn(h_ori);
-    world.insert_resource(StartAt(Some(Vec2::new(h_pos[0], h_pos[1])), Some(turn)));
+    world.insert_resource(StartAt::default());
     let tree = match loaded.raw.clone() {
         Some(raw) => SaveTree::of_file(save.clone(), raw),
         None => SaveTree::of(save.clone()),
@@ -734,11 +730,13 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
         {
             continue;
         }
-        let Some(mut saved) = crate::save::capture::area_record::area_of(
-            RulesWorld::from_ecs(world),
+        let rules = RulesWorld::from_ecs(world);
+        let Some(mut saved) = crate::save::capture::area_record::area_of_with_commands(
+            rules,
             area,
             world.resource::<Fixtures>(),
             &|_, _| None,
+            rules.save_marks().writing(),
         ) else {
             continue;
         };

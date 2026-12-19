@@ -201,24 +201,15 @@ fn a_fresh_hero_saves_the_default_portrait_camera() {
     );
 }
 
-/// A loaded hero's portrait camera survives capture and repeated .das saves (0x006B2470).
+/// A loaded hero's portrait camera shall survive capture over the save it was loaded from and repeated .das saves:
+/// the load puts the save's record on the creature (`CCCreature::LoadFromStruct` 0x006BE980), and every save writes
+/// all seven fields from the creature's record, whatever the save loaded from holds (`CCCreature::SaveToStruct`
+/// 0x006B2470, CCCreature.cpp:8272). A hero whose save held none of the fields keeps the constructor's record
+/// (`PortraitProperties` 0x006A9F10), so that is what its next save writes.
 #[test]
 fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
+    use paragon_core::world::creature::portrait::load_portrait_properties;
     use paragon_formats::save::SavedPortrait;
-
-    let mut world = World::default();
-    let area = add_area(&mut world);
-    crate::save::test_support::put_party(&mut world, area);
-    world.enter(area);
-
-    let fresh = capture(
-        &world,
-        None,
-        &savegame::SaveTree::default(),
-        &Default::default(),
-        &|_, _| None,
-    )
-    .expect("fresh capture");
 
     let portrait = SavedPortrait {
         pitch: Some(0.15),
@@ -229,9 +220,29 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
         position_h: Some(-0.1),
         position_v: Some(0.2),
     };
-    let mut base = fresh;
-    for expected in [Some(portrait), None] {
-        base.hero.as_mut().unwrap().portrait = expected;
+    // (the portrait of the save the hero is loaded from, the portrait every save after it shall write)
+    for (loaded, expected) in [
+        (Some(portrait), Some(portrait)),
+        (None, Some(SavedPortrait::CONSTRUCTED)),
+    ] {
+        let mut world = World::default();
+        let area = add_area(&mut world);
+        crate::save::test_support::put_party(&mut world, area);
+        world.enter(area);
+
+        let mut base = capture(
+            &world,
+            None,
+            &savegame::SaveTree::default(),
+            &Default::default(),
+            &|_, _| None,
+        )
+        .expect("fresh capture");
+        base.hero.as_mut().unwrap().portrait = loaded;
+        if let Some(saved) = &loaded {
+            let hero = world.hero();
+            load_portrait_properties(&mut world, hero, saved);
+        }
 
         let again = capture(
             &world,

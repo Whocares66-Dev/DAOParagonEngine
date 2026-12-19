@@ -18,7 +18,8 @@ const NO_TEXT: u32 = u32::MAX;
 
 /// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522:
 /// HasMapNote is stored, and where it is zero the rest is left unread), `waypoint` the object's waypoint part (core's
-/// `World::waypoint_mut`). Anything not a waypoint has no map note.
+/// `World::waypoint_mut`). Anything not a waypoint has no map note. The area's note is a talk-table string, which
+/// replaces the note's string whole: no text of its own is left.
 pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<paragon_assets::MapNote>) {
     let Some(w) = waypoint else { return };
     let map_note = &mut w.map_note;
@@ -27,10 +28,12 @@ pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<paragon_assets
         map_note.enabled = n.enabled;
         map_note.kind = n.kind;
         map_note.text = (n.text != NO_TEXT).then_some(n.text as i32);
+        map_note.text_string.clear();
     }
 }
 
-/// Converts a saved waypoint's [`paragon_formats::save::SavedMapNote`] to the area's [`paragon_assets::MapNote`].
+/// Converts a saved waypoint's [`paragon_formats::save::SavedMapNote`] to the area's [`paragon_assets::MapNote`], which
+/// has the note's string reference and not the text of its own.
 pub fn to_area_map_note(note: &paragon_formats::save::SavedMapNote) -> paragon_assets::MapNote {
     paragon_assets::MapNote {
         enabled: note.enabled,
@@ -39,9 +42,16 @@ pub fn to_area_map_note(note: &paragon_formats::save::SavedMapNote) -> paragon_a
     }
 }
 
-/// Sets a waypoint's map note from a save's [`paragon_formats::save::SavedMapNote`].
+/// Sets a waypoint's map note from a save's [`paragon_formats::save::SavedMapNote`]: the flags, the type and the
+/// note's string whole, its string reference and the text of its own (`CCWayPoint::Load` 0x007C4520 sets the
+/// `LocString` the save's field holds, `CCWayPoint::SetMapNoteLocString` 0x007C39C0, or the plain string of a save
+/// without that field as the note's own text, `CCWayPoint::SetMapNoteText` 0x007C3950).
 pub fn set_saved_map_note(waypoint: Option<&mut Waypoint>, note: Option<&paragon_formats::save::SavedMapNote>) {
-    set_map_note(waypoint, note.map(to_area_map_note));
+    let Some(w) = waypoint else { return };
+    set_map_note(Some(&mut *w), note.map(to_area_map_note));
+    if let Some(n) = note {
+        w.map_note.text_string.clone_from(&n.text_string);
+    }
 }
 
 /// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state); none for one without
@@ -55,13 +65,14 @@ pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_assets::MapNot
     })
 }
 
-/// A waypoint's map note as a save keeps it.
+/// A waypoint's map note as a save keeps it (`CCWayPoint::SaveToStruct` 0x007C3C30): the note's string whole, its
+/// string reference and the text of its own.
 pub fn saved_map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_formats::save::SavedMapNote> {
     let n = &waypoint?.map_note;
     n.has.then(|| paragon_formats::save::SavedMapNote {
         enabled: n.enabled,
         kind: n.kind as u32,
         text: n.text.map(|t| t as u32).filter(|&sr| sr != NO_TEXT),
-        text_string: String::new(),
+        text_string: n.text_string.clone(),
     })
 }

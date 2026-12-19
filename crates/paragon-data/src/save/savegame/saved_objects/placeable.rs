@@ -90,6 +90,8 @@ impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_>
         apply_script_state(game.world, id, &self.0.vars, "");
     }
 
+    /// Asked only in a saved game's load: `paragon_core::world::state::object::saved::load_from_struct` holds the
+    /// `loadedFromSave` test and calls this past it.
     fn commands(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
         let p = self.0;
         crate::save::savecommand::restore_commands(

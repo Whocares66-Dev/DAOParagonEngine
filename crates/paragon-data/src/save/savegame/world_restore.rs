@@ -34,6 +34,7 @@ pub fn restore_world(
     data: &dyn Data,
     mut run: impl FnMut(&mut World, &mut dyn FnMut(&mut Functions<'_>)),
 ) {
+    world.save_marks_mut().mark_loaded_from_save();
     prepare_module(world, save, clocks);
     read_counters(world, save);
     let default_hero = SavedCreature::default();

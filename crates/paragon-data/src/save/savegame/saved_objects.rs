@@ -9,10 +9,12 @@ mod tests;
 
 pub(super) use crate::saved_effects::effect as effect_of;
 pub(super) use creature::read_creature;
-pub use creature::{CreatureLoad, apply_creature, hero_turn};
+pub use creature::{CreatureLoad, apply_creature};
 pub use placeable::apply_placeable;
+#[cfg(test)]
+pub(super) use record::item_of;
 pub(crate) use record::set_vars;
-pub(super) use record::{apply_effects, apply_script_state, item_of, load_inventory, turn_of};
+pub(super) use record::{apply_effects, apply_script_state, item_of_in, load_inventory, turn_of};
 pub use store::apply_store;
 
 use crate::save::savegame::SavedObject;
@@ -36,8 +38,10 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject, raw: Opt
         SavedObject::Creature(c) => apply_creature(f, id, c),
         SavedObject::Placeable(p) => apply_placeable(f, id, p, raw),
         SavedObject::Trigger(t) => {
-            if let Some(a) = f.game.world.activity_mut(id) {
-                a.active = t.active.unwrap_or(false);
+            if let Some(active) = t.active
+                && let Some(a) = f.game.world.activity_mut(id)
+            {
+                a.active = active;
             }
             // The trap's saved difficulties (16105, 16106) are not read back: `CCTriggerTrap::LoadFromStruct`
             // (0x0079A9B0) reads only the base trigger's struct (0x0079A7E0).
@@ -55,17 +59,21 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject, raw: Opt
             // 0x48],0x0; JZ 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the
             // script it has, +0x26C, is left).
             apply_script_state(f.game.world, id, &t.vars, t.event_script.as_deref().unwrap_or(""));
-            crate::save::savecommand::restore_commands(
-                f.game.world,
-                id,
-                t.current_command.as_ref(),
-                &t.commands,
-                t.current_subactions.as_deref(),
-            );
+            if f.game.world.save_marks().loaded_from_save() {
+                crate::save::savecommand::restore_commands(
+                    f.game.world,
+                    id,
+                    t.current_command.as_ref(),
+                    &t.commands,
+                    t.current_subactions.as_deref(),
+                );
+            }
         }
         SavedObject::Waypoint(w) => {
-            if let Some(a) = f.game.world.activity_mut(id) {
-                a.active = w.active.unwrap_or(false);
+            if let Some(active) = w.active
+                && let Some(a) = f.game.world.activity_mut(id)
+            {
+                a.active = active;
             }
             crate::save::map_notes::set_saved_map_note(f.game.world.waypoint_mut(id), w.map_note.as_ref());
         }

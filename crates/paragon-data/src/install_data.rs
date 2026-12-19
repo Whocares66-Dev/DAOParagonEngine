@@ -102,18 +102,19 @@ impl Data for InstallData<'_> {
     /// What a body's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none for an
     /// empty set (no model loaded); none inside where no tree of the set has the row's own clip (`FindTreeNameForClip`
     /// 0x00A5E730 asks by the row's name, so a clip found only by its Replacement is none); else the `~flags & 1` of
-    /// the node in the first tree, in the set's order, that has it. A tree the install lacks has no node.
+    /// the node in the first tree, in the set's order, that has it. A tree the install lacks has no node, and an
+    /// override tree (a monster's `*_humovr`, tree flag 0x10) is not asked: it counts as a tree of the model and
+    /// `FindTreeNameForClip` passes it over ([`TreeSet::playable_names`](paragon_core::animation::trees::TreeSet)).
     fn clip_loops(
         &self,
         trees: &paragon_core::animation::trees::TreeSet,
         row: i32,
     ) -> paragon_core::animation::ClipNodeLoops {
-        let mut names = trees.names().peekable();
-        names.peek()?;
-        // Every tree in this set is searched for the same animation, without Replacement.
+        trees.names().next()?;
+        // Every tree in this set that a clip is looked for in is searched for the same animation, without Replacement.
         let name = paragon_core::animation::rows::get_anim_name(self, row);
         let flags = name.and_then(|name| {
-            names.find_map(|tree| {
+            trees.playable_names().find_map(|tree| {
                 let tree = self.install.animation_tree(&format!("{tree}.anb"))?;
                 Some(tree.find(&name)?.flags)
             })
@@ -423,21 +424,28 @@ fn projectile_model_in(
                 length_and_width: None,
             });
         };
-        let mut mesh_file = model.mesh_file().trim().to_ascii_lowercase();
-        if !mesh_file.ends_with(".msh") {
-            mesh_file.push_str(".msh");
-        }
-        let length_and_width = install
-            .read(&mesh_file)
-            .ok()
-            .and_then(|mesh_bytes| paragon_assets::Mesh::parse(&mesh_bytes).ok())
-            .map(|mesh| {
-                let nodes = model.nodes();
-                model_length_and_width(&nodes, |chunk| {
-                    let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-                    mesh.bounds(c)
-                })
-            });
+        // Every .msh the model names, its own and then its list's (the blueprint's mesh names, `ReadObjectBlueprint`
+        // 0x00595E90), in the order a mesh node's index counts them: each node's chunk is looked up in its own.
+        let meshes: Option<Vec<paragon_assets::Mesh>> = model
+            .mesh_files()
+            .iter()
+            .map(|file| {
+                let mut file = file.trim().to_ascii_lowercase();
+                if !file.ends_with(".msh") {
+                    file.push_str(".msh");
+                }
+                let bytes = install.read(&file).ok()?;
+                paragon_assets::Mesh::parse(&bytes).ok()
+            })
+            .collect();
+        let length_and_width = meshes.filter(|meshes| !meshes.is_empty()).map(|meshes| {
+            let nodes = model.nodes();
+            model_length_and_width(&nodes, |node, chunk| {
+                let mesh = meshes.get(model.mesh_index(node)?)?;
+                let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+                mesh.bounds(c)
+            })
+        });
         Some(ProjectileModel {
             loads: true,
             length_and_width,
@@ -446,14 +454,15 @@ fn projectile_model_in(
 }
 
 /// A projectile model's `(length, width)` extents along Y and X from its mesh chunks' stored bounding boxes
-/// (`CProjectile::LoadModel` 0x007E7390; `Object::ComputeBoundsFromMeshNodes` 0x00549140).
+/// (`CProjectile::LoadModel` 0x007E7390; `Object::ComputeBoundsFromMeshNodes` 0x00549140). `bounds_of` answers a mesh
+/// node's chunk by the node's place in `nodes` and the chunk's name: a model's meshes may be in several files.
 fn model_length_and_width(
     nodes: &[paragon_assets::Node],
-    bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>,
+    bounds_of: impl Fn(usize, &str) -> Option<([f32; 3], [f32; 3])>,
 ) -> (f32, f32) {
     let mut places: Vec<glam::Mat4> = Vec::with_capacity(nodes.len());
     let mut boxes: Vec<paragon_core::rendering::scene_object::NodeBox> = Vec::new();
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         let local = glam::Mat4::from_scale_rotation_translation(
             glam::Vec3::splat(node.scale),
             glam::Quat::from_xyzw(node.rotation[0], node.rotation[1], node.rotation[2], node.rotation[3]).normalize(),
@@ -467,7 +476,8 @@ fn model_length_and_width(
         places.push(place);
         if let Some(mesh) = node.mesh.as_ref() {
             boxes.push(paragon_core::rendering::scene_object::NodeBox {
-                bounds: bounds_of(&mesh.chunk).map(|(low, high)| (Vec3::from_array(low), Vec3::from_array(high))),
+                bounds: bounds_of(index, &mesh.chunk)
+                    .map(|(low, high)| (Vec3::from_array(low), Vec3::from_array(high))),
                 world_translation: Vec3::from_array(place.w_axis.truncate().to_array()),
             });
         }
@@ -820,7 +830,7 @@ mod tests {
 
         let game = std::env::temp_dir().join(format!("paragon-projectiles-{}", std::process::id()));
         let index = paragon_assets::Index::build(&game, None, None).unwrap();
-        index.add_virtual_file("base", "m2da_base.gda", gda_rows("Worksheet", &[(1006, "prj_")]));
+        index.add_virtual_file("base", "m2da_base.gda", gda_rows("Worksheet", &[(4, "prj_")]));
         let loads = || super::InstallData::new(&index, None).projectile_model_loads(7);
         assert_eq!(loads(), None);
         index.add_virtual_file("mod", "prj_base.gda", gda_rows("ModelName", &[(7, "missing")]));
@@ -858,7 +868,7 @@ mod tests {
     fn model_length_and_width_include_translated_children() {
         let shaft = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
         let head = ([-0.3, -0.1, -0.05], [0.3, 0.1, 0.05]);
-        let boxes = |c: &str| match c {
+        let boxes = |_: usize, c: &str| match c {
             "shaft" => Some(shaft),
             "head" => Some(head),
             _ => None,
@@ -871,5 +881,23 @@ mod tests {
         assert!((length - 1.2).abs() < 1e-6, "length={length}");
         assert!((width - 0.82).abs() < 1e-6, "width={width}");
         assert_eq!(model_length_and_width(&[], boxes), (0.0, 0.0));
+    }
+
+    /// A mesh node's box shall be asked by the node's place in the model, so two nodes whose chunks have one name in
+    /// two mesh files (a model of several meshes, MMHModelMeshNameList) each give their own box.
+    #[test]
+    fn model_length_and_width_ask_each_mesh_node_for_its_own_chunk() {
+        let nodes = [
+            node(None, [0.0; 3], Some("chunk")),
+            node(Some(0), [0.0; 3], Some("chunk")),
+        ];
+        let boxes = |index: usize, _: &str| {
+            let per_node = [
+                ([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]),
+                ([-1.0, -3.0, -1.0], [2.0, 1.0, 1.0]),
+            ];
+            per_node.get(index).copied()
+        };
+        assert_eq!(model_length_and_width(&nodes, boxes), (4.0, 3.0));
     }
 }

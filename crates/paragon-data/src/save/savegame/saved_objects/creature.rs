@@ -2,14 +2,17 @@
 
 use super::{apply_effects, apply_script_state, restore_item};
 use crate::save::savegame::world_restore::RACES_TABLE;
-use glam::Quat;
 use paragon_core::game::Game;
 use paragon_core::game::items::saved::{Holding, position_to_location};
 use paragon_core::game::party::membership;
 use paragon_core::math::{Vec2, Vec3};
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
+use paragon_core::world::properties::PropertyValue;
 use paragon_formats::save::{SavedAppearance, SavedCreature, Stat};
+
+#[cfg(test)]
+mod profile_tests;
 
 /// A hero import starts a new campaign using an existing character record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,16 +21,10 @@ pub enum CreatureLoad {
     HeroImport,
 }
 
-/// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
-/// (`paragon_core::world::state::object::place::Place::loaded_facing`, degrees), made radians for Bevy's rotation.
-pub fn hero_turn(q: [f32; 4]) -> Quat {
-    let facing =
-        paragon_core::world::state::object::place::Place::loaded_facing(paragon_core::math::Quat::from_array(q));
-    Quat::from_rotation_z(paragon_core::math::angle::degrees_to_radians(facing))
-}
-
-/// A party member's quick bars as the stats' load puts them (`paragon_core::gui::quickbar::load_quickbars`,
-/// 0x0062C3D0). A creature saved without the party's data (no CPS1) has none.
+/// A party member's quick bars and module history as the stats' load puts them
+/// (`paragon_core::gui::quickbar::load_quickbars`, 0x0062C3D0, and its module lists,
+/// `paragon_core::world::creature::module_history::load_module_history`). A creature saved without the party's data
+/// (no CPS1) has none.
 pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
     if !c.has_quickbar {
         return;
@@ -50,6 +47,14 @@ pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
         c.current_quickbar.unwrap_or(0),
         c.quickbar_locked.unwrap_or(false),
         c.auto_level_up.unwrap_or(0),
+    );
+    // The same load's last two fields, the module list (0x3FD3) and the override list (0x3FD4), each where the stats
+    // have it: a saved game's and an imported hero's alike.
+    paragon_core::world::creature::module_history::load_module_history(
+        world,
+        id,
+        c.module_names.as_deref(),
+        c.module_overrides.as_deref(),
     );
 }
 
@@ -131,26 +136,26 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         treasure_category: _, // after the inventory, before the appearance
         can_change_equipment,
         show_as_ally_on_map,
-        minimized_skill_headers: _, // retained by keep_party_creature
-        minimized_talent_headers: _,
-        no_perm_death: _,    // with the states below (0x006BF699)
-        can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
-        controllable,        // through ForScript_SetControllable below (0x006BEEA1)
-        non_party,           // through AddNonPartyFollower below
-        pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
-        pool_available,      // the pool reference's available byte (0x405F)
-        money: _,            // restored with the personal inventory
-        class_ranks,         // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
-        morph: _,            // the hero's head, embedded by the caller
-        portrait: _,         // the hero's portrait camera, read by the portrait screen
-        quickslots: _,       // restored with the quick bars (restore_quickbars), with the stats
-        has_quickbar: _,     // restored with the quick bars
-        current_quickbar: _, // restored with the quick bars
-        quickbar_locked: _,  // restored with the quick bars
-        auto_level_up: _,    // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
-        module_names: _,     // kept from the file by the capture
-        module_overrides: _,
-        looping_animation: _, // played by the drawn creature's clips (area_contents.rs, `SavedAnimation`)
+        minimized_skill_headers,  // onto the creature's folded headers below (0x006BF309)
+        minimized_talent_headers, // with the skills' (0x006BF3E8)
+        no_perm_death: _,         // with the states below (0x006BF699)
+        can_level_up: _,          // not restored: derived from the points (CanLevelUp 0x006ACBC0)
+        controllable,             // through ForScript_SetControllable below (0x006BEEA1)
+        non_party,                // through AddNonPartyFollower below
+        pool_name,                // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
+        pool_available,           // the pool reference's available byte (0x405F)
+        money: _,                 // restored with the personal inventory
+        class_ranks,              // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
+        morph: _,                 // the hero's head, embedded by the caller
+        portrait,                 // onto the creature's portrait record below (0x006BF0C6)
+        quickslots: _,            // restored with the quick bars (restore_quickbars), with the stats
+        has_quickbar: _,          // restored with the quick bars
+        current_quickbar: _,      // restored with the quick bars
+        quickbar_locked: _,       // restored with the quick bars
+        auto_level_up: _,         // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
+        module_names: _,          // restored with the quick bars (the same load's last fields)
+        module_overrides: _,      // restored with the quick bars
+        looping_animation: _,     // played by the drawn creature's clips (area_contents.rs, `SavedAnimation`)
     } = c;
     // The load's first step (0x006BE980's head, before the common object read): the first-entry flag (+0xC54) set, so
     // that being put in an area sends the creature no SPAWN again (`CCCreature::SetLocation` 0x006B6BC0); a hero's
@@ -251,6 +256,11 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
     if let Some(sound_set) = &c.sound_set {
         paragon_core::world::creature::set_sound_set::set_sound_set(f.game.world, id, sound_set, false);
     }
+    // The portrait record (+0x598), each of its seven floats where the struct has it (0x006BF0C6 to 0x006BF271): the
+    // player's struct alone has them, in a saved game and in the save a hero is imported from.
+    if let Some(portrait) = portrait {
+        paragon_core::world::creature::portrait::load_portrait_properties(f.game.world, id, portrait);
+    }
     restore_properties(f.game.world, id, c);
     // A death on top and health above 0: dead through the death, as the load's `SetCurrentHealth(0, 1)` makes it.
     paragon_core::world::creature::life::die_if_saved_dead(&mut f.game, id); // 0x006BEBA9
@@ -264,15 +274,26 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
             cd.ally_marker.show_as_ally_on_map = value;
         }
     }
-    // CCObject::LoadFromStruct (0x006993E7) resumes commands only when loading a saved game.
+    // The folded skill and talent headers (+0x70C, +0x728), each list where the struct has it (0x006BF309 to
+    // 0x006BF462), after the map marker.
+    paragon_core::world::creature::minimized_headers::load_minimized_headers(
+        f.game.world,
+        id,
+        minimized_skill_headers.as_deref(),
+        minimized_talent_headers.as_deref(),
+    );
+    // CCObject::LoadFromStruct (0x006993E7) resumes commands only when loading a saved game
+    // (`loadedFromSave` set, not during area-list swaps).
     if load == CreatureLoad::SavedGame {
-        crate::save::savecommand::restore_commands(
-            f.game.world,
-            id,
-            c.current_command.as_ref(),
-            &c.commands,
-            c.current_subactions.as_deref(),
-        );
+        if f.game.world.save_marks().loaded_from_save() {
+            crate::save::savecommand::restore_commands(
+                f.game.world,
+                id,
+                c.current_command.as_ref(),
+                &c.commands,
+                c.current_subactions.as_deref(),
+            );
+        }
         // Keep the template interval on import or if the field is absent (0x006BF4D3..0x006BF508).
         if let Some(interval) = c.heartbeat_interval
             && let Some(cd) = f.game.world.creature_mut(id)
@@ -292,13 +313,16 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
 
 fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
     // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
-    game.world.set_loaded_active(
-        id,
-        paragon_core::game::party::membership::load_from_struct_active(
-            c.active.unwrap_or(false),
-            c.follower_state.unwrap_or(0),
-        ),
+    // When SavegameObjectActive (16201) is absent, preserve the existing/template active flag
+    // (`CCObject::LoadFromStruct` 0x00698ED0 only updates active under `HasField`).
+    let current_active = game.world.activity(id).is_none_or(|a| a.active);
+    let active = paragon_core::game::party::membership::load_from_struct_active(
+        c.active.unwrap_or(current_active),
+        c.follower_state.unwrap_or(0),
     );
+    if c.active.is_some() || active != current_active {
+        game.world.set_loaded_active(id, active);
+    }
     // Each field read over the value the creature has, an absent one leaving it (`CCObject::LoadFromStruct` 0x00698ED0:
     // the position's default is the current one, the orientation and Plot under `HasField`, TeamID's default the
     // current; `CCCreature::LoadFromStruct` 0x006BE980: the group, plot giver, trackable, stealth and rank read with the
@@ -367,6 +391,7 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
                 strref.map(|r| r as i32),
             );
         }
+        let area = game.world.place(id).map_or(0, |p| p.area);
         if let Some(cd) = game.world.creature_mut(id) {
             cd.profile.importance = c.importance.unwrap_or(-1);
             cd.has_saved_stats = c.has_stats;
@@ -384,15 +409,14 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             if let Some(scaled) = c.items_scaled {
                 cd.items_scaled = scaled;
             }
-            // The roam centre and radius, each read where the save has it set (0x006BF530 to 0x006BF5D0).
+            // The roam centre and radius, each read independently where the save has it set
+            // (`CCCreature::LoadFromStruct` 0x006BE980: 0x006BF530 to 0x006BF5D0).
             if let Some(radius) = c.roam_radius {
                 cd.roam_radius = radius;
             }
-            if let Some(center) = c.roam_center
-                && cd.roam_radius > 0.0
-            {
+            if let Some(center) = c.roam_center {
                 cd.roam = Some(paragon_core::game::commands::Location {
-                    area: 0,
+                    area,
                     position: Vec3::from_array(center),
                     facing: 0.0,
                     orientation: None,
@@ -407,27 +431,32 @@ fn restore_properties(world: &mut World, id: u32, c: &SavedCreature) {
     // own (0x3FDE), the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its
     // follower state has built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats
     // keeps its template's own ones (core's `stats` none: the template's Combatant flag).
-    let elements = |stats: &[Stat]| -> Vec<paragon_core::world::properties::property::SavedProperty> {
+    // `CreaturePropertySimple::ReadFromSave` (0x0079D1E0) and `CreaturePropertyAttribute::ReadFromSave` (0x0079D200)
+    // pass the property's current base and modifier as defaults when a saved struct omits those fields.
+    let elements = |stats: &[Stat], offset: i32| -> Vec<paragon_core::world::properties::property::SavedProperty> {
         stats
             .iter()
-            .map(|s| paragon_core::world::properties::property::SavedProperty {
-                index: s.property,
-                base: s.base.unwrap_or(0.0),
-                modifier: s.modifier.unwrap_or(0.0),
-                current: s.current,
-                regen: s.regen,
-                combat_regen: s.combat_regen,
+            .map(|s| {
+                let prop_id = offset + s.property;
+                paragon_core::world::properties::property::SavedProperty {
+                    index: s.property,
+                    base: s
+                        .base
+                        .unwrap_or_else(|| world.property(id, prop_id, PropertyValue::Base)),
+                    modifier: s
+                        .modifier
+                        .unwrap_or_else(|| world.property(id, prop_id, PropertyValue::Modifier)),
+                    current: s.current,
+                    regen: s.regen,
+                    combat_regen: s.combat_regen,
+                }
             })
             .collect()
     };
-    let own = if c.has_stats { elements(&c.stats) } else { Vec::new() };
-    paragon_core::world::properties::save::load(
-        world,
-        id,
-        &own,
-        &elements(&c.heroic_stats),
-        &elements(&c.heroic_party_stats),
-    ); // CALL 0x0071EDE2
+    let own = if c.has_stats { elements(&c.stats, 0) } else { Vec::new() };
+    let heroic = elements(&c.heroic_stats, 1000);
+    let party = elements(&c.heroic_party_stats, 2000);
+    paragon_core::world::properties::save::load(world, id, &own, &heroic, &party); // CALL 0x0071EDE2
     // The saved modifiers hold the unconditional passives and not the conditional ones; the equipment's on-equips
     // below put those on for the hands (#303).
     if c.has_stats {

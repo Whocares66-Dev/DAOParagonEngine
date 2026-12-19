@@ -22,7 +22,7 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
                 restored_tag(template, tag),
                 c.position.unwrap_or_default(),
                 turn_of(c.orientation.unwrap_or(IDENTITY)),
-                c.active.unwrap_or(false),
+                c.active.unwrap_or(true),
                 SavedObject::Creature(Box::new(c.clone())),
             )
         }
@@ -57,7 +57,7 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
                     restored_tag(template, tag),
                     pos,
                     turn_of(p.orientation.unwrap_or(IDENTITY)),
-                    p.active.unwrap_or(false),
+                    p.active.unwrap_or(true),
                     SavedObject::Placeable(Box::new(p.clone())),
                 )
             }
@@ -79,7 +79,7 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
                     template.to_owned(),
                     restored_tag(template, tag),
                     s.position.unwrap_or_default(),
-                    Quat::IDENTITY,
+                    file.map_or(Quat::IDENTITY, |f| f.turn),
                     file.is_none_or(|f| f.active),
                     SavedObject::Store(Box::new(s.clone())),
                 )
@@ -140,7 +140,7 @@ fn saved_waypoint(s: &SavedWaypoint) -> Placed {
             tag,
             s.position.unwrap_or_default(),
             turn_of(s.orientation.unwrap_or(IDENTITY)),
-            s.active.unwrap_or(false),
+            s.active.unwrap_or(true),
             SavedObject::Waypoint(s.clone()),
         )
     }

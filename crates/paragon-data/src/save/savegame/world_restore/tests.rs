@@ -37,6 +37,9 @@ fn only_a_saved_game_resumes_the_heros_cast_and_heartbeat_and_skips_spawn() {
     };
     for load in [SavedGame, HeroImport] {
         let mut world = World::default();
+        if load == SavedGame {
+            world.save_marks_mut().mark_loaded_from_save();
+        }
         let hero = world.hero();
         world.creature_mut(hero).unwrap().heartbeat = Some(2.0);
         super::restore_hero(

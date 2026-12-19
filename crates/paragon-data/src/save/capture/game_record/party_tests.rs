@@ -65,6 +65,70 @@ fn approval_round_trips() {
     assert_eq!(approval::approval_records(&loaded), records);
 }
 
+/// A description is one `LocString` in a save, its string reference and the text of its own together (`CCParty::Load`
+/// 0x00637D50 reads it whole, CCParty.cpp:3014). The world's record holds the reference alone, so a capture gives no
+/// text; the game saved over the save it was loaded from shall keep each text beside the reference it came with, a
+/// literal's unset reference included, and shall keep none for a description a script has given another reference
+/// since (`ForScript_SetFollowerApprovalDescription` 0x00631290 replaces the whole string).
+#[test]
+fn an_approval_descriptions_own_text_is_kept_over_the_save_it_came_with() {
+    use paragon_formats::save::NO_STRREF;
+    let (mut world, ids) = party_world(&[("alistair", 1), ("sten", 2), ("wynne", 1)]);
+    let [kept, literal, replaced] = [ids[0], ids[1], ids[2]].map(|id| id as i32);
+    let record = |follower, description| approval::ApprovalRecord {
+        follower,
+        approval: 5,
+        description,
+    };
+    approval::restore_approval(
+        &mut world,
+        &[
+            record(ids[0], Some(555)),
+            record(ids[1], None),
+            record(ids[2], Some(371)),
+        ],
+    );
+    // The save the game is loaded from: the capture, with the texts a save alone can carry.
+    let mut base = captured(&world);
+    let party = base.party.as_mut().unwrap();
+    assert!(party.approval_desc_text.is_empty());
+    party.approval_desc_text = vec![
+        (kept, "Warm".to_owned()),
+        (literal, "Wary".to_owned()),
+        (replaced, "Cold".to_owned()),
+    ];
+    let base_bytes = base
+        .write_original(&paragon_formats::save::blank())
+        .expect("write .das")
+        .bytes;
+    let read = crate::savegame::parse(&base_bytes).expect("parse .das");
+    let read_party = read.party.as_ref().unwrap();
+    assert_eq!(
+        read_party.approval_desc,
+        [(kept, 555), (literal, NO_STRREF), (replaced, 371)]
+    );
+    assert_eq!(
+        read_party.approval_desc_text,
+        base.party.as_ref().unwrap().approval_desc_text
+    );
+
+    let mut loaded = restored_party(&read);
+    approval::for_script_set_follower_approval_description(&mut loaded, ids[2], 372);
+    let live = captured(&loaded);
+    assert!(live.party.as_ref().unwrap().approval_desc_text.is_empty());
+    let written = live.write_original(&base_bytes).expect("write over the base").bytes;
+    let again = crate::savegame::parse(&written).expect("parse the written save");
+    let again_party = again.party.as_ref().unwrap();
+    assert_eq!(
+        again_party.approval_desc,
+        [(kept, 555), (literal, NO_STRREF), (replaced, 372)]
+    );
+    assert_eq!(
+        again_party.approval_desc_text,
+        [(kept, "Warm".to_owned()), (literal, "Wary".to_owned())]
+    );
+}
+
 /// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a `.das` save
 /// and come back as they were: save, `.das`, load, save.
 #[test]
@@ -326,6 +390,44 @@ fn only_active_journal_entries_save_updated_and_the_offer() {
         assert!(!q.updated, "{}", q.resref);
         assert_eq!(q.offer_id, None, "{}", q.resref);
     }
+}
+
+/// Journal::WriteToSave (0x006ED770) writes each entry's title and text and the story text with SetTlkString, the
+/// string whole: a text of the string's own is captured beside its id and is in the save written from it.
+#[test]
+fn the_journal_saves_the_own_texts_of_its_strings() {
+    let (mut world, _) = party_world(&[]);
+    world.plots_mut().journal.in_progress = vec![journal::JournalEntry {
+        resref: "q".into(),
+        title_string: "own name".into(),
+        text: Some(4242),
+        text_string: "own text".into(),
+        ..Default::default()
+    }];
+    world.plots_mut().journal.story_text_string = "own story".into();
+    let strings = |c: &paragon_formats::save::SavedCampaign| {
+        let q = &c.journal_active[0];
+        (
+            q.title_string.clone(),
+            q.text,
+            q.text_string.clone(),
+            c.journal_story_text_string.clone(),
+        )
+    };
+    let expected = (
+        "own name".to_owned(),
+        Some(4242),
+        "own text".to_owned(),
+        "own story".to_owned(),
+    );
+    let save = captured(&world);
+    assert_eq!(strings(&save.campaign), expected);
+    let bytes = save
+        .write_original(&paragon_formats::save::blank())
+        .expect("write the journal")
+        .bytes;
+    let campaign = crate::savegame::parse(&bytes).expect("read the journal").campaign;
+    assert_eq!(strings(&campaign), expected);
 }
 
 /// Journal::WriteToSave (0x006ED770) writes the marked quest's resource name (empty

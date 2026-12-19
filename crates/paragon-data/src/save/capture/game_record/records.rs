@@ -87,6 +87,8 @@ pub(super) fn campaign_of(
         // EAX,[ESI+0x1a4] / PUSH 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the
         // marked resref (0x407E, 0x006EE2B6).
         journal_story_text: Some(journal.story_text),
+        // The same call writes the string whole: the text of its own goes with the id.
+        journal_story_text_string: journal.story_text_string.clone(),
         journal_conversations: journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
@@ -95,10 +97,13 @@ pub(super) fn campaign_of(
     }
 }
 
-pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
+/// The party's record. Its items, its money, its backpack's size and its recipes are the party's own `Inventory`
+/// (`CCParty::WriteToSave` 0x006343A0 reads `this->inventory` alone), whoever the hero is and whether or not the hero
+/// is in the pool: `_hero`, which the caller hands, is asked nothing.
+pub(super) fn party_of(world: &World, _hero: u32, live: Live<'_>) -> SavedParty {
     let plots = world.ecs().resource::<Plots>();
     let party_id = world.party();
-    let (plot_items, backpack) = partition_items_of(world, world.backpack(hero));
+    let (plot_items, backpack) = partition_items_of(world, world.backpack(party_id));
     // The party's own part, as `CCParty::WriteToSave` (0x006343A0) writes it.
     let written = paragon_core::game::party::membership::write_to_save(world);
     SavedParty {
@@ -112,7 +117,7 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
         backpack: Some(backpack),
         plot_items: Some(plot_items),
         money: Some(world.holdings(party_id).map_or(0, |p| p.purse.money)),
-        max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
+        max_items: Some(world.max_slots(party_id)), // CALL 0x007CA82B
         recipes: Some(world.party_recipes().to_vec()),
         selected: written.selected,
         leader: Some(written.leader),
@@ -126,6 +131,10 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
             .iter()
             .filter_map(|r| r.description.map(|d| (r.follower as i32, d)))
             .collect(),
+        // A description's own text is not the world's to give: its record holds the string reference alone
+        // (`ApprovalRecord::description`). The text a loaded save had is kept by the save's writer, beside the
+        // reference it came with, when this record is laid over that save.
+        approval_desc_text: Vec::new(),
         picker_gui_status: written.picker_gui_status,
         hold_positions: Some(written.hold_positions),
         run_in_drive_mode: Some(written.run),
@@ -156,5 +165,47 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
         unread_codex: plots.journal.codex.get_unread_codex_entry_names(),
         seen_lines: Some(written.seen_lines),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::party_of;
+    use crate::save::capture::game_record::object_tests::saved_item;
+    use crate::save::test_support::{AnyItem, party_area};
+    use paragon_core::game::items::saved::{Holding, restore_item};
+    use paragon_core::game::party::membership;
+    use paragon_core::math::Vec3;
+    use paragon_core::scripting::delivery::functions;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// `CCParty::WriteToSave` (0x006343A0) writes the party's own `Inventory`: with a hero who is not in the pool, and
+    /// so holds a backpack of their own, the record's backpack and its size are still the party object's, never the
+    /// hero's.
+    #[test]
+    fn party_of_writes_the_partys_inventory_with_the_hero_out_of_the_pool() {
+        /// The backpack sizes set, each unlike the other and unlike the constructor's 96.
+        const HEROS_SLOTS: i32 = 20;
+        const PARTYS_SLOTS: i32 = 70;
+
+        let (mut world, area) = party_area();
+        let party = world.party();
+        let hero = world.add(ObjectType::Creature, "outsider", "outsider", area, Vec3::ZERO);
+        assert!(!membership::in_pool(&world, hero));
+        let [own, shared] = {
+            let mut f = functions(&mut world);
+            f.game.tables = &AnyItem;
+            [(hero, "gen_im_own"), (party, "gen_im_shared")].map(|(holder, resref)| {
+                restore_item(&mut f.game, holder, &saved_item(0, resref, 1), Holding::Pack).unwrap()
+            })
+        };
+        assert_eq!(world.backpack(hero), [own]);
+        world.set_max_slots(hero, HEROS_SLOTS);
+        world.set_max_slots(party, PARTYS_SLOTS);
+
+        let saved = party_of(&world, hero, &|_, _| None);
+        let ids: Vec<Option<u32>> = saved.backpack.unwrap().iter().map(|i| i.id).collect();
+        assert_eq!(ids, [Some(shared)]);
+        assert_eq!(saved.max_items, Some(PARTYS_SLOTS));
     }
 }

@@ -43,8 +43,8 @@ fn gog_exe_extracts_49_keys_and_decrypts_encrypted_dlcs() {
         assert!(index.whole(uid), "expected {uid} to be wholly readable");
     }
 
-    // Verify `add_ins::records_with_profile(None, ...)` falls back to `__support/userdocs/AddIns.xml`
-    // and marks every wholly readable DLC as authorized.
+    // Verify `add_ins::records_with_profile(None, ...)` falls back to `__support/userdocs/AddIns.xml`, or where the
+    // install has none to each add-in's `manifest.xml`, and marks every wholly readable DLC as authorized.
     let records = add_ins::records_with_profile(None, &index, &game, |_| None).expect("userdocs add-in records");
     for uid in dlcs {
         let rec = records
@@ -54,9 +54,17 @@ fn gog_exe_extracts_49_keys_and_decrypts_encrypted_dlcs() {
         assert!(rec.authorized, "expected {uid} record to be authorized");
     }
 
-    // Verify `load_offers(None, ...)` falls back to `__support/userdocs/offers.xml`.
+    // Verify `load_offers(None, ...)` falls back to `__support/userdocs/offers.xml`. Only an install unpacked from
+    // GOG's offline installer holds that folder (`tools/unpack_dao.sh`); a GOG Galaxy install has none, and with no
+    // profile either there is no list to read, as for the exe (`OfferManager::LoadOffers` 0x004A3D40 reads the
+    // profile's offers.xml alone).
+    let bundled = game.join("__support").join("userdocs").join("offers.xml").is_file();
     let offers = add_ins::load_offers(None, &game, "en-us", |_| None, [',', '.'], |name| index.has(name));
-    assert!(!offers.is_empty(), "expected offers from __support/userdocs/offers.xml");
+    assert_eq!(
+        !offers.is_empty(),
+        bundled,
+        "expected offers exactly where the install has __support/userdocs/offers.xml"
+    );
 
     // Verify every encrypted V2.2 ERF across all `Addins/` has a matching key, and decrypt + parse
     // real `.ncs`, `.gda`/`.uti`/`.are`, and `.dds` entries through both `erf` and `Index::read`.

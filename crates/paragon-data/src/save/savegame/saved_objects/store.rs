@@ -1,6 +1,6 @@
 //! Store records adapted to core's store loader.
 
-use super::item_of;
+use super::item_of_in;
 use paragon_core::scripting::commands::Functions;
 use paragon_formats::save::SavedStore;
 
@@ -32,7 +32,7 @@ pub fn apply_store(
     if template.is_none() || f.game.world.store(id).is_none() {
         return false;
     }
-    let items: Vec<_> = items.iter().map(item_of).collect();
+    let items: Vec<_> = items.iter().map(|i| item_of_in(&f.game, i)).collect();
     let rows = |list: &[u32]| list.iter().map(|r| *r as i32).collect();
     let saved = paragon_core::game::store::load::SavedStore {
         event_script: event_script.as_deref().unwrap_or(""),

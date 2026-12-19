@@ -15,7 +15,7 @@ const ADD_INS_XML: &str = "AddIns.xml";
 /// The profile's settings folder (the `OPTIONS` alias, `userDir + L"Settings\\"`).
 const SETTINGS_FOLDER: &str = "Settings";
 /// The add-ins' folder under the profile and under the install (`ADDINS` and `BUILD_ADDINS`: L"AddIns\\").
-const ADD_INS_FOLDER: &str = "AddIns";
+pub(crate) const ADD_INS_FOLDER: &str = "AddIns";
 
 /// The characters `ToAddInRecord` (0x005F3AB0) trims from both ends of a text (`Trim(L"\t\n ")`).
 const TRIM: [char; 3] = ['\t', '\n', ' '];
@@ -89,11 +89,19 @@ pub(crate) fn prc(install: &paragon_assets::Index) -> std::sync::Arc<paragon_cor
     })
 }
 
+/// Part of `AddInsManager::WriteToSave` (0x005F03D0): enabled, authorized add-ins of `install` and their ten localized
+/// titles for a save's `SavegameAddinsList` (field 16006).
+pub fn saved_add_ins(install: &paragon_assets::Index) -> Vec<paragon_formats::save::SavedAddIn> {
+    paragon_core::save::worker::write_add_ins_to_save(&prc(install).add_ins)
+}
+
 /// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: paragon-assets'
 /// `add_in_records` of the items `add_in_items` finds (the profile's AddIns.xml, else Paragon's fallbacks), the same
 /// load the install index mounts from. Each item's folder is looked for under the profile's `AddIns\` and the
 /// install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in
-/// whole (`install.whole(uid)`), its release date made by `release_date`. None where no item is found.
+/// whole (`install.whole(uid)`), enabled or not: `AddParsedEntry` (0x005FA590) authorizes a record apart from its
+/// `enabled`, so one the player turns back on in the content manager is authorized already. Its release date is made
+/// by `release_date`. None where no item is found.
 pub fn records(
     install: &paragon_assets::Index,
     game: &Path,
@@ -110,6 +118,27 @@ pub fn records_with_profile(
     game: &Path,
     release_date: impl Fn(&str) -> Option<String>,
 ) -> Option<Vec<AddInRecord>> {
+    records_of_settings(
+        profile,
+        game,
+        release_date,
+        |uid| install.whole(uid),
+        |name| install.has(name),
+    )
+}
+
+/// The records of the settings as they are on disk now: the items `add_in_items` finds, each one's folder looked for
+/// under the profile's `AddIns\` and the install's, made records by paragon-assets' `add_in_records` with the
+/// caller's answers for what is authorized and which images are resources. The content manager writes an add-in's
+/// enabling to the profile's AddIns.xml at once, so this read is the manager's list as the player last left it,
+/// where an install index keeps the list of when it was built. None where no item is found.
+pub(crate) fn records_of_settings(
+    profile: Option<&Path>,
+    game: &Path,
+    release_date: impl Fn(&str) -> Option<String>,
+    authorized: impl Fn(&str) -> bool,
+    has_resource: impl Fn(&str) -> bool,
+) -> Option<Vec<AddInRecord>> {
     let items = paragon_assets::add_in_items(game, profile, &paragon_assets::language());
     if items.is_empty() {
         return None;
@@ -120,8 +149,8 @@ pub fn records_with_profile(
         &items,
         release_date,
         |uid| paragon_assets::find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid),
-        |uid| install.whole(uid),
-        |name| install.has(name),
+        authorized,
+        has_resource,
     ))
 }
 
@@ -525,6 +554,38 @@ mod tests {
         assert_eq!(recs.len(), 1);
         assert_eq!(recs[0].title, "From Profile");
         assert!(recs[0].authorized);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An add-in AddIns.xml has disabled, its files installed and readable, shall be a record that is disabled and
+    /// authorized: `AddParsedEntry` (0x005FA590) sets `authorized` whatever `enabled` is, so the content manager's
+    /// enabling of it needs no second authorization.
+    #[test]
+    fn add_parsed_entry_0x005fa590_authorizes_a_disabled_add_in() {
+        let root = std::env::temp_dir().join(format!("paragon-addins-disabled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+        let addin_dir = game.join("Addins/dao_test_y/module/data");
+        std::fs::create_dir_all(&addin_dir).unwrap();
+        std::fs::write(addin_dir.join("test.gda"), b"gda").unwrap();
+        std::fs::create_dir_all(profile.join("Settings")).unwrap();
+        std::fs::write(
+            profile.join("Settings/AddIns.xml"),
+            r#"<AddInsList>
+<AddInItem UID="DAO_TEST_Y" Name="Y" ExtendedModuleUID="" Priority="100" Enabled="0" Format="1" RequiresAuthorization="1">
+  <Title DefaultText="Disabled"/><Type>2</Type>
+</AddInItem>
+</AddInsList>"#,
+        )
+        .unwrap();
+
+        let install = paragon_assets::Index::build(&game, Some(&profile), None).unwrap();
+        let recs = records_with_profile(Some(&profile), &install, &game, |_| None).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert!(!recs[0].enabled);
+        assert!(recs[0].requires_authorization && recs[0].authorized);
 
         let _ = std::fs::remove_dir_all(&root);
     }

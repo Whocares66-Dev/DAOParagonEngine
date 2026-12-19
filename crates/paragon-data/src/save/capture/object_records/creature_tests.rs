@@ -383,3 +383,64 @@ fn audit_save_unchanged_template_script_is_not_an_override() {
         record.event_script
     );
 }
+
+#[test]
+fn simple_stats_omit_modifier_so_new_game_saves_emit_smpl() {
+    use paragon_core::world::properties::{PropertyValue, read_property_tables};
+
+    /// The table's rows: ids 0 to 11, the last the simple property stored. A property's id is its row's index in
+    /// properties.gda (`CreatureProperties::LoadDefinitions` 0x007964F0 makes one per row index, in the table's
+    /// order), so the table has a row for each id up to the last stored, each row's id its index as the game's are.
+    const ROWS: i32 = 12;
+    struct PropTables;
+    impl paragon_core::world::game::Data for PropTables {
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == paragon_core::tables::TABLE_PROPERTIES).then_some(ROWS)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == paragon_core::tables::TABLE_PROPERTIES && (0..ROWS).contains(&index)).then_some(index)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == paragon_core::tables::TABLE_PROPERTIES && column.eq_ignore_ascii_case("Type")).then(
+                || match row {
+                    1 => "ATTRIBUTE".into(),
+                    7 => "DEPLETABLE".into(),
+                    _ => "SIMPLE".into(),
+                },
+            )
+        }
+    }
+
+    let (mut world, _) = party_area();
+    read_property_tables(&mut world, &PropTables);
+    let hero = world.hero();
+    world.store_property(hero, 1, PropertyValue::Base, 15.0);
+    world.store_property(hero, 7, PropertyValue::Base, 100.0);
+    world.store_property(hero, 11, PropertyValue::Base, 3.0);
+
+    let record = creature_of(&world, hero, true, &|_, _| None).unwrap();
+    let find = |id: i32| record.stats.iter().find(|s| s.property == id).expect("stat");
+    assert_eq!(find(1).modifier, Some(0.0), "ATTRIBUTE writes Modifier");
+    assert_eq!(find(7).modifier, Some(0.0), "DEPLETABLE writes Modifier");
+    assert_eq!(
+        find(11).modifier,
+        None,
+        "SIMPLE omits Modifier so SMPL template is chosen"
+    );
+
+    // Verify new-game .das serialization preserves SMPL (modifier: None) without a base save.
+    let mut save = crate::save::test_support::hero_save();
+    save.hero = Some(record);
+    let reloaded = crate::save::test_support::through_das(&save);
+    let hero_stats = &reloaded.hero.unwrap().stats;
+    assert_eq!(
+        hero_stats.iter().find(|s| s.property == 11).unwrap().modifier,
+        None,
+        "SIMPLE stat round-trips as SMPL"
+    );
+    assert_eq!(
+        hero_stats.iter().find(|s| s.property == 1).unwrap().modifier,
+        Some(0.0),
+        "ATTRIBUTE stat round-trips as ATTR"
+    );
+}

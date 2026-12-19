@@ -9,12 +9,24 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
 use paragon_formats::save::{SavedPlaceable, Source};
 
+#[cfg(test)]
 pub(in crate::save::capture) fn placeable_of(
     world: &World,
     id: u32,
     o: &Object,
     place: &Place,
     live: Live<'_>,
+) -> SavedPlaceable {
+    placeable_of_with_commands(world, id, o, place, live, true)
+}
+
+pub(in crate::save::capture) fn placeable_of_with_commands(
+    world: &World,
+    id: u32,
+    o: &Object,
+    place: &Place,
+    live: Live<'_>,
+    save_commands: bool,
 ) -> SavedPlaceable {
     // The model for `.das` writing, from the placeable's records (the constructor's where
     // none is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's
@@ -26,7 +38,11 @@ pub(in crate::save::capture) fn placeable_of(
     let standing = world.standing(id).unwrap_or(&default_standing);
     let (position, orientation) = object_pose(world, id, o, place);
     let state = world.script_state(id);
-    let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
+    let (commands, current_command, current_subactions) = if save_commands {
+        crate::save::savecommand::commands_of(world, id, live)
+    } else {
+        (Vec::new(), None, None)
+    };
     SavedPlaceable {
         plot_giver: Some(standing.map_marker.plot_giver),
         id: Some(id),

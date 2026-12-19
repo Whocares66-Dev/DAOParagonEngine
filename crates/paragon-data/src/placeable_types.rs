@@ -47,15 +47,21 @@ pub fn blend_tree_of(install: &Index, appearance: i32) -> Option<String> {
     type_text(install, appearance, "BlendTree")
 }
 
-/// The animation of cell [from][to] of a state controller table, core's
-/// [`paragon_core::world::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are
-/// named by its rows' labels, in row order.
+/// The animation of cell `[from][to]` of a state controller table (`PlaceableStateTable::PlaceableStateTable`
+/// 0x00A3BBB0, core's [`paragon_core::world::doors::get_transition_animation`] 0x00A3BA80): rows are indexed by
+/// position `0..row_count` and transition columns sit at `to + 2`, regardless of row `ID` or `Label` strings.
 pub fn animation_of(install: &Index, controller: &str, from: i32, to: i32) -> Option<i32> {
-    let table = format!("{controller}.gda");
-    let count = i32::try_from(install.table_rows(&table).ok()?.len()).ok()?;
+    let name = format!("{}.gda", controller.to_ascii_lowercase());
+    let table = paragon_assets::GdaTables::of(install).file(install, &name)?;
+    let count = i32::try_from(table.row_count()).ok()?;
     paragon_core::world::doors::get_transition_animation(count, from, to, |from, to| {
-        let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
-        Some(install.table_cell(&table, from, &column).ok()?.number()? as i32)
+        let (row, col) = (usize::try_from(from).ok()?, usize::try_from(to).ok()? + 2);
+        let value = match table.cell(row, col) {
+            Some(paragon_formats::gda::Cell::Int(v)) => v as i32,
+            Some(paragon_formats::gda::Cell::Float(v)) => v as i32,
+            _ => 0,
+        };
+        Some(value)
     })
 }
 

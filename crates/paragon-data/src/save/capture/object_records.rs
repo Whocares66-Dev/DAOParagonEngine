@@ -12,10 +12,12 @@ mod placeables;
 #[cfg(test)]
 mod record_tests;
 
-pub(super) use creatures::creature_of;
 pub(crate) use creatures::quickslots_of;
+pub(super) use creatures::{creature_of, creature_of_with_commands};
 pub(super) use items::{items_of, partition_items_of, store_of};
+#[cfg(test)]
 pub(super) use placeables::placeable_of;
+pub(super) use placeables::placeable_of_with_commands;
 
 use paragon_core::world::World;
 use paragon_core::world::state::death_effect::Deaths;
@@ -63,6 +65,9 @@ pub(super) fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'
         completed: e.completed,
         title: e.title,
         text: e.text,
+        // Each string whole, the text of its own beside its id (`SetTlkString` of the entry's title and description).
+        title_string: e.title_string.clone(),
+        text_string: e.text_string.clone(),
         updated: w.updated.unwrap_or(false),
         area: (!e.area.is_empty()).then(|| e.area.clone()),
         offer_id: w.offer_id.filter(|s| !s.is_empty()).map(str::to_owned),

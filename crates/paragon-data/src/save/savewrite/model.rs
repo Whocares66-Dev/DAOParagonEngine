@@ -38,10 +38,10 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// directly on [`SavedCreature::looping_animation`] (populated by `LoopingNow`, #571).
 ///
 /// Left of `CCObject::SaveToStruct` (0x00697EE0):
-/// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
-///   state's task (+0x70, which `GameModeLoadingState::Begin` 0x006C50B0 zeroes) is 0: a save's objects are written by
-///   `GameModeLoading::Worker` (0x006C6520) under its tasks 2 to 5, never 0.
 /// - A pending deactivation on a trigger or a waypoint: +0x421 is set by a move or an animation, which neither has.
+///
+/// The branch that writes no commands and a blank action queue when `SaveMarks::writing()` is false (0x006982F7 to
+/// 0x0069834D) is handled by `area_record::area_of_with_commands` during area-list swaps (`leave_areas`).
 pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
     if let Some(hero) = &mut save.hero {
         creature_quirks(hero, deactivating);

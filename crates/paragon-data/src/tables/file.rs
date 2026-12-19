@@ -1,6 +1,5 @@
 //! Shared table files and their row ID indexes.
 
-use super::Cell;
 use paragon_assets::{GdaTables, Index};
 use paragon_formats::{ascii_lowercase, gda};
 use std::collections::HashMap;
@@ -53,22 +52,6 @@ impl File {
 
     pub(super) fn row(&self, id: i32) -> Option<usize> {
         self.table.find_row(id)
-    }
-
-    pub(crate) fn columns(&self) -> &[gda::Column] {
-        self.table.columns()
-    }
-
-    /// Select a few cells as a whole-row read would, using the first readable cell of each hash.
-    pub(crate) fn row_cells<const N: usize>(&self, id: i32, columns: &[u32; N]) -> Option<[Option<Cell>; N]> {
-        let row = self.row(id)?;
-        Some(columns.map(|hash| {
-            self.columns()
-                .iter()
-                .enumerate()
-                .filter(|(_, column)| column.hash == hash)
-                .find_map(|(at, _)| self.table.cell(row, at).map(Cell::from))
-        }))
     }
 }
 

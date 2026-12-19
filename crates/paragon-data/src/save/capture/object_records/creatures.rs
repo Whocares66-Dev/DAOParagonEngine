@@ -9,12 +9,20 @@ use paragon_core::world::World;
 use paragon_formats::save::{Quickslot, SavedAppearance, SavedCreature, SavedItem, Stat};
 
 /// A save element as the record keeps it: what the property's `WriteToSave` wrote (core's
-/// `world::properties::save::write_to_save`), its index the list's.
-fn stat_of(saved: paragon_core::world::properties::property::SavedProperty) -> Stat {
+/// `world::properties::save::write_to_save`), its index the list's. Simple properties omit `Modifier` so new-game
+/// saves write `SMPL` rather than `ATTR`.
+fn stat_of(
+    world: &World,
+    owner: u32,
+    offset: i32,
+    saved: paragon_core::world::properties::property::SavedProperty,
+) -> Stat {
+    let modifier =
+        paragon_core::save::worker::property_has_modifier(world, owner, offset + saved.index).then_some(saved.modifier);
     Stat {
         property: saved.index,
         base: Some(saved.base),
-        modifier: Some(saved.modifier),
+        modifier,
         current: saved.current,
         regen: saved.regen,
         combat_regen: saved.combat_regen,
@@ -41,6 +49,16 @@ pub(in crate::save::capture) fn creature_of(
     hero: bool,
     live: Live<'_>,
 ) -> Option<SavedCreature> {
+    creature_of_with_commands(world, id, hero, live, true)
+}
+
+pub(in crate::save::capture) fn creature_of_with_commands(
+    world: &World,
+    id: u32,
+    hero: bool,
+    live: Live<'_>,
+    save_commands: bool,
+) -> Option<SavedCreature> {
     use paragon_core::game::party::{follower_info, membership};
 
     let o = world.get(id)?;
@@ -54,6 +72,8 @@ pub(in crate::save::capture) fn creature_of(
     let effects = world.effects(id)?;
     let abilities = world.abilities(id)?;
     let own_properties = world.properties(id)?;
+    let headers = world.minimized_headers(id);
+    let modules = world.module_history(id);
 
     let set = c.gear.active_weapon_set;
     let equipment: Vec<SavedItem> = held
@@ -69,7 +89,11 @@ pub(in crate::save::capture) fn creature_of(
     } else {
         partition_items_of(world, &held.inventory)
     };
-    let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
+    let (commands, current_command, current_subactions) = if save_commands {
+        crate::save::savecommand::commands_of(world, id, live)
+    } else {
+        (Vec::new(), None, None)
+    };
     let [talents, spells, skills] = paragon_core::game::abilities::lists::saved_lists(abilities);
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
@@ -84,8 +108,8 @@ pub(in crate::save::capture) fn creature_of(
         )
     });
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
-    let stats_of = |list: Vec<paragon_core::world::properties::property::SavedProperty>| -> Vec<Stat> {
-        list.into_iter().map(stat_of).collect()
+    let stats_of = |offset: i32, list: Vec<paragon_core::world::properties::property::SavedProperty>| -> Vec<Stat> {
+        list.into_iter().map(|s| stat_of(world, id, offset, s)).collect()
     };
     let (position, orientation) = object_pose(world, id, o, place);
     let appearance_kind = (appearance > 0).then_some(appearance);
@@ -123,9 +147,10 @@ pub(in crate::save::capture) fn creature_of(
         treasure_category: Some(c.profile.treasure_category),
         can_change_equipment: Some(c.gear.can_change_equipment),
         show_as_ally_on_map: Some(c.ally_marker.show_as_ally_on_map),
-        // The UI does not edit these lists. keep_party_creature retains them by saved object ID.
-        minimized_skill_headers: None,
-        minimized_talent_headers: None,
+        // The folded headers (+0x70C, +0x728), each list resized to the creature's and filled in its order (0x006B2C72
+        // to 0x006B2E02); a creature that has folded none writes both empty.
+        minimized_skill_headers: Some(headers.map_or_default(|h| h.skills.clone())),
+        minimized_talent_headers: Some(headers.map_or_default(|h| h.talents.clone())),
         items_scaled: Some(c.items_scaled),
         can_level_up: Some(0),
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
@@ -155,17 +180,19 @@ pub(in crate::save::capture) fn creature_of(
         skills,
         // In the order switched on, as the exe keeps and saves them.
         modal_abilities: c.modal.clone(),
-        stats: stats_of(properties.own),
-        heroic_stats: stats_of(properties.heroic),
+        stats: stats_of(0, properties.own),
+        heroic_stats: stats_of(1000, properties.heroic),
         // The party-wide properties (ids 2000 and up, SavegameHeroicPartyStatList 16352): the hero's record's alone.
-        heroic_party_stats: stats_of(properties.party),
+        heroic_party_stats: stats_of(2000, properties.party),
         quickslots: super::quickslots_of(world, id),
         has_quickbar: quickbar.is_some(),
         current_quickbar: Some(quickbar.map_or(0, |q| q.current)),
         quickbar_locked: Some(quickbar.is_some_and(|q| q.locked)),
         auto_level_up: Some(quickbar.map_or(0, |q| q.auto_level_up)),
-        module_names: Some(String::new()),
-        module_overrides: Some(String::new()),
+        // The module list (0x3FD3) and the override list (0x3FD4) as the creature stores them; the module being played
+        // is added where the save is written (`savewrite::metadata`, `SaveQuickbars` 0x0062B1E0).
+        module_names: Some(modules.map_or_default(|m| m.names.clone())),
+        module_overrides: Some(modules.map_or_default(|m| m.overrides.clone())),
         appearance: SavedAppearance {
             kind: appearance_kind,
             gender: Some(c.identity.gender),
@@ -210,8 +237,9 @@ pub(in crate::save::capture) fn creature_of(
         current_command,
         current_subactions,
         tactics: crate::save::savecommand::tactics_of(world, id),
-        // The portrait camera rides along as the save had it (the kept records'); one no save gave is the constructed.
-        portrait: Some(paragon_formats::save::SavedPortrait::CONSTRUCTED),
+        // The portrait record (+0x598), all seven floats as the creature holds them (0x006B2AE1 to 0x006B2C11): what a
+        // load, an import or character creation gave it, the constructor's for one nothing has written.
+        portrait: paragon_core::world::creature::portrait::saved_portrait(world, id),
         // The next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn creature's clip
         // set's, out of the world this reads: laid over the record by [`super::LoopingNow`].
         looping_animation: None,

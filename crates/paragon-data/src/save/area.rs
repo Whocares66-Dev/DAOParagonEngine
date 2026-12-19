@@ -270,8 +270,8 @@ impl From<&paragon_assets::AreaObject> for Placed {
 
 /// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag
 /// read to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's
-/// ReadFields at 0x006C0745, a placeable's at 0x007503C9), so an instance with none keeps the tag its template's load
-/// gave. A template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
+/// ReadFields at 0x006C0745, a placeable's at 0x007503C9, a store's at 0x007EBDD0), so an instance with none keeps the
+/// tag its template's load gave. A template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
 fn placed_over_template(install: &Index, o: &paragon_assets::AreaObject, extension: &str) -> Placed {
     let mut placed = Placed::from(o);
     if o.tag.is_empty() && !o.template.is_empty() {
@@ -280,6 +280,7 @@ fn placed_over_template(install: &Index, o: &paragon_assets::AreaObject, extensi
             let file = Template::parse(&bytes).ok()?;
             match extension {
                 "utc" => file.creature().tag(),
+                "utm" => file.store().tag(),
                 _ => file.placeable().tag(),
             }
         });
@@ -288,6 +289,16 @@ fn placed_over_template(install: &Index, o: &paragon_assets::AreaObject, extensi
         }
     }
     placed
+}
+
+/// A trigger placed from an `.are` struct: `CCTrigger::ReadFields` (0x007993C0) reads `"Tag"` with default `""` and
+/// unconditionally calls `CCObject::SetTag` (0x00696590), so an empty `.are` `Tag` stays empty rather than falling
+/// back to the `.utt` template or `TemplateResRef`.
+fn trigger_placed(o: &paragon_assets::AreaObject) -> Placed {
+    Placed {
+        tag: o.tag.clone(),
+        ..Placed::from(o)
+    }
 }
 
 impl Area {
@@ -333,12 +344,16 @@ impl Area {
                 .collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
             stages: area.stages.iter().map(Placed::from).collect(),
-            stores: area.stores.iter().map(Placed::from).collect(),
+            stores: area
+                .stores
+                .iter()
+                .map(|o| placed_over_template(install, o, "utm")) // call 0x007EBDD0
+                .collect(),
             triggers: area
                 .triggers
                 .iter()
                 .map(|t| Trigger {
-                    placed: Placed::from(&t.object),
+                    placed: trigger_placed(&t.object),
                     kind: t.kind,
                     class: paragon_core::world::area::trigger_type_of(t.kind),
                     script: t.script.clone(),
@@ -602,5 +617,102 @@ mod tests {
         };
         assert!(creature("lite_mage_harrith").contains(&("interaction.interactive", 0)));
         assert!(creature("arl110cr_hannah").contains(&("creature.profile.treasure_category", 1)));
+    }
+
+    fn minimal_gff3_with_tag(file_type: [u8; 8], tag: &str) -> Vec<u8> {
+        let mut out = file_type.to_vec();
+        let mut field_data = Vec::new();
+        field_data.extend_from_slice(&(tag.len() as u32).to_le_bytes());
+        field_data.extend_from_slice(tag.as_bytes());
+        let label = *b"Tag\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let structs_off: u32 = 56;
+        let fields_off: u32 = structs_off + 12;
+        let labels_off: u32 = fields_off + 12;
+        let data_off: u32 = labels_off + 16;
+        let end_off: u32 = data_off + field_data.len() as u32;
+        for w in [
+            structs_off,
+            1,
+            fields_off,
+            1,
+            labels_off,
+            1,
+            data_off,
+            field_data.len() as u32,
+            end_off,
+            0,
+            end_off,
+            0,
+            // struct 0: id, field_index=0, field_count=1
+            u32::MAX,
+            0,
+            1,
+            // field 0: CExoString (type 10), label 0, data offset 0
+            10,
+            0,
+            0,
+        ] {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out.extend_from_slice(&label);
+        out.extend_from_slice(&field_data);
+        out
+    }
+
+    fn bare_area_object(template: &str, tag: &str) -> paragon_assets::AreaObject {
+        paragon_assets::AreaObject {
+            template: template.into(),
+            tag: tag.into(),
+            at: [0.0; 3],
+            turn: [0.0, 0.0, 0.0, 1.0],
+            active: true,
+            importance: 0,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            state: 0,
+            rooms: (-1, -1),
+            weapons_drawn: false,
+            map_note: None,
+            fields: Default::default(),
+            reactions: Default::default(),
+            store: None,
+        }
+    }
+
+    /// `Store::ReadFields` (0x007EBDD0) delegates to `CCObject::ReadFields` (0x0069AAD0), so a store instance
+    /// whose `.are` `Tag` is empty keeps its `.utm` template's `Tag` rather than falling back to `TemplateResRef`.
+    #[test]
+    fn store_with_empty_area_tag_falls_back_to_utm_template_tag() {
+        let game = std::env::temp_dir().join(format!("paragon-area-store-tag-{}", std::process::id()));
+        let index = Index::build(&game, None, None).unwrap();
+        index.add_virtual_file(
+            "test",
+            "merchant_resref.utm",
+            minimal_gff3_with_tag(*b"UTM V3.2", "merchant_template_tag"),
+        );
+
+        let empty_tag = bare_area_object("merchant_resref", "");
+        assert_eq!(
+            placed_over_template(&index, &empty_tag, "utm").tag,
+            "merchant_template_tag"
+        );
+
+        let explicit_tag = bare_area_object("merchant_resref", "override_store_tag");
+        assert_eq!(
+            placed_over_template(&index, &explicit_tag, "utm").tag,
+            "override_store_tag"
+        );
+    }
+
+    /// `CCTrigger::ReadFields` (0x007993C0) reads `"Tag"` with default `""` and calls `CCObject::SetTag`
+    /// unconditionally, so a trigger keeps the `.are` struct's verbatim `Tag` instead of `TemplateResRef`.
+    #[test]
+    fn trigger_with_empty_area_tag_keeps_empty_tag() {
+        let empty_tag = bare_area_object("trig_template", "");
+        assert_eq!(trigger_placed(&empty_tag).tag, "");
+
+        let explicit_tag = bare_area_object("trig_template", "trig_override");
+        assert_eq!(trigger_placed(&explicit_tag).tag, "trig_override");
     }
 }

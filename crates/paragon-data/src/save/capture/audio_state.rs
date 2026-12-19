@@ -77,10 +77,11 @@ pub struct AudioNow {
     triggers: Vec<AudioTrigger>,
 }
 
-/// The area's own sound objects as the save writes them (0x007C2970), each over its object in the script world
-/// (`objects`, the area's load's, in the list's order), which is what the scripts' sound commands change: its id and
-/// its Active flag (core's `Sound::active`). One with no such object is written as the list holds it.
-fn own_sounds_of(
+/// A list of sound objects, the area's own or a sounds region's, as the save writes them (0x007C2970), each over its
+/// object in the script world (`objects`, the area's load's, in the list's order), which is what the scripts' sound
+/// commands change: its id and its Active flag (core's `Sound::active`). One with no such object is written as the list
+/// holds it.
+fn sounds_over_objects(
     sound_of_id: impl Fn(u32) -> Option<bool>,
     list: &[paragon_assets::AreaSound],
     objects: &[u32],
@@ -100,8 +101,13 @@ fn own_sounds_of(
 }
 
 impl AudioNow {
-    /// An area's audio, with what the ambience holds of it and its own sound objects as the script world holds them
-    /// (`objects`, `KeptArea::sounds`). A music region is the script world's (the trigger's own record).
+    /// An area's audio, with what the ambience holds of it and its sound objects as the script world holds them
+    /// (`objects`, `KeptArea::sounds`): the area's own list's, then each sounds region's in the triggers' order, as the
+    /// area's load made them (`CCTriggerAudioVolume::SetLocation` 0x0079B7D0 adds a region's sound objects to the area,
+    /// `CCSoundObject::AddToArea` 0x007C3110, so a script's `ActivateSoundByTag` reaches them as it does the area's
+    /// own). A region's sounds are written over their objects whether the ambience holds the area or not: an area of
+    /// the list that is not shown has no ambience, and its regions' sounds are its load's with the ids and the Active
+    /// flags the script world holds. A music region is the script world's (the trigger's own record).
     pub fn of_area(
         shown: &crate::save::area::Area,
         ambience: Option<AmbienceSnapshot>,
@@ -109,6 +115,8 @@ impl AudioNow {
         objects: &[u32],
     ) -> Self {
         let made = ambience;
+        // Where the next sounds region's objects begin among `objects`: past the area's own.
+        let mut region_objects = shown.sounds.len();
         let triggers = shown
             .triggers
             .iter()
@@ -116,12 +124,20 @@ impl AudioNow {
             .filter(|(_, t)| matches!(t.kind, 3 | 4))
             .map(|(i, t)| {
                 let at = t.placed.at;
-                let sounds = match &made {
+                let list = match &made {
                     Some((_, regions)) => regions
                         .iter()
                         .find(|(r, _)| *r == i)
-                        .map_or_default(|(_, l)| l.iter().map(sound_of).collect()),
-                    None => t.sounds.iter().map(sound_of).collect(),
+                        .map_or_default(|(_, l)| l.as_slice()),
+                    None => t.sounds.as_slice(),
+                };
+                let sounds = if t.kind == paragon_core::world::area::SOUNDS_REGION {
+                    let end = region_objects + t.sounds.len();
+                    let ids = objects.get(region_objects..end).unwrap_or_default();
+                    region_objects = end;
+                    sounds_over_objects(&active, list, ids)
+                } else {
+                    list.iter().map(sound_of).collect()
                 };
                 AudioTrigger {
                     kind: t.kind,
@@ -140,8 +156,8 @@ impl AudioNow {
         Self {
             tag: shown.tag.clone(),
             unsaved: shown.saved_id.is_none(),
-            sounds: made.map(|(own, _)| own_sounds_of(&active, &own, objects)),
-            own_sounds: own_sounds_of(active, &shown.sounds, objects),
+            sounds: made.map(|(own, _)| sounds_over_objects(&active, &own, objects)),
+            own_sounds: sounds_over_objects(active, &shown.sounds, objects),
             triggers,
         }
     }
@@ -533,6 +549,70 @@ mod tests {
         assert_eq!(t.reverb.as_deref(), Some("cave"));
         let tags: Vec<&str> = t.sounds.iter().map(|s| s.tag.as_str()).collect();
         assert_eq!(tags, ["first", "second"]);
+    }
+
+    /// A sounds region's sound objects are objects of the area (`CCTriggerAudioVolume::SetLocation` 0x0079B7D0,
+    /// `CCSoundObject::AddToArea` 0x007C3110), so a script's `ActivateSoundByTag` reaches them, and the region's list
+    /// (`WriteSoundListToSave` 0x00799B90) writes each as its object stands. For an area of the list that is not shown
+    /// (no ambience) and for the one shown alike, each region's sounds take the ids and the Active flags of their
+    /// objects, which follow the area's own in the triggers' order; a region whose objects the script world lacks is
+    /// written as its list holds it.
+    #[test]
+    fn a_sounds_regions_sounds_are_saved_as_their_objects_in_the_script_world_stand() {
+        /// The script world's ids: the area's own sound, then the two regions' sounds in the triggers' order.
+        const OWN: u32 = 100;
+        const FIRST_REGION: [u32; 2] = [200, 201];
+        const SECOND_REGION: [u32; 1] = [300];
+
+        let sound = |tag: &str| paragon_assets::AreaSound {
+            tag: tag.into(),
+            active: true,
+            ..Default::default()
+        };
+        let mut area = audio_area();
+        area.triggers[0].sounds = vec![sound("first_a"), sound("first_b")];
+        // A second sounds region past the music region, which holds no sound objects.
+        let mut second = audio_area().triggers.remove(0);
+        second.placed.tag = "second_region".into();
+        second.placed.at = glam::Vec3::new(50.0, 10.0, 0.0);
+        second.sounds = vec![sound("second_a")];
+        area.triggers.push(second);
+        // A script switched the first region's second sound and the second region's sound off.
+        let active = |id: u32| match id {
+            OWN | 200 => Some(true),
+            201 | 300 => Some(false),
+            _ => None,
+        };
+        let saved_regions = |ambience: Option<AmbienceSnapshot>, objects: &[u32]| {
+            let mut saved = SavedArea {
+                tag: "tst100ar_audio".into(),
+                ..Default::default()
+            };
+            AudioNow::of_area(&area, ambience, active, objects).apply(&mut saved);
+            saved
+                .triggers
+                .iter()
+                .filter(|t| t.kind == "TRAV")
+                .map(|t| t.sounds.iter().map(|s| (s.id, s.active)).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let objects: Vec<u32> = [OWN].into_iter().chain(FIRST_REGION).chain(SECOND_REGION).collect();
+        let stood = [vec![(200, true), (201, false)], vec![(300, false)]];
+        assert_eq!(saved_regions(None, &objects), stood, "an area not shown");
+        let ambience = (
+            area.sounds.clone(),
+            vec![
+                (0, area.triggers[0].sounds.clone()),
+                (2, area.triggers[2].sounds.clone()),
+            ],
+        );
+        assert_eq!(saved_regions(Some(ambience), &objects), stood, "the area shown");
+        // The first region's objects alone: the second region's sound is its list's.
+        assert_eq!(
+            saved_regions(None, &objects[..3]),
+            [vec![(200, true), (201, false)], vec![(0, true)]],
+            "a region with no objects"
+        );
     }
 
     /// A region with no sound objects resizes the list to 0 and writes nothing into it (0x00799BC9 skips the loop).

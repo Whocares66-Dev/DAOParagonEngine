@@ -109,10 +109,10 @@ fn keep_placeable(p: &mut SavedPlaceable, b: &SavedPlaceable) {
 
 pub(super) fn keep_game_records(save: &mut Save, base: &Save) {
     if let (Some(h), Some(bh)) = (&mut save.hero, &base.hero) {
-        keep_party_creature(h, bh);
+        keep_creature(h, bh);
     }
     if let (Some(p), Some(bp)) = (&mut save.party, &base.party) {
-        keep_by_id(&mut p.pool, &bp.pool, |c| c.id, keep_party_creature);
+        keep_by_id(&mut p.pool, &bp.pool, |c| c.id, keep_creature);
     }
     let entry = &mut save.campaign;
     let before = &base.campaign;
@@ -120,18 +120,6 @@ pub(super) fn keep_game_records(save: &mut Save, base: &Save) {
         keep_near(&mut entry.entry_position, before.entry_position);
         keep_near(&mut entry.entry_orientation, before.entry_orientation);
     }
-}
-
-fn keep_party_creature(c: &mut SavedCreature, b: &SavedCreature) {
-    keep_creature(c, b);
-    // An imported creature's module history stands as the file had it.
-    c.module_names.clone_from(&b.module_names);
-    c.module_overrides.clone_from(&b.module_overrides);
-    c.minimized_skill_headers.clone_from(&b.minimized_skill_headers);
-    c.minimized_talent_headers.clone_from(&b.minimized_talent_headers);
-    // All seven fields can be unset. ApplySavedPortraitSettings (0x006ADA50)
-    // then leaves the camera from the portrait table in effect.
-    c.portrait = b.portrait;
 }
 
 pub(super) fn keep_area_poses(a: &mut SavedArea, b: &SavedArea) {

@@ -66,6 +66,7 @@ fn creature_loaded(saved: SavedCreature) -> (World, u32) {
 /// the caller would: (world, creature).
 fn creature_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedCreature) -> (World, u32) {
     let (mut world, id, _) = creature_in_area();
+    world.save_marks_mut().mark_loaded_from_save();
     before(&mut world, id);
     apply_creature(&mut functions(&mut world), id, &saved);
     (world, id)
@@ -1142,4 +1143,205 @@ fn audit_save_item_adapter_distinguishes_absent_material_and_zero_cost() {
         ..Default::default()
     });
     assert_eq!((saved.material, saved.base_cost), (None, Some(0)));
+}
+
+#[test]
+fn area_list_swap_without_loaded_from_save_skips_commands_but_keeps_heartbeat() {
+    use paragon_core::game::commands::WAIT;
+    use paragon_formats::save::{SavedCommand, SavedSubaction, SavedTrigger};
+
+    let wait_cmd = SavedCommand {
+        kind: WAIT as u8,
+        ..Default::default()
+    };
+    let step = SavedSubaction {
+        kind: 5,
+        length_ms: 1000,
+        ..Default::default()
+    };
+    let saved_creature = SavedCreature {
+        heartbeat_interval: Some(3.5),
+        commands: vec![wait_cmd.clone()],
+        current_command: Some(wait_cmd.clone()),
+        current_subactions: Some(vec![step.clone()]),
+        ..Default::default()
+    };
+    let saved_placeable = SavedPlaceable {
+        active: Some(true),
+        commands: vec![wait_cmd.clone()],
+        current_command: Some(wait_cmd.clone()),
+        current_subactions: Some(vec![step.clone()]),
+        ..Default::default()
+    };
+    let saved_trigger = SavedTrigger {
+        active: Some(true),
+        commands: vec![wait_cmd.clone()],
+        current_command: Some(wait_cmd),
+        current_subactions: Some(vec![step]),
+        ..Default::default()
+    };
+
+    for loaded_from_save in [false, true] {
+        let (mut world, creature, area) = creature_in_area();
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, paragon_core::math::Vec3::ZERO);
+        let trigger = world.add(ObjectType::Trigger, "t", "t", area, paragon_core::math::Vec3::ZERO);
+        if loaded_from_save {
+            world.save_marks_mut().mark_loaded_from_save();
+        }
+        {
+            let mut f = functions(&mut world);
+            apply_creature(&mut f, creature, &saved_creature);
+            apply_placeable(&mut f, placeable, &saved_placeable, None);
+            apply_saved(
+                &mut f,
+                trigger,
+                &SavedObject::Trigger(Box::new(saved_trigger.clone())),
+                None,
+            );
+        }
+        assert_eq!(
+            world.creature(creature).unwrap().heartbeat,
+            Some(3.5),
+            "heartbeat restores regardless of loaded_from_save"
+        );
+        for id in [creature, placeable, trigger] {
+            let (queue, current, steps) = crate::save::savecommand::commands_of(&world, id, &|_, _| None);
+            if loaded_from_save {
+                assert_eq!(queue.len(), 1, "id {id} restores queued commands on save load");
+                assert!(current.is_some(), "id {id} restores current command on save load");
+                assert!(steps.is_some(), "id {id} restores sub-actions on save load");
+            } else {
+                assert!(queue.is_empty(), "id {id} skips queued commands on area-list swap");
+                assert!(current.is_none(), "id {id} skips current command on area-list swap");
+                assert!(steps.is_none(), "id {id} skips sub-actions on area-list swap");
+            }
+        }
+    }
+}
+
+#[test]
+fn absent_active_field_preserves_existing_active_state() {
+    for initial in [true, false] {
+        let (mut world, creature, area) = creature_in_area();
+        let trigger = world.add(ObjectType::Trigger, "t", "t", area, paragon_core::math::Vec3::ZERO);
+        let waypoint = world.add(ObjectType::Waypoint, "w", "w", area, paragon_core::math::Vec3::ZERO);
+        for id in [creature, trigger, waypoint] {
+            world.activity_mut(id).unwrap().active = initial;
+        }
+        {
+            let mut f = functions(&mut world);
+            apply_creature(&mut f, creature, &SavedCreature::default());
+            apply_saved(&mut f, trigger, &SavedObject::Trigger(Box::default()), None);
+            apply_saved(&mut f, waypoint, &SavedObject::Waypoint(SavedWaypoint::default()), None);
+        }
+        for id in [creature, trigger, waypoint] {
+            assert_eq!(
+                world.activity(id).unwrap().active,
+                initial,
+                "absent active keeps {initial} on id {id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn roam_center_restores_even_when_roam_radius_is_zero_or_negative() {
+    for radius in [0.0_f32, -2.0_f32, 5.0_f32] {
+        let (mut world, id, area) = creature_in_area();
+        let saved = SavedCreature {
+            roam_radius: Some(radius),
+            roam_center: Some([12.0, -4.5, 1.25]),
+            ..Default::default()
+        };
+        apply_creature(&mut functions(&mut world), id, &saved);
+        let cd = world.creature(id).unwrap();
+        assert_eq!(cd.roam_radius, radius);
+        let roam = cd.roam.expect("roam center restored");
+        assert_eq!(roam.area, area);
+        assert_eq!(roam.position, paragon_core::math::Vec3::new(12.0, -4.5, 1.25));
+    }
+}
+
+#[test]
+fn missing_stat_base_or_modifier_preserves_existing_values() {
+    use paragon_core::world::properties::PropertyValue;
+    use paragon_formats::save::Stat;
+
+    let (world, id) = creature_loaded_over(
+        |w, c| {
+            w.store_property(c, 1, PropertyValue::Base, 14.0);
+            w.store_property(c, 1, PropertyValue::Modifier, 3.0);
+            w.store_property(c, 2, PropertyValue::Base, 12.0);
+            w.store_property(c, 2, PropertyValue::Modifier, 5.0);
+        },
+        SavedCreature {
+            has_stats: true,
+            stats: vec![
+                Stat {
+                    property: 1,
+                    base: Some(18.0),
+                    modifier: None,
+                    ..Default::default()
+                },
+                Stat {
+                    property: 2,
+                    base: None,
+                    modifier: Some(9.0),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    assert_eq!(world.property(id, 1, PropertyValue::Base), 18.0);
+    assert_eq!(world.property(id, 1, PropertyValue::Modifier), 3.0);
+    assert_eq!(world.property(id, 2, PropertyValue::Base), 12.0);
+    assert_eq!(world.property(id, 2, PropertyValue::Modifier), 9.0);
+}
+
+#[test]
+fn partial_saved_item_preserves_uti_template_defaults() {
+    struct CustomItem;
+    impl paragon_core::world::game::Data for CustomItem {
+        fn item_template(&self, resref: &str) -> Option<paragon_core::game::items::ItemTemplate> {
+            resref
+                .eq_ignore_ascii_case("relic_amulet")
+                .then(|| paragon_core::game::items::ItemTemplate {
+                    tag: "relic_amulet".into(),
+                    stack: 5,
+                    cost: 750,
+                    droppable: true,
+                    stealable: true,
+                    plot: true,
+                    ability: 4200,
+                    crafting_recipe: 77,
+                    ..Default::default()
+                })
+        }
+    }
+
+    let (mut world, owner, _) = creature_in_area();
+    let partial = SavedItem {
+        id: Some(9001),
+        template: Some("relic_amulet".into()),
+        ..Default::default()
+    };
+    {
+        let mut f = functions(&mut world);
+        f.game.tables = &CustomItem;
+        restore_item(
+            &mut f.game,
+            owner,
+            &partial,
+            paragon_core::game::items::saved::Holding::Pack,
+        );
+    }
+    let item = world.item(9001).expect("restored item");
+    assert_eq!(item.stack, 5);
+    assert_eq!(item.value, 750);
+    assert!(item.droppable);
+    assert!(item.stealable);
+    assert!(item.plot);
+    assert_eq!(item.ability, 4200);
+    assert_eq!(item.props.crafting_recipe, 77);
 }

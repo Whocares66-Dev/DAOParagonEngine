@@ -100,6 +100,9 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         completed: q.completed,
         title: q.title.filter(|&s| s != NO_STRREF),
         text: q.text.filter(|&s| s != NO_STRREF),
+        // Each `LocString` whole (`GetTlkString`): the text of its own beside its string reference.
+        title_string: q.title_string.clone(),
+        text_string: q.text_string.clone(),
         updated: q.updated,
         area: q.area.clone().unwrap_or_default(),
         offer_id: q.offer_id.clone().unwrap_or_default(),
@@ -125,6 +128,7 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         destinations: save.campaign.plot_destinations.clone(),
         conversations: save.campaign.journal_conversations.clone(),
         story_text: save.campaign.journal_story_text.unwrap_or(NO_STRREF),
+        story_text_string: save.campaign.journal_story_text_string.clone(),
         active_quest: save.campaign.journal_marked.clone(),
     };
     {

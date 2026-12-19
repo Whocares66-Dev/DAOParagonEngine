@@ -101,7 +101,8 @@ pub(super) fn read_party(f: &mut Functions<'_>, save: &Save) {
         f.game.world.conversation_state_mut().lines_spoken.clone_from(seen);
     }
     // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one
-    // copy.
+    // copy. A description's own text (`approval_desc_text`) has no place in the world's record, which holds the
+    // string reference alone; the save's writer keeps it when the game is saved over this save.
     let approvals: Vec<paragon_core::game::party::approval::ApprovalRecord> = saved_party
         .approval
         .iter()

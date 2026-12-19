@@ -1,7 +1,7 @@
 //! An area's record for a save.
 
 use crate::save::capture::object_records::{
-    creature_of, effects_of, is_active, object_pose, placeable_of, saved_event_script,
+    creature_of_with_commands, effects_of, is_active, object_pose, placeable_of_with_commands, saved_event_script,
     script_variable_table_write_to_save, store_of,
 };
 use crate::save::savecommand::Live;
@@ -15,6 +15,19 @@ use paragon_formats::save::{SavedArea, SavedTrigger, SavedWaypoint};
 /// the engine's writer 0x00683C80 writes it, when `fixtures` are this area's, the audio host's fields laid over by
 /// [`AudioNow`]; else the triggers go without their shapes and the earlier struct's audio is carried ([`keep_audio`]).
 pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures, live: Live<'_>) -> Option<SavedArea> {
+    area_of_with_commands(world, area, fixtures, live, true)
+}
+
+/// Like [`area_of`], controlling whether object commands and current action queues are saved
+/// (`CCObject::SaveToStruct` 0x00697EE0 writes them only when `SaveMarks::writing()` is set, writing empty lists and
+/// blank queues during area-list swaps).
+pub fn area_of_with_commands(
+    world: &World,
+    area: u32,
+    fixtures: &crate::save::area::Fixtures,
+    live: Live<'_>,
+    save_commands: bool,
+) -> Option<SavedArea> {
     let a = world.get(area)?;
     let travelling = paragon_core::game::party::membership::travelling(world);
     let whole = fixtures.areas.contains(&area);
@@ -52,15 +65,24 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
             continue;
         }
         match o.kind {
-            ObjectType::Creature => out.creatures.extend(creature_of(world, id, false, live)),
-            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o, place, live)),
+            ObjectType::Creature => {
+                out.creatures
+                    .extend(creature_of_with_commands(world, id, false, live, save_commands));
+            }
+            ObjectType::Placeable => {
+                out.placeables
+                    .push(placeable_of_with_commands(world, id, o, place, live, save_commands));
+            }
             ObjectType::Trigger => {
                 let Some(state) = world.script_state(id) else {
                     continue;
                 };
                 let (position, orientation) = object_pose(world, id, o, place);
-                let (commands, current_command, current_subactions) =
-                    crate::save::savecommand::commands_of(world, id, live);
+                let (commands, current_command, current_subactions) = if save_commands {
+                    crate::save::savecommand::commands_of(world, id, live)
+                } else {
+                    (Vec::new(), None, None)
+                };
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
                 let (detect_check, disarm_check, music) = match world.trigger(id).map(|t| &t.class) {
                     Some(TriggerClass::Trap(trap)) => (Some(trap.checks.detection), Some(trap.checks.disarm), None),
@@ -311,5 +333,50 @@ mod tests {
             None,
         );
         assert_eq!(checks(&fresh, fresh_id), made);
+    }
+
+    /// `area_of_with_commands(..., false)` omits command queues and current action queues on creatures, placeables,
+    /// and triggers, matching `CCObject::SaveToStruct` (0x00697EE0) when `saveStep == 0` during area-list swaps.
+    #[test]
+    fn area_of_with_commands_false_omits_commands_on_all_object_kinds() {
+        use paragon_core::game::commands::{CommandData, WAIT};
+
+        let (mut world, area) = bare_area();
+        let creature = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let trigger = world.add(ObjectType::Trigger, "trig", "trig", area, Vec3::ZERO);
+        for id in [creature, placeable, trigger] {
+            for ms in [1000, 2000] {
+                world.add_command(
+                    id,
+                    CommandData {
+                        kind: WAIT,
+                        ints: vec![ms],
+                        ..CommandData::default()
+                    },
+                );
+            }
+            world.start_next(id, &paragon_core::game::NoTables);
+        }
+
+        let fixtures = crate::save::area::Fixtures::default();
+        let with_cmds = area_of_with_commands(&world, area, &fixtures, &|_, _| None, true).unwrap();
+        assert!(!with_cmds.creatures[0].commands.is_empty());
+        assert!(with_cmds.creatures[0].current_command.is_some());
+        assert!(!with_cmds.placeables[0].commands.is_empty());
+        assert!(with_cmds.placeables[0].current_command.is_some());
+        assert!(!with_cmds.triggers[0].commands.is_empty());
+        assert!(with_cmds.triggers[0].current_command.is_some());
+
+        let without_cmds = area_of_with_commands(&world, area, &fixtures, &|_, _| None, false).unwrap();
+        assert!(without_cmds.creatures[0].commands.is_empty());
+        assert!(without_cmds.creatures[0].current_command.is_none());
+        assert!(without_cmds.creatures[0].current_subactions.is_none());
+        assert!(without_cmds.placeables[0].commands.is_empty());
+        assert!(without_cmds.placeables[0].current_command.is_none());
+        assert!(without_cmds.placeables[0].current_subactions.is_none());
+        assert!(without_cmds.triggers[0].commands.is_empty());
+        assert!(without_cmds.triggers[0].current_command.is_none());
+        assert!(without_cmds.triggers[0].current_subactions.is_none());
     }
 }

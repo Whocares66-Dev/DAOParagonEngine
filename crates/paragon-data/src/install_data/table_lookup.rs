@@ -64,12 +64,17 @@ impl ScriptTable<'_> {
         }
     }
 
+    /// The id of the row at an index, as GetM2DARowIdFromRowIndex (0x006543B0) asks the table for it: the cell of its
+    /// `ID` column in that row (`GetIntByRowIndex(index, 0x66FBC936)`). A table file finds the column by its hash
+    /// wherever it stands (`G2DA::GetIntByRowIndex` 0x004ECD50 over `FindColumn` 0x004ED160) and answers nothing where
+    /// it has none, so the script's -1 stays; that cell is not the one its rows are found by, which is always the
+    /// first (`G2DA::FindRow` 0x004ED250). A worksheet's `ID` is its first column, its merged rows' ids.
     pub(super) fn row_id(&self, tables: &GdaTables, install: &Index, index: usize) -> Option<i32> {
         match self {
             Self::Worksheet(id) => tables::with_worksheet_in(tables, install, *id, |merged| {
                 merged.rows().get(index).map(|row| row.id)
             }),
-            Self::File(file) => file.int(index, 0),
+            Self::File(file) => file.int(index, file.find_column(gda::ID)?),
         }
     }
 }
@@ -108,9 +113,43 @@ mod tests {
         let data = InstallData::new(&index, None);
         assert_eq!(data.m2da_int(-1, "ID", 7, "probe"), Some(42));
         assert_eq!(data.m2da_int(-1, "ID", 42, "probe"), None);
-        assert_eq!(data.m2da_row_id(-1, 0, "probe"), Some(7));
-        assert_eq!(data.m2da_row_id(-1, 0, " \tPROBE "), Some(7));
+        // GetM2DARowIdFromRowIndex (0x006543B0) reads the ID column's cell of the row (`G2DA::GetIntByRowIndex`
+        // 0x004ECD50), the second here, not the first cell the row is found by.
+        assert_eq!(data.m2da_row_id(-1, 0, "probe"), Some(42));
+        assert_eq!(data.m2da_row_id(-1, 0, " \tPROBE "), Some(42));
+        assert_eq!(data.m2da_row_id(-1, 1, "probe"), None, "past the rows");
         assert!(data.script_table(-1, "probe.gda").is_none());
+    }
+
+    /// A table file with no `ID` column answers no row id (`FindColumn` 0x004ED160 answers -1 and
+    /// `G2DA::GetIntByRowIndex` 0x004ECD50 false, so GetM2DARowIdFromRowIndex 0x006543B0 pushes its -1), though its
+    /// rows are counted and found by their first cell as ever.
+    #[test]
+    fn a_table_file_without_an_id_column_answers_no_row_id() {
+        use paragon_formats::gff4::Type;
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let mut w = Writer::new("G2DA", "V0.2");
+        let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
+        let rows = w.add_template("rows", &[F::scalar(10005, Type::S32), F::scalar(10006, Type::S32)]);
+        let fields = [
+            F::of_struct(10002, cols, gff4::LIST),
+            F::of_struct(10003, rows, gff4::LIST),
+        ];
+        let root = w.root("gtop", &fields);
+        let columns = w.structs(root, 10002, 2);
+        w.u32(columns[0], 10001, gda::hash("Key"));
+        w.u32(columns[1], 10001, gda::hash("Value"));
+        let row = w.structs(root, 10003, 1)[0];
+        w.i32(row, 10005, 7);
+        w.i32(row, 10006, 42);
+        let game = std::env::temp_dir().join("proof_no_id_column");
+        let index = Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "keyed.gda", w.save());
+        let data = InstallData::new(&index, None);
+        assert_eq!(data.m2da_rows(-1, "keyed"), Some(1));
+        assert_eq!(data.m2da_int(-1, "Value", 7, "keyed"), Some(42));
+        assert_eq!(data.m2da_row_id(-1, 0, "keyed"), None);
     }
 
     #[test]

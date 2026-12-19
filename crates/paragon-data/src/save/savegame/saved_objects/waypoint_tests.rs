@@ -52,6 +52,47 @@ fn loaded_waypoints_keep_their_tag_and_optional_note() {
     }
 }
 
+/// CCWayPoint::Load (0x007C4520) sets the note's string whole and SaveToStruct (0x007C3C30) writes it whole: a text of
+/// the note's own is kept beside its string reference, and alone where the note has none, through a load and a save.
+/// An area's note after it, a talk-table string, replaces the string whole.
+#[test]
+fn load_0x007c4520_a_notes_own_text_is_kept_with_its_string_reference() {
+    let unset = paragon_formats::save::NO_STRREF;
+    for (text, kept_text) in [(Some(1234), Some(1234)), (None, None), (Some(unset), None)] {
+        let map_note = paragon_formats::save::SavedMapNote {
+            text,
+            text_string: "Old Camp".into(),
+            ..note(true)
+        };
+        let (mut world, id) = waypoint_loaded(SavedWaypoint {
+            id: Some(300),
+            tag: Some("wp".into()),
+            map_note: Some(map_note.clone()),
+            ..Default::default()
+        });
+        let n = &world.waypoint(id).unwrap().map_note;
+        assert_eq!(
+            (n.text, n.text_string.as_str()),
+            (kept_text.map(|t: u32| t as i32), "Old Camp")
+        );
+        assert_eq!(
+            crate::save::map_notes::saved_map_note_of(world.waypoint(id)),
+            Some(paragon_formats::save::SavedMapNote {
+                text: kept_text,
+                ..map_note
+            })
+        );
+        let of_the_area = paragon_assets::MapNote {
+            enabled: true,
+            kind: 4,
+            text: 77,
+        };
+        crate::save::map_notes::set_map_note(world.waypoint_mut(id), Some(of_the_area));
+        let n = &world.waypoint(id).unwrap().map_note;
+        assert_eq!((n.text, n.text_string.as_str()), (Some(77), ""));
+    }
+}
+
 /// SaveToStruct (0x007C3C30) writes +0x440, +0x444, +0x448 and the text, Load reads them back: a note a script
 /// disabled comes back disabled after a save and a load.
 #[test]

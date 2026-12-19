@@ -24,7 +24,7 @@ pub(in crate::save) fn saved_trigger(s: &SavedTrigger) -> Trigger {
             tag,
             pos,
             turn_of(s.orientation.unwrap_or(IDENTITY)),
-            s.active.unwrap_or(false),
+            s.active.unwrap_or(true),
             SavedObject::Trigger(Box::new(s.clone())),
         ),
         kind,
@@ -73,7 +73,9 @@ pub(super) fn overlay_older_triggers(file: &mut Vec<Trigger>, saved: &[SavedTrig
                     || s.tag.as_deref().unwrap_or("").eq_ignore_ascii_case(&t.placed.tag))
         }) {
             taken[i] = true;
-            t.placed.active = s.active.unwrap_or(false);
+            if let Some(active) = s.active {
+                t.placed.active = active;
+            }
             t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
             overlay_audio_trigger(t, s);
             true
