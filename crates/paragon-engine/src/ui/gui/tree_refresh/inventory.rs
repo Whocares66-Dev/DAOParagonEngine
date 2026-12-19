@@ -23,6 +23,7 @@ pub(super) struct InventoryCache {
     store: Option<(u32, u64)>,
     container: Option<(u32, u64)>,
     upgrade: Option<u64>,
+    object_items: Option<u64>,
 }
 
 impl InventoryCache {
@@ -33,6 +34,7 @@ impl InventoryCache {
         self.store = None;
         self.container = None;
         self.upgrade = None;
+        self.object_items = None;
     }
 }
 
@@ -223,6 +225,24 @@ pub(super) fn refresh(
     } else {
         cache.upgrade = None;
         tree.upgrade = None;
+    }
+
+    // `ActionPicker.as` reads `Objects.<itemId>.Name` and `Objects.<itemId>.Icon` for the item IDs
+    // `ListTacticItems` (`PartyTactics::ListItems` 0x007AF6C0) returns from the party inventory.
+    if tree.full_screens.base() == Screen::Tactics && !fake {
+        let tactic_item_ids = w.backpack(w.party()).iter().copied().filter(|&id| {
+            w.item(id)
+                .is_some_and(|d| d.ability != 0 && paragon_core::game::items::can_use::has_item_ability(d.ability))
+        });
+        let sig = list_fingerprint(w, tactic_item_ids.clone(), hero, 0, 0, recipes, talks_gen);
+        if cache.object_items != Some(sig) {
+            tree.object_items.clear();
+            tree.object_items.extend(tactic_item_ids.filter_map(&mut view));
+            cache.object_items = Some(sig);
+        }
+    } else {
+        cache.object_items = None;
+        tree.object_items.clear();
     }
     tree.money = if fake {
         50_425
@@ -508,4 +528,32 @@ fn cached_lists_follow_items_sort_screens_and_store_identity() {
     let upgrade = tree.upgrade.as_ref().unwrap();
     let upgrade_ids: Vec<u32> = upgrade.backpack.iter().map(|i| i.id).collect();
     assert_eq!(upgrade_ids, [a, b]);
+
+    // While `Screen::Tactics` is the base screen, `tree.object_items` publishes party inventory items that have an
+    // ability (excluding `NO_ITEM_ABILITY` and 0) for `Objects.<itemId>.Name` / `.Icon`, and clears when Tactics closes.
+    assert!(tree.object_items.is_empty());
+    let potion = w.add(ObjectType::Item, "potion", "", party, default());
+    let mut potion_data = ItemData::of(&default());
+    potion_data.owner = party;
+    potion_data.ability = 9001;
+    w.insert_part(potion, potion_data);
+    let zero_ability = w.add(ObjectType::Item, "zero_ability", "", party, default());
+    let mut zero_data = ItemData::of(&default());
+    zero_data.owner = party;
+    zero_data.ability = 0;
+    w.insert_part(zero_ability, zero_data);
+    w.holdings_mut(party).unwrap().inventory.extend([potion, zero_ability]);
+
+    tree.full_screens.show_only(Screen::Tactics);
+    update(&mut tree, &w, false);
+    assert_eq!(tree.object_items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![potion]);
+    assert_eq!(tree.get(&format!("Objects.{potion}.Name")).as_deref(), Some("potion"));
+    // Cache hit leaves existing views intact.
+    tree.object_items[0].name.clear();
+    update(&mut tree, &w, false);
+    assert!(tree.object_items[0].name.is_empty());
+    // Closing Tactics clears `object_items`.
+    tree.full_screens.pop_all();
+    update(&mut tree, &w, false);
+    assert!(tree.object_items.is_empty());
 }

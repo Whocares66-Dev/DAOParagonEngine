@@ -152,6 +152,7 @@ pub(super) fn refresh(
                 .entry(kind)
                 .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, kind))
         });
+        sync_minimized_headers(&mut member.minimized_headers, w.minimized_headers(id));
         member.quickbar_locked = w.interface().quickbars.get(&id).is_some_and(|b| b.locked);
         member.id = id;
         replace_text(&mut member.name, names.resolve(&o.name));
@@ -205,12 +206,16 @@ pub(super) fn refresh(
                 if member.effects != source.effects {
                     member.effects.clone_from(&source.effects);
                 }
+                if member.minimized_headers != source.minimized_headers {
+                    member.minimized_headers.clone_from(&source.minimized_headers);
+                }
                 Some(())
             } else {
                 let o = w.get(id)?;
                 member.id = id;
                 replace_text(&mut member.name, names.resolve(&o.name));
                 member.can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
+                sync_minimized_headers(&mut member.minimized_headers, w.minimized_headers(id));
                 Some(())
             }
         });
@@ -279,6 +284,7 @@ pub(super) fn refresh(
         }));
     tree.picker_status = w.interface().party_picker;
     tree.hold = w.party_state().hold;
+    tree.auto_level_default = w.party_state().auto_level_default;
     tree.quickbar_locked = w.party_state().quickbar_locked;
     tree.quickbar_expand = w.party_state().quickbar_expand;
     tree.map_zoom = w.interface().map_zoom;
@@ -321,4 +327,18 @@ fn publish_name(names: &mut Vec<(u32, String)>, count: &mut usize, id: u32, text
         names.push((id, text.to_owned()));
     }
     *count += 1;
+}
+
+fn sync_minimized_headers(
+    dst: &mut paragon_core::world::creature::minimized_headers::MinimizedHeaders,
+    src: Option<&paragon_core::world::creature::minimized_headers::MinimizedHeaders>,
+) {
+    match src {
+        Some(headers) if *dst != *headers => dst.clone_from(headers),
+        None => {
+            dst.skills.clear();
+            dst.talents.clear();
+        }
+        _ => {}
+    }
 }

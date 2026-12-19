@@ -684,3 +684,27 @@ fn objects_path_resolves_all_creatures_formats_attributes_and_rejects_unknown_id
     assert_eq!(t.get("Objects.82.IsInParty").as_deref(), Some("0"));
     assert_eq!(t.get("Objects.82.Name").as_deref(), Some("Sten"));
 }
+
+/// `CClientExoApp::Initialize` (0x005DB7F0) registers `Objects` over every `CGameObject`, `CCObject::CCObject`
+/// registers `Name`, and `CCItem::RegisterDataTree` (0x007546F0) registers `Icon`: `ActionPicker.as` reads
+/// `Objects.<itemId>.Name` and `Objects.<itemId>.Icon` for items listed by `ListTacticItems`.
+#[test]
+fn objects_path_resolves_tactic_item_name_and_icon() {
+    use crate::gui::views::ItemView;
+
+    let mut t = Tree::default();
+    assert_eq!(t.get("Objects.501.Name"), None);
+    assert_eq!(t.get("Objects.501.Icon"), None);
+
+    t.object_items.push(ItemView {
+        id: 501,
+        name: "Lesser Health Poultice".into(),
+        icon: "ico_potion_hp_small".into(),
+        ..ItemView::default()
+    });
+
+    assert_eq!(t.get("Objects.501.Name").as_deref(), Some("Lesser Health Poultice"));
+    assert_eq!(t.get("Objects.501.Icon").as_deref(), Some("ico_potion_hp_small"));
+    assert_eq!(t.get("Objects.501.NoSuchField"), None);
+    assert_eq!(t.get("Objects.502.Name"), None);
+}

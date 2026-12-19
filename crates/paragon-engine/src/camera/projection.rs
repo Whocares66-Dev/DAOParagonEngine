@@ -11,9 +11,12 @@
 //!   the frustum corners (0x00A25D77) and the screen ray (0x00A263C5); the area's camera only (the portraits' and the
 //!   paperdoll's have it off). 1.0 in a window and at the native mode; (display w/h) / (back buffer w/h) in a
 //!   fullscreen mode the display stretches, when that is over 5 per cent from 1 and `DisableAspectRatioCorrection`
-//!   is 0. Paragon has no stretched fullscreen, so [`PixelAspect`] is 1.0 and the camera's projection is Bevy's own;
-//!   the factor is applied where Paragon casts the game's pick, and the tree culler (which reads the plain aspect,
-//!   0x00A24404) needs none.
+//!   is 0. [`update_pixel_aspect`] maintains [`PixelAspect`] from the primary monitor desktop mode
+//!   ([`DesktopDisplaySize`]), the primary window's mode and physical size, and
+//!   `VideoOptions.DisableAspectRatioCorrection`; [`apply_pixel_aspect`] multiplies only the area camera's
+//!   `PerspectiveProjection::aspect_ratio` after Bevy's `camera_system` and before frustum updates, and
+//!   [`cursor_segment`] applies it once over the viewport's plain aspect. The tree culler (which reads the plain
+//!   aspect, 0x00A24404) needs none.
 //! - **The pick is a segment** (`SceneCamera::ScreenPointToRay` 0x00537870, thunk of `UnprojectScreenPoint`
 //!   0x00A262D0): a pixel to `nx = 2x / w - 1`, `ny = 1 - 2y / h`, the near point at `(nx, ny)` scaled by `d tan(fov /
 //!   2)` (x also by the aspect and the factor) at `d` = the near plane, z = -d, and the far one likewise at the far
@@ -25,6 +28,6 @@ mod screen;
 #[cfg(test)]
 mod tests;
 
-pub use clip::{AREA_FAR, SceneClip, SplitBlend, apply_clip, frame_update_split_blend};
-pub use screen::{PixelAspect, Segment, cursor_segment};
-pub(crate) use screen::{is_object_on_screen, project_to_screen};
+pub use clip::{AREA_FAR, SceneClip, SplitBlend, apply_clip, apply_pixel_aspect, frame_update_split_blend};
+pub use screen::{AspectCorrectionOption, DesktopDisplaySize, PixelAspect, Segment, cursor_segment};
+pub(crate) use screen::{capture_desktop_display_size, is_object_on_screen, project_to_screen, update_pixel_aspect};

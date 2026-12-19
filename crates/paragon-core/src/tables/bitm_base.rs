@@ -79,4 +79,26 @@ table! { bitm_base = 6 {
     wield_model_overlay: Text "WieldModelOverlay", absent "";
     /// `SetSoundMaterials` 0x006A0910 uses -1 for a weapon without a sound material (0x006A0BF3).
     inv_sound_type: Int "InvSoundType" 0x7E0505A1, absent -1;
+    /// Fallback model loaded by `CCItem::LoadModel` (0x007539B0) when the item's variation model fails to load;
+    /// empty where absent.
+    default_model: Text "DefaultModel" 0xE7779C8C, absent "";
 } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Tables;
+
+    /// `CCItem::LoadModel` (`0x007539B0`) reads `bitm_base.DefaultModel` (`0xE7779C8C`) when the item's variation
+    /// model fails to load, skipping the fallback when absent or empty.
+    #[test]
+    fn default_model_reads_column_0xe7779c8c_and_defaults_to_empty() {
+        assert_eq!(crate::tables::column_hash("DefaultModel"), 0xE777_9C8C);
+        let tables = Tables {
+            strings: &[(ID, "DefaultModel", 2, "w_lsw_fallback")],
+            ..Tables::NONE
+        };
+        assert_eq!(default_model(&tables, 2), "w_lsw_fallback");
+        assert_eq!(default_model(&tables, 99), "");
+    }
+}

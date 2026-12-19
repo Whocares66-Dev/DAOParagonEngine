@@ -79,7 +79,7 @@ impl World {
         match old {
             GameMode::Dialog => self.dialogue_mode_leave(host),
             GameMode::Cutscene => self.cutscene_mode_leave(host),
-            GameMode::Gui => self.gui_mode_leave(),
+            GameMode::Gui => self.gui_mode_leave(host),
             GameMode::CharGen => self.char_gen_mode_leave(),
             _ => {}
         }
@@ -217,14 +217,14 @@ impl World {
     }
 
     /// `GameModeGUI::Leave` (0x007188C0), in order: the input mode let go (the host's input groups); every full-screen
-    /// screen popped where +0x95 still stands (`PopAllFullScreens`, told the host's screens as
-    /// [`crate::gui::PopAllFullScreens`], which it carries out before the frame's screens are read); `GameMode::Leave`;
-    /// the tutorials off where there is a module (`TutorialControl::SetEnabled(0)`); the game unpaused where it is
-    /// paused and was not when the mode was entered (`SetPaused(0, 0)` at 0x007189A4).
-    fn gui_mode_leave(&mut self) {
+    /// screen popped synchronously where +0x95 still stands (`DragonAgeGUISystem::PopAllFullScreens` 0x0060F240 via
+    /// [`FrameHost::leave_gui`], before the next mode's enter); `GameMode::Leave`; the tutorials off where there is a
+    /// module (`TutorialControl::SetEnabled(0)`); the game unpaused where it is paused and was not when the mode was
+    /// entered (`SetPaused(0, 0)` at 0x007189A4).
+    fn gui_mode_leave(&mut self, host: &mut dyn FrameHost) {
         if self.mode_states().gui.pop_full_screens_on_leave {
-            self.tell(crate::gui::PopAllFullScreens);
             self.interface_mut().full_screen_panel = false;
+            host.leave_gui(self);
         }
         if self.get(self.module()).is_some() {
             self.interface_mut().tutorials.enabled = false;

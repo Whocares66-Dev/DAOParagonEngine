@@ -13,6 +13,14 @@ use paragon_data::tables::Tables;
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
 const CONTROLS_GROUP: i32 = 2;
 
+/// Host half of `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60, `CClientOptions.cpp:968-970`):
+/// commits the options via `SaveToDragonAgeIni` and queues `KeyEdit::Save` for `SaveGroupToIni`'s `group == 2`
+/// `Input::SaveKeyBindings` (`CClientOptions.cpp:308-309`).
+fn commit_options(tree: &mut paragon_core::gui::tree::Tree, options_file: Option<&std::path::Path>) {
+    crate::ui::options::commit_message_to(&mut tree.options, options_file);
+    tree.key_edits.push(KeyEdit::Save);
+}
+
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
@@ -49,9 +57,7 @@ pub(crate) fn message_with_options(
         "ClientOptions.CommitOptions" => {
             let mut t = tree.lock();
             let t = &mut *t;
-            crate::ui::options::commit_message_to(&mut t.options, options_file);
-            // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
-            t.key_edits.push(KeyEdit::Save);
+            commit_options(t, options_file);
             if let Some(world) = world {
                 let in_combat = world.game_mode_controller().mode() == paragon_core::gui::GameMode::Combat;
                 if let Some(mut registry) = world
@@ -428,10 +434,7 @@ pub fn alt_enter(
             "Alt+Enter: full screen {}",
             t.options.number("VideoOptions.FullScreen") != 0.0
         );
-        crate::ui::options::commit_message_to(
-            &mut t.options,
-            settings.as_ref().and_then(|s| s.options_file.as_deref()),
-        );
+        commit_options(&mut t, settings.as_ref().and_then(|s| s.options_file.as_deref()));
     }
 }
 
@@ -600,6 +603,49 @@ mod tests {
         for (case, held, let_go) in cases {
             assert!(!alt_enter_released(&keys(held, let_go)), "{case}");
         }
+    }
+
+    /// `PlatformWin32::OnWindowMessage` (0x00414970, `PlatformWin32.cpp:715-722`) sends `CommitOptionsMessage`
+    /// (`CClientOptions::HandleMessage` 0x005E6B60, `CClientOptions.cpp:308-309,968-970`), which saves both
+    /// `DragonAge.ini` and key bindings (`KeyEdit::Save`).
+    #[test]
+    fn alt_enter_commits_options_and_queues_key_bindings_save() {
+        let dir = std::env::temp_dir().join(format!("paragon-alt-enter-commit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let options_file = dir.join("DragonAge.ini");
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.options = Options::from_texts(Some("[VideoOptions]\nFullScreen=0\n"), None);
+            t.options.backup();
+        }
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::AltLeft);
+        keys.press(KeyCode::Enter);
+        keys.clear();
+        keys.release(KeyCode::Enter);
+
+        let mut app = App::new();
+        app.insert_resource(keys)
+            .insert_resource(tree.clone())
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(options_file.clone()),
+                ..default()
+            })
+            .add_systems(Update, alt_enter);
+        app.update();
+
+        {
+            let mut t = tree.lock();
+            assert_eq!(t.options.number("VideoOptions.FullScreen"), 1.0);
+            assert_eq!(t.options.revert(), 0, "committed fullscreen toggle survives revert");
+            assert_eq!(t.key_edits, vec![KeyEdit::Save]);
+        }
+        let written = std::fs::read_to_string(&options_file).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(written.contains("FullScreen=1"), "{written}");
     }
 
     /// ShowGore moved on the screen reaches the creatures only at OK. [ApplyChangedOptions 0x005E1370: ApplyGoreLevel on

@@ -16,6 +16,10 @@ pub(super) fn add_window_systems(
         platform.0.full_screen = false;
     }
     app.insert_resource(platform)
+        .init_resource::<camera::projection::DesktopDisplaySize>()
+        .insert_resource(camera::projection::AspectCorrectionOption {
+            disabled: options.number("VideoOptions.DisableAspectRatioCorrection") != 0.0,
+        })
         .insert_resource(StartupWindowSize(startup_size))
         .insert_resource(crate::render::render_scale::RenderResolution::with_selected(
             startup_size,
@@ -25,6 +29,7 @@ pub(super) fn add_window_systems(
             Update,
             (
                 position_primary_window,
+                camera::projection::capture_desktop_display_size,
                 start_device_window.run_if(resource_exists::<StartupWindowSize>),
             )
                 .chain(),
@@ -745,5 +750,55 @@ mod tests {
             app.world().get::<Window>(window).unwrap().mode,
             bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
         );
+    }
+
+    /// `capture_desktop_display_size` runs before `start_device_window` switches the primary window into exclusive
+    /// full screen, capturing the 1920x1080 desktop mode for `UpdateAspectCorrection` (`0x0086A500`) and keeping it
+    /// once exclusive full screen is active.
+    #[test]
+    fn desktop_display_size_is_captured_before_startup_fullscreen_switch() {
+        let configured = UVec2::new(1024, 768);
+        let options = paragon_core::gui::panels::options::Options::from_texts(
+            Some("[VideoOptions]\nFullScreen=1\nDisableAspectRatioCorrection=1\n"),
+            None,
+        );
+        let mut app = App::new();
+        app.add_message::<bevy::window::WindowEvent>()
+            .add_message::<bevy::window::WindowFocused>();
+        add_window_systems(&mut app, &options, configured, false);
+        assert!(
+            app.world()
+                .resource::<camera::projection::AspectCorrectionOption>()
+                .disabled
+        );
+        app.world_mut()
+            .spawn((create_main_window(configured, true), PrimaryWindow));
+        let mon = app
+            .world_mut()
+            .spawn((
+                test_monitor(&[(1024, 768, 60), (1920, 1080, 60)], 1.0),
+                bevy::window::PrimaryMonitor,
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<camera::projection::DesktopDisplaySize>().0,
+            UVec2::new(1920, 1080)
+        );
+
+        // Once in exclusive full screen, monitor reporting the switched mode must not overwrite DesktopDisplaySize.
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut m = app.world_mut().get_mut::<bevy::window::Monitor>(mon).unwrap();
+            m.physical_width = 1024;
+            m.physical_height = 768;
+            app.update();
+            assert_eq!(
+                app.world().resource::<camera::projection::DesktopDisplaySize>().0,
+                UVec2::new(1920, 1080)
+            );
+        }
+        let _ = mon;
     }
 }

@@ -34,30 +34,46 @@ pub(super) fn files_due(state: Res<CharGenState>) -> bool {
     state.save_info_due || state.character_portrait_due || state.hero_stats_due
 }
 
-/// Builds the paper creature's seven portrait settings from the default row, sliders, and moved portrait overrides.
-fn paper_portrait_record(
+/// The appearance page's portrait sliders by id, as `CharGenStartAppearanceScene` (0x00739D20) adds them to group 8
+/// (50 to 57): Look Up / Down, Turn Left / Right, Camera Distance, Move Left / Right, Move Up / Down, Background and
+/// Expression, each over one float of the paper creature's portrait record.
+const LOOK_UP_DOWN: u8 = 0x32;
+const TURN_LEFT_RIGHT: u8 = 0x33;
+const CAMERA_DISTANCE: u8 = 0x34;
+const MOVE_LEFT_RIGHT: u8 = 0x35;
+const MOVE_UP_DOWN: u8 = 0x36;
+const BACKGROUND: u8 = 0x38;
+const EXPRESSION: u8 = 0x39;
+
+/// The paper creature's portrait record (its +0x598) as the appearance page stands: the Default row's values copied at
+/// scene start (`CharGenStartAppearanceScene` 0x00739D20, [`paper_default`]) under each slider's stored value and each
+/// moved portrait slider (`GUIPaperdoll::SetPortrait*` 0x007FF310 to 0x007FF4E0, [`paper_moves`]), with the Background
+/// slider kept unrounded (`SetPortraitBackground` 0x007FF450). When `fallback_background` is `Some`, it stands in for
+/// the Default row's backdrop if the Background slider has neither a moved nor a stored value.
+pub(crate) fn paper_portrait_record(
     install: &paragon_assets::Index,
     tree: &paragon_core::gui::tree::Tree,
-    hero_background: Option<f32>,
+    fallback_background: Option<f32>,
 ) -> PortraitRecord {
     let pose = paper_default(install);
     let moved = paper_moves(tree);
+    let held = |id: u8| pose.slider_value(id).unwrap_or_default();
     let value = |id: u8, fallback: f32| {
         moved
             .iter()
             .find(|(i, _)| *i == id)
-            .map(|(_, v)| *v)
+            .map(|&(_, v)| v)
             .or_else(|| tree.appearance.sliders.iter().find(|s| s.id == id).map(|s| s.stored))
             .unwrap_or(fallback)
     };
     PortraitRecord {
-        pitch: value(0x32, pose.pitch),
-        yaw: value(0x33, pose.rotation),
-        distance: value(0x34, pose.distance),
-        move_h: value(0x35, -pose.x),
-        move_v: value(0x36, pose.z),
-        background: value(0x38, hero_background.unwrap_or(pose.tint as f32)),
-        expression: value(0x39, pose.expression),
+        pitch: value(LOOK_UP_DOWN, held(LOOK_UP_DOWN)),
+        yaw: value(TURN_LEFT_RIGHT, held(TURN_LEFT_RIGHT)),
+        distance: value(CAMERA_DISTANCE, held(CAMERA_DISTANCE)),
+        move_h: value(MOVE_LEFT_RIGHT, held(MOVE_LEFT_RIGHT)),
+        move_v: value(MOVE_UP_DOWN, held(MOVE_UP_DOWN)),
+        background: value(BACKGROUND, fallback_background.unwrap_or_else(|| held(BACKGROUND))),
+        expression: value(EXPRESSION, held(EXPRESSION)),
     }
 }
 

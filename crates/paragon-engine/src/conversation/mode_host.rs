@@ -135,6 +135,14 @@ impl FrameHost for ModeHost<'_> {
     }
 
     #[cfg(feature = "gui")]
+    fn leave_gui(&mut self, world: &mut World) {
+        let Some(tree) = world.ecs().get_resource::<crate::ui::gui::SharedTree>().cloned() else {
+            return;
+        };
+        tree.lock().leave_gui_mode(world);
+    }
+
+    #[cfg(feature = "gui")]
     fn enter_chargen(&mut self, world: &mut World) {
         use paragon_core::gui::full_screen::Screen;
 

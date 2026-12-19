@@ -67,6 +67,8 @@ pub(super) struct Copied {
     lit: Option<[(Vec3, f32, Vec3); 3]>,
     /// Last gore threshold applied to the copy's character meshes.
     gore: Option<f32>,
+    /// Cached `(appearance, unscaled_depth, unscaled_width, race_c)` from `apr_base` and the root `.mmh` bounding box.
+    bounds: Option<(i32, f32, f32, bool)>,
     /// The effect rows the copy wears (its `PaperEffects`); none before `vfx::wear_paperdoll_effects` gave it any.
     pub(super) effect_rows: Option<Vec<i64>>,
 }
@@ -95,11 +97,58 @@ impl View {
                 idle_time: 0.0,
                 lit: None,
                 gore: None,
+                bounds: None,
                 effect_rows: None,
             }),
             ..Self::default()
         }
     }
+}
+
+/// Unscaled `(depth, width)` of a whole-model creature's root `.mmh` bounding box and whether its `apr_base` row has
+/// `ModelRace == "C"` (case-insensitive). Part-assembled (`P`) models return `(0.0, 0.0)` so humanoid framing stays
+/// unchanged.
+fn appearance_box_and_race_c(install: &paragon_assets::Index, appearance: i32) -> (f32, f32, bool) {
+    let table_text = |column: &str| {
+        install
+            .table_cell("apr_base.gda", appearance, column)
+            .ok()
+            .and_then(paragon_assets::Cell::into_text)
+    };
+    let race_c = table_text("ModelRace").is_some_and(|race| race.eq_ignore_ascii_case("C"));
+    let kind = paragon_core::animation::character::model_kind_of_row(appearance, || table_text("ModelType"));
+    if kind == paragon_core::animation::character::MODEL_KIND_P {
+        return (0.0, 0.0, race_c);
+    }
+    let Some(name) = table_text("ModelName")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+    else {
+        return (0.0, 0.0, race_c);
+    };
+    let lod0 = format!("{name}_0.mmh");
+    let file = if install.has(&lod0) {
+        lod0
+    } else {
+        format!("{name}.mmh")
+    };
+    let Some(model) = install
+        .read(&file)
+        .ok()
+        .and_then(|bytes| paragon_assets::Model::parse(&bytes).ok())
+    else {
+        return (0.0, 0.0, race_c);
+    };
+    // Normalize homogeneous w as `ObjectBlueprint::Instantiate` (0x00568590) does.
+    let corner = |[x, y, z, w]: [f32; 4]| {
+        let w = if w == 0.0 { 1.0 } else { w };
+        Vec3::new(x / w, y / w, z / w)
+    };
+    let [lo, hi] = model.bounding_box();
+    let (lo, hi) = (corner(lo), corner(hi));
+    let dx = hi.x - lo.x;
+    let dy = hi.y - lo.y;
+    (dy.abs(), dx.hypot(dy), race_c)
 }
 
 /// The copy goes, and the effects playing on it with it.
@@ -284,6 +333,15 @@ pub(super) fn paperdoll(
         .as_ref()
         .is_none_or(|c| c.member != member || c.source != root || c.mesh_entities != mesh_entities);
     if stale && settled {
+        // `CommandCreateCreature::Execute` (0x007C0BF0, called with `noPoseSync = false` from
+        // `GUIPaperdoll::HandleMessage(EquipmentChangedMessage)` 0x007B8880 / `RefreshSourceCreature` 0x007B8870):
+        // carry the existing paperdoll's idle clip time across an equip rebuild for the same member; member switches
+        // and fresh opens reset to `0.0`.
+        let idle_time = view
+            .clone
+            .as_ref()
+            .filter(|c| c.member == member)
+            .map_or(0.0, |c| c.idle_time);
         if let Some(c) = view.clone.take() {
             despawn_copy(&mut commands, c, &effects);
         }
@@ -300,9 +358,10 @@ pub(super) fn paperdoll(
             bones: HashMap::new(),
             rest: None,
             idle_clip: None,
-            idle_time: 0.0,
+            idle_time,
             lit: None,
             gore: None,
+            bounds: None,
             effect_rows: None,
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
@@ -354,10 +413,16 @@ pub(super) fn paperdoll(
             .0
             .anim_clip(appearance, gender, crate::creature::clipset::PAUSE_ROW)
             .and_then(|file| paragon_data::animation_clips::read_clip(&install.0, &file).ok());
-        // Clear any live in-world animation pose (mid-run, mid-swing, tilt) and pose the standard standing idle.
+        // Clear any live in-world animation pose (mid-run, mid-swing, tilt) and pose the standard standing idle at the
+        // carried clip time (`CommandCreateCreature::Execute` 0x007C0BF0 -> `SetAnimationTimeById`).
         reset_to_rest(copy.rest.as_ref(), &copy.bones, &mut locals);
         if let Some(clip) = &copy.idle_clip {
-            pose_sitter(clip, 0.0, copy.rest.as_ref(), &copy.bones, &mut locals);
+            if clip.length > 0.0 {
+                copy.idle_time %= clip.length;
+            } else {
+                copy.idle_time = 0.0;
+            }
+            pose_sitter(clip, copy.idle_time, copy.rest.as_ref(), &copy.bones, &mut locals);
         }
         return;
     }
@@ -422,7 +487,25 @@ pub(super) fn paperdoll(
         )
     });
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
-    let framing = framing(apr_height, shale, appearance == TYPE_E);
+    let (raw_depth, raw_width, race_c) = match copy.bounds {
+        Some((cached, depth, width, race_c)) if cached == appearance => (depth, width, race_c),
+        _ => {
+            let (depth, width, race_c) = appearance_box_and_race_c(&install.0, appearance);
+            copy.bounds = Some((appearance, depth, width, race_c));
+            (depth, width, race_c)
+        }
+    };
+    let scale = locals.get(copy.entity).map_or(1.0, |t| t.scale.x);
+    let aspect = SIZE.0 as f32 / SIZE.1 as f32;
+    let framing = framing(
+        apr_height,
+        shale,
+        appearance == TYPE_E,
+        raw_depth * scale,
+        raw_width * scale,
+        race_c,
+        aspect,
+    );
     // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the
     // camera is `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
     let centre = origin + a.up * (framing.half + framing.offset);
@@ -451,5 +534,209 @@ pub(super) fn paperdoll(
                 light(&mut material.params, &a.lights);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::character::base_character;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::world::state::object::ObjectType;
+
+    fn spawn_settled_figure(world: &mut World, member: u32, material: Handle<DaoCharacter>) -> (Entity, Entity) {
+        let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        crate::scripting::objects::draw(&mut world.entity_mut(root), member);
+        let mesh = world
+            .spawn((
+                Mesh3d(Handle::default()),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id();
+        (root, mesh)
+    }
+
+    /// `CommandCreateCreature::Execute` (0x007C0BF0, `noPoseSync = false` from
+    /// `GUIPaperdoll::HandleMessage(EquipmentChangedMessage)` 0x007B8880): rebuilding a stale paperdoll for the same
+    /// member carries `idle_time` across the equip change, while switching to a different member resets `idle_time` to
+    /// `0.0`.
+    #[test]
+    fn paperdoll_carries_idle_time_across_equip_rebuild_and_resets_on_member_switch() {
+        let dir = std::env::temp_dir().join(format!("paragon-paperdoll-idle-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+
+        let mut rules = paragon_core::world::World::default();
+        let member_a = rules.add(ObjectType::Creature, "hero", "hero", 0, paragon_core::math::Vec3::ZERO);
+        let member_b = rules.add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let world = rules.ecs_mut();
+        world.init_resource::<View>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<DaoCharacter>>();
+        world.init_resource::<FigureTarget>();
+        world.init_resource::<crate::ui::stage::Stage>();
+        world.insert_resource(crate::world::level::Install(install));
+
+        let material = world.resource_mut::<Assets<DaoCharacter>>().add(base_character());
+        let (root_a, mesh_a1) = spawn_settled_figure(world, member_a, material.clone());
+        let _root_b = spawn_settled_figure(world, member_b, material.clone());
+
+        // Fresh open for member A starts at idle_time 0.0.
+        world
+            .run_system_once_with(paperdoll, (Some(Screen::Inventory), Some(member_a)))
+            .unwrap();
+        let first_copy = world.resource::<View>().clone.as_ref().expect("initial copy").entity;
+        assert_eq!(world.resource::<View>().clone.as_ref().unwrap().idle_time, 0.0);
+
+        // Advance idle_time as standing animation plays, then swap member A's equipped mesh.
+        world.resource_mut::<View>().clone.as_mut().unwrap().idle_time = 1.75;
+        world.entity_mut(mesh_a1).despawn();
+        world.spawn((
+            Mesh3d(Handle::default()),
+            MeshMaterial3d(material),
+            Transform::IDENTITY,
+            Visibility::default(),
+            ChildOf(root_a),
+        ));
+
+        world
+            .run_system_once_with(paperdoll, (Some(Screen::Inventory), Some(member_a)))
+            .unwrap();
+        let rebuilt = world.resource::<View>().clone.as_ref().expect("rebuilt copy");
+        assert_ne!(rebuilt.entity, first_copy, "stale copy was replaced");
+        assert_eq!(rebuilt.member, member_a);
+        assert_eq!(
+            rebuilt.idle_time, 1.75,
+            "same-member equip rebuild must carry idle_time"
+        );
+
+        // Switching to member B resets idle_time to 0.0.
+        world
+            .run_system_once_with(paperdoll, (Some(Screen::Inventory), Some(member_b)))
+            .unwrap();
+        let switched = world.resource::<View>().clone.as_ref().expect("member B copy");
+        assert_eq!(switched.member, member_b);
+        assert_eq!(switched.idle_time, 0.0, "member switch must reset idle_time");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appearance_box_reads_whole_model_bbox_and_skips_part_assembled_models() {
+        use paragon_formats::gda;
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec as Field, Writer};
+
+        fn synthetic_gda(columns: &[(&str, u8)], rows: &[Vec<(&str, i32)>]) -> Vec<u8> {
+            let mut w = Writer::new("G2DA", "V0.2");
+            let col = w.add_template(
+                "colm",
+                &[Field::scalar(10001, Type::U32), Field::scalar(10999, Type::U8)],
+            );
+            let row_fields: Vec<Field> = columns
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, kind))| {
+                    let label = 10005 + u32::try_from(i).expect("col index");
+                    Field::scalar(label, if kind == 0 { Type::String } else { Type::S32 })
+                })
+                .collect();
+            let row = w.add_template("rows", &row_fields);
+            let root = w.root(
+                "gtop",
+                &[Field::of_struct(10002, col, LIST), Field::of_struct(10003, row, LIST)],
+            );
+            for (at, &(name, kind)) in w.structs(root, 10002, columns.len()).into_iter().zip(columns) {
+                w.u32(at, 10001, gda::hash(name));
+                w.u8(at, 10999, kind);
+            }
+            for (at, cells) in w.structs(root, 10003, rows.len()).into_iter().zip(rows) {
+                for (i, (&(_, kind), &(text, int))) in columns.iter().zip(cells).enumerate() {
+                    let label = 10005 + u32::try_from(i).expect("col index");
+                    if kind == 0 {
+                        w.string(at, label, text);
+                    } else {
+                        w.i32(at, label, int);
+                    }
+                }
+            }
+            w.save()
+        }
+
+        fn synthetic_mmh(lo: [f32; 4], hi: [f32; 4]) -> Vec<u8> {
+            let mut w = Writer::new("MMH ", "V0.1");
+            let bbox = w.add_template(
+                "bbox",
+                &[
+                    Field::scalar(6000, Type::String),
+                    Field::scalar(0x17A6, Type::Vector4),
+                    Field::scalar(0x17A7, Type::Vector4),
+                ],
+            );
+            let node = w.add_template(
+                "node",
+                &[Field::scalar(6000, Type::String), Field::of_struct(6999, bbox, LIST)],
+            );
+            let root = w.root(
+                "mdlh",
+                &[
+                    Field::scalar(6000, Type::String),
+                    Field::scalar(6005, Type::String),
+                    Field::of_struct(6999, node, LIST),
+                ],
+            );
+            w.string(root, 6000, "c_doga");
+            w.string(root, 6005, "c_doga_0.msh");
+            let top = w.structs(root, 6999, 1)[0];
+            w.string(top, 6000, "Root");
+            let b = w.structs(top, 6999, 1)[0];
+            w.string(b, 6000, "bbox");
+            w.vector4(b, 0x17A6, lo);
+            w.vector4(b, 0x17A7, hi);
+            w.save()
+        }
+
+        let dir = std::env::temp_dir().join(format!("paragon-paperdoll-dog-bbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = paragon_assets::Index::build(&dir, None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "apr_base.gda",
+            synthetic_gda(
+                &[("ID", 1), ("ModelType", 0), ("ModelName", 0), ("ModelRace", 0)],
+                &[
+                    vec![("", 34), ("W", 0), ("C_DOGa", 0), ("c", 0)],
+                    vec![("", 1), ("P", 0), ("C_DOGa", 0), ("H", 0)],
+                ],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "c_doga_0.mmh",
+            synthetic_mmh([-0.2833, -0.7368, 0.0001, 1.0], [0.2903, 0.7206, 1.3376, 1.0]),
+        );
+
+        let (depth, width, race_c) = appearance_box_and_race_c(&install, 34);
+        assert!((depth - 1.4574).abs() < 1e-4, "depth={depth}");
+        assert!((width - 1.5662).abs() < 1e-4, "width={width}");
+        assert!(race_c);
+        let dog = framing(1.338, false, false, depth, width, race_c, SIZE.0 as f32 / SIZE.1 as f32);
+        assert!((dog.distance - 4.3866).abs() < 1e-3, "dog={dog:?}");
+
+        let (p_depth, p_width, p_race_c) = appearance_box_and_race_c(&install, 1);
+        assert_eq!((p_depth, p_width, p_race_c), (0.0, 0.0, false));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

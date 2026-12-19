@@ -49,9 +49,9 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     }
 }
 
-/// When the GUI mode is left, its leave shall tell the screens to pop every full-screen screen, and turn the tutorials
-/// off only where there is a module. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens behind +0x95, SetEnabled(0)
-/// behind GetModule]
+/// When the GUI mode is left, its leave shall synchronously pop every full-screen screen via [`FrameHost::leave_gui`]
+/// (without queueing a deferred [`crate::gui::PopAllFullScreens`]), and turn the tutorials off only where there is a
+/// module. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens behind +0x95, SetEnabled(0) behind GetModule]
 #[test]
 fn leaving_the_gui_mode_pops_the_screens_and_turns_the_tutorials_off_only_with_a_module() {
     for module in [true, false] {
@@ -64,13 +64,14 @@ fn leaving_the_gui_mode_pops_the_screens_and_turns_the_tutorials_off_only_with_a
         w.interface_mut().tutorials.enabled = true;
         w.ask_mode(GameMode::Fixed, true);
         w.finish_gui_mode();
-        w.update_game_mode(&mut NoHost);
+        let mut host = Recorder::default();
+        w.update_game_mode(&mut host);
         assert_eq!(mode(&w), GameMode::Fixed, "module {module}");
         assert_eq!(w.interface().tutorials.enabled, !module, "module {module}");
-        assert_eq!(
-            w.take_told::<crate::gui::PopAllFullScreens>().len(),
-            1,
-            "module {module}"
+        assert_eq!(host.calls, [("leave gui", GameMode::Gui)], "module {module}");
+        assert!(
+            w.take_told::<crate::gui::PopAllFullScreens>().is_empty(),
+            "module {module}: no deferred pop"
         );
     }
 }
@@ -85,8 +86,29 @@ fn a_gui_mode_whose_pop_a_world_map_load_cleared_pops_nothing() {
     w.mode_states_mut().gui.pop_full_screens_on_leave = false;
     w.ask_mode(GameMode::Fixed, true);
     w.finish_gui_mode();
-    w.update_game_mode(&mut NoHost);
+    let mut host = Recorder::default();
+    w.update_game_mode(&mut host);
     assert_eq!(mode(&w), GameMode::Fixed);
+    assert!(host.calls.is_empty());
+    assert!(w.take_told::<crate::gui::PopAllFullScreens>().is_empty());
+}
+
+/// When switching directly from `Gui` to `CharGen` (such as clicking Level Up from the Character Record),
+/// `GameModeGUI::Leave` (0x007188C0) shall pop full-screen panels synchronously before `GameModeCharGen::Enter`
+/// (0x00719540) shows `GUI_LEVEL_UP`, without emitting a deferred [`crate::gui::PopAllFullScreens`].
+#[test]
+fn gui_leave_pops_synchronously_before_chargen_enter_in_the_same_switch() {
+    let mut w = world_in(GameMode::Gui);
+    w.forget_told::<crate::gui::PopAllFullScreens>();
+    w.interface_mut().chargen.level_up = true;
+    w.set_game_mode(GameMode::CharGen, false);
+    let mut host = Recorder::default();
+    w.update_game_mode(&mut host);
+    assert_eq!(mode(&w), GameMode::CharGen);
+    assert_eq!(
+        host.calls,
+        [("leave gui", GameMode::Gui), ("enter chargen", GameMode::CharGen)]
+    );
     assert!(w.take_told::<crate::gui::PopAllFullScreens>().is_empty());
 }
 

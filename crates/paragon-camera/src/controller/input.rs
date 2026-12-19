@@ -105,7 +105,10 @@ impl CameraController {
             read.pitch -= TILT_KEY_RATE;
         }
         if pan_asked && !read.pan_key && options.edge_panning && !input.pan {
-            read.pan = input.edge.map_or([0.0; 2], |(at, size)| edge_pan(at, size));
+            read.pan = input
+                .cursor
+                .and(input.edge)
+                .map_or([0.0; 2], |(at, size)| edge_pan(at, size));
             read.pan_key = read.pan != [0.0; 2];
         }
         read

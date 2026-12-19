@@ -45,7 +45,8 @@ impl Tree {
             // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), written by Map.as.
             "Player.MapZoom" => self.map_zoom = paragon_math::parse::wcstod_f32(value),
             "Player.LegendVisible" => self.legend_visible = matches!(value, "true" | "1"),
-            // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), and its hold position flag.
+            // The party's attributes (`CCParty` +0x84, +0x94, +0xA4, +0xB4; saved as 16291, 16292, 16293, 16310).
+            "Party.AutoLevelDefault" => self.auto_level_default = matches!(value, "true" | "1"),
             "Party.QuickbarLocked" => self.quickbar_locked = matches!(value, "true" | "1"),
             "Party.QuickbarExpandValue" => self.quickbar_expand = paragon_math::parse::wcstod_f32(value),
             "Party.HoldPositions" => self.hold = matches!(value, "true" | "1"),

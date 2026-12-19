@@ -72,6 +72,9 @@ pub struct Member {
     pub tactics: Option<crate::ai::tactics::party_tactics::PartyTactics>,
     /// Its effect bar's icons (`EffectList`), one per ability that has a lasting effect on it.
     pub effects: Vec<EffectIcon>,
+    /// Folded skill and talent ability headers (`CCCreature::minimizedSkillHeaders` +0x70C and
+    /// `minimizedTalentHeaders` +0x728, registered by `CCCreature::InitMembers` 0x006B4070).
+    pub minimized_headers: crate::world::creature::minimized_headers::MinimizedHeaders,
 }
 
 /// One of a creature's effect icons (`EffectDisplayEntry`, filled by `SyncFromEffect` 0x006A4360): `AbilityID` and

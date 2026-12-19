@@ -174,6 +174,13 @@ pub(super) fn screen_message_parts(
                 world.party_state_mut().hold = hold;
             }
         }
+        // The party's AutoLevelDefault (`CCParty` +0x84, `CCParty::CCParty` 0x0063A3C0, saved as 16291).
+        "Party.AutoLevelDefault" => {
+            let auto_level = matches!(args.trim(), "true" | "1");
+            if world.party_state().auto_level_default != auto_level {
+                world.party_state_mut().auto_level_default = auto_level;
+            }
+        }
         // The quickbar movie's lock and expansion (Quickbar.as: SetValue after a click on the lock, after a drag of the
         // handle): the party's attributes, which the save keeps (`CCParty::WriteToSave` 0x006343A0).
         "Party.QuickbarLocked" => {
@@ -294,11 +301,87 @@ pub(super) fn screen_message_parts(
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
 
         _ => {
+            if let Some(handled) = ability_header_message(name, args, tree, world) {
+                return handled;
+            }
             return levelup::levelup_message(name, args, n, tree, world, install, cache, talks)
                 || inventory::inventory_message(name, args, n, tree, world, install, cache, talks);
         }
     }
     true
+}
+
+/// Dispatches `<creature>.(HideAbilityHeader|ShowAbilityHeader)[Message] <headerId> <abilityType>` to
+/// `CCCreature::HandleMessage` (`0x006B75B0` / `0x006B0980`; `Read` `0x00775A20`) and mirrors the updated lists into
+/// `Tree` synchronously.
+fn ability_header_message(
+    name: &str,
+    args: &str,
+    tree: &SharedTree,
+    world: &mut paragon_core::world::World,
+) -> Option<bool> {
+    let (owner, action) = name.rsplit_once('.')?;
+    let hide = match action {
+        "HideAbilityHeader" | "HideAbilityHeaderMessage" => true,
+        "ShowAbilityHeader" | "ShowAbilityHeaderMessage" => false,
+        _ => return None,
+    };
+    let creature = {
+        let t = tree.lock();
+        match owner {
+            "SelectedChar" => {
+                let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+                Some(t.selected_char.unwrap_or(controlled))
+            }
+            "CharGenCreature" => {
+                if t.up(Screen::LevelUp) {
+                    Some(t.levelup)
+                } else if t.front_end == 1 {
+                    Some(t.chargen_creature.as_ref().map_or_else(|| world.hero(), |m| m.id))
+                } else {
+                    None
+                }
+            }
+            _ => owner
+                .strip_prefix("Objects.")
+                .and_then(|id| id.parse::<u32>().ok())
+                .or_else(|| paragon_core::gui::panels::abilities::creature_id_for_owner(&t, owner)),
+        }
+    };
+    let Some(creature) = creature else {
+        return Some(false);
+    };
+    // `HideAbilityHeaderMessage::Read` / `ShowAbilityHeaderMessage::Read` (0x00775A20):
+    // `ReadInt16(&abilityHeaderId)` then `ReadUInt8(&abilityType)` (`0x004D29F0` keeps the low byte);
+    // default-constructed fields are 0 and a failed extraction stops subsequent reads.
+    let mut stream = paragon_core::gui::panels::messages::InputStringStream::new(args);
+    let (header, ability_type) = match stream.read_i32().and_then(|v| i16::try_from(v).ok()) {
+        Some(header) => (header, i32::from(stream.read_u32().unwrap_or(0) as u8)),
+        None => (0, 0),
+    };
+    let handled = if hide {
+        paragon_core::world::creature::minimized_headers::handle_message_hide_ability_header_message(
+            world,
+            creature,
+            header,
+            ability_type,
+        )
+    } else {
+        paragon_core::world::creature::minimized_headers::handle_message_show_ability_header_message(
+            world,
+            creature,
+            header,
+            ability_type,
+        )
+    };
+    if handled {
+        let updated = world.minimized_headers(creature).cloned().unwrap_or_default();
+        let mut t = tree.lock();
+        for member in t.creature_views_mut().filter(|m| m.id == creature) {
+            member.minimized_headers.clone_from(&updated);
+        }
+    }
+    Some(handled)
 }
 
 #[cfg(test)]
@@ -329,5 +412,170 @@ mod tests {
             assert!(tree.lock().up(Screen::PopupLayer), "{name}");
         }
         assert_eq!(tree.lock().invokes.len(), 2);
+    }
+
+    fn empty_install() -> paragon_assets::Index {
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        paragon_assets::Index::build(&empty, None, None).unwrap()
+    }
+
+    /// `Party.AutoLevelDefault` (`CCParty::CCParty` 0x0063A3C0, +0x84) writes back to `PartyData::auto_level_default`.
+    #[test]
+    fn party_auto_level_default_message_writes_party_state() {
+        let install = empty_install();
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+
+        assert!(!world.party_state().auto_level_default);
+        for (value, expected) in [("1", true), ("0", false), ("true", true), ("false", false)] {
+            let msg = tree
+                .lock()
+                .set_attribute("Party.AutoLevelDefault", value)
+                .expect("Party.AutoLevelDefault emits a world sync message");
+            assert!(screen_message(&msg, &tree, &mut world, &install, &cache, &talks));
+            assert_eq!(world.party_state().auto_level_default, expected, "{value}");
+            assert_eq!(
+                tree.lock().get("Party.AutoLevelDefault").as_deref(),
+                Some(if expected { "1" } else { "0" }),
+                "{value}"
+            );
+        }
+    }
+
+    /// `CCCreature::HandleMessage(HideAbilityHeaderMessage)` (0x006B75B0) and `ShowAbilityHeaderMessage` (0x006B0980)
+    /// fold and unfold headers on the targeted creature and mirror them synchronously into `Tree`.
+    #[test]
+    fn ability_header_messages_dispatch_to_creature_and_sync_tree_views() {
+        use paragon_core::gui::views::Member;
+        use paragon_core::world::state::object::ObjectType;
+
+        let install = empty_install();
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        let hero = world.hero();
+        let area = world.place(hero).unwrap().area;
+        let follower = world.add(ObjectType::Creature, "f", "f", area, default());
+        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
+        {
+            let mut t = tree.lock();
+            t.members = vec![
+                Member {
+                    id: hero,
+                    ..Member::default()
+                },
+                Member {
+                    id: follower,
+                    ..Member::default()
+                },
+            ];
+            t.last_controlled = hero;
+            t.selected = 0;
+        }
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+
+        assert!(screen_message(
+            "GUI.SelectedChar.HideAbilityHeader 6 3",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(screen_message(
+            "SelectedChar.HideAbilityHeaderMessage -1 3",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(screen_message(
+            "GUI.SelectedChar.HideAbilityHeader 9 1",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        // Duplicate hide is ignored (IndexOf check in 0x006B75B0).
+        assert!(screen_message(
+            "GUI.SelectedChar.HideAbilityHeader 6 3",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        {
+            let t = tree.lock();
+            assert_eq!(t.member_count("GUI.SelectedChar.MinimizedSkillHeaders"), Some(2));
+            assert_eq!(t.get("GUI.SelectedChar.MinimizedSkillHeaders.0").as_deref(), Some("6"));
+            assert_eq!(t.get("GUI.SelectedChar.MinimizedSkillHeaders.1").as_deref(), Some("-1"));
+            assert_eq!(t.member_count("GUI.SelectedChar.MinimizedTalentHeaders"), Some(1));
+            assert_eq!(t.get("GUI.SelectedChar.MinimizedTalentHeaders.0").as_deref(), Some("9"));
+        }
+
+        assert!(screen_message(
+            "GUI.SelectedChar.ShowAbilityHeader 6 3",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        {
+            let t = tree.lock();
+            assert_eq!(t.member_count("GUI.SelectedChar.MinimizedSkillHeaders"), Some(1));
+            assert_eq!(t.get("GUI.SelectedChar.MinimizedSkillHeaders.0").as_deref(), Some("-1"));
+        }
+
+        // Party.Members.<n> and Objects.<id> address other creatures directly.
+        assert!(screen_message(
+            "Party.Members.1.HideAbilityHeader 12 2",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert_eq!(
+            tree.lock().get("Party.Members.1.MinimizedTalentHeaders.0").as_deref(),
+            Some("12")
+        );
+        assert!(screen_message(
+            &format!("Objects.{follower}.ShowAbilityHeaderMessage 12 2"),
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert_eq!(
+            tree.lock().member_count("Party.Members.1.MinimizedTalentHeaders"),
+            Some(0)
+        );
+
+        // Non-creature receivers and unknown roots are not handled and store nothing.
+        let module = world.module();
+        assert!(!screen_message(
+            &format!("Objects.{module}.HideAbilityHeader 5 3"),
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(!screen_message(
+            "NoSuchRoot.HideAbilityHeader 5 3",
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert_eq!(world.minimized_headers(module), None);
     }
 }

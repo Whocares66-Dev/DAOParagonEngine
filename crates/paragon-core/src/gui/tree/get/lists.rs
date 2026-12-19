@@ -17,7 +17,7 @@ impl Tree {
     /// `FindMemberPolicy` hands the slot's pointer on as it is), the other way `Find` answers no attribute; the tree
     /// keeps no such slot apart from a path it lacks.
     pub fn member_count(&self, path: &str) -> Option<usize> {
-        crate::gui::tree::with_parts(path, |parts| !parts.is_empty()).then(|| self.count(path))
+        Self::has_token_segments(path).then(|| self.count(path))
     }
 
     /// How many members a list or an object has (the attribute's `GetMemberCount`, which `GetNumMembers` 0x0051BE40
@@ -99,6 +99,7 @@ impl Tree {
                 _ => None,
             })
             .or_else(|| self.effect_list_count(path))
+            .or_else(|| crate::gui::panels::abilities::minimized_headers_count(self, path))
             .unwrap_or(0)
     }
 

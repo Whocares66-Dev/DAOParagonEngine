@@ -337,9 +337,8 @@ fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
     assert!(!keeps_world_map_up(true, false, 0));
 }
 
-/// GameModeGUI::Leave (0x007188C0) pops the stack unless UseWorldMapAsScreen (0x006C6060)
-/// keeps the visible map through an area transition. Exercise the host's actual leave path: the leave's pop is told
-/// ([`crate::gui::PopAllFullScreens`]) and the host carries it out on the screens (`pop_full_screens_on_leave`).
+/// GameModeGUI::Leave (0x007188C0) pops the stack synchronously via `FrameHost::leave_gui` unless
+/// UseWorldMapAsScreen (0x006C6060) keeps the visible map through an area transition.
 #[test]
 fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
     use crate::gui::GameMode;
@@ -378,12 +377,10 @@ fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
         } else {
             w.ask_area_transition("area", "wp", 7);
         }
-        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+        w.update_game_mode(&mut t);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
         assert_eq!(w.interface().loading_kind, kind);
-        for _ in w.take_told::<crate::gui::PopAllFullScreens>() {
-            t.pop_full_screens();
-        }
+        assert!(w.take_told::<crate::gui::PopAllFullScreens>().is_empty());
         t.follow_gui_mode(&mut w, &mut follow);
         assert_eq!(t.up(screen), kept, "{screen:?} {travelling} {kind}");
     }

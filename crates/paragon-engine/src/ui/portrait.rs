@@ -46,6 +46,7 @@ mod sitter;
 mod studio;
 mod target;
 
+pub(crate) use self::chargen::paper_portrait_record;
 use self::chargen::{creation_files, files_due, write_creation_files};
 pub use self::studio::Studio;
 use self::studio::{ask, make, release, subject, sync_generation};

@@ -73,7 +73,11 @@ fn game_mode_explore_enter_0x0070e820_selects_the_default_character() {
 /// and whether the clock is paused after. None without the install.
 fn level_up_request(creature: u32, auto: Option<i32>, entered: bool) -> Option<(Screen, u32, bool)> {
     let install = crate::test_support::install()?;
+    let tree = SharedTree::default();
+    // Past the start menu (0 lists the heroes) and not waiting on creation (3).
+    tree.lock().front_end = 2;
     let mut world = paragon_core::world::World::default();
+    world.ecs_mut().insert_resource(tree.clone());
     world.interface_mut().start_chargen = Some((creature, 1));
     if let Some(a) = auto {
         world.interface_mut().auto_level_up.insert(creature, a);
@@ -81,11 +85,15 @@ fn level_up_request(creature: u32, auto: Option<i32>, entered: bool) -> Option<(
     if entered {
         world.interface_mut().chargen.level_up = true;
         world.set_game_mode(GameMode::CharGen, true);
-        world.update_game_mode(&mut NoHost);
+        let mut host = crate::conversation::mode_host::ModeHost {
+            queue: &mut bevy::ecs::world::CommandQueue::default(),
+            install: &install,
+            cache: &mut crate::scripting::ScriptCache::default(),
+            talks: &Talks::default(),
+            data: &paragon_core::game::NO_TABLES,
+        };
+        world.update_game_mode(&mut host);
     }
-    let tree = SharedTree::default();
-    // Past the start menu (0 lists the heroes) and not waiting on creation (3).
-    tree.lock().front_end = 2;
     let mut app = App::new();
     rules::rules_into(app.world_mut(), world);
     app.insert_resource(tree.clone())
@@ -137,12 +145,15 @@ fn a_level_up_request_waits_for_its_mode_to_show_the_screen() {
     assert!(!paused);
 }
 
-/// A world in explore that has asked for character creation's mode (the controller enters it at the tick), with the
-/// level-up byte `level_up` and paused by `paused`; the tree's front end at `front_end`.
+/// A world in explore that has asked for character creation's mode (the controller enters it with `ModeHost`), with
+/// the level-up byte `level_up` and paused by `paused`; the tree's front end at `front_end`.
 fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, paragon_core::world::World) {
     let tree = SharedTree::default();
     tree.lock().front_end = front_end;
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
     let mut world = paragon_core::world::World::default();
+    world.ecs_mut().insert_resource(tree.clone());
     world.set_game_mode(GameMode::Explore, true);
     world.update_game_mode(&mut NoHost);
     world.interface_mut().chargen.level_up = level_up;
@@ -150,7 +161,14 @@ fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, pa
         assert!(world.set_paused(true, false));
     }
     world.set_game_mode(GameMode::CharGen, false);
-    world.tick(0.0);
+    let mut host = crate::conversation::mode_host::ModeHost {
+        queue: &mut bevy::ecs::world::CommandQueue::default(),
+        install: &install,
+        cache: &mut crate::scripting::ScriptCache::default(),
+        talks: &Talks::default(),
+        data: &paragon_core::game::NO_TABLES,
+    };
+    world.update_game_mode(&mut host);
     (tree, world)
 }
 
@@ -161,8 +179,7 @@ fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, pa
 #[test]
 fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
     let (tree, mut world) = chargen_asked(1, false, false);
-    let controlled = selection::controlled(world.party_state());
-    chargen_entered(&tree, controlled, world.interface_mut());
+    chargen_entered(&tree, world.interface_mut());
     assert!(world.paused());
     assert!(!world.clock().animation_pause.paused(), "creation's figure moves");
     assert!(!world.interface().chargen.finished, "the creation screen ends it");
@@ -178,8 +195,7 @@ fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
 #[test]
 fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
     let (tree, mut world) = chargen_asked(2, true, true);
-    let controlled = selection::controlled(world.party_state());
-    chargen_entered(&tree, controlled, world.interface_mut());
+    chargen_entered(&tree, world.interface_mut());
     assert_eq!(tree.lock().full_screens.base(), Screen::LevelUp);
     assert!(world.clock().animation_pause.paused());
     assert!(world.finish_chargen(true));
@@ -193,8 +209,7 @@ fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
 #[test]
 fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
     let (tree, mut world) = chargen_asked(2, false, false);
-    let controlled = selection::controlled(world.party_state());
-    chargen_entered(&tree, controlled, world.interface_mut());
+    chargen_entered(&tree, world.interface_mut());
     assert!(world.interface().chargen.finished);
     world.tick(0.0);
     assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
@@ -279,18 +294,23 @@ fn tree_with(screen: Screen) -> SharedTree {
     tree
 }
 
+/// Runs the controller's mode switch through [`crate::conversation::mode_host::ModeHost`].
+fn mode_host_switch(world: &mut World) -> Option<paragon_core::game_modes::game_mode_controller::Switch> {
+    let install = crate::world::level::Install::of(world).unwrap();
+    let mut host = crate::conversation::mode_host::ModeHost {
+        queue: &mut bevy::ecs::world::CommandQueue::default(),
+        install: &install,
+        cache: &mut crate::scripting::ScriptCache::default(),
+        talks: &Talks::default(),
+        data: &paragon_core::game::NO_TABLES,
+    };
+    rules::rules_mut(world).update_game_mode(&mut host)
+}
+
 /// Request the mode at the end of one frame, then run the next frame's switch and HUD update.
 fn gui_mode_app(tree: &SharedTree) -> App {
     fn frame_head(world: &mut World) {
-        let install = crate::world::level::Install::of(world).unwrap();
-        let mut host = crate::conversation::mode_host::ModeHost {
-            queue: &mut bevy::ecs::world::CommandQueue::default(),
-            install: &install,
-            cache: &mut crate::scripting::ScriptCache::default(),
-            talks: &Talks::default(),
-            data: &paragon_core::game::NO_TABLES,
-        };
-        rules::rules_mut(world).update_game_mode(&mut host);
+        let _ = mode_host_switch(world);
     }
     let mut app = App::new();
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
@@ -378,9 +398,9 @@ fn inventory_pauses_the_game_then_restores_the_previous_pause() {
     }
 }
 
-/// A mode that takes the GUI mode's place (here a conversation's, at the frame's head) has the leave pop every screen,
-/// the store's let go with its scene, in the frame of the switch. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens;
-/// GUIStore::Close 0x00729820]
+/// A mode that takes the GUI mode's place (here at the frame's head) has `GameModeGUI::Leave` (0x007188C0) pop every
+/// screen synchronously in `ModeHost::leave_gui`, letting the store go with its scene before any later system runs.
+/// [GameModeGUI::Leave 0x007188C0: PopAllFullScreens; GUIStore::Close 0x00729820]
 #[test]
 fn game_mode_gui_leave_0x007188c0_pops_the_screens_in_the_frame_it_is_left() {
     let tree = tree_with(Screen::Store);
@@ -391,9 +411,11 @@ fn game_mode_gui_leave_0x007188c0_pops_the_screens_in_the_frame_it_is_left() {
     let w = rules::rules_mut(app.world_mut());
     w.set_game_mode(GameMode::Fixed, true);
     w.finish_gui_mode();
-    // The switch at the frame's head, then the frame's screens: the leave's pop is carried out before they are read.
-    w.update_game_mode(&mut NoHost);
+    // The switch runs `ModeHost::leave_gui` synchronously inside `GameModeGUI::Leave`.
+    mode_host_switch(app.world_mut());
     assert_eq!(mode(&app), GameMode::Fixed);
+    assert!(!tree.lock().any_screen());
+    assert!(tree.lock().store.is_none());
     app.update();
     assert!(!tree.lock().any_screen());
     assert!(tree.lock().store.is_none());
@@ -861,4 +883,194 @@ fn character_record_opened_fires_synchronously_before_gui_opened() {
     let locals = &rules::rules(app.world()).script_state(module).unwrap().locals.ints;
     assert_eq!(locals.get("prev").copied(), Some(95));
     assert_eq!(locals.get("last").copied(), Some(84));
+}
+
+/// Switching directly from `GameMode::Gui` (e.g. Character Record) to `GameMode::CharGen` (Level Up) through a full
+/// frame (mode switch + deferred `pop_full_screens_on_leave` + `hooks` + `scene_events` + `PostDrive` `front_end`):
+/// `GameModeGUI::Leave` (0x007188C0) pops Character Record synchronously before `GameModeCharGen::Enter` (0x00719540)
+/// shows `Screen::LevelUp`, and `front_end` does not close or re-show `Screen::LevelUp` or re-call `SetSelectedChar`
+/// (0x0060C830). Result: exactly one `(Screen::LevelUp, true)` transition, zero closes of `Screen::LevelUp`, one
+/// `selected_asks` entry, and one `EVENT_TYPE_GUI_OPENED(46)` delivery across both the switch frame and the next frame.
+#[test]
+fn gui_to_level_up_switch_shows_level_up_once_without_closing_or_reshowing() {
+    use crate::ui::scenes::SceneChange;
+    use paragon_core::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, GET_LOCAL_INT, SET_LOCAL_INT,
+    };
+    use paragon_core::scripting::machine::{Op, Pair, Script};
+    use paragon_core::scripting::value::Value;
+
+    #[derive(Resource, Default)]
+    struct Recorded {
+        changes: Vec<SceneChange>,
+        closed: Vec<Screen>,
+    }
+
+    fn frame_head_publish(world: &mut World) {
+        if let Some(switch) = mode_host_switch(world) {
+            crate::modes::publish_switch(world, switch);
+        }
+    }
+
+    fn record_changes(mut reader: MessageReader<SceneChange>, mut recorded: ResMut<Recorded>) {
+        recorded.changes.extend(reader.read().copied());
+    }
+
+    fn record_closed(tree: Res<SharedTree>, mut recorded: ResMut<Recorded>) {
+        recorded.closed.extend(tree.lock().full_screens.take_closed());
+    }
+
+    let mut rules_world = paragon_core::world::World::default();
+    let module = rules_world.module();
+    let hero = rules_world.hero();
+    let state = rules_world.script_state_mut(module).unwrap();
+    state.script = "mod_lvl".into();
+    state.locals.ints.declare("levelup_opened".into(), 0);
+
+    // Count every EVENT_TYPE_GUI_OPENED (84) whose int 0 is GUI_LEVEL_UP (46).
+    let code = vec![
+        Op::Const(Value::String("levelup_opened".into())),
+        Op::Const(Value::Object(module)),
+        Op::Action {
+            command: GET_LOCAL_INT,
+            args: 2,
+        },
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
+        Op::Const(Value::Int(84)),
+        Op::Equal(Pair::IntInt),
+        Op::Const(Value::Int(0)),
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_INTEGER,
+            args: 2,
+        },
+        Op::Const(Value::Int(Screen::LevelUp.id())),
+        Op::Equal(Pair::IntInt),
+        Op::LogAnd,
+        Op::Add(Pair::IntInt),
+        Op::Const(Value::String("levelup_opened".into())),
+        Op::Const(Value::Object(module)),
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let cache = crate::scripting::ScriptCache::holding(Script::assemble("mod_lvl", code));
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+
+    let tree = tree_with(Screen::CharacterRecord);
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), rules_world);
+    app.insert_resource(tree.clone())
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
+        .insert_resource(cache)
+        .init_resource::<Talks>()
+        .init_resource::<crate::world::level::module_events::ModuleLoaded>()
+        .init_resource::<crate::ui::video::Movies>()
+        .init_resource::<CharGenState>()
+        .init_resource::<crate::ui::saves::SaveJob>()
+        .init_resource::<Time<Virtual>>()
+        .init_resource::<Recorded>()
+        .add_message::<SceneChange>()
+        .add_plugins(crate::modes::ModesPlugin)
+        .add_systems(
+            Update,
+            (
+                frame_head_publish,
+                mode::pop_full_screens_on_leave,
+                hud_on_mode_change,
+                crate::ui::scenes::hooks,
+                record_changes,
+                record_closed,
+                scene_events,
+                screen_pause,
+                front_end,
+            )
+                .chain(),
+        );
+
+    // Frame 1: enter GameMode::Gui for CharacterRecord.
+    app.update();
+    app.update();
+    assert_eq!(mode(&app), GameMode::Gui);
+    assert_eq!(tree.lock().full_screens.ids(), [Screen::CharacterRecord]);
+
+    // Clear recordings before the GUI -> LevelUp switch.
+    {
+        let mut t = tree.lock();
+        t.selected_asks.clear();
+        t.full_screens.take_changes();
+        t.full_screens.take_closed();
+    }
+    app.world_mut().resource_mut::<Recorded>().changes.clear();
+    app.world_mut().resource_mut::<Recorded>().closed.clear();
+
+    // Request LevelUp while in GameMode::Gui (as GoToLevelUp -> StartCharGen(hero, 1) does).
+    {
+        let w = rules::rules_mut(app.world_mut());
+        w.interface_mut().start_chargen = Some((hero, 1));
+        w.interface_mut().chargen.level_up = true;
+        w.set_game_mode(GameMode::CharGen, false);
+    }
+
+    // Frame 2 (switch frame) and Frame 3 (follow-up frame).
+    app.update();
+    assert_eq!(mode(&app), GameMode::CharGen);
+    app.update();
+    assert_eq!(mode(&app), GameMode::CharGen);
+
+    let recorded = app.world().resource::<Recorded>();
+    assert_eq!(
+        recorded.changes,
+        [
+            SceneChange {
+                screen: Screen::CharacterRecord,
+                shown: false,
+            },
+            SceneChange {
+                screen: Screen::LevelUp,
+                shown: true,
+            },
+        ],
+        "LevelUp must be shown exactly once with no spurious close/re-show"
+    );
+    assert_eq!(
+        recorded.closed,
+        [Screen::CharacterRecord],
+        "LevelUp must never be closed"
+    );
+
+    let t = tree.lock();
+    assert_eq!(t.full_screens.ids(), [Screen::LevelUp]);
+    assert!(t.up(Screen::LevelUp));
+    assert!(!t.up(Screen::CharacterRecord));
+    assert_eq!(t.levelup, hero);
+    assert_eq!(t.hud, Hud::Panel);
+    assert_eq!(t.selected_asks, [hero], "SetSelectedChar runs once on CharGen enter");
+
+    let w = rules::rules(app.world());
+    assert!(w.paused());
+    assert!(w.interface().full_screen_panel);
+    assert_eq!(
+        w.script_state(module)
+            .unwrap()
+            .locals
+            .ints
+            .get("levelup_opened")
+            .copied(),
+        Some(1),
+        "EVENT_TYPE_GUI_OPENED(46) must fire once"
+    );
 }

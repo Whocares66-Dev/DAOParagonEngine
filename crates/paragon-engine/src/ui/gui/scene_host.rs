@@ -11,7 +11,6 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::Interface;
 use paragon_core::world::state::object_table::Objects;
@@ -34,7 +33,6 @@ pub(super) struct FrontEndState<'w, 's> {
     talks: Option<Res<'w, Talks>>,
     mode: Option<ResMut<'w, GameModeController>>,
     interface: Option<ResMut<'w, Interface>>,
-    party: Option<Res<'w, PartyData>>,
     chargen: Option<ResMut<'w, CharGenState>>,
     hero_morphs: Option<ResMut<'w, crate::creature::character::HeroMorphs>>,
     events: Option<Res<'w, paragon_core::world::resources::EventQueue>>,

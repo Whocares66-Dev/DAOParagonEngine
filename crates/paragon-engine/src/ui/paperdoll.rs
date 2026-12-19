@@ -25,17 +25,20 @@
 //!
 //! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched
 //! down 10 degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's
-//! 3.8), the camera back by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), from the point half
-//! the subject up (`Framing`). The backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor`
-//! 0x004597B0 by `Setup`; as the running game shows it, in the inventory and the character record alike, #166).
+//! 3.8), the camera back by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), plus half the root
+//! model's bounding-box `y` depth (and, for `apr_base.ModelRace == "C"`, raised to fit its `xy` diagonal `width`
+//! across the horizontal view plus `width * 0.4`), from the point half the subject up (`Framing`). The backdrop is the
+//! renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor` 0x004597B0 by `Setup`; as the running game shows
+//! it, in the inventory and the character record alike, #166).
 //!
 //! Character creation's paperdoll keeps a second one of this kind for the picture of its figure, the hero's
 //! `<folder>.jpg` (`UpdateCharGenScreenshot` 0x007C0190): `char_gen_screenshot`, which the creation stage runs.
 //!
-//! Inferred: the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent
-//! (the figure fills 85% of the window in the running game's inventory, which the distance without the box gives); the
-//! texture of a movie made before the figure is drawn into it, and a page with no figure, show the camera's clear or
-//! nothing (what the engine's target shows with nothing in it has no decompile).
+//! Inferred: for part-assembled (`P`) models only, `GetWorldBoundingBoxCorners` 0x00543010 gives no extent (the figure
+//! fills 85% of the window in the running game's inventory, which the distance without the box gives; whole-model
+//! appearances read their root `.mmh` bounding box); the texture of a movie made before the figure is drawn into it,
+//! and a page with no figure, show the camera's clear or nothing (what the engine's target shows with nothing in it
+//! has no decompile).
 
 mod dress;
 mod screenshot;

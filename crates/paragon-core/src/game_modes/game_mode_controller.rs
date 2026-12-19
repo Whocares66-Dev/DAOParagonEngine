@@ -34,6 +34,11 @@ pub trait FrameHost {
     /// screen before the mode switch checks which HUD scenes to keep (0x0060BC60).
     fn enter_gui(&mut self, _world: &mut World) {}
 
+    /// Part of `GameModeGUI::Leave` (0x007188C0): `DragonAgeGUISystem::PopAllFullScreens`
+    /// (0x0060F240) when `pop_full_screens_on_leave` (+0x95) is set, run synchronously before the
+    /// next mode's enter.
+    fn leave_gui(&mut self, _world: &mut World) {}
+
     /// Part of `GameModeCharGen::Enter` (0x00719540): select the character and show `GUI_LEVEL_UP`
     /// or `GUI_CHAR_GEN` before the mode switch checks which HUD scenes to keep (0x0060BC60).
     fn enter_chargen(&mut self, _world: &mut World) {}

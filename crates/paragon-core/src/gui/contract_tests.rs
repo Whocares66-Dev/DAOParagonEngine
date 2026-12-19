@@ -298,12 +298,8 @@ fn a_box_over_a_box_is_refused() {
     let text = |_: u32| Some("text".to_owned());
     let boxed = |message| Popup {
         message,
-        kind: 0,
         owner: 0,
-        input: false,
-        default_input: 0,
-        notice: None,
-        argument: None,
+        ..Popup::default()
     };
     let mut ui = Interface::default();
     assert!(ui.show_popup(boxed(1), 1, text));
@@ -328,12 +324,8 @@ fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
     let mut t = in_game(&[]);
     w.interface_mut().popup_pending = Some(Popup {
         message: 7,
-        kind: 0,
         owner: 0,
-        input: false,
-        default_input: 0,
-        notice: None,
-        argument: None,
+        ..Popup::default()
     });
     let shown = w
         .interface_mut()

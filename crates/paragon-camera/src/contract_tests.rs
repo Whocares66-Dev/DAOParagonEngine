@@ -245,6 +245,7 @@ fn unavailable_cursor_sentinel_clears_both_edge_pan_axes() {
 #[test]
 fn tactical_edge_pan_obeys_option_button_key_and_missing_cursor() {
     let (mut stage, controller, rig) = ready(true);
+    stage.input.cursor = Some([0, 300]);
     stage.input.edge = Some(([0.0, 300.0], [800.0, 600.0]));
     for (enabled, pan, key, edge, expected_x) in [
         (false, false, false, stage.input.edge, 0.0),
@@ -261,6 +262,24 @@ fn tactical_edge_pan_obeys_option_button_key_and_missing_cursor() {
         stage.input.edge = edge;
         update(&mut c, &mut r, &stage.frame(), DT);
         near(c.focus().x, expected_x);
+    }
+}
+
+/// ReadInput 0x007EDC60 (`CameraControllerBase.cpp:186-197,281-307`): HoldCursor makes CursorPosition (-1, -1)
+/// (`input.cursor == None`) during right-drag camera rotation, suppressing edge panning even when `input.edge`
+/// still holds a window-edge position.
+#[test]
+fn tactical_edge_pan_is_suppressed_when_cursor_is_none() {
+    for (look, latched) in [(false, false), (true, true)] {
+        let (mut stage, mut controller, mut rig) = ready(true);
+        stage.options.edge_panning = true;
+        stage.input.look = look;
+        stage.input.latched = latched;
+        stage.input.cursor = None;
+        stage.input.edge = Some(([0.0, 300.0], [800.0, 600.0]));
+        update(&mut controller, &mut rig, &stage.frame(), DT);
+        near(controller.focus().x, 0.0);
+        near(controller.focus().y, 0.0);
     }
 }
 

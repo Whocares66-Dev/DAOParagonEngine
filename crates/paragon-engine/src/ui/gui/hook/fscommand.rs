@@ -213,12 +213,19 @@ impl Hook {
                 let name = paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
-            // `GuiFSCommand::GetValue` 0x0051D3B0: the attribute the argument names (`TokenManager::Find` 0x005C6E80),
-            // its text into `fsc_retval`; nothing for a path the tree lacks (the movie keeps its preset). The same
-            // reader as `GuiExternal::GetValue`'s.
-            "GetValue" => self
-                .tree_value(name, args)
-                .map(|text| ExternalValue::String(text).into()),
+            // `GuiFSCommand::GetValue` 0x0051D3B0: `TokenManager::Find` (0x005C6E80) returns null only for a path
+            // with no segments (leaving `fsc_retval` unchanged); any missing non-empty path resolves to
+            // `&SmartData::g_nullAttribute` (`NamedMemberLookup::FindMember` 0x004072F0) and writes `VT_Null`.
+            "GetValue" => {
+                if !paragon_core::gui::tree::Tree::has_token_segments(args) {
+                    return None;
+                }
+                Some(
+                    self.tree_value(name, args)
+                        .map_or(ExternalValue::Null, ExternalValue::String)
+                        .into(),
+                )
+            }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the member count of the attribute the argument names, as it is
             // given (`TokenManager::Find` 0x005C6E80), into `fsc_retval`. A path the tree lacks counts 0, as the exe's
             // shared null attribute does; an argument of no segment names no attribute, so nothing is set and the
@@ -446,5 +453,21 @@ mod tests {
         assert_eq!(answer("Scaleform"), Some(ExternalValue::Number(2.0)));
         // The argument is the path as it is given: blanks are part of a segment, and name no list.
         assert_eq!(answer(" Scaleform"), Some(ExternalValue::Number(0.0)));
+    }
+
+    /// `GuiFSCommand::GetValue` 0x0051D3B0 skips writing `fsc_retval` only when `TokenManager::Find` returns null
+    /// (no path segments); a missing non-empty path resolves to `&SmartData::g_nullAttribute` (0x004072F0) and writes
+    /// `VT_Null`.
+    #[test]
+    fn get_value_writes_null_for_missing_non_empty_paths_and_none_for_empty_segments() {
+        let hook = hook();
+        let answer = |args: &str| hook.handle_fscommand("GetValue", args).map(|reply| reply.0);
+        for empty in ["", ".", "..."] {
+            assert_eq!(answer(empty), None, "{empty:?}");
+        }
+        for missing in ["NoSuchRoot", "NoSuchRoot.NoSuchMember", "Scaleform.IsMac", " "] {
+            assert_eq!(answer(missing), Some(ExternalValue::Null), "{missing:?}");
+        }
+        assert_eq!(answer("Scaleform.Platform"), Some(ExternalValue::String("PC".into())));
     }
 }

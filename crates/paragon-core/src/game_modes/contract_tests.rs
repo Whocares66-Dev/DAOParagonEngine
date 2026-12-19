@@ -207,6 +207,12 @@ pub(super) struct Recorder {
 }
 
 impl FrameHost for Recorder {
+    fn leave_gui(&mut self, w: &mut World) {
+        self.calls.push(("leave gui", mode(w)));
+    }
+    fn enter_chargen(&mut self, w: &mut World) {
+        self.calls.push(("enter chargen", mode(w)));
+    }
     fn accept_conversation(&mut self, w: &mut World, _: ConversationRequest) -> bool {
         self.calls.push(("accept", mode(w)));
         true

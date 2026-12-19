@@ -146,8 +146,7 @@ impl Functions<'_> {
                 owner,
                 input,
                 default_input,
-                notice: None,
-                argument: None,
+                ..Popup::default()
             };
             let string = |id: u32| tables.string(id as i32);
             self.game

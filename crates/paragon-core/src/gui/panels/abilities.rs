@@ -76,8 +76,98 @@ pub(super) fn chain_field(tree: &Tree, kind: i32, parts: &[&str]) -> Option<Stri
     tree.chains.get(&kind)?.get(super::openers::index(n)?)?.field(rest)
 }
 
+/// Splits `<owner>.MinimizedSkillHeaders[.<rest>]` or `<owner>.MinimizedTalentHeaders[.<rest>]` into
+/// `(owner_path, is_skills, rest_after_list)`.
+fn split_minimized_headers(path: &str) -> Option<(&str, bool, Option<&str>)> {
+    for (marker, is_skills) in [(".MinimizedSkillHeaders", true), (".MinimizedTalentHeaders", false)] {
+        let Some(pos) = path.find(marker) else {
+            continue;
+        };
+        let owner = &path[..pos];
+        let after = &path[pos + marker.len()..];
+        if after.is_empty() {
+            return Some((owner, is_skills, None));
+        }
+        if let Some(rest) = after.strip_prefix('.') {
+            return Some((owner, is_skills, Some(rest)));
+        }
+    }
+    None
+}
+
+/// Resolves a creature token owner path (`GUI.SelectedChar`, `SelectedChar`, `CharGenCreature`,
+/// `Party.(Members|Summons|PoolMembers).<n>`, `Objects.<id>`) to its [`Member`] view in `tree`.
+fn creature_for_owner<'a>(tree: &'a Tree, owner: &str) -> Option<&'a Member> {
+    match owner {
+        "GUI.SelectedChar" if tree.front_end == 1 => tree.chargen_creature.as_ref().or_else(|| tree.screens_member()),
+        "GUI.SelectedChar" | "SelectedChar" => tree.screens_member(),
+        "CharGenCreature" => {
+            if tree.up(Screen::LevelUp) {
+                tree.creature(tree.levelup)
+            } else if tree.front_end == 1 {
+                tree.chargen_creature.as_ref()
+            } else {
+                None
+            }
+        }
+        _ => {
+            if let Some(rest) = owner.strip_prefix("Party.") {
+                let (list, n) = rest.split_once('.')?;
+                let idx = super::openers::index(n)?;
+                return tree.party_list_member(list, idx);
+            }
+            if let Some(id_str) = owner.strip_prefix("Objects.") {
+                let id = id_str.parse::<u32>().ok()?;
+                return tree.creature(id);
+            }
+            None
+        }
+    }
+}
+
+/// Resolves a creature token owner path to the creature's object id in `tree`.
+pub fn creature_id_for_owner(tree: &Tree, owner: &str) -> Option<u32> {
+    creature_for_owner(tree, owner).map(|m| m.id)
+}
+
+/// Resolves `<creature>.MinimizedSkillHeaders` / `<creature>.MinimizedTalentHeaders` (`CCCreature::InitMembers`
+/// 0x006B4070: `Attribute<ECDynArray<Attribute<short>>, IndexedMemberLookup>`): empty text for the array itself,
+/// decimal header id for an in-bounds index, and `None` out of bounds or with trailing segments.
+fn minimized_headers(tree: &Tree, path: &str) -> Option<String> {
+    let (owner, is_skills, rest) = split_minimized_headers(path)?;
+    let member = creature_for_owner(tree, owner)?;
+    let list = if is_skills {
+        &member.minimized_headers.skills
+    } else {
+        &member.minimized_headers.talents
+    };
+    match rest {
+        None => Some(String::new()),
+        Some(index_text) => list.get(super::openers::index(index_text)?).map(i16::to_string),
+    }
+}
+
+/// Member count of `<creature>.MinimizedSkillHeaders` or `<creature>.MinimizedTalentHeaders`
+/// (`IndexedMemberLookup::GetMemberCountPolicy`), or `None` for any other path.
+pub(crate) fn minimized_headers_count(tree: &Tree, path: &str) -> Option<usize> {
+    let (owner, is_skills, rest) = split_minimized_headers(path)?;
+    if rest.is_some() {
+        return None;
+    }
+    Some(creature_for_owner(tree, owner).map_or(0, |m| {
+        if is_skills {
+            m.minimized_headers.skills.len()
+        } else {
+            m.minimized_headers.talents.len()
+        }
+    }))
+}
+
 /// What the screen reads that the rest of the tree does not answer.
 pub fn get(tree: &Tree, path: &str) -> Option<String> {
+    if let Some(value) = minimized_headers(tree, path) {
+        return Some(value);
+    }
     if !tree.abilities_up() {
         return None;
     }
@@ -185,5 +275,77 @@ mod tests {
         assert_eq!(kind_of_selected(&tree), Some((88, SPELL)));
         tree.full_screens.show_only(Screen::Skills);
         assert_eq!(kind_of_selected(&tree), Some((88, SKILL)));
+    }
+
+    /// `CCCreature::InitMembers` (0x006B4070) registers `MinimizedSkillHeaders` (+0x70C) and
+    /// `MinimizedTalentHeaders` (+0x728) as `Attribute<ECDynArray<Attribute<short>>, IndexedMemberLookup>`:
+    /// the array reads as `""`, `GetNumMembers` returns its length, each valid index reads its `i16` decimal text,
+    /// and out-of-range indices or child paths return `None`.
+    #[test]
+    fn minimized_ability_headers_count_and_indexed_reads_across_creature_paths() {
+        use crate::world::creature::minimized_headers::MinimizedHeaders;
+
+        let mut hero = member(false);
+        hero.minimized_headers = MinimizedHeaders {
+            skills: vec![6, -1],
+            talents: vec![9, 24, 30],
+        };
+        let follower = Member {
+            id: 8,
+            minimized_headers: MinimizedHeaders {
+                skills: vec![4],
+                talents: vec![],
+            },
+            ..Member::default()
+        };
+
+        let mut tree = Tree {
+            members: vec![hero.clone(), follower],
+            last_controlled: 7,
+            selected: 0,
+            ..Tree::default()
+        };
+        tree.chargen_creature = Some(hero);
+
+        // Available even when Skills/SpellsTalents screen is closed (`CCCreature::InitMembers`).
+        assert_eq!(tree.member_count("GUI.SelectedChar.MinimizedSkillHeaders"), Some(2));
+        assert_eq!(tree.member_count("GUI.SelectedChar.MinimizedTalentHeaders"), Some(3));
+        assert_eq!(tree.get("GUI.SelectedChar.MinimizedSkillHeaders").as_deref(), Some(""));
+        assert_eq!(
+            tree.get("GUI.SelectedChar.MinimizedSkillHeaders.0").as_deref(),
+            Some("6")
+        );
+        assert_eq!(
+            tree.get("GUI.SelectedChar.MinimizedSkillHeaders.1").as_deref(),
+            Some("-1")
+        );
+        assert_eq!(tree.get("GUI.SelectedChar.MinimizedSkillHeaders.2"), None);
+        assert_eq!(tree.get("GUI.SelectedChar.MinimizedSkillHeaders.-1"), None);
+        assert_eq!(tree.get("GUI.SelectedChar.MinimizedSkillHeaders.0.Child"), None);
+        assert_eq!(tree.member_count("GUI.SelectedChar.MinimizedSkillHeaders.0"), Some(0));
+
+        assert_eq!(tree.get("SelectedChar.MinimizedTalentHeaders.0").as_deref(), Some("9"));
+        assert_eq!(tree.get("SelectedChar.MinimizedTalentHeaders.2").as_deref(), Some("30"));
+        assert_eq!(tree.get("SelectedChar.MinimizedTalentHeaders.3"), None);
+
+        // Party.Members.<n> and Objects.<id> resolve the respective creature's lists.
+        assert_eq!(tree.member_count("Party.Members.1.MinimizedSkillHeaders"), Some(1));
+        assert_eq!(tree.member_count("Party.Members.1.MinimizedTalentHeaders"), Some(0));
+        assert_eq!(
+            tree.get("Party.Members.1.MinimizedSkillHeaders.0").as_deref(),
+            Some("4")
+        );
+        assert_eq!(tree.get("Party.Members.1.MinimizedTalentHeaders.0"), None);
+        assert_eq!(tree.member_count("Objects.8.MinimizedSkillHeaders"), Some(1));
+        assert_eq!(tree.get("Objects.8.MinimizedSkillHeaders.0").as_deref(), Some("4"));
+
+        // CharGenCreature while LevelUp is open.
+        tree.levelup = 8;
+        tree.full_screens.show_only(Screen::LevelUp);
+        assert_eq!(tree.member_count("CharGenCreature.MinimizedSkillHeaders"), Some(1));
+        assert_eq!(
+            tree.get("CharGenCreature.MinimizedSkillHeaders.0").as_deref(),
+            Some("4")
+        );
     }
 }

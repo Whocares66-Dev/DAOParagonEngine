@@ -6,11 +6,9 @@ use crate::ui::gui::SharedTree;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::game::party::selection;
 use paragon_core::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
-use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::views::CHARGEN_MOVIE;
-use paragon_core::gui::{GameMode, Interface, ModeData, mode_effects::game_mode_char_gen_entered};
+use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::event_types::module_load;
 use paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
 
@@ -49,7 +47,6 @@ pub(in crate::ui::gui) fn front_end(
         talks,
         mode,
         interface,
-        party,
         chargen,
         mut hero_morphs,
         events,
@@ -58,8 +55,8 @@ pub(in crate::ui::gui) fn front_end(
         active_module,
         settings,
     } = p;
-    let (Some(object_table), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
-        (object_table, install, talks, mode, interface, party, chargen)
+    let (Some(object_table), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(mut chargen)) =
+        (object_table, install, talks, mode, interface, chargen)
     else {
         return;
     };
@@ -94,8 +91,8 @@ pub(in crate::ui::gui) fn front_end(
             }
             // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing):
             // scene 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at 0x0066B32B), is given the
-            // creature (its +0xC0, 0x0066B335), and the mode asked for shows the scene as it is entered
-            // (`chargen_entered`).
+            // creature (its +0xC0, 0x0066B335), and `GameModeCharGen::Enter` (0x00719540) shows scene 0x2E
+            // synchronously in `ModeHost::enter_chargen`.
             Some((creature, 1)) => {
                 t.levelup = creature;
             }
@@ -148,9 +145,9 @@ pub(in crate::ui::gui) fn front_end(
     if front == 0 && std::mem::take(&mut *pregame_entered) {
         commands.run_system_cached(refresh_pregame_saves);
     }
-    // Creation's enter (`GameModeCharGen::Enter` 0x00719540), at each switch into the mode, a forced re-entry included.
+    // Post-switch check for character creation without an open creation screen (`PARAGON_NEW_GAME`).
     if std::mem::take(&mut *chargen_entered_asked) && mode.mode() == GameMode::CharGen {
-        chargen_entered(&tree, selection::controlled(&party), &mut interface);
+        chargen_entered(&tree, &mut interface);
     }
 }
 
@@ -164,26 +161,13 @@ fn refresh_pregame_saves(world: &World, tree: Res<SharedTree>, install: Res<Inst
     );
 }
 
-/// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made
-/// the enter's world part (core's `enter_leave`: the pause remembered, `SetPaused(1, 0)` at 0x00719610, the animation
-/// manager unpaused for creation at 0x0071966D) and, on the way out, the leave's unpause (0x00719741).
-///
-/// The host's part of the enter (`GameModeCharGen::Enter` 0x00719540, core's
-/// [`paragon_core::gui::mode_effects::game_mode_char_gen_entered`]): the selected character the controlled one
-/// (`SetSelectedChar` 0x0060C830 at 0x00719641); the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740):
-/// the level-up's (0x2E, 0x00719652), or for creation the creation screen (1, 0x0071965B), already up from the request.
-/// The input group and the camera's collision are contexts.rs's.
-///
-/// A creation the front end did not open (front_end not 1: the hero PARAGON_NEW_GAME makes, which has no creation
-/// screen) has no screen whose hide (`HideFullScreenGUIMessage` 0x0060B2E0) finishes the mode, so it is finished at its
-/// enter (`World::finish_chargen`), and the controller's next update leaves it.
-pub(super) fn chargen_entered(tree: &SharedTree, controlled: u32, interface: &mut Interface) {
-    let mut tree = tree.lock();
-    let entered = game_mode_char_gen_entered(controlled, &interface.chargen, &mut tree);
-    if entered.screen == Screen::LevelUp.id() {
-        tree.full_screens.show_only(Screen::LevelUp);
-        interface.open_container = None;
-    } else if !tree.screen_open(CHARGEN_MOVIE) {
+/// Finishes character creation (`GameModeCharGen`) when the front end did not open the creation screen
+/// (`front_end != 1`: the hero `PARAGON_NEW_GAME` makes, which has no creation screen whose hide
+/// (`HideFullScreenGUIMessage` 0x0060B2E0) calls `GameModeCharGen::SetFinished` 0x00719290), so the controller's next
+/// update leaves it. `SetSelectedChar` (0x0060C830 at 0x00719641) and `ShowOnlyFullScreen` (0x00611740 at 0x00719652 /
+/// 0x0071965B) already ran synchronously in `ModeHost::enter_chargen` during `GameModeCharGen::Enter` (0x00719540).
+pub(super) fn chargen_entered(tree: &SharedTree, interface: &mut Interface) {
+    if !interface.chargen.level_up && !tree.lock().screen_open(CHARGEN_MOVIE) {
         interface.chargen.finish();
     }
 }

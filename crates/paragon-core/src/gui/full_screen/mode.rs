@@ -83,9 +83,18 @@ impl Tree {
         waiting
     }
 
-    /// Part of `GameModeGUI::Leave` (0x007188C0): its [`crate::gui::PopAllFullScreens`] carried out (the GUI's slot
-    /// 0x40), every scene closed, the top first, and what the store, the Chanter's board and crafting
-    /// held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
+    /// Part of `GameModeGUI::Leave` (0x007188C0): pop every full-screen scene and report the
+    /// resulting stack to the interface before `OnGameModeChanged` reads it.
+    pub fn leave_gui_mode(&mut self, world: &mut World) {
+        self.pop_full_screens();
+        self.report_screens(world.interface_mut());
+    }
+
+    /// Part of `GameModeGUI::Leave` (0x007188C0): calls `DragonAgeGUISystem::PopAllFullScreens` (0x0060F240, the GUI's
+    /// slot 0x40) synchronously through `FrameHost::leave_gui` and deferred via [`crate::gui::PopAllFullScreens`] when
+    /// `~CCPlaceable` (0x00751160 -> `HideFullScreenGUIMessage` 0x0060B2E0) destroys an open container: every scene
+    /// closed, the top first, and what the store, the Chanter's board and crafting held of the world let go with their
+    /// scenes (`GUIStore::Close` 0x00729820 and the others' closes).
     pub fn pop_full_screens(&mut self) {
         self.full_screens.pop_all();
         self.store = None;
@@ -127,5 +136,9 @@ fn default_character_redirect(world: &World) -> Option<u32> {
 impl crate::game_modes::game_mode_controller::FrameHost for Tree {
     fn enter_gui(&mut self, world: &mut World) {
         self.enter_gui_mode(world);
+    }
+
+    fn leave_gui(&mut self, world: &mut World) {
+        self.leave_gui_mode(world);
     }
 }

@@ -254,7 +254,9 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Present),
             )
-            // The GUI mode's leave told at the frame's switch, carried out before the interface's update.
+            // Deferred `PopAllFullScreens` requests (such as `~CCPlaceable` 0x00751160 destroying an open container),
+            // carried out before the interface's update. `GameModeGUI::Leave` (0x007188C0) pops synchronously in
+            // `ModeHost::leave_gui`.
             .add_systems(
                 Update,
                 pop_full_screens_on_leave

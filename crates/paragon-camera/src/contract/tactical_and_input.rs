@@ -246,6 +246,7 @@ fn the_turn_keys_ramp_the_axes_invert_and_the_pitch_keys_tilt_0x007edc60() {
 #[test]
 fn the_screens_edge_pans_the_tactical_view_as_a_key_does_0x007edc60() {
     let at_edge = In {
+        cursor: Some([0, 300]),
         edge: Some([0.0, 300.0]),
         ..In::default()
     };

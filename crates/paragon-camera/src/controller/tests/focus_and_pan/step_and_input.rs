@@ -345,6 +345,7 @@ fn an_arrow_down_keeps_the_screens_edge_out() {
         ..options()
     };
     let corner = Some(([0.0, 0.0], CLIENT));
+    let at_cursor = Some([0, 0]);
     for keys in [
         [true, false, false, false],
         [false, true, false, false],
@@ -355,13 +356,21 @@ fn an_arrow_down_keeps_the_screens_edge_out() {
     ] {
         let input = pan_keys(keys[0], keys[1], keys[2], keys[3]);
         let plain = read(input, options());
-        let at_corner = read(Input { edge: corner, ..input }, edge_on);
+        let at_corner = read(
+            Input {
+                cursor: at_cursor,
+                edge: corner,
+                ..input
+            },
+            edge_on,
+        );
         assert_ne!(plain.pan, [0.0; 2], "{keys:?}");
         assert_eq!(at_corner.pan, plain.pan, "{keys:?}");
         assert!(at_corner.pan_key, "{keys:?}");
     }
     let free = read(
         Input {
+            cursor: at_cursor,
             edge: corner,
             ..Input::default()
         },

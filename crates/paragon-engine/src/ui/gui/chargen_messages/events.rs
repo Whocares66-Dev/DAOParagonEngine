@@ -6,7 +6,6 @@ use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::{
     AssignAbility, AssignAttribute, CharGenEndStep, Select, SelectStep,
 };
-use paragon_core::game_modes::chargen::gui_paperdoll::PortraitRecord;
 use paragon_core::game_modes::chargen::sound_set_messages;
 use paragon_core::gui::tree::Tree;
 use std::sync::MutexGuard;
@@ -107,42 +106,6 @@ fn load_head_preset(
     appearance_sliders(state, looks, tree, install, talks);
 }
 
-/// The appearance page's portrait sliders by id, as `CharGenStartAppearanceScene` (0x00739D20) adds them to group 8 (50
-/// to 57): Look Up / Down, Turn Left / Right, Camera Distance, Move Left / Right, Move Up / Down, Background and
-/// Expression, each over one float of the paper creature's portrait record.
-const LOOK_UP_DOWN: u8 = 0x32;
-const TURN_LEFT_RIGHT: u8 = 0x33;
-const CAMERA_DISTANCE: u8 = 0x34;
-const MOVE_LEFT_RIGHT: u8 = 0x35;
-const MOVE_UP_DOWN: u8 = 0x36;
-const BACKGROUND: u8 = 0x38;
-const EXPRESSION: u8 = 0x39;
-
-/// The paper creature's portrait record (its +0x598) as the appearance page stands: the Default row's values the
-/// scene's start copied into it (0x00739D20, `paper_default`) under each portrait slider the movie has moved since
-/// (the setters 0x007FF310 to 0x007FF4E0, `paper_moves`), which is the pose the studio draws its portrait by. Each
-/// float is the one its slider's getter reads back (0x007FE900 to 0x007FE9C0, `Pose::slider_value`); the backdrop is
-/// the float the Background slider was set to (`SetPortraitBackground` 0x007FF450 stores its argument), which the pose
-/// holds rounded.
-fn paper_creature_record(install: &paragon_assets::Index, tree: &Tree) -> PortraitRecord {
-    let moves = paragon_core::gui::portrait::paper_moves(tree);
-    let mut pose = crate::ui::portrait::paper_default(install);
-    pose.apply_moves(&moves);
-    let held = |slider: u8| pose.slider_value(slider).unwrap_or_default();
-    PortraitRecord {
-        pitch: held(LOOK_UP_DOWN),
-        yaw: held(TURN_LEFT_RIGHT),
-        distance: held(CAMERA_DISTANCE),
-        move_h: held(MOVE_LEFT_RIGHT),
-        move_v: held(MOVE_UP_DOWN),
-        background: moves
-            .iter()
-            .find(|(slider, _)| *slider == BACKGROUND)
-            .map_or_else(|| held(BACKGROUND), |&(_, set)| set),
-        expression: held(EXPRESSION),
-    }
-}
-
 /// Part of `GUIPaperdoll::SavePortraitSettingsToPlayerChar` (0x007FECF0): the paper creature's record, all seven
 /// floats, written for the player. The exe writes them into the player's struct of the client's save game (each under
 /// `HasField`, and the struct has all seven), from where each of the hero's portrait updates copies them onto the hero
@@ -152,7 +115,7 @@ fn paper_creature_record(install: &paragon_assets::Index, tree: &Tree) -> Portra
 /// record alone (0x00739D20). With no hero creature nothing is written.
 fn save_paper_portrait(world: &mut paragon_core::world::World, install: &paragon_assets::Index, tree: &Tree) -> bool {
     let hero = world.hero();
-    world.set_portrait_record(hero, paper_creature_record(install, tree))
+    world.set_portrait_record(hero, crate::ui::portrait::paper_portrait_record(install, tree, None))
 }
 
 /// Apply the character chosen by OtherImportScene (0x007BB3A0). Reopen the listed file
@@ -428,6 +391,7 @@ pub(super) fn event_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::game_modes::chargen::gui_paperdoll::PortraitRecord;
     use paragon_core::gui::panels::appearance::Slider;
 
     #[test]
@@ -579,15 +543,7 @@ mod tests {
             front_end: 1,
             ..Tree::default()
         };
-        for id in [
-            LOOK_UP_DOWN,
-            TURN_LEFT_RIGHT,
-            CAMERA_DISTANCE,
-            MOVE_LEFT_RIGHT,
-            MOVE_UP_DOWN,
-            BACKGROUND,
-            EXPRESSION,
-        ] {
+        for id in [0x32, 0x33, 0x34, 0x35, 0x36, 0x38, 0x39] {
             let value = begun.slider_value(id).expect("a portrait slider");
             tree.appearance.sliders.push(Slider {
                 id,
@@ -618,9 +574,12 @@ mod tests {
     fn the_paper_creatures_record_is_the_default_rows_under_the_sliders_moved() {
         let (install, dir) = empty_install("paper_record");
         let mut tree = portrait_page(&install);
-        assert_eq!(paper_creature_record(&install, &tree), BEGUN);
+        assert_eq!(crate::ui::portrait::paper_portrait_record(&install, &tree, None), BEGUN);
         move_sliders(&mut tree, CHOSEN);
-        assert_eq!(paper_creature_record(&install, &tree), CHOSEN);
+        assert_eq!(
+            crate::ui::portrait::paper_portrait_record(&install, &tree, None),
+            CHOSEN
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -154,6 +154,9 @@ impl Tree {
             return None;
         };
         let id: u32 = id.parse().ok()?;
+        if let Some(item) = self.object_items.iter().find(|i| i.id == id) {
+            return item.field(tail);
+        }
         let mapped = self.mapview.creatures.get(&id);
         let creature = self.creature(id);
         if mapped.is_none() && creature.is_none() {

@@ -797,8 +797,9 @@ fn proof_bridge_set_value_cannot_create_a_missing_platform_attribute() {
     assert_eq!(hook.external("GetValue", &args), ExternalValue::Null);
 }
 
-/// GuiFSCommand::GetValue 0x0051D3B0 sets fsc_retval to the resolved token's text.
-/// ScaleformManager 0x00517790 registers Platform with the value PC.
+/// GuiFSCommand::GetValue 0x0051D3B0 sets fsc_retval to the resolved token's text, writes VT_Null for missing
+/// non-empty paths (`&SmartData::g_nullAttribute`, 0x004072F0), and leaves fsc_retval untouched only for empty paths.
+/// ScaleformManager 0x00517790 registers Platform with the value PC and no IsMac.
 #[test]
 fn proof_bridge_fscommand_get_value_reads_the_same_platform() {
     let (_, mut hook, _, _) = party_movie();
@@ -806,6 +807,16 @@ fn proof_bridge_fscommand_get_value_reads_the_same_platform() {
     let pc = ExternalValue::String("PC".into());
     assert_eq!(hook.external("GetValue", &[ExternalValue::String(path.into())]), pc);
     assert_eq!(hook.fscommand("GetValue", path).map(|r| r.0), Some(pc));
+    assert_eq!(
+        hook.fscommand("GetValue", "Scaleform.IsMac").map(|r| r.0),
+        Some(ExternalValue::Null)
+    );
+    assert_eq!(
+        hook.fscommand("GetValue", "NoSuchRoot.NoSuchMember").map(|r| r.0),
+        Some(ExternalValue::Null)
+    );
+    assert_eq!(hook.fscommand("GetValue", "").map(|r| r.0), None);
+    assert_eq!(hook.fscommand("GetValue", "...").map(|r| r.0), None);
 }
 
 /// GuiFSCommand::ListMemberNames 0x00520340 enumerates the members registered
@@ -1475,5 +1486,123 @@ fn has_achievement_trims_token_and_always_returns_bool() {
         hook.fscommand("HasAchievement", "  ACH_TEST  ignored_trailing  ")
             .map(|r| r.0),
         Some(ExternalValue::Bool(false))
+    );
+}
+
+/// `Party.AutoLevelDefault` (`CCParty::CCParty` 0x0063A3C0, +0x84) refreshes from `PartyData` and writes back through
+/// `SetValue` + message dispatch.
+#[test]
+fn party_auto_level_default_round_trips_between_world_and_tree() {
+    let (mut app, mut hook, _, _) = party_movie();
+    assert_eq!(
+        hook.fscommand("GetValue", "Party.AutoLevelDefault").map(|r| r.0),
+        Some(ExternalValue::String("0".into()))
+    );
+
+    rules::rules_mut(app.world_mut()).party_state_mut().auto_level_default = true;
+    app.update();
+    assert_eq!(
+        hook.fscommand("GetValue", "Party.AutoLevelDefault").map(|r| r.0),
+        Some(ExternalValue::String("1".into()))
+    );
+
+    hook.fscommand("SetValue", "Party.AutoLevelDefault 0");
+    assert_eq!(hook.tree.lock().get("Party.AutoLevelDefault").as_deref(), Some("0"));
+    let queued: Vec<String> = hook.messages.lock().unwrap().drain(..).collect();
+    assert_eq!(queued, ["Party.AutoLevelDefault 0"]);
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        for msg in &queued {
+            hook.send_message(msg);
+        }
+    }
+    assert!(!rules::rules(app.world()).party_state().auto_level_default);
+    app.update();
+    assert_eq!(
+        hook.fscommand("GetValue", "Party.AutoLevelDefault").map(|r| r.0),
+        Some(ExternalValue::String("0".into()))
+    );
+}
+
+/// `HideAbilityHeaderMessage` (0x006B75B0) and `ShowAbilityHeaderMessage` (0x006B0980) dispatched through `SendMessage`
+/// update the creature's `MinimizedSkillHeaders` / `MinimizedTalentHeaders` synchronously and survive `refresh_tree`.
+#[test]
+fn minimized_ability_headers_round_trip_through_hook_and_tree_refresh() {
+    let (mut app, mut hook, hero, _) = party_movie();
+    assert_eq!(
+        hook.fscommand("GetNumMembers", "GUI.SelectedChar.MinimizedSkillHeaders")
+            .map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+    assert_eq!(
+        hook.fscommand("GetValue", "GUI.SelectedChar.MinimizedSkillHeaders.0")
+            .map(|r| r.0),
+        Some(ExternalValue::Null)
+    );
+
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GUI.SelectedChar.HideAbilityHeader 6 3");
+        hook.fscommand("SendMessage", "GUI.SelectedChar.HideAbilityHeaderMessage 9 1");
+        // Immediately readable on the next ActionScript line before the next frame's refresh_tree.
+        assert_eq!(
+            hook.fscommand("GetNumMembers", "GUI.SelectedChar.MinimizedSkillHeaders")
+                .map(|r| r.0),
+            Some(ExternalValue::Number(1.0))
+        );
+        assert_eq!(
+            hook.fscommand("GetValue", "GUI.SelectedChar.MinimizedSkillHeaders.0")
+                .map(|r| r.0),
+            Some(ExternalValue::String("6".into()))
+        );
+        assert_eq!(
+            hook.fscommand("GetNumMembers", "GUI.SelectedChar.MinimizedTalentHeaders")
+                .map(|r| r.0),
+            Some(ExternalValue::Number(1.0))
+        );
+        assert_eq!(
+            hook.fscommand("GetValue", "GUI.SelectedChar.MinimizedTalentHeaders.0")
+                .map(|r| r.0),
+            Some(ExternalValue::String("9".into()))
+        );
+    }
+
+    // Persists in world state and survives party tree refresh.
+    app.update();
+    assert_eq!(
+        rules::rules(app.world())
+            .minimized_headers(hero)
+            .map(|h| (&h.skills[..], &h.talents[..])),
+        Some((&[6][..], &[9][..]))
+    );
+    assert_eq!(
+        hook.fscommand("GetValue", "GUI.SelectedChar.MinimizedSkillHeaders.0")
+            .map(|r| r.0),
+        Some(ExternalValue::String("6".into()))
+    );
+
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GUI.SelectedChar.ShowAbilityHeader 6 3");
+    }
+    app.update();
+    assert_eq!(
+        hook.fscommand("GetNumMembers", "GUI.SelectedChar.MinimizedSkillHeaders")
+            .map(|r| r.0),
+        Some(ExternalValue::Number(0.0))
+    );
+    assert_eq!(
+        hook.fscommand("GetValue", "GUI.SelectedChar.MinimizedSkillHeaders.0")
+            .map(|r| r.0),
+        Some(ExternalValue::Null)
+    );
+    assert_eq!(
+        hook.fscommand("GetNumMembers", "GUI.SelectedChar.MinimizedTalentHeaders")
+            .map(|r| r.0),
+        Some(ExternalValue::Number(1.0))
     );
 }

@@ -1,19 +1,6 @@
 use super::*;
 use std::cell::Cell;
 
-/// A level without a `_mmi.gff` is mapped over its own bounds: the union of its rooms' boxes; a room whose corners
-/// lack an x or a y is passed over, and no room leaves no bounds.
-#[test]
-fn layout_bounds_are_the_union_of_the_rooms_boxes() {
-    let rooms: [(&[f32], &[f32]); 3] = [
-        (&[0.0, 5.0, 1.0], &[10.0, 20.0, 3.0]),
-        (&[-4.0, 8.0], &[6.0, 30.0]),
-        (&[-99.0], &[99.0, 99.0]),
-    ];
-    assert_eq!(super::layout_bounds(rooms), Some((-4.0, 5.0, 10.0, 30.0)));
-    assert_eq!(super::layout_bounds(std::iter::empty()), None);
-}
-
 const COORDS: [f32; 3] = [0.75, 0.5, 1.0];
 const LOWER_LEFT: [f32; 3] = [-8.0, 32.0, 0.0];
 const UPPER_RIGHT: [f32; 3] = [256.0, 249.0, 0.0];

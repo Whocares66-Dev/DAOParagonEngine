@@ -15,6 +15,9 @@ pub const FAR: f32 = 200.0;
 /// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
 const FIT_MARGIN: f32 = 1.1;
 
+/// Width-fit margin added when `apr_base.ModelRace` is `"C"` (`UpdateCamera` 0x007B38A0).
+const WIDTH_FIT_MARGIN: f32 = 0.4;
+
 /// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0,
 /// FMUL at 0x007B3C36).
 const SUBJECT_SCALE: f32 = 1.1;
@@ -30,10 +33,11 @@ const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
 
 /// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height
 /// (the look point's height over the feet), the look point's own offset, and the camera's distance from it: half the
-/// height over the tangent of half the field of view, times the fit margin. The model's bounding box
-/// (`GetWorldBoundingBoxCorners` 0x00543010, whose half width the engine adds to the distance) is not used: a
-/// character's gives none, as the running game's inventory shows (the figure fills 85% of the window, which the formula
-/// without the box gives).
+/// height over the tangent of half the field of view, times the fit margin, plus half the root model's bounding-box
+/// depth (`GetWorldBoundingBoxCorners` 0x00543010: the `y` extent between `(Mx, My, Mz)` and `(Mx, my, Mz)`), raised
+/// when `apr_base.ModelRace` is `"C"` to fit its `xy` diagonal `width` within the horizontal view (`aspect * FOV`) plus
+/// `width * WIDTH_FIT_MARGIN`. Shale and appearance `0xE` use their fixed subject heights without box extents, and
+/// part-assembled `P` models pass zero extents so the figure keeps its 85% inventory framing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Framing {
     pub half: f32,
@@ -41,20 +45,29 @@ pub struct Framing {
     pub distance: f32,
 }
 
-pub fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
-    let (subject, offset) = if shale {
-        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET)
+pub fn framing(
+    appearance_height: f32,
+    shale: bool,
+    type_e: bool,
+    depth: f32,
+    width: f32,
+    race_c: bool,
+    aspect: f32,
+) -> Framing {
+    let (subject, offset, depth, width) = if shale {
+        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET, 0.0, 0.0)
     } else if type_e {
-        (TYPE_E_SUBJECT_HEIGHT, 0.0)
+        (TYPE_E_SUBJECT_HEIGHT, 0.0, 0.0, 0.0)
     } else {
-        (appearance_height * SUBJECT_SCALE, 0.0)
+        (appearance_height * SUBJECT_SCALE, 0.0, depth, width)
     };
     let half = subject * 0.5;
-    Framing {
-        half,
-        offset,
-        distance: fit_distance(half, FOV),
+    let mut distance = fit_distance(half, FOV) + depth * 0.5;
+    if race_c && width > 0.0 && aspect > 0.0 {
+        let width_distance = (width * 0.5) / (degrees_to_radians(aspect * FOV) * 0.5).tan() + width * WIDTH_FIT_MARGIN;
+        distance = distance.max(width_distance);
     }
+    Framing { half, offset, distance }
 }
 
 /// The distance that fits half a subject's height in a vertical view of `fov` degrees (`UpdateCamera` 0x007B38A0): the

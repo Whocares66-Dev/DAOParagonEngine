@@ -54,8 +54,9 @@ pub struct MiniMapInfo<'a> {
 ///   to 0x0068B92C).
 ///
 /// Without the file:
-/// - The corners are the layout's own bounds, `layout_bounds` (left, bottom, right, top: the level's +0x64, its +0x50,
-///   +0x54, +0x60, +0x64, 0x0068B94E to 0x0068B9DB), and the whole picture is filled (the 1s set at 0x0068B5EE).
+/// - The corners are the layout's own bounds, `layout_bounds` (left, bottom, right, top: `.arl` root fields 3138/3139,
+///   `IAreaLayout::minimapLowerLeft` / `minimapUpperRight`, `IAreaLayout.cpp:549-560`; `CCArea::Load` 0x0068B94E to
+///   0x0068B9DB, `CCArea.cpp:5377-5386`), and the whole picture is filled (the 1s set at 0x0068B5EE).
 /// - `Area.ResRef` (+0x480) is set to the area's resref (0x0068B9DD to 0x0068BA14); with the file it stays empty.
 /// - The texture is `minimap_` and the first six characters of the area's resref (`Left(6)`, 0x0068BA2A to 0x0068BA91).
 ///
@@ -130,22 +131,6 @@ pub fn area_load_minimap(
         pixels: (0.0, 0.0),
         resref: String::new(),
     })
-}
-
-/// A level's own bounds, which [`area_load_minimap`] takes where the level has no `_mmi.gff`: the union of its rooms'
-/// boxes (the `.arl`'s rooms, each its lower and upper corner), left, bottom, right, top. A room whose corners lack an
-/// x or a y is passed over; none where no room has both.
-pub fn layout_bounds<'a>(rooms: impl IntoIterator<Item = (&'a [f32], &'a [f32])>) -> Option<(f32, f32, f32, f32)> {
-    let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for (lo, hi) in rooms {
-        if let ([a, b, ..], [c, d, ..]) = (lo, hi) {
-            left = left.min(*a);
-            bottom = bottom.min(*b);
-            right = right.max(*c);
-            top = top.max(*d);
-        }
-    }
-    (left <= right).then_some((left, bottom, right, top))
 }
 
 impl AreaMap {

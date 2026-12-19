@@ -234,6 +234,8 @@ impl Plugin for GameCameraPlugin {
             app.insert_resource(GameCamera { on, ..default() });
         }
         app.init_resource::<CameraDriver>()
+            .init_resource::<projection::DesktopDisplaySize>()
+            .init_resource::<projection::AspectCorrectionOption>()
             .init_resource::<projection::PixelAspect>()
             .init_resource::<projection::SceneClip>()
             .init_resource::<projection::SplitBlend>()
@@ -323,7 +325,17 @@ impl Plugin for GameCameraPlugin {
                         .after(CameraSystems::Apply),
                 ),
             )
-            .add_systems(PostUpdate, rig::apply_pose.in_set(CameraSystems::Apply));
+            .add_systems(
+                PostUpdate,
+                (
+                    rig::apply_pose.in_set(CameraSystems::Apply),
+                    projection::update_pixel_aspect.before(bevy::camera::CameraUpdateSystems),
+                    projection::apply_pixel_aspect
+                        .in_set(bevy::camera::CameraUpdateSystems)
+                        .after(bevy::render::camera::camera_system)
+                        .before(bevy::camera::visibility::VisibilitySystems::UpdateFrusta),
+                ),
+            );
         register_fade(app);
     }
 }

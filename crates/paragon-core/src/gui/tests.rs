@@ -810,10 +810,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             message: 321167,
             kind: 1,
             owner,
-            input: false,
-            default_input: 0,
-            notice: None,
-            argument: None,
+            ..Popup::default()
         })
     );
     assert_eq!(
