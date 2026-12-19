@@ -187,7 +187,7 @@ pub(super) fn fade_near(
         if let Some(entity) = table.entity(id)
             && let Ok((object, mut model)) = object_fades.get_mut(entity)
             && object.kind.is_object()
-            && model.scene.in_scene()
+            && model.scene.listed()
             && model.scene.alpha() != alpha
         {
             model.scene.set_alpha(alpha);

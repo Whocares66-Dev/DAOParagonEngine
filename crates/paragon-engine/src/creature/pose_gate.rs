@@ -109,7 +109,7 @@ fn sync_dormant_animations(
         let should_be_dormant = !acting
             && draws
                 .and_then(|d| scene.get(d.0).ok())
-                .is_some_and(|model| !model.scene.in_scene());
+                .is_some_and(|model| !model.scene.listed());
         if should_be_dormant {
             if !dormant {
                 commands.entity(entity).insert(DormantAnimation);

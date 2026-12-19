@@ -61,9 +61,7 @@ pub(crate) fn active_wanted(
                             ObjectType::Placeable => model.shown_in_room,
                             _ => !rooms.hidden.contains(&object.id),
                         };
-                        let active = activity.is_some_and(|a| a.active);
-                        let scene_drawn = (active || !model.scene.shown()) && model.scene.in_scene();
-                        scene_drawn && in_room
+                        in_room && model.scene.drawn(activity.is_some_and(|a| a.active))
                     });
             let wanted = if drawn && !cut_hidden {
                 Visibility::Inherited

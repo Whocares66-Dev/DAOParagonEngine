@@ -284,6 +284,8 @@ fn an_immediate_fade_does_not_preempt_the_next_set_visible() {
     fade_frame(&mut w, 0);
     shown_at_once(&mut w, p, true);
     assert!(!shown(&w, p) && !client_listed(&w, p));
+    assert_eq!(alpha(&w, p), 1.0);
+    assert!(!in_scene(&w, p) && !drawn(&w, p));
     show(&mut w, p, true);
     assert!(shown(&w, p) && client_listed(&w, p));
 }
