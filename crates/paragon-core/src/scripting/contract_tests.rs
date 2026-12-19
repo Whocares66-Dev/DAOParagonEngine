@@ -244,7 +244,8 @@ pub(crate) fn reporter(name: &str) -> Vec<Op> {
     ]
 }
 
-// Runs: the one place a test makes a script call.
+// Runs: the scripting contract suite's runner (capturing prints alongside the stack and error); crate-wide single-action
+// script calls live in `crate::test_support::{call, call_counted, call_with_data}`.
 
 /// What a run left: how it ended, the stack, what it printed (its own lines and those of the runs nested in it).
 #[derive(Debug)]

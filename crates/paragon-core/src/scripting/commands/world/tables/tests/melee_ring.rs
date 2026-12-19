@@ -3,18 +3,14 @@ use crate::scripting::commands::names::GET_MELEE_RING_POSITION;
 use crate::scripting::commands::world::locations::tests::{BENEATH, run_over};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::test_support::{creature, world};
+use crate::test_support::{ANY, TableRows, creature, world};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// A host whose appearance table gives every row the `MeleeRingOffset` `.0` and lacks every other column and table.
-struct RingOffset(f32);
-
-impl Data for RingOffset {
-    fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-        (column == "MeleeRingOffset").then_some(self.0)
-    }
+/// A host whose appearance table gives every row the `MeleeRingOffset` `offset` and lacks every other column and table.
+fn ring_offset(offset: f32) -> TableRows {
+    TableRows::default().float(ANY, "MeleeRingOffset", ANY, offset)
 }
 
 /// GetMeleeRingPosition (0x0066CAC0) of `o` and `ring`, the object then the index as the script gives them
@@ -37,7 +33,7 @@ fn get_melee_ring_position_0x0066cac0_answers_the_rings_centre() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
     w.place_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
-    let host = RingOffset(0.5);
+    let host = ring_offset(0.5);
     // The rings its load builds (`CreateMeleeRings` 0x006AC2A0) over the appearance's offset: the read builds none.
     crate::game::combat::melee_ring::create_melee_rings(&mut w, &host, c);
     assert_eq!(

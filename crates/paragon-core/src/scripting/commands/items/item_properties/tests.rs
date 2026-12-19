@@ -10,7 +10,6 @@ use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::Value;
 use crate::tables::itemprps;
 use crate::world::World;
-use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// Fixture: the effect type of property 14's row (`itemprps.Effect`, modify property).
@@ -18,23 +17,21 @@ const MODIFY_PROPERTY: i32 = 1012;
 
 /// Properties 10 and 11 are on-hit with a visual each, 12 passive with a visual, 13 on-hit with none, 14 passive
 /// with an effect and no visual.
-struct Tables;
-
-impl Data for Tables {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (itemprps::ID, "IPType", 10 | 11 | 13) => Some(IP_ON_HIT),
-            (itemprps::ID, "IPType", 12) => Some(IP_PASSIVE),
-            (itemprps::ID, "VFX", 10) => Some(5000),
-            (itemprps::ID, "VFX", 11) => Some(5001),
-            (itemprps::ID, "VFX", 12) => Some(5002),
-            (itemprps::ID, "IPType", 14) => Some(IP_PASSIVE),
-            (itemprps::ID, "Effect", 14) => Some(MODIFY_PROPERTY),
-            (itemprps::ID, "Int0", 14) => Some(3),
-            _ => None,
-        }
-    }
-}
+const TABLES: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (itemprps::ID, "IPType", 10, IP_ON_HIT),
+        (itemprps::ID, "IPType", 11, IP_ON_HIT),
+        (itemprps::ID, "IPType", 13, IP_ON_HIT),
+        (itemprps::ID, "IPType", 12, IP_PASSIVE),
+        (itemprps::ID, "VFX", 10, 5000),
+        (itemprps::ID, "VFX", 11, 5001),
+        (itemprps::ID, "VFX", 12, 5002),
+        (itemprps::ID, "IPType", 14, IP_PASSIVE),
+        (itemprps::ID, "Effect", 14, MODIFY_PROPERTY),
+        (itemprps::ID, "Int0", 14, 3),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// An item worn by the hero with the properties (ids with powers), each with an effect of its own on the hero, made
 /// by the item, whose id the item keeps at the property's index.
@@ -124,7 +121,7 @@ fn rune(w: &mut World, item: u32, props: &[(i32, i32)]) -> u32 {
 /// The script functions over `w` with the property tables.
 fn with_tables(w: &mut World) -> Functions<'_> {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = &Tables;
+    f.game.tables = &TABLES;
     f
 }
 

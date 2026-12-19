@@ -4,24 +4,17 @@
 use super::*;
 use crate::game::combat::melee_ring::striking_point;
 use crate::scripting::commands::names::GET_CREATURES_IN_MELEE_RING;
-use crate::scripting::machine::{Error, Machine, Op, Script};
+use crate::scripting::machine::Error;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
 
 /// GetCreaturesInMeleeRing run by `caller` with `args`, as a script's ACTION runs it: the run's error, or the one
 /// object array it pushed.
 fn in_melee_ring(world: &mut World, caller: u32, args: &[Value]) -> Result<Vec<u32>, Error> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: GET_CREATURES_IN_MELEE_RING,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
-    match machine.stack() {
+    let (ran, stack) =
+        crate::test_support::call_with_data(world, None, caller, GET_CREATURES_IN_MELEE_RING, args, args.len() as u8);
+    ran?;
+    match stack.as_slice() {
         [Value::Array(tag, items)] if *tag == crate::scripting::value::OBJECTS => {
             Ok(items.to_vec().iter().map(|v| v.object().expect("an object")).collect())
         }

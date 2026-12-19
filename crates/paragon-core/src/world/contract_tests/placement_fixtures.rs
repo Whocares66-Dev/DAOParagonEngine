@@ -1,13 +1,11 @@
 //! Position, rotation, and orientation.
 
 use super::location_fixtures::location_of;
-use super::{call, call_counted, creature, functions};
+use super::{call, call_counted, creature};
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::Value;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
-use std::sync::Arc;
 
 /// The ground's height [`Templates`] and [`Ground`] answer everywhere.
 pub(super) const GROUND_Z: f32 = 7.0;
@@ -58,19 +56,16 @@ impl crate::world::game::Data for Ground {
 /// A script's SetPosition(o, to, safe) (`SETPOSITION` 0x006554B0) with `host` as the host, over the cells `under` the
 /// test left beneath: the run's result and the stack it leaves.
 pub(super) fn set_position(w: &mut World, host: &Ground, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-    use crate::scripting::machine::{Machine, Op};
-    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: crate::scripting::commands::names::SET_POSITION,
-        args: 3,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut f = functions(w);
-    f.game.tables = host;
-    let mut machine = Machine::default();
-    let result = machine.run(&script, &mut f).map(|_| ()).map_err(|e| e.to_string());
-    (result, machine.stack().to_vec())
+    let rev: Vec<Value> = cells.iter().rev().cloned().collect();
+    let (ran, stack) = crate::test_support::call_with_data(
+        w,
+        Some(host),
+        OBJECT_INVALID,
+        crate::scripting::commands::names::SET_POSITION,
+        &rev,
+        3,
+    );
+    (ran.map_err(|e| e.to_string()), stack)
 }
 
 /// The cells of SetPosition(o, to, safe), as a script pushes them (the safe flag first, the object on top).
@@ -194,14 +189,15 @@ pub(super) fn get_orientation(w: &mut World, caller: u32, o: u32) -> Vec<Value> 
 /// A command of (object, vector) run by `o` as a script's ACTION runs it: the vector one argument of three floats, x
 /// pushed first, the object on top.
 pub(super) fn with_vector(w: &mut World, o: u32, command: u16, v: Vec3) {
-    let mut ops: Vec<Op> = v.to_array().iter().map(|&c| Op::Const(Value::Float(c))).collect();
-    ops.push(Op::Const(Value::Object(o)));
-    ops.push(Op::Action { command, args: 2 });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = o;
-    machine.run(&script, &mut functions(w)).expect("the command runs");
+    let cells = [
+        Value::Object(o),
+        Value::Float(v.z),
+        Value::Float(v.y),
+        Value::Float(v.x),
+    ];
+    crate::test_support::call_with_data(w, None, o, command, &cells, 2)
+        .0
+        .expect("the command runs");
 }
 
 /// Whether two vectors agree within [`NEAR`] in each axis.

@@ -450,18 +450,15 @@ mod tests {
     /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack
     /// left.
     fn run_with(world: &mut World, cells: &[Value]) -> (bool, Vec<Value>) {
-        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: DEBUG_CONSOLE_COMMAND,
-            args: 1,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let failed = machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .is_err();
-        (failed, machine.stack().to_vec())
+        let (ran, stack) = crate::test_support::call_with_data(
+            world,
+            None,
+            crate::scripting::value::OBJECT_INVALID,
+            DEBUG_CONSOLE_COMMAND,
+            cells,
+            1,
+        );
+        (ran.is_err(), stack)
     }
 
     /// DEBUG_ConsoleCommand 0x0064E990: the line is popped by StackPopString (0x0064E9E7); a cell that is no string, or

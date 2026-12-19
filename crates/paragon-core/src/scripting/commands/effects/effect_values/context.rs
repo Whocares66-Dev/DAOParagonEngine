@@ -2,7 +2,7 @@
 
 use crate::game::effects::script_commands::null_effect;
 use crate::game::effects::{life, record, script_commands};
-use crate::scripting::commands::Functions;
+use crate::scripting::commands::{Functions, VarTable};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECT_INVALID;
 
@@ -49,7 +49,7 @@ impl Functions<'_> {
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
         self.set_local_with(m, script_commands::pop_effect, |l, name, e| {
-            crate::scripting::commands::store(&mut l.effects, name, e);
+            l.effects.set_existing(name, e);
         })
     }
 

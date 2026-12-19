@@ -559,48 +559,37 @@ fn a_new_game_is_a_load_of_the_module_with_no_save_mark() {
 
 /// The script of an arrival's area: at each event it prints the event's type, the game mode, and whether `watched` is
 /// an object yet.
-struct AreaScript(Arc<Script>);
+fn area_script_watching(watched: u32) -> crate::test_support::ScriptTable {
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_GAME_MODE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING,
+    };
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::Value;
+    let int = |i| Op::Const(Value::Int(i));
+    let action = |command, args| Op::Action { command, args };
+    let ops = vec![
+        int(0),
+        action(GET_CURRENT_EVENT, 0),
+        action(GET_EVENT_TYPE, 1),
+        action(INT_TO_STRING, 1),
+        action(PRINT_STRING, 2),
+        int(0),
+        action(GET_GAME_MODE, 0),
+        action(INT_TO_STRING, 1),
+        action(PRINT_STRING, 2),
+        int(0),
+        Op::Const(Value::Object(watched)),
+        action(IS_OBJECT_VALID, 1),
+        action(INT_TO_STRING, 1),
+        action(PRINT_STRING, 2),
+    ];
+    crate::test_support::ScriptTable::default().with_ops(AREA_SCRIPT, ops)
+}
 
 /// Fixture: the name of the area's script.
 const AREA_SCRIPT: &str = "area";
 /// Fixture: the template of the area's pool.
 const POOL_TEMPLATE: &str = "wolf.utc";
-
-impl AreaScript {
-    fn watching(watched: u32) -> Self {
-        use crate::scripting::commands::names::{
-            GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_GAME_MODE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING,
-        };
-        use crate::scripting::machine::Op;
-        use crate::scripting::value::Value;
-        let int = |i| Op::Const(Value::Int(i));
-        let action = |command, args| Op::Action { command, args };
-        let ops = vec![
-            int(0),
-            action(GET_CURRENT_EVENT, 0),
-            action(GET_EVENT_TYPE, 1),
-            action(INT_TO_STRING, 1),
-            action(PRINT_STRING, 2),
-            int(0),
-            action(GET_GAME_MODE, 0),
-            action(INT_TO_STRING, 1),
-            action(PRINT_STRING, 2),
-            int(0),
-            Op::Const(Value::Object(watched)),
-            action(IS_OBJECT_VALID, 1),
-            action(INT_TO_STRING, 1),
-            action(PRINT_STRING, 2),
-            Op::Retn,
-        ];
-        Self(Arc::new(Script::assemble(AREA_SCRIPT, ops)))
-    }
-}
-
-impl Scripts for AreaScript {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        (name == AREA_SCRIPT).then(|| self.0.clone())
-    }
-}
 
 /// Game data with the pool's creature template and nothing else.
 struct PoolTemplate;
@@ -640,7 +629,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
         let last = w.add(ObjectType::Waypoint, "last", "", area, crate::math::Vec3::ZERO);
         let pooled = last + 1;
         area_load_steps(&mut w, saved, &mut crate::world::World::add_event_now);
-        let done = crate::test_support::load_frames(&mut w, &mut AreaScript::watching(pooled), &PoolTemplate);
+        let done = crate::test_support::load_frames(&mut w, &mut area_script_watching(pooled), &PoolTemplate);
         assert_eq!(w.pool(area, POOL_TEMPLATE), Some(&[pooled][..]), "the pool's creature");
         let step = SAVED_LOAD_STEP * i32::from(saved);
         let loading = (GameMode::Loading as i32).to_string();

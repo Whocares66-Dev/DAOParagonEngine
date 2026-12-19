@@ -16,7 +16,6 @@ use crate::game::items::ItemTemplate;
 use crate::math::Vec3;
 use crate::scripting::commands::names::EFFECT_IMPACT;
 use crate::scripting::commands::names::GET_ATTACK_IMPACT_DAMAGE_EFFECT;
-use crate::scripting::events::Scripts;
 use crate::scripting::machine::Op;
 use crate::scripting::machine::Script;
 use crate::scripting::value::Engine;
@@ -31,13 +30,7 @@ use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(crate) struct Table(pub(crate) HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
+pub(crate) use crate::test_support::ScriptTable as Table;
 
 /// apr_base's PerSpace: appearance 7 a giant spider's 0.7, every other a human's 0.35.
 pub(crate) const APPEARANCES: crate::test_support::Tables = crate::test_support::Tables {
@@ -256,36 +249,29 @@ pub(crate) fn pending_ran(world: &World, o: u32) -> bool {
 }
 
 /// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of
-/// `PerSpace` 0, 4 a humanoid whose `DefaultEffectFlags` are `flags`; bitm_base (6): base item 10 a bow (Type 6, Range
+/// `PerSpace` 0, 4 a humanoid whose `DefaultEffectFlags` are 0; bitm_base (6): base item 10 a bow (Type 6, Range
 /// 45), 11 a bow with no Range, 12 a staff (5), 13 a sword (2).
-pub(crate) struct Tables {
-    pub(super) flags: i32,
-}
+pub(crate) const PLAIN: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (6, "Type", 10, 6),
+        (6, "Type", 11, 6),
+        (6, "Type", 12, 5),
+        (6, "Type", 13, 2),
+        (2, "DefaultEffectFlags", 4, 0),
+    ],
+    floats: &[(6, "Range", 10, 45.0), (2, "PerSpace", 3, 0.0)],
+    strings: &[
+        (2, "CombatModelTree", 2, "combat_beast"),
+        (2, "CombatModelTree", crate::test_support::ANY, "combat_humanoid"),
+    ],
+};
 
-impl Data for Tables {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        match (table, column, row) {
-            (6, "Type", 10 | 11) => Some(6),
-            (6, "Type", 12) => Some(5),
-            (6, "Type", 13) => Some(2),
-            (2, "DefaultEffectFlags", 4) => Some(self.flags),
-            _ => None,
-        }
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        match (table, column, row) {
-            (6, "Range", 10) => Some(45.0),
-            (2, "PerSpace", 3) => Some(0.0),
-            _ => None,
-        }
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == 2 && column == "CombatModelTree")
-            .then(|| if row == 2 { "combat_beast" } else { "combat_humanoid" }.into())
-    }
+/// [`PLAIN`] with appearance 4's `DefaultEffectFlags` set to `flags`.
+pub(crate) fn tables_with_flags(flags: i32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default()
+        .int(2, "DefaultEffectFlags", 4, flags)
+        .with(&PLAIN)
 }
-
-pub(crate) const PLAIN: Tables = Tables { flags: 0 };
 
 /// A creature of `appearance` holding an item of `base_item` in its main hand (none for none), alive.
 pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option<i32>) -> u32 {

@@ -25,7 +25,7 @@ pub fn covering_visual(
 ) -> Option<i32> {
     let effects = &effects.list;
     let exclude = effect.filter(|_| !applying).map(|e| e.id);
-    let priority = |row: i32| crate::rendering::emitter::get_row_priority(data, row as u32);
+    let priority = |row: i32| crate::rendering::emitter::get_row_priority(data, row);
     let mut best = effect
         .filter(|_| applying)
         .map_or(0, |e| priority(e.visual_row_named()));

@@ -6,31 +6,37 @@ use crate::scripting::value::Value::Int as I;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 
-/// A hint host: tables 205, 206 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given
-/// here; row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
-struct Hints;
+/// A hint host: tables 205, 206 and 272, each with rows 1 to 4 whose StrRef (matched by column hash) is given here;
+/// row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
+const HINTS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (205, "StrRef", 1, 20501),
+        (205, "StrRef", 2, 20502),
+        (205, "StrRef", 3, 20503),
+        (205, "StrRef", 4, 20504),
+        (205, "StrRef", 5, 0),
+        (205, "StrRef", 6, -1),
+        (206, "StrRef", 1, 20601),
+        (206, "StrRef", 2, 20602),
+        (206, "StrRef", 3, 20603),
+        (206, "StrRef", 4, 20604),
+        (206, "StrRef", 5, 0),
+        (206, "StrRef", 6, -1),
+        (272, "StrRef", 1, 27201),
+        (272, "StrRef", 2, 27202),
+        (272, "StrRef", 3, 27203),
+        (272, "StrRef", 4, 27204),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
-impl crate::world::game::Data for Hints {
-    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        if column_hash != crate::gui::script_commands::STRREF_HASH as i32 {
-            return None;
-        }
-        match (table, row) {
-            (205 | 206, 5) => Some(0),
-            (205 | 206, 6) => Some(-1),
-            (205 | 206 | 272, 1..=4) => Some(table * 100 + row),
-            _ => None,
-        }
-    }
-}
-
-/// Runs `command` (SetDeathHint or SetLoadHint) with `cells` (the first on top) and the [`Hints`] host, or none:
+/// Runs `command` (SetDeathHint or SetLoadHint) with `cells` (the first on top) and the [`HINTS`] host, or none:
 /// whether it ran and the stack left.
 fn hint_with(w: &mut World, command: u16, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
     let mut ops = calling(command, cells.len() as u8, cells);
     ops.push(Op::Retn);
     let given = Given {
-        tables: host.then_some(&Hints as &dyn crate::world::game::Data),
+        tables: host.then_some(&HINTS as &dyn crate::world::game::Data),
         ..Given::default()
     };
     let ran = run_given(w, OBJECT_INVALID, ops, given);
@@ -49,8 +55,8 @@ fn set_load_hint_with(w: &mut World, cells: &[Value], host: bool) -> (bool, Vec<
 /// table, read by the table's int getter (0x00660E82).
 #[test]
 fn set_death_hint_0x00660dc0_reads_the_rows_strref_by_its_hash() {
-    assert_eq!(crate::gui::script_commands::set_death_hint(&Hints, 272, 3), Some(27203));
-    assert_eq!(crate::gui::script_commands::set_death_hint(&Hints, 205, 1), Some(20501));
+    assert_eq!(crate::gui::script_commands::set_death_hint(&HINTS, 272, 3), Some(27203));
+    assert_eq!(crate::gui::script_commands::set_death_hint(&HINTS, 205, 1), Some(20501));
 }
 
 /// One argument: the table stays 205, deathhints (0x00660E1D), the second pop skipped (`JL` at 0x00660E25). Two
@@ -128,8 +134,8 @@ fn set_death_hint_0x00660dc0_pushes_nothing_and_fails_a_failed_pop() {
 /// table, read by the table's int getter (0x00660FA2), and set through the command.
 #[test]
 fn set_load_hint_0x00660ee0_reads_the_rows_strref_by_its_hash() {
-    assert_eq!(crate::gui::script_commands::set_load_hint(&Hints, 272, 3), Some(27203));
-    assert_eq!(crate::gui::script_commands::set_load_hint(&Hints, 206, 1), Some(20601));
+    assert_eq!(crate::gui::script_commands::set_load_hint(&HINTS, 272, 3), Some(27203));
+    assert_eq!(crate::gui::script_commands::set_load_hint(&HINTS, 206, 1), Some(20601));
     let mut w = World::default();
     let (ran, _) = set_load_hint_with(&mut w, &[I(2), I(272)], true);
     assert!(ran);

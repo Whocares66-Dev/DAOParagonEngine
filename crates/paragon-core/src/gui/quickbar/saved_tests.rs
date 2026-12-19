@@ -1,10 +1,9 @@
 use super::*;
 use crate::math::Vec3;
-use crate::scripting::machine::{Op, Script};
+use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::Object as O;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-use std::sync::Arc;
 
 /// An element with ability 0 makes no entry but its index counts (0x0062C486), and a slot's template is kept
 /// lowercased with its tag, the tag empty or not.
@@ -285,39 +284,22 @@ fn save_quickbars_0x0062b1e0_writes_every_slots_number_and_it_loads_back() {
 
 /// GetQuickslot(`o`, `slot`) run as a script: the stack it leaves.
 fn get_quickslot(world: &mut World, o: u32, slot: i32) -> Vec<crate::scripting::value::Value> {
-    let ops = vec![
-        Op::Const(crate::scripting::value::Value::Int(slot)),
-        Op::Const(O(o)),
-        Op::Action {
-            command: crate::scripting::commands::names::GET_QUICKSLOT,
-            args: 2,
-        },
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = crate::scripting::machine::Machine::default();
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(world))
-        .unwrap();
-    machine.stack().to_vec()
+    crate::test_support::call(
+        world,
+        OBJECT_INVALID,
+        crate::scripting::commands::names::GET_QUICKSLOT,
+        &[O(o), crate::scripting::value::Value::Int(slot)],
+    )
 }
 
 /// SetQuickslotBar(`o`, `bar`) run as a script.
 fn set_quickslot_bar(world: &mut World, o: u32, bar: i32) {
-    let ops = vec![
-        Op::Const(crate::scripting::value::Value::Int(bar)),
-        Op::Const(O(o)),
-        Op::Action {
-            command: crate::scripting::commands::names::SET_QUICKSLOT_BAR,
-            args: 2,
-        },
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = crate::scripting::machine::Machine::default();
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(world))
-        .unwrap();
+    crate::test_support::call(
+        world,
+        OBJECT_INVALID,
+        crate::scripting::commands::names::SET_QUICKSLOT_BAR,
+        &[O(o), crate::scripting::value::Value::Int(bar)],
+    );
 }
 
 /// The hero's bar: its current bar and whether it is to be rebuilt.

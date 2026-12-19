@@ -4,7 +4,6 @@
 use crate::game::Game;
 use crate::math::{Mat4, Vec3};
 use crate::world::World;
-use crate::world::game::Data;
 
 mod actions;
 mod collision;
@@ -35,14 +34,6 @@ pub use update::{
 
 pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) -> i32 {
     world.object_field(o, key).and_then(|v| v.word()).unwrap_or(default)
-}
-
-/// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C),
-/// replaced when `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash
-/// 0x5F75A070, a float) at the row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one
-/// (20); a placeable told to turn with none takes its angle at once.
-pub(crate) fn turn_rate(data: &dyn Data, appearance: i32) -> f32 {
-    crate::tables::placeable_types::turn_rate(data, appearance)
 }
 
 /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the

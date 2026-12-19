@@ -184,33 +184,26 @@ fn training_input_follows_each_script_call() {
 }
 
 /// Scripts that answer genev_tutorial with one that prints its event's type and int 0.
-struct TutorialScript;
-
-impl crate::scripting::events::Scripts for TutorialScript {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        use crate::scripting::commands::names::{
-            GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
-        };
-        (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| {
-            Arc::new(Script::assemble(
-                name,
-                vec![
-                    int(0),
-                    action(GET_CURRENT_EVENT, 0),
-                    action(GET_EVENT_TYPE, 1),
-                    action(INT_TO_STRING, 1),
-                    action(PRINT_STRING, 2),
-                    int(0),
-                    int(0),
-                    action(GET_CURRENT_EVENT, 0),
-                    action(GET_EVENT_INTEGER, 2),
-                    action(INT_TO_STRING, 1),
-                    action(PRINT_STRING, 2),
-                    Op::Retn,
-                ],
-            ))
-        })
-    }
+fn tutorial_scripts() -> crate::test_support::ScriptTable {
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
+    };
+    crate::test_support::ScriptTable::default().with_ops(
+        crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
+        vec![
+            int(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            int(0),
+            int(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_INTEGER, 2),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+        ],
+    )
 }
 
 /// A session begun is kept (+0x88, 0x00692FD0) and EVENT_TYPE_TRAINING_BEGIN (0x423) with the session as int 0 is
@@ -221,11 +214,12 @@ fn set_training_mode_0x00692e90_a_session_begun_tells_the_controlled_creature() 
     let mut world = training_world();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     world.party_state_mut().selection.put(&[c]);
-    let log = set_training(&mut world, 3, Some(&mut TutorialScript));
+    let mut scripts = tutorial_scripts();
+    let log = set_training(&mut world, 3, Some(&mut scripts));
     assert_eq!(world.interface().training_mode, 3);
     assert_eq!(log, [0x423.to_string(), "3".to_owned()]);
     let mut none = training_world();
-    let log = set_training(&mut none, 3, Some(&mut TutorialScript));
+    let log = set_training(&mut none, 3, Some(&mut scripts));
     assert_eq!(none.interface().training_mode, 3, "kept with no creature to tell");
     assert!(log.is_empty(), "no event: {log:?}");
 }

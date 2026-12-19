@@ -174,7 +174,6 @@ use crate::scripting::commands::names::{
     PRINT_OBJECT, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET,
     UNEQUIP_ITEM,
 };
-use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value::{Int as I, Object as O, String as S};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -443,24 +442,7 @@ pub(crate) fn armour(w: &World, c: u32) -> f32 {
 // The scripts: by name, "rec" (the recorder) and "genev_tutorial" in every bench, and those a test adds.
 
 /// The scripts of a bench, by name; any other name is not there to load.
-#[derive(Default)]
-pub(crate) struct Named(HashMap<String, Arc<Script>>);
-
-impl Named {
-    /// The script `name` of `ops`, a return added where they lack one.
-    pub(crate) fn add(&mut self, name: &str, mut ops: Vec<Op>) {
-        if !matches!(ops.last(), Some(Op::Retn)) {
-            ops.push(Op::Retn);
-        }
-        self.0.insert(name.into(), Arc::new(Script::assemble(name, ops)));
-    }
-}
-
-impl Scripts for Named {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
+pub(crate) use crate::test_support::ScriptTable as Named;
 
 /// "rec"'s ops without their return: prints the event's number, ints 0 and 1, its creator, its target, objects 0 and 1,
 /// and OBJECT_SELF's active weapon set, one line each ([`heard`] reads them).

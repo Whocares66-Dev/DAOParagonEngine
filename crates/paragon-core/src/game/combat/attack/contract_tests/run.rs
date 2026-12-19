@@ -7,12 +7,12 @@ use crate::game::combat::ability::DISABLED;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::swing::{NO_SHOOTER, attack_pending, swing_run_failure};
 use crate::game::combat::attack::tests_support::{
-    Table, Tables as Kinds, command_result as result_is, fight as scripted, pending_ran, shot, turn, turn_scene,
+    Table, command_result as result_is, fight as scripted, pending_ran, shot, tables_with_flags, turn, turn_scene,
 };
 use crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED;
 use crate::test_support::world;
 
-/// [`Kinds`]' appearance rows: a humanoid, and a humanoid whose DefaultEffectFlags are the table's flags.
+/// [`tables_with_flags`]'s appearance rows: a humanoid, and a humanoid whose DefaultEffectFlags are the table's flags.
 const HUMANOID: i32 = 1;
 const FLAGGED: i32 = 4;
 
@@ -140,9 +140,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
     let chest = placeable(&mut w, area, Vec3::X, 0);
-    let disabled = Kinds {
-        flags: FLAG_SWING_DISABLED,
-    };
+    let disabled = tables_with_flags(FLAG_SWING_DISABLED);
     let ask = |w: &mut World, c: u32| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = &disabled;

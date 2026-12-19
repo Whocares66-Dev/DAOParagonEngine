@@ -84,7 +84,7 @@ use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_OBJECT, SET_COMMAND_RESULT, SET_LOCAL_EVENT, SET_LOCAL_OBJECT,
 };
 use crate::scripting::events::EventData;
-use crate::scripting::machine::{Machine, Op, Script};
+use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
 use crate::tables::{abi_base, bitm_base, guitypes, passive_abilities};
@@ -94,7 +94,6 @@ use crate::world::game::Data;
 use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::ObjectType;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 mod cast;
@@ -360,22 +359,7 @@ pub(super) fn order_command(
 }
 
 /// The scripts a test's world loads, by name (an object's script, an event's handler).
-#[derive(Default)]
-pub(super) struct Scripts(pub(super) HashMap<String, Arc<Script>>);
-
-impl crate::scripting::events::Scripts for Scripts {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
-impl Scripts {
-    /// The scripts with `script` loaded under its name.
-    pub(super) fn with(mut self, script: Arc<Script>) -> Self {
-        self.0.insert(script.name.clone(), script);
-        self
-    }
-}
+pub(super) use crate::test_support::ScriptTable as Scripts;
 
 /// A script named `name` of `ops`, then a return.
 pub(super) fn script(name: &str, mut ops: Vec<Op>) -> Arc<Script> {
@@ -395,13 +379,11 @@ pub(super) fn try_run(
     cells: &[Value],
     args: u8,
 ) -> Result<Vec<Value>, String> {
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    let script = script("test", ops);
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    rule_in(w, rows, scripts, |f| machine.run(&script, f)).map_err(|e| format!("{e:?}"))?;
-    Ok(machine.stack().to_vec())
+    let (ran, stack) = rule_in(w, rows, scripts, |f| {
+        crate::test_support::call_with_functions(f, caller, command, cells, args)
+    });
+    ran.map_err(|e| format!("{e:?}"))?;
+    Ok(stack)
 }
 
 /// A script command run by `caller` with `rows` for its tables and `scripts` loaded, its arguments the first first;

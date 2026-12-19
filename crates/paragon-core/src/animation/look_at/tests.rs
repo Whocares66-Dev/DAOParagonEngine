@@ -257,6 +257,14 @@ fn ensure_configs_loaded_0x007f62f0_and_get_part_config_0x007f6350() {
     assert_eq!(body.allowed_yaw, degrees_to_radians(30.0));
     let half = degrees_to_radians(10.0) * 0.5;
     assert_eq!(body.cos_slow, f64::from(half).cos() as f32);
+    let [shipped_eyes, shipped_head, shipped_body] = PartConfig::shipped();
+    assert!((shipped_eyes.allowed_yaw - 20f32.to_radians()).abs() < 1e-5);
+    assert!((shipped_eyes.allowed_pitch - 10f32.to_radians()).abs() < 1e-5);
+    assert!((shipped_head.allowed_yaw - 45f32.to_radians()).abs() < 1e-5);
+    assert!((shipped_body.allowed_pitch - 30f32.to_radians()).abs() < 1e-5);
+    assert!((shipped_head.cos_slow - (10f32.to_radians()).cos()).abs() < 1e-5);
+    assert!((shipped_head.cos_fast - (27.5f32.to_radians()).cos()).abs() < 1e-5);
+    assert!((shipped_head.max_speed - 200f32.to_radians()).abs() < 1e-4);
 }
 
 const HEAD: usize = Which::Head as usize;
@@ -819,82 +827,6 @@ fn run(p: &mut Parts, (yaw, pitch): (f32, f32), seconds: f32) {
     }
 }
 
-/// The table's rows come out as `PartConfig::Load` leaves them: radians, the slow and fast angles as cosines of
-/// half, and the most allowed held to the clips' range (a row allowing more than the range covers is cut to it, a
-/// negative one to 0).
-#[test]
-fn a_row_is_loaded_in_radians_and_held_to_the_range() {
-    let [eyes, head, body] = PartConfig::shipped();
-    assert!((eyes.allowed_yaw - 20f32.to_radians()).abs() < 1e-5);
-    assert!((eyes.allowed_pitch - 10f32.to_radians()).abs() < 1e-5);
-    assert!((head.allowed_yaw - 45f32.to_radians()).abs() < 1e-5);
-    assert!((body.allowed_pitch - 30f32.to_radians()).abs() < 1e-5);
-    assert!((head.cos_slow - (10f32.to_radians()).cos()).abs() < 1e-5);
-    assert!((head.cos_fast - (27.5f32.to_radians()).cos()).abs() < 1e-5);
-    assert!((head.max_speed - 200f32.to_radians()).abs() < 1e-4);
-    let wide = |yaw, pitch| {
-        PartConfig::from_row(RawRow {
-            rows: [0; 3],
-            min_yaw: -30.0,
-            max_yaw: 45.0,
-            min_pitch: -45.0,
-            max_pitch: 45.0,
-            min_speed: 1.0,
-            max_speed: 1.0,
-            slow_angle: 10.0,
-            fast_angle: 20.0,
-            max_allowed_yaw: yaw,
-            max_allowed_pitch: pitch,
-        })
-    };
-    let c = wide(90.0, -5.0);
-    assert!(
-        (c.allowed_yaw - 30f32.to_radians()).abs() < 1e-5,
-        "the range's start, negated"
-    );
-    assert_eq!(c.allowed_pitch, 0.0);
-}
-
-/// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the
-/// blend.
-#[test]
-fn the_limit_blends_by_the_axis() {
-    let head = PartConfig::shipped()[HEAD];
-    let (yaw, pitch) = (head.allowed_yaw, head.allowed_pitch);
-    let vertical = angle_of(limit_target(Quat::from_yaw_pitch(1.5, 0.0), &head));
-    assert!((vertical - yaw).abs() < 1e-3, "vertical: {vertical}");
-    let horizontal = angle_of(limit_target(Quat::from_yaw_pitch(0.0, 1.0), &head));
-    assert!((horizontal - pitch).abs() < 1e-3, "horizontal: {horizontal}");
-    let slanted = angle_of(limit_target(Quat::from_yaw_pitch(1.0, 1.0), &head));
-    assert!(slanted > pitch + 1e-3 && slanted < yaw - 1e-3, "slanted: {slanted}");
-    // Inside the limit nothing changes.
-    let inside = Quat::from_yaw_pitch(0.1, 0.05);
-    assert_eq!(limit_target(inside, &head), inside);
-}
-
-/// The head's speed is its slow speed for a small turn and its fast one for a big one, and it never goes under what
-/// it has reached while a turn lasts; the eyes are flat at 360 degrees a second.
-#[test]
-fn a_part_turns_at_a_speed_from_the_angle_left() {
-    let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
-    head.update(0.1, Quat::from_yaw_pitch(5f32.to_radians(), 0.0));
-    let (yaw, _) = head.angles();
-    assert!(
-        (yaw - 2f32.to_radians()).abs() < 1e-3,
-        "slow: {} degrees in 0.1 s",
-        yaw.to_degrees()
-    );
-    let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
-    head.update(0.05, Quat::from_yaw_pitch(40f32.to_radians(), 0.0));
-    let (yaw, _) = head.angles();
-    assert!(yaw.to_degrees() > 4.0, "fast: {} degrees in 0.05 s", yaw.to_degrees());
-    // The multiplier scales it.
-    let mut slow = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
-    slow.set_turn_speed_multiplier(0.5);
-    slow.update(0.05, Quat::from_yaw_pitch(40f32.to_radians(), 0.0));
-    assert!(slow.angles().0 < yaw);
-}
-
 /// Fixture: [`raw_row_of`] as a part's settings.
 fn speed_config(min_speed: f32, max_speed: f32) -> PartConfig {
     PartConfig::from_row(raw_row_of(min_speed, max_speed))
@@ -1160,42 +1092,6 @@ fn normalized_clip_times_include_one_frame_and_do_not_clamp() {
 #[test]
 fn clip_time_rounds_the_product_before_adding_the_frame() {
     assert_eq!(normalized_to_clip_time(5.966_666_7, 0.0005), 0.036_316_67);
-}
-
-/// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the
-/// pitch the up or the down clip's weight and the centre the rest.
-#[test]
-fn the_pose_is_the_sweep_and_the_weights() {
-    let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
-    c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
-    let pose = c.pose();
-    assert_eq!(pose.weights, [1.0, 0.0, 0.0]);
-    assert!((c.clip_time() - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
-    c.update(10.0, Quat::from_yaw_pitch(0.0, 5f32.to_radians()));
-    let pose = c.pose();
-    assert!((pose.weights[1] - 5.0 / 45.0).abs() < 1e-3 && pose.weights[2] == 0.0);
-    assert!((pose.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
-    c.update(10.0, Quat::from_yaw_pitch(0.0, -5f32.to_radians()));
-    assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
-}
-
-/// 0x007F58AC to 0x007F593C: the clips are written only when a weight or the time moved by 0.0001 from what they
-/// hold; the constructor's `StartClips` forces the first write (the centre, weight 1).
-#[test]
-fn the_clips_are_written_only_on_a_change() {
-    let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
-    assert_eq!(c.pose().weights, [1.0, 0.0, 0.0], "StartClips' forced write");
-    let held = c.pose();
-    // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001,
-    // over the time's.
-    c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
-    assert_eq!(c.pose(), held, "a time moved by less than 0.0001 is not written");
-    c.update(10.0, Quat::from_yaw_pitch(1.0f32.to_radians(), 0.0));
-    assert_ne!(c.pose().time, held.time);
-    assert_eq!(
-        Controller::new(PartConfig::shipped()[HEAD], None).pose(),
-        Pose::default()
-    );
 }
 
 /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn,
@@ -1795,32 +1691,6 @@ fn the_eye_offset_comes_from_hook_five_through_the_models_rotation() {
     assert_eq!(fallback.up, Some(Quat::IDENTITY));
 }
 
-/// 0x006CA250: the reference is on the left (conj(reference) * aim), a direction under 1 mm is (1, 0, 0) (yaw -90),
-/// and a NaN angle is held at -90.
-#[test]
-fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
-    let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
-    let mut aim = automatic();
-    aim.set_eye_placement(Some(Vec3::ZERO), Some(reference), Some(Quat::IDENTITY));
-    aim.set_target_position(Some(Vec3::new(0.0, 5.0, 2.0)));
-    let d = Vec3::new(0.0, 5.0, 2.0).normalized();
-    let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
-    let (yaw, pitch) = yaw_pitch(want);
-    let degrees = |r: f32| r * crate::math::angle::DEGREES_PER_RADIAN;
-    let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
-    assert_eq!(aim.recompute_target_rotation(), expected);
-    let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
-    assert!(
-        wrong.dot(want).abs() < 0.9999,
-        "the two orders differ for this reference"
-    );
-    // A target on the eyes: the direction is (1, 0, 0), yaw -90 before the reference.
-    let mut at_eyes = automatic();
-    at_eyes.set_target_position(Some(Vec3::ZERO));
-    let (yaw, pitch) = yaw_pitch(at_eyes.recompute_target_rotation());
-    assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
-}
-
 /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch
 /// state): a roll under 70 looks at the player, the next time is 1500 plus the draw below 2500; the controlled
 /// creature has none, and a creature glancing at someone else counts nothing.
@@ -2219,6 +2089,11 @@ fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left(
         got,
         again((reference.conjugate() * Quat::from_yaw_pitch_roll(o.to_angle(), o.elevation(), 0.0)).normalize())
     );
+    // A target on the eyes: the direction is (1, 0, 0), yaw -90 before the reference.
+    let mut at_eyes = automatic();
+    at_eyes.set_target_position(Some(Vec3::ZERO));
+    let (yaw, pitch) = yaw_pitch(at_eyes.recompute_target_rotation());
+    assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
 }
 
 /// `RecomputeTargetRotation` (0x006CA250) clears the rebuild byte on every path (+0x144 = 0 at 0x006CA3CB,
@@ -3322,6 +3197,12 @@ fn part_look_at_controller_update_0x007f53e0_a_target_past_the_limit_is_cut_to_i
     ] {
         assert_eq!(limit_target(inside, &cfg), inside);
     }
+    // A slanted turn blends between the pitch and yaw limits by the axis's |z|.
+    let slanted = angle_of(limit_target(Quat::from_yaw_pitch(1.0, 1.0), &cfg));
+    assert!(
+        slanted > cfg.allowed_pitch + 1e-3 && slanted < cfg.allowed_yaw - 1e-3,
+        "slanted: {slanted}"
+    );
     // The controller turns toward the limited target: however long it has, it stops at the limit.
     let mut c = Controller::new(cfg, Some(6.0));
     c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));

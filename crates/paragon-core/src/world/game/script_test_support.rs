@@ -1,6 +1,5 @@
 use super::Data;
-use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::Value;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use std::sync::Arc;
 
@@ -14,14 +13,11 @@ pub(super) fn script_run_logged(
     cells: &[Value],
     args: u8,
 ) -> (bool, Vec<Value>, Vec<String>) {
-    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.extend([Op::Action { command, args }, Op::Retn]);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
+    let rev: Vec<Value> = cells.iter().rev().cloned().collect();
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
-    let run = machine.run(&script, &mut f).is_ok();
-    (run, machine.stack().to_vec(), f.game.printed().to_vec())
+    let (ran, stack) = crate::test_support::call_with_functions(&mut f, OBJECT_INVALID, command, &rev, args);
+    (ran.is_ok(), stack, f.game.printed().to_vec())
 }
 
 /// [`script_run_logged`] without the log.

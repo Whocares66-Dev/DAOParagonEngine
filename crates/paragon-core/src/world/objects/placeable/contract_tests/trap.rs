@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::game::traps::{
-    PLACEABLE_COLLISION, PlaceableShape, ShapePair, TRAP_TRIGGERED, TRIGGER_MARGIN, TriggerReport, controller_entered,
-    on_trigger, raise_placeable_collision_event, raise_trap_triggered_event, still_door,
+    PLACEABLE_COLLISION, PlaceableShape, ShapePair, TRAP_TRIGGERED, TriggerReport, controller_entered, on_trigger,
+    raise_placeable_collision_event, raise_trap_triggered_event, still_door,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
 use crate::world::objects::placeables::placeable_ai_update;
@@ -219,14 +219,6 @@ fn placeable_events_keep_the_script_target_invalid() {
         .map(|(to, event)| (to, event.kind, event.target))
         .collect();
     assert_eq!(queued, [14, 16, 16, 77].map(|kind| (p, kind, OBJECT_INVALID)));
-}
-
-/// When a placeable's model enters the scene, the placeable shall immediately grow each box of its trigger twins by
-/// 0.2. [CCPlaceable::AddToScene 0x0074F7A0: CALL 0x0074F841; PhysicsObject::CreateTriggerShapes 0x00839140; the float
-/// at 0x00AE7524]
-#[test]
-fn a_placeables_trigger_twins_are_grown_by_a_fifth_of_a_metre() {
-    assert_eq!(TRIGGER_MARGIN.to_bits(), 0x3E4C_CCCD);
 }
 
 /// When a script runs SetTrapDetected(o, v), the script command shall immediately pop the object, then the int, and

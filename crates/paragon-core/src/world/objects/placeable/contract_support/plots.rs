@@ -67,13 +67,7 @@ impl Data for Install {
 }
 
 /// The game's scripts by name.
-pub(crate) struct Table(pub(crate) HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
+pub(crate) use crate::test_support::ScriptTable as Table;
 
 pub(crate) fn int(i: i32) -> Op {
     Op::Const(Value::Int(i))

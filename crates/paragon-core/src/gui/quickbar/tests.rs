@@ -13,17 +13,13 @@ use crate::math::Vec3;
 use crate::scripting::commands::names::SET_QUICKSLOT;
 use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
 use crate::scripting::commands::names::{GET_QUICKSLOT, LOCK_QUICKSLOT_BAR, SET_PHYSICS_CONTROLLER, SET_QUICKSLOT_BAR};
-use crate::scripting::events::Scripts;
-use crate::scripting::machine::Machine;
 use crate::scripting::machine::Op;
-use crate::scripting::machine::Script;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Object as O, String as S};
-use crate::test_support::world;
+use crate::test_support::{ScriptTable, call_with_functions, world};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A slot of `ability` holding `tag`.
@@ -256,20 +252,11 @@ const ROWS: crate::test_support::Tables = crate::test_support::Tables {
     ..crate::test_support::Tables::NONE
 };
 
-#[derive(Default)]
-struct Table(HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
 /// A world with the hero (a pool member with a quickbar) and the tutorial script, which keeps the event's type on
 /// the module.
 struct Rig {
     w: World,
-    scripts: Table,
+    scripts: ScriptTable,
     hero: u32,
 }
 
@@ -300,11 +287,7 @@ impl Rig {
             },
             Op::Retn,
         ];
-        let mut scripts = Table::default();
-        scripts.0.insert(
-            "genev_tutorial".into(),
-            Arc::new(Script::assemble("genev_tutorial", ops)),
-        );
+        let scripts = ScriptTable::default().with_ops("genev_tutorial", ops);
         Self { w, scripts, hero }
     }
 
@@ -1683,20 +1666,13 @@ impl Rig {
         args: &[crate::scripting::value::Value],
         below: &[crate::scripting::value::Value],
     ) -> (bool, Vec<crate::scripting::value::Value>) {
-        let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
-        ops.extend(args.iter().rev().cloned().map(Op::Const));
-        ops.push(Op::Action {
-            command: SET_QUICKSLOT,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
+        let mut cells = args.to_vec();
+        cells.extend(below.iter().rev().cloned());
         let mut f = crate::scripting::delivery::functions(&mut self.w);
         f.game.tables = &ROWS;
         f.game.scripts = Some(&mut self.scripts);
-        let ran = machine.run(&script, &mut f).is_ok();
-        (ran, machine.stack().to_vec())
+        let (ran, stack) = call_with_functions(&mut f, OBJECT_INVALID, SET_QUICKSLOT, &cells, args.len() as u8);
+        (ran.is_ok(), stack)
     }
 }
 

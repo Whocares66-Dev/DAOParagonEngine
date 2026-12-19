@@ -3,7 +3,7 @@
 
 use crate::game::commands::Location;
 use crate::game::commands::script_commands;
-use crate::scripting::commands::{Functions, store};
+use crate::scripting::commands::{Functions, VarTable};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::objects::script_commands::{NO_TABLE_PLAYER, PLAYER};
@@ -81,7 +81,7 @@ impl Functions<'_> {
         // map and a pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id
         // `GetGameObjectById` (0x00656E1B) does not find.
         self.set_local_with(m, script_commands::pop_location, |l, name, loc| {
-            store(&mut l.locations, name, loc);
+            l.locations.set_existing(name, loc);
         })
     }
 
@@ -121,7 +121,7 @@ impl Functions<'_> {
                 v @ Value::Engine(Engine { kind: PLAYER, .. }) => Ok(v),
                 v => Err(format!("SetLocalPlayer given {v:?}")),
             },
-            |l, name, v| store(&mut l.players, name, v),
+            |l, name, v| l.players.set_existing(name, v),
         )
     }
 }

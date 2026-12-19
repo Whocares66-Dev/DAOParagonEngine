@@ -1,4 +1,4 @@
-use super::store;
+use super::VarTable;
 use crate::game::commands::script_commands::location_value;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
@@ -24,7 +24,7 @@ use crate::world::state::object::ObjectType;
 fn find_or_create_variable_0x00703bf0_writes_a_found_record() {
     let mut l = crate::world::state::script_variables::Locals::default();
     l.ints.declare("N".into(), 1);
-    store(&mut l.ints, "N", 7);
+    l.ints.set_existing("N", 7);
     assert_eq!(l.ints.get("N"), Some(&7));
     assert_eq!(l.ints.len(), 1);
 }
@@ -34,12 +34,9 @@ fn find_or_create_variable_0x00703bf0_writes_a_found_record() {
 #[test]
 fn find_or_create_variable_0x00703bf0_makes_nothing_with_create_0() {
     let mut l = crate::world::state::script_variables::Locals::default();
-    store(&mut l.ints, "MISSING", 7);
-    store(
-        &mut l.commands,
-        "MISSING",
-        crate::game::commands::CommandData::default(),
-    );
+    l.ints.set_existing("MISSING", 7);
+    l.commands
+        .set_existing("MISSING", crate::game::commands::CommandData::default());
     assert!(!l.ints.contains_key("MISSING"));
     assert!(l.commands.is_empty());
 }
@@ -61,7 +58,7 @@ fn find_or_create_variable_0x00703bf0_makes_a_missing_name_with_create() {
 fn find_or_create_variable_0x00703bf0_finds_by_type_alone() {
     let mut l = crate::world::state::script_variables::Locals::default();
     l.ints.declare("N".into(), 3);
-    store(&mut l.floats, "N", 1.5);
+    l.floats.set_existing("N", 1.5);
     assert!(!l.floats.contains_key("N"));
     assert_eq!(l.ints.get("N"), Some(&3));
 }

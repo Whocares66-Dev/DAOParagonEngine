@@ -122,32 +122,22 @@ fn a_talk_wakes_its_target_and_is_not_a_player_command() {
 #[test]
 fn an_orders_events_run_at_once_on_the_scripts() {
     use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, PRINT_INTEGER};
-    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
-    use std::sync::Arc;
 
-    struct PlayerScript;
-    impl crate::scripting::events::Scripts for PlayerScript {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            let action = |command, args| Op::Action { command, args };
-            (name == "player_core").then(|| {
-                Arc::new(Script::assemble(
-                    name,
-                    vec![
-                        Op::Const(Value::Int(0)),
-                        action(GET_CURRENT_EVENT, 0),
-                        action(GET_EVENT_TYPE, 1),
-                        action(PRINT_INTEGER, 2),
-                        Op::Retn,
-                    ],
-                ))
-            })
-        }
-    }
+    let action = |command, args| Op::Action { command, args };
+    let mut scripts = crate::test_support::ScriptTable::default().with_ops(
+        "player_core",
+        vec![
+            Op::Const(Value::Int(0)),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            action(PRINT_INTEGER, 2),
+        ],
+    );
     let (mut w, hero) = party_of_one();
     w.script_state_mut(hero).unwrap().script = "player_core".into();
     let foe = creature(&mut w, "foe", 5);
-    let mut scripts = PlayerScript;
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &crate::game::commands::queue::CommandsGda;
     f.game.scripts = Some(&mut scripts);

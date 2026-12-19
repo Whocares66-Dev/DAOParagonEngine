@@ -76,13 +76,10 @@ use crate::gui::ConversationRequest;
 use crate::gui::GameMode;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
-use crate::scripting::events::Scripts;
-use crate::scripting::machine::Script;
 use crate::test_support::trace::Trace;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use crate::world::state::tests_support::ask_conversation;
-use std::sync::Arc;
 
 pub(super) use crate::game_modes::game_mode_controller::{FrameHost, NoHost};
 
@@ -144,13 +141,7 @@ pub(super) fn mode_changes(events: &[(i32, Vec<i32>)]) -> Vec<(i32, i32)> {
 }
 
 /// No script by any name: a drain over it runs none and still takes each due event off the queue.
-pub(super) struct NoScripts;
-
-impl Scripts for NoScripts {
-    fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
-        None
-    }
-}
+pub(super) use crate::test_support::NoScript as NoScripts;
 
 /// A world in the loading mode, its load of `kind` begun by the request that carries it (the kinds 4, 5 and 6 set by a
 /// transition's routine after its own kind began the state).

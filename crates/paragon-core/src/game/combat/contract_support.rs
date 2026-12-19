@@ -54,16 +54,7 @@ pub(crate) fn run_script(
     command: u16,
     cells: &[Value],
 ) -> Result<(), crate::scripting::machine::Error> {
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: cells.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&script, &mut crate::scripting::delivery::functions(w))
+    crate::test_support::call_with_data(w, None, caller, command, cells, cells.len() as u8).0
 }
 
 /// A creature at `at` in an area of its own, the hero's, so the world's pass updates it.

@@ -1,17 +1,15 @@
 //! Script locations, facing, and movement between areas.
 
 use super::area_object_fixtures::set_location_in_mode;
-use super::{bare_world, call, functions, object};
+use super::{bare_world, call, object};
 use crate::game::commands::{LOCATION, Location};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{GET_FACING, LOCATION as LOCATION_COMMAND, SET_FACING};
-use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
-use std::sync::Arc;
 
 /// Fixture: an id no object has.
 pub(super) const MISSING: u32 = 0x0012_3456;
@@ -107,14 +105,9 @@ pub(super) fn location_of(v: &Value) -> Location {
 /// A script that pushes `cells` (the last pushed on top) and calls `command` with `args` arguments, run by `caller`:
 /// whether it ran without an error, and the stack it left.
 pub(super) fn run(w: &mut World, caller: u32, command: u16, args: u8, cells: &[Value]) -> (bool, Vec<Value>) {
-    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("places", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let ok = machine.run(&script, &mut functions(w)).is_ok();
-    (ok, machine.stack().to_vec())
+    let rev: Vec<Value> = cells.iter().rev().cloned().collect();
+    let (ran, stack) = crate::test_support::call_with_data(w, None, caller, command, &rev, args);
+    (ran.is_ok(), stack)
 }
 
 /// `Location(area, position, facing)` run by a script for `caller`: the stack it leaves.

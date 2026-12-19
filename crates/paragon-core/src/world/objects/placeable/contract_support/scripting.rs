@@ -2,11 +2,9 @@
 
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Scripts};
-use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value;
 use crate::world::World;
 use crate::world::game::Data;
-use std::sync::Arc;
 
 /// A call into the game over `w`, with the game's data `data` and, where given, its scripts.
 pub(crate) fn functions<'a>(
@@ -20,31 +18,19 @@ pub(crate) fn functions<'a>(
     f
 }
 
-/// A script that pushes `args` (the first on top), calls `command` on them and returns.
-fn command_script(command: u16, args: &[Value]) -> Arc<Script> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    Arc::new(Script::assemble("contract", ops))
-}
-
 /// Script command `command` run by `caller` with `args` (the first on top) in the call `f`, as a script's ACTION runs
 /// it; what it left on the stack.
 pub(crate) fn run_command(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&command_script(command, args), f).unwrap();
-    machine.stack().to_vec()
+    let (ran, stack) = crate::test_support::call_with_functions(f, caller, command, args, args.len() as u8);
+    ran.unwrap();
+    stack
 }
 
 /// Whether script command `command` run by `caller` with `args` in the call `f` fails the script.
 pub(crate) fn command_fails(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> bool {
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&command_script(command, args), f).is_err()
+    crate::test_support::call_with_functions(f, caller, command, args, args.len() as u8)
+        .0
+        .is_err()
 }
 
 /// Script command `command` run by `caller` with `args`, with the tables `data` where given (none loaded otherwise) and
@@ -56,9 +42,9 @@ pub(crate) fn call_with(
     command: u16,
     args: &[Value],
 ) -> Vec<Value> {
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
-    run_command(&mut f, caller, command, args)
+    let (ran, stack) = crate::test_support::call_with_data(w, data, caller, command, args, args.len() as u8);
+    ran.unwrap();
+    stack
 }
 
 /// The events due to anyone, taken, of `kind`, in the order queued.

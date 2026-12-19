@@ -17,16 +17,16 @@ fn map_pins_are_waypoints_and_patches_abort() {
     call(&mut world, c, SET_MAP_PIN_STATE, &[O(c), I(1)]);
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(c)]), [I(-1)]);
     assert!(world.waypoint(c).is_none());
-    let ops = vec![
-        int(1),
-        Op::Const(Value::Object(pin)),
-        action(SET_MAP_PATCH_STATE, 2),
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let error = Machine::default()
-        .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-        .unwrap_err();
+    let error = crate::test_support::call_with_data(
+        &mut world,
+        None,
+        OBJECT_INVALID,
+        SET_MAP_PATCH_STATE,
+        &[O(pin), I(1)],
+        2,
+    )
+    .0
+    .unwrap_err();
     assert!(error.what.contains("-642"), "{error}");
 }
 

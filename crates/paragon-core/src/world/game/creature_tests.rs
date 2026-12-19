@@ -517,20 +517,13 @@ fn set_time_before_decay(world: &mut World, arg: Value) -> (bool, Vec<Value>) {
 fn set_creatures_time_before_decay_replaces_the_default_with_any_int() {
     let mut world = World::default();
     assert_eq!(world.deaths().decay.total_ms, 60_000.0);
+    assert_eq!(world.deaths().decay.saved_total(), 60_000);
     for ms in [90_000, 5000, 0, -1, i32::MAX] {
         let answer = set_time_before_decay(&mut world, Value::Int(ms));
         assert_eq!(answer, (true, vec![Value::Int(7)]), "{ms}");
         assert_eq!(world.deaths().decay.total_ms, f64::from(ms));
         assert_eq!(world.deaths().decay.saved_total(), ms);
     }
-}
-
-/// DefineModuleStruct (0x00602EF0) includes SavegameCreatureTimeBeforeDecay as a signed
-/// integer. WriteToSave (0x005FEC00) writes it unconditionally, even on the first save.
-#[test]
-fn a_new_campaign_saves_the_default_decay_time() {
-    let world = World::default();
-    assert_eq!(world.deaths().decay.saved_total(), 60_000);
 }
 
 /// 0x0066564A: when StackPopInteger (0x00A2F3C0) fails, the command fails (0xFFFFFD81, 0x0066564C) and the global

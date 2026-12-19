@@ -9,8 +9,8 @@ use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_WORLD_MAP_GUI_STATUS, WORLD_MAP_START_TRAVELLING,
 };
 use crate::scripting::events::Scripts;
-use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::Value;
+use crate::scripting::machine::{Op, Script};
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -158,15 +158,9 @@ pub(crate) fn party_in(w: &mut World, tag: &str) {
 /// A script command run as a script's ACTION runs it, `cells` pushed last first (the first is the first popped);
 /// the stack the script leaves, or its failure.
 pub(crate) fn command(w: &mut World, command: u16, cells: &[Value], args: u8) -> Result<Vec<Value>, String> {
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(w))
-        .map_err(|e| format!("{e:?}"))?;
-    Ok(machine.stack().to_vec())
+    let (ran, stack) = crate::test_support::call_with_data(w, None, OBJECT_INVALID, command, cells, args);
+    ran.map_err(|e| format!("{e:?}"))?;
+    Ok(stack)
 }
 
 /// One script for every name.

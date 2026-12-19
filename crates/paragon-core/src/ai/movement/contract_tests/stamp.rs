@@ -964,15 +964,13 @@ fn open_item_w3_a_corpse_of_decay_behaviour_2_keeps_its_stamp_until_it_moves() {
 fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupting_neighbors() {
     const HUMAN_APR: i32 = 15;
     const BEAR_APR: i32 = 9;
-    struct ShapeshiftData;
-    impl Data for ShapeshiftData {
-        fn m2da_float(&self, _table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
-            (column == "PerSpace").then_some(match row {
-                BEAR_APR => BEAR,
-                _ => HUMAN,
-            })
-        }
-    }
+    const SHAPESHIFT_DATA: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (crate::test_support::ANY, "PerSpace", BEAR_APR, BEAR),
+            (crate::test_support::ANY, "PerSpace", crate::test_support::ANY, HUMAN),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
 
     let (mut w, area) = crate::test_support::world();
     w.set_walk_grid(
@@ -988,11 +986,11 @@ fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupti
     }
 
     let mut sync = StampSync::default();
-    assert_eq!(sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor]), 1);
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor]), 1);
     let neighbor_only = cell_bytes(w.walk_grid(area).unwrap());
 
     assert_eq!(
-        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor, shifter]),
         1,
         "shifter placed alongside neighbor"
     );
@@ -1000,14 +998,14 @@ fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupti
 
     // No change on steady frame: zero placements.
     assert_eq!(
-        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor, shifter]),
         0
     );
 
     // Shapeshift Human -> Black Bear without moving: cleanly updates stamp to Bear radius.
     w.model_state_mut(shifter).unwrap().appearance = BEAR_APR;
     assert_eq!(
-        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor, shifter]),
         1,
         "bear shapeshift re-stamps"
     );
@@ -1018,7 +1016,7 @@ fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupti
     // Shapeshift Black Bear -> Human without moving: cleanly shrinks back to Human radius.
     w.model_state_mut(shifter).unwrap().appearance = HUMAN_APR;
     assert_eq!(
-        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor, shifter]),
         1,
         "reverting to human re-stamps"
     );
@@ -1028,10 +1026,10 @@ fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupti
     // Grow to Bear again and lift shifter (no longer drawn): neighbor's stamp survives byte-for-byte.
     w.model_state_mut(shifter).unwrap().appearance = BEAR_APR;
     assert_eq!(
-        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor, shifter]),
         1
     );
-    sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor]);
+    sync_drawn(&mut sync, &mut w, area, &SHAPESHIFT_DATA, &[neighbor]);
     assert!(stamp_of(&w, area, shifter).is_none());
     assert_eq!(
         cell_bytes(w.walk_grid(area).unwrap()),

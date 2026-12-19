@@ -1,25 +1,15 @@
 use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
 use crate::scripting::commands::names::{RESET_ATMOSPHERE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB};
-use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Float as F, Int as I};
 use crate::test_support::world;
 use crate::world::World;
-use std::sync::Arc;
 
 /// A script command run by the hero, its result kept.
 fn run(w: &mut World, command: u16, args: &[Value]) -> Result<(), String> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = w.hero();
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(w))
+    let hero = w.hero();
+    crate::test_support::call_with_data(w, None, hero, command, args, args.len() as u8)
+        .0
         .map_err(|e| e.to_string())
 }
 

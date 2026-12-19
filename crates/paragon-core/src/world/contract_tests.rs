@@ -128,8 +128,7 @@
 use crate::game::commands::{LOCATION, Location};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
-use crate::scripting::events::{Dispatched, Scripts, dispatch_budgeted};
-use crate::scripting::machine::Script;
+use crate::scripting::events::{Dispatched, dispatch_budgeted};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
@@ -251,14 +250,7 @@ pub(super) fn gone(w: &mut World, area: u32) -> u32 {
 }
 
 /// A script command run by `caller` with `args`, as a script's ACTION runs it; what it leaves on the stack.
-pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    crate::test_support::call(w, caller, command, args)
-}
-
-/// [`call`] with the argument count given apart from the cells (a vector is three cells and one argument).
-pub(super) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Value], args: u8) -> Vec<Value> {
-    crate::test_support::call_counted(w, caller, command, cells, args)
-}
+pub(super) use crate::test_support::{call, call_counted};
 
 /// The world's script functions, for a rule the engine (not a script command) calls on the world.
 pub(super) fn functions(w: &mut World) -> Functions<'_> {
@@ -278,13 +270,7 @@ pub(super) fn frame(w: &mut World, elapsed: f64) {
 }
 
 /// No script by any name: a drain over it runs none and still takes each due event off the queue.
-pub(super) struct NoScripts;
-
-impl Scripts for NoScripts {
-    fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
-        None
-    }
-}
+pub(super) use crate::test_support::NoScript as NoScripts;
 
 /// The AI master's drain as the frame makes it (`AIMaster::Update` 0x0064AF00 -> `UpdateState` 0x0064AE30), with no
 /// scripts: what was delivered.

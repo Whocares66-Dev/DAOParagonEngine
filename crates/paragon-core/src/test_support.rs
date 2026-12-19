@@ -223,18 +223,14 @@ pub(crate) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> 
     call_counted(w, caller, command, args, args.len() as u8)
 }
 
-/// [`call`] with the argument count given apart from the cells (a vector is three cells and one argument).
+/// [`call`] with the argument count given apart from the cells (a vector is three cells and one argument), using any
+/// tables installed on `w`.
 pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Value], args: u8) -> Vec<Value> {
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    w.with_installed_tables(|game| {
-        crate::scripting::delivery::nested(game, None, |f| machine.run(&script, f)).unwrap();
+    let (ran, stack) = w.with_installed_tables(|game| {
+        crate::scripting::delivery::nested(game, None, |f| call_with_functions(f, caller, command, cells, args))
     });
-    machine.stack().to_vec()
+    ran.unwrap();
+    stack
 }
 
 /// A location cell as a script holds one: an empty location (no area, the origin).
@@ -287,7 +283,7 @@ pub(crate) const ANY_COLUMN: &str = "*";
 /// The game's data tables as a test gives them: one row a cell, `(table, column, row, value)`, the first row that fits
 /// a read answering it (as the arms of a `match` do), [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column. A
 /// cell no row gives is absent, as a table without it is to the engine; every other answer of [`Data`] is the trait's
-/// own. A column is compared as written.
+/// own. A column is matched case-insensitively by [`paragon_formats::gda::hash`], as the install matches columns.
 ///
 /// [`Data`]: crate::world::game::Data
 #[derive(Clone, Copy, Debug)]
@@ -313,12 +309,20 @@ pub(crate) const SWORD_SLOTS: Tables = Tables {
     ..Tables::NONE
 };
 
-/// The value of the first of `rows` that fits the cell asked.
+fn column_matches_hash(column: &str, want_hash: u32) -> bool {
+    column == ANY_COLUMN || paragon_formats::gda::hash(column) == want_hash
+}
+
+/// The value of the first of `rows` that fits the cell asked, matching columns case-insensitively by `gda::hash`.
 fn cell<T: Copy>(rows: &[(i32, &str, i32, T)], table: i32, column: &str, row: i32) -> Option<T> {
+    cell_hashed(rows, table, paragon_formats::gda::hash(column) as i32, row)
+}
+
+/// The value of the first of `rows` that fits the cell asked by its column's hash.
+fn cell_hashed<T: Copy>(rows: &[(i32, &str, i32, T)], table: i32, column_hash: i32, row: i32) -> Option<T> {
+    let want = column_hash as u32;
     rows.iter()
-        .find(|(t, c, r, _)| {
-            (*t == ANY || *t == table) && (*c == ANY_COLUMN || *c == column) && (*r == ANY || *r == row)
-        })
+        .find(|(t, c, r, _)| (*t == ANY || *t == table) && column_matches_hash(c, want) && (*r == ANY || *r == row))
         .map(|found| found.3)
 }
 
@@ -332,13 +336,22 @@ impl crate::world::game::Data for Tables {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         cell(self.strings, table, column, row).map(str::to_owned)
     }
+    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+        cell_hashed(self.ints, table, column_hash, row)
+    }
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        cell_hashed(self.floats, table, column_hash, row)
+    }
+    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+        cell_hashed(self.strings, table, column_hash, row).map(str::to_owned)
+    }
 }
 
 /// The data tables as a test builds them at run time: [`Tables`]' rows owned, and with them the rest of what the trait
 /// asks of a table: its row ids in index order (which give its row count), its cells by a column's hash, its column
 /// count. A cell is the first row given that fits, [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column; a
-/// column is compared as written. A read by a column's name that no named row answers is answered by a row given by
-/// the name's hash ([`crate::tables::column_hash`]), as the install finds a column by its name's hash.
+/// column is matched case-insensitively by [`paragon_formats::gda::hash`], as the install finds a column by its name's
+/// hash. Both named and hashed reads check both named and hashed rows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TableRows {
     pub(crate) ints: Vec<(i32, String, i32, i32)>,
@@ -417,10 +430,16 @@ impl TableRows {
     }
 }
 
-/// The value of the first of `rows` that fits the cell asked, the column a name.
+/// The value of the first of `rows` that fits the cell asked, matching columns case-insensitively by `gda::hash`.
 fn named<T: Clone>(rows: &[(i32, String, i32, T)], table: i32, column: &str, row: i32) -> Option<T> {
+    named_hashed(rows, table, paragon_formats::gda::hash(column) as i32, row)
+}
+
+/// The value of the first of `rows` that fits the cell asked by its column's hash.
+fn named_hashed<T: Clone>(rows: &[(i32, String, i32, T)], table: i32, column_hash: i32, row: i32) -> Option<T> {
+    let want = column_hash as u32;
     rows.iter()
-        .find(|(t, c, r, _)| (*t == ANY || *t == table) && (c == ANY_COLUMN || c == column) && (*r == ANY || *r == row))
+        .find(|(t, c, r, _)| (*t == ANY || *t == table) && column_matches_hash(c, want) && (*r == ANY || *r == row))
         .map(|found| found.3.clone())
 }
 
@@ -437,14 +456,14 @@ impl crate::world::game::Data for TableRows {
     }
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         named(&self.ints, table, column, row)
-            .or_else(|| hashed(&self.hashed_ints, table, crate::tables::column_hash(column) as i32, row))
+            .or_else(|| hashed(&self.hashed_ints, table, paragon_formats::gda::hash(column) as i32, row))
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         named(&self.floats, table, column, row).or_else(|| {
             hashed(
                 &self.hashed_floats,
                 table,
-                crate::tables::column_hash(column) as i32,
+                paragon_formats::gda::hash(column) as i32,
                 row,
             )
         })
@@ -454,7 +473,7 @@ impl crate::world::game::Data for TableRows {
             hashed(
                 &self.hashed_texts,
                 table,
-                crate::tables::column_hash(column) as i32,
+                paragon_formats::gda::hash(column) as i32,
                 row,
             )
         })
@@ -466,13 +485,15 @@ impl crate::world::game::Data for TableRows {
         self.row_ids(table)?.get(usize::try_from(index).ok()?).copied()
     }
     fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        hashed(&self.hashed_ints, table, column_hash, row)
+        hashed(&self.hashed_ints, table, column_hash, row).or_else(|| named_hashed(&self.ints, table, column_hash, row))
     }
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
         hashed(&self.hashed_floats, table, column_hash, row)
+            .or_else(|| named_hashed(&self.floats, table, column_hash, row))
     }
     fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
         hashed(&self.hashed_texts, table, column_hash, row)
+            .or_else(|| named_hashed(&self.texts, table, column_hash, row))
     }
     fn m2da_columns(&self, table: i32) -> Option<i32> {
         self.columns.iter().find(|(t, _)| *t == table).map(|found| found.1)
@@ -911,6 +932,63 @@ impl crate::scripting::events::Scripts for NoScript {
     }
 }
 
+/// Scripts by name, as a test's host loads them.
+#[derive(Clone, Default)]
+pub(crate) struct ScriptTable(pub(crate) std::collections::HashMap<String, Arc<Script>>);
+
+impl ScriptTable {
+    /// One script loaded under its own name.
+    pub(crate) fn one(script: Arc<Script>) -> Self {
+        Self::default().with(script)
+    }
+
+    /// `script` added under its own name.
+    pub(crate) fn with(mut self, script: Arc<Script>) -> Self {
+        self.0.insert(script.name.clone(), script);
+        self
+    }
+
+    /// `name` added, assembled from `ops` (appending `Op::Retn` when absent).
+    pub(crate) fn with_ops(mut self, name: &str, mut ops: Vec<Op>) -> Self {
+        if !matches!(ops.last(), Some(Op::Retn)) {
+            ops.push(Op::Retn);
+        }
+        self.0.insert(name.to_owned(), Arc::new(Script::assemble(name, ops)));
+        self
+    }
+
+    /// Inserts `script` under `name`.
+    pub(crate) fn insert(&mut self, name: impl Into<String>, script: Arc<Script>) {
+        self.0.insert(name.into(), script);
+    }
+
+    /// Inserts a script named `name` assembled from `ops` (appending `Op::Retn` when absent).
+    pub(crate) fn add(&mut self, name: &str, mut ops: Vec<Op>) {
+        if !matches!(ops.last(), Some(Op::Retn)) {
+            ops.push(Op::Retn);
+        }
+        self.0.insert(name.to_owned(), Arc::new(Script::assemble(name, ops)));
+    }
+}
+
+impl From<std::collections::HashMap<String, Arc<Script>>> for ScriptTable {
+    fn from(map: std::collections::HashMap<String, Arc<Script>>) -> Self {
+        Self(map)
+    }
+}
+
+impl<const N: usize> From<[(&str, Arc<Script>); N]> for ScriptTable {
+    fn from(entries: [(&str, Arc<Script>); N]) -> Self {
+        Self(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    }
+}
+
+impl crate::scripting::events::Scripts for ScriptTable {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
 /// abi_base as an item's ability reads it: every ability of AbilityType 4, the item type
 /// (`ScriptBackend::GetAbilityType` 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability,
 /// an item's too).
@@ -1068,11 +1146,10 @@ pub(crate) fn ms_at(w: &crate::world::World, seconds: f64) -> i64 {
     w.world_ms() + ((seconds - w.clock().now) * 1000.0).round() as i64
 }
 
-/// [`call_counted`] with the tables `data` where given, the run's failure kept: how the run ended and the stack it
-/// left.
-pub(crate) fn call_with_data(
-    w: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
+/// Runs `command` with `args` arguments over `cells` (pushed last first, so the first is popped first) in `f`: how
+/// the run ended and the stack it left. The single script-assembly implementation for test script calls.
+pub(crate) fn call_with_functions(
+    f: &mut crate::scripting::commands::Functions<'_>,
     caller: u32,
     command: u16,
     cells: &[Value],
@@ -1084,8 +1161,21 @@ pub(crate) fn call_with_data(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
+    let ran = machine.run(&script, f);
+    (ran, machine.stack().to_vec())
+}
+
+/// [`call_counted`] with the tables `data` where given, the run's failure kept: how the run ended and the stack it
+/// left.
+pub(crate) fn call_with_data(
+    w: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    caller: u32,
+    command: u16,
+    cells: &[Value],
+    args: u8,
+) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
-    let ran = machine.run(&script, &mut f);
-    (ran, machine.stack().to_vec())
+    call_with_functions(&mut f, caller, command, cells, args)
 }

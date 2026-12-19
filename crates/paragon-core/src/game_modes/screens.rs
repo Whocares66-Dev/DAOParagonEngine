@@ -64,10 +64,12 @@ pub const PP_GUI_STATUS_USE: i32 = 2;
 /// The party's size, the hero and three, and the picker's four slots.
 pub const PICKER_MOST: usize = 4;
 
-/// EVENT_TYPE_PARTYMEMBER_ADDED, _DROPPED, _PARTYPICKER_CLOSED and _PARTYPICKER_INIT.
+/// EVENT_TYPE_PARTYMEMBER_ADDED, _DROPPED and _PARTYPICKER_CLOSED.
 pub const PARTYMEMBER_ADDED: i32 = 66;
 pub const PARTYMEMBER_DROPPED: i32 = 67;
 pub const PARTYPICKER_CLOSED: i32 = 71;
+/// EVENT_TYPE_PARTYPICKER_INIT (0x68): sent to the module when the party picker opens (`GameModePartyPicker::Update`
+/// 0x0076C720, `MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
 pub const PARTYPICKER_INIT: i32 = 104;
 /// EVENT_TYPE_POPUP_RESULT and EVENT_TYPE_DEATH_RES_PARTY.
 pub const POPUP_RESULT: i32 = crate::scripting::event_types::popup_result::KIND;

@@ -441,16 +441,13 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     true
 }
 
-/// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).
+/// Every area of effect's update through the production world-pass driver (`frame::update_creatures` ->
+/// `frame::object_update` -> `update_area_of_effect`), so tests follow the same AI-slice stage order as production.
+/// Holds the slice clock at 0 so debug wall-clock time never slices objects out of level 0's 128 us budget.
 #[cfg(test)]
 pub(crate) fn update_areas_of_effect(game: &mut Game<'_>, elapsed_ms: u32) {
-    let ecs = game.world.ecs_mut();
-    let mut query = ecs.query_filtered::<&ObjectId, With<AoeData>>();
-    let mut areas: Vec<_> = query.iter(ecs).map(|id| id.0).collect();
-    areas.sort_unstable();
-    for aoe in areas {
-        update_area_of_effect(game, aoe, elapsed_ms as f32);
-    }
+    game.world.slice_mut().set_clock(|| 0);
+    crate::frame::update_creatures(game, elapsed_ms as f32, false, &crate::frame::OpenHost, &mut |_, _| {});
 }
 
 /// The update's placing at the owner (0x007E4AF0): where +0x4C4 is set and the owner (+0x118) is an object there, the

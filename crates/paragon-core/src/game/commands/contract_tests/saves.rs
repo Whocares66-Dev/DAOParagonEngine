@@ -1091,17 +1091,6 @@ fn audit_save_subaction_fields_survive_a_load_without_a_tick() {
 }
 
 #[test]
-fn audit_save_ability_queue_keeps_all_saved_steps() {
-    // CurrentActionQueue::Read 0x00747100 appends each SubAction::Read 0x00744FC0
-    // success, including the remaining steps after the first conjure.
-    let command = of(USE_ABILITY);
-    let mut conjure = sub(SUBACTION_CONJURE, 50, 1200);
-    conjure.data.set_flags(vec![1]);
-    let steps = loaded(&command, vec![conjure, sub(SUBACTION_PENDING, 0, 100)]);
-    assert_eq!(steps.len(), 2);
-}
-
-#[test]
 fn audit_ai_load_keeps_the_ability_steps_after_conjure() {
     // CurrentActionQueue::Read 0x00747100 appends every saved step in order.
     let mut conjure = sub(SUBACTION_CONJURE, 200, 800);
@@ -1146,14 +1135,6 @@ fn audit_ai_restoring_an_attack_does_not_run_attack_start() {
 }
 
 #[test]
-fn audit_ai_wait_retains_script_float() {
-    // CDataArrays::SetFloat 0x00A5B7D0 stores the float independently of the command's type.
-    let mut wait = of(WAIT);
-    wait.set_float(0, 2.25);
-    assert_eq!(wait.get_float(0), 2.25);
-}
-
-#[test]
 fn audit_ai_use_step_saves_the_asked_action() {
     // UseObjectStart 0x00745920 copies the command data into step 21, including UseObject 0x007A78F0's
     // integer 0. SubAction::Write 0x00743C70 serializes that copy.
@@ -1166,14 +1147,6 @@ fn audit_ai_use_step_saves_the_asked_action() {
     let use_step = saved.last().unwrap();
     assert_eq!(use_step.kind, 21);
     assert_eq!(use_step.data.ints(), [2]);
-}
-
-#[test]
-fn audit_ai_play_retains_script_float() {
-    // SetCommandFloat 0x0066EE60 and GetCommandFloat 0x0066EDB0 operate on the same untyped array.
-    let mut play = of(PLAY_ANIMATION);
-    play.set_float(2, 0.75);
-    assert_eq!(play.get_float(2), 0.75);
 }
 
 /// CurrentActionQueue::Read (0x00747100) appends all records. Handler lookup is deferred until dispatch.

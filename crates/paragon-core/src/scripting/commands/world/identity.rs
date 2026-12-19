@@ -34,8 +34,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then
-    // IsCreatureHostile)
+    /// `ScriptCommand::ISHOSTILE` (0x0065BA20): two objects popped, `ForScript_IsObjectHostile(first, second)`
+    /// (0x0064BB40: both as creatures, then `IsCreatureHostile` 0x0064B900) pushed as an int.
     pub(crate) fn is_object_hostile(&self, m: &mut Machine) -> Result<(), String> {
         // By their groups, as GetGroupHostility, unless the target's reaction is
         // overridden (SetReactionOverride): the same answer perception takes.
@@ -114,8 +114,6 @@ impl Functions<'_> {
     }
 }
 
-/// `ScriptCommand::ISHOSTILE` (0x0065BA20): two objects popped, `ForScript_IsObjectHostile(first, second)` (0x0064BB40:
-/// both as creatures, then `IsCreatureHostile` 0x0064B900) pushed as an int.
 #[cfg(test)]
 mod is_object_hostile_tests {
     use crate::math::Vec3;

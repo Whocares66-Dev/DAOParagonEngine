@@ -196,17 +196,10 @@ type Act = fn(&mut World, u32, u32);
 fn leaves(w: &mut World, hero: u32, m: u32) {
     follower_state_with_tables(w, hero, m, crate::game::party::membership::AVAILABLE);
 }
-/// No script by any name: the host's machine of [`destroyed`], which runs none.
-struct NoScripts;
-impl crate::scripting::events::Scripts for NoScripts {
-    fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-        None
-    }
-}
 /// The member destroyed where the host has installed [`tables`]: the destructor's working out reads them.
 fn destroyed(w: &mut World, _: u32, m: u32) {
     let installed: &'static crate::test_support::TableRows = Box::leak(Box::new(tables(None)));
-    crate::test_support::install_scripts(w, NoScripts, Some(installed));
+    crate::test_support::install_scripts(w, crate::test_support::NoScript, Some(installed));
     w.destroy(m);
 }
 fn killed(w: &mut World, _: u32, m: u32) {

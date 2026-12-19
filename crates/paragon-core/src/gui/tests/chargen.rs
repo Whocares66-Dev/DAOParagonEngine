@@ -24,15 +24,6 @@ fn start_chargen_import_flag_belongs_to_creation() {
     assert!(!w.interface().chargen_import_enabled);
 }
 
-/// Scripts by name, for a run whose events are delivered at once.
-struct Named(Vec<(String, Arc<Script>)>);
-
-impl crate::scripting::events::Scripts for Named {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone())
-    }
-}
-
 /// A script printing its event's type, then its object 0.
 fn event_printer(name: &str) -> Arc<Script> {
     Arc::new(Script::assemble(
@@ -62,7 +53,7 @@ fn start_char_gen_run(
 ) -> (Result<(), crate::scripting::machine::Error>, Vec<String>) {
     let module = w.module();
     w.script_state_mut(module).unwrap().script = "m_core".into();
-    let mut scripts = Named(vec![("m_core".into(), event_printer("m_core"))]);
+    let mut scripts = crate::test_support::ScriptTable::one(event_printer("m_core"));
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(action(START_CHAR_GEN, args.len() as u8));
     ops.extend([Op::Const(Value::Int(0)), s("after"), action(PRINT_STRING, 2), Op::Retn]);

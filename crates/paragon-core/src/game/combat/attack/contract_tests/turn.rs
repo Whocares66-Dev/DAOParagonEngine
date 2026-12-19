@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game::combat::attack::tests_support::{
-    PLAIN, Tables as Kinds, command_result as result_is, turn, turn_scene,
+    PLAIN, command_result as result_is, tables_with_flags, turn, turn_scene,
 };
 use crate::game::combat::attack::turn_toward::{
     PENDING_TURN_LEFT, PENDING_TURN_RIGHT, TURN_DISABLED, TurnRun, turn_goal, turn_to_object_way, turn_to_point_way,
@@ -12,7 +12,7 @@ use crate::game::combat::attack::turn_toward::{
 };
 use crate::test_support::world;
 
-/// [`Kinds`]' and [`PLAIN`]'s appearance rows: a humanoid, a beast, and a humanoid whose DefaultEffectFlags are the
+/// [`tables_with_flags`]'s and [`PLAIN`]'s appearance rows: a humanoid, a beast, and a humanoid whose DefaultEffectFlags are the
 /// table's flags; their base items: a bow, a staff, a sword.
 const HUMANOID: i32 = 1;
 const BEAST: i32 = 2;
@@ -40,7 +40,7 @@ fn a_turn_is_done_within_a_degree_and_fails_disabled_over_it() {
     let (mut w, area) = world();
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
-    let disabled = Kinds { flags: TURN_FLAG };
+    let disabled = tables_with_flags(TURN_FLAG);
     let ahead = Vec3::Y;
     // (case, the creature is held, its facing, the way, the run)
     #[rustfmt::skip]
@@ -143,7 +143,7 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     let (mut w, area) = world();
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
-    let disabled = Kinds { flags: TURN_FLAG };
+    let disabled = tables_with_flags(TURN_FLAG);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &disabled;
     let on = turn_to_point_way(here, here);

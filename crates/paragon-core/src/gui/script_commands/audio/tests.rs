@@ -28,23 +28,20 @@ fn play_or_stop_music_0x0065cfd0_fails_the_script_without_a_string() {
 #[test]
 fn play_or_stop_music_0x0065cfd0_asks_for_no_sound() {
     use crate::scripting::commands::names::{PLAY_MUSIC, STOP_MUSIC};
-    use crate::{
-        scripting::machine::{Machine, Op, Script},
-        world::World,
-    };
-    use std::sync::Arc;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
     for command in [PLAY_MUSIC, STOP_MUSIC] {
         let mut w = World::default();
-        let ops = vec![
-            Op::Const(Value::String("mus_a".into())),
-            Op::Action { command, args: 1 },
-            Op::Retn,
-        ];
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
         {
             let mut f = crate::scripting::delivery::functions(&mut w);
-            assert!(machine.run(&script, &mut f).is_ok());
+            let (ran, _) = crate::test_support::call_with_functions(
+                &mut f,
+                OBJECT_INVALID,
+                command,
+                &[Value::String("mus_a".into())],
+                1,
+            );
+            assert!(ran.is_ok());
             assert!(f.game.printed().is_empty());
         }
         assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty());

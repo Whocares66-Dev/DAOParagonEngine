@@ -12,15 +12,13 @@ use crate::scripting::commands::names::{
     GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT, GET_TACTIC_TARGET_TYPE, IS_PARTY_AI_ENABLED, IS_TACTIC_ENABLED,
     SET_LOCAL_INT, SET_NUM_TACTICS, SET_TACTIC_ENTRY, SET_TACTIC_PRESET_ID,
 };
-use crate::scripting::events::Scripts;
-use crate::scripting::machine::{Machine, Op, Script};
+use crate::scripting::machine::Op;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::test_support::{ANY_COLUMN, TableRows};
+use crate::test_support::{ANY_COLUMN, ScriptTable, TableRows, call_with_data, call_with_functions};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use Value::{Int as I, Object as O};
-use std::sync::Arc;
 
 /// Target types (140), commands (141), conditions (137), base conditions (139) and abilities as the shipped tables have
 /// the rows asked: Self, Ally, Enemy, Hero and the per-follower Follower; Attack for Enemy, Hero and Follower, Use
@@ -124,21 +122,9 @@ pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> 
 
 /// A script command run as `caller`'s with `data` for the tables (none: the game's own), and the stack it leaves.
 fn run(w: &mut World, caller: u32, command: u16, args: &[Value], data: Option<&dyn Data>) -> Vec<Value> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = crate::scripting::delivery::functions(w);
-    if data.is_some() {
-        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
-    }
-    machine.run(&script, &mut f).unwrap();
-    machine.stack().to_vec()
+    let (ran, stack) = call_with_data(w, data, caller, command, args, args.len() as u8);
+    ran.unwrap();
+    stack
 }
 
 pub(super) fn int(w: &mut World, command: u16, args: &[Value]) -> i32 {
@@ -299,16 +285,6 @@ fn set_tactic_entry_writes_a_valid_row_and_leaves_an_invalid_one() {
     assert_eq!(row_ints(&mut w, a, 1), [0; 5]);
 }
 
-/// Scripts by name, for event 83.
-#[derive(Default)]
-struct Named(Vec<(String, Arc<Script>)>);
-
-impl Scripts for Named {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone())
-    }
-}
-
 /// `SetLocalInt(c, name, <ops' value>)`.
 fn keep(c: u32, name: &str, mut value: Vec<Op>) -> Vec<Op> {
     value.extend([
@@ -358,21 +334,12 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     rec.push(Op::Retn);
     w.script_state_mut(a).unwrap().script = "rec".into();
     crate::test_support::declare_ints(&mut w, a, &["type", "id", "command"]);
-    let mut scripts = Named(vec![("rec".into(), Arc::new(Script::assemble("rec", rec)))]);
+    let mut scripts = ScriptTable::default().with_ops("rec", rec);
     let mut preset = |w: &mut World, id: i32| {
-        let code = vec![
-            Op::Const(I(id)),
-            Op::Const(O(a)),
-            Op::Action {
-                command: SET_TACTIC_PRESET_ID,
-                args: 2,
-            },
-            Op::Retn,
-        ];
         let mut f = crate::scripting::delivery::functions(w);
         f.game.scripts = Some(&mut scripts);
-        Machine::default()
-            .run(&Arc::new(Script::assemble("c", code)), &mut f)
+        call_with_functions(&mut f, OBJECT_INVALID, SET_TACTIC_PRESET_ID, &[O(a), I(id)], 2)
+            .0
             .unwrap();
     };
     preset(&mut w, 7);

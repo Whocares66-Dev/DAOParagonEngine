@@ -1,7 +1,6 @@
 use super::{PLOT_ACTION_DEFINES, PlotActions};
 use crate::math::Vec3;
-use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::Value;
+use crate::scripting::value::{OBJECT_INVALID, Value};
 
 pub(super) fn actions() -> PlotActions {
     let mut a = PlotActions::default();
@@ -29,15 +28,9 @@ pub(super) fn run_action(
     pushed: &[Value],
     data: Option<&dyn crate::world::game::Data>,
 ) -> (bool, Vec<Value>) {
-    let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
-    let ok = machine.run(&script, &mut f).is_ok();
-    (ok, machine.stack().to_vec())
+    let rev: Vec<Value> = pushed.iter().rev().cloned().collect();
+    let (ran, stack) = crate::test_support::call_with_data(w, data, OBJECT_INVALID, command, &rev, args);
+    (ran.is_ok(), stack)
 }
 
 /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's

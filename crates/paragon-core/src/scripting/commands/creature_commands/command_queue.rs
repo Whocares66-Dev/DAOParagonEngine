@@ -5,12 +5,11 @@ use crate::game::commands::queue;
 use crate::game::commands::queue::queue_index;
 use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::ADD_COMMAND_FRONT;
-use crate::scripting::commands;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::commands::names::{
     GET_COMMAND_BY_INDEX, GET_COMMAND_FLOAT, GET_COMMAND_INT, SET_COMMAND_FLOAT, SET_COMMAND_OBJECT,
 };
+use crate::scripting::commands::{Functions, VarTable};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -311,7 +310,7 @@ impl Functions<'_> {
         // command stored as a copy (`Command_copy` 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one
         // already there).
         self.set_local_with(m, script_commands::pop_command, |l, name, c| {
-            commands::store(&mut l.commands, name, c);
+            l.commands.set_existing(name, c);
         })
     }
 }

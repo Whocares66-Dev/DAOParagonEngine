@@ -341,13 +341,6 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
 /// creator and the target, before the call returns. [Select 0x00639E50, 0x00639F34-0x00639F58]
 #[test]
 fn a_click_that_changes_the_selection_runs_on_select_at_once() {
-    // The script ON_SELECT runs: SetLocalInt(OBJECT_SELF's member, "picked", 1), its write there on return.
-    struct Table(std::sync::Arc<crate::scripting::machine::Script>);
-    impl crate::scripting::events::Scripts for Table {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-            (name == "sel").then(|| self.0.clone())
-        }
-    }
     use crate::scripting::machine::Op;
 
     type Entry = fn(&mut World, u32) -> bool;
@@ -393,9 +386,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
         Op::Action { command: crate::scripting::commands::names::SET_LOCAL_INT, args: 3 },
         Op::Retn,
     ];
-    let mut table = Table(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
-        "sel", ops,
-    )));
+    let mut table = crate::test_support::ScriptTable::default().with_ops("sel", ops);
     w.script_state_mut(a).unwrap().script = "sel".into();
     crate::test_support::declare_ints(&mut w, a, &["picked"]);
     let mut f = functions(&mut w);
@@ -642,14 +633,8 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
     use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, SET_LOCAL_INT};
     use crate::scripting::machine::{Op, Script};
     use std::sync::Arc;
-    /// The installed machine's one script, `genev_tutorial`: it keeps the type and int 0 of the event it is run for in
-    /// its OBJECT_SELF's locals "kind" and "int0".
-    struct Tutorial(Arc<Script>);
-    impl crate::scripting::events::Scripts for Tutorial {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
-        }
-    }
+    // The installed machine's one script, `genev_tutorial`: it keeps the type and int 0 of the event it is run for in
+    // its OBJECT_SELF's locals "kind" and "int0".
     let keep = |local: &str| {
         [
             Op::Const(Value::String(local.into())),
@@ -692,7 +677,7 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         if member_leads {
             set_leader(&mut w, other);
         }
-        crate::test_support::install_scripts(&mut w, Tutorial(tutorial.clone()), None);
+        crate::test_support::install_scripts(&mut w, crate::test_support::ScriptTable::one(tutorial.clone()), None);
         // What genev_tutorial keeps, declared on both as their templates declare their variables.
         for o in [hero, other] {
             crate::test_support::declare_ints(&mut w, o, &["kind", "int0"]);

@@ -7,28 +7,19 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
 };
-use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::test_support::ScriptTable;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::plots::flags::plot_flag;
 use crate::world::plots::journal::JournalEntry;
 use crate::world::plots::plot::{PlotData, PlotFlagData};
 use crate::world::state::object::ObjectType;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Every plot's script in these tests.
 const PLOT_SCRIPT: &str = "chanter_plot";
-
-struct Table(HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
 
 /// chanter_plot: prints its event's flag (int 1), new value (int 2) and owner (object 0).
 fn chanter_plot() -> Script {
@@ -57,12 +48,8 @@ fn chanter_plot() -> Script {
     Script::assemble(PLOT_SCRIPT, ops)
 }
 
-fn scripts() -> Table {
-    Table(
-        [(PLOT_SCRIPT.to_owned(), Arc::new(chanter_plot()))]
-            .into_iter()
-            .collect(),
-    )
+fn scripts() -> ScriptTable {
+    ScriptTable::one(Arc::new(chanter_plot()))
 }
 
 /// Bears' flag 3 and far_afield's flag 6 set, and a companion, not the hero, the controlled creature.

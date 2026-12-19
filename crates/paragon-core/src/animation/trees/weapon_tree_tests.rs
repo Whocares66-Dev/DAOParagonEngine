@@ -717,30 +717,16 @@ fn choose_weapon_set_record_0x007c3500_each_record_names_its_trees() {
 
 /// An EquipItem script command (392) run over the cells: what it leaves in the wearer's queue of tree orders.
 fn equip(w: &mut World, d: &TableRows, creature: u32, item: u32, slot: i32) -> bool {
-    use crate::scripting::{
-        machine::{Machine, Op, Script},
-        value::Value,
-    };
-    use std::sync::Arc;
+    use crate::scripting::value::Value;
     let args = [
         Value::Object(creature),
         Value::Object(item),
         Value::Int(slot),
         Value::Int(-1),
     ];
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: EQUIP_ITEM,
-        args: 4,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = creature;
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = d;
-    machine.run(&script, &mut f).unwrap();
-    machine.stack().last() == Some(&Value::Int(1))
+    let (ran, stack) = crate::test_support::call_with_data(w, Some(d), creature, EQUIP_ITEM, &args, 4);
+    ran.unwrap();
+    stack.last() == Some(&Value::Int(1))
 }
 
 fn wearer(w: &mut World, base_item: i32, appearance: i32) -> (u32, u32) {
@@ -765,10 +751,7 @@ fn wearer(w: &mut World, base_item: i32, appearance: i32) -> (u32, u32) {
 /// taken off asks them removed (kind 2).
 #[test]
 fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
-    use crate::scripting::{
-        machine::{Machine, Op, Script},
-        value::Value,
-    };
+    use crate::scripting::value::Value;
 
     let mut d = data();
     put(&mut d, 6, STAFF, "Type", "5");
@@ -789,21 +772,16 @@ fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
         ]
     );
     // Taken off (UnequipItem, 393): `OnItemUnequipped` 0x006C1A95 asks them removed.
-    let ops = vec![
-        Op::Const(Value::Object(staff)),
-        Op::Const(Value::Object(c)),
-        Op::Action {
-            command: UNEQUIP_ITEM,
-            args: 2,
-        },
-        Op::Retn,
-    ];
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = &d;
-    machine.run(&script, &mut f).unwrap();
+    crate::test_support::call_with_data(
+        &mut w,
+        Some(&d),
+        c,
+        UNEQUIP_ITEM,
+        &[Value::Object(c), Value::Object(staff)],
+        2,
+    )
+    .0
+    .unwrap();
     assert_eq!(
         orders(&mut w),
         [

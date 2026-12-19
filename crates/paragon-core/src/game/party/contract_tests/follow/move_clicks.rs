@@ -15,15 +15,8 @@ const TRAINING_MOVE: i32 = 0x431;
 /// A move click at `point` with the training mode waiting for 1073 and the tutorial's script marking the hero's
 /// "moved": whether the tutorial's event ran.
 fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
-    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
-    use std::sync::Arc;
-    struct Tutorial(Arc<Script>);
-    impl crate::scripting::events::Scripts for Tutorial {
-        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-            (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
-        }
-    }
     let hero = w.hero();
     // "moved" declared at 0, as the hero's template declares its variables.
     crate::test_support::declare_ints(w, hero, &["moved"]);
@@ -33,7 +26,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
         kind: TRAINING_MOVE,
         event: 0,
     };
-    let mut scripts = Tutorial(Arc::new(Script::assemble(
+    let mut scripts = crate::test_support::ScriptTable::default().with_ops(
         crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
         vec![
             Op::Const(Value::Int(1)),
@@ -43,9 +36,8 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
                 command: SET_LOCAL_INT,
                 args: 3,
             },
-            Op::Retn,
         ],
-    )));
+    );
     {
         let mut functions = commands(w);
         functions.game.scripts = Some(&mut scripts);

@@ -27,11 +27,8 @@ use crate::scripting::commands::names::{
     SET_CREATURE_PROPERTY, SET_CREATURE_RACIAL_TYPE, SET_CREATURE_STAMINA, SET_DEAD, SET_MAX_HEALTH, SET_NUM_TACTICS,
     SET_REACTION_OVERRIDE, SPAWN_BODY_BAG, SWITCH_WEAPON_SET, TRIGGER_PERCEPTION, UPDATE_CREATURE_PROPERTY,
 };
-use std::sync::Arc;
 
 use super::*;
-use crate::scripting::machine::Machine;
-use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -49,16 +46,9 @@ fn run(
     cells: &[Value],
     args: u8,
 ) -> Result<Vec<Value>, crate::scripting::machine::Error> {
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
-    machine.run(&script, &mut f)?;
-    Ok(machine.stack().to_vec())
+    let (ran, stack) = crate::test_support::call_with_data(world, tables, caller, command, cells, args);
+    ran?;
+    Ok(stack)
 }
 
 /// `life::set_property` (`CCCreatureStats`' setters with the script's flag 1): `o`'s property `p`, its `kind` made

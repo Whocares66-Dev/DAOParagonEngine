@@ -52,8 +52,8 @@ pub const PLACEABLE_COLLISION: i32 = placeable_collision::KIND;
 pub const TRAP_FLAG: &str = "placeable.trap.flag";
 
 /// How far the engine grows each box of a placeable's `.phy` for its trigger twin: `CCPlaceable::AddToScene`
-/// (0x0074F7A0) calls `PhysicsObject::CreateTriggerShapes` (0x00839140) with 0.2f, and
-/// `PhysicsActor::CreateTriggerShapes` (0x00820120) adds it to each half-extent.
+/// (0x0074F7A0, `CALL` at 0x0074F841) calls `PhysicsObject::CreateTriggerShapes` (0x00839140) with 0.2f (the float
+/// at 0x00AE7524), and `PhysicsActor::CreateTriggerShapes` (0x00820120) adds it to each half-extent.
 pub const TRIGGER_MARGIN: f32 = 0.2;
 /// The groups-mask bit a trigger box needs for the collision branch of `CPhysicsTriggerReport::OnTrigger`
 /// (0x007E96B0): the trigger shape is the placeable's (mask 0x04, the `.phy` box's own).

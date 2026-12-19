@@ -111,7 +111,7 @@ use crate::scripting::commands::names::{
     INT_TO_STRING, REMOVE_COMMAND, SET_LOCAL_INT,
 };
 use crate::scripting::events::{EventData, Scripts};
-use crate::scripting::machine::{Machine, Op, Pair, Script};
+use crate::scripting::machine::{Op, Pair, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::{Tables, creature, set_health, world};
 use crate::world::World;
@@ -731,17 +731,12 @@ impl Stage {
 
     /// [`Stage::cmd`] on a stack that already holds `below`: the whole stack after.
     pub(crate) fn cmd_over(&mut self, caller: u32, below: &[Value], command: u16, args: &[Value]) -> Vec<Value> {
-        let mut ops: Vec<Op> = below.iter().chain(args.iter().rev()).cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("contract", ops));
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        machine.run(&script, &mut self.functions()).unwrap();
-        machine.stack().to_vec()
+        let mut cells = args.to_vec();
+        cells.extend(below.iter().rev().cloned());
+        let (ran, stack) =
+            crate::test_support::call_with_functions(&mut self.functions(), caller, command, &cells, args.len() as u8);
+        ran.unwrap();
+        stack
     }
 
     /// One frame of the world's update, `ms` long. First the client pass's hand-out of the clip events raised in the

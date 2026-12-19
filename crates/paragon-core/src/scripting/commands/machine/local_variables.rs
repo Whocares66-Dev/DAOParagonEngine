@@ -5,7 +5,7 @@ use crate::scripting::commands::names::{
     GET_LOCAL_FLOAT, GET_LOCAL_INT, GET_LOCAL_STRING, SET_LOCAL_FLOAT, SET_LOCAL_INT, SET_LOCAL_OBJECT,
     SET_LOCAL_STRING,
 };
-use crate::scripting::commands::{EVENT, Functions, store};
+use crate::scripting::commands::{EVENT, Functions, VarTable};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::strings::text;
@@ -70,14 +70,14 @@ impl Functions<'_> {
             // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
             // write through `Vars` does.
             match value {
-                Value::Int(v) => store(&mut l.ints, &name, v),
-                Value::Float(v) => store(&mut l.floats, &name, v),
+                Value::Int(v) => l.ints.set_existing(&name, v),
+                Value::Float(v) => l.floats.set_existing(&name, v),
                 Value::String(v) => {
                     if let Some(slot) = l.strings.get_mut(&name) {
                         v.as_ref().clone_into(slot);
                     }
                 }
-                Value::Object(v) => store(&mut l.objects, &name, v),
+                Value::Object(v) => l.objects.set_existing(&name, v),
                 _ => unreachable!("matched above"),
             }
         }
@@ -111,6 +111,6 @@ impl Functions<'_> {
         // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
-        self.set_local_with(m, Self::pop_event, |l, name, e| store(&mut l.events, name, e))
+        self.set_local_with(m, Self::pop_event, |l, name, e| l.events.set_existing(name, e))
     }
 }

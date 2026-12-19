@@ -17,8 +17,8 @@ pub mod emitter {
 
     /// `CCVisualEffect::GetRowPriority` (0x007E9CA0): vfx_base's Priority of the row with this ID, read by the table's
     /// int getter by row ID and column hash.
-    pub fn get_row_priority(data: &dyn crate::world::game::Data, row: u32) -> i32 {
-        crate::tables::vfx_base::priority(data, row as i32)
+    pub fn get_row_priority(data: &dyn crate::world::game::Data, row: i32) -> i32 {
+        crate::tables::vfx_base::priority(data, row)
     }
 }
 
@@ -63,7 +63,7 @@ mod core_rendering_tests {
         // CCVisualEffect::GetRowPriority (0x007E9CA0) reads these keys from the rules store.
         const T: i32 = 8;
         const P: u32 = 0x76E5_BBCB;
-        let cases: &[(&[(i32, u32, i32, i32)], u32, i32)] = &[
+        let cases: &[(&[(i32, u32, i32, i32)], i32, i32)] = &[
             (&[(T, P, 5, 30), (T, P, 6, -4), (T, P, 7, 0)], 5, 30),
             (&[(T, P, 5, 30), (T, P, 6, -4), (T, P, 7, 0)], 6, -4),
             (&[(T, P, 5, 30), (T, P, 6, -4), (T, P, 7, 0)], 7, 0),
@@ -72,7 +72,7 @@ mod core_rendering_tests {
             (&[(T, P, 100, 11), (T, P, 200, 22)], 0, 0),
             (&[(T, P, 100, 11), (T, P, 200, 22)], 1, 0),
             (&[(T, P, 5, 30)], 9, 0),
-            (&[(T, P, 5, 30)], u32::MAX, 0),
+            (&[(T, P, 5, 30)], -1, 0),
             (&[(T, 0x1234, 5, 30)], 5, 0),
             (&[(9, P, 5, 30)], 5, 0),
             (&[], 5, 0),

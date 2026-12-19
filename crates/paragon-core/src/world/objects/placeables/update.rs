@@ -1,5 +1,4 @@
 use super::super::placeable::{NO_ROOM, Placeable, Rooms};
-use super::turn_rate;
 use crate::ai::ai_level;
 use crate::game::party::selection;
 use crate::math::angle::{HALF_TURN, wrap_degrees};
@@ -42,7 +41,12 @@ pub fn placeable_update_turn(world: &mut World, data: &dyn Data, o: u32, dt: f32
     };
     let facing = world.place(o).map_or(0.0, Place::facing);
     let appearance = world.model_state(o).map_or(0, |m| m.appearance);
-    let (at, done) = turn_step(facing, target, turn_rate(data, appearance), dt);
+    let (at, done) = turn_step(
+        facing,
+        target,
+        crate::tables::placeable_types::turn_rate(data, appearance),
+        dt,
+    );
     if done && let Some(turn) = world.placeable_mut(o) {
         turn.turning = false;
     }

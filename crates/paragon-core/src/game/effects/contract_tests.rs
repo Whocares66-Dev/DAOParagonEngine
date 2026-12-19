@@ -711,13 +711,7 @@ impl Scripts for Always {
 }
 
 /// The holders' event scripts by name ([`table`]).
-struct Table(std::collections::HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
+use crate::test_support::ScriptTable as Table;
 
 /// An object's event script: prints its event's type, the current effect's type, integer 0 and id, and whether
 /// OBJECT_SELF has any effect (`GetHasEffects`); with `reject`, it then marks the effect invalid

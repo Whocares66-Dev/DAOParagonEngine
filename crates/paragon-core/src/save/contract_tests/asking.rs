@@ -9,8 +9,6 @@ use crate::save::ask::{
     LoadGameAsk, LoadGameMessage, ask_for_save, find_resume_path, load_game_message, module_presave_event,
     raise_module_presave, resume_game, saving_enabled,
 };
-use crate::scripting::machine::Script;
-use std::sync::Arc;
 
 /// The save screen's clicks heard, by their row.
 fn clicks(w: &World) -> Vec<i32> {
@@ -157,17 +155,8 @@ fn saving_is_enabled_by_the_mode_under_a_menu_and_off_in_training() {
     }
 }
 
-/// Scripts by name, from a table.
-struct Table(std::collections::HashMap<String, Arc<Script>>);
-
-impl crate::scripting::events::Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
 /// The module's script `module_core`, printing its event's type, then its creator.
-fn module_printer() -> Table {
+fn module_printer() -> crate::test_support::ScriptTable {
     use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING,
     };
@@ -186,8 +175,7 @@ fn module_printer() -> Table {
         action(PRINT_OBJECT, 2),
         Op::Retn,
     ];
-    let script = Arc::new(Script::assemble("module_core", ops));
-    Table([("module_core".to_owned(), script)].into_iter().collect())
+    crate::test_support::ScriptTable::default().with_ops("module_core", ops)
 }
 
 /// A world whose module runs `module_core`, a creature `a` other than the hero controlled.

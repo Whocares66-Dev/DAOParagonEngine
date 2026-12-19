@@ -99,21 +99,18 @@ const CLEAR_ROWS: crate::test_support::Tables = crate::test_support::Tables {
 /// `cells.len()` arguments, with [`CLEAR_ROWS`]: whether it succeeded, and the stack it left.
 fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
     use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
-    use crate::scripting::machine::{Machine, Op, Script};
-    let mut ops = vec![Op::Const(I(5))];
-    ops.extend(cells.iter().rev().cloned().map(Op::Const));
-    ops.push(Op::Action {
-        command: CHAR_GEN_CLEAR_ABILITY_LIST,
-        args: cells.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = w.hero();
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = &CLEAR_ROWS;
-    let ran = machine.run(&script, &mut f);
-    (ran.is_ok(), machine.stack().to_vec())
+    let hero = w.hero();
+    let mut stack_cells = cells.to_vec();
+    stack_cells.push(I(5));
+    let (ran, stack) = crate::test_support::call_with_data(
+        w,
+        Some(&CLEAR_ROWS),
+        hero,
+        CHAR_GEN_CLEAR_ABILITY_LIST,
+        &stack_cells,
+        cells.len() as u8,
+    );
+    (ran.is_ok(), stack)
 }
 
 /// An object of `kind` holding abilities 100 to 103 (talent, spell, skill, item).

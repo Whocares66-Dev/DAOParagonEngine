@@ -575,12 +575,6 @@ fn update_0x0076c720_runs_the_picker_with_neither_flag_only() {
     assert!(!picker.runs());
 }
 
-/// The event the opening sends the module is 0x68 (`MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
-#[test]
-fn update_0x0076c720_opening_sends_the_module_event_0x68() {
-    assert_eq!(crate::game_modes::screens::PARTYPICKER_INIT, 0x68);
-}
-
 /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.
 #[test]
 fn update_0x0076c720_description_is_label_level_class() {

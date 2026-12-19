@@ -4,7 +4,6 @@ use crate::scripting::machine::Op;
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
 use crate::world::objects::plot_actions::cooldowns::update_army_cooldowns;
 use crate::world::objects::plot_actions::{Cooldown, PlotActions};
-use std::collections::HashMap;
 
 /// ForScript_SetPlotActionCooldown (0x006FCF40) rejects unknown actions and negative
 /// times, even when a previous cooldown is still running.
@@ -131,27 +130,6 @@ fn bad_cooldown_arguments_abort_before_the_action_changes() {
     }
 }
 
-/// Scripts by name, each ending in a return.
-#[derive(Default)]
-struct Table(HashMap<String, std::sync::Arc<crate::scripting::machine::Script>>);
-
-impl Table {
-    fn with(mut self, name: &str, mut ops: Vec<crate::scripting::machine::Op>) -> Self {
-        ops.push(crate::scripting::machine::Op::Retn);
-        self.0.insert(
-            name.into(),
-            std::sync::Arc::new(crate::scripting::machine::Script::assemble(name, ops)),
-        );
-        self
-    }
-}
-
-impl crate::scripting::events::Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
 /// `SetLocalInt(object, name, value)` (64).
 fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::scripting::machine::Op> {
     vec![
@@ -261,9 +239,9 @@ fn expiry_runs_exactly_the_selected_script_during_update() {
         w.plots_mut()
             .actions
             .set_plot_action_cooldown(1, 1.0, 7, 0, target, name);
-        let mut scripts = Table::default()
-            .with("t", set_int(target, "own", 1))
-            .with("named", set_int(target, "named", 1));
+        let mut scripts = crate::test_support::ScriptTable::default()
+            .with_ops("t", set_int(target, "own", 1))
+            .with_ops("named", set_int(target, "named", 1));
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         update_army_cooldowns(&mut f.game, 1.0);
@@ -290,7 +268,7 @@ fn update_cooldowns_0x006fc7b0_reads_the_list_again_after_each_event() {
         Op::Const(I(2)),
         Op::Action { command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE, args: 2 },
     ];
-    let mut scripts = Table::default().with("t", hide);
+    let mut scripts = crate::test_support::ScriptTable::default().with_ops("t", hide);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
     update_army_cooldowns(&mut f.game, 1.0);

@@ -26,7 +26,6 @@ use crate::scripting::delivery::functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{ANY, Tables, creature, set_health, world};
 use crate::world::World;
-use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use std::collections::HashSet;
 
@@ -910,21 +909,20 @@ fn play_overlay_animation_0x00659300_rises_at_a_blend_of_5() {
 
 /// Rows for `GetAnimTransitionTo` (0x005CA6B0): TransitionTo cells, a row with other columns only, and other
 /// tables' TransitionTo cells that must not be read.
-struct TransitionRows;
-
-impl Data for TransitionRows {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-        match (table, column, row) {
-            (crate::tables::anim_base::ID, "TransitionTo", 10) => Some(11),
-            (crate::tables::anim_base::ID, "TransitionTo", 12) => Some(-3),
-            (crate::tables::anim_base::ID, "TransitionTo", 13) => Some(0x10005),
-            (crate::tables::anim_base::ID, "Replacement" | "State" | "Type", 20) => Some(21),
-            (crate::tables::anim_base::ID, "TransitionTo", 30) => Some(0),
-            (t, "TransitionTo", 20 | 30) if t != crate::tables::anim_base::ID => Some(99),
-            _ => None,
-        }
-    }
-}
+const TRANSITION_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (crate::tables::anim_base::ID, "TransitionTo", 10, 11),
+        (crate::tables::anim_base::ID, "TransitionTo", 12, -3),
+        (crate::tables::anim_base::ID, "TransitionTo", 13, 0x10005),
+        (crate::tables::anim_base::ID, "Replacement", 20, 21),
+        (crate::tables::anim_base::ID, "State", 20, 21),
+        (crate::tables::anim_base::ID, "Type", 20, 21),
+        (crate::tables::anim_base::ID, "TransitionTo", 30, 0),
+        (1, "TransitionTo", 20, 99),
+        (1, "TransitionTo", 30, 99),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// `GdaTables::GetAnimTransitionTo` (0x005CA6B0):
 /// - a read cell is returned as it is, whatever its value (0x005CA6D4);
@@ -934,7 +932,7 @@ impl Data for TransitionRows {
 #[test]
 fn get_anim_transition_to_0x005ca6b0_gives_the_animations_cell_as_it_is_else_zero() {
     for (row, next) in [(10, 11), (12, -3), (13, 0x10005), (20, 0), (999, 0), (0, 0), (30, 0)] {
-        assert_eq!(row_transition(&TransitionRows, row), next, "row {row}");
+        assert_eq!(row_transition(&TRANSITION_ROWS, row), next, "row {row}");
     }
 }
 
@@ -942,12 +940,12 @@ fn get_anim_transition_to_0x005ca6b0_gives_the_animations_cell_as_it_is_else_zer
 /// mask is the caller's, not `GetAnimTransitionTo`'s.
 #[test]
 fn the_transition_cell_is_masked_by_its_caller_not_by_get_anim_transition_to() {
-    assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
+    assert_eq!(row_transition(&TRANSITION_ROWS, 13), 0x10005);
     let mut rows = crate::animation::playing::PlayingRows::default();
-    rows.play(13, Some(&TransitionRows));
+    rows.play(13, Some(&TRANSITION_ROWS));
     assert_eq!(rows.next(), 5);
     // A 0 cell keeps the next the caller found.
-    rows.play(30, Some(&TransitionRows));
+    rows.play(30, Some(&TRANSITION_ROWS));
     assert_eq!(rows.next(), 5);
 }
 

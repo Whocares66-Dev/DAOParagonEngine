@@ -124,22 +124,16 @@ fn spawn_body_bag_0x0065e3a0_pops_the_object_then_bforce() {
 
 /// Runs SpawnBodyBag with the object alone as its one argument, over `under` already on the stack; the stack it leaves.
 fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
-    let ops = vec![
-        Op::Const(under),
-        Op::Const(O(c)),
-        Op::Action {
-            command: SPAWN_BODY_BAG,
-            args: 1,
-        },
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = &crate::test_support::BodyBagInstall::BARE;
-    machine.run(&script, &mut f).unwrap();
-    machine.stack().to_vec()
+    let (ran, stack) = crate::test_support::call_with_data(
+        w,
+        Some(&crate::test_support::BodyBagInstall::BARE),
+        c,
+        SPAWN_BODY_BAG,
+        &[O(c), under],
+        1,
+    );
+    ran.unwrap();
+    stack
 }
 
 fn body_bag_of(w: &World, c: u32) -> Option<u32> {

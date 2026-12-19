@@ -607,14 +607,7 @@ fn the_handler_finds_the_set_already_changed() {
     use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
-    use crate::scripting::machine::{Op, Script};
-    /// Scripts by name.
-    struct Named(std::collections::HashMap<String, std::sync::Arc<Script>>);
-    impl crate::scripting::events::Scripts for Named {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<Script>> {
-            self.0.get(name).cloned()
-        }
-    }
+    use crate::scripting::machine::Op;
     let print = |ops: &mut Vec<Op>| {
         ops.push(Op::Action {
             command: INT_TO_STRING,
@@ -652,7 +645,7 @@ fn the_handler_finds_the_set_already_changed() {
     ]);
     print(&mut ops);
     ops.push(Op::Retn);
-    let mut scripts = Named([("seen".to_owned(), std::sync::Arc::new(Script::assemble("seen", ops)))].into());
+    let mut scripts = crate::test_support::ScriptTable::default().with_ops("seen", ops);
     let (mut w, area) = world();
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
     w.script_state_mut(me).unwrap().script = "seen".into();

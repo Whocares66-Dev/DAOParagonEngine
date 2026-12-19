@@ -26,7 +26,6 @@ pub(crate) mod world;
 pub use dispatch::is_here;
 use event_delivery::EVENT;
 use float_format::float_to_string;
-pub(crate) use local_variables::store;
 #[cfg(test)]
 pub(crate) use object_properties::{OBJECT_PROPERTY_GETTERS, OBJECT_PROPERTY_SETTERS};
 
@@ -89,7 +88,11 @@ pub(crate) const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 /// 0066a5dc JLE`: more than 0, so 1).
 pub(crate) const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
-/// A table of local variables [`store`] writes into without allocating a key.
+/// A table of local variables written into without allocating a key.
 pub(crate) trait VarTable<T> {
+    /// A local variable set as the backends' setters do (`FindOrCreateVariable` 0x00703BF0 with create 0): the name's
+    /// record must already be there, made by the object's template, area or campaign file, or a load; a name the table
+    /// lacks is left alone. A variable of the five saved types goes in as a setter's store (the changed byte set,
+    /// [`crate::world::state::script_variables::Vars`]); an event, effect or command variable is not saved.
     fn set_existing(&mut self, name: &str, value: T);
 }

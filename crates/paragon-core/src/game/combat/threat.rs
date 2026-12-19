@@ -248,13 +248,11 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
     }
 }
 
-/// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of
-/// the whole loop ([`crate::world_update`]).
+/// Every creature's threat update through the production world-pass driver (`frame::update_creatures` ->
+/// `statue_block` -> `threat_update`), so tests follow the same AI-slice stage order as production.
+/// Holds the slice clock at 0 so debug wall-clock time never slices creatures out of their level budget.
 #[cfg(test)]
 pub(crate) fn decay_threat(game: &mut Game<'_>, ms: f32) {
-    for id in game.world.update_order() {
-        if crate::frame::turn_of(game.world, id).is_some_and(|t| t.statue_block) {
-            threat_update(game, id, ms);
-        }
-    }
+    game.world.slice_mut().set_clock(|| 0);
+    crate::frame::update_creatures(game, ms, false, &crate::frame::OpenHost, &mut |_, _| {});
 }
