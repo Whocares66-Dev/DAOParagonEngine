@@ -345,11 +345,20 @@ fn push_entity_item(
         *initial_bits |= bit_mask;
         return;
     };
-    let center = Vec3::from(aabb.center);
-    let half_extents = Vec3::from(aabb.half_extents);
+    let mut center = Vec3::from(aabb.center);
+    let mut half_extents = Vec3::from(aabb.half_extents);
     if !center.is_finite() || !half_extents.is_finite() {
         *initial_bits |= bit_mask;
         return;
+    }
+    // As in GetWorldBoundingSphere (0x00545540), keep the model origin in the
+    // visibility bounds when the tracked root moves away. Otherwise a frozen
+    // airborne pose can keep itself out of view even after the actor lands.
+    if bit_mask == MODEL_VISIBLE_BIT {
+        let min = (center - half_extents).min(Vec3::ZERO);
+        let max = (center + half_extents).max(Vec3::ZERO);
+        center = (max + min) * 0.5;
+        half_extents = (max - min) * 0.5;
     }
     items.push(GpuOcclusionItem {
         world_from_local: global.to_matrix(),
