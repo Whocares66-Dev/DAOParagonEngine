@@ -18,6 +18,7 @@ trace = ["paragon-engine/trace"]
 
 [dependencies]
 bevy.workspace = true
+mimalloc = "0.1"
 paragon-engine = { workspace = true, default-features = false }
 
 [lints]
