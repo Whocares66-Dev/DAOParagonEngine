@@ -131,11 +131,7 @@ impl Ground {
 
     /// Ask for the full ray report only if the nearest hit names an unknown room.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
-        use paragon_core::world::rooms::{LAYOUT_CHUNK, room_from_hits};
-        // With collision disabled or no room graph, keep the scene open.
-        if !self.0.static_physics || self.0.room_masks.is_empty() {
-            return Some(LAYOUT_CHUNK);
-        }
+        use paragon_core::world::rooms::room_from_hits;
         let collision = self.0.collision.read().ok()?;
         let hits = collision.first_room_hit(at).into_iter().flat_map(|first| {
             let remaining = std::iter::once_with(|| collision.room_hits(at)).flatten().skip(1);
@@ -159,9 +155,11 @@ impl Ground {
     ///
     /// The query tests the candidate's own bits (room +0x278) against the perceiver room's visible mask (+0x288)
     /// through 0x0067A3C0, and a candidate in no room (+0x41C null) never passes (0x00685B50). In a chunked (terrain)
-    /// area every room is a terrain chunk whose masks are all ones, so any two creatures that each stand in a chunk
-    /// pass (#240); a level whose list has no rooms has everyone in the layout chunk, whose masks are all ones too. The
-    /// masks are the ones the load built ([`paragon_core::world::rooms::build_room_masks`]).
+    /// area every room is a terrain chunk whose masks are all ones, and a miss falls back to the layout chunk whose
+    /// masks are all ones too, so any two creatures in the area pass (#240). An interior has no layout chunk
+    /// (`LoadInteriorRooms` 0x005C8F90 clears `layoutChunk` to null), so a miss or empty room list leaves a creature
+    /// with no room and it never passes. The masks are the ones the load built
+    /// ([`paragon_core::world::rooms::build_room_masks`]).
     pub fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         let Some(from) = self.room_of(world, a) else {
             return false;
@@ -205,8 +203,8 @@ impl Ground {
     /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
     /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between
     /// two rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True in a chunked
-    /// area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room (a level whose list has no rooms has
-    /// everyone in the layout chunk). A creature in no room is [`Ground::views`]' to refuse.
+    /// area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room. A creature in no room is
+    /// [`Ground::views`]' to refuse.
     pub fn walks(
         &self,
         world: &paragon_core::world::World,

@@ -191,10 +191,17 @@ pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut 
         // (`DestroyEffectIfFinished` 0x0079E3A0).
         match state.life.clip_ended() {
             ClipEnd::Loops => {
-                // The events at the duration's start fire again.
-                state.time -= clip.length;
+                // Wrap into `[0, clip.length)` so steps >= `clip.length` cannot leave time unbounded
+                // (`ModelAnimationTree::Entry::Advance` 0x00811BE0 wraps playhead modulo one cycle).
+                state.time = if clip.length > 0.0 {
+                    state.time.rem_euclid(clip.length)
+                } else {
+                    0.0
+                };
+                // Events at the duration's start (and any event spanned by a full cycle) fire again.
+                let full_cycle = step > 0.0 && step >= clip.length;
                 for (at, name) in &clip.events {
-                    if *at <= state.time {
+                    if *at <= state.time || (full_cycle && *at <= clip.length) {
                         arm_bursts(&mut state.emitters, asset, name);
                     }
                 }
@@ -220,4 +227,78 @@ pub(super) fn step_effect(commands: &mut Commands, entity: Entity, effect: &mut 
 /// The clip a phase plays in an effect's tree, where it has one.
 pub(crate) fn clip_of_phase(asset: &EffectAsset, phase: Phase) -> Option<&PhaseClip> {
     asset.phases[phase.clip_slot()?].as_ref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn short_looping_clip_wraps_cleanly_when_step_exceeds_clip_length() {
+        let emitter = paragon_assets::Emitter {
+            kind: 1,
+            ..Default::default()
+        };
+        let short_loop = PhaseClip {
+            length: 0.05,
+            seconds: 0.05,
+            channels: Vec::new(),
+            events: vec![(0.0, String::new())],
+            sampling: Default::default(),
+        };
+        let mut asset = EffectAsset {
+            phases: [None, None, Some(short_loop), None],
+            ..Default::default()
+        };
+        asset.effect.items = vec![paragon_assets::EffectItem {
+            emitter: Some(emitter.clone()),
+            ..Default::default()
+        }];
+        let asset = Arc::new(asset);
+        let life = life_of(&asset, false);
+
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let mut effect = VisualEffect::new(asset, life, owner, owner);
+        effect.emitters.push(EmitterSim::bare(0, &emitter));
+        let entity = world.spawn(effect).id();
+
+        let step_once = |world: &mut World, dt: f32| {
+            use bevy::ecs::system::RunSystemOnce;
+            world
+                .run_system_once(move |mut commands: Commands, mut q: Query<&mut VisualEffect>| {
+                    let mut effect = q.get_mut(entity).expect("effect alive");
+                    assert!(step_effect(&mut commands, entity, &mut effect, dt));
+                })
+                .expect("step runs");
+        };
+
+        // Repeated steps of dt = 0.1 (> clip.length = 0.05) must keep time in [0, 0.05) and arm the burst.
+        for _ in 0..5 {
+            world.get_mut::<VisualEffect>(entity).unwrap().emitters[0] = EmitterSim::bare(0, &emitter);
+            step_once(&mut world, 0.1);
+            let e = world.get::<VisualEffect>(entity).unwrap();
+            assert!(
+                e.time >= 0.0 && e.time < 0.05,
+                "looping clip time {} must stay in [0, 0.05)",
+                e.time
+            );
+            assert!(e.emitters[0].is_armed(), "wrapped cycle must fire burst event");
+        }
+
+        // A subsequent small step inside the cycle must advance normally without refiring the t=0 burst.
+        world.get_mut::<VisualEffect>(entity).unwrap().emitters[0] = EmitterSim::bare(0, &emitter);
+        step_once(&mut world, 0.01);
+        let e = world.get::<VisualEffect>(entity).unwrap();
+        assert!(
+            (e.time - 0.01).abs() < 1e-6,
+            "time should advance to 0.01, got {}",
+            e.time
+        );
+        assert!(
+            !e.emitters[0].is_armed(),
+            "t=0 burst must not refire on a small in-cycle step after a large dt wrap"
+        );
+    }
 }

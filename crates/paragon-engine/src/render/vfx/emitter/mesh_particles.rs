@@ -36,6 +36,7 @@ pub(crate) fn draw_mesh_particles(
     layers: Option<&RenderLayers>,
     materials: &mut Assets<DaoVfxMesh>,
     visibility: &mut Query<&mut Visibility>,
+    transforms: &mut Query<&mut Transform>,
 ) {
     let up = paragon_core::math::Vec3::from_array(emitter.mesh_up_axis);
     let shown = object_node_emitter_mesh_shown(opacity, sim.particles().len());
@@ -62,7 +63,11 @@ pub(crate) fn draw_mesh_particles(
                 m.params.external_colour = colour;
             }
             crate::render::vfx::emitter::show(visibility, *slot, true);
-            commands.entity(*slot).try_insert(transform);
+            if let Ok(mut current) = transforms.get_mut(*slot) {
+                current.set_if_neq(transform);
+            } else {
+                commands.entity(*slot).try_insert(transform);
+            }
         } else {
             let Some(mut material) = materials.get(base).cloned() else {
                 return;
@@ -95,5 +100,152 @@ pub(crate) fn draw_mesh_particles(
     }
     for (slot, _) in &chunky[shown..] {
         crate::render::vfx::emitter::show(visibility, *slot, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::effects::DaoVfxMeshParams;
+    use crate::render::state::Draw;
+    use bevy::ecs::system::SystemState;
+    use paragon_core::rendering::emitter::sim::{Frame, Lcg};
+
+    #[test]
+    fn active_mesh_particle_transforms_update_in_place_and_skip_unchanged() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 1.0,
+            life: 10.0,
+            initial_speed: 2.0,
+            world_axis_acceleration: [10.0, 0.0, 0.0],
+            mesh_up_axis: [0.0, 0.0, 1.0],
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(0, &emitter);
+        sim.arm_burst();
+        let frame = Frame {
+            step: 0.1,
+            real_seconds: 0.1,
+            physics_seconds: 0.1,
+            node: default(),
+            carrier: default(),
+            orientation: paragon_core::math::Quat::IDENTITY,
+            target: None,
+            emit: true,
+            seen: true,
+            opacity: 1.0,
+            teleported: false,
+            presimulate: 0.0,
+            eye: default(),
+            scale: 1.0,
+        };
+        let mut rng = Lcg::default();
+        sim.update(&emitter, &frame, None, &mut rng);
+        assert_eq!(sim.particles().len(), 1);
+
+        let mut world = World::new();
+        let mut materials = Assets::<DaoVfxMesh>::default();
+        let base = materials.add(DaoVfxMesh {
+            params: DaoVfxMeshParams {
+                user_colour: Vec4::ONE,
+                external_colour: Vec4::ONE,
+                fog_scene: UVec4::ZERO,
+                misc: Vec4::ZERO,
+                family: Vec4::ZERO,
+            },
+            decal: Handle::default(),
+            state: Draw::opaque(),
+        });
+        world.insert_resource(materials);
+        let root = world.spawn_empty().id();
+        let effect = world.spawn_empty().id();
+        let mut state: SystemState<(
+            Commands,
+            ResMut<Assets<DaoVfxMesh>>,
+            Query<&mut Visibility>,
+            Query<&mut Transform>,
+        )> = SystemState::new(&mut world);
+
+        // First call spawns the particle slot.
+        {
+            let (mut commands, mut mats, mut vis, mut transforms) = state.get_mut(&mut world).unwrap();
+            draw_mesh_particles(
+                &mut commands,
+                &mut sim,
+                &emitter,
+                &[],
+                &base,
+                1.0,
+                None,
+                root,
+                effect,
+                None,
+                &mut mats,
+                &mut vis,
+                &mut transforms,
+            );
+        }
+        state.apply(&mut world);
+        let slot = sim.chunky[0].0;
+        let initial_transform = *world.get::<Transform>(slot).unwrap();
+        let initial_tick = world.entity(slot).get_ref::<Transform>().unwrap().last_changed();
+
+        // Second call with identical particle state must not dirty Transform via set_if_neq.
+        world.increment_change_tick();
+        {
+            let (mut commands, mut mats, mut vis, mut transforms) = state.get_mut(&mut world).unwrap();
+            draw_mesh_particles(
+                &mut commands,
+                &mut sim,
+                &emitter,
+                &[],
+                &base,
+                1.0,
+                None,
+                root,
+                effect,
+                None,
+                &mut mats,
+                &mut vis,
+                &mut transforms,
+            );
+        }
+        assert_eq!(
+            world.entity(slot).get_ref::<Transform>().unwrap().last_changed(),
+            initial_tick,
+            "unchanged mesh particle transform must not be marked changed"
+        );
+
+        // Advancing particle position updates Transform immediately in-place without applying commands.
+        sim.update(&emitter, &frame, None, &mut rng);
+        world.increment_change_tick();
+        {
+            let (mut commands, mut mats, mut vis, mut transforms) = state.get_mut(&mut world).unwrap();
+            draw_mesh_particles(
+                &mut commands,
+                &mut sim,
+                &emitter,
+                &[],
+                &base,
+                1.0,
+                None,
+                root,
+                effect,
+                None,
+                &mut mats,
+                &mut vis,
+                &mut transforms,
+            );
+        }
+        let updated_transform = *world.get::<Transform>(slot).unwrap();
+        assert_ne!(
+            updated_transform, initial_transform,
+            "active mesh particle transform must update directly through Query<&mut Transform>"
+        );
+        assert_ne!(
+            world.entity(slot).get_ref::<Transform>().unwrap().last_changed(),
+            initial_tick
+        );
     }
 }

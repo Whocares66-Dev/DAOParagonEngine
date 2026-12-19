@@ -177,7 +177,9 @@ pub struct LoadScreen {
     wait: Option<Wait>,
     calm: u32,
     pending: bool,
-    /// The text of the last `SetLoadHint`: the scene's attribute lives on after it (0x00652730).
+    /// The text shown on the loading screen from the last `SetLoadHint` (`0x00652730`) or tip fallback:
+    /// vanilla `GUILoading::Close` (`0x0072E250`) clears `loadingText` on close; Paragon's tip fallback is
+    /// documented in `docs/DIFFERENCES.md`.
     hint: String,
 }
 

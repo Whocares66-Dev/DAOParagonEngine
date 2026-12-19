@@ -14,7 +14,7 @@ pub struct MouseButtons {
 
 impl Default for MouseButtons {
     fn default() -> Self {
-        Self::from_options(&crate::ui::options::load())
+        Self::from_options(&paragon_core::gui::panels::options::Options::default())
     }
 }
 
@@ -51,7 +51,7 @@ pub struct MouseOptions {
 
 impl Default for MouseOptions {
     fn default() -> Self {
-        Self::from_options(&crate::ui::options::load())
+        Self::from_options(&paragon_core::gui::panels::options::Options::default())
     }
 }
 

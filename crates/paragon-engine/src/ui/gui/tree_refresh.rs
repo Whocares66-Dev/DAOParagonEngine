@@ -77,16 +77,33 @@ pub(super) struct RefreshCache {
 }
 
 impl RefreshCache {
-    fn sync_talks(&mut self, talks: &Talks) -> bool {
-        if !self.text.update_tables(talks) {
-            return false;
-        }
+    fn invalidate_derived(&mut self) {
         self.slots.clear();
         self.area_names.0.clear();
         self.area_names.1.clear();
         self.items = ItemCache::default();
         self.inventory.invalidate_localized();
         self.party.clear();
+    }
+
+    fn sync_talks(&mut self, talks: &Talks) -> bool {
+        if !self.text.update_tables(talks) {
+            return false;
+        }
+        self.invalidate_derived();
+        true
+    }
+
+    fn sync_install(&mut self, install: &std::sync::Arc<paragon_assets::Index>) -> bool {
+        if self
+            .install
+            .as_ref()
+            .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, install))
+        {
+            return false;
+        }
+        self.install = Some(install.clone());
+        self.invalidate_derived();
         true
     }
 }
@@ -110,25 +127,16 @@ pub(super) fn refresh_tree(
     mut cache: Local<RefreshCache>,
 ) -> Refreshed {
     cache.sync_talks(&talks);
+    cache.sync_install(&install.0);
     let RefreshCache {
-        install: cached_install,
         slots,
         area_names,
         items,
         inventory,
         party,
         text,
+        ..
     } = &mut *cache;
-    if !cached_install
-        .as_ref()
-        .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &install.0))
-    {
-        slots.clear();
-        area_names.0.clear();
-        area_names.1.clear();
-        *items = ItemCache::default();
-        *cached_install = Some(install.0.clone());
-    }
     let gui = &crate::settings::Settings::in_world(world).gui;
     let w = rules::rules(world);
     let mut tree = tree.lock();
@@ -399,5 +407,27 @@ mod tests {
         assert!(cache.sync_talks(&talks));
         assert!(cache.slots.is_empty());
         assert!(cache.area_names.0.is_empty());
+    }
+
+    #[test]
+    fn refresh_cache_clears_derived_caches_when_install_changes() {
+        let mut cache = RefreshCache::default();
+        let install_a = crate::test_support::fresh_empty_install();
+        let install_b = crate::test_support::fresh_empty_install();
+
+        assert!(cache.sync_install(&install_a));
+        cache.slots.insert(1, Slot::default());
+        cache.area_names = ("lothering".into(), "Lothering".into());
+
+        // Same Arc<Index> keeps cached entries.
+        assert!(!cache.sync_install(&install_a));
+        assert_eq!(cache.slots.len(), 1);
+        assert_eq!(cache.area_names.1, "Lothering");
+
+        // Swapping to a new Index invalidates all derived caches (slots, area_names, items, inventory, party).
+        assert!(cache.sync_install(&install_b));
+        assert!(cache.slots.is_empty());
+        assert!(cache.area_names.0.is_empty());
+        assert!(cache.area_names.1.is_empty());
     }
 }

@@ -481,7 +481,7 @@ fn running_time_dependencies(effects: &FrameEffects) -> (bool, bool, bool, bool)
                     continue;
                 };
                 match runtime {
-                    Runtime::EffectTime if !program.holds_time() => uses_effect_time = true,
+                    Runtime::EffectTime if !effect.is_time_held() => uses_effect_time = true,
                     Runtime::ApplicationTime => uses_application_time = true,
                     Runtime::FrameTime => uses_frame_time = true,
                     _ => {}
@@ -663,6 +663,74 @@ mod tick_tests {
             app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
             tick_2,
             "paused ApplicationTime draw must not dirty FrameEffects"
+        );
+    }
+
+    #[test]
+    fn unheld_effect_time_draws_dirty_frame_effects_while_held_ones_do_not() {
+        use paragon_core::rendering::frame_effects::screen_fade::{BLUR_EFFECT, BlurState, COLOUR_FADE_EFFECT};
+
+        let make_timed = |id: &str, floats: &[(&str, f32)]| {
+            let mut program = Program::clone(&make_program(id, vec![Source::Runtime(Runtime::EffectTime)]));
+            program.floats = floats
+                .iter()
+                .map(|(name, value)| FloatResource {
+                    name: (*name).to_owned(),
+                    value: *value,
+                })
+                .collect();
+            program.runtimes = vec![("Time".to_owned(), Runtime::EffectTime)];
+            Arc::new(program)
+        };
+        let mut files = StaticFiles(vec![
+            make_timed(COLOUR_FADE_EFFECT, &[("TimeToFade", 1.0)]),
+            make_timed(BLUR_EFFECT, &[("FadeDirection", 0.0), ("FadeOutStart", 0.0)]),
+        ]);
+        let mut effects = FrameEffects::default();
+        effects.create_screen_fade(&mut files);
+        effects.set_blur_state(BlurState::In);
+
+        let blur = effects.blur().expect("da_blurdesaturate loaded");
+        assert!(blur.program().holds_time(), "program declares Time = effect_time");
+        assert!(!blur.is_time_held(), "da_blurdesaturate does not hold Time");
+
+        let mut app = tick_app(effects, 0.25);
+        app.update();
+        let tick_1 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_eq!(app.world().resource::<FrameEffects>().blur().unwrap().time(), 0.25);
+
+        app.update();
+        let tick_2 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(
+            tick_2, tick_1,
+            "unheld EffectTime draw (da_blurdesaturate) must dirty FrameEffects each frame"
+        );
+        assert_eq!(app.world().resource::<FrameEffects>().blur().unwrap().time(), 0.5);
+
+        // Switching to a held EffectTime effect (da_colorfade) stops FrameEffects from dirtying on steady frames.
+        {
+            let mut effects = app.world_mut().resource_mut::<FrameEffects>();
+            effects.set_blur_state(BlurState::Off);
+            effects.set_colour_fade(0.5);
+            let fade = effects.screen_effect(COLOUR_FADE_EFFECT).expect("da_colorfade listed");
+            assert!(fade.program().holds_time());
+            assert!(fade.is_time_held());
+        }
+        app.update();
+        let tick_3 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            tick_3,
+            "held EffectTime draw must not dirty FrameEffects when its owner does not write Time"
+        );
+        assert_eq!(
+            app.world()
+                .resource::<FrameEffects>()
+                .screen_effect(COLOUR_FADE_EFFECT)
+                .unwrap()
+                .time(),
+            0.5
         );
     }
 }

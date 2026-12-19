@@ -129,7 +129,7 @@ impl Ground {
 
     /// Pure CPU/IO build of a level's static physics and room visibility graph without publishing it as [`current`],
     /// optionally reusing already-read `<level>.arl` bytes and its parsed navigation grid/`EnvStatPhysData` so `.arl`
-    /// is not read or parsed twice. Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`]
+    /// is parsed only once. Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`]
     /// on the main thread when the scene takes over.
     pub(crate) fn scene_with_collision_arl(
         install: &Arc<Index>,
@@ -221,6 +221,12 @@ impl Ground {
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
+    }
+
+    /// An empty chunked exterior scene for tests exercising exterior line-of-sight and placeable shapes.
+    #[cfg(test)]
+    pub(crate) fn empty_chunked() -> Self {
+        Self::of(Collision::new(), false, true, &[], RoomLists::default(), None)
     }
 
     /// An empty scene marked as having static physics loaded, for a test of what that flag decides.

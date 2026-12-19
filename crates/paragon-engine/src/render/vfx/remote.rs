@@ -5,7 +5,6 @@
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use bevy::prelude::*;
-use std::cell::Cell;
 use std::collections::VecDeque;
 
 /// An owner whose character materials carry an effect's remote material (`remote_materials`).
@@ -226,18 +225,6 @@ pub(crate) struct RemoteChoices {
     updates: Vec<RemoteUpdate>,
 }
 
-thread_local! {
-    // The pipe passes ownership of this buffer to the renderer on the same thread.
-    static REMOTE_UPDATES: Cell<Vec<RemoteUpdate>> = const { Cell::new(Vec::new()) };
-}
-
-impl Drop for RemoteChoices {
-    fn drop(&mut self) {
-        self.updates.clear();
-        REMOTE_UPDATES.set(std::mem::take(&mut self.updates));
-    }
-}
-
 struct RemoteUpdate {
     /// A picture whose attach is seen now; none for a removal.
     attached: Option<Entity>,
@@ -269,7 +256,7 @@ pub(crate) fn remote_choices(
         }
         paragon_core::game::effects::covering_visual(&data, listed, effect, applying).map(|top| (holder, top))
     };
-    let mut updates = REMOTE_UPDATES.take();
+    let mut updates = Vec::new();
     for (order, (entity, e)) in effects.iter().enumerate().filter(|(_, (_, e))| !e.remote_attached) {
         updates.push(RemoteUpdate {
             attached: Some(entity),

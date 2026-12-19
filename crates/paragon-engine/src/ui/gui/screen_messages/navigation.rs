@@ -32,30 +32,14 @@ pub(in crate::ui::gui) fn script_screen_asks(
         return;
     }
     let talks = &*scripts.talks;
-    std::mem::swap(&mut *asks, &mut interface.screen_asks);
+    paragon_core::gui::panels::openers::take_screen_asks_into(&mut interface, &mut asks);
     let status = world_map.gui_status();
     let mode = controller.mode();
     let mut needs_chains = None;
     for ask in asks.drain(..) {
-        let shown = {
-            let mut t = tree.lock();
-            match ask {
-                ScreenAsk::FullScreen(screen) => {
-                    t.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
-                }
-                ScreenAsk::Crafting { skill } => t.handle_message_show_crafting_gui_message(skill, status, mode),
-                ScreenAsk::Container => {
-                    t.written.remove("GUIInventory.ShowContainer");
-                    t.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode)
-                }
-            }
-        };
+        let shown = tree.lock().handle_screen_ask_with(&mut interface, status, mode, ask);
         info!("gui: {ask:?}: {shown:?}");
-        // The container's own inventory is its view: shown, it keeps the container the others let go.
-        if let Some(screen) = shown.filter(|_| ask != ScreenAsk::Container) {
-            if interface.open_container.is_some() {
-                interface.open_container = None;
-            }
+        if let Some(screen) = shown {
             if screen == Screen::Journal {
                 crate::ui::journal::on_show(&tree, &plots.journal, talks);
             }

@@ -3,9 +3,8 @@
 use super::inventory_let_go;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::game_modes::enter_leave::ModeStates;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::{GameMode, Interface, full_screen::Screen};
+use paragon_core::gui::Interface;
 use paragon_core::world::ActiveModule;
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let
@@ -44,45 +43,15 @@ pub(crate) fn close_screens(world: &mut World) {
 }
 
 fn finish_screens(world: &mut World, enter_game: bool) {
-    world
-        .run_system_cached_with(clear_screens, enter_game)
-        .expect("screen cleanup accepts an app without the GUI");
-}
-
-fn clear_screens(
-    In(enter_game): In<bool>,
-    tree: Option<Res<SharedTree>>,
-    module: Option<Res<ActiveModule>>,
-    modes: Option<Res<GameModeController>>,
-    interface: Option<ResMut<Interface>>,
-    mut states: Option<ResMut<ModeStates>>,
-) {
-    let Some(tree) = tree else { return };
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     let mut tree = tree.lock();
-    if let (Some(_), Some(modes), Some(mut interface)) = (module, modes, interface) {
-        // Mirrors Tree::close_screens. The controller owns the GUI mode's private finished flag.
-        tree.full_screens.pop_all();
-        tree.full_screens.close(Screen::FadeToBlackLoading);
-        tree.full_screens.remove(Screen::PopupLayer);
-        if modes.mode() == GameMode::Gui {
-            states.as_deref_mut().expect("GUI mode has mode state").finish_gui();
-        }
-        interface.popup_up = false;
-        interface.popup_pending = None;
-        tree.popup = false;
-        paragon_core::gui::panels::popup::reset_popup_layer(&mut tree.written);
-        let popup_movie = Screen::PopupLayer.movie();
-        tree.invokes.retain(|call| call.movie != popup_movie);
-        tree.invokes.push(paragon_core::gui::tree::Invoke::new(
-            popup_movie,
-            "PopupLayer",
-            "HideAllPopups",
-        ));
-        tree.saves.mode = 0;
-        tree.container = None;
-        tree.store = None;
-        tree.picker = None;
-        tree.chanters = None;
+    if world.contains_resource::<ActiveModule>()
+        && world.contains_resource::<GameModeController>()
+        && world.contains_resource::<Interface>()
+    {
+        tree.close_screens(crate::scripting::rules::rules_mut(world));
     }
     if enter_game {
         tree.front_end = 2;
@@ -101,6 +70,9 @@ mod tests {
     fn clear_screens_resets_stale_popup_layer_state() {
         let mut world = World::new();
         let mut rules = Rules::default();
+        rules
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Gui);
         rules.interface_mut().popup_up = true;
         rules.interface_mut().popup_pending = Some(Popup {
             message: 1,
@@ -115,6 +87,8 @@ mod tests {
         {
             let mut t = tree.lock();
             t.popup = true;
+            t.crafting.recipes.push(Default::default());
+            t.saves.mode = 1;
             show_popup_layer(
                 &mut t.written,
                 &PopupData {
@@ -134,6 +108,9 @@ mod tests {
 
         let t = tree.lock();
         assert!(!t.popup);
+        assert!(t.crafting.recipes.is_empty());
+        assert_eq!(t.saves.mode, 0);
+        assert!(crate::scripting::rules::rules(&world).mode_finished());
         assert_eq!(
             t.written.get("GUIPopupLayer.DialogBoxText").map(String::as_str),
             Some("")

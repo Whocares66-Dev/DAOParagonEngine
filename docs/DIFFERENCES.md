@@ -38,6 +38,7 @@ This document records intentional differences between Paragon and the original 2
 - **Mod co-save support**: Save slots support an accompanying `ModCoSave` payload so native Paragon mods can persist structured state alongside standard `.das` files without breaking compatibility with the vanilla save format.
 - **Readiness-gated save screenshots & asynchronous save opening**: Save thumbnails wait until the active area is fully loaded and rendered before capturing, avoiding blank/mid-load thumbnails, and save files open asynchronously on the loading screen.
 - **Non-destructive slot overwrite, deduplicated module overrides, & lazy import folders**: Overwriting a save slot keeps unrelated files in the directory instead of wiping it with `DeleteTree` (`0x006C6520`), deduplicates the saved module override list instead of repeatedly appending `SP;SP;…` (`0x0062A560`), and defers hero-folder reservation on appearance-only imports (`0x006D1850`).
+- **Journal reload preserves completed quests**: Reloading a save keeps completed quests completed instead of moving their parts back to in-progress (`world/plots/saves.rs`, vanilla `0x006F7290`/`0x006F5380`).
 
 ## Gameplay & UI
 
@@ -53,6 +54,13 @@ This document records intentional differences between Paragon and the original 2
 - **Door/placeable pathing-failure fallback**: Door and placeable `-9` pathing failures fall back to the near-side use spot instead of looping (`game/carry_out/step/use_object.rs`, vanilla `0x007AA560`).
 - **Party arrival ground-height snapping**: Party arrival fallback snaps failed safe-search slots to ground height (`paragon-core/src/world/transition.rs`, vanilla `PlaceParty` `0x006C73C0`).
 - **Walk ground-height recovery & capsule reconciliation**: After an ungrounded step, a creature below the walk surface is lifted onto ground immediately (`movement/walk/walk_system/placement.rs`), and when a walk ends with the capsule offset from the creature, the creature reconciles to the capsule (`movement/walk/walk_system/frame.rs`).
+- **Core gameplay script-command bugfixes**:
+  - `GetClusterCenter` (`world/objects/shapes.rs`, `0x00671980`) treats candidate index `0` as a valid winning seed and indexes ally flags consistently instead of vanilla's `bestIndex > 0` / mismatched-index bugs.
+  - `SetStoreMoney` (`scripting/commands/items/stores.rs`, `0x0065A980`) actually writes store money instead of vanilla's broken getter wiring.
+  - `RemoveItemsByTag` (`scripting/commands/items/inventory.rs`, `0x00740430`) shares the remaining count across backpack and plot items instead of re-requesting the full count from the plot list.
+  - `SetObjectActive` (`scripting/commands/world/activation.rs`, `0x006618B0`) plays animated deactivation visual effects before setting the pending-deactivation flag (and prevents Kal'Hirol's generic encounter trigger from waking offstage apparitions prematurely).
+  - Event dispatch (`scripting/events/dispatch.rs`, `0x0064AE30`) caps runaway script loops at 10,000 events.
+- **UI polish**: World-map travel clears hovered pin tooltips (`gui/panels/world_map.rs`), and unused Online options carry a `* Paragon does not use this setting` note (`gui/panels/options/labels.rs`).
 
 ## Platform, Architecture, & Modding
 

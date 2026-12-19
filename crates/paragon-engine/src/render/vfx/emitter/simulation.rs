@@ -121,7 +121,11 @@ pub(crate) fn simulate_emitters(
     cameras: Query<(&GlobalTransform, Option<&RenderLayers>), With<PathCamera>>,
     frusta: Query<&Frustum, With<PathCamera>>,
     (apart_cameras, layers): (ApartCameras, Query<&RenderLayers>),
-    (mut visibility, inherited): (Query<&mut Visibility>, Query<&InheritedVisibility>),
+    (mut visibility, inherited, mut transforms): (
+        Query<&mut Visibility>,
+        Query<&InheritedVisibility>,
+        Query<&mut Transform>,
+    ),
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     physics: Option<Res<crate::movement::ground::PhysicsStep>>,
@@ -358,6 +362,7 @@ pub(crate) fn simulate_emitters(
                     drawn_on,
                     mesh_materials,
                     &mut visibility,
+                    &mut transforms,
                 );
                 continue;
             }

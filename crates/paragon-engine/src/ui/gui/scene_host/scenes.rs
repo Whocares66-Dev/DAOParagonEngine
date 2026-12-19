@@ -18,7 +18,11 @@ pub(in crate::ui::gui) fn book_blur(
         let t = tree.lock();
         (t.book_up(), t.bookback.back_up)
     };
-    effects.follow_book(up, back_up);
+    let before = effects.blur_state();
+    effects.bypass_change_detection().follow_book(up, back_up);
+    if effects.blur_state() != before {
+        effects.set_changed();
+    }
 }
 
 pub(in crate::ui::gui) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
@@ -200,5 +204,65 @@ pub(in crate::ui::gui) fn book_message(message: &str, tree: &SharedTree, world: 
 pub(in crate::ui::gui) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     if tree.lock().quit {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::rendering::frame_effects::{FrameEffects, screen_fade::BlurState};
+
+    #[test]
+    fn book_blur_marks_frame_effects_changed_only_on_blur_state_transitions() {
+        let mut app = App::new();
+        app.init_resource::<SharedTree>()
+            .init_resource::<FrameEffects>()
+            .add_systems(Update, book_blur);
+
+        app.update();
+        let after_steady_1 = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            after_steady_1,
+            "steady closed book must not dirty FrameEffects"
+        );
+
+        // Open a book screen -> transitions Off -> In.
+        {
+            let mut tree = app.world().resource::<SharedTree>().lock();
+            tree.front_end = 2;
+            tree.full_screens.show_and_push(Screen::Inventory);
+            tree.bookback.back_up = true;
+        }
+        app.update();
+        let after_open = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(after_open, after_steady_1);
+        assert_eq!(app.world().resource::<FrameEffects>().blur_state(), BlurState::In);
+
+        // Steady open book -> no state transition in book_blur.
+        app.update();
+        assert_eq!(
+            app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+            after_open,
+            "steady open book must not dirty FrameEffects from book_blur"
+        );
+
+        // Hide screen while back remains up -> In -> Out, then close back -> Out -> Off.
+        app.world()
+            .resource::<SharedTree>()
+            .lock()
+            .full_screens
+            .hide_and_unstack(Screen::Inventory);
+        app.update();
+        let after_out = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(after_out, after_open);
+        assert_eq!(app.world().resource::<FrameEffects>().blur_state(), BlurState::Out);
+
+        app.world().resource::<SharedTree>().lock().bookback.back_up = false;
+        app.update();
+        let after_off = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+        assert_ne!(after_off, after_out);
+        assert_eq!(app.world().resource::<FrameEffects>().blur_state(), BlurState::Off);
     }
 }

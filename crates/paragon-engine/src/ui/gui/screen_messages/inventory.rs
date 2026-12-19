@@ -78,7 +78,10 @@ pub(super) fn inventory_message(
         "GUIItemExamine.ShowItemExamine" => paragon_core::gui::panels::examine::show(&mut tree.lock(), args),
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
-        "GUIInventory.SetItemListFilter" => tree.lock().category = n.first().copied().unwrap_or(0),
+        "GUIInventory.SetItemListFilter" => {
+            let key = n.first().copied().unwrap_or(0);
+            tree.lock().handle_message_inventory_set_item_list_filter_message(key);
+        }
         // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60), the store's code.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);

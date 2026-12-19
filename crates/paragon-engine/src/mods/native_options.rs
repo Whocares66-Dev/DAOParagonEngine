@@ -217,6 +217,40 @@ pub(crate) fn load_and_persist_mod_options(
     }
 }
 
+/// Maps `ClientOptions.RestoreDefaults <group>` indices to the matching native mod-options tab.
+fn restore_group_tab(group: i32) -> Option<Tab> {
+    match group {
+        0 => Some(Tab::Game),
+        1 => Some(Tab::Paragon),
+        4 => Some(Tab::Video),
+        _ => None,
+    }
+}
+
+/// Applies queued mod-option edits and tab-restore requests to `registry`, returning any `(key, value)` pairs
+/// that must snap back in `Tree::mod_options` (e.g. out-of-combat-only refusals or clamped values).
+pub(crate) fn apply_pending_mod_options(
+    registry: &mut ModOptionsRegistry,
+    changes: impl IntoIterator<Item = (String, String)>,
+    restores: impl IntoIterator<Item = i32>,
+    in_combat: bool,
+) -> Vec<(String, String)> {
+    let mut snap_back = Vec::new();
+    for (option, raw_value) in changes {
+        if let Some(effective) = registry.handle_client_option_message(&option, &raw_value, in_combat)
+            && effective != raw_value
+        {
+            snap_back.push((option, effective));
+        }
+    }
+    for group in restores {
+        if let Some(tab) = restore_group_tab(group) {
+            snap_back.extend(registry.restore_tab_defaults(tab, in_combat));
+        }
+    }
+    snap_back
+}
+
 /// Syncs mod options & keybindings into `ModScaleform`'s `optionsmenu` SWF patcher, `ActionKeys`, `InputModes`, and
 /// `SharedTree`.
 pub(crate) fn sync_native_options_and_keys(
@@ -334,25 +368,7 @@ pub(crate) fn sync_native_options_and_keys(
             std::mem::take(&mut t.mod_option_restores),
         )
     };
-    let mut snap_back = Vec::new();
-    for (option, raw_value) in changes {
-        if let Some(effective) = registry.handle_client_option_message(&option, &raw_value, in_combat)
-            && effective != raw_value
-        {
-            snap_back.push((option, effective));
-        }
-    }
-    for group in restores {
-        let tab = match group {
-            0 => Some(Tab::Game),
-            1 => Some(Tab::Paragon),
-            4 => Some(Tab::Video),
-            _ => None,
-        };
-        if let Some(tab) = tab {
-            snap_back.extend(registry.restore_tab_defaults(tab, in_combat));
-        }
-    }
+    let snap_back = apply_pending_mod_options(&mut registry, changes, restores, in_combat);
     let current_version = registry.version();
     if state.last_registry_version != current_version || !snap_back.is_empty() {
         state.last_registry_version = current_version;

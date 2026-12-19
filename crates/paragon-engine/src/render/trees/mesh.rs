@@ -58,6 +58,36 @@ pub(super) struct ChunkPlacement {
     pub(super) instance_row: u32,
 }
 
+/// Tangent-space handedness sign (`-1.0` when `N x T` opposes `B`, else `1.0`).
+fn tangent_handedness(set: &Indexed, i: usize) -> f32 {
+    let n = Vec3::from_array(set.normals[i]);
+    let t = Vec3::from_array(set.tangents[i]);
+    let b = Vec3::from_array(set.binormals[i]);
+    if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// Builds per-LOD meshes from a shared vertex-buffer `base`, cloning `base` only for additional non-empty levels.
+fn levels_from_base(
+    mut base: Mesh,
+    lods: &[Vec<u32>],
+    mut build_indices: impl FnMut(&[u32]) -> Vec<u32>,
+) -> Vec<Option<Mesh>> {
+    let mut levels = vec![None; lods.len()];
+    let mut nonempty = lods.iter().zip(&mut levels).filter(|(indices, _)| !indices.is_empty());
+    let Some((first_indices, first_level)) = nonempty.next() else {
+        return levels;
+    };
+    let first_built = build_indices(first_indices);
+    for (indices, level) in nonempty {
+        let mut mesh = base.clone();
+        mesh.insert_indices(Indices::U32(build_indices(indices)));
+        *level = Some(mesh);
+    }
+    base.insert_indices(Indices::U32(first_built));
+    *first_level = Some(base);
+    levels
+}
+
 /// Merges multiple static grass/wheat tufts (`Indexed` branches or fronds) into one mesh per non-empty LOD level,
 /// baking each tuft's transform into chunk-local space while preserving per-tuft wind pivots (`ATTRIBUTE_TREE_LEAF.xyz`),
 /// heights (`ATTRIBUTE_TREE_LEAF.w`), and `TreeInstances` rows (`ATTRIBUTE_UV_1 = [row, 1.0]`).
@@ -69,14 +99,7 @@ pub(super) fn merged_indexed_meshes(set: &Indexed, placements: &[ChunkPlacement]
     let total_verts = src_verts * placements.len();
     let mut vertices = TreeVertices::with_capacity(total_verts);
     let mut uv1 = Vec::with_capacity(total_verts);
-    let base_handedness: Vec<f32> = (0..src_verts)
-        .map(|i| {
-            let n = Vec3::from_array(set.normals[i]);
-            let t = Vec3::from_array(set.tangents[i]);
-            let b = Vec3::from_array(set.binormals[i]);
-            if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 }
-        })
-        .collect();
+    let base_handedness: Vec<f32> = (0..src_verts).map(|i| tangent_handedness(set, i)).collect();
     for placement in placements {
         let row_tag = [placement.instance_row as f32, 1.0];
         let foot = placement.offset;
@@ -94,33 +117,17 @@ pub(super) fn merged_indexed_meshes(set: &Indexed, placements: &[ChunkPlacement]
             uv1.push(row_tag);
         }
     }
-    let mut base = vertices
+    let base = vertices
         .mesh(Vec::new())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
-    let mut levels = vec![None; set.lods.len()];
-    let mut first_slot: Option<(usize, Vec<u32>)> = None;
-    for (lod_idx, lod_indices) in set.lods.iter().enumerate() {
-        if lod_indices.is_empty() {
-            continue;
-        }
+    levels_from_base(base, &set.lods, |lod_indices| {
         let mut merged = Vec::with_capacity(lod_indices.len() * placements.len());
-        for (p_idx, _) in placements.iter().enumerate() {
+        for p_idx in 0..placements.len() {
             let v_offset = (p_idx * src_verts) as u32;
             merged.extend(lod_indices.iter().map(|&idx| idx + v_offset));
         }
-        if first_slot.is_none() {
-            first_slot = Some((lod_idx, merged));
-        } else {
-            let mut mesh = base.clone();
-            mesh.insert_indices(Indices::U32(merged));
-            levels[lod_idx] = Some(mesh);
-        }
-    }
-    if let Some((lod_idx, indices)) = first_slot {
-        base.insert_indices(Indices::U32(indices));
-        levels[lod_idx] = Some(base);
-    }
-    levels
+        merged
+    })
 }
 
 /// Branch/frond levels share vertices. Compute their tangent handedness and attributes once,
@@ -129,19 +136,15 @@ pub(super) fn indexed_meshes(set: &Indexed) -> Vec<Option<Mesh>> {
     if set.lods.iter().all(Vec::is_empty) {
         return vec![None; set.lods.len()];
     }
-    let tangents = (0..set.positions.len())
+    let count = set.positions.len();
+    let tangents = (0..count)
         .map(|i| {
-            let (n, t, b) = (
-                Vec3::from_array(set.normals[i]),
-                Vec3::from_array(set.tangents[i]),
-                Vec3::from_array(set.binormals[i]),
-            );
-            let w = if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 };
-            t.extend(w).to_array()
+            Vec3::from_array(set.tangents[i])
+                .extend(tangent_handedness(set, i))
+                .to_array()
         })
         .collect();
-    let count = set.positions.len();
-    let mut base = TreeVertices {
+    let base = TreeVertices {
         positions: set.positions.clone(),
         normals: set.normals.clone(),
         uv: set.uv.clone(),
@@ -151,21 +154,7 @@ pub(super) fn indexed_meshes(set: &Indexed) -> Vec<Option<Mesh>> {
     }
     .mesh(Vec::new())
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; count]);
-    let mut levels = vec![None; set.lods.len()];
-    let mut nonempty = set
-        .lods
-        .iter()
-        .zip(&mut levels)
-        .filter(|(indices, _)| !indices.is_empty());
-    let (first_indices, first_level) = nonempty.next().expect("a nonempty level");
-    for (indices, level) in nonempty {
-        let mut mesh = base.clone();
-        mesh.insert_indices(Indices::U32(indices.clone()));
-        *level = Some(mesh);
-    }
-    base.insert_indices(Indices::U32(first_indices.clone()));
-    *first_level = Some(base);
-    levels
+    levels_from_base(base, &set.lods, <[u32]>::to_vec)
 }
 
 /// The side a card's corners lie along where it stands still: level, across the leaf's normal
@@ -215,6 +204,9 @@ pub(super) fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
                 .push([card.angles[0], card.angles[1], (i % WIND_LEAF_ANGLES) as f32, 1.0]);
         }
         indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    if indices.is_empty() {
+        return None;
     }
     Some(
         vertices

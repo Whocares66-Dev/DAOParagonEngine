@@ -732,7 +732,7 @@ mod tests {
         for blocks_sight in [false, true] {
             let mut app = App::new();
             ScriptWorld::install(app.world_mut());
-            let ground = crate::movement::ground::Ground::empty();
+            let ground = crate::movement::ground::Ground::empty_chunked();
             ground
                 .add_placeable(
                     77,

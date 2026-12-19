@@ -77,10 +77,6 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
 
 /// The game's file with Paragon's kept changes over it, as the renderer's start leaves them: `SetLowEndHardwareMode`
 /// (0x004591C0, from `StartRenderer` 0x00529D44) with Paragon's device, which has the capability the game asks for.
-pub fn load() -> Options {
-    load_from(env_options_file().as_deref())
-}
-
 pub(crate) fn load_from(override_path: Option<&Path>) -> Options {
     let game = game_ini();
     let own = own_file(override_path).and_then(|p| std::fs::read_to_string(p).ok());
@@ -90,10 +86,6 @@ pub(crate) fn load_from(override_path: Option<&Path>) -> Options {
 }
 
 /// A save: the values are kept, in Paragon's file (the keys that differ from the game's).
-pub fn commit(options: &mut Options) {
-    commit_to(options, env_options_file().as_deref());
-}
-
 pub(crate) fn commit_to(options: &mut Options, override_path: Option<&Path>) {
     if let Err(err) = try_commit_to(options, override_path) {
         warn!("options: failed to persist options: {err}");
@@ -106,10 +98,6 @@ pub(crate) fn try_commit_to(options: &mut Options, override_path: Option<&Path>)
 
 /// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save,
 /// and the display change it asks for held for options_menu.rs's apply.
-pub fn commit_options_message(options: &mut Options) {
-    commit_message_to(options, env_options_file().as_deref());
-}
-
 pub(crate) fn commit_message_to(options: &mut Options, override_path: Option<&Path>) {
     if let Err(err) = try_commit_message_to(options, override_path) {
         warn!("options: failed to persist options: {err}");

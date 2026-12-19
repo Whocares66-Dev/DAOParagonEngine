@@ -71,24 +71,32 @@ fn install_data_reads_seen_and_own_masks_from_the_worlds_ground() {
     assert_eq!(data.room_masks(&w, b).seen, RoomMask(0b10));
 }
 
-/// An empty room array builds no masks (0x005C87FF); with no rooms to test, the area query lets every pair through
-/// (0x00685B50, as [`Ground::views`] does where the level lists no rooms).
+/// An empty room array builds no masks (0x005C87FF); in an interior (`LoadInteriorRooms` 0x005C8F90 clears
+/// `layoutChunk` to null), `RoomAt` answers no room so the area query refuses every pair (0x00685B50). On a chunked
+/// exterior, `RoomAt` falls back to the layout chunk whose masks are all ones.
 #[test]
 fn build_room_masks_builds_nothing_for_no_rooms() {
     let (w, a, b) = two();
-    let g = scene_of(false, &[]);
-    assert!(g.views(&w, a, b));
-    assert!(g.views(&w, b, a));
+    let interior_none = scene_of(false, &[]);
+    assert_eq!(interior_none.room_at([0.0; 3]), None);
+    assert!(!interior_none.views(&w, a, b));
+    assert!(!interior_none.views(&w, b, a));
+
+    let exterior_none = scene_of(true, &[]);
+    assert_eq!(exterior_none.room_at([0.0; 3]), Some(LAYOUT_CHUNK));
+    assert!(exterior_none.views(&w, a, b));
+    assert!(exterior_none.views(&w, b, a));
 }
 
-/// A layout of no rooms makes none and builds no masks (0x005C9018): no room has a bit, and the area query lets
-/// every pair through.
+/// A layout of no rooms makes none, builds no masks, and sets `layoutChunk = 0` (`LoadInteriorRooms` 0x005C8F90 at
+/// 0x005C9018): `RoomAt` answers no room, `rooms_seen` is empty, and `views` refuses every pair.
 #[test]
 fn load_interior_rooms_makes_nothing_for_a_layout_of_no_rooms() {
     let (w, a, b) = two();
     let g = interior(&[], &[]);
-    assert!(g.views(&w, a, b));
-    assert_eq!(g.rooms_seen(&w, a), RoomMask::ALL);
+    assert_eq!(g.room_of(&w, a), None);
+    assert!(!g.views(&w, a, b));
+    assert_eq!(g.rooms_seen(&w, a), RoomMask::default());
 }
 
 /// A room whose `.rml` is missing keeps its place (after `LoadRml` the caller tests the room's load state alone
@@ -180,27 +188,44 @@ fn a_room_with_no_index_is_viewed_by_no_one() {
 }
 
 /// `IRoomLayout::BuildVisibilityMasks` 0x00A28FC0 with no layout (0x00A28FC3 to 0x00A29097) writes -1 over both
-/// halves: a terrain chunk, the layout chunk and a level with no room list see every room and are seen by every
-/// one.
+/// halves: a terrain chunk and an exterior's layout chunk see every room and are seen by every one.
+/// An interior has no layout chunk (`LoadInteriorRooms` 0x005C8F90 clears `layoutChunk` to null), so `RoomAt` answers
+/// `None` when static physics or the room list is empty, whereas a chunked exterior answers `LAYOUT_CHUNK`.
 #[test]
 fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
     let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
     assert_eq!(chunks.own_of(65546), RoomMask::ALL);
     assert_eq!(chunks.seen_from(65546), RoomMask::ALL);
+    assert_eq!(
+        chunks.room_at([0.0; 3]),
+        Some(LAYOUT_CHUNK),
+        "a chunked exterior with no static physics falls back to the layout chunk"
+    );
     let rooms = scene_of(false, &[(1101, &[]), (1103, &[])]);
     let chunk = LAYOUT_CHUNK;
     assert_eq!(rooms.own_of(chunk), RoomMask::ALL);
     assert_eq!(rooms.seen_from(chunk), RoomMask::ALL);
+    assert_eq!(
+        rooms.room_at([0.0; 3]),
+        None,
+        "an interior with no static physics has no layout chunk"
+    );
     let none = scene_of(false, &[]);
     assert_eq!(
         none.room_at([0.0; 3]),
-        Some(chunk),
-        "a level whose list has no rooms: the layout chunk"
+        None,
+        "an interior whose list has no rooms has no layout chunk"
     );
     assert_eq!(
         none.own_of(1101),
         RoomMask::default(),
         "a room the layout does not hold"
+    );
+    let exterior_none = scene_of(true, &[]);
+    assert_eq!(
+        exterior_none.room_at([0.0; 3]),
+        Some(chunk),
+        "a chunked exterior whose list has no rooms falls back to the layout chunk"
     );
 }
 
@@ -375,19 +400,22 @@ fn proof_room_probe_uses_zero_height_for_modelless_placeables() {
     let (mut w, a, _) = two();
     let area = w.place(a).unwrap().area;
     let id = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
-    g.room_of(&w, id).unwrap();
+    assert_eq!(g.room_of(&w, id), None);
     let probe = g.0.rooms.lock().unwrap()[&id].0;
-    g.room_of_parts(
-        id,
-        w.get(id).unwrap(),
-        w.place(id).unwrap(),
-        true,
-        w.model_state(id),
+    assert_eq!(
+        g.room_of_parts(
+            id,
+            w.get(id).unwrap(),
+            w.place(id).unwrap(),
+            true,
+            w.model_state(id),
+            None,
+            w.placeable(id),
+        ),
         None,
-        w.placeable(id),
-    )
-    .unwrap();
+    );
     assert_eq!(g.0.rooms.lock().unwrap()[&id].0.z, probe.z);
+    assert_eq!(probe.z, 0.0);
 }
 
 /// A49's case (`157201bf2`): a body bag (`gen_ip_bodybag`, whose type names no model) snapped exactly onto the floor,

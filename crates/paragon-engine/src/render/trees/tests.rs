@@ -306,7 +306,7 @@ fn a_mesh_cards_leaf_gets_no_vertices_and_the_next_packs_on() {
     assert_eq!(indices(&mesh), vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
     // A level whose every leaf is a mesh card has no card mesh.
     let all_mesh = baked(&[vec![leaf([0.0; 3], 0)]], [0.0, 0.0], &[card(true)]);
-    assert!(leaf_mesh(&all_mesh, 0).is_none_or(|m| f32x3(&m, Mesh::ATTRIBUTE_POSITION).is_empty()));
+    assert!(leaf_mesh(&all_mesh, 0).is_none());
 }
 
 /// 0x0052C626..0x0052C64D: a card is two triangles over its corners 0, 1, 2 and 0, 2, 3.

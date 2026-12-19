@@ -121,9 +121,11 @@ impl Fog {
         if tag.is_empty() {
             return false;
         }
+        let area_changed = self.tag != tag || self.layout != layout;
+        let has_rect = map.right > map.left && map.top > map.bottom;
         let mut area_switched = false;
-        if self.tag != tag || self.layout != layout || self.grid.is_none() && !map.texture.is_empty() {
-            if self.tag != tag || self.layout != layout {
+        if area_changed || (self.grid.is_none() && has_rect) {
+            if area_changed {
                 self.painted = None;
                 self.fogged = false;
                 if self.picture.as_ref().is_some_and(|(t, _)| *t != map.texture) {
@@ -511,6 +513,17 @@ pub fn map_view(
     told
 }
 
+/// Inputs cached by [`world_map_view`] so idle frames while a map screen is open skip rebuilding
+/// [`WorldMapView`] (table 171 reads, filesystem checks, and per-pin talk-table lookups).
+#[derive(Default)]
+pub struct WorldMapCache {
+    world_map_tick: Option<bevy::ecs::change_detection::Tick>,
+    talks: Option<std::sync::Arc<paragon_assets::Strings>>,
+    install: Option<std::sync::Arc<paragon_assets::Index>>,
+    language: String,
+    resources: HashMap<i32, String>,
+}
+
 /// What [`map_view`] read of the rules kept in them, in the order it was made (the area's reveal taken, its explored
 /// cells, the icons), then, while a map screen is up, the world map: the pins of the map the party's area is on (else
 /// the wide open world), their states as kept.
@@ -524,8 +537,7 @@ pub fn world_map_view(
     ),
     mut interface: ResMut<paragon_core::gui::Interface>,
     mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
-    install: Res<Install>,
-    talks: Res<Talks>,
+    (install, talks, mut cache): (Res<Install>, Res<Talks>, Local<WorldMapCache>),
     mut streams: ResMut<paragon_core::random::Randoms>,
 ) {
     if let Some(random) = told.random {
@@ -559,19 +571,56 @@ pub fn world_map_view(
         return;
     }
     let mut t = tree.lock();
+    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
+    // Bypass Bevy change detection on the read-only fast path so idle frames do not falsely mark `WorldMap` changed.
+    let pin_written =
+        paragon_core::gui::panels::world_map::take_recently_activated(&mut t, world_map.bypass_change_detection());
+    if pin_written {
+        world_map.set_changed();
+    }
+    let current_talks = talks.strings();
+    let talks_changed = match (&cache.talks, &current_talks) {
+        (Some(prev), Some(curr)) => !std::sync::Arc::ptr_eq(prev, curr),
+        (None, None) => false,
+        _ => true,
+    };
+    let install_changed = !cache
+        .install
+        .as_ref()
+        .is_some_and(|prev| std::sync::Arc::ptr_eq(prev, &install.0));
+    let language = paragon_assets::language();
+    let language_changed = cache.language != language;
+    if install_changed || language_changed {
+        cache.resources.clear();
+        cache.install = Some(install.0.clone());
+        cache.language = language;
+    }
+    let wm_tick = world_map.last_changed();
+    let wm_changed = pin_written || world_map.is_changed() || cache.world_map_tick != Some(wm_tick);
+    if !wm_changed && !talks_changed && !install_changed && !language_changed {
+        return;
+    }
+    cache.world_map_tick = Some(wm_tick);
+    cache.talks = current_talks;
     // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them; its picture the
     // `Map` text of its row of worldmaps (`MapObject::LoadFromResource`, CALL 0x00701B2A).
     let text = |id: u32| talks.string(id).unwrap_or_default();
+    let WorldMapCache {
+        resources, language, ..
+    } = &mut *cache;
     let resource = |kind: i32| {
-        let rows = install.0.worksheet_rows(171).unwrap_or_default();
-        rows.iter()
-            .copied()
-            .find(|r| *r == kind)
-            .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map_or_default(|n| map_image_name(&n, &paragon_assets::language(), |file| install.0.has(file)))
+        resources
+            .entry(kind)
+            .or_insert_with(|| {
+                let rows = install.0.worksheet_rows(171).unwrap_or_default();
+                rows.iter()
+                    .copied()
+                    .find(|r| *r == kind)
+                    .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
+                    .map_or_default(|n| map_image_name(&n, language, |file| install.0.has(file)))
+            })
+            .clone()
     };
-    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
-    paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut world_map);
     if let Some(view) = WorldMapView::of(&world_map, &text, resource)
         && t.worldmap != view
     {
@@ -950,5 +999,109 @@ mod tests {
                 .as_deref()
                 == Some("1")
         );
+    }
+
+    #[test]
+    fn fog_empty_rect_with_texture_does_not_bump_version_every_frame() {
+        let mut w = world_with_hero_at("empty_rect_area", 5.0, 5.0);
+        let empty_rect = AreaMap {
+            texture: "some_mmap".into(),
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+            top: 0.0,
+            ..AreaMap::default()
+        };
+        let mut fog = Fog::default();
+        let mut told = MapViewTold::default();
+        assert!(fog.update_area(&w, "empty_rect_area", "empty_rect", &empty_rect, |_| None, &mut told));
+        assert!(fog.grid.is_none());
+        let v1 = fog.version;
+
+        // Subsequent frames in the same area with an empty rectangle must NOT bump `fog.version`.
+        assert!(!fog.update_area(&w, "empty_rect_area", "empty_rect", &empty_rect, |_| None, &mut told));
+        assert_eq!(fog.version, v1);
+
+        // Once a valid rectangle arrives for the same area, `grid` builds once and then stabilizes
+        // once `world_map_view` writes `told.explored` back to `Interface::explored`.
+        let valid_rect = AreaMap {
+            right: 64.0,
+            top: 64.0,
+            ..empty_rect
+        };
+        assert!(!fog.update_area(&w, "empty_rect_area", "empty_rect", &valid_rect, |_| None, &mut told));
+        assert!(fog.grid.is_some());
+        if let Some((tag, bytes)) = told.explored.take() {
+            w.interface_mut().explored.insert(tag, bytes);
+        }
+        let v2 = fog.version;
+        assert!(v2 > v1);
+        assert!(!fog.update_area(&w, "empty_rect_area", "empty_rect", &valid_rect, |_| None, &mut told));
+        assert_eq!(fog.version, v2);
+    }
+
+    #[test]
+    fn world_map_view_skips_rebuilds_on_idle_frames_and_rebuilds_on_changes() {
+        use paragon_core::world::worldmap::maps::MapDef;
+        use paragon_formats::{talk_tables, tlk};
+        use std::sync::Arc;
+
+        let mut app = App::new();
+        let mut core_world = world_with_hero_at("lothering", 1.0, 1.0);
+        core_world.add_world_maps(vec![MapDef {
+            name: "ferelden.map".into(),
+            tag: "ferelden".into(),
+            kind: 1,
+            ..default()
+        }]);
+        let map_id = core_world.world_map().map_tagged("ferelden").unwrap();
+        core_world.set_world_map_primary(map_id);
+        core_world.world_map_mut().set_gui_status(2);
+        rules::rules_into(app.world_mut(), core_world);
+
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.full_screens.show_only(Screen::WorldMap);
+        }
+        app.insert_resource(tree.clone())
+            .insert_resource(Install(crate::test_support::fresh_empty_install()))
+            .insert_resource(LevelName("lothering".into()))
+            .insert_resource(Talks::default())
+            .init_resource::<crate::ui::portrait::Registered>()
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, map_view.pipe(world_map_view));
+
+        // Frame 1: initial build populates `tree.worldmap`.
+        app.update();
+        assert_eq!(tree.lock().worldmap.map_tag, "ferelden");
+        assert_eq!(tree.lock().worldmap.gui_status, 2);
+
+        // Frame 2 (idle): sentinel overwrite survives because `world_map_view` skips rebuilding.
+        tree.lock().worldmap.map_tag = "sentinel".into();
+        app.update();
+        assert_eq!(tree.lock().worldmap.map_tag, "sentinel");
+
+        // Mutating `WorldMap` triggers a rebuild.
+        app.world_mut()
+            .resource_mut::<paragon_core::world::worldmap::WorldMap>()
+            .set_gui_status(1);
+        app.update();
+        assert_eq!(tree.lock().worldmap.map_tag, "ferelden");
+        assert_eq!(tree.lock().worldmap.gui_status, 1);
+
+        // Switching talk tables also triggers a rebuild even when `WorldMap` did not change.
+        tree.lock().worldmap.map_tag = "sentinel".into();
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(talk_tables::Entry {
+            name: "core".into(),
+            file: "core".into(),
+            female: false,
+            table: Arc::new(tlk::Table::parse(tlk::encode(&[(1, Some("Ferelden"))])).unwrap()),
+        });
+        app.insert_resource(Talks::from_tables(tables));
+        app.update();
+        assert_eq!(tree.lock().worldmap.map_tag, "ferelden");
     }
 }

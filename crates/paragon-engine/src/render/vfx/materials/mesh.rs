@@ -360,9 +360,7 @@ impl EffectLibrary {
             &mut surface_assets,
             |name, srgb, sampler| self.surface_image(install, images, name, srgb, sampler),
         );
-        if made.is_some() {
-            self.surface_mesh_materials.insert(key, made.clone());
-        }
+        self.surface_mesh_materials.insert(key, made.clone());
         made
     }
 }
@@ -545,5 +543,23 @@ mod tests {
                 .any(|m| matches!(m.material, EffectMeshMaterial::Surface { .. })),
             "fxa_ent_rt_c Static.mat roots must populate surface meshes in EffectMeshMode::All"
         );
+        let empty_dir = std::env::temp_dir().join(format!("paragon-empty-surface-mesh-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&empty_dir);
+        let empty_install = paragon_assets::Index::build(&empty_dir, None, None).unwrap();
+        assert!(
+            library
+                .surface_mesh_material(&empty_install, &definitions, &mut assets, "no_such_surface_material")
+                .is_none()
+        );
+        assert!(
+            matches!(
+                library
+                    .surface_mesh_materials
+                    .get(&format!("no_such_surface_material/{}", definitions.detail())),
+                Some(None)
+            ),
+            "failing surface material objects must cache None to avoid rebuilding on every instance"
+        );
+        let _ = std::fs::remove_dir_all(&empty_dir);
     }
 }

@@ -23,10 +23,6 @@ fn commit_options(tree: &mut paragon_core::gui::tree::Tree, options_file: Option
 
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
-pub fn message(message: &str, tree: &SharedTree) -> bool {
-    message_with_options(message, tree, None, crate::ui::options::env_options_file().as_deref())
-}
-
 pub(crate) fn message_with_options(
     message: &str,
     tree: &SharedTree,
@@ -65,25 +61,14 @@ pub(crate) fn message_with_options(
                     .get_resource_mut::<paragon_plugin::options::ModOptionsRegistry>()
                 {
                     // Flush any same-frame queued mod edits/restores before committing so OK never loses them.
-                    for (option, raw_value) in t.mod_option_changes.drain(..) {
-                        if let Some(effective) = registry.handle_client_option_message(&option, &raw_value, in_combat)
-                            && effective != raw_value
-                        {
-                            t.mod_options.insert(option, effective);
-                        }
-                    }
-                    for group in t.mod_option_restores.drain(..) {
-                        let tab = match group {
-                            0 => Some(paragon_plugin::options::ModOptionsTab::Game),
-                            1 => Some(paragon_plugin::options::ModOptionsTab::Paragon),
-                            4 => Some(paragon_plugin::options::ModOptionsTab::Video),
-                            _ => None,
-                        };
-                        if let Some(tab) = tab {
-                            for (key, value) in registry.restore_tab_defaults(tab, in_combat) {
-                                t.mod_options.insert(key, value);
-                            }
-                        }
+                    let snap_back = crate::mods::native_options::apply_pending_mod_options(
+                        &mut registry,
+                        t.mod_option_changes.drain(..),
+                        t.mod_option_restores.drain(..),
+                        in_combat,
+                    );
+                    for (key, value) in snap_back {
+                        t.mod_options.insert(key, value);
                     }
                     registry.commit();
                 }

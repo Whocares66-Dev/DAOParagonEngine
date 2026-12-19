@@ -58,6 +58,9 @@ pub struct Studio {
     pub(crate) paper_source: Option<Entity>,
     /// Generation of [`crate::scripting::rules::RulesReplaced`] this studio state belongs to.
     rules_generation: u32,
+    /// Lowercase [`Registered`] keys inserted by the studio, removed selectively on session resets so mod-registered
+    /// `img://` textures survive save loads, new games, and returns to the start menu.
+    owned_keys: HashSet<String>,
 }
 
 impl Studio {
@@ -98,7 +101,9 @@ pub(super) fn release(
         if let Some(name) = names.0.remove(&release.creature)
             && !names.0.values().any(|used| used.eq_ignore_ascii_case(&name))
         {
-            registered.0.lock().unwrap().remove(&name.to_ascii_lowercase());
+            let key = name.to_ascii_lowercase();
+            registered.0.lock().unwrap().remove(&key);
+            studio.owned_keys.remove(&key);
         }
     }
 }
@@ -130,8 +135,13 @@ pub(super) fn sync_generation(
         commands.entity(c.light).try_despawn();
         commands.entity(c.scene).try_despawn();
     }
-    names.0.clear();
-    registered.0.lock().unwrap().clear();
+    let mut reg = registered.0.lock().unwrap();
+    for (_, name) in names.0.drain() {
+        reg.remove(&name.to_ascii_lowercase());
+    }
+    for key in studio.owned_keys.drain() {
+        reg.remove(&key);
+    }
 }
 
 struct Current {
@@ -656,11 +666,14 @@ pub(super) fn make(
         let key = name.to_ascii_lowercase();
         let previous = names.0.insert(c.member, name.clone());
         let mut reg = registered.0.lock().unwrap();
-        reg.insert(key, picture);
+        reg.insert(key.clone(), picture);
+        studio.owned_keys.insert(key);
         if let Some(previous) = previous
             && !names.0.values().any(|used| used.eq_ignore_ascii_case(&previous))
         {
-            reg.remove(&previous.to_ascii_lowercase());
+            let prev_key = previous.to_ascii_lowercase();
+            reg.remove(&prev_key);
+            studio.owned_keys.remove(&prev_key);
         }
         drop(reg);
         drawn_portraits.write(super::PortraitDrawn { name });
@@ -1606,6 +1619,58 @@ mod tests {
             app.world().resource::<Registered>().0.lock().unwrap().is_empty(),
             "stale rendered portraits must be cleared on rules replacement"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_generation_preserves_mod_registered_textures_while_clearing_studio_portraits() {
+        let (mut app, dir) = ask_test_app("rules_replaced_mod_textures");
+        let hero_id = app.world().resource::<ActiveHero>().0;
+        app.init_resource::<Registered>()
+            .insert_resource(crate::scripting::rules::RulesReplaced(0))
+            .add_systems(Update, sync_generation);
+
+        let pixel = |r: u8| Picture {
+            width: 1,
+            height: 1,
+            rgba: vec![r, 0, 0, 255],
+        };
+        app.world_mut()
+            .resource_mut::<PortraitNames>()
+            .0
+            .insert(hero_id, "portrait_Hero0".to_owned());
+        app.world_mut()
+            .resource_mut::<Studio>()
+            .owned_keys
+            .extend(["portrait_hero0".to_owned(), "portrait_orphan1".to_owned()]);
+        {
+            let mut reg = app.world().resource::<Registered>().0.lock().unwrap();
+            reg.insert("portrait_hero0".to_owned(), pixel(10));
+            reg.insert("portrait_orphan1".to_owned(), pixel(20));
+            reg.insert("mod_custom_badge".to_owned(), pixel(200));
+        }
+
+        app.world_mut()
+            .resource_mut::<crate::scripting::rules::RulesReplaced>()
+            .0 += 1;
+        app.update();
+
+        assert!(app.world().resource::<PortraitNames>().0.is_empty());
+        assert!(app.world().resource::<Studio>().owned_keys.is_empty());
+        let reg = app.world().resource::<Registered>().0.lock().unwrap();
+        assert!(
+            !reg.contains_key("portrait_hero0"),
+            "named studio portrait must be cleared"
+        );
+        assert!(
+            !reg.contains_key("portrait_orphan1"),
+            "studio-owned portrait key must be cleared"
+        );
+        let mod_tex = reg
+            .get("mod_custom_badge")
+            .expect("mod-registered img:// texture must survive rules replacement");
+        assert_eq!(mod_tex.rgba, vec![200, 0, 0, 255]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

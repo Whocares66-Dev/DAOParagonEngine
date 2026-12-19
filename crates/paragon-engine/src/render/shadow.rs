@@ -132,10 +132,6 @@ fn load_library(mut commands: Commands, assets: Option<Res<AssetServer>>) {
 pub struct Quality(pub ShadowMaps);
 
 /// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3.
-pub fn graphics_detail() -> i32 {
-    graphics_detail_from(crate::ui::options::env_options_file().as_deref())
-}
-
 pub(crate) fn graphics_detail_from(options_file: Option<&std::path::Path>) -> i32 {
     paragon_core::rendering::shadow_maps::graphics_detail_of(&crate::ui::options::load_from(options_file))
 }
