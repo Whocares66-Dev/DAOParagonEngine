@@ -34,7 +34,7 @@
 // Supports both Clouds (`clouds.vsh`/`clouds.psh`) and FadeClouds (`fadeclouds.vsh`/`fadeclouds.psh`,
 // selected when `opacity.y > 0.5`). Not ported: the second target (c19, the far depth).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
@@ -162,7 +162,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let u = saturate(phi / zenith);
     let f = max(u * u * (3.0 - 2.0 * u), material.sky.fog.x);
     let fog = material.sky.fog_colour.rgb;
-    let colour = mix_hdr_fog(srgb_to_linear_extended(lit * c8.xyz), fog, f);
+    let colour = srgb_to_linear_extended(mix(fog, frame_colour(lit * c8.xyz), f));
     var vis = 1.0 - saturate(material.sky.params[4].y);
     if (material.sky.fog.y > 0.5) {
         let world_up = p.z / max(length(p), 1e-6);

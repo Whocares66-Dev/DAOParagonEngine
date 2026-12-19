@@ -237,11 +237,8 @@ pub fn draw_sitters(
         room: None,
     });
     let lighting = ObjectLighting {
-        lamps: Vec::new(),
-        figure_roles: Vec::new(),
-        ambient: Vec3::ZERO,
         probe: Some(0),
-        owner_prop: false,
+        ..default()
     };
     for (entity, mut sitter) in &mut sitters {
         if sitter.drawn {

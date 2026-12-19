@@ -117,10 +117,14 @@ pub(crate) fn land_projectiles(
                     let Ok((_, mut effect)) = effects.get_mut(entity) else {
                         continue;
                     };
-                    if let Some(clip) = crate::render::vfx::playing::clip_of_phase(&effect.asset, Phase::Cessation) {
+                    let cessation = crate::render::vfx::playing::clip_of_phase(&effect.asset, Phase::Cessation);
+                    if let Some(clip) = cessation {
                         length = length.max(clip.length);
                     }
-                    if !effect.life.is_stopping() {
+                    // `CProjectile::BeginCessation` (0x007E6B40) plays clip 503 (`vfxcessation`) only when the
+                    // model's tree has one; without it, a kept model effect stays playing so `effect.opacity`
+                    // fades its emitters and lights over `ALPHA_FADE` until `owner` despawns.
+                    if !effect.life.is_stopping() && (!effect.life.lasts_while_its_owner() || cessation.is_some()) {
                         stop(&mut commands, entity, &mut effect);
                     }
                 }
@@ -417,5 +421,98 @@ mod tests {
             .set_mode_for_test(GameMode::Explore);
         run(&mut ecs, 0.25, 1);
         assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 0.25);
+    }
+
+    /// `CProjectile::BeginCessation` (0x007E6B40) / `UpdateCessation` (0x007E6CB0): a landed `alpha_fade`
+    /// projectile's kept model effect without `vfxcessation` stays alive and fades its `opacity` smoothly over
+    /// `ALPHA_FADE` instead of being immediately destroyed, while a kept model effect with `vfxcessation` enters
+    /// cessation and a non-owner-bound effect without `vfxcessation` still stops immediately.
+    #[test]
+    fn kept_model_without_cessation_fades_out_instead_of_stopping_immediately() {
+        use crate::render::vfx::asset::EffectAsset;
+        use crate::render::vfx::playing::kept_life_of;
+        use paragon_core::rendering::visual_effect::clip::PhaseClip;
+        use std::sync::Arc;
+
+        let clip = |seconds: f32| PhaseClip {
+            length: seconds,
+            seconds,
+            channels: Vec::new(),
+            events: Vec::new(),
+            sampling: Default::default(),
+        };
+
+        let mut ecs = world();
+        let arrow = arrived(&mut ecs, 0.25);
+
+        let no_cessation_asset = Arc::new(EffectAsset {
+            phases: [None, None, Some(clip(1.0)), None],
+            ..Default::default()
+        });
+        let no_cessation_root = ecs.spawn_empty().id();
+        let kept_no_cessation = ecs
+            .spawn(VisualEffect::new(
+                Arc::clone(&no_cessation_asset),
+                kept_life_of(&no_cessation_asset),
+                no_cessation_root,
+                arrow,
+            ))
+            .id();
+
+        let attached_root = ecs.spawn_empty().id();
+        let non_kept_no_cessation = ecs
+            .spawn(VisualEffect {
+                root: attached_root,
+                ..VisualEffect::bare([None, None, Some(clip(1.0)), None], arrow)
+            })
+            .id();
+
+        // Advance to impact timeout expiry (0.25 s = 4 * STEP): cessation begins.
+        run(&mut ecs, STEP, 4);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().ceasing, Some(ALPHA_FADE));
+
+        // The non-owner-bound effect without cessation was stopped/destroyed immediately.
+        assert!(ecs.get_entity(non_kept_no_cessation).is_err());
+
+        // The kept model effect without cessation stays alive, unstopped, at full opacity on frame 0.
+        let model = ecs
+            .get::<VisualEffect>(kept_no_cessation)
+            .expect("kept model effect must stay alive to fade out");
+        assert!(!model.life.is_stopping());
+        assert_eq!(model.life.phase(), Phase::Duration);
+        assert_eq!(model.opacity, 1.0);
+
+        // Over ALPHA_FADE (12 * STEP = 0.75 s), opacity fades smoothly from 1.0 down to 0.0.
+        run(&mut ecs, STEP, 6);
+        assert_eq!(opacity(&ecs, kept_no_cessation), 0.5);
+        assert!(ecs.get_entity(arrow).is_ok());
+
+        run(&mut ecs, STEP, 6);
+        assert_eq!(opacity(&ecs, kept_no_cessation), 0.0);
+        assert!(
+            ecs.get_entity(arrow).is_err(),
+            "owner despawns once ALPHA_FADE completes"
+        );
+
+        // A kept model effect WITH a `vfxcessation` clip DOES enter `Phase::Cessation` and extends `ceasing`.
+        let with_cessation_arrow = arrived(&mut ecs, 0.25);
+        let with_cessation_asset = Arc::new(EffectAsset {
+            phases: [None, None, Some(clip(1.0)), Some(clip(1.25))],
+            ..Default::default()
+        });
+        let with_cessation_root = ecs.spawn_empty().id();
+        let kept_with_cessation = ecs
+            .spawn(VisualEffect::new(
+                Arc::clone(&with_cessation_asset),
+                kept_life_of(&with_cessation_asset),
+                with_cessation_root,
+                with_cessation_arrow,
+            ))
+            .id();
+        run(&mut ecs, STEP, 4);
+        assert_eq!(ecs.get::<Landed>(with_cessation_arrow).unwrap().ceasing, Some(1.25));
+        let ceasing_model = ecs.get::<VisualEffect>(kept_with_cessation).unwrap();
+        assert!(ceasing_model.life.is_stopping());
+        assert_eq!(ceasing_model.life.phase(), Phase::Cessation);
     }
 }

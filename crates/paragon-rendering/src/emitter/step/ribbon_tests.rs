@@ -400,3 +400,55 @@ fn a_facing_2_sprite_turns_by_its_step_about_its_normal() {
     assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a:?}");
     assert_eq!(p.axes.normal, Vec3::new(0.0, 0.0, 1.0));
 }
+
+/// `ObjectNodeEmitterSpriteLinked<PhysicsSpriteParticle>::UpdateParticles` (0x00584FC0): a physics ribbon never spawns
+/// splats and keeps landed joints alive where they landed across subsequent physics steps.
+#[test]
+fn physics_ribbon_landing_keeps_joint_alive_and_emits_no_splats() {
+    use super::super::blueprint::Splat;
+    use super::super::sim::ParticleScene;
+
+    struct Floor;
+    impl ParticleScene for Floor {
+        fn particle_sweep(&self, from: Vec3, to: Vec3, radius: f32) -> Option<(Vec3, Vec3)> {
+            (to.z <= radius && from.z >= 0.0).then_some((Vec3::new(to.x, to.y, radius), Vec3::Z))
+        }
+        fn particle_touches(&self, centre: Vec3, radius: f32) -> bool {
+            centre.z <= radius
+        }
+        fn splat_ground(&self, _: Vec3) -> Option<f32> {
+            Some(0.0)
+        }
+    }
+
+    let emitter = Emitter {
+        link_particles_together: true,
+        is_physics_emitter: true,
+        can_particles_splat: true,
+        gravity_multiplier: 1.0,
+        splat_width: 1.0,
+        splat: Some(Splat {
+            width: 1.0,
+            height: 1.0,
+            life: 5.0,
+            samples_width: 1,
+            samples_height: 1,
+            ..Splat::default()
+        }),
+        ..ribbon_emitter()
+    };
+    let mut joint = sprite(0.01, 0.0, 0.0);
+    joint.position = Vec3::new(0.0, 0.0, 0.05);
+    let mut sim = holding(&emitter, vec![joint]);
+    let mut random = Lcg::default();
+    let floor = Floor;
+    for _ in 0..4 {
+        Inputs {
+            ground: Some(&floor),
+            ..idle(STEP)
+        }
+        .run(&mut sim, &emitter, &mut random);
+        assert_eq!(sim.particles.len(), 1, "landed ribbon joint stays alive");
+        assert!(sim.splats.is_empty(), "linked ribbon never emits splats");
+    }
+}

@@ -1,7 +1,7 @@
 //! A mesh emitter's particles: each is its model's chunks drawn at the particle's place with the emitter's material,
 //! its colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
-use crate::render::frame_space::srgb_to_linear_rgba;
+use crate::render::frame_space::sanitize_authored_rgba;
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::playing::PartOf;
@@ -48,7 +48,7 @@ pub(crate) fn draw_mesh_particles(
     for (i, p) in rules.particles()[..shown].iter().enumerate() {
         // RenderPasses (0x00583960) draws each particle by the same rule as Render (0x00583640).
         let look = object_node_emitter_mesh_render(&emitter.age_map, up, live, p, opacity, tint);
-        let colour = srgb_to_linear_rgba(Vec4::from_array(look.colour));
+        let colour = sanitize_authored_rgba(Vec4::from_array(look.colour));
         let colour_bits = colour.to_array().map(f32::to_bits);
         let transform = Transform {
             translation: look.at.glam(),

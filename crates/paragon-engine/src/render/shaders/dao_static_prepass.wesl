@@ -20,6 +20,7 @@ struct DaoStatic {
     variant: vec4<f32>,
     fog_scene: vec4<u32>,
     alpha_test: vec4<f32>,
+    tint_factors: vec4<f32>,
 };
 
 @if(BINDLESS) {

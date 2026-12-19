@@ -701,10 +701,10 @@ pub(super) fn tree_materials(
 ) -> PathMaterials {
     // Branches are not alpha tested; the rest are cut by the alpha reference (OPAQUE_ALPHA at full detail).
     let cut = if part == TreePart::Branch { 0.0 } else { OPAQUE_ALPHA };
-    // Diffuse maps are authored sRGB (matching `iec_to_working_linear(decal.rgb)` in `dao_tree.wesl`);
-    // normal maps stay linear.
+    // Diffuse maps are sampled as authored `Unorm` bytes (decoded once in `dao_tree.wesl`);
+    // normal maps also stay `Unorm`.
     let stored = (!diffuse.is_empty())
-        .then(|| (assets.image)(diffuse, true))
+        .then(|| (assets.image)(diffuse, false))
         .flatten()
         .unwrap_or_default();
     let normal_stored = (!normal.is_empty())

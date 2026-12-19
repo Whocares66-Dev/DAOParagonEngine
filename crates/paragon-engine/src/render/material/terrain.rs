@@ -275,4 +275,112 @@ mod tests {
             assert_eq!(shadow_pass.primitive.cull_mode, None, "{projection:?}");
         }
     }
+
+    #[test]
+    fn dao_sample_lightmap_gates_bicubic_filtering_on_enhanced_relief() {
+        use bevy::shader::{ShaderCache, ShaderCacheSource};
+        use naga::back::{msl, spv};
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        let common = Shader::from_wesl(
+            include_str!("../shaders/dao_common.wesl"),
+            "embedded://paragon_engine/render/shaders/dao_common.wesl",
+        );
+        cache.set_shader(shaders.add(common.clone()).id(), common);
+
+        let caller = Shader::from_wesl(
+            r#"
+import paragon_engine::render::shaders::dao_common::dao_sample_lightmap;
+@if(BINDLESS)
+enable wgpu_binding_array;
+
+@if(BINDLESS)
+@group(0) @binding(0) var lm_textures: binding_array<texture_2d<f32>>;
+@if(BINDLESS)
+@group(0) @binding(1) var lm_samplers: binding_array<sampler>;
+@if(!BINDLESS)
+@group(0) @binding(0) var lm_texture: texture_2d<f32>;
+@if(!BINDLESS)
+@group(0) @binding(1) var lm_sampler: sampler;
+
+@fragment
+fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    @if(BINDLESS) {
+        return dao_sample_lightmap(lm_textures[0u], lm_samplers[0u], uv, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    }
+    @else {
+        return dao_sample_lightmap(lm_texture, lm_sampler, uv, vec4<f32>(0.0, 0.0, 1.0, 1.0));
+    }
+}
+"#,
+            "shaders/lightmap_caller.wesl",
+        );
+        let caller_id = shaders.add(caller.clone()).id();
+        cache.set_shader(caller_id, caller);
+
+        for bindless in [false, true] {
+            let caps = if bindless {
+                Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                    | Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            } else {
+                Capabilities::empty()
+            };
+            for relief in [false, true] {
+                let defs = [
+                    ShaderDefVal::Bool("BINDLESS".into(), bindless),
+                    ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief),
+                ];
+                let wgsl = cache.get(0, caller_id, &defs).unwrap();
+                assert_eq!(
+                    wgsl.contains("dao_bicubic_lightmap_taps"),
+                    relief,
+                    "bindless={bindless} relief={relief}"
+                );
+                assert_eq!(
+                    wgsl.matches("textureSampleGrad(").count(),
+                    if relief { 4 } else { 0 },
+                    "bindless={bindless} relief={relief}"
+                );
+                assert_eq!(
+                    wgsl.contains("textureSample("),
+                    !relief,
+                    "bindless={bindless} relief={relief}"
+                );
+                let module = naga::front::wgsl::parse_str(&wgsl)
+                    .unwrap_or_else(|err| panic!("bindless={bindless} relief={relief}: {}", err.emit_to_string(&wgsl)));
+                let info = Validator::new(ValidationFlags::all(), caps)
+                    .validate(&module)
+                    .unwrap_or_else(|err| panic!("bindless={bindless} relief={relief}: {}", err.emit_to_string(&wgsl)));
+                let spirv = spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
+                assert_eq!(spirv[0], 0x0723_0203);
+                let msl_options = msl::Options {
+                    lang_version: (2, 1),
+                    ..Default::default()
+                };
+                let (_, translation) =
+                    msl::write_string(&module, &info, &msl_options, &Default::default()).expect("Metal MSL");
+                assert!(translation.entry_point_names.into_iter().all(|entry| entry.is_ok()));
+            }
+        }
+
+        // Both terrain and static shaders route through the shared `dao_sample_lightmap` helper.
+        for (name, source) in [
+            ("dao_terrain.wesl", include_str!("../shaders/dao_terrain.wesl")),
+            ("dao_static.wesl", include_str!("../shaders/dao_static.wesl")),
+        ] {
+            assert!(
+                source.contains("dao_sample_lightmap("),
+                "{name} must sample lightmaps via dao_sample_lightmap"
+            );
+            assert!(
+                !source.contains("dao_bicubic_lightmap_taps"),
+                "{name} must not call dao_bicubic_lightmap_taps directly"
+            );
+        }
+    }
 }

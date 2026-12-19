@@ -14,7 +14,7 @@ struct DaoCharacter {
     ambient: vec4<f32>,
     sun_direction: vec4<f32>,
     sun_color: vec4<f32>,
-    tint: vec4<f32>,
+    tint_factors: vec4<f32>,
     falloff: vec4<f32>,
     misc: vec4<f32>,
     variant: vec4<f32>,

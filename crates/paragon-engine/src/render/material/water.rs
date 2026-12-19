@@ -12,7 +12,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-/// Water keeps the light direction in DAO's axes and takes the area's decoded sun colour.
+/// Water keeps the light direction in DAO's axes and takes the area's sanitized authored sun colour.
 pub(crate) fn water_sun_uniforms((direction, colour): (Vec3, Vec3)) -> (Vec4, Vec4) {
     (direction.normalize_or_zero().extend(1.0), colour.extend(1.0))
 }

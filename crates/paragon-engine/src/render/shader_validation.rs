@@ -1186,8 +1186,10 @@ fn vanilla_shader_parity_contracts_hold() {
     assert!(character.contains("select(in.uv, in.uv * 0.5, face)"));
     assert!(character.contains("remote(colour, n, v, in.uv * 0.5)"));
     assert!(
-        character.contains("remote(iec_to_working_linear(decal.rgb), geometric, v, in.uv) * probe_ambient(geometric)")
+        character.contains("let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));")
     );
+    assert!(character.contains("let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));"));
+    assert!(character.contains("srgb_to_linear_extended(base_authored * amb_authored)"));
 
     let static_s = include_str!("shaders/dao_static.wesl");
     assert!(static_s.contains("let replace_outdoor = outdoor_sun && replaces_baked;"));

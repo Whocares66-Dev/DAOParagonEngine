@@ -68,12 +68,12 @@ fn coverage_taps(src: usize, dst: usize, out_idx: usize) -> ([(usize, u64); 3], 
     }
 }
 
-/// Halves a picture using exact box-filter coverage weights. When `srgb` is true, RGB channels are
-/// filtered in linear light while alpha remains linear.
-fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8], srgb: bool) {
+/// Halves a picture using exact box-filter coverage weights. When `linear_mips` is true, RGB
+/// channels are filtered in linear light while alpha remains linear.
+fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8], linear_mips: bool) {
     let (src_w, src_h) = (width as usize, height as usize);
     let (dst_w, dst_h) = ((src_w / 2).max(1), (src_h / 2).max(1));
-    let lut = srgb.then(srgb_to_linear_lut);
+    let lut = linear_mips.then(srgb_to_linear_lut);
     for (y, row) in out.chunks_exact_mut(dst_w * 4).enumerate() {
         let (ytaps, ycount, ytotal) = coverage_taps(src_h, dst_h, y);
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -119,23 +119,40 @@ fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8], srgb: bool) {
     }
 }
 
-/// A picture and its halvings down to a pixel, as one Bevy image of that many mips. `fix` is
+/// A picture and its halvings down to a pixel, as one Bevy image of that many mips. `linear_mips`
+/// chooses whether RGB channels are box-filtered in linear light independently of the GPU upload
+/// `format` (so authored-space `Rgba8Unorm` textures can keep linear-light mip quality). `fix` is
 /// applied to each halving (a normal map's vectors made length 1 again).
-pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8])) -> Image {
-    mip_image(picture.width, picture.height, Cow::Borrowed(&picture.rgba), format, fix)
+pub fn with_mips(picture: &Picture, format: TextureFormat, linear_mips: bool, fix: impl Fn(&mut [u8])) -> Image {
+    mip_image(
+        picture.width,
+        picture.height,
+        Cow::Borrowed(&picture.rgba),
+        format,
+        linear_mips,
+        fix,
+    )
 }
 
-fn baked_srgb_image(picture: Picture) -> Image {
+fn baked_face_image(picture: Picture) -> Image {
     mip_image(
         picture.width,
         picture.height,
         Cow::Owned(picture.rgba),
-        rgba8_format(true),
+        TextureFormat::Rgba8Unorm,
+        true,
         |_| {},
     )
 }
 
-fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat, fix: impl Fn(&mut [u8])) -> Image {
+fn mip_image(
+    width: u32,
+    height: u32,
+    rgba: Cow<'_, [u8]>,
+    format: TextureFormat,
+    linear_mips: bool,
+    fix: impl Fn(&mut [u8]),
+) -> Image {
     let (mut w, mut h) = (width, height);
     let mut mip_bytes = 0;
     let mut mips = 1;
@@ -155,7 +172,6 @@ fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat
             rgba
         }
     };
-    let srgb = format.is_srgb();
     (w, h) = (width, height);
     let mut start = 0;
     while w > 1 || h > 1 {
@@ -163,7 +179,7 @@ fn mip_image(width: u32, height: u32, rgba: Cow<'_, [u8]>, format: TextureFormat
         let end = data.len();
         data.resize(end + nw as usize * nh as usize * 4, 0);
         let (previous, next) = data.split_at_mut(end);
-        halve(w, h, &previous[start..], next, srgb);
+        halve(w, h, &previous[start..], next, linear_mips);
         fix(next);
         start = end;
         (w, h) = (nw, nh);
@@ -299,7 +315,7 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::
     };
     bake_face(&mut picture, &layers, look, true);
     drop(layers);
-    Ok(baked_srgb_image(picture))
+    Ok(baked_face_image(picture))
 }
 
 struct FaceLayers {
@@ -520,43 +536,53 @@ mod tests {
     #[test]
     fn mip_chains_match_separate_level_reference() {
         for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb] {
-            let srgb = format.is_srgb();
-            for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (2, 2)] {
-                let picture = picture(width, height, 12345);
-                for correct in [false, true] {
-                    let fix = |pixels: &mut [u8]| {
-                        if correct {
-                            // Make the next level depend on the corrected preceding level, including its alpha.
-                            for pixel in pixels.as_chunks_mut::<4>().0 {
-                                pixel[0] = 255 - pixel[0];
-                                pixel[3] /= 2;
+            for linear_mips in [false, true] {
+                for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (2, 2)] {
+                    let picture = picture(width, height, 12345);
+                    for correct in [false, true] {
+                        let fix = |pixels: &mut [u8]| {
+                            if correct {
+                                // Make the next level depend on the corrected preceding level, including its alpha.
+                                for pixel in pixels.as_chunks_mut::<4>().0 {
+                                    pixel[0] = 255 - pixel[0];
+                                    pixel[3] /= 2;
+                                }
                             }
+                        };
+                        let mut expected = picture.rgba.clone();
+                        let (mut w, mut h, mut level) = (width, height, picture.rgba.clone());
+                        let mut count = 1;
+                        while w > 1 || h > 1 {
+                            let (nw, nh, mut next) = halve_reference(w, h, &level, linear_mips);
+                            fix(&mut next);
+                            expected.extend_from_slice(&next);
+                            (w, h, level) = (nw, nh, next);
+                            count += 1;
                         }
-                    };
-                    let mut expected = picture.rgba.clone();
-                    let (mut w, mut h, mut level) = (width, height, picture.rgba.clone());
-                    let mut count = 1;
-                    while w > 1 || h > 1 {
-                        let (nw, nh, mut next) = halve_reference(w, h, &level, srgb);
-                        fix(&mut next);
-                        expected.extend_from_slice(&next);
-                        (w, h, level) = (nw, nh, next);
-                        count += 1;
+                        let actual = with_mips(&picture, format, linear_mips, fix);
+                        assert_eq!(actual.texture_descriptor.format, format);
+                        assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                        assert_eq!(
+                            actual.data.unwrap(),
+                            expected,
+                            "{width}x{height}, format={format:?}, linear_mips={linear_mips}, corrected={correct}"
+                        );
+                        let actual = mip_image(
+                            width,
+                            height,
+                            Cow::Owned(picture.rgba.clone()),
+                            format,
+                            linear_mips,
+                            fix,
+                        );
+                        assert_eq!(actual.texture_descriptor.format, format);
+                        assert_eq!(actual.texture_descriptor.mip_level_count, count);
+                        let data = actual.data.unwrap();
+                        assert_eq!(
+                            data, expected,
+                            "{width}x{height}, format={format:?}, linear_mips={linear_mips}, corrected={correct}"
+                        );
                     }
-                    let actual = with_mips(&picture, format, fix);
-                    assert_eq!(actual.texture_descriptor.mip_level_count, count);
-                    assert_eq!(
-                        actual.data.unwrap(),
-                        expected,
-                        "{width}x{height}, format={format:?}, corrected={correct}"
-                    );
-                    let actual = mip_image(width, height, Cow::Owned(picture.rgba.clone()), format, fix);
-                    assert_eq!(actual.texture_descriptor.mip_level_count, count);
-                    let data = actual.data.unwrap();
-                    assert_eq!(
-                        data, expected,
-                        "{width}x{height}, format={format:?}, corrected={correct}"
-                    );
                 }
             }
         }
@@ -796,17 +822,22 @@ mod tests {
                 height: side,
                 rgba,
             };
-            for (format, expected) in [
-                (TextureFormat::Rgba8Unorm, linear),
-                (TextureFormat::Rgba8UnormSrgb, srgb),
+            for (format, linear_mips, expected) in [
+                (TextureFormat::Rgba8Unorm, false, linear),
+                (TextureFormat::Rgba8Unorm, true, srgb),
+                (TextureFormat::Rgba8UnormSrgb, true, srgb),
             ] {
-                let image = with_mips(&picture, format, |_| {});
+                let image = with_mips(&picture, format, linear_mips, |_| {});
+                assert_eq!(image.texture_descriptor.format, format);
                 assert_eq!(
                     &image.data.unwrap()[picture.rgba.len()..],
                     &expected,
-                    "{side}x{side} {format:?}"
+                    "{side}x{side} {format:?} linear_mips={linear_mips}"
                 );
             }
+            let baked = baked_face_image(picture.clone());
+            assert_eq!(baked.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+            assert_eq!(&baked.data.unwrap()[picture.rgba.len()..], &srgb);
         }
     }
 }

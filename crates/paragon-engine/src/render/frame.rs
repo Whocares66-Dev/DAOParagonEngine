@@ -291,6 +291,7 @@ fn curve_in_frame_space(picture: &paragon_assets::Picture) -> (Vec3, Image) {
         crate::convert::with_mips(
             picture,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            true,
             |_| {},
         ),
     )

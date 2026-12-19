@@ -65,8 +65,10 @@ fn vfx_mesh(material: Handle<DaoVfxMesh>, colour: [f32; 4]) -> crate::render::vf
     crate::render::vfx::asset::EffectMesh {
         item: 0,
         mesh: Handle::default(),
-        material,
-        material_colour: Some(colour),
+        material: crate::render::vfx::asset::EffectMeshMaterial::Vfx {
+            material,
+            material_colour: Some(colour),
+        },
     }
 }
 
@@ -111,7 +113,7 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
         .clone();
     assert_ne!(own, shared, "its own material");
     let materials = ecs.resource::<Assets<DaoVfxMesh>>();
-    let keyed_colour = crate::render::frame_space::srgb_to_linear_rgba(Vec4::new(1.0, 2.0, 3.0, 0.0));
+    let keyed_colour = Vec4::new(1.0, 2.0, 3.0, 0.0);
     assert_eq!(materials.get(&own).expect("made").params.external_colour, keyed_colour);
     assert_eq!(
         materials.get(&shared).expect("kept").params.external_colour,
@@ -120,13 +122,9 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
 }
 
 /// Animated `MaterialColor` (`indicator_materialcolor` on `fx_aoe_radius`/`fx_cone_radius`, #342): both the initial
-/// clone and later in-place updates decode authored RGB into working linear space (`rgba_in_frame_space`, γ = 2.2)
-/// while preserving alpha verbatim, matching `EffectLibrary::mesh_material`.
+/// clone and later in-place updates preserve authored RGB and alpha verbatim, matching `EffectLibrary::mesh_material`.
 #[test]
-fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
-    use crate::render::frame_space::WORKING_GAMMA;
-    use crate::render::frame_space::srgb_to_linear_rgba;
-
+fn a_clips_material_colour_preserves_authored_rgb_and_alpha() {
     let rest = [1.0, 1.0, 1.0, 1.0];
     let mut materials = Assets::<DaoVfxMesh>::default();
     let shared = materials.add(vfx_mesh_material(rest));
@@ -143,7 +141,7 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
     let (mut ecs, entity) = spawned(made, materials, None);
     let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
 
-    // Initial binding at t = 0.1 (on the flat [0.0, 0.25] segment) -> first key (0.75^2.2 ≈ 0.531 RGB, alpha 0.6).
+    // Initial binding at t = 0.1 (on the flat [0.0, 0.25] segment) -> first key (authored RGB, alpha 0.6).
     run(&mut ecs, 0.1, 1);
     let own = ecs
         .get::<MeshMaterial3d<DaoVfxMesh>>(drawing)
@@ -157,11 +155,10 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
         .unwrap()
         .params
         .external_colour;
-    assert_eq!(initial, srgb_to_linear_rgba(Vec4::from_array(first)));
-    assert!((initial.x - 0.75_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
+    assert_eq!(initial, Vec4::from_array(first));
     assert_eq!(initial.w, first[3]);
 
-    // Later update at t = 0.7 (6 x 0.1 s, on the flat [0.5, 2.0] segment) -> second key decoded in place.
+    // Later update at t = 0.7 (6 x 0.1 s, on the flat [0.5, 2.0] segment) -> second key written in place.
     run(&mut ecs, 0.1, 6);
     let updated = ecs
         .resource::<Assets<DaoVfxMesh>>()
@@ -169,10 +166,7 @@ fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
         .unwrap()
         .params
         .external_colour;
-    assert_eq!(updated, srgb_to_linear_rgba(Vec4::from_array(second)));
-    assert!((updated.x - 0.5_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
-    assert!((updated.y - 0.25_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
-    assert_eq!(updated.z, 1.0);
+    assert_eq!(updated, Vec4::from_array(second));
     assert_eq!(updated.w, second[3]);
 
     // Unchanged sample on the flat segment [0.5, 2.0] does not re-dirty Assets<DaoVfxMesh>.

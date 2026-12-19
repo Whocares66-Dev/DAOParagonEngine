@@ -2,7 +2,7 @@
 // (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
 // TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
 // HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). In HDR, the frame and its named targets share the
-// linear view format. The HSL matrix, LUT and authored fade colours are evaluated in sRGB.
+// linear view format. The Fade radial blur, HSL matrix, LUT and authored fade colours are evaluated in sRGB.
 // A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
@@ -90,7 +90,9 @@ fn bloom_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 // normalises uv - 0.5 at the full-screen quad's corners, (+-0.707, +-0.707), and the rasteriser
 // interpolates it: the step is (uv - 0.5) x sqrt(2) x BlurStrength pixels, none at the centre and
 // the most in the corners (DAOElgaraShaders, build/scratch/materials/listings/radialblur.vsh.asm;
-// not a direction normalised per pixel).
+// not a direction normalised per pixel). Vanilla `radialblur.psh` sums taps, desaturates, and blends
+// on the 8-bit gamma frame, so each tap is encoded with `linear_to_srgb_extended` before accumulation
+// and decoded back to linear HDR with `srgb_to_linear_extended` on output.
 @fragment
 fn fade_radial(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(value(1u), value(2u));
@@ -99,11 +101,11 @@ fn fade_radial(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let weights = array<f32, 7>(0.30, 0.25, 0.15, 0.12, 0.08, 0.06, 0.04);
     var blur = vec3<f32>(0.0);
     for (var k = 0; k < 7; k++) {
-        blur += frame_at(in.uv - f32(k) * step, linear_sampler) * weights[k];
+        blur += linear_to_srgb_extended(frame_at(in.uv - f32(k) * step, linear_sampler)) * weights[k];
     }
     let grey = vec3<f32>(dot(blur, vec3<f32>(0.30, 0.59, 0.11)));
     let keep = textureSample(extra, linear_sampler, in.uv).a;
-    return out(mix(grey, blur, keep));
+    return out(srgb_to_linear_extended(mix(grey, blur, keep)));
 }
 
 // FadeDistortion (ApplicationTime): an edge ripple (fadeeffectmask's alpha falling to 0 at the corners) scrolling

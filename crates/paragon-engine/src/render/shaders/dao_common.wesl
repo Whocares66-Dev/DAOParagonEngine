@@ -78,22 +78,7 @@ fn vfx_output(rgb: vec3<f32>, alpha: f32) -> vec4<f32> {
     return vec4<f32>(srgb_to_linear_extended(colour), saturate(c.a));
 }
 
-// Converts a hardware *Srgb-sampled RGB value (IEC 61966-2-1 linear) into pure γ=2.2 working linear.
-fn iec_to_working_linear(c: vec3<f32>) -> vec3<f32> {
-    return srgb_to_linear_extended(iec_linear_to_srgb(c));
-}
-
-// Signed root-irradiance <-> working-linear (γ=2.2) transfers.
-// DAO's lightmapper and lighting rigs author lights, ambient, and SH probes as additive
-// root-irradiance amplitudes e = E^(1/2.2) (the domain baked into lightmaps before decoding).
-// Reconstructing composite incident irradiance E = decode(sum e_i) before linear HDR BRDF shading
-// gives multi-light figures and props radiometric parity with baked lightmaps while keeping
-// surface reflectance, specular, emissive, bloom, and AgX tonemapping in linear HDR.
-fn linear_to_authored_signed(c: vec3<f32>) -> vec3<f32> {
-    let mag = pow(max(abs(c), vec3<f32>(0.0)), vec3<f32>(INV_WORKING_GAMMA));
-    return select(sign(c) * mag, vec3<f32>(0.0), c == vec3<f32>(0.0));
-}
-
+// Signed root-irradiance -> working-linear (γ=2.2) transfer (used by `probe_irradiance`).
 fn authored_to_linear_signed(c: vec3<f32>) -> vec3<f32> {
     let mag = pow(max(abs(c), vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
     return select(sign(c) * mag, vec3<f32>(0.0), c == vec3<f32>(0.0));
@@ -117,18 +102,34 @@ fn authored_relief(relief: f32) -> f32 {
     return 1.0;
 }
 
-// The game blends fog in sRGB. The transfer keeps values above white through the blend.
-fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
-    let fog_t = 1.0 - kept;
-    return srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), linear_to_srgb_extended(fog), fog_t));
+// Blends a working-linear HDR colour toward an authored γ=2.2 target in authored space,
+// preserving HDR headroom above white through the blend.
+fn mix_toward_authored(colour_lin: vec3<f32>, target_auth: vec3<f32>, t: f32) -> vec3<f32> {
+    return srgb_to_linear_extended(mix(linear_to_srgb_extended(colour_lin), target_auth, t));
+}
+
+// The game blends fog in authored γ=2.2 space. The transfer keeps values above white through the blend.
+fn mix_hdr_fog(colour: vec3<f32>, fog_auth: vec3<f32>, kept: f32) -> vec3<f32> {
+    return mix_toward_authored(colour, fog_auth, 1.0 - kept);
 }
 
 // A scene's fog, a row of the shared buffer the level's families bind (render/material/scene_fog.rs): mml_vFogParams,
-// the colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog.
+// the authored colour with the intensity squared in w, then x one less the cap and y 1 where the scene has fog.
 struct SceneFog {
     colour: vec4<f32>,
     params: vec4<f32>,
 };
+
+// Applies scene fog directly in authored γ=2.2 space (zero pow() calls), clamping below zero
+// to match linear_to_srgb_extended before blending toward fog.colour.rgb.
+fn fog_authored(colour_auth: vec3<f32>, to_eye: vec3<f32>, fog: SceneFog) -> vec3<f32> {
+    if (fog.params.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * fog.colour.w), 1.0), fog.params.x);
+        return mix(fog.colour.rgb, max(colour_auth, vec3<f32>(0.0)), kept);
+    }
+    return colour_auth;
+}
 
 fn apply_scene_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog: SceneFog) -> vec3<f32> {
     return apply_fog(colour, to_eye, fog.colour, fog.params);
@@ -188,15 +189,10 @@ fn frame_colour(colour: vec3<f32>) -> vec3<f32> {
     return max(colour, vec3<f32>(0.0));
 }
 
-fn tint_divide(colour: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
-    // `tint` is authored sRGB (`mml_vTintColor` / `SetGlow` / room darkness). In DX9 gamma space,
-    // `out = colour / (1 - tint.rgb) * (1 - tint.a)`; decode both factors into pure γ=2.2 working
-    // linear so hover glows, authored tints, and room fades match vanilla identically.
-    let divisor_srgb = vec3<f32>(1.0) - tint.rgb;
-    let safe_srgb = select(divisor_srgb, vec3<f32>(0.0001), abs(divisor_srgb) < vec3<f32>(0.0001));
-    let safe_divisor = authored_to_linear_signed(safe_srgb);
-    let kept_alpha = srgb_to_linear_extended(vec3<f32>(1.0 - tint.a)).x;
-    return frame_colour(colour / safe_divisor) * kept_alpha;
+// Applies CPU-precomputed working-linear `tint_divide` factors (`frame_space::tint_divide_factors`):
+// `factors.rgb = 1 / authored_to_linear_signed(safe(1 - tint.rgb))`, `factors.a = max(1 - tint.a, 0)^2.2`.
+fn tint_divide(colour: vec3<f32>, factors: vec4<f32>) -> vec3<f32> {
+    return frame_colour(colour * factors.rgb) * factors.a;
 }
 
 // Bevy world axes to the original game's axes.
@@ -453,12 +449,14 @@ fn dao_terrain_detail(world_xz: vec2<f32>, dist: f32) -> vec4<f32> {
 // 4-tap cubic B-spline lightmap tap coordinates and axis blend weights (Sigg & Hadwiger 2005).
 // Strictly non-negative weights (zero ringing / zero overshoot), clamped half a texel inside
 // `[offset, offset + scale]` so lightmap atlas sub-charts never bleed across chart borders.
+@if(ENHANCED_RELIEF)
 struct DaoBicubicTaps {
     uv0: vec2<f32>,
     uv1: vec2<f32>,
     weight0: vec2<f32>,
 };
 
+@if(ENHANCED_RELIEF)
 fn dao_bicubic_lightmap_taps(
     uv: vec2<f32>,
     tex_size: vec2<f32>,
@@ -491,6 +489,36 @@ fn dao_bicubic_lightmap_taps(
     let uv0 = clamp((base + h0) * inv_size, clamp_min, clamp_max);
     let uv1 = clamp((base + h1) * inv_size, clamp_min, clamp_max);
     return DaoBicubicTaps(uv0, uv1, g0);
+}
+
+// Under `ENHANCED_RELIEF`, 4-tap cubic B-spline lightmap fetch clamped inside `offset_scale` with
+// continuous UV derivatives; otherwise vanilla single-tap bilinear sampling (`terrain1.psh:261`,
+// `static1.psh:278`) so 1-texel baked shadows keep full authored depth.
+@if(ENHANCED_RELIEF)
+fn dao_sample_lightmap(
+    tex: texture_2d<f32>,
+    samp: sampler,
+    uv: vec2<f32>,
+    offset_scale: vec4<f32>,
+) -> vec4<f32> {
+    let ddx_lm = dpdx(uv);
+    let ddy_lm = dpdy(uv);
+    let tex_size = vec2<f32>(textureDimensions(tex));
+    let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+    let s00 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s10 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s01 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+    let s11 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+    return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+}
+@else
+fn dao_sample_lightmap(
+    tex: texture_2d<f32>,
+    samp: sampler,
+    uv: vec2<f32>,
+    offset_scale: vec4<f32>,
+) -> vec4<f32> {
+    return textureSample(tex, samp, uv);
 }
 
 // Fade distance (metres) for universal soft-particle / soft-mesh depth fading on non-_DBA

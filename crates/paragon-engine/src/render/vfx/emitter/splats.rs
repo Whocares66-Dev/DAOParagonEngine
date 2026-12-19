@@ -4,7 +4,6 @@
 
 use super::{clear_vec2, clear_vec3, clear_vec4};
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::{Indices, MeshVertexAttribute, VertexAttributeValues};
@@ -41,8 +40,8 @@ impl Default for SplatScratch {
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the
-/// frame the record's, the colour [`fill_splats`]' bytes (out of 255, decoded from sRGB to linear for the HDR VFX
-/// shader). With no splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer
+/// frame the record's, the colour [`fill_splats`]' bytes (out of 255, in authored space for the VFX shader). With no
+/// splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer
 /// while the splats keep their count (`render::dynamic_mesh`, #400). Returns the splats' bounding box when drawn so
 /// transparent sorting uses the splats' world centre rather than the level origin.
 pub(crate) fn draw_splats(
@@ -71,8 +70,7 @@ pub(crate) fn draw_splats(
     let colours = clear_vec4(&mut colours_attr.1);
     colours.reserve(raw_colours.len());
     for c in raw_colours {
-        let authored = Vec4::from_array(c.map(|x| f32::from(x) / f32::from(u8::MAX)));
-        colours.push(srgb_to_linear_rgba(authored).to_array());
+        colours.push(c.map(|x| f32::from(x) / f32::from(u8::MAX)));
     }
     positions.reserve(colours.len());
     frames.reserve(colours.len());
@@ -253,12 +251,12 @@ mod tests {
     }
 
     /// FillSplats 0x00540090: the vertex's colour is the splat's bytes (0.5, 0.25, 0.75 cut to 127, 63, 191) out
-    /// of 255, decoded from sRGB to linear for the HDR VFX shader.
+    /// of 255 in authored space for the VFX shader.
     #[test]
     fn a_vertex_keeps_its_splats_red_green_and_blue() {
         let emitter = splat_emitter(vec![key(0.0, [0.5, 0.25, 0.75, 1.0])]);
         let (_, colours) = drawn(&emitter, vec![record(0.0, 0.0, [1.0, 0.0, 1.0, 0.0])]);
-        let expected = srgb_to_linear_rgba(Vec4::new(byte(127), byte(63), byte(191), 1.0)).truncate();
+        let expected = Vec3::new(byte(127), byte(63), byte(191));
         for c in colours {
             assert!(Vec3::from_slice(&c[..3]).abs_diff_eq(expected, 1e-6));
         }
@@ -284,7 +282,7 @@ mod tests {
         for c in &colours[..4] {
             assert_eq!(*c, [0.0, 0.0, 0.0, 1.0]);
         }
-        let mid = srgb_to_linear_rgba(Vec4::new(byte(127), byte(127), byte(127), 1.0));
+        let mid = Vec4::new(byte(127), byte(127), byte(127), 1.0);
         for c in &colours[4..] {
             assert!(Vec4::from_array(*c).abs_diff_eq(mid, 1e-6));
         }

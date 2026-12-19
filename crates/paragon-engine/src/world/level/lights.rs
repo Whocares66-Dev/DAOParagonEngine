@@ -81,8 +81,32 @@ impl LevelLights {
         Self::of_room_lights(Vec::new(), Vec::new(), [], ambients, detail)
     }
 
+    /// A test level with explicit layout sun, light subsets, and room ambient lights.
+    #[cfg(test)]
+    pub(crate) fn of_sun_subsets(
+        layout: SceneLayout,
+        subsets: Vec<Vec<i32>>,
+        ambients: &[(Vec3, Option<i32>)],
+        detail: i32,
+    ) -> Self {
+        Self::of_scene(layout, subsets, Vec::new(), Vec::new(), [], ambients, detail)
+    }
+
     #[cfg(test)]
     fn of_room_lights(
+        lamps: Vec<LevelLamp>,
+        fills: Vec<LevelLamp>,
+        probes: impl IntoIterator<Item = (Vec3, [f32; 48])>,
+        ambients: &[(Vec3, Option<i32>)],
+        detail: i32,
+    ) -> Self {
+        Self::of_scene(SceneLayout::None, Vec::new(), lamps, fills, probes, ambients, detail)
+    }
+
+    #[cfg(test)]
+    fn of_scene(
+        layout: SceneLayout,
+        subsets: Vec<Vec<i32>>,
         lamps: Vec<LevelLamp>,
         fills: Vec<LevelLamp>,
         probes: impl IntoIterator<Item = (Vec3, [f32; 48])>,
@@ -107,7 +131,7 @@ impl LevelLights {
         };
         Self {
             id: LightSceneId::new(),
-            scene: SceneLights::new(detail, SceneLayout::None, Vec::new(), rooms),
+            scene: SceneLights::new(detail, layout, subsets, rooms),
             lamps,
             probes,
             fills,
@@ -147,6 +171,7 @@ impl LevelLights {
             ambient,
             probe,
             owner_prop: false,
+            sun_scale: 1.0,
         }
     }
 
@@ -155,19 +180,12 @@ impl LevelLights {
     /// its place raised by its height; the callers give a metre above the place.
     ///
     /// `prop` is given for a model whose Object has the prop flag ([`ObjectLighting::owner_prop`]): `ChooseLightsOf`
-    /// (0x004654E0) then has `ChooseForLevel` (0x00464310) choose the ambient group too, and the object's ambient is
-    /// that group's light in place of `ambient`.
-    ///
-    /// Left: the model's light subset, which `ChooseForLevel` takes for such an Object alone (`LightSubsetOf`
-    /// 0x004622C0): `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model the light subset
-    /// of the walk grid's cell under the placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's
-    /// `WalkGrid::light_subset`; -1 with no area or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500)
-    /// writes into each mesh. The choice reads it for two things. One is the static group's lamps that can be
-    /// occluded, of which a level has none here ([`LevelLamp::node`]). The other is the state's share of the sun
-    /// (`SetSunOf` 0x00462470, a tenth where the subset does not let the sun in), which a static material cannot
-    /// take: it holds the whole sun for every object drawn with it (surface_materials/static_surface.rs). So no
-    /// subset is given to the choice ([`SceneLights::level_choice_with_subset`] answers the share for one), and a prop
-    /// under a roof is drawn in the full sun.
+    /// (0x004654E0) then sets both `chooseAmbient` and `useSubset` for `ChooseForLevel` (0x00464310), so the object's
+    /// ambient is the ambient group's light in place of `ambient`, and `subset` — the walk-grid cell's light subset
+    /// from `CCPlaceable::AddToScene` (0x0074F7A0, `Pathfinding::World::GetCellData` 0x00A46870, core's
+    /// `WalkGrid::light_subset`; `None` / `-1` with no area or walk grid) — feeds `SetSunOf` (0x00462470), scaling
+    /// `ObjectLighting::sun_scale` to `SHADED_SUN` (`0.1`) where the subset occludes the sun, which static materials
+    /// apply to their sun uniform (`surface_materials/static_surface.rs`).
     pub(super) fn for_object(
         &self,
         centre: Vec3,
@@ -175,6 +193,7 @@ impl LevelLights {
         ambient: Vec3,
         rooms: Option<(i32, i32)>,
         prop: Option<PropLight>,
+        subset: Option<usize>,
     ) -> ObjectLighting {
         let (room, second_room) = match rooms {
             Some((a, b)) if a >= 0 && b >= 0 && a != b => (Some(a), Some(b)),
@@ -191,13 +210,14 @@ impl LevelLights {
             kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
             owner_prop,
         };
-        let choice = self.scene.level_choice_with_second_room(body, second_room);
+        let (choice, sun_scale) = self.scene.level_choice_with_subset(body, second_room, subset);
         ObjectLighting {
             lamps: choice.lamps,
             figure_roles: Vec::new(),
             ambient: prop.map_or(ambient, |prop| prop.ambient.unwrap_or(choice.ambient)),
             probe: choice.probe,
             owner_prop,
+            sun_scale,
         }
     }
 }
@@ -209,8 +229,8 @@ pub(super) struct PropLight {
     pub(super) ambient: Option<Vec3>,
 }
 
-/// A renderable's layout lamp indices, ambient colour and probe.
-#[derive(Clone, Default)]
+/// A renderable's layout lamp indices, ambient colour, probe, and per-object sun share.
+#[derive(Clone)]
 pub(super) struct ObjectLighting {
     pub(super) lamps: Vec<usize>,
     /// Per-lamp base-vs-extra split for figure materials (`for_figure`); empty for static level meshes.
@@ -223,6 +243,22 @@ pub(super) struct ObjectLighting {
     /// semantics have. A static shader's `ambient` is the area's only where this is set, for every mesh of the model:
     /// [`super::loader::DrawModel::owner_prop`], set by the model's spawn.
     pub(super) owner_prop: bool,
+    /// Per-object sun share (`LightManagerDefault::SetSunOf` 0x00462470): `1.0` in open sun or on non-prop meshes,
+    /// `SHADED_SUN` (`0.1`) for a prop whose walk-grid cell's light subset occludes the sun.
+    pub(super) sun_scale: f32,
+}
+
+impl Default for ObjectLighting {
+    fn default() -> Self {
+        Self {
+            lamps: Vec::new(),
+            figure_roles: Vec::new(),
+            ambient: Vec3::ZERO,
+            probe: None,
+            owner_prop: false,
+            sun_scale: 1.0,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -278,6 +314,7 @@ mod lamp_tests {
             ambient: Vec3::ZERO,
             probe,
             owner_prop: false,
+            sun_scale: 1.0,
         };
         let mut params = DaoCharacterParams::default();
         set_character_lamps(&mut params, &lamps, &lighting);
@@ -311,19 +348,77 @@ mod lamp_tests {
         let lights = LevelLights::of_ambients(&[(dim, Some(1)), (bright, Some(7))], 3);
         let area = Vec3::splat(0.25);
         // Its two rooms given, so no room is asked of the level's ground.
-        let lit = |prop| lights.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), prop);
+        let lit = |prop| lights.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), prop, None);
 
         let plain = lit(None);
-        assert_eq!((plain.ambient, plain.owner_prop), (area, false));
+        assert_eq!((plain.ambient, plain.owner_prop, plain.sun_scale), (area, false, 1.0));
         let prop = lit(Some(PropLight::default()));
-        assert_eq!((prop.ambient, prop.owner_prop), (bright, true));
+        assert_eq!((prop.ambient, prop.owner_prop, prop.sun_scale), (bright, true, 1.0));
         let overridden = lit(Some(PropLight { ambient: Some(area) }));
-        assert_eq!((overridden.ambient, overridden.owner_prop), (area, true));
+        assert_eq!(
+            (overridden.ambient, overridden.owner_prop, overridden.sun_scale),
+            (area, true, 1.0)
+        );
 
         // A level with no ambient light leaves a prop's group empty: no ambient at all.
         let dark = LevelLights::of_ambients(&[], 3);
-        let unlit = dark.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), Some(PropLight::default()));
-        assert_eq!((unlit.ambient, unlit.owner_prop), (Vec3::ZERO, true));
+        let unlit = dark.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), Some(PropLight::default()), None);
+        assert_eq!(
+            (unlit.ambient, unlit.owner_prop, unlit.sun_scale),
+            (Vec3::ZERO, true, 1.0)
+        );
+    }
+
+    /// `LightManagerDefault::ChooseLightsOf` (0x004654E0) sets `useSubset = true` only for an Object flagged
+    /// `0x10000` (prop), and `SetSunOf` (0x00462470) scales sun to `SHADED_SUN` (`0.1`) when `sunOccludable` is true
+    /// and the subset is empty or does not begin with `-1`. A non-prop or an unoccluded / no-subset prop keeps `1.0`.
+    #[test]
+    fn set_sun_of_0x00462470_occludes_only_props_on_shaded_walk_grid_subsets() {
+        use super::{LevelLights, PropLight};
+        use paragon_core::rendering::lights::manager::SHADED_SUN;
+        use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+        let layout = SceneLayout::Terrain(LayoutSun {
+            direction: paragon_core::math::Vec3::new(0.0, 0.0, -1.0),
+            level_colour: [1.0, 1.0, 1.0, 1.0],
+            figure_colour: [1.0, 1.0, 1.0, 1.0],
+            occludable: true,
+        });
+        // Subset 0 = shaded under roof (does not begin with -1); subset 1 = open sun (begins with -1).
+        let lights = LevelLights::of_sun_subsets(layout, vec![vec![], vec![-1]], &[], 3);
+
+        let shaded_prop = lights.for_object(
+            Vec3::ZERO,
+            1.5,
+            Vec3::ZERO,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            Some(0),
+        );
+        assert_eq!(shaded_prop.sun_scale, SHADED_SUN);
+
+        let sunlit_prop = lights.for_object(
+            Vec3::ZERO,
+            1.5,
+            Vec3::ZERO,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            Some(1),
+        );
+        assert_eq!(sunlit_prop.sun_scale, 1.0);
+
+        let off_grid_prop = lights.for_object(
+            Vec3::ZERO,
+            1.5,
+            Vec3::ZERO,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            None,
+        );
+        assert_eq!(off_grid_prop.sun_scale, 1.0);
+
+        let non_prop_on_shaded = lights.for_object(Vec3::ZERO, 1.5, Vec3::ZERO, Some((1, 2)), None, Some(0));
+        assert_eq!(non_prop_on_shaded.sun_scale, 1.0);
     }
 
     /// `Instantiate` (0x0055FAC0) gives the node the blueprint's colour (`SetColor`, 0x0055FB0C), radius (0x0055FB11),

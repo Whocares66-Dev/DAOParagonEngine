@@ -54,6 +54,7 @@ fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<
         },
         probe,
         owner_prop,
+        sun_scale: 1.0,
     }
 }
 

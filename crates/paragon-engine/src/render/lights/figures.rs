@@ -2,7 +2,7 @@
 
 use super::{FigureLit, detail_ambient, figure_light_colour, light_colour};
 use crate::creature::figure::FigureOf;
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::sanitize_authored_rgb;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
 use crate::render::material::static_mesh::{DaoStatic, SceneLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla, material_handles};
@@ -603,7 +603,7 @@ pub(super) fn fill_figures(
         compute_chunk(&visible.bodies, slots);
     }
 
-    let figure_ambient = srgb_to_linear_rgb(detail_ambient(scene.manager.graphics_detail())).extend(AMBIENT_W);
+    let figure_ambient = sanitize_authored_rgb(detail_ambient(scene.manager.graphics_detail())).extend(AMBIENT_W);
     for (figure, slot) in visible.bodies.iter().zip(slots.iter()) {
         if slot.needs_state {
             commands.entity(figure.object).insert(slot.state);

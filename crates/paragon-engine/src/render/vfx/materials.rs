@@ -7,6 +7,8 @@ mod mesh;
 mod sprite;
 mod textures;
 
+pub(crate) use mesh::is_vfx_mesh_shader;
+
 #[cfg(test)]
 mod tests;
 
@@ -89,4 +91,10 @@ pub(crate) struct VfxAssets<'w> {
     images: ResMut<'w, Assets<Image>>,
     pub(crate) meshes: ResMut<'w, Assets<Mesh>>,
     pub(crate) settings: Option<Res<'w, crate::settings::Settings>>,
+    statics: Option<ResMut<'w, Assets<crate::render::material::static_mesh::DaoStatic>>>,
+    characters: Option<ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>>,
+    standard: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    defaults: Option<Res<'w, crate::render::material::DefaultTextures>>,
+    area_light: Option<Res<'w, crate::render::render_path::AreaLight>>,
+    area_look: Option<Res<'w, crate::render::render_path::AreaLook>>,
 }

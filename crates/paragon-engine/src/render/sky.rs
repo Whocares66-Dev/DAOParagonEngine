@@ -2,7 +2,7 @@
 //! (`shaders/dao_sky.wesl`, material.rs's DaoSky) and kept about the eye as Sky.vsh puts it, at
 //! the camera's place, very large.
 
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::sanitize_fog_rgb;
 use crate::render::material::sky::{DaoClouds, DaoCloudsParams, DaoSky, DaoSkyParams, clouds_params, sky_params};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
@@ -31,10 +31,10 @@ pub(crate) fn room_sky_fade_out(is_room_level: bool, split_blend: f32) -> f32 {
 
 /// Builds sky and cloud uniforms for the linear HDR pipeline.
 ///
-/// `AtmoFogColor` is decoded to working linear so it matches runtime `SetFogOverride` and `SCENE_FOG`,
-/// while `AtmoSunColor` and `CloudColor` stay in authored DX9 gamma space so `dao_sky.wesl`,
-/// `dao_clouds.wesl`, and `dao_water.wesl` evaluate their non-linear Rayleigh/Mie scattering and cloud
-/// extinction formulas in the authored space before decoding once into working linear HDR.
+/// `AtmoFogColor`, `AtmoSunColor`, and `CloudColor` all stay in authored DX9 gamma space (with
+/// `AtmoFogColor` sanitized and clamped >= 0 to match `SCENE_FOG` and `SetFogOverride`), so
+/// `dao_sky.wesl`, `dao_clouds.wesl`, and `dao_water.wesl` evaluate Rayleigh/Mie scattering,
+/// cloud extinction, and horizon fog in authored space before decoding once into working linear HDR.
 pub(crate) fn atmosphere_uniforms(
     value: &dyn Fn(&str) -> Option<Vec<f32>>,
     sun: Vec3,
@@ -45,7 +45,7 @@ pub(crate) fn atmosphere_uniforms(
         if name == "AtmoFogColor"
             && let Some(rgb) = values.first_chunk_mut::<3>()
         {
-            *rgb = srgb_to_linear_rgb(Vec3::from_array(*rgb)).to_array();
+            *rgb = sanitize_fog_rgb(Vec3::from_array(*rgb)).to_array();
         }
         Some(values)
     };
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn sky_sun_and_cloud_stay_authored_while_fog_is_decoded() {
+    fn sky_sun_cloud_and_fog_stay_authored() {
         let authored = Vec3::new(0.6, 0.43, 0.4);
         let fog = Vec3::new(0.02, 0.02, 0.07);
         let value = |name: &str| match name {
@@ -201,7 +201,7 @@ mod tests {
         let (hdr, hdr_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true);
         let sun = |sky: DaoSkyParams| Vec3::new(sky.params[1].w, sky.params[2].w, sky.params[3].w);
         assert_eq!(sun(hdr), authored * 0.5);
-        assert_eq!(hdr.fog_colour, srgb_to_linear_rgb(fog).extend(1.0));
+        assert_eq!(hdr.fog_colour, fog.extend(1.0));
         assert_eq!(hdr_clouds.unwrap().cloud[1], authored.extend(0.5));
     }
 

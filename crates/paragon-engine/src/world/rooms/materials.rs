@@ -372,7 +372,7 @@ mod tests {
         );
         let row = app.world().resource::<StaticInstances>().row_bytes(tag);
         let alpha = f32::from_ne_bytes(row[236..240].try_into().unwrap());
-        assert_eq!(alpha, 0.5);
+        assert!((alpha - crate::render::frame_space::tint_divide_alpha_factor(0.5)).abs() < 1e-6);
         assert!(
             matches!(&app.world().get::<PathMaterials>(hidden_entity).unwrap().vanilla, Vanilla::Standard(h) if *h == hidden_std),
             "hidden room (darkness == 1.0) must not clone StandardMaterial"

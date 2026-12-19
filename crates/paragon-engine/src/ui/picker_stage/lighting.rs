@@ -99,8 +99,7 @@ pub(super) fn lighting(
     let hovered = tree
         .as_deref()
         .and_then(|t| t.lock().picker.as_ref().and_then(|p| p.over.as_ref().map(|o| o.0)));
-    // StageSet supplies ambient and fills through uniform_rgb, and fog through area_look.
-    // Both paths decode into linear light at load time, so only the authored entry tint needs decoding here.
+    // StageSet supplies ambient, fills, and fog in sanitized authored RGB (matching the shader ABI).
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
         *slot = *light;

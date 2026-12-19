@@ -32,7 +32,7 @@ mod prepared;
 pub(crate) mod redraw;
 #[cfg(feature = "gui")]
 pub(crate) mod stage_set;
-mod surface_materials;
+pub(crate) mod surface_materials;
 
 pub(crate) use area_contents::spawn_area;
 #[cfg(test)]

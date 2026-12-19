@@ -634,7 +634,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         1,
         TextureDimension::D2,
         &[128, 128, 128, 255],
-        TextureFormat::Rgba8UnormSrgb,
+        TextureFormat::Rgba8Unorm,
     ));
     let mut one = |rgba: [u8; 4]| images.add(filled(1, TextureDimension::D2, &rgba, TextureFormat::Rgba8Unorm));
     commands.insert_resource(DefaultTextures {
@@ -743,7 +743,7 @@ fn fragment() -> @location(0) vec4<f32> {
     let lit: Lit = blinn_phong_light(n, n, n, vec3<f32>(1.0), exp_calmed + PI);
     let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0)) * relief;
     let diffuse = lit.diffuse * half_lambert_squared(1.0) * lamp_falloff(n, 2.0);
-    let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(0.0));
+    let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(1.0));
     let fog = SceneFog(vec4<f32>(0.0), vec4<f32>(0.0));
     let colour = apply_scene_fog(apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0)), game_axes(n), fog);
     if (alpha_test_discard(1.0, vec4<f32>(33.0, 0.0, 1.0, 0.0))) { discard; }

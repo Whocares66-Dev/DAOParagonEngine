@@ -12,7 +12,7 @@
 //!    buffer evaluated per-pixel across static meshes, terrain, and trees;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
-use crate::render::frame_space::{chroma_preserving_linear, srgb_to_linear_rgb};
+use crate::render::frame_space::{chroma_preserving_linear, sanitize_authored_rgb};
 use crate::vector::ToCore;
 use crate::world::level::lights::{FigureLightRole, LevelLights};
 use bevy::prelude::*;
@@ -89,15 +89,15 @@ pub(crate) fn soft_compress_authored(rgb: Vec3, knee: f32, ceiling: f32) -> Vec3
     clean * (eff_peak / peak)
 }
 
-/// Encodes a figure-domain point light into `(linear_rgb, mode)` where `w = 0.0` marks a vanilla
-/// top-3 `FigureStatic` base authored light and `w = 1.0` marks a linear-accumulated extra or
-/// dynamic light.
+/// Encodes a figure-domain point light into `(rgb, mode)` where `w = 0.0` marks a vanilla
+/// top-3 `FigureStatic` base authored light (stored directly in sanitized authored RGB) and
+/// `w = 1.0` marks a linear-accumulated extra or dynamic light (`chroma_preserving_linear`).
 pub(crate) fn figure_light_colour(rgb: Vec3, factor: f32, role: FigureLightRole) -> Vec4 {
     let scaled = rgb * factor;
     match role {
         FigureLightRole::BaseAuthored => {
             let compressed = soft_compress_authored(scaled, FIGURE_BASE_KNEE, FIGURE_BASE_CEILING);
-            srgb_to_linear_rgb(compressed).extend(0.0)
+            sanitize_authored_rgb(compressed).extend(0.0)
         }
         FigureLightRole::LinearExtra => {
             let compressed = soft_compress_authored(scaled, FIGURE_EXTRA_KNEE, FIGURE_EXTRA_CEILING);
@@ -106,10 +106,11 @@ pub(crate) fn figure_light_colour(rgb: Vec3, factor: f32, role: FigureLightRole)
     }
 }
 
-/// Decodes a light register after applying DAO's authored scalars (`flicker * intensity * weight`
-/// or `sun_share`) in authored space (`LightState::Fill` 0x0046B504), preserving sign and alpha.
+/// Scales an authored light register by DAO's authored scalars (`flicker * intensity * weight`
+/// or `sun_share`) in authored space (`LightState::Fill` 0x0046B504), sanitizing RGB while
+/// preserving sign and alpha.
 fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
-    srgb_to_linear_rgb(rgba.truncate() * factor).extend(rgba.w)
+    sanitize_authored_rgb(rgba.truncate() * factor).extend(rgba.w)
 }
 
 /// Low-detail (`GraphicsDetailLevel == 0`) authored ambient floor (`0.2` RGB) added to every lit surface's

@@ -11,6 +11,7 @@
 //! about one a second (#597). The rows here are written in place, as the character lights are (`lights.rs`), and no
 //! material is touched.
 
+use crate::render::frame_space::sanitize_fog_rgb;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
@@ -47,9 +48,9 @@ impl FogScene {
     }
 }
 
-/// A scene's fog as the level's shaders take it (mml_vFogParams): `colour` is RGB plus air fog intensity squared in w;
-/// `params` is x one less the cap, y 1 where air fog is active, z the live camera `SplitBlend` (`g_vCameraPosition.w`,
-/// `Renderer::ApplyCamera` 0x004597D0), and w unused.
+/// A scene's fog as the level's shaders take it (mml_vFogParams): `colour` is sanitized non-negative authored RGB
+/// plus air fog intensity squared in w; `params` is x one less the cap, y 1 where air fog is active, z the live
+/// camera `SplitBlend` (`g_vCameraPosition.w`, `Renderer::ApplyCamera` 0x004597D0), and w unused.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneFogRow {
     pub colour: Vec4,
@@ -59,13 +60,13 @@ pub struct SceneFogRow {
 impl SceneFogRow {
     const BYTES: usize = 32;
 
-    /// A scene's fog: its colour, intensity and cap (`AreaLook::fog`), none where it has no fog.
+    /// A scene's fog: its authored colour (clamped >= 0), intensity and cap (`AreaLook::fog`), none where it has no fog.
     pub fn of(fog: Option<(Vec3, f32, f32)>) -> Self {
         let Some((colour, intensity, cap)) = fog else {
             return Self::default();
         };
         Self {
-            colour: colour.extend(intensity * intensity),
+            colour: sanitize_fog_rgb(colour).extend(intensity * intensity),
             params: Vec4::new(1.0 - cap, 1.0, 0.0, 0.0),
         }
     }
@@ -76,7 +77,7 @@ impl SceneFogRow {
     pub fn for_level(fog: Option<(Vec3, f32, f32)>, fallback_colour: Vec3, split_blend: f32) -> Self {
         let mut row = Self::of(fog);
         if fog.is_none() {
-            row.colour = fallback_colour.extend(0.0);
+            row.colour = sanitize_fog_rgb(fallback_colour).extend(0.0);
         }
         row.params.z = split_blend;
         row

@@ -2,7 +2,7 @@
 
 use super::lifetime::step_effect;
 use super::{VisualEffect, end, object_delta};
-use crate::render::frame_space::srgb_to_linear_rgba;
+use crate::render::frame_space::sanitize_authored_rgba;
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::WHITE;
 use bevy::platform::collections::HashMap;
@@ -57,7 +57,7 @@ fn drive_material_colour(
     drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
     materials: &mut ResMut<Assets<DaoVfxMesh>>,
 ) -> bool {
-    let colour = srgb_to_linear_rgba(Vec4::from_array(value));
+    let colour = sanitize_authored_rgba(Vec4::from_array(value));
     let colour_bits = colour.to_array().map(f32::to_bits);
     let mut bound = false;
     for node in nodes.iter_mut().filter(|n| n.item == item) {
@@ -529,7 +529,7 @@ pub(super) fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> 
             .meshes
             .iter()
             .find(|m| m.item == item)
-            .and_then(|m| m.material_colour)
+            .and_then(super::super::asset::EffectMesh::material_colour)
             .unwrap_or(WHITE),
         // An emitter's value as its blueprint gives it (`LoadLiveParametersFromBlueprint` 0x0053EEB0).
         parameter => effect.asset.emitter(item).map_or([0.0; 4], |e| {

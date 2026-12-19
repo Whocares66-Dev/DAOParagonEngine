@@ -166,9 +166,13 @@ fn emitter_of(
 ) -> Emitter {
     let attachment = is_physics_object_spawn_emitter
         .then(|| {
+            // `Object::BindEmittersToPhysics` (0x0054DD80) binds rules of kinds 1 (all shapes), 2 (by node),
+            // 3 (by shape), and 4 (followed actor). Prefer kind 1/4 when present, falling back to kind 2/3 so
+            // emitters authored with only node/shape rules still enter `BoundShape::bind_emitters_to_physics`.
             attachments
                 .iter()
                 .find(|a| a.kind == 1 || a.kind == 4)
+                .or_else(|| attachments.iter().find(|a| a.kind == 2 || a.kind == 3))
                 .map(|a| Attachment {
                     kind: a.kind,
                     surface: a.spawn_on_surface,
@@ -321,6 +325,44 @@ mod tests {
             Some(Attachment {
                 kind: 1,
                 surface: true,
+                use_normal: true,
+            })
+        );
+
+        // Kind 2/3 only (no kind 1/4 rule): falls back to the first kind 2 or 3 rule.
+        let by_node_or_shape = vec![rule(2, "HeadBone", true, false), rule(3, "BladeShape", false, true)];
+        let fallback_node = item_of(fmt_effect::Item {
+            emitter: Some(fmt_effect::Emitter {
+                is_physics_object_spawn_emitter: true,
+                attachments: by_node_or_shape.clone(),
+                ..fmt_effect::Emitter::default()
+            }),
+            ..fmt_effect::Item::default()
+        });
+        assert_eq!(fallback_node.emitter_attachments, by_node_or_shape);
+        assert_eq!(
+            fallback_node.emitter.as_ref().unwrap().attachment,
+            Some(Attachment {
+                kind: 2,
+                surface: true,
+                use_normal: false,
+            })
+        );
+
+        let by_shape_only = vec![rule(0, "", false, false), rule(3, "BladeShape", false, true)];
+        let fallback_shape = item_of(fmt_effect::Item {
+            emitter: Some(fmt_effect::Emitter {
+                is_physics_object_spawn_emitter: true,
+                attachments: by_shape_only,
+                ..fmt_effect::Emitter::default()
+            }),
+            ..fmt_effect::Item::default()
+        });
+        assert_eq!(
+            fallback_shape.emitter.as_ref().unwrap().attachment,
+            Some(Attachment {
+                kind: 3,
+                surface: false,
                 use_normal: true,
             })
         );

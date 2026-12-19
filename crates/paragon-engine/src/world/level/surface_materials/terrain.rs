@@ -1,5 +1,5 @@
 use super::{parameter_vectors, sun_uniforms};
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::sanitize_authored_rgb;
 use crate::render::material::vector;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
@@ -62,7 +62,7 @@ impl Loader<'_> {
         let mut params = crate::render::material::terrain::DaoTerrainParams {
             lightmap_offset_scale: Vec4::from_array(place),
             // Terrain1.vsh's COLOR is g_vLightParams[4] (`detail_ambient` at Low detail) + mml_vTintAddValue.
-            ambient: srgb_to_linear_rgb(tint_add.truncate() + detail_base).extend(1.0),
+            ambient: sanitize_authored_rgb(tint_add.truncate() + detail_base).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             // Keep `mml_vSpecularColor` in sanitized authored space (blended and applied before
             // `srgb_to_linear_extended` in `dao_terrain.wesl`, matching DX9 Terrain1.psh).
@@ -140,7 +140,7 @@ impl Loader<'_> {
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, true, object.sampler("mml_tlightmap"))
+            self.image_or_none(&atlas, false, object.sampler("mml_tlightmap"))
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -148,7 +148,7 @@ impl Loader<'_> {
         let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
         let mut params = crate::render::material::terrain::DaoVistaParams {
             // Vista3.vsh's COLOR is g_vLightParams[4] (`detail_ambient` at Low detail) + mml_vTintAddValue.
-            ambient: srgb_to_linear_rgb(tint_add.truncate() + detail_base).extend(1.0),
+            ambient: sanitize_authored_rgb(tint_add.truncate() + detail_base).extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
                     .and_then(|v| v.trim().parse().ok())

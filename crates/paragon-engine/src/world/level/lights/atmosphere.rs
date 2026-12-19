@@ -1,4 +1,4 @@
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::{sanitize_authored_rgb, sanitize_fog_rgb};
 use crate::render::render_path::AreaLook;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
@@ -66,7 +66,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         terrain @ SceneLayout::Terrain(_) => {
             let got = sun_of(&terrain, STRAIGHT_DOWN);
             let direction = Vec3::from_array(got.direction.to_array());
-            let rgb = |c: [f32; 4]| srgb_to_linear_rgb(Vec4::from_array(c).truncate());
+            let rgb = |c: [f32; 4]| sanitize_authored_rgb(Vec4::from_array(c).truncate());
             (
                 Some((direction, rgb(got.level_colour))),
                 Some((direction, rgb(got.figure_colour))),
@@ -74,14 +74,14 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         }
         _ => (None, None),
     };
-    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in linear light.
+    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in sanitized authored space.
     let fog = match (
         live("AtmoFogColor").as_deref(),
         live("AtmoFogIntensity").as_deref(),
         live("AtmoFogCap"),
     ) {
         (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
-            srgb_to_linear_rgb(Vec3::new(*r, *g, *b)),
+            sanitize_fog_rgb(Vec3::new(*r, *g, *b)),
             *intensity,
             cap.as_deref().and_then(|c| c.first().copied()).unwrap_or(1.0),
         )),
@@ -180,7 +180,7 @@ mod live_atmosphere_tests {
     }
 
     #[test]
-    fn circle_tower_fog_decodes_only_rgb_in_hdr() {
+    fn circle_tower_fog_preserves_authored_rgb_and_squared_intensity() {
         let layout = LevelLayout {
             atmosphere: vec![
                 ("AtmoFogColor".to_owned(), vec![0.35, 0.25, 0.28]),
@@ -194,14 +194,14 @@ mod live_atmosphere_tests {
             params: hdr_fog,
             ..
         } = SceneFogRow::of(area_look_live(&layout, &[]).fog);
-        let expected_fog = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.35, 0.25, 0.28));
+        let expected_fog = Vec3::new(0.35, 0.25, 0.28);
         assert!(hdr.truncate().abs_diff_eq(expected_fog, 1e-6));
         assert_eq!(hdr.w, 0.25);
         assert_eq!(hdr_fog, Vec4::new(0.25, 1.0, 0.0, 0.0));
     }
 
     #[test]
-    fn level_and_figure_sun_uniforms_decode_their_own_colour() {
+    fn level_and_figure_sun_uniforms_keep_authored_colour() {
         let layout = LevelLayout {
             chunked: true,
             sun_direction: [0.0, 0.0, -1.0],
@@ -211,10 +211,10 @@ mod live_atmosphere_tests {
         };
         let hdr = area_look_live(&layout, &[]);
         let (_, colour) = sun_uniforms(hdr.sun).unwrap();
-        let expected_sun = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.5, 0.25, 2.0)).extend(1.0);
+        let expected_sun = Vec3::new(0.5, 0.25, 2.0).extend(1.0);
         assert!(colour.abs_diff_eq(expected_sun, 1e-5), "{colour:?}");
         let (_, figure) = sun_uniforms(hdr.sun_char).unwrap();
-        let expected_fig = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.25, 0.5, 1.0)).extend(1.0);
+        let expected_fig = Vec3::new(0.25, 0.5, 1.0).extend(1.0);
         assert!(figure.abs_diff_eq(expected_fig, 1e-6));
     }
 

@@ -42,7 +42,7 @@ struct GtaoUniform {
     // z: subtle indirect bounce composite gain
     // w: reserved
     lighting: vec4<f32>,
-    // xyz: level fog colour in working linear RGB; w: squared fog intensity (SceneFogRow::colour)
+    // xyz: level fog colour in authored γ=2.2 RGB; w: squared fog intensity (SceneFogRow::colour)
     fog_colour: vec4<f32>,
     // x: 1.0 - fog_cap; y: > 0.0 when level fog is active (SceneFogRow::params)
     fog_params: vec4<f32>,
@@ -539,7 +539,7 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // indirect bounce act only on the un-fogged surface radiance while the foreground fog veil
         // stays untouched (exact identity when `factor == 1.0` and `bounce == 0.0`).
         let c_srgb = linear_to_srgb_extended(base_rgb);
-        let veil_srgb = (1.0 - kept) * linear_to_srgb_extended(u.fog_colour.rgb);
+        let veil_srgb = (1.0 - kept) * u.fog_colour.rgb;
         let actual_veil = min(c_srgb, veil_srgb);
         let surf_srgb = (c_srgb - actual_veil) / kept;
         let surf_lin = srgb_to_linear_extended(surf_srgb);

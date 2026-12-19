@@ -1,15 +1,131 @@
 use super::sun_uniforms;
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::{sanitize_authored_rgb, sanitize_authored_scalar};
 use crate::render::material::{
+    DefaultTextures,
     static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
     vector,
 };
+use crate::render::render_path::AreaLook;
 use crate::world::level::lights::{ObjectLighting, draw_lamp};
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
 use paragon_core::rendering::material_instance::StaticShader;
+
+/// Effective sun share for a static material (`LightManagerDefault::SetSunOf` 0x00462470): normalized to `1.0` when
+/// the area has no outdoor sun so indoor materials never split their `StaticKey` cache.
+fn effective_sun_scale(look: &AreaLook, sun_scale: f32) -> f32 {
+    if look.outdoor_sun().is_some() {
+        sun_scale.max(0.0)
+    } else {
+        1.0
+    }
+}
+
+/// Outdoor sun uniforms scaled by `sun_scale` in authored DX9 gamma space (`SetSunOf` 0x00462470 scales RGB in gamma space).
+fn scaled_sun_uniforms(look: &AreaLook, sun_scale: f32) -> Option<(Vec4, Vec4)> {
+    let (direction, colour) = sun_uniforms(look.outdoor_sun())?;
+    let scale = sanitize_authored_scalar(sun_scale.max(0.0));
+    Some((
+        direction,
+        sanitize_authored_rgb(colour.truncate() * scale).extend(colour.w),
+    ))
+}
+
+/// Ambient term for a static/prop draw (`g_vLightParams[4]`): `detail_ambient` always, plus `area_ambient` only for an
+/// object flagged `0x10000` (`ObjectLighting::owner_prop` / `MaterialObject::is_prop`: `Prop.mat`), whatever the mesh's
+/// own shader; 0 on every other Static1 draw of the unmodified game (elgara-agent's tower and Redcliffe captures: a
+/// level's meshes carry no such flag), their lightmap and the lamps being all their light. Eluvian's frame_capture of
+/// Redcliffe's castle gate (`plc_portcullis_01`, `prop.mat`): `g_vLightParams[4] = (0.16, 0.2, 0.16)`, the level's
+/// commonest ambient.
+pub(super) fn static_ambient(detail: i32, owner_prop: bool, area_ambient: Vec3) -> Vec3 {
+    let detail_base = crate::render::lights::detail_ambient(detail);
+    detail_base + if owner_prop { area_ambient } else { Vec3::ZERO }
+}
+
+/// Uniform block for a [`DaoStatic`] draw from a resolved [`MaterialObject`], shared by [`Loader::static_material`]
+/// and standalone surface-material callers (`EffectMeshMode::All`).
+pub(super) fn build_static_params(
+    object: &MaterialObject,
+    shader: StaticShader,
+    ambient: Vec3,
+    look: &AreaLook,
+    sun_scale: f32,
+) -> DaoStaticParams {
+    let mut params = DaoStaticParams {
+        ambient: sanitize_authored_rgb(ambient).extend(1.0),
+        ..default()
+    };
+    let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
+    if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
+        // Kept authored sRGB to match `render::glow` and `dao_common.wesl::tint_divide`.
+        params.tint = tint;
+    }
+    if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
+        params.falloff = falloff;
+    }
+    if let Some(opacity) = parameter("mml_fopacitymultiplier").and_then(|v| v.trim().parse().ok()) {
+        params.misc.x = opacity;
+    }
+    if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
+        params.misc.y = reflection;
+    }
+    params.variant.x = shader.variant as u8 as f32;
+    params.variant.z = shader.model as u8 as f32;
+    params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
+    // mml_fReliefAspect, static.mat's default 1.
+    params.variant.y = parameter("mml_freliefaspect")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(1.0);
+    // dao_static uses sun_direction.w to replace baked outdoor sun visibility.
+    // With only figure lighting, the shadow map darkens the baked surface instead.
+    if let Some((direction, colour)) = scaled_sun_uniforms(look, sun_scale) {
+        (params.sun_direction, params.sun_color) = (direction, colour);
+    }
+    // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
+    params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
+    params
+}
+
+/// Assembles a [`DaoStatic`] from a resolved [`MaterialObject`] and its prepared uniforms, loading its five surface
+/// texture slots through `load_texture` with pass defaults and `defaults` fallbacks.
+pub(super) fn build_static_material(
+    object: &MaterialObject,
+    params: DaoStaticParams,
+    lightmap: Handle<Image>,
+    reflection: Handle<Image>,
+    defaults: &DefaultTextures,
+    mut load_texture: impl FnMut(&MaterialObject, &str, &str) -> Option<Handle<Image>>,
+) -> DaoStatic {
+    let mut texture = |slot: &str, fallback: &Handle<Image>| {
+        object
+            .texture(slot)
+            .and_then(|name| load_texture(object, slot, name))
+            .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
+    };
+    let decal = texture("mml_tdiffuse", &defaults.missing);
+    let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
+    let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+    let emissive_mask = texture("mml_temissivemask", &defaults.black);
+    // static.mat's default for smpReliefMap is Default_Gray50.
+    let relief_map = texture("mml_treliefmap", &defaults.gray50);
+    DaoStatic {
+        origin: None,
+        params,
+        instances: STATIC_INSTANCES,
+        decal,
+        lightmap,
+        normal_map,
+        specular_mask,
+        emissive_mask,
+        reflection,
+        relief_map,
+        state: object.draw,
+        order: object.orders.base,
+        orders: object.orders,
+    }
+}
 
 impl Loader<'_> {
     /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's
@@ -54,18 +170,7 @@ impl Loader<'_> {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`:
-        // some mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
-        // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
-        // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
-        // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
-        let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
-        let ambient = detail_base
-            + if lighting.owner_prop {
-                lighting.ambient
-            } else {
-                Vec3::ZERO
-            };
+        let ambient = static_ambient(self.definitions.detail(), lighting.owner_prop, lighting.ambient);
         // What the part has of its own (`StaticInstance`): its lightmap's place, its lamps (the shader works in Bevy's
         // space: the game's (x, y, z) is (x, z, -y)) and its probe's irradiance.
         let mut row = StaticInstance {
@@ -92,6 +197,7 @@ impl Loader<'_> {
             let lights: Vec<_> = lighting.lamps.iter().map(|&i| draw_lamp(&self.lamps[i])).collect();
             self.instances.add(row, &lights, self.scene_lights)
         };
+        let sun_scale = effective_sun_scale(&self.look, lighting.sun_scale);
         let cache_key = StaticKey {
             object: key.to_owned(),
             atlas,
@@ -99,23 +205,12 @@ impl Loader<'_> {
             cube: lighting
                 .probe
                 .map_or_default(|i| self.probes[i].cube.to_ascii_lowercase()),
+            sun_scale: sun_scale.to_bits(),
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
             return (found.clone(), tag);
         }
         let defaults = self.defaults;
-        let mut texture = |slot: &str, fallback: &Handle<Image>| {
-            object
-                .texture(slot)
-                .and_then(|name| self.object_image(object, slot, name))
-                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
-        };
-        let decal = texture("mml_tdiffuse", &defaults.missing);
-        let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
-        let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
-        let emissive_mask = texture("mml_temissivemask", &defaults.black);
-        // static.mat's default for smpReliefMap is Default_Gray50.
-        let relief_map = texture("mml_treliefmap", &defaults.gray50);
         // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80 retries and caches it
         // under the missing name); an empty one is a node with no lightmap, the material's default (black). The atlas
         // is the object's mml_tLightmap, under its pass's smpLightmap (CLAMP in DAMshOpqe1S.sta and its kin).
@@ -124,57 +219,118 @@ impl Loader<'_> {
         } else {
             self.object_image(object, "mml_tlightmap", &cache_key.atlas)
         }
-        .unwrap_or_else(|| self.defaults.black.clone());
-
-        let mut params = DaoStaticParams {
-            ambient: srgb_to_linear_rgb(ambient).extend(1.0),
-            ..default()
-        };
-        let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
-        if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            // Kept authored sRGB to match `render::glow` and `dao_common.wesl::tint_divide`.
-            params.tint = tint;
-        }
-        if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
-            params.falloff = falloff;
-        }
-        if let Some(opacity) = parameter("mml_fopacitymultiplier").and_then(|v| v.trim().parse().ok()) {
-            params.misc.x = opacity;
-        }
-        if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
-            params.misc.y = reflection;
-        }
-        params.variant.x = shader.variant as u8 as f32;
-        params.variant.z = shader.model as u8 as f32;
-        params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
-        // mml_fReliefAspect, static.mat's default 1.
-        params.variant.y = parameter("mml_freliefaspect")
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1.0);
-        // dao_static uses sun_direction.w to replace baked outdoor sun visibility.
-        // With only figure lighting, the shadow map darkens the baked surface instead.
-        if let Some((direction, colour)) = sun_uniforms(self.look.outdoor_sun()) {
-            (params.sun_direction, params.sun_color) = (direction, colour);
-        }
-        // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
-        params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
+        .unwrap_or_else(|| defaults.black.clone());
         let reflection = self.probe_cube(lighting);
-        let handle = self.statics.add(DaoStatic {
-            origin: None,
-            params,
-            instances: STATIC_INSTANCES,
-            decal,
-            lightmap,
-            normal_map,
-            specular_mask,
-            emissive_mask,
-            reflection,
-            relief_map,
-            state: object.draw,
-            order: object.orders.base,
-            orders: object.orders,
+        let params = build_static_params(object, shader, ambient, &self.look, sun_scale);
+        let material = build_static_material(object, params, lightmap, reflection, defaults, |object, slot, name| {
+            self.object_image(object, slot, name)
         });
+        let handle = self.statics.add(material);
         self.cache.statics.insert(cache_key, handle.clone());
         (handle, tag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{effective_sun_scale, scaled_sun_uniforms};
+    use crate::render::material::DefaultTextures;
+    use crate::render::render_path::AreaLook;
+    use crate::world::level::drawing::DrawAssets;
+    use crate::world::level::lights::ObjectLighting;
+    use crate::world::level::material_object::resolve_material_object_tests::loader_world;
+    use crate::world::level::{Install, MaterialDefinitions};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use paragon_core::rendering::lights::manager::SHADED_SUN;
+    use std::sync::Arc;
+
+    #[test]
+    fn scaled_sun_uniforms_apply_sun_share_in_authored_gamma_space() {
+        let authored = Vec3::new(0.8, 0.5, 0.3);
+        let look = AreaLook {
+            sky: Some(default()),
+            sun: Some((Vec3::NEG_Z, authored)),
+            ..default()
+        };
+        let (dir_full, col_full) = scaled_sun_uniforms(&look, 1.0).expect("outdoor sun");
+        let (dir_shaded, col_shaded) = scaled_sun_uniforms(&look, SHADED_SUN).expect("shaded sun");
+        assert_eq!(dir_full, dir_shaded);
+        assert!(col_full.truncate().abs_diff_eq(authored, 1e-6));
+        let expected_shaded = authored * SHADED_SUN;
+        assert!(
+            col_shaded.truncate().abs_diff_eq(expected_shaded, 1e-6),
+            "got {col_shaded:?}, expected {expected_shaded:?}"
+        );
+
+        // Without an outdoor sun, `effective_sun_scale` normalizes to `1.0` so cache keys stay unified.
+        let indoor = AreaLook::default();
+        assert_eq!(effective_sun_scale(&indoor, SHADED_SUN), 1.0);
+        assert!(scaled_sun_uniforms(&indoor, SHADED_SUN).is_none());
+    }
+
+    #[test]
+    fn static_material_separates_cached_handles_by_sun_scale() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let definitions = Arc::new(paragon_assets::Materials::open(&game).expect("materials.erf"));
+        definitions.set_detail(3);
+        let mut world = loader_world(install, definitions);
+        world.insert_resource(crate::world::level::pictures::PictureStats::new(Some(0), true));
+        world
+            .run_system_once(
+                |install: Res<Install>,
+                 definitions: Res<MaterialDefinitions>,
+                 defaults: Res<DefaultTextures>,
+                 mut assets: DrawAssets| {
+                    let authored = Vec3::new(0.7, 0.6, 0.5);
+                    let look = AreaLook {
+                        sky: Some(default()),
+                        sun: Some((Vec3::NEG_Z, authored)),
+                        ..default()
+                    };
+                    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, look);
+                    let object = loader.object("anvil_01").expect("anvil_01");
+                    let shader = object.static_shader().expect("static shader");
+                    let sunlit = ObjectLighting {
+                        owner_prop: true,
+                        sun_scale: 1.0,
+                        ..default()
+                    };
+                    let shaded = ObjectLighting {
+                        owner_prop: true,
+                        sun_scale: SHADED_SUN,
+                        ..default()
+                    };
+                    let (h_sunlit, _) = loader.static_material("anvil_01", &object, shader, None, &sunlit, None);
+                    let (h_shaded, _) = loader.static_material("anvil_01", &object, shader, None, &shaded, None);
+                    let (h_shaded_again, _) = loader.static_material("anvil_01", &object, shader, None, &shaded, None);
+                    assert_ne!(
+                        h_sunlit.id(),
+                        h_shaded.id(),
+                        "sunlit and roof-shaded props must not collide"
+                    );
+                    assert_eq!(
+                        h_shaded.id(),
+                        h_shaded_again.id(),
+                        "same sun_scale reuses cached handle"
+                    );
+                    let m_sunlit = loader.statics.get(&h_sunlit).unwrap();
+                    let m_shaded = loader.statics.get(&h_shaded).unwrap();
+                    assert!(m_sunlit.params.sun_color.truncate().abs_diff_eq(authored, 1e-6));
+                    assert!(
+                        m_shaded
+                            .params
+                            .sun_color
+                            .truncate()
+                            .abs_diff_eq(authored * SHADED_SUN, 1e-6)
+                    );
+                },
+            )
+            .unwrap();
     }
 }

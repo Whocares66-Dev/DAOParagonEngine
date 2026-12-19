@@ -140,8 +140,9 @@ pub(super) fn step_living(
     }
 }
 
-/// A ribbon's living joints (0x00584C20): each aged in birth order; a death takes every older joint with it; the
-/// rest moved. A ribbon's one frame is its fill's to move.
+/// A ribbon's living joints (`ObjectNodeEmitterSpriteLinked::UpdateParticles` 0x00584C20, 0x00584FC0): each aged in
+/// birth order; a death takes every older joint with it; the rest moved. Linked emitters never spawn splats and keep
+/// landed physics joints alive in place. A ribbon's one frame is its fill's to move.
 pub(super) fn step_ribbon(
     particles: &mut Vec<Particle>,
     emitter: &Emitter,
@@ -150,7 +151,6 @@ pub(super) fn step_ribbon(
     step: &Step,
     scene: Option<&dyn ParticleScene>,
     random: &mut Lcg,
-    mut landed: Option<&mut Landed>,
 ) {
     let mut dead = None;
     for (i, p) in particles.iter_mut().enumerate() {
@@ -163,11 +163,7 @@ pub(super) fn step_ribbon(
         particles.drain(..=i);
     }
     for p in particles.iter_mut() {
-        if let Some(at) = move_particle(p, emitter, live, motion, step, scene, random)
-            && let Some(out) = landed.as_deref_mut()
-        {
-            out.push(at);
-        }
+        let _ = move_particle(p, emitter, live, motion, step, scene, random);
     }
 }
 

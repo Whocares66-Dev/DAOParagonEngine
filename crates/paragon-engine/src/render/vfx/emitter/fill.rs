@@ -5,7 +5,7 @@
 
 use super::{clear_vec2, clear_vec3, clear_vec4};
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::frame_space::srgb_to_linear_rgba;
+use crate::render::frame_space::sanitize_authored_rgba;
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::vector::ToGlam;
 use bevy::camera::primitives::Aabb;
@@ -124,7 +124,7 @@ pub(crate) fn write_quads(
             positions.push(v.at.to_array());
             uvs.push([u, across]);
             frames.push([frame, alternate]);
-            colours.push(srgb_to_linear_rgba(Vec4::from_array(v.colour)).to_array());
+            colours.push(sanitize_authored_rgba(Vec4::from_array(v.colour)).to_array());
             normals.push(normal.to_array());
             tangents.push(tangent.to_array());
             binormals.push(binormal.to_array());
@@ -165,18 +165,13 @@ mod tests {
     use paragon_core::rendering::emitter::fill::{Corner, Quad};
 
     #[test]
-    fn written_particle_vertices_decode_signed_hdr_rgb_and_keep_alpha_bits() {
+    fn written_particle_vertices_preserve_authored_rgb_and_alpha_bits() {
         let mut meshes = Assets::<Mesh>::default();
         let mesh = one_quad_mesh(&mut meshes);
         for (authored, expected) in [
-            (
-                [0.04045, 0.5, 1.5, 0.35],
-                Vec3::new(0.000_861_431_5, 0.217_637_64, 2.440_061_6),
-            ),
-            (
-                [-0.25, 0.5, 2.0, -0.0],
-                Vec3::new(-0.047_366_142, 0.217_637_64, 4.594_793_3),
-            ),
+            ([0.04045, 0.5, 1.5, 0.35], Vec3::new(0.04045, 0.5, 1.5)),
+            ([-0.25, 0.5, 2.0, -0.0], Vec3::new(-0.25, 0.5, 2.0)),
+            ([f32::NAN, f32::INFINITY, 0.5, 0.75], Vec3::new(0.0, 0.0, 0.5)),
         ] {
             let mut quad = quad_at(Vec3::ZERO);
             for corner in &mut quad.corners {

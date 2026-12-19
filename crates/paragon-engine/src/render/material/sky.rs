@@ -82,7 +82,7 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
     let (s, co) = angle.sin_cos();
     let (right, up) = (right * co - up * s, up * co + right * s);
     let scale = one("MoonScale", 10.0).max(1e-3);
-    let fog_colour = three("AtmoFogColor", Vec3::ONE);
+    let fog_colour = crate::render::frame_space::sanitize_fog_rgb(three("AtmoFogColor", Vec3::ONE));
     DaoSkyParams {
         params,
         disc_right: right.extend(scale),

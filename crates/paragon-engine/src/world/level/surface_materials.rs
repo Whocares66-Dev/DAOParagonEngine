@@ -6,11 +6,15 @@ mod static_surface;
 mod terrain;
 mod water;
 
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::material::{DefaultTextures, character::DaoCharacter, static_mesh::DaoStatic};
+use crate::render::render_path::{AreaLook, PathMaterials, Vanilla};
+use crate::render::state::Sampler;
 use crate::world::level::bevy_space;
+use crate::world::level::figure_materials::{build_character_material, build_character_params, build_eye_material};
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
-use crate::world::level::material_object::MaterialObject;
+use crate::world::level::material_object::{MaterialObject, resolve_material_object};
+use crate::world::level::pictures::slot_is_color_texture;
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
 
@@ -35,6 +39,150 @@ fn parameter_vectors<const N: usize>(object: &MaterialObject, name: &str) -> [Ve
         .flat_map(|value| value.split_whitespace())
         .map(|n| n.parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(0.0));
     std::array::from_fn(|_| Vec4::from_array(std::array::from_fn(|_| numbers.next().unwrap_or(0.0))))
+}
+
+/// Borrowed asset stores and area lighting inputs for [`build_standalone_surface_material`].
+pub(crate) struct StandaloneSurfaceAssets<'a> {
+    pub(crate) statics: Option<&'a mut Assets<DaoStatic>>,
+    pub(crate) characters: Option<&'a mut Assets<DaoCharacter>>,
+    pub(crate) standard: Option<&'a mut Assets<StandardMaterial>>,
+    pub(crate) defaults: Option<&'a DefaultTextures>,
+    pub(crate) area_look: &'a AreaLook,
+    pub(crate) area_ambient: Vec3,
+}
+
+/// Builds a lit level [`Vanilla`] material for a standalone non-VFX mesh (e.g. an `EffectMeshMode::All` effect mesh)
+/// using the exact same [`MaterialObject`], [`DaoStatic`], [`DaoCharacter`], and [`StandardMaterial`] assembly as
+/// [`Loader::build_materials`].
+///
+/// `load_texture` receives `(name, srgb, sampler)` where `dao_*` materials pass `srgb = false` (authored `Unorm`
+/// bytes decoded once in shader space) and Bevy's `StandardMaterial` fallback passes [`slot_is_color_texture`].
+/// Returns `(material, supports_shadow_group)`, or `None` when the object does not draw or the required Bevy asset
+/// store is unavailable.
+pub(crate) fn build_standalone_surface_material(
+    install: &paragon_assets::Index,
+    definitions: &paragon_assets::Materials,
+    object_name: &str,
+    assets: &mut StandaloneSurfaceAssets<'_>,
+    load_texture: impl FnMut(&str, bool, Sampler) -> Option<Handle<Image>>,
+) -> Option<(Vanilla, bool)> {
+    let object = resolve_material_object(install, definitions, object_name)?;
+    build_standalone_for_object(&object, definitions.detail(), assets, load_texture)
+}
+
+fn build_standalone_for_object(
+    object: &MaterialObject,
+    detail: i32,
+    assets: &mut StandaloneSurfaceAssets<'_>,
+    mut load_texture: impl FnMut(&str, bool, Sampler) -> Option<Handle<Image>>,
+) -> Option<(Vanilla, bool)> {
+    if !object.drawn {
+        return None;
+    }
+    let mut load_dao_texture =
+        |object: &MaterialObject, slot: &str, name: &str| load_texture(name, false, object.sampler(slot));
+    let supports_shadow = object.supports_shadow_group();
+
+    if let Some(shader) = object.static_shader()
+        && let (Some(statics), Some(defaults)) = (assets.statics.as_deref_mut(), assets.defaults)
+    {
+        let ambient = static_surface::static_ambient(detail, object.is_prop(), assets.area_ambient);
+        let params = static_surface::build_static_params(object, shader, ambient, assets.area_look, 1.0);
+        let material = static_surface::build_static_material(
+            object,
+            params,
+            defaults.black.clone(),
+            defaults.black_cube.clone(),
+            defaults,
+            &mut load_dao_texture,
+        );
+        return Some((Vanilla::Static(statics.add(material)), supports_shadow));
+    }
+
+    if paragon_core::rendering::material_instance::character_variant(&object.pixel_shader).is_some()
+        && let (Some(characters), Some(defaults)) = (assets.characters.as_deref_mut(), assets.defaults)
+    {
+        let params = build_character_params(object, detail, assets.area_look);
+        let material = build_character_material(
+            object,
+            params,
+            defaults.black_cube.clone(),
+            defaults.gore.clone(),
+            defaults,
+            &mut load_dao_texture,
+        );
+        return Some((Vanilla::Character(characters.add(material)), supports_shadow));
+    }
+
+    if matches!(object.pixel_shader.as_str(), "eye0.psh" | "eyelash0.psh")
+        && let (Some(characters), Some(defaults)) = (assets.characters.as_deref_mut(), assets.defaults)
+    {
+        let params = build_character_params(object, detail, assets.area_look);
+        let material = build_eye_material(
+            object,
+            params,
+            |_| None,
+            None,
+            defaults.gore.clone(),
+            defaults,
+            &mut load_dao_texture,
+        );
+        return Some((Vanilla::Character(characters.add(material)), supports_shadow));
+    }
+
+    let standard = assets.standard.as_deref_mut()?;
+    let mut load_standard_texture = |object: &MaterialObject, slot: &str, name: &str| {
+        load_texture(name, slot_is_color_texture(slot), object.sampler(slot))
+    };
+    let material = build_standard_material(Some(object), &mut load_standard_texture);
+    Some((Vanilla::Standard(standard.add(material)), supports_shadow))
+}
+
+#[cfg(test)]
+pub(crate) fn build_standalone_surface_material_for_test(
+    pixel_shader: &str,
+    categories: u64,
+    parameters: bevy::platform::collections::HashMap<String, String>,
+    detail: i32,
+    assets: &mut StandaloneSurfaceAssets<'_>,
+) -> Option<(Vanilla, bool)> {
+    let object = MaterialObject::test_fixture(
+        pixel_shader,
+        categories,
+        bevy::platform::collections::HashMap::new(),
+        parameters,
+        bevy::platform::collections::HashMap::new(),
+    );
+    build_standalone_for_object(&object, detail, assets, |_, _, _| None)
+}
+
+fn build_standard_material(
+    object: Option<&MaterialObject>,
+    mut load_texture: impl FnMut(&MaterialObject, &str, &str) -> Option<Handle<Image>>,
+) -> StandardMaterial {
+    // The vanilla camera holds the game's gamma values (frame_space.rs), which Bevy's lighting would
+    // write as linear ones: unlit, over the texture as stored, it shows the picture as it is.
+    let mut material = StandardMaterial {
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    };
+    match object {
+        Some(object) => {
+            if object.is_cut_out() {
+                material.alpha_mode = AlphaMode::Mask(0.5);
+            }
+            let diffuse = ["mml_tdiffuse", "lowlodmap"]
+                .into_iter()
+                .find_map(|slot| Some((slot, object.texture(slot)?)));
+            if let Some((slot, diffuse)) = diffuse {
+                material.base_color_texture = load_texture(object, slot, diffuse);
+            }
+        }
+        None => material.base_color = Color::linear_rgb(1.0, 0.0, 1.0),
+    }
+    material
 }
 
 impl Loader<'_> {
@@ -123,30 +271,169 @@ impl Loader<'_> {
         if let Some(found) = self.cache.standard.get(key) {
             return found.clone();
         }
-        // The vanilla camera holds the game's gamma values (frame_space.rs), which Bevy's lighting would
-        // write as linear ones: unlit, over the texture as stored, it shows the picture as it is.
-        let mut material = StandardMaterial {
-            unlit: true,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        };
-        match object {
-            Some(object) => {
-                if object.is_cut_out() {
-                    material.alpha_mode = AlphaMode::Mask(0.5);
-                }
-                let diffuse = ["mml_tdiffuse", "lowlodmap"]
-                    .into_iter()
-                    .find_map(|slot| Some((slot, object.texture(slot)?)));
-                if let Some((slot, diffuse)) = diffuse {
-                    material.base_color_texture = self.object_image(object, slot, diffuse);
-                }
-            }
-            None => material.base_color = Color::linear_rgb(1.0, 0.0, 1.0),
-        }
+        let material = build_standard_material(object, |object, slot, diffuse| {
+            self.standard_object_image(object, slot, diffuse)
+        });
         let handle = self.standard.add(material);
         self.cache.standard.insert(key.to_owned(), handle.clone());
         handle
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::platform::collections::HashMap;
+
+    fn defaults() -> DefaultTextures {
+        DefaultTextures {
+            black: Handle::default(),
+            black_zero: Handle::default(),
+            gray50: Handle::default(),
+            white: Handle::default(),
+            flat_normal: Handle::default(),
+            specular_mask: Handle::default(),
+            black_cube: Handle::default(),
+            missing: Handle::default(),
+            gore: Handle::default(),
+        }
+    }
+
+    #[test]
+    fn standalone_surface_ambient_and_cloth_tint_match_level_rules() {
+        let mut statics = Assets::<DaoStatic>::default();
+        let mut characters = Assets::<DaoCharacter>::default();
+        let mut standard = Assets::<StandardMaterial>::default();
+        let defaults = defaults();
+        let look = AreaLook::default();
+        let area_ambient = Vec3::new(0.2, 0.25, 0.3);
+        let detail = 3;
+        let detail_base = crate::render::lights::detail_ambient(detail);
+
+        let mut surface_assets = StandaloneSurfaceAssets {
+            statics: Some(&mut statics),
+            characters: Some(&mut characters),
+            standard: Some(&mut standard),
+            defaults: Some(&defaults),
+            area_look: &look,
+            area_ambient,
+        };
+
+        // Non-prop Static.mat uses detail_ambient alone (no flat area ambient).
+        let (Vanilla::Static(static_h), static_shadow) =
+            build_standalone_surface_material_for_test("static1.psh", 0, HashMap::new(), detail, &mut surface_assets)
+                .expect("static1.psh builds DaoStatic")
+        else {
+            panic!("expected Vanilla::Static");
+        };
+        assert!(static_shadow);
+        let static_mat = surface_assets.statics.as_deref().unwrap().get(&static_h).unwrap();
+        assert!(
+            static_mat.params.ambient.truncate().abs_diff_eq(detail_base, 1e-6),
+            "non-prop Static must not add area_ambient"
+        );
+
+        // Prop.mat (render class "prop") adds area_ambient just like `static_surface.rs`.
+        let prop_categories = paragon_core::rendering::material_instance::parse_material_categories("prop");
+        let (Vanilla::Static(prop_h), _) = build_standalone_surface_material_for_test(
+            "static1.psh",
+            prop_categories,
+            HashMap::new(),
+            detail,
+            &mut surface_assets,
+        )
+        .expect("prop Static builds DaoStatic") else {
+            panic!("expected Vanilla::Static");
+        };
+        let prop_mat = surface_assets.statics.as_deref().unwrap().get(&prop_h).unwrap();
+        assert!(
+            prop_mat
+                .params
+                .ambient
+                .truncate()
+                .abs_diff_eq(detail_base + area_ambient, 1e-6),
+            "prop Static must add area_ambient"
+        );
+
+        // Character / Cloth / Weapon uses detail_ambient alone (no flat area ambient) and preserves mml_vtintmaskcolours.
+        let tint_text = (0..40)
+            .map(|i| format!("{:.2}", (i + 1) as f32 * 0.01))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut cloth_params = HashMap::new();
+        cloth_params.insert("mml_vtintmaskcolours".into(), tint_text);
+        let (Vanilla::Character(cloth_h), _) =
+            build_standalone_surface_material_for_test("cloth1.psh", 0, cloth_params, detail, &mut surface_assets)
+                .expect("cloth1.psh builds DaoCharacter")
+        else {
+            panic!("expected Vanilla::Character");
+        };
+        let cloth_mat = surface_assets.characters.as_deref().unwrap().get(&cloth_h).unwrap();
+        assert!(
+            cloth_mat.params.ambient.truncate().abs_diff_eq(detail_base, 1e-6),
+            "character/cloth/weapon must not add area_ambient"
+        );
+        assert!((cloth_mat.params.tint_mask[0].x - 0.01).abs() < 1e-6);
+        assert!((cloth_mat.params.tint_mask[9].w - 0.40).abs() < 1e-6);
+    }
+
+    #[test]
+    fn standalone_surface_forwards_pass_samplers_and_color_slot_flags() {
+        let mut statics = Assets::<DaoStatic>::default();
+        let mut characters = Assets::<DaoCharacter>::default();
+        let mut standard = Assets::<StandardMaterial>::default();
+        let defaults = defaults();
+        let look = AreaLook::default();
+
+        let mut states = [None; paragon_assets::SAMPLER_STATE_COUNT];
+        for (at, value) in [(0, 2), (1, 2), (3, 6), (4, 6), (5, 5)] {
+            states[at] = Some(value);
+        }
+        let clamp_point = Sampler::of(&states);
+        assert_ne!(clamp_point, Sampler::LINEAR_WRAP);
+
+        let mut textures = HashMap::new();
+        textures.insert("mml_tdiffuse".into(), "rock_0d.dds".into());
+        textures.insert("mml_tnormalmap".into(), "rock_0n.dds".into());
+        let mut samplers = HashMap::new();
+        samplers.insert("mml_tdiffuse".into(), clamp_point);
+        let object = MaterialObject::test_fixture("static1.psh", 0, textures.clone(), HashMap::new(), samplers.clone());
+
+        let mut surface_assets = StandaloneSurfaceAssets {
+            statics: Some(&mut statics),
+            characters: Some(&mut characters),
+            standard: Some(&mut standard),
+            defaults: Some(&defaults),
+            area_look: &look,
+            area_ambient: Vec3::ZERO,
+        };
+        let mut requested = Vec::new();
+        let built = build_standalone_for_object(&object, 3, &mut surface_assets, |name, srgb, sampler| {
+            requested.push((name.to_owned(), srgb, sampler));
+            None
+        });
+        assert!(matches!(built, Some((Vanilla::Static(_), true))));
+        assert_eq!(
+            requested,
+            vec![
+                ("rock_0d.dds".into(), false, clamp_point),
+                ("rock_0n.dds".into(), false, Sampler::LINEAR_WRAP),
+            ]
+        );
+
+        // StandardMaterial fallback still requests hardware *Srgb on color slots.
+        let fallback_object = MaterialObject::test_fixture("unported.psh", 0, textures, HashMap::new(), samplers);
+        let mut fallback_requested = Vec::new();
+        let built_fallback =
+            build_standalone_for_object(&fallback_object, 3, &mut surface_assets, |name, srgb, sampler| {
+                fallback_requested.push((name.to_owned(), srgb, sampler));
+                None
+            });
+        assert!(matches!(built_fallback, Some((Vanilla::Standard(_), true))));
+        assert_eq!(fallback_requested, vec![("rock_0d.dds".into(), true, clamp_point)]);
+
+        let mut undrawn = object.clone();
+        undrawn.drawn = false;
+        assert!(build_standalone_for_object(&undrawn, 3, &mut surface_assets, |_, _, _| None).is_none());
     }
 }

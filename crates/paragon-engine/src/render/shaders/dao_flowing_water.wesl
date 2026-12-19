@@ -17,7 +17,7 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_linear_to_srgb, linear_to_srgb_extended, linear_to_authored_signed, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -102,7 +102,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let h = normalize(v + sun);
     let n_dot_l = dot(n, sun);
     let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-    let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
+    let sun_authored = material.sun_color.rgb;
     let diffuse_authored = n_dot_l * vertex_authored * mix(0.45, 1.0, water_sh);
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
@@ -111,7 +111,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
 
     let reflected = normalize(2.0 * n_dot_v * n - v);
-    let cube_authored = iec_linear_to_srgb(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
+    let cube_authored = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
     let ssr = water_ssr_reflection(
         in.world_position.xyz,
         bevy_axes(reflected),
@@ -127,20 +127,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let foam0 = textureSample(decal_texture, decal_sampler, uv_foam0);
     let foam1 = textureSample(decal_texture, decal_sampler, uv_foam1);
     let foam_alpha = foam0.a * foam1.a;
-    colour_authored += (iec_linear_to_srgb(foam0.rgb) + iec_linear_to_srgb(foam1.rgb)) * foam_alpha;
+    colour_authored += (foam0.rgb + foam1.rgb) * foam_alpha;
     // The weight: the mean of the depth alpha and the larger of it and the foam's, times the mask's alpha.
     let larger = max(depth_alpha, foam_alpha);
     let mask_alpha = textureSample(mask_texture, mask_sampler, uv_mask).a;
     let weight = saturate((depth_alpha + larger) * 0.5 * mask_alpha);
-    colour_authored = mix(colour_authored * weight, vertex_authored, material.psh[0].w); // lrp(c4.w, v2, r0)
+    colour_authored = frame_colour(mix(colour_authored * weight, vertex_authored, material.psh[0].w)); // lrp(c4.w, v2, r0)
     let alpha = max(material.psh[0].w, weight);
-    var colour = srgb_to_linear_extended(frame_colour(colour_authored));
-
     if (material.water_fog.x > 0.0 && material.fog_scene.x != 0u) {
         let fog = scene_fog[material.fog_scene.x];
         let kept = max(fog_kept, material.water_fog.y);
-        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
+        colour_authored = mix(fog.colour.rgb, colour_authored, kept);
     }
+    let colour = srgb_to_linear_extended(colour_authored);
 
     let refr = water_refraction_and_shore(
         in.world_position.xyz,

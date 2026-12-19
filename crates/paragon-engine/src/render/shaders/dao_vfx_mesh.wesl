@@ -7,11 +7,11 @@
 // Chunky meshes are unlit: the original lighting and specular contributions reduce to the decal
 // times the external tint. Preserve its fog and Fresnel alpha independently of the user tint.
 //
-// Decals filter raw authored RGB. Tints and fog share the working-light ABI.
+// Decals, external/user tints, and fog all operate directly in authored γ=2.2 space.
 // Blended draws return authored RGB to the matching DX9 attachment. Alpha stays scalar.
 
 
-import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
+import paragon_engine::render::shaders::dao_common::{fog_authored, SceneFog, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -103,12 +103,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var out: vec4<f32>;
     if (material.family.y > 1.5) {
         // ReticleTint.psh: external tint followed by the user multiplier.
-        out = tex * vec4<f32>(linear_to_srgb_extended(tint.rgb), tint.a);
+        out = tex * vec4<f32>(max(tint.rgb, vec3<f32>(0.0)), tint.a);
     } else if (material.family.y > 0.5) {
         // Reticle.psh: the texture alone.
         out = tex;
     } else {
-        let rgb = apply_scene_fog(srgb_to_linear_extended(tex.rgb) * tint.rgb, in.to_eye, scene_fog[material.fog_scene.x]);
+        let rgb = fog_authored(
+            tex.rgb * max(tint.rgb, vec3<f32>(0.0)),
+            in.to_eye,
+            scene_fog[material.fog_scene.x],
+        );
         // The fresnel fade: x = |invert - n.v| - end, signed square over (start - end)^2, saturated.
         let facing = dot(normalize(in.normal), normalize(in.to_eye));
         let distance = abs(material.family.x - facing) - material.misc.w;
@@ -123,7 +127,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let depth_fade = soft_mesh_depth_factor(in.clip_position, dwdx, dwdy, in.world_pos);
         out = vec4<f32>(
-            linear_to_srgb_extended(rgb),
+            rgb,
             tex.a * material.external_colour.a * material.misc.y * fade * depth_fade,
         );
     }

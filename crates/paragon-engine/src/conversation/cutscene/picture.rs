@@ -20,7 +20,7 @@ pub(super) fn set_fog_override(
         .as_ref()
         .and_then(|p| p.fog())
         .map(|f| crate::render::render_path::FogRecord {
-            colour: crate::render::frame_space::srgb_to_linear_rgb(Vec3::from_array(f.color)),
+            colour: crate::render::frame_space::sanitize_fog_rgb(Vec3::from_array(f.color)),
             intensity: f.intensity,
             cap: f.cap,
             zenith: f.zenith,

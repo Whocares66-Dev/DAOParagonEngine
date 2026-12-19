@@ -105,7 +105,7 @@ pub(crate) struct ExtractedSunDir {
 }
 
 /// Extracts a unit vector pointing *toward* the outdoor sun in Bevy world space (Y-up) from
-/// [`AreaLook::sun`] (which stores light travel direction in DAO Z-up space and linear RGB color).
+/// [`AreaLook::sun`] (which stores light travel direction in DAO Z-up space and authored RGB color).
 /// Returns `None` indoors (`sun == None`), when the sun color is black, or when the direction is degenerate.
 pub(crate) fn extract_to_sun_world(look: &AreaLook) -> Option<Vec3> {
     let (direction, _) = look.outdoor_sun()?;
@@ -187,7 +187,7 @@ pub(crate) struct GtaoUniform {
     pub(crate) point_view_pos: Vec4,
     /// `(contact_strength, contact_range_meters, bounce_strength, 0.0)`.
     pub(crate) lighting: Vec4,
-    /// Active level fog colour (working linear RGB) and squared fog intensity in `w` (`SceneFogRow::colour`).
+    /// Active level fog colour (sanitized authored RGB) and squared fog intensity in `w` (`SceneFogRow::colour`).
     pub(crate) fog_colour: Vec4,
     /// Active level fog parameters: `x = 1.0 - cap`, `y = 1.0` when fog is active (`SceneFogRow::params`).
     pub(crate) fog_params: Vec4,

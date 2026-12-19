@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_linear_to_srgb, linear_to_srgb_extended, linear_to_authored_signed, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -114,7 +114,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The probe's cube along the eye reflected about the normal (the game's axes both), blended
     // with real-time screen-space reflections where the depth march hits opaque geometry.
     let reflected = normalize(2.0 * n_dot_v * n - v);
-    let cube_authored = iec_linear_to_srgb(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
+    let cube_authored = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
     let ssr = water_ssr_reflection(wp, bevy_axes(reflected), in.position, ssr_scene_texture, ssr_scene_sampler);
     let env_authored = mix(cube_authored, linear_to_srgb_extended(ssr.rgb), ssr.a);
 
@@ -123,7 +123,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         water_sh = sun_shadow_taps(wp + vec3<f32>(0.0, 0.04, 0.0), false);
     }
 
-    let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
+    let sun_authored = material.sun_color.rgb;
     let n_dot_l = dot(n, sun);
     let diffuse_authored = n_dot_l * body_authored * mix(0.45, 1.0, water_sh);
     var mirrored_authored = env_authored * material.psh[1].y;
@@ -134,13 +134,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
-    var colour = srgb_to_linear_extended(frame_colour(fresnel * (mirrored_authored - diffuse_authored) + diffuse_authored));
-
+    var colour_authored = frame_colour(fresnel * (mirrored_authored - diffuse_authored) + diffuse_authored);
     if (material.water_fog.x > 0.0 && material.fog_scene.x != 0u) {
         let fog = scene_fog[material.fog_scene.x];
         let kept = max(fog_kept, material.water_fog.y);
-        colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
+        colour_authored = mix(fog.colour.rgb, colour_authored, kept);
     }
+    let colour = srgb_to_linear_extended(colour_authored);
 
     let refr = water_refraction_and_shore(
         wp,

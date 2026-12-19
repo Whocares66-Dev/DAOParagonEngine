@@ -14,8 +14,9 @@ use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
 
-/// Material slots whose RGB channels carry authored sRGB color. Hardware `*Srgb` formats decode RGB
-/// to linear while keeping alpha linear (preserving `mml_tSpecularMask`'s alpha gloss exponent).
+/// Material slots whose RGB channels carry authored sRGB color. `dao_*` shaders sample these as
+/// authored `Unorm` textures (decoding once into working γ=2.2 linear light in shader space),
+/// while Bevy's `StandardMaterial` fallback uses `*Srgb` formats on these slots.
 pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
     [
         "mml_tdiffuse",
@@ -424,8 +425,20 @@ impl Loader<'_> {
     }
 
     /// The texture `name` a material object binds to its parameter `slot`, with the sampler its pass gives that
-    /// parameter ([`MaterialObject::sampler`]). The slot determines whether the RGB channels carry color.
+    /// parameter ([`MaterialObject::sampler`]). All `dao_*` shaders sample authored bytes directly from `Unorm`
+    /// textures and decode once into working γ=2.2 linear light.
     pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
+        self.find_image(name, false, object.sampler(slot))
+    }
+
+    /// Like [`Self::object_image`], but requests hardware `*Srgb` decoding on color slots for Bevy's
+    /// `StandardMaterial` fallback.
+    pub(super) fn standard_object_image(
+        &mut self,
+        object: &MaterialObject,
+        slot: &str,
+        name: &str,
+    ) -> Option<Handle<Image>> {
         self.find_image(name, slot_is_color_texture(slot), object.sampler(slot))
     }
 
@@ -499,7 +512,7 @@ impl Loader<'_> {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower);
         match self.object(key) {
             Some(object) => self.object_image(&object, slot, name),
-            None => self.image(name, slot_is_color_texture(slot)),
+            None => self.image(name, false),
         }
     }
 
@@ -549,7 +562,7 @@ impl Loader<'_> {
             let decoded = install
                 .read(&file_for_pool)
                 .and_then(|b| paragon_assets::Cube::decode(&b))
-                .map(|cube| convert::cube_image(&cube, true));
+                .map(|cube| convert::cube_image(&cube, false));
             match decoded {
                 Ok(img) => Ok(img),
                 Err(e) => {
@@ -599,6 +612,16 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
     read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP, paragon_assets::mip_skip())
 }
 
+/// [`read_image`] with the sampler a material object's pass gives its texture unit (`MaterialObject::sampler`).
+pub(crate) fn read_image_with_sampler(
+    install: &Index,
+    file: &str,
+    srgb: bool,
+    sampler: Sampler,
+) -> Result<Image, String> {
+    read_image_sampled(install, file, srgb, sampler, paragon_assets::mip_skip())
+}
+
 /// [`read_image`] with the sampler its pass gives it and the texture quality's mip skip.
 fn read_image_sampled(
     install: &Index,
@@ -632,7 +655,7 @@ fn read_image_sampled(
         } else {
             TextureFormat::Rgba8Unorm
         };
-        let mut image = convert::with_mips(&picture, format, |_| {});
+        let mut image = convert::with_mips(&picture, format, srgb, |_| {});
         image.sampler = picture_sampler(sampler);
         return Ok(image);
     }

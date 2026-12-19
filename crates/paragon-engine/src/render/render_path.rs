@@ -75,8 +75,8 @@ pub struct AreaLight {
 }
 
 /// What a level's layout (`<level>.arl`) says of its look: the sun, the fog, the
-/// sky and the water. Colours are stored in working linear light (`atmosphere.rs`); the sun's
-/// direction is the way its light travels in the level's space (Z up).
+/// sky and the water. Colours are stored in sanitized authored gamma space (`atmosphere.rs`); the
+/// sun's direction is the way its light travels in the level's space (Z up).
 #[derive(Resource, ExtractResource, Clone, Copy, Default, Debug)]
 #[extract_app(RenderApp)]
 pub struct AreaLook {
@@ -182,9 +182,11 @@ pub struct SkyRedraw(pub bool);
 /// `ResetAtmosphere` 0x00664E80: each marks the live block changed, +0x84, and `UpdateSky` 0x00538FA0 draws from it):
 /// when the sets on the controlled creature's area change, or a new level's layout comes while sets stand, the area's
 /// look is made again from the layout with the sets over it (core's `rendering::atmosphere::live_value`), the sky
-/// dome's and the clouds' materials take their constants, and [`update_sky`] is told to write the fog. Not written: the
-/// water's sky and fog constants and the trees' and effects' materials, which keep the look they were made with. The
-/// sets are read from the rules by [`atmosphere_sets`]; none where there are no rules.
+/// dome's, the clouds', and the water's sky constants (`mml_vSkyParams[0..3]`, `ISceneInstance::UpdateSky` 0x00538FA0)
+/// take their constants, and [`update_sky`] is told to write the fog. Not written: the water's own fog constants
+/// (`mml_vWaterFogParams`, which `SetAtmosphere` 0x00664A10 has no case for) and the trees' and effects' materials,
+/// which keep the look they were made with. The sets are read from the rules by [`atmosphere_sets`]; none where there
+/// are no rules.
 fn script_atmosphere(
     In(sets): In<Option<Vec<(i32, [f32; 3])>>>,
     layout: Res<AreaLayout>,
@@ -193,6 +195,7 @@ fn script_atmosphere(
     mut redraw: ResMut<SkyRedraw>,
     mut skies: ResMut<Assets<DaoSky>>,
     mut clouds: ResMut<Assets<DaoClouds>>,
+    mut waters: ResMut<Assets<DaoWater>>,
 ) {
     let Some(sets) = sets else { return };
     let sets = sets.as_slice();
@@ -224,6 +227,17 @@ fn script_atmosphere(
             m.params.sky.params[4].y = room_fade;
             m.params.sky.fog.y = horizon_clip;
             m.params.cloud = made.cloud;
+        }
+    }
+    let [sky0, sky1, sky2, sky3, _] = look.water_sky.params;
+    let water_sky = [sky0, sky1, sky2, sky3];
+    let dirty_waters: Vec<AssetId<DaoWater>> = waters
+        .iter()
+        .filter_map(|(id, m)| (m.params.sky != water_sky).then_some(id))
+        .collect();
+    for id in dirty_waters {
+        if let Some(mut m) = waters.get_mut(id) {
+            m.params.sky = water_sky;
         }
     }
     redraw.0 = true;
@@ -302,22 +316,26 @@ fn update_sky(
     if !changed {
         return;
     }
-    // The sky dome: its colour (alpha 1), one less the cap and the zenith in radians (`sky_params`).
-    if let Some((colour, _, cap)) = fog {
-        let zenith = over
-            .0
-            .map_or_else(|| look.sky.map_or(0.0, |s| s.fog.z), |f| f.zenith.to_radians());
-        let apply = |sky: &mut DaoSkyParams| {
-            sky.fog_colour = colour.extend(1.0);
-            sky.fog.x = 1.0 - cap;
-            sky.fog.z = zenith;
-        };
-        for (_, m) in skies.iter_mut() {
-            apply(&mut m.params);
-        }
-        for (_, m) in clouds.iter_mut() {
-            apply(&mut m.params.sky);
-        }
+    // The sky dome: its colour (alpha 1), one less the cap and the zenith in radians (`sky_params`), written
+    // unconditionally on override changes and redraws to match `ISceneInstance::UpdateSky` (0x00538FA0) and
+    // `AtmosphereSky::Recompute` (0x0055BFA0), which populate `fog[0]` and `fog[1]` even when `AtmoFogIntensity <= 0`
+    // (`look.fog` is `None`).
+    let (colour, one_less_cap, zenith) = if let Some(f) = over.0 {
+        (f.colour, 1.0 - f.cap, f.zenith.to_radians())
+    } else {
+        let base = look.sky.unwrap_or(look.water_sky);
+        (base.fog_colour.truncate(), base.fog.x, base.fog.z)
+    };
+    let apply = |sky: &mut DaoSkyParams| {
+        sky.fog_colour = colour.extend(1.0);
+        sky.fog.x = one_less_cap;
+        sky.fog.z = zenith;
+    };
+    for (_, m) in skies.iter_mut() {
+        apply(&mut m.params);
+    }
+    for (_, m) in clouds.iter_mut() {
+        apply(&mut m.params.sky);
     }
 }
 
@@ -796,6 +814,184 @@ mod tests {
         check(&app, area);
     }
 
+    /// `ISceneInstance::UpdateSky` (0x00538FA0) and `AtmosphereSky::Recompute` (0x0055BFA0) write `fogColor`,
+    /// `1 - fogCap`, and `fogZenith` to `fog[0..2]` even when `AtmoFogIntensity <= 0`. Clearing a cutscene's
+    /// `SetFogOverride` (0x005389B0) shall restore the area's sky/cloud horizon fog even when `AreaLook::fog` is `None`.
+    #[test]
+    fn clearing_fog_override_restores_sky_and_cloud_fog_when_area_fog_intensity_is_zero() {
+        use crate::render::state::Draw;
+        use paragon_assets::LevelLayout;
+
+        let layout = LevelLayout {
+            sky_dome: "sb_day".to_owned(),
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.2, 0.4, 0.6]),
+                ("AtmoFogIntensity".to_owned(), vec![0.0]),
+                ("AtmoFogCap".to_owned(), vec![0.35]),
+                ("AtmoFogZenith".to_owned(), vec![25.0]),
+            ],
+            ..Default::default()
+        };
+        let look = crate::world::level::lights::area_look_live(&layout, &[]);
+        assert!(look.fog.is_none(), "AtmoFogIntensity == 0 leaves AreaLook::fog as None");
+        let area = look.water_sky;
+
+        let mut app = atmosphere();
+        *app.world_mut().resource_mut::<AreaLook>() = look;
+        let sky = app.world_mut().resource_mut::<Assets<DaoSky>>().add(DaoSky {
+            params: area,
+            disc: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+        let cloud = app.world_mut().resource_mut::<Assets<DaoClouds>>().add(DaoClouds {
+            params: DaoCloudsParams {
+                sky: area,
+                opacity: Vec4::X * 0.4,
+                ..default()
+            },
+            texture_a: default(),
+            texture_b: default(),
+            perlin: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+        let check = |app: &App, expected: DaoSkyParams| {
+            let dome = app.world().resource::<Assets<DaoSky>>().get(&sky).unwrap();
+            let clouds = app.world().resource::<Assets<DaoClouds>>().get(&cloud).unwrap();
+            assert_eq!(dome.params, expected);
+            assert_eq!(clouds.params.sky, expected);
+        };
+        let cutscene = DaoSkyParams {
+            fog_colour: Vec3::Y.extend(1.0),
+            fog: Vec4::new(1.0 - RECORD_CAP, 0.0, RECORD_ZENITH.to_radians(), area.fog.w),
+            ..area
+        };
+        ask(&mut app, Some(record()));
+        check(&app, cutscene);
+        ask(&mut app, None);
+        check(&app, area);
+
+        // Even with `look.sky == None`, clearing an override restores from `look.water_sky`.
+        app.world_mut().resource_mut::<AreaLook>().sky = None;
+        ask(&mut app, Some(record()));
+        check(&app, cutscene);
+        ask(&mut app, None);
+        check(&app, area);
+    }
+
+    /// `ISceneInstance::UpdateSky` (0x00538FA0) feeds `sky[0..4]` from `liveAtmosphere` on every `SetAtmosphere`
+    /// (0x00664A10) or `ResetAtmosphere` (0x00664E80) change. `script_atmosphere` updates `DaoWater::params.sky`
+    /// whenever `water_sky.params[0..4]` changes and emits zero `AssetEvent::Modified` events when it is unchanged.
+    #[test]
+    fn script_atmosphere_updates_water_sky_only_when_it_differs() {
+        use crate::render::material::water::DaoWaterParams;
+        use crate::render::state::Draw;
+        use bevy::asset::{AssetEvent, AssetPlugin};
+        use bevy::ecs::message::Messages;
+        use paragon_assets::LevelLayout;
+
+        #[derive(Resource, Default)]
+        struct LiveSets(Vec<(i32, [f32; 3])>);
+
+        let layout = LevelLayout {
+            sky_dome: "sb_day".to_owned(),
+            atmosphere: vec![
+                ("AtmoSunColor".to_owned(), vec![0.8, 0.7, 0.6]),
+                ("AtmoSunIntensity".to_owned(), vec![2.0]),
+                ("AtmoTurbidity".to_owned(), vec![2.0]),
+                ("AtmoFogIntensity".to_owned(), vec![0.1]),
+            ],
+            ..Default::default()
+        };
+        let initial_look = crate::world::level::lights::area_look_live(&layout, &[]);
+        let [s0, s1, s2, s3, _] = initial_look.water_sky.params;
+        let initial_water_sky = [s0, s1, s2, s3];
+
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<DaoSky>()
+            .init_asset::<DaoClouds>()
+            .init_asset::<DaoWater>()
+            .insert_resource(AreaLayout(Some(layout)))
+            .insert_resource(initial_look)
+            .init_resource::<SkyRedraw>()
+            .init_resource::<LiveSets>()
+            .add_systems(
+                Update,
+                (|sets: Res<LiveSets>| Some(sets.0.clone())).pipe(script_atmosphere),
+            );
+
+        let preserved_water_fog = Vec4::new(0.25, 0.5, 0.0, 0.0);
+        let preserved_sun_color = Vec4::new(0.9, 0.8, 0.7, 1.0);
+        let water_handle = app.world_mut().resource_mut::<Assets<DaoWater>>().add(DaoWater {
+            params: DaoWaterParams {
+                sky: initial_water_sky,
+                water_fog: preserved_water_fog,
+                sun_color: preserved_sun_color,
+                ..default()
+            },
+            normal_map: default(),
+            reflection: default(),
+            order: 0.0,
+            state: Draw::opaque(),
+        });
+
+        let modified_count = |app: &App| {
+            app.world()
+                .resource::<Messages<AssetEvent<DaoWater>>>()
+                .iter_current_update_messages()
+                .filter(|e| matches!(e, AssetEvent::Modified { .. }))
+                .count()
+        };
+        let water_sky_of = |app: &App| {
+            app.world()
+                .resource::<Assets<DaoWater>>()
+                .get(&water_handle)
+                .unwrap()
+                .params
+                .sky
+        };
+
+        // Frame 1: still atmosphere with empty sets dirties nothing.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoWater>>>().clear();
+        app.update();
+        assert_eq!(modified_count(&app), 0);
+        assert_eq!(water_sky_of(&app), initial_water_sky);
+
+        // Frame 2: fog-only change (`AtmoFogIntensity`, id 24) leaves `water_sky.params[0..4]` unchanged -> no dirtying.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoWater>>>().clear();
+        app.world_mut().resource_mut::<LiveSets>().0 = vec![(24, [0.5, 0.0, 0.0])];
+        app.update();
+        assert_eq!(modified_count(&app), 0);
+        assert_eq!(water_sky_of(&app), initial_water_sky);
+
+        // Frame 3: `AtmoSunIntensity` (id 3) changes `water_sky.params[0..4]` -> updates `DaoWater::params.sky` once.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoWater>>>().clear();
+        app.world_mut().resource_mut::<LiveSets>().0 = vec![(3, [4.0, 0.0, 0.0])];
+        app.update();
+        let [u0, u1, u2, u3, _] = app.world().resource::<AreaLook>().water_sky.params;
+        let updated_water_sky = [u0, u1, u2, u3];
+        assert_ne!(updated_water_sky, initial_water_sky);
+        assert_eq!(modified_count(&app), 1);
+        assert_eq!(water_sky_of(&app), updated_water_sky);
+        let water = app.world().resource::<Assets<DaoWater>>().get(&water_handle).unwrap();
+        assert_eq!(water.params.water_fog, preserved_water_fog);
+        assert_eq!(water.params.sun_color, preserved_sun_color);
+
+        // Frame 4: still atmosphere with the same sets dirties nothing.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoWater>>>().clear();
+        app.update();
+        assert_eq!(modified_count(&app), 0);
+
+        // Frame 5: `ResetAtmosphere` (empty sets) restores the layout's original water sky constants.
+        app.world_mut().resource_mut::<Messages<AssetEvent<DaoWater>>>().clear();
+        app.world_mut().resource_mut::<LiveSets>().0.clear();
+        app.update();
+        assert_eq!(modified_count(&app), 1);
+        assert_eq!(water_sky_of(&app), initial_water_sky);
+    }
+
     /// Asks for an override (or none, the null) and lets the atmosphere take it.
     fn ask(app: &mut App, record: Option<FogRecord>) {
         app.world_mut().write_message(SetFogOverride(record));
@@ -1215,7 +1411,8 @@ mod tests {
         app.add_plugins(RenderPathPlugin)
             .init_resource::<Assets<DaoClouds>>()
             .insert_resource(Assets::<DaoSky>::default())
-            .insert_resource(Assets::<DaoClouds>::default());
+            .insert_resource(Assets::<DaoClouds>::default())
+            .insert_resource(Assets::<DaoWater>::default());
         let spawned = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = spawned.clone();
         app.add_systems(Update, move |mut commands: Commands| {
@@ -1243,7 +1440,8 @@ mod tests {
         app.add_plugins(RenderPathPlugin)
             .init_resource::<Assets<DaoClouds>>()
             .insert_resource(Assets::<DaoSky>::default())
-            .insert_resource(Assets::<DaoClouds>::default());
+            .insert_resource(Assets::<DaoClouds>::default())
+            .insert_resource(Assets::<DaoWater>::default());
         let first = Handle::<DaoCharacter>::default();
         let second: Handle<DaoCharacter> = bevy::asset::uuid_handle!("00000000-0000-0000-0000-000000000001");
         let entity = app

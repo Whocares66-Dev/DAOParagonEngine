@@ -5,7 +5,7 @@ use super::{
     abi::{GpuFrame, GpuInput},
     mesh::mesh_room,
 };
-use crate::render::frame_space::srgb_to_linear_rgba;
+use crate::render::frame_space::sanitize_authored_scalar;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
@@ -142,7 +142,7 @@ impl GpuVfx {
             }
             let mut color = Vec4::from_array(color) * color_multiplier;
             color.w *= opacity;
-            let color = srgb_to_linear_rgba(color.map(|channel| channel.clamp(0.0, 1.0)));
+            let color = color.map(|channel| sanitize_authored_scalar(channel).clamp(0.0, 1.0));
 
             let center = p.position.glam();
             inputs.push(GpuInput {

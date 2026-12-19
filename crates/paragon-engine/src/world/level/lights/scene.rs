@@ -110,18 +110,13 @@ impl SceneLights {
     /// to the same: the level's static lights join only as it loads. Its dynamic group is chosen each frame
     /// (render/lights.rs).
     pub(in crate::world::level) fn level_choice(&self, body: LevelBody) -> LevelChoice {
-        self.level_choice_with_second_room(body, None)
+        self.level_choice_with_subset(body, None, None).0
     }
 
-    /// A placeable with two linked rooms supplies both to one choice. The lamps from
-    /// both rooms compete for the same slots, and the closest eligible probe wins.
-    pub(super) fn level_choice_with_second_room(&self, body: LevelBody, second_room: Option<i32>) -> LevelChoice {
-        self.level_choice_with_subset(body, second_room, None).0
-    }
-
-    /// Chooses level lights (`ChooseForLevel` 0x00464310) with an optional walk-grid light subset index for
-    /// prop/placeable sun shading and occludable-lamp filtering, returning the chosen lights/probe/ambient alongside
-    /// `state.sun_share()`.
+    /// Chooses level lights (`ChooseForLevel` 0x00464310) with an optional linked `second_room` (placeables
+    /// spanning two rooms rank both rooms' lamps together and pick the closest eligible probe) and an optional
+    /// walk-grid light subset index for prop sun shading (`SetSunOf` 0x00462470) and occludable-lamp filtering,
+    /// returning the chosen lights/probe/ambient alongside `state.sun_share()`.
     pub(in crate::world::level) fn level_choice_with_subset(
         &self,
         body: LevelBody,

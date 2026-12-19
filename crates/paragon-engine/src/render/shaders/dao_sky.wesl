@@ -16,7 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, iec_linear_to_srgb, linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -75,7 +75,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let inscatter_authored = scatter * sun * (1.0 - extinction);
 
     // Horizon fog and celestial disc addition run in authored DX9 gamma space before decoding once to linear HDR.
-    let fog_authored = linear_to_srgb_extended(material.fog_colour.rgb);
+    let fog_authored = material.fog_colour.rgb;
     var colour_authored = inscatter_authored;
     let zenith = material.fog.z;
     if (fade_sky) {
@@ -96,7 +96,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         / max(material.disc_right.w, 1e-3) + 0.5;
     let disc = textureSample(disc_texture, disc_sampler, uv);
     if (toward > 0.0 && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
-        colour_authored += iec_linear_to_srgb(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
+        colour_authored += disc.rgb * disc.a * material.params[4].x;  // c4.x, the moon's alpha
     }
     let colour = srgb_to_linear_extended(colour_authored);
     var vis = 1.0 - saturate(material.params[4].y);

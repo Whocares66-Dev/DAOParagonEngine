@@ -112,7 +112,7 @@ pub(crate) fn remote_materials(
                 &install.0,
                 &mut images,
                 &file,
-                true,
+                false,
                 crate::render::state::Sampler::LINEAR_WRAP,
             ) {
                 Ok(decal) => decal,

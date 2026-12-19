@@ -1,7 +1,7 @@
 //! Instantiate an effect's hierarchy, meshes, lights, and emitter simulations.
 use super::hooks::{copy_counts, hooks_of, hooks_pair};
 use crate::render::material::effects::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
-use crate::render::vfx::asset::EffectAsset;
+use crate::render::vfx::asset::{EffectAsset, EffectMeshMaterial};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{VfxMeshNode, VisualEffect, life_of, node_of};
@@ -128,29 +128,46 @@ pub(crate) fn spawn_effect(
             }
         }
     }
-    // Its meshes, each under its node, so the clips' transforms carry it; a VFX mesh's kept, for its colour.
+    // Its meshes, each under its node, so the clips' transforms carry it: VFX meshes keep their rest colour for
+    // animated MaterialColor, while lit surface meshes (`EffectMeshMode::All`, e.g. Entropy Root `fxa_ent_rt_c`) go
+    // through `insert_rendered_mesh` so they render lit under the scene's lighting and follow crust-hook copies.
     let mut vfx_meshes = Vec::new();
     for m in &asset.meshes {
         for copy in 0..copies(m.item) {
             let Some(node) = node_of(&nodes, &extra_nodes, m.item, copy) else {
                 continue;
             };
-            let entity = commands
-                .spawn((
-                    Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
-                    EffectVisualMesh,
-                    Mesh3d(m.mesh.clone()),
-                    MeshMaterial3d(m.material.clone()),
-                    Transform::IDENTITY,
-                    ChildOf(node),
-                ))
-                .id();
-            if m.material_colour.is_some() {
-                vfx_meshes.push(VfxMeshNode {
-                    item: m.item,
-                    entity,
-                    own: None,
-                });
+            let base = (
+                Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+                EffectVisualMesh,
+                Transform::IDENTITY,
+                ChildOf(node),
+            );
+            match &m.material {
+                EffectMeshMaterial::Vfx {
+                    material,
+                    material_colour,
+                } => {
+                    let entity = commands
+                        .spawn((base, Mesh3d(m.mesh.clone()), MeshMaterial3d(material.clone())))
+                        .id();
+                    if material_colour.is_some() {
+                        vfx_meshes.push(VfxMeshNode {
+                            item: m.item,
+                            entity,
+                            own: None,
+                        });
+                    }
+                }
+                EffectMeshMaterial::Surface { material, casts_shadow } => {
+                    let mut entity = commands.spawn(base);
+                    crate::render::render_path::insert_rendered_mesh(
+                        &mut entity,
+                        Mesh3d(m.mesh.clone()),
+                        crate::render::render_path::PathMaterials::new(material.clone(), None),
+                        *casts_shadow,
+                    );
+                }
             }
         }
     }

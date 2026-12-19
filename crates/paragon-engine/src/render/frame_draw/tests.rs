@@ -103,6 +103,22 @@ fn hdr_bloom_mask_math_matches_in_raster_and_compute() {
 }
 
 #[test]
+fn fade_radial_accumulates_and_desaturates_in_gamma_space() {
+    let source = include_str!("../shaders/dao_frame.wesl");
+    let body = crate::render::shader_fn_body(source, "fade_radial");
+    let tap = body
+        .find("linear_to_srgb_extended(frame_at(")
+        .expect("fade_radial must encode taps with linear_to_srgb_extended");
+    let grey = body
+        .find("dot(blur, vec3<f32>(0.30, 0.59, 0.11))")
+        .expect("fade_radial must compute grey luma from gamma-space blur");
+    let out = body
+        .find("return out(srgb_to_linear_extended(mix(grey, blur, keep)));")
+        .expect("fade_radial must decode mixed gamma result back to linear HDR");
+    assert!(tap < grey && grey < out);
+}
+
+#[test]
 fn hdr_bloom_decodes_only_the_authored_brightness_offset() {
     use paragon_core::rendering::frame_effects::PlannedDraw;
     use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};

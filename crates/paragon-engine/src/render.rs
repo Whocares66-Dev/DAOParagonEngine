@@ -97,7 +97,7 @@ impl Plugin for CoreRenderPlugin {
 
 /// A picture of the install as the texture drawn: as stored, at its own size, its mips made.
 pub(crate) fn stored_image(picture: &paragon_assets::Picture) -> Image {
-    crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, |_| {})
+    crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, false, |_| {})
 }
 
 /// The texture [`stored_image`] makes of the bytes read of `file`; none, said once, where they cannot be read or

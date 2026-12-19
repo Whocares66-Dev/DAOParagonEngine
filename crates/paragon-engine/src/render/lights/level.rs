@@ -44,7 +44,7 @@ pub(crate) fn light_level_meshes(
             let position = root.transform_point(node.place.glam());
             collected.push(GpuSceneLight {
                 pos_reach: position.extend(point.radius),
-                color: colour.truncate().extend(1.0),
+                color: colour.truncate().extend(0.0),
             });
         }
     }
@@ -57,7 +57,7 @@ fn flickered_color(scene: &SceneLights, index: usize, color: Vec3) -> Vec4 {
         .and_then(|id| scene.manager.light(id))
         .and_then(|light| light.point())
         .map_or(1.0, |point| point.flicker);
-    light_colour(color.extend(1.0), flicker)
+    light_colour(color.extend(0.0), flicker)
 }
 
 /// The stage has its own lamps and wave state, at a different offset in the same GPU buffer.

@@ -24,8 +24,8 @@ pub struct PointLight {
     pub colour: Vec3,
 }
 
-/// The uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
-#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+/// CPU parameters of [`DaoStatic`], uploaded via [`DaoStaticUniform`] with precomputed `tint_factors`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DaoStaticParams {
     pub ambient: Vec4,
     pub sun_direction: Vec4,
@@ -42,6 +42,40 @@ pub struct DaoStaticParams {
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where there is one.
     pub alpha_test: Vec4,
+}
+
+/// The GPU uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
+/// Keeps authored `tint` for Static3 lerp and appends CPU-precomputed `tint_factors` so
+/// `tint_divide` runs with zero shader `pow` calls.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoStaticUniform {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    pub misc: Vec4,
+    pub variant: Vec4,
+    pub fog_scene: UVec4,
+    pub alpha_test: Vec4,
+    pub tint_factors: Vec4,
+}
+
+impl From<&DaoStaticParams> for DaoStaticUniform {
+    fn from(params: &DaoStaticParams) -> Self {
+        Self {
+            ambient: params.ambient,
+            sun_direction: params.sun_direction,
+            sun_color: params.sun_color,
+            tint: params.tint,
+            falloff: params.falloff,
+            misc: params.misc,
+            variant: params.variant,
+            fog_scene: params.fog_scene,
+            alpha_test: params.alpha_test,
+            tint_factors: crate::render::frame_space::tint_divide_factors(params.tint),
+        }
+    }
 }
 
 impl Default for DaoStaticParams {
@@ -113,7 +147,7 @@ impl StaticInstance {
         for (dst, value) in slice.as_chunks_mut::<4>().0.iter_mut().zip(self.light_slice.to_array()) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
-        tint.copy_from_slice(&vec4_bytes(self.tint));
+        tint.copy_from_slice(&vec4_bytes(crate::render::frame_space::tint_divide_factors(self.tint)));
         bytes
     }
 }
@@ -130,7 +164,7 @@ impl From<PointLight> for SceneLight {
     fn from(light: PointLight) -> Self {
         Self {
             pos_reach: light.position.extend(light.reach),
-            color: light.colour.extend(1.0),
+            color: light.colour.extend(0.0),
         }
     }
 }
@@ -491,16 +525,19 @@ impl StaticInstances {
         }
     }
 
-    /// Sets per-instance glow RGB (bytes `224..236`) without cloning `DaoStatic` or touching room darkness alpha.
+    /// Sets per-instance glow RGB (bytes `224..236`, uploaded as precomputed `tint_divide` factors) without
+    /// cloning `DaoStatic` or touching room darkness alpha.
     pub(crate) fn set_tint_rgb(&mut self, tag: u32, rgb: Vec3) {
         if tag == 0 || tag >= self.rows.len {
             return;
         }
         let mut clamped = [rgb.x, rgb.y, rgb.z, 0.0];
         paragon_core::physics::object_node::set_tint_color(&mut clamped);
+        let factors =
+            crate::render::frame_space::tint_divide_rgb_factors(Vec3::new(clamped[0], clamped[1], clamped[2]));
         let start = tag as usize * StaticInstance::BYTES + StaticInstance::TINT_OFFSET;
         let mut bytes = [0u8; 12];
-        for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&clamped[..3]) {
+        for (dst, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(factors.to_array()) {
             *dst = v.to_ne_bytes();
         }
         let range = start..start + 12;
@@ -511,15 +548,17 @@ impl StaticInstances {
         }
     }
 
-    /// Sets per-instance room/placeable darkness alpha (bytes `236..240`) without cloning `DaoStatic` or touching glow RGB.
+    /// Sets per-instance room/placeable darkness alpha (bytes `236..240`, uploaded as precomputed `tint_divide`
+    /// alpha factor) without cloning `DaoStatic` or touching glow RGB.
     pub(crate) fn set_tint_alpha(&mut self, tag: u32, alpha: f32) {
         if tag == 0 || tag >= self.rows.len {
             return;
         }
         let mut clamped = [0.0, 0.0, 0.0, alpha];
         paragon_core::physics::object_node::set_tint_color(&mut clamped);
+        let factor = crate::render::frame_space::tint_divide_alpha_factor(clamped[3]);
         let start = tag as usize * StaticInstance::BYTES + StaticInstance::TINT_OFFSET + 12;
-        let bytes = clamped[3].to_ne_bytes();
+        let bytes = factor.to_ne_bytes();
         let range = start..start + 4;
         if self.rows.bytes[range.clone()] != bytes {
             self.rows.bytes[range.clone()].copy_from_slice(&bytes);
@@ -751,7 +790,7 @@ macro_rules! static_material {
         }
 
         #[derive(AsBindGroup)]
-        #[data(0, DaoStaticParams, binding_array(10))]
+        #[data(0, DaoStaticUniform, binding_array(10))]
         #[bindless(index_table(range(0..20)))]
         pub struct DaoStaticBindings {
             $($(#[$binding])* $field: $ty,)+
@@ -765,12 +804,12 @@ macro_rules! static_material {
             scene_fog: Handle<ShaderBuffer>,
         }
 
-        impl bevy::render::render_resource::AsBindGroupShaderType<DaoStaticParams> for DaoStaticBindings {
+        impl bevy::render::render_resource::AsBindGroupShaderType<DaoStaticUniform> for DaoStaticBindings {
             fn as_bind_group_shader_type(
                 &self,
                 _images: &bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>,
-            ) -> DaoStaticParams {
-                self.params.clone()
+            ) -> DaoStaticUniform {
+                DaoStaticUniform::from(&self.params)
             }
         }
 
@@ -976,7 +1015,7 @@ mod static_instance_tests {
                 ("lightmap_offset_scale", 0),
                 ("irradiance", 16),
                 ("light_slice", 208),
-                ("tint", 224),
+                ("tint_factors", 224),
             ],
         );
         check_layout("SceneLight", 32, &[("pos_reach", 0), ("color", 16)]);
@@ -1000,7 +1039,36 @@ mod static_instance_tests {
         assert_eq!(&bytes[192..208], &vec4_bytes(row.irradiance[11]));
         assert_eq!(word(&bytes, 208), 0x0102_0304);
         assert_eq!(word(&bytes, 212), 513);
-        assert_eq!(&bytes[224..240], &vec4_bytes(row.tint));
+        assert_eq!(
+            &bytes[224..240],
+            &vec4_bytes(crate::render::frame_space::tint_divide_factors(row.tint))
+        );
+    }
+
+    #[test]
+    fn dao_static_uniform_layout_matches_main_and_prepass_shaders() {
+        fn parse_fields(shader: &str) -> (usize, Vec<(String, u32)>) {
+            let (_, body) = shader.split_once("struct DaoStatic {").unwrap();
+            let (body, _) = body.split_once("};").unwrap();
+            let module = naga::front::wgsl::parse_str(&format!("struct DaoStatic {{{body}}};")).unwrap();
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("DaoStatic"))
+                .unwrap();
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("DaoStatic must be a struct");
+            };
+            (
+                *span as usize,
+                members.iter().map(|m| (m.name.clone().unwrap(), m.offset)).collect(),
+            )
+        }
+
+        let main = parse_fields(include_str!("../shaders/dao_static.wesl"));
+        let prepass = parse_fields(include_str!("../shaders/dao_static_prepass.wesl"));
+        assert_eq!(main, prepass);
+        assert_eq!(u64::try_from(prepass.0).unwrap(), DaoStaticUniform::min_size().get());
     }
 
     #[test]

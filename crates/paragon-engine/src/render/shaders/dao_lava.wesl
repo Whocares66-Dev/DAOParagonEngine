@@ -14,7 +14,7 @@
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, iec_linear_to_srgb, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{frame_colour, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::globals;
 
@@ -58,20 +58,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // vertex_colour, and linear-bound noise texture), then decode once into working linear HDR.
     let tinted = brightness * material.tint.rgb;               // r1.xyz
     let s_a = textureSample(decal_texture, decal_sampler, uv3);
-    let s_b = iec_linear_to_srgb(textureSample(decal_texture, decal_sampler, uv2).rgb);
+    let s_b = textureSample(decal_texture, decal_sampler, uv2).rgb;
     let first = tinted * pow(max(s_b.z, 1.0e-30), contrast) * s_a.w;
     let term1 = 0.5 * brightness * power(first, half_contrast);
 
-    let s_c = iec_linear_to_srgb(textureSample(decal_texture, decal_sampler, uv0).rgb);
-    let s_d = iec_linear_to_srgb(textureSample(decal_texture, decal_sampler, uv1).rgb);
+    let s_c = textureSample(decal_texture, decal_sampler, uv0).rgb;
+    let s_d = textureSample(decal_texture, decal_sampler, uv1).rgb;
     let powers = pow(max(vec2<f32>(s_c.x, s_d.y), vec2<f32>(1.0e-30)), vec2<f32>(contrast));
     let b1 = tinted * powers.x;
     let b2 = tinted * powers.y;
     var colour = power(b1 * b2, half_contrast) * brightness + term1;
     colour += vertex_colour.rgb;
 
-    // The noise fills what is left below white in authored sRGB.
-    let room = saturate(1.0 - max(colour.x, max(colour.y, colour.z)));
+    // Signed room under white (lava0.psh.fxo.asm:71-75 has no `_sat`): hot cores > 1.0 produce
+    // negative room so noise carves dark veins; `frame_colour` clamps negative output at 0.
+    let room = 1.0 - max(colour.x, max(colour.y, colour.z));
     let noise = textureSample(noise_texture, noise_sampler, uv3);
     colour = noise.rgb * room + colour;
     return vec4<f32>(frame_colour(srgb_to_linear_extended(colour)), 1.0);

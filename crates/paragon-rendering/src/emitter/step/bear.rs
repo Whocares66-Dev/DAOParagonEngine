@@ -153,7 +153,6 @@ pub(super) fn bear(
     };
 
     let total_volume: f32 = shapes.iter().map(|s| s.volume).sum();
-    let fallback_normal = now.orientation.z_axis();
     let mut dropped_unbounded: u64 = 0;
     let mut stopped = false;
     for (shape, share) in shapes.iter().zip(shares.iter_mut()) {
@@ -178,12 +177,14 @@ pub(super) fn bear(
                 break;
             }
             let (p, n) = sample_shape(shape, a.surface, random);
-            let placed = Some((p, if a.use_normal { n } else { fallback_normal }));
+            // When `!a.use_normal`, pass `None` so `object_node_emitter_birth` applies its single
+            // `now.matrix.transform_vector(Vec3::Z)` fallback (preserving node scale).
+            let placed = a.use_normal.then_some((p, n));
             count_ribbon_births(ribbon, emitter, 1);
             if full {
                 continue;
             }
-            ctx.spawn_into(particles, to, placed, random);
+            ctx.spawn_into(particles, p, placed, random);
         }
     }
     if stopped {
@@ -198,5 +199,77 @@ fn count_ribbon_births(ribbon: &mut Option<Ribbon>, emitter: &Emitter, births: u
         && size > 0
     {
         r.uv_count = (r.uv_count + (births % size as u64) as i64).rem_euclid(size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::blueprint::{Attachment, Emitter};
+    use super::super::super::sim::{Lcg, NodeFrame, WorldShape};
+    use super::super::super::test_frames::{assert_close, from_scale_rotation_translation};
+    use super::super::test_support::{Inputs, armed, at_rest, burst, point_shape};
+    use paragon_math::math::{Quat, Vec3};
+
+    /// Shape-bound births with `use_normal = false` fall back through `object_node_emitter_birth`'s
+    /// `now.matrix.transform_vector(Vec3::Z)` (preserving node scale), while `use_normal = true` keeps
+    /// the unit surface normal.
+    #[test]
+    fn shape_bound_birth_without_use_normal_preserves_node_scale() {
+        let scaled: NodeFrame = from_scale_rotation_translation(
+            Vec3::new(2.0, 2.0, 3.0),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            Vec3::new(1.0, 2.0, 3.0),
+        );
+        let expected_z = scaled.matrix.transform_vector(Vec3::Z);
+        assert_close!(expected_z, Vec3::new(0.0, -3.0, 0.0));
+
+        let speed = 1.5;
+        let run_case = |surface: bool, use_normal: bool| {
+            let emitter = Emitter {
+                attachment: Some(Attachment {
+                    kind: 1,
+                    surface,
+                    use_normal,
+                }),
+                initial_speed: speed,
+                ..burst(2.0)
+            };
+            let mut sim = armed(&emitter, Vec::new());
+            sim.shapes = vec![WorldShape {
+                radius: 1.0,
+                ..point_shape(10.0, 1.0)
+            }];
+            sim.shares = vec![0.0];
+            Inputs {
+                from: scaled,
+                to: scaled,
+                ..at_rest(0.1)
+            }
+            .run(&mut sim, &emitter, &mut Lcg::default());
+            sim.particles
+        };
+
+        let centre = Vec3::new(10.0, 0.0, 0.0);
+        for surface in [false, true] {
+            let particles = run_case(surface, false);
+            assert_eq!(particles.len(), 2);
+            for p in &particles {
+                if surface {
+                    assert!(((p.position - centre).length() - 1.0).abs() < 1e-4, "{:?}", p.position);
+                } else {
+                    assert!((p.position - centre).length() <= 1.0 + 1e-4, "{:?}", p.position);
+                }
+                assert_close!(p.velocity, expected_z * speed);
+            }
+        }
+
+        // With `use_normal = true`, the shape's outward unit normal still drives velocity unscaled.
+        let along_normal = run_case(true, true);
+        assert_eq!(along_normal.len(), 2);
+        for p in &along_normal {
+            let out = p.position - centre;
+            assert!((out.length() - 1.0).abs() < 1e-4, "{:?}", p.position);
+            assert!((p.velocity - out * speed).length() < 1e-4, "{:?} {:?}", p.velocity, out);
+        }
     }
 }

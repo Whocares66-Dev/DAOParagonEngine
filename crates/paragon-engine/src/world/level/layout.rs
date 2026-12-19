@@ -37,7 +37,8 @@ pub(super) fn level_clear_color(layout: Option<&LevelLayout>, look: &AreaLook) -
     if layout.is_some_and(|l| l.chunked && !l.sky_dome.is_empty())
         && let Some((colour, _, _)) = look.fog
     {
-        Color::linear_rgb(colour.x, colour.y, colour.z)
+        let linear = crate::render::frame_space::srgb_to_linear_rgb(colour);
+        Color::linear_rgb(linear.x, linear.y, linear.z)
     } else {
         Color::BLACK
     }
@@ -282,13 +283,7 @@ pub fn spawn_level(
                 ChildOf(world),
             ))
             .id();
-        let lighting = ObjectLighting {
-            lamps: Vec::new(),
-            figure_roles: Vec::new(),
-            ambient: Vec3::ZERO,
-            probe: None,
-            owner_prop: false,
-        };
+        let lighting = ObjectLighting::default();
         let mut own = Assembly {
             sky_dome: true,
             ..Assembly::default()
@@ -414,11 +409,8 @@ pub fn spawn_level(
     let probe_cubes = (0..loader.probes.len())
         .map(|i| {
             loader.probe_cube(&ObjectLighting {
-                lamps: Vec::new(),
-                figure_roles: Vec::new(),
-                ambient: Vec3::ZERO,
                 probe: Some(i),
-                owner_prop: false,
+                ..default()
             })
         })
         .collect();
@@ -566,7 +558,7 @@ mod tests {
             ..Default::default()
         };
         let fogged_look = area_look(&fogged_dome);
-        let fog_rgb = fogged_look.fog.expect("active fog").0;
+        let fog_rgb = crate::render::frame_space::srgb_to_linear_rgb(fogged_look.fog.expect("active fog").0);
         assert_eq!(
             level_clear_color(Some(&fogged_dome), &fogged_look),
             Color::linear_rgb(fog_rgb.x, fog_rgb.y, fog_rgb.z)

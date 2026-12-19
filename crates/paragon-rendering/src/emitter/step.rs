@@ -70,24 +70,20 @@ impl EmitterSim {
                 uv_count: -1,
             });
         }
-        let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0);
+        // Linked sprite emitters (`ObjectNodeEmitterSpriteLinked::UpdateParticles` 0x00584C20, 0x00584FC0) never
+        // spawn splats and keep landed physics joints alive in place.
+        let splat = emitter
+            .splat
+            .as_ref()
+            .filter(|s| s.width > 0.0 && self.kind != NodeKind::Ribbon);
         if let Some(splat) = splat {
             update_splats(&mut self.splats, splat, step.dt);
         }
         let motion = Motion::of(self.kind, self.tangents, emitter, &self.live, step);
-        let mut landed = splat.map(|_| Landed::new());
         if self.kind == NodeKind::Ribbon {
-            step_ribbon(
-                &mut self.particles,
-                emitter,
-                &self.live,
-                &motion,
-                step,
-                scene,
-                random,
-                landed.as_mut(),
-            );
+            step_ribbon(&mut self.particles, emitter, &self.live, &motion, step, scene, random);
         } else {
+            let mut landed = splat.map(|_| Landed::new());
             step_living(
                 &mut self.particles,
                 emitter,
@@ -99,13 +95,13 @@ impl EmitterSim {
                 updated,
                 landed.as_mut(),
             );
-        }
-        if let (Some(splat), Some(landed)) = (splat, landed) {
-            for at in landed.iter() {
-                let laid = self.splats.len();
-                spawn_splat(&mut self.splats, splat, at, scene, random);
-                if let Some(record) = self.splats.get(laid) {
-                    self.bounds.splat_spawned(record.vertices.iter().map(|&(p, _)| p));
+            if let (Some(splat), Some(landed)) = (splat, landed) {
+                for at in landed.iter() {
+                    let laid = self.splats.len();
+                    spawn_splat(&mut self.splats, splat, at, scene, random);
+                    if let Some(record) = self.splats.get(laid) {
+                        self.bounds.splat_spawned(record.vertices.iter().map(|&(p, _)| p));
+                    }
                 }
             }
         }

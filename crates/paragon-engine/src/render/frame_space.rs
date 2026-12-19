@@ -27,9 +27,47 @@ pub(crate) fn sanitize_authored_scalar(channel: f32) -> f32 {
     }
 }
 
+/// Sanitizes authored RGB channels while preserving sign and clamping non-finite or uninitialized
+/// toolset values.
+pub(crate) fn sanitize_authored_rgb(c: Vec3) -> Vec3 {
+    c.map(sanitize_authored_scalar)
+}
+
 /// Sanitizes authored RGB channels while preserving alpha or any scalar packed in `w`.
 pub(crate) fn sanitize_authored_rgba(rgba: Vec4) -> Vec4 {
-    rgba.truncate().map(sanitize_authored_scalar).extend(rgba.w)
+    sanitize_authored_rgb(rgba.truncate()).extend(rgba.w)
+}
+
+/// Sanitizes an authored fog RGB colour, replacing non-finite values with `0.0` and clamping below
+/// `0.0` (matching the non-negative clamp `linear_to_srgb_extended` applied before fog blending).
+pub(crate) fn sanitize_fog_rgb(c: Vec3) -> Vec3 {
+    sanitize_authored_rgb(c).max(Vec3::ZERO)
+}
+
+/// Precomputes the working-linear reciprocal divisor `1 / authored_to_linear_signed(safe(1 - rgb))`
+/// for DAO's `tint_divide` (`colour / (1 - tint.rgb)` in authored γ=2.2 space).
+pub(crate) fn tint_divide_rgb_factors(rgb: Vec3) -> Vec3 {
+    rgb.map(|c| {
+        let divisor_srgb = 1.0 - sanitize_authored_scalar(c);
+        let safe_srgb = if divisor_srgb.abs() < 0.0001 {
+            0.0001
+        } else {
+            divisor_srgb
+        };
+        1.0 / srgb_to_linear_scalar(safe_srgb)
+    })
+}
+
+/// Precomputes the working-linear alpha factor `max(1 - alpha, 0)^WORKING_GAMMA` for DAO's
+/// `tint_divide`.
+pub(crate) fn tint_divide_alpha_factor(alpha: f32) -> f32 {
+    let clean = sanitize_authored_scalar(alpha);
+    srgb_to_linear_scalar((1.0 - clean).max(0.0))
+}
+
+/// Precomputes `(1 / safe_divisor_linear.rgb, kept_alpha_linear)` for `dao_common.wesl::tint_divide`.
+pub(crate) fn tint_divide_factors(tint: Vec4) -> Vec4 {
+    tint_divide_rgb_factors(tint.truncate()).extend(tint_divide_alpha_factor(tint.w))
 }
 
 /// Decodes a single authored gamma-encoded channel into pure `γ = 2.2` working linear light,
@@ -50,11 +88,6 @@ pub(crate) fn srgb_to_linear_scalar(channel: f32) -> f32 {
 /// never produces `NaN` in shaders.
 pub(crate) fn srgb_to_linear_rgb(c: Vec3) -> Vec3 {
     c.map(srgb_to_linear_scalar)
-}
-
-/// Decodes authored RGB into working linear HDR while preserving alpha or any scalar packed in `w`.
-pub(crate) fn srgb_to_linear_rgba(rgba: Vec4) -> Vec4 {
-    srgb_to_linear_rgb(rgba.truncate()).extend(rgba.w)
 }
 
 /// Converts an authored RGB light colour to working linear HDR while preserving exact authored
@@ -84,16 +117,25 @@ mod tests {
     fn character_highlight_and_probe_mip_follow_dx9() {
         let shader = include_str!("shaders/dao_character.wesl");
         let body = crate::render::shader_fn_body(shader, "fragment");
-        assert!(body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
-        assert!(body.contains("let lod = (1.0 - authored_exponent / 255.0) * 9.0"));
-        assert!(body.contains("dao_env_fresnel_boost(n, v, authored_exponent)"));
+        assert!(body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular + emissive_authored)"));
         assert!(
             body.contains(
-                "blinn_phong_light(n, v, l, linear_to_authored_signed(mat_sun_color().rgb), direct_exponent)"
+                "srgb_to_linear_extended(face_authored_diffuse + face_authored_specular + emissive_authored)"
             )
         );
+        assert!(body.contains("let lod = (1.0 - authored_exponent / 255.0) * 9.0"));
+        assert!(body.contains("dao_env_fresnel_boost(n, v, authored_exponent)"));
+        assert!(body.contains("blinn_phong_light(n, v, l, mat_sun_color().rgb, direct_exponent)"));
         assert!(body.contains("let authored_exponent = mask.a * 255.0 + 1.0"));
         assert!(body.contains("let direct_exponent = dao_calmed_exponent(authored_exponent, n)"));
+
+        // INV45-02 & INV45-05: Hair0 and Eye0 sum authored highlights before decoding, and Eye0 reads cornea normal from .rg.
+        let eye_body = crate::render::shader_fn_body(shader, "eye");
+        assert!(eye_body.contains("sample_specular(in.uv).rg * 2.0 - 1.0"));
+        assert!(eye_body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
+        let hair_body = crate::render::shader_fn_body(shader, "hair");
+        assert!(hair_body.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
+
         for (shader, variant) in [("armtnt", 0), ("notnt", 1), ("", 5)] {
             for lod in [1, 2] {
                 let pixel = format!("ch{lod}{shader}.psh");
@@ -118,7 +160,9 @@ mod tests {
         assert!(body.contains("let power = dao_calmed_exponent(authored_power, n)"));
         assert!(body.contains("let cube_lod = 9.0 * (1.0 - authored_power / 255.0)"));
         assert!(body.contains("let specular_authored = specular_in_authored * (s.rgb * albedo.a * detail.w * fade)"));
-        assert!(body.contains("srgb_to_linear_extended(max(diffuse_authored + specular_authored, vec3<f32>(0.0)))"));
+        assert!(body.contains("let colour_authored = fog_authored("));
+        assert!(body.contains("max(diffuse_authored + specular_authored, vec3<f32>(0.0)),"));
+        assert!(body.contains("let colour = srgb_to_linear_extended(colour_authored);"));
 
         // Lothering layer 6 rock (`s = 1`, `albedo.a = 0.116`, `specular_in_authored = 3.05`):
         // scaling in authored space matches DX9 instead of blowing out by `albedo.a / albedo.a^2.2` (~13x).
@@ -171,32 +215,39 @@ mod tests {
     #[test]
     fn perceptual_hdr_fog_matches_the_vanilla_blend_and_keeps_headroom() {
         let shader = include_str!("shaders/dao_common.wesl");
+        let mix_target = crate::render::shader_fn_body(shader, "mix_toward_authored");
+        assert!(
+            mix_target.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour_lin), target_auth, t))")
+        );
         let fog = crate::render::shader_fn_body(shader, "mix_hdr_fog");
-        assert!(fog.contains("let fog_t = 1.0 - kept"));
-        assert!(fog.contains(
-            "srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), linear_to_srgb_extended(fog), fog_t))"
-        ));
+        assert!(fog.contains("mix_toward_authored(colour, fog_auth, 1.0 - kept)"));
+        let auth_fog = crate::render::shader_fn_body(shader, "fog_authored");
+        assert!(auth_fog.contains("mix(fog.colour.rgb, max(colour_auth, vec3<f32>(0.0)), kept)"));
+        assert!(!auth_fog.contains("pow(") && !auth_fog.contains("srgb_to_linear"));
     }
 
     #[test]
     fn remote_material_lerps_in_authored_space_to_match_dx9_and_preserve_hdr() {
         let shader = include_str!("shaders/dao_character.wesl");
+        let blend = crate::render::shader_fn_body(shader, "remote_blend");
+        assert!(blend.contains("RemoteBlend(decal.rgb * rmp0.rgb, w)"));
         let body = crate::render::shader_fn_body(shader, "remote");
-        assert!(body.contains("let target_authored = iec_linear_to_srgb(decal.rgb) * rmp0.rgb;"));
-        assert!(body.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), target_authored, w))"));
+        assert!(body.contains("mix_toward_authored(colour, blend.colour, blend.weight)"));
+        let auth = crate::render::shader_fn_body(shader, "remote_authored");
+        assert!(auth.contains("mix(colour_auth, blend.colour, blend.weight)"));
     }
 
     #[test]
     fn hdr_hair_decodes_both_authored_specular_intensities() {
         let shader = include_str!("shaders/dao_character.wesl");
         let hair = crate::render::shader_fn_body(shader, "hair");
+        assert!(hair.contains("srgb_to_linear_extended(authored_diffuse + authored_specular)"));
         assert!(hair.contains("srgb_to_linear_extended(vec3<f32>(packed.a, hair_p.x, 0.0))"));
-        assert!(hair.contains("specular.x * (first * specular.y + second * highlight_of)"));
         let hair2 = crate::render::shader_fn_body(shader, "hair2");
-        assert!(
-            hair2.contains("let irradiance = max(srgb_to_linear_extended(lit_authored + probe_ambient_authored(n)) + lit_linear, vec3<f32>(0.0));")
-        );
-        assert!(hair2.contains("var colour = colour_of * irradiance;"));
+        assert!(hair2.contains(
+            "let authored_diffuse = max(lit_authored + probe_ambient_authored(n), vec3<f32>(0.0)) * colour_of_authored;"
+        ));
+        assert!(hair2.contains("var colour = srgb_to_linear_extended(authored_diffuse);"));
         assert!(!hair2.contains("hair_p.x") && !hair2.contains("mat_hair().x") && !hair2.contains("packed.a"));
 
         let highlight = srgb_to_linear_rgb(Vec3::new(0.4, 0.2, 0.1));
@@ -206,6 +257,79 @@ mod tests {
         assert!(result.abs_diff_eq(expected, 1e-5), "{result}");
         assert!(result.x > result.y && result.y > result.z);
         assert!(result.max_element() < (0.5 * (Vec3::splat(0.25) + highlight)).min_element());
+    }
+
+    #[test]
+    fn tint_divide_factors_match_authored_gamma_divide_and_alpha() {
+        assert_eq!(tint_divide_factors(Vec4::ZERO), Vec4::ONE);
+        let tint = Vec4::new(0.5, 0.25, 1.0, 0.4);
+        let factors = tint_divide_factors(tint);
+        let expected_rgb = Vec3::new(
+            1.0 / srgb_to_linear_scalar(0.5),
+            1.0 / srgb_to_linear_scalar(0.75),
+            1.0 / srgb_to_linear_scalar(0.0001),
+        );
+        assert!(factors.truncate().abs_diff_eq(expected_rgb, 1e-3), "{factors:?}");
+        assert!((factors.w - srgb_to_linear_scalar(0.6)).abs() < 1e-6);
+        // Oversaturated tint > 1.0 yields negative factor so shader `frame_colour` clamps to 0.
+        assert!(tint_divide_rgb_factors(Vec3::splat(1.5)).x < 0.0);
+        // Alpha >= 1.0 clamps kept factor to 0.
+        assert_eq!(tint_divide_alpha_factor(1.2), 0.0);
+    }
+
+    #[test]
+    fn inv49_and_inv45_shader_contracts_hold() {
+        let common = include_str!("shaders/dao_common.wesl");
+        assert!(!common.contains("fn iec_to_working_linear"));
+        assert!(!common.contains("fn linear_to_authored_signed"));
+
+        for (name, src) in [
+            ("dao_character", include_str!("shaders/dao_character.wesl")),
+            ("dao_static", include_str!("shaders/dao_static.wesl")),
+            ("dao_terrain", include_str!("shaders/dao_terrain.wesl")),
+            ("dao_tree", include_str!("shaders/dao_tree.wesl")),
+            ("dao_vista", include_str!("shaders/dao_vista.wesl")),
+            ("dao_water", include_str!("shaders/dao_water.wesl")),
+            ("dao_flowing_water", include_str!("shaders/dao_flowing_water.wesl")),
+            ("dao_lava", include_str!("shaders/dao_lava.wesl")),
+            ("dao_sky", include_str!("shaders/dao_sky.wesl")),
+            ("dao_clouds", include_str!("shaders/dao_clouds.wesl")),
+            ("dao_vfx", include_str!("shaders/dao_vfx.wesl")),
+            ("dao_vfx_mesh", include_str!("shaders/dao_vfx_mesh.wesl")),
+        ] {
+            assert!(
+                !src.contains("iec_linear_to_srgb"),
+                "{name} must not call iec_linear_to_srgb"
+            );
+            assert!(
+                !src.contains("iec_to_working_linear"),
+                "{name} must not call iec_to_working_linear"
+            );
+            assert!(
+                !src.contains("linear_to_authored_signed"),
+                "{name} must not call linear_to_authored_signed"
+            );
+        }
+
+        // INV45-01: Lava0.psh signed room allows negative values to carve dark veins in > 1.0 cores.
+        let lava = include_str!("shaders/dao_lava.wesl");
+        assert!(lava.contains("let room = 1.0 - max(colour.x, max(colour.y, colour.z));"));
+
+        // INV-49 P2: VFX sprite and mesh shaders apply fog in authored space with zero pow()s under VFX_AUTHORED.
+        for (name, src) in [
+            ("dao_vfx", include_str!("shaders/dao_vfx.wesl")),
+            ("dao_vfx_mesh", include_str!("shaders/dao_vfx_mesh.wesl")),
+        ] {
+            assert!(src.contains("fog_authored("), "{name} must use fog_authored");
+            assert!(
+                !src.contains("linear_to_srgb_extended"),
+                "{name} must not call linear_to_srgb_extended"
+            );
+            assert!(
+                !src.contains("srgb_to_linear_extended"),
+                "{name} must not call srgb_to_linear_extended"
+            );
+        }
     }
 
     /// Authored rig colours can be negative or overbright. A signed gamma of 2.2 keeps both.

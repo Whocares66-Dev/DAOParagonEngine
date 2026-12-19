@@ -128,20 +128,20 @@ fn frame(app: &mut App, seconds: f32) {
 }
 
 #[test]
-fn point_light_decodes_the_authored_scaled_register_and_preserves_alpha() {
+fn point_light_scales_in_authored_space_and_preserves_alpha() {
     let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
     let half = light_colour(base, 0.5);
-    let expected_half = Vec4::new(0.047_366_142, 0.010_308_656, 1.0, 0.75);
+    let expected_half = Vec4::new(0.25, 0.125, 1.0, 0.75);
     assert!(half.abs_diff_eq(expected_half, 1e-6), "{half:?} != {expected_half:?}");
 
     let doubled = light_colour(Vec4::new(0.5, 0.5, 0.5, 1.0), 2.0);
     assert!(
         (doubled.x - 1.0).abs() < 1e-6,
-        "authored 0.5 at intensity 2.0 equals authored 1.0 (radiance 2^2.2x, not 2x): {doubled:?}"
+        "authored 0.5 at intensity 2.0 equals authored 1.0: {doubled:?}"
     );
 }
 
-/// LightState::Fill (0x0046B504) scales the authored sun by the shaded share before decoding.
+/// LightState::Fill (0x0046B504) scales the authored sun by the shaded share.
 #[test]
 fn a_shaded_subset_scales_the_sun_on_the_drawn_figure() {
     use paragon_core::rendering::lights::node::RoomLights;
@@ -166,9 +166,9 @@ fn a_shaded_subset_scales_the_sun_on_the_drawn_figure() {
 
     assert_eq!(app.world().get::<FigureLit>(actor).unwrap().sun_share, 0.1);
     let colour = character_params(&app, actor).sun_color;
-    // Working gamma 2.2 on (0.05, 0.025, 0.2), with alpha untouched.
-    let expected = Vec4::new(0.001_373_200_7, 0.000_298_860_16, 0.028_991_187, 0.75);
-    assert!(colour.abs_diff_eq(expected, 1e-7), "{colour:?}");
+    // Authored (0.05, 0.025, 0.2), with alpha untouched.
+    let expected = Vec4::new(0.05, 0.025, 0.2, 0.75);
+    assert!(colour.abs_diff_eq(expected, 1e-6), "{colour:?}");
 }
 
 /// `DrawVisible` (0x0045BDB0, 0x0045BE65): only a figure a camera draws is chosen for, in the very frame it comes
@@ -368,7 +368,13 @@ fn a_visible_static_mesh_uses_its_character_owners_lamps_and_probe() {
     let (handle, tag) = &draws[2];
     assert_eq!(materials.get(handle).unwrap().reflection, Handle::default());
     assert_eq!(instances.row_bytes(*tag)[208..224], [0; 16]);
-    assert_eq!(instances.row_bytes(*tag)[224..240], [0; 16]);
+    let one_bytes: [u8; 16] = [1.0f32; 4]
+        .iter()
+        .flat_map(|v| v.to_ne_bytes())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(instances.row_bytes(*tag)[224..240], one_bytes);
     assert!(app.world().get::<FigureLit>(static_only).is_none());
 }
 
@@ -647,7 +653,7 @@ fn level_dynamic_lights_collect_only_level_domain_without_mutating_materials() {
         app.world().resource::<DynamicLights>().lights(),
         &[SceneLight {
             pos_reach: Vec4::new(1.0, 0.0, 0.0, 10.0),
-            color: srgb_to_linear_rgb(Vec3::splat(3.0)).extend(1.0),
+            color: Vec3::splat(3.0).extend(0.0),
         }],
     );
 
@@ -772,7 +778,7 @@ fn indoor_and_portrait_rigs_below_knee_remain_bit_for_bit_identical() {
             ..lamp(3.0)
         },
     ];
-    let expected: Vec<_> = fills.iter().map(|l| srgb_to_linear_rgb(l.colour).extend(0.0)).collect();
+    let expected: Vec<_> = fills.iter().map(|l| l.colour.extend(0.0)).collect();
     app.insert_resource(LevelLights::of_fills(fills, 3));
     let entity = figure(&mut app, ViewVisibility::VISIBLE);
 
@@ -874,9 +880,9 @@ fn ostagar_campfire_and_flaming_daggers_split_linear_without_blowout_or_pink_shi
     let params = character_params(&app, entity);
     assert_eq!(params.misc.z, 7.0, "all 7 lights must still reach the character");
 
-    // Top-3 playerlights stay base-authored (`w == 0.0`) with exact bit-for-bit unchanged linear colours.
+    // Top-3 playerlights stay base-authored (`w == 0.0`) with exact bit-for-bit authored colours.
     for (slot, authored) in [moon_key, moon_fill, moon_rim].iter().enumerate() {
-        assert_eq!(params.light_color[slot], srgb_to_linear_rgb(*authored).extend(0.0));
+        assert_eq!(params.light_color[slot], (*authored).extend(0.0));
     }
 
     // Rank 4+ campfire, extreme bonfire, and both Flaming Daggers are linear-extra (`w == 1.0`).
@@ -895,12 +901,12 @@ fn ostagar_campfire_and_flaming_daggers_split_linear_without_blowout_or_pink_shi
 
     // Simulate dao_character.wesl split-linear shading at Duncan's campfire + 2 Flaming Daggers:
     // base moonlight stays in gamma-sum, extra fire + daggers add linearly in working HDR.
-    let to_authored = |c: Vec3| c.map(|v| v.abs().powf(1.0 / WORKING_GAMMA).copysign(v));
     let ambient_authored = Vec3::new(0.10, 0.12, 0.16);
-    let diffuse_authored = 0.50 * to_authored(params.light_color[0].truncate())
-        + 0.35 * to_authored(params.light_color[1].truncate())
-        + 0.25 * to_authored(params.light_color[2].truncate());
-    let base_irradiance = srgb_to_linear_rgb((ambient_authored + diffuse_authored).max(Vec3::ZERO));
+    let diffuse_authored = 0.50 * params.light_color[0].truncate()
+        + 0.35 * params.light_color[1].truncate()
+        + 0.25 * params.light_color[2].truncate();
+    let base_irradiance =
+        crate::render::frame_space::srgb_to_linear_rgb((ambient_authored + diffuse_authored).max(Vec3::ZERO));
     let duncan_irradiance = base_irradiance
         + 0.35 * campfire_gpu.truncate()
         + 0.20 * dagger1_gpu.truncate()
@@ -928,7 +934,7 @@ fn ostagar_campfire_and_flaming_daggers_split_linear_without_blowout_or_pink_shi
     // When a 19.8 bonfire IS selected in the top-3 base slots, base shoulder tames it < 2.2 authored.
     let slot3_bonfire = figure_light_colour(extreme_bonfire, 1.0, FigureLightRole::BaseAuthored);
     assert_eq!(slot3_bonfire.w, 0.0);
-    let slot3_authored = to_authored(slot3_bonfire.truncate());
+    let slot3_authored = slot3_bonfire.truncate();
     assert!(
         slot3_authored.x < FIGURE_BASE_CEILING && slot3_authored.x > 2.0,
         "slot-3 extreme bonfire tamed into shoulder: {slot3_authored:?}"
@@ -1067,7 +1073,7 @@ fn low_detail_adds_ambient_floor_and_avoids_double_counting_promoted_sun() {
 
     frame(&mut app, 0.0);
     let params = character_params(&app, entity);
-    let expected_ambient = srgb_to_linear_rgb(Vec3::splat(0.2)).extend(AMBIENT_W);
+    let expected_ambient = Vec3::splat(0.2).extend(AMBIENT_W);
     assert!(
         params.ambient.abs_diff_eq(expected_ambient, 1e-5),
         "Low detail must apply 0.2 authored ambient floor: {:?}",
@@ -1078,10 +1084,7 @@ fn low_detail_adds_ambient_floor_and_avoids_double_counting_promoted_sun() {
         "2nd-ranked FigureStatic promoted to directional sun must not also appear in point lights"
     );
     assert!(
-        params
-            .sun_color
-            .truncate()
-            .abs_diff_eq(srgb_to_linear_rgb(Vec3::new(0.2, 0.8, 0.2)), 1e-5),
+        params.sun_color.truncate().abs_diff_eq(Vec3::new(0.2, 0.8, 0.2), 1e-5),
         "2nd-ranked lamp must populate directional sun at detail 0"
     );
 }

@@ -34,7 +34,7 @@
 // The hardware depth buffer supplies cutscene DoF depth instead of vanilla's oC1; `speedtreert.dll`
 // populates g_amBBNormals/Tangents/Binormals with the same flat camera-facing basis built here per quad.
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
+import paragon_engine::render::shaders::dao_common::{game_axes, fog_authored, SceneFog, alpha_test_discard, frame_colour, srgb_to_linear_extended, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -563,9 +563,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let fog_row = scene_fog[material.fog_scene.x];
-    let sun = select(vec3<f32>(0.0), linear_to_authored_signed(material.sun_color.rgb), material.sun_direction.w > 0.0);
+    let sun = select(vec3<f32>(0.0), material.sun_color.rgb, material.sun_direction.w > 0.0);
     let color_multiplier = in.color_multiplier;
-    let ambient = linear_to_authored_signed(color_multiplier.rgb);
+    let ambient = color_multiplier.rgb;
     let l = -material.sun_direction.xyz;                                       // g_vLightDir
     // The geometric normal as the vertex shader gives it, whichever side is seen: none of the listings reads
     // the face (no vFace register), so a frond or card seen from behind is lit as from the front.
@@ -647,12 +647,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let diffuse_term = select(max(ndotl, 0.0), abs(ndotl), two_sided);
         let pt_normal = select(geometric, -geometric, two_sided && dot(geometric, to_light) < 0.0);
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(in.world_position, pt_normal, light.pos_reach.xyz);
-        dynamic_diffuse += diffuse_term * fall * linear_to_authored_signed(light.color.rgb);
+        dynamic_diffuse += diffuse_term * fall * light.color.rgb;
     }
-    let albedo = iec_to_working_linear(decal.rgb);
-    let irradiance = srgb_to_linear_extended(lit * kept + dynamic_diffuse);
-    var colour = frame_colour(albedo * irradiance);
-    colour = apply_scene_fog(colour, view.world_position - in.world_position, fog_row);
+    let colour_authored = fog_authored(
+        decal.rgb * frame_colour(lit * kept + dynamic_diffuse),
+        view.world_position - in.world_position,
+        fog_row,
+    );
+    let colour = srgb_to_linear_extended(colour_authored);
     @if(ALPHA_TO_COVERAGE) {
         return vec4<f32>(colour, a2c_alpha);
     }

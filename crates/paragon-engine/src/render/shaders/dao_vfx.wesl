@@ -11,7 +11,7 @@
 // the particle's frame, an alternate's weight) and its colour; paragon's vfx.rs builds the same,
 // in the level's space under the level's root.
 //
-// Decals filter raw authored RGB. Tints and fog share the working-light ABI.
+// Decals, vertex/user tints, and fog all operate directly in authored γ=2.2 space.
 // Blended draws return authored RGB to the matching DX9 attachment. Alpha stays scalar.
 // Soft particles (_DBA families: Blend_DBA, Blend_ContactSheet_DBA, Additive_DBA, Additive_ContactSheet_DBA;
 // VFX0_DBA.vsh / VFX0_CS_DBA.vsh with VFX0_DBA.psh / SM2_VFX0_DBA.psh, #225): fogged colour as vfx0.psh,
@@ -20,7 +20,7 @@
 //
 // Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
-import paragon_engine::render::shaders::dao_common::{apply_scene_fog, SceneFog, srgb_to_linear_extended, linear_to_srgb_extended, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
+import paragon_engine::render::shaders::dao_common::{fog_authored, SceneFog, vfx_output, UNIVERSAL_SOFT_PARTICLE_BIAS, universal_soft_particle_fade, ground_decal_guard};
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -161,12 +161,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         tex = textureSample(volume_texture, volume_sampler, in.uv.xyz);
     }
     let tint = in.colour * material.user_colour;
-    var rgb = tex.rgb * linear_to_srgb_extended(tint.rgb);
+    var rgb = tex.rgb * max(tint.rgb, vec3<f32>(0.0));
     var alpha = tex.a * tint.a;
     if (material.misc.y < 0.5) {
         // Blend and DBA share a pixel shader. The state determines the destination factor.
-        let fogged = apply_scene_fog(srgb_to_linear_extended(rgb), view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
-        rgb = linear_to_srgb_extended(fogged);
+        rgb = fog_authored(rgb, view.world_position - in.world_pos, scene_fog[material.fog_scene.x]);
     } else if (material.misc.y < 1.5) {
         // Addv and VolTexAddv limit opacity to the brightest authored channel.
         alpha = min(alpha, max(rgb.r, max(rgb.g, rgb.b)));

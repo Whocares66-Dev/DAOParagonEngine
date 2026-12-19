@@ -486,7 +486,10 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
     );
     let clip = aura.phases[Phase::Duration.clip_slot().unwrap()].as_ref().unwrap();
     for plane in &aura.meshes {
-        let mat = assets.mesh_materials.get(&plane.material).unwrap();
+        let crate::render::vfx::asset::EffectMeshMaterial::Vfx { material, .. } = &plane.material else {
+            panic!("expected VFX mesh material for fxa_aura_p");
+        };
+        let mat = assets.mesh_materials.get(material).unwrap();
         assert!(mat.is_ring());
         assert_eq!(mat.params.family.y, 2.);
         assert!(!mat.state.depth_test);

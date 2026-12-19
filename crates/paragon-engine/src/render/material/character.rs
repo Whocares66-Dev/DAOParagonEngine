@@ -37,6 +37,12 @@ macro_rules! character_params {
         /// Character parameters and CPU-side point light / remote-material inputs.
         #[derive(Clone, Debug, PartialEq)]
         pub struct DaoCharacterParams {
+            pub ambient: Vec4,
+            pub sun_direction: Vec4,
+            pub sun_color: Vec4,
+            /// Authored per-material tint (`mml_vTintColor`); uploaded as CPU-precomputed
+            /// `tint_factors` in [`DaoCharacterUniform`].
+            pub tint: Vec4,
             $($(#[$doc])* pub $field: $ty,)+
             /// CPU inputs for callers that assign the original light registers directly.
             pub light_position_reach: [Vec4; 4],
@@ -55,6 +61,10 @@ macro_rules! character_params {
         /// The uniform block of `DaoCharacter` in `shaders/dao_character.wesl`.
         #[derive(Clone, ShaderType)]
         pub struct DaoCharacterUniform {
+            ambient: Vec4,
+            sun_direction: Vec4,
+            sun_color: Vec4,
+            tint_factors: Vec4,
             $($field: $ty,)+
             light_slice: UVec4,
         }
@@ -62,6 +72,10 @@ macro_rules! character_params {
         impl From<&DaoCharacterParams> for DaoCharacterUniform {
             fn from(params: &DaoCharacterParams) -> Self {
                 Self {
+                    ambient: params.ambient,
+                    sun_direction: params.sun_direction,
+                    sun_color: params.sun_color,
+                    tint_factors: crate::render::frame_space::tint_divide_factors(params.tint),
                     $($field: params.$field,)+
                     light_slice: params.light_slice,
                 }
@@ -71,10 +85,6 @@ macro_rules! character_params {
 }
 
 character_params! {
-    ambient: Vec4,
-    sun_direction: Vec4,
-    sun_color: Vec4,
-    tint: Vec4,
     falloff: Vec4,
     /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; w is unused (g_vCameraPosition.w, the split blend, is
     /// read from the scene's fog row). CPU callers also use z for the number of directly assigned light rows.

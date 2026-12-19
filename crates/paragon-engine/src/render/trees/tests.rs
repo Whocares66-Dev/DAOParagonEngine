@@ -1376,7 +1376,7 @@ fn branches_are_not_cut_by_an_alpha_reference() {
 }
 
 #[test]
-fn tree_materials_load_diffuse_as_srgb_and_normals_linear() {
+fn tree_materials_load_diffuse_and_normals_as_unorm() {
     use super::spawn::{TreeAssets, tree_materials};
     use crate::render::material::tree::{DaoTree, TreeInstances, TreePart};
     use crate::render::render_path::AreaLook;
@@ -1408,7 +1408,10 @@ fn tree_materials_load_diffuse_as_srgb_and_normals_linear() {
         &AreaLook::default(),
         &mut assets,
     );
-    assert_eq!(calls, vec![("bk_oak".to_owned(), true), ("bk_oak_n".to_owned(), false)]);
+    assert_eq!(
+        calls,
+        vec![("bk_oak".to_owned(), false), ("bk_oak_n".to_owned(), false)]
+    );
 }
 
 #[test]

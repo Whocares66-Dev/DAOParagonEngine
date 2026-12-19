@@ -36,10 +36,7 @@ fn draw(
         lamps: lights
             .as_ref()
             .map_or_default(|lights| lights.scene.level_choice(body).lamps),
-        figure_roles: Vec::new(),
-        ambient: Vec3::ZERO,
-        probe: None,
-        owner_prop: false,
+        ..default()
     };
     let part = LightmapPart {
         part: String::new(),
@@ -274,13 +271,7 @@ fn rebinding_figure_streams_after_render_extraction_does_not_panic_and_reuses_ha
                           defaults: Res<DefaultTextures>,
                           mut assets: DrawAssets| {
         let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
-        let lighting = ObjectLighting {
-            lamps: Vec::new(),
-            figure_roles: Vec::new(),
-            ambient: Vec3::ZERO,
-            probe: None,
-            owner_prop: false,
-        };
+        let lighting = ObjectLighting::default();
         let (_, mut source) = loader.bind_material("c_ashwraith", None, &lighting, None, false);
         let initial = source.model_mesh(&mut loader, original.clone(), true);
         (source, initial)

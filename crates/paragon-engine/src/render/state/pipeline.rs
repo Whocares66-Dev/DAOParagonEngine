@@ -63,7 +63,7 @@ mod frame_tests {
 import paragon_engine::render::shaders::dao_common::{apply_fog, tint_divide};
 @fragment
 fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @location(0) vec4<f32> {
-    let lit = tint_divide(colour, vec4<f32>(0.0));
+    let lit = tint_divide(colour, vec4<f32>(1.0));
     return vec4<f32>(apply_fog(lit, to_eye, vec4<f32>(0.6, 0.6, 0.6, 1.0), vec4<f32>(0.0, 1.0, 0.0, 0.0)), 1.0);
 }
 "#,
@@ -74,7 +74,7 @@ fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @
         let wgsl = cache.get(0, id, &[]).unwrap();
         assert!(wgsl.contains("mix_hdr_fog(colour, fog_colour.rgb, kept)"));
         assert!(wgsl.contains("srgb_to_linear_extended("));
-        assert!(wgsl.contains("linear_to_srgb_extended(colour)"));
+        assert!(wgsl.contains("linear_to_srgb_extended(colour_lin)"));
         assert!(wgsl.contains("return max(colour, vec3<f32>(0.0))"));
         let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())

@@ -112,6 +112,21 @@ impl MaterialObject {
         paragon_core::rendering::material_instance::create_material_instance(self.categories, self.pssm, 0).object
     }
 
+    /// Whether this material object's render class sets the owner prop flag (`OBJECT_PROP`, 0x10000: `Prop.mat`).
+    pub(super) fn is_prop(&self) -> bool {
+        self.owner_flags() & paragon_core::rendering::material_instance::OBJECT_PROP != 0
+    }
+
+    /// Whether a model mesh node's material qualifies for the draw-order program's shadow groups (`Shadow0_*` /
+    /// `Shadow1_*` in `dadefaultsub.sub.xml`): its definition has a `PSSM` semantic (else `CreateMaterialInstance`
+    /// 0x0055A050 sets `UnsupportedCaster`, 0x20000) and its render class does not include `eye` (`exclude class eye`).
+    pub(super) fn supports_shadow_group(&self) -> bool {
+        use paragon_core::rendering::material_instance::{NODE_NO_PSSM, create_material_instance};
+        use paragon_core::rendering::shadow_partition::{CasterSource, casts_in_shadow_group};
+        let attrs = create_material_instance(self.categories, self.pssm, NODE_NO_PSSM).node;
+        casts_in_shadow_group(CasterSource::Model, true, self.categories, attrs)
+    }
+
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
     /// alpha, punch-through and black variants, so far.
     pub(super) fn static_shader(&self) -> Option<paragon_core::rendering::material_instance::StaticShader> {
@@ -128,6 +143,40 @@ impl MaterialObject {
     pub(super) fn is_water(&self) -> bool {
         matches!(self.definition.as_str(), "water.mat" | "lava.mat")
     }
+
+    /// Synthetic material object for unit tests covering standalone surface material assembly without an install.
+    #[cfg(test)]
+    pub(super) fn test_fixture(
+        pixel_shader: &str,
+        categories: u64,
+        textures: HashMap<String, String>,
+        parameters: HashMap<String, String>,
+        samplers: HashMap<String, Sampler>,
+    ) -> Self {
+        Self {
+            definition: "test.mat".into(),
+            orders: crate::render::state::GroupOrders {
+                base: -26_000.0,
+                cutoff: -19_000.0,
+                fadeout: -12_000.0,
+                pre_emitter: -13_000.0,
+                lod_fade: -8_000.0,
+            },
+            vertex_shader: String::new(),
+            pixel_shader: pixel_shader.into(),
+            state: String::new(),
+            distortion_pass: false,
+            categories,
+            pssm: true,
+            draw: crate::render::state::Draw::opaque(),
+            later_passes: Vec::new(),
+            drawn: true,
+            texture_requests: Vec::new(),
+            textures,
+            parameters,
+            samplers,
+        }
+    }
 }
 
 /// What makes one vanilla static material differ from another of the same material object.
@@ -138,6 +187,8 @@ pub(super) struct StaticKey {
     pub(super) ambient: [u32; 3],
     /// The room probe's reflection cube's file, lowercase; empty for none.
     pub(super) cube: String,
+    /// Per-object sun share (`ObjectLighting::sun_scale`) bits so sunlit and roof-shaded props do not share a handle.
+    pub(super) sun_scale: u32,
 }
 
 /// Outcome of reading and validating one `.mao` against `Materials`, before `MISSING_OBJECT` fallback.
@@ -535,17 +586,11 @@ impl Loader<'_> {
         object.distortion_pass.then(|| self.distortion_material(&key, &object))
     }
 
-    /// Whether a model mesh node's material qualifies for the draw-order program's shadow groups (`Shadow0_*` /
-    /// `Shadow1_*` in `dadefaultsub.sub.xml`): its definition has a `PSSM` semantic (else `CreateMaterialInstance`
-    /// 0x0055A050 sets `UnsupportedCaster`, 0x20000) and its render class does not include `eye` (`exclude class eye`).
+    /// Whether a model mesh node's material qualifies for the draw-order program's shadow groups
+    /// ([`MaterialObject::supports_shadow_group`]).
     pub(super) fn supports_shadow_group(&mut self, name: &str) -> bool {
-        use paragon_core::rendering::material_instance::{NODE_NO_PSSM, create_material_instance};
-        use paragon_core::rendering::shadow_partition::{CasterSource, casts_in_shadow_group};
         let key = object_key(name);
-        self.object(&key).is_none_or(|o| {
-            let attrs = create_material_instance(o.categories, o.pssm, NODE_NO_PSSM).node;
-            casts_in_shadow_group(CasterSource::Model, true, o.categories, attrs)
-        })
+        self.object(&key).is_none_or(|o| o.supports_shadow_group())
     }
 
     /// `count` vectors of four of a material object's array parameter.

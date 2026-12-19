@@ -85,25 +85,10 @@ pub(crate) fn sky_depth_threshold(clip_from_view: Mat4) -> f32 {
     (proj_c32 / (SKY_SCALE * 0.95) - proj_c22).max(1e-5)
 }
 
-/// Conditions `AreaLook::sun`'s linear HDR RGB into an atmospheric, non-neon shaft tint.
-fn condition_sun_color(sun_color_linear: Vec3) -> Option<Vec3> {
-    let raw = Vec3::new(
-        if sun_color_linear.x.is_finite() {
-            sun_color_linear.x.max(0.0)
-        } else {
-            0.0
-        },
-        if sun_color_linear.y.is_finite() {
-            sun_color_linear.y.max(0.0)
-        } else {
-            0.0
-        },
-        if sun_color_linear.z.is_finite() {
-            sun_color_linear.z.max(0.0)
-        } else {
-            0.0
-        },
-    );
+/// Conditions `AreaLook::sun`'s authored RGB (decoded once into working linear HDR) into an
+/// atmospheric, non-neon shaft tint.
+fn condition_sun_color(sun_color_authored: Vec3) -> Option<Vec3> {
+    let raw = crate::render::frame_space::srgb_to_linear_rgb(sun_color_authored).max(Vec3::ZERO);
     let luma = raw.dot(Vec3::new(0.2126, 0.7152, 0.0722));
     if !luma.is_finite() || luma <= 1e-4 {
         return None;

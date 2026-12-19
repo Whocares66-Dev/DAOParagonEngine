@@ -1,6 +1,6 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
-use crate::render::frame_space::srgb_to_linear_rgba;
+use crate::render::frame_space::sanitize_authored_rgba;
 use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use bevy::asset::RenderAssetUsages;
@@ -126,7 +126,7 @@ impl TreeInstances {
             self.bytes.resize(needed, 0);
         }
         let row = TreeInstance {
-            color_multiplier: srgb_to_linear_rgba(authored_tint),
+            color_multiplier: sanitize_authored_rgba(authored_tint),
             wind: UVec4::new(wind_layer, wind_offset, leaf_bits[0], leaf_bits[1]),
         };
         let offset = row_idx as usize * TreeInstance::BYTES;
@@ -210,7 +210,7 @@ pub(in crate::render::material) fn write_tree_instances(
 #[derive(ShaderType, Clone, Debug)]
 pub struct DaoTreeParams {
     /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w the weight of the
-    /// shadow's blend. The authored EnvTreeColorTint is decoded when building the uniform.
+    /// shadow's blend, kept in sanitized authored RGB.
     pub color_multiplier: Vec4,
     /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
     pub sun_direction: Vec4,
@@ -310,7 +310,7 @@ pub struct DaoTree {
 impl From<&DaoTree> for DaoTreeParams {
     fn from(tree: &DaoTree) -> Self {
         let mut params = tree.params.clone();
-        params.color_multiplier = srgb_to_linear_rgba(params.color_multiplier);
+        params.color_multiplier = sanitize_authored_rgba(params.color_multiplier);
         params
     }
 }
@@ -593,14 +593,14 @@ impl From<&DaoTree> for DaoTreeKey {
 #[cfg(test)]
 mod tests {
     use super::{DaoTree, DaoTreeKey, DaoTreeParams, TreePart};
-    use crate::render::frame_space::srgb_to_linear_rgb;
+    use crate::render::frame_space::sanitize_authored_rgb;
     use crate::render::material::scene_fog::FogScene;
     use bevy::prelude::*;
 
     #[test]
-    fn tree_uniform_decodes_the_tint_and_preserves_frame_space_lighting() {
+    fn tree_uniform_preserves_authored_tint_and_lighting() {
         let tint = Vec4::new(0.5, 0.25, 2.0, -0.0);
-        let rgb = srgb_to_linear_rgb(tint.truncate());
+        let rgb = sanitize_authored_rgb(tint.truncate());
         let tree = DaoTree {
             params: DaoTreeParams {
                 color_multiplier: tint,
@@ -782,7 +782,7 @@ mod tests {
         let buffers = app.world().resource::<Assets<ShaderBuffer>>();
         let raw = buffers.get(&TREE_INSTANCES).unwrap().cast_slice::<u8>().unwrap();
         let row1 = &raw[TreeInstance::BYTES..2 * TreeInstance::BYTES];
-        let expected_rgb = srgb_to_linear_rgb(tint.truncate());
+        let expected_rgb = sanitize_authored_rgb(tint.truncate());
         let actual_color: Vec<f32> = row1[..16]
             .as_chunks::<4>()
             .0

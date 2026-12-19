@@ -25,7 +25,8 @@ pub struct EffectAsset {
     pub(crate) materials: Vec<Option<VfxMaterial>>,
     /// By item: its splat's material, for a physics emitter with a splat of some width (the batch's maker, 0x0056110C).
     pub(crate) splat_materials: Vec<Option<Handle<DaoVfx>>>,
-    /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
+    /// Its model's mesh nodes (`mshh`, [`EffectLibrary::effect_meshes`]): VFX shaders (`DaoVfxMesh`) and, in
+    /// [`EffectMeshMode::All`], lit level surface materials (`DaoStatic` / `DaoCharacter` / `StandardMaterial`).
     pub(crate) meshes: Vec<EffectMesh>,
     /// Resolve once per asset so area teardown and campaign reload also release the decal.
     pub(crate) remote_decal: OnceLock<Handle<Image>>,
@@ -48,17 +49,40 @@ fn sized_model(sizes: &[(String, f32)], size: f32) -> Option<(usize, &str, f32)>
     Some((slot, name, ratio))
 }
 
-/// An effect model's mesh node: the item it hangs from, its chunk and its material.
+/// How an effect model's mesh node (`mshh`) is shaded: either a VFX shader (`DaoVfxMesh`) or a lit level surface
+/// material (`Static.mat`, `Prop.mat`, `Weapon.mat`, `Character.mat`, or `StandardMaterial`) built in
+/// [`EffectMeshMode::All`], where no level mesh pass runs.
+pub(crate) enum EffectMeshMaterial {
+    Vfx {
+        material: Handle<DaoVfxMesh>,
+        /// A VFX mesh node's colour at rest ([`NodeMesh::material_colour`]), which its material is drawn with: the
+        /// node's +0x1D0, copied from its blueprint as `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) makes the
+        /// node, and the value its clips' MaterialColor channel (tag 36) drives
+        /// (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None for a plain mesh node, which no such channel reaches
+        /// (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above tag 27, 0x0055DBE9).
+        material_colour: Option<[f32; 4]>,
+    },
+    Surface {
+        material: crate::render::render_path::Vanilla,
+        casts_shadow: bool,
+    },
+}
+
+/// An effect model's mesh node: the item it hangs from, its chunk, and its VFX or lit surface material.
 pub(crate) struct EffectMesh {
     pub(crate) item: usize,
     pub(crate) mesh: Handle<Mesh>,
-    pub(crate) material: Handle<DaoVfxMesh>,
-    /// A VFX mesh node's colour at rest ([`NodeMesh::material_colour`]), which its material is drawn with: the node's
-    /// +0x1D0, copied from its blueprint as `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) makes the node, and the
-    /// value its clips' MaterialColor channel (tag 36) drives (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None
-    /// for a plain mesh node, which no such channel reaches (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above
-    /// tag 27, 0x0055DBE9).
-    pub(crate) material_colour: Option<[f32; 4]>,
+    pub(crate) material: EffectMeshMaterial,
+}
+
+impl EffectMesh {
+    /// A VFX mesh node's colour at rest (`None` for plain VFX meshes and lit surface meshes).
+    pub(crate) fn material_colour(&self) -> Option<[f32; 4]> {
+        match self.material {
+            EffectMeshMaterial::Vfx { material_colour, .. } => material_colour,
+            EffectMeshMaterial::Surface { .. } => None,
+        }
+    }
 }
 
 /// Which mesh nodes (`mshh`) [`EffectLibrary::build`] loads into [`EffectAsset::meshes`].
@@ -67,10 +91,11 @@ pub(crate) enum EffectMeshMode {
     /// Room-placed models whose meshes were already spawned by the level loader.
     None,
     /// Projectiles (`ModelEffect`) and bare cutscene models (`CutsceneEffect` without `crust_target`) where
-    /// `spawn_meshes` ran with `skip_vfx_meshes = true` and skipped only `is_vfx_mesh` / `vfxchunky0.psh` meshes.
+    /// `spawn_meshes` ran with `skip_vfx_meshes = true` and skipped only meshes matching
+    /// [`crate::render::vfx::materials::is_vfx_mesh_shader`].
     VfxOnly,
     /// `vfx_base` rows (`effect_tinted`) and crust cutscene models (`CutsceneEffect` with `crust_target`) where
-    /// no level mesh pass ran, so every mesh node in the `.mmh` is drawn by the effect.
+    /// no level mesh pass ran, so every mesh node in the `.mmh` (VFX-shader and lit surface alike) is drawn here.
     All,
 }
 
@@ -80,9 +105,14 @@ pub struct EffectLibrary {
     pub(crate) materials: HashMap<String, Option<VfxMaterial>>,
     /// The effect meshes' materials, by material object and tint ("object/tint").
     pub(crate) mesh_materials: HashMap<String, Option<Handle<DaoVfxMesh>>>,
+    /// Lit surface materials and shadow-group eligibility for effect meshes in [`EffectMeshMode::All`], by material
+    /// object and detail level.
+    pub(crate) surface_mesh_materials: HashMap<String, Option<(crate::render::render_path::Vanilla, bool)>>,
     /// Weapon trails' Pass 1 distortion materials (`Weapontrail.mat`), by material object and detail level.
     pub(crate) trail_distortions: HashMap<String, Option<Handle<DaoDistortion>>>,
     pub(crate) images: HashMap<String, Option<Handle<Image>>>,
+    /// Textures decoded with color-slot sRGB flag and pass sampler for lit effect surface meshes (`EffectMeshMode::All`).
+    pub(crate) surface_images: HashMap<(String, bool, crate::render::state::Sampler), Option<Handle<Image>>>,
     /// The model effects, by `(model in lower case, mesh_mode)`.
     models: HashMap<(String, EffectMeshMode), Option<Arc<EffectAsset>>>,
     /// Cutscene model effects, by `(model in lower case, crust)`.
@@ -102,8 +132,10 @@ impl EffectLibrary {
     pub(crate) fn clear_area_assets(&mut self) {
         self.materials.clear();
         self.mesh_materials.clear();
+        self.surface_mesh_materials.clear();
         self.trail_distortions.clear();
         self.images.clear();
+        self.surface_images.clear();
         self.models.clear();
         self.cutscene_models.clear();
         self.sized.clear();
