@@ -535,34 +535,25 @@ fn clip_sites_pooled_idle_rebases_an_unchanged_pause() {
     assert_eq!(origin, Vec3::ZERO);
 }
 
-/// BuildModel (0x006BDC70) takes the next row exactly once, unless the saved body
-/// has already started its own animation.
+/// A startup idle can already be queued when a saved creature is drawn. Check the
+/// visible clip as well as the logical row after BuildModel (0x006BDC70) runs.
 #[test]
-fn a_new_body_plays_its_next_row_without_overwriting_a_restored_pose() {
-    let mut app = App::new();
-    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-    let (first, a) = creature(&mut app);
-    let (saved, b) = creature(&mut app);
-    for body in [first, saved] {
-        app.world_mut().entity_mut(body).insert(StartRow);
-        let object = app.world().get::<crate::scripting::Draws>(body).unwrap().0;
-        let mut rows = app
-            .world_mut()
-            .get_mut::<paragon_core::animation::playing::PlayingRows>(object)
-            .unwrap();
-        rows.set_next(802);
-        if body == saved {
-            rows.load_saved(3, None);
-        }
-    }
-    app.add_systems(Update, start_rows);
-    app.update();
-    app.update();
-    let w = rules::rules(app.world());
-    for (id, row) in [(a, 802), (b, 3)] {
-        let rows = w.playing_rows(id).unwrap();
-        assert_eq!((rows.current(), rows.plays()), (row, 1));
-    }
+fn a_restored_body_shows_its_saved_pose_after_a_queued_idle() {
+    use crate::creature::clipset::ClipSet;
+    use crate::scripting::performer::Performer;
+    let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
+    app.init_resource::<Shown>().init_resource::<LoopingRows>();
+    app.world_mut().entity_mut(drawing).insert(StartRow::New);
+    rules::with_tables(app.world_mut(), |game| {
+        paragon_core::animation::play::played(game.world, game.tables, object, 1, 1.0, -1.0, true);
+    });
+    app.world_mut().resource_mut::<LoopingRows>().0.keep(object, 364);
+    start_drawn_bodies(app.world_mut()).unwrap();
+    let world = app.world();
+    let rows = rules::rules(world).playing_rows(object).unwrap();
+    assert_eq!((rows.current(), rows.next()), (364, 364));
+    let clip = world.get::<Performer>(drawing).unwrap().borrowed_clips[&364].0;
+    assert_eq!(world.get::<ClipSet>(drawing).unwrap().main(), Some(clip));
 }
 
 /// A drawing built after the world pass starts before binding, at time zero.
@@ -571,7 +562,7 @@ fn a_new_body_plays_its_next_row_without_overwriting_a_restored_pose() {
 fn a_spawned_creature_starts_its_pause_at_zero_with_the_play_speed() {
     let (mut app, drawing, _) = crate::scripting::performer::tests_support::pose_app();
     app.init_resource::<Shown>().init_resource::<LoopingRows>();
-    app.world_mut().entity_mut(drawing).insert(StartRow);
+    app.world_mut().entity_mut(drawing).insert(StartRow::New);
     let mut expected = *rules::rules(app.world()).random();
     let speed = 1.0 + ((expected.crt_rand() % 90) as f32 / 100.0 - 0.45);
     start_drawn_bodies(app.world_mut()).unwrap();

@@ -51,6 +51,11 @@ pub(in crate::conversation) struct Follow<'w> {
 
 impl Follow<'_> {
     fn queue(mut self, mut commands: Commands, after_choice: bool) {
+        // MarkFinished (0x0068D810) only flags the end. Leave (0x006910D0)
+        // tears down the last shot before the next conversation.
+        if !self.dialogue.is_playing() && self.dialogue.mode.holds_conversation() {
+            return;
+        }
         let current = self.dialogue.mode.presentation();
         let old = self.cutscenes.playing.as_ref();
         let release = old.and_then(|p| p.line).is_some_and(|line| Some(line) != current);

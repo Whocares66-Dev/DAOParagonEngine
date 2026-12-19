@@ -4,22 +4,19 @@
 //! plays what they ask: a line's voice, its gesture, the camera's pose, the text on screen, a bark's text over its
 //! speaker.
 //!
-//! - `starting.rs`: the mode's entry (the requests taken, `BeginConversation`'s movements), T and PARAGON_TALK;
+//! - `starting.rs`: the mode's entry (the requests taken, `BeginConversation`'s movements) and PARAGON_TALK;
 //! - `lines.rs`: the mode's frame (select, skip, the update) and the line shown voiced;
 //! - `barks.rs`: the bark manager's frame and what it asks played, a save's barks;
 //! - `open_conversation.rs`: the [`Dialogue`] resource the cutscene, the camera and the movie read;
 //! - `rules_host.rs`: the scripts and the install's files as core's rules take them;
 //! - `talks.rs`, `text.rs`: the talk tables, a reply's text, Paragon's own text where the interface is not played.
 //!
-//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 6 choose a reply, Space goes on
-//! past a line with none; PARAGON_TALK="tag" opens one at the start.
+//! Keys 1 to 6 choose a reply. Space advances a line with no replies. PARAGON_TALK opens a conversation by tag at startup.
 
 use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, bark_voiced, restore_barks};
 use crate::conversation::dialogue::lines::{choose, voice_began, voice_line, voice_refused};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
-use crate::conversation::dialogue::starting::{
-    EntryAct, ask_talk, entry_acts, pass_on_entry_acts, start, talk_key, test_talk,
-};
+use crate::conversation::dialogue::starting::{EntryAct, entry_acts, pass_on_entry_acts, start, test_talk};
 use crate::conversation::dialogue::talks::talk_tables_follow_hero;
 use crate::conversation::dialogue::text::{setup_text, show, shown_text};
 use bevy::prelude::*;
@@ -96,12 +93,9 @@ impl Plugin for DialoguePlugin {
             .add_systems(
                 Update,
                 (
-                    talk_key.pipe(ask_talk),
-                    test_talk
-                        .pipe(ask_talk)
-                        .run_if(|settings: Option<Res<crate::settings::Settings>>| {
-                            settings.is_some_and(|s| s.startup.talk.is_some())
-                        }),
+                    test_talk.run_if(|settings: Option<Res<crate::settings::Settings>>| {
+                        settings.is_some_and(|s| s.startup.talk.is_some())
+                    }),
                     restore_barks,
                     start,
                 )

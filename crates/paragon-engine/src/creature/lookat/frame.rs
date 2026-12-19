@@ -158,14 +158,12 @@ pub(crate) fn update_look_at(
                     let position = at.translation.core();
                     let object = f.creatures.get(t).ok().and_then(|(n, _, _)| named_in(&f.ids, n));
                     let owner = object.and_then(|id| objects.table.entity(id));
-                    if let Some((owner, model)) = owner
+                    if let Some(model) = owner
                         .filter(|&e| objects.objects.contains(e))
-                        .and_then(|e| objects.models.get(e).ok().map(|m| (e, m)))
+                        .and_then(|e| objects.models.get(e).ok())
                     {
-                        // Only the position from GetModelPlacement is read for the target.
-                        if !objects.creatures.contains(owner) {
-                            return position;
-                        }
+                        // Only the position from GetModelPlacement (0x007D07A0) is read for the target, using hooks
+                        // (5, 6, 1) for both creatures and script placeables.
                         return eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None);
                     }
                     // Unmapped `.utc` cutscene figure (`assembledEntity`, `object == None`): inspect its live eye hook

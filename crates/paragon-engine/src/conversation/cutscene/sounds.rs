@@ -1,6 +1,5 @@
 //! The cutscene's sounds: its clips heard and stopped.
 
-use crate::conversation::cutscene::{Acted, Clip};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -22,25 +21,6 @@ pub(super) fn stop_clip(
             crate::creature::clipset::stop_animation(&mut e, &name, node);
         }
     }
-}
-
-/// A clip made for `acted`, with the sound events of its `file` kept where the actor drives an area's creature: only a
-/// mapped creature's are dispatched ([`hear_clips`]).
-pub(super) fn with_sounds(
-    acted: &mut Acted,
-    install: &paragon_assets::Index,
-    clip: Option<Clip>,
-    file: &str,
-) -> Option<Clip> {
-    if let Some(clip) = clip
-        && acted.object.is_some()
-    {
-        acted
-            .sounds
-            .entry(clip.node)
-            .or_insert_with(|| crate::audio::creature_sound::ClipSounds::read(install, file));
-    }
-    clip
 }
 
 /// The sound events an actor's clips passed in this update, as the cut's `ActionPlayAnimation::Update` (0x007DB400) has

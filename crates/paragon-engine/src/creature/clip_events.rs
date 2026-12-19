@@ -140,7 +140,6 @@ fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -
 }
 
 struct ReplayMark {
-    time: f64,
     id: u32,
     text: Arc<str>,
     is_sound: bool,
@@ -156,7 +155,7 @@ struct ReplayMark {
 /// The same crossing writes the sound message for a sound mark. Movement weights preserve the
 /// leaf's event gate even when a parent has no weight (0x00811D10).
 ///
-/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length,
+/// The clip's Done (13) is raised as its playhead runs out at the clip's length,
 /// whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
 /// test, for an entry not looping. Bevy's clip cannot tell how it is played, so a looping play raises it at each
 /// loop. Movement accepts Done for its current transition, and core's `clip_done` ignores loops.
@@ -172,46 +171,60 @@ pub(crate) fn add_events(
     // SweepEvents (0x00815990) ends at the animation length. Bevy extends
     // the clip for later events, adding three extra impacts to dragon Overwhelm.
     let length = clip.duration();
-    let mut replay_marks = Vec::new();
-    for e in events {
-        let time = e.time as f32;
-        if time > length {
-            continue;
+    let mut ordered: Vec<_> = events.iter().filter(|e| e.time as f32 <= length).collect();
+    ordered.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut replay_marks = Vec::with_capacity(ordered.len());
+    let mut at_end = None;
+    // SweepEvents walks ties in file order. Bevy inserts at an arbitrary matching index,
+    // so give it one callback per timestamp. Broodmother's grab needs 34 before 37 for yaw.
+    for group in ordered.chunk_by(|a, b| a.time as f32 == b.time as f32) {
+        let time = group[0].time as f32;
+        let mut marks = Vec::with_capacity(group.len());
+        for e in group {
+            let sound_flag = is_sound(e.id);
+            let text = Arc::<str>::from(e.text.as_str());
+            replay_marks.push(ReplayMark {
+                id: e.id,
+                text: text.clone(),
+                is_sound: sound_flag,
+            });
+            marks.push((e.id, text, sound_flag.then(|| name.clone())));
         }
-        let sound_flag = is_sound(e.id);
-        let sound = sound_flag.then(|| name.clone());
-        let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
-        replay_marks.push(ReplayMark {
-            time: e.time,
-            id,
-            text: text.clone(),
-            is_sound: sound_flag,
-        });
-        clip.add_event_fn(time, move |commands, entity, _time, weight| {
+        let raising = raising.clone();
+        let emit = move |commands: &mut Commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
             }
-            commands.write_message(ClipEventCrossed {
-                entity,
-                id,
-                clip: raising.clone(),
-                text: text.clone(),
-            });
-            if let Some(name) = &sound {
-                commands.write_message(crate::audio::creature_sound::ClipSound {
+            for &(id, ref text, ref sound) in &marks {
+                commands.write_message(ClipEventCrossed {
                     entity,
-                    clip: name.clone(),
                     id,
-                    text: text.to_string(),
-                    weight,
+                    clip: raising.clone(),
+                    text: text.clone(),
                 });
+                if let Some(name) = sound {
+                    commands.write_message(crate::audio::creature_sound::ClipSound {
+                        entity,
+                        clip: name.clone(),
+                        id,
+                        text: text.to_string(),
+                        weight,
+                    });
+                }
             }
-        });
+        };
+        if time == length {
+            at_end = Some(emit);
+        } else {
+            clip.add_event_fn(time, emit);
+        }
     }
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
-    replay_marks.sort_by(|a, b| a.time.total_cmp(&b.time));
     let replay_marks = (!replay_marks.is_empty()).then(|| Arc::new(replay_marks));
-    clip.add_event_fn(length, move |commands, entity, _time, weight| {
+    clip.add_event_fn(length, move |commands, entity, time, weight| {
+        if let Some(emit) = &at_end {
+            emit(commands, entity, time, weight);
+        }
         if let Some(marks) = &replay_marks
             && crate::creature::anim::sampling::marks_raised(weight)
         {

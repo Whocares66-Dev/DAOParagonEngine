@@ -303,6 +303,7 @@ pub(in super::super) fn record_bind(
 struct HeldTrees {
     original: Option<(AnimationGraphHandle, AnimationPlayer)>,
     clips: Option<ClipSet>,
+    overlay: Option<crate::scripting::body_overlay::BodyOverlay>,
     dormant: Option<DormantAnimation>,
 }
 
@@ -315,6 +316,10 @@ fn hold_trees(e: &mut EntityWorldMut) {
     let dormant = e.take::<DormantAnimation>();
     // Keep ClipSet installed: removing it would also remove the object's PlayingRows.
     let clips = e.get_mut::<ClipSet>().map(|mut set| std::mem::take(&mut *set));
+    // Reset BodyOverlay so its cached AnimationNodeIndex from the old graph cannot address the fresh cutscene graph.
+    let overlay = e
+        .get_mut::<crate::scripting::body_overlay::BodyOverlay>()
+        .map(|mut overlay| std::mem::take(&mut *overlay));
     let graph = e.world_scope(|world| {
         world
             .get_resource_or_init::<Assets<AnimationGraph>>()
@@ -324,6 +329,7 @@ fn hold_trees(e: &mut EntityWorldMut) {
         HeldTrees {
             original,
             clips,
+            overlay,
             dormant,
         },
         AnimationGraphHandle(graph),
@@ -336,6 +342,7 @@ pub(super) fn give_back_trees(e: &mut EntityWorldMut) {
     if let Some(HeldTrees {
         original,
         clips,
+        overlay,
         dormant,
     }) = e.take::<HeldTrees>()
     {
@@ -350,6 +357,9 @@ pub(super) fn give_back_trees(e: &mut EntityWorldMut) {
         }
         if let Some(clips) = clips {
             e.insert(clips);
+        }
+        if let Some(overlay) = overlay {
+            e.insert(overlay);
         }
     }
 }

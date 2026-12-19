@@ -119,9 +119,12 @@ fn skip_dialogue(world: &mut World) {
         }
         _ => false,
     };
-    if matches!(result, Some(SkipDialog::Passed { .. }))
-        && world.resource::<Dialogue>().mode.presentation() != playing.line
-    {
+    let mode = &world.resource::<Dialogue>().mode;
+    // Keep the last dialogue shot and its actors until `GameModeDialog::Leave` (0x006910D0),
+    // matching `Follow::queue`; release immediately only when the skip advanced to another line
+    // or the conversation was already dropped.
+    let waiting_for_leave = !mode.is_playing() && mode.holds_conversation();
+    if matches!(result, Some(SkipDialog::Passed { .. })) && !waiting_for_leave && mode.presentation() != playing.line {
         world.resource_mut::<Dialogue>().set_camera_offset(playing.offset);
         let mut participants = world.resource_mut::<Dialogue>().participants_mut().map(std::mem::take);
         let mut later = bevy::ecs::world::CommandQueue::default();

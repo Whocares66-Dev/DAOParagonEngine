@@ -45,7 +45,7 @@ impl BuiltBody {
         if start {
             commands
                 .entity(entity)
-                .insert(crate::scripting::performer::play_rows::StartRow);
+                .insert(crate::scripting::performer::play_rows::StartRow::New);
         }
         if let (Some(performer), Some(clipset), Some(rows)) = (self.performer, self.clipset, self.rows) {
             commands.entity(entity).insert((

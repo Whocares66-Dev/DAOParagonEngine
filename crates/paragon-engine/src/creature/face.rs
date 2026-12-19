@@ -437,20 +437,17 @@ fn begin(
     cancelled.clear();
     cancelled.extend(cancels.read().map(|c| c.0));
     let cancelled = cancelled.as_slice();
-    let stop = |commands: &mut Commands, e: Entity, p: &FacePlay, rest: bool| {
+    let stop = |commands: &mut Commands, e: Entity, p: &FacePlay| {
         let cancel_fade = p.slot.is_some_and(|slot| cancelled.contains(&slot));
         // The stop's voice argument is set, but the voice is the one this Hush already stops.
         commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
-            stop_animation(&mut creature, rest, false, cancel_fade);
+            stop_animation(&mut creature, false, false, cancel_fade);
         });
     };
     for Hush(slot) in hushes.read() {
-        // A cutscene slot's Hush without fade cancellation comes from a skip-marker jump
-        // (`ActionSpeakLine::Stop` 0x007CE660: `StopAnimation(true, true)`), snapping the face to rest.
-        let rest = slot.is_cutscene() && !cancelled.contains(slot);
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
-                stop(&mut commands, e, p, rest);
+                stop(&mut commands, e, p);
             }
         }
     }
@@ -468,7 +465,7 @@ fn begin(
         let level = s.face_level;
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
-                stop(&mut commands, e, p, false);
+                stop(&mut commands, e, p);
             }
         }
         // AnimBase::PlayVoice stops the old animation before a non-keeping
@@ -1315,11 +1312,10 @@ mod tests {
         assert!(!face.voice_pending);
     }
 
-    /// `ActionSpeakLine::Stop` (0x007CE660) calls `StopAnimation(true, true)` on a skip-marker jump:
-    /// a cutscene `Hush` without `CancelFadeOut` snaps the face to rest on the same tick (`PlayerUpdate::Rest`),
-    /// whereas a bark `Hush` and a `Hush` paired with `CancelFadeOut` leave `rest = false`.
+    /// `Hush` stops a speaking face with `rest = false` across all slots (cutscene, bark, or paired with
+    /// `CancelFadeOut`), leaving skip-marker jumps to snap faces to rest directly in `Playing::stop_actions`.
     #[test]
-    fn cutscene_hush_without_cancel_fade_snaps_speaking_face_to_rest() {
+    fn hush_stops_speaking_face_without_snapping_to_rest() {
         let mut app = App::new();
         app.insert_resource(crate::world::level::Install(crate::test_support::empty_install()))
             .init_resource::<Time<Real>>()
@@ -1344,7 +1340,7 @@ mod tests {
         assert!(!app.world().get::<FaceRig>(bark_fig).unwrap().is_at_rest());
         assert!(!app.world().get::<FaceRig>(cancelled_fig).unwrap().is_at_rest());
 
-        // Same timestamp (dt == 0 -> fade weight 0): only `rest = true` snaps bones to rest immediately.
+        // Same timestamp (dt == 0 -> fade weight 1.0): `rest = false` never snaps bones to rest immediately.
         app.world_mut().write_message(Hush(VoiceSlot::Cutscene(0)));
         app.world_mut().write_message(Hush(VoiceSlot::Bark(bark_actor)));
         app.world_mut().write_message(Hush(VoiceSlot::Cutscene(1)));
@@ -1355,8 +1351,8 @@ mod tests {
         assert!(app.world().get::<FacePlay>(bark_actor).is_none());
         assert!(app.world().get::<FacePlay>(cancelled_actor).is_none());
         assert!(
-            app.world().get::<FaceRig>(cut_fig).unwrap().is_at_rest(),
-            "cutscene Hush without CancelFadeOut must snap to rest"
+            !app.world().get::<FaceRig>(cut_fig).unwrap().is_at_rest(),
+            "cutscene Hush must keep rest = false"
         );
         assert!(
             !app.world().get::<FaceRig>(bark_fig).unwrap().is_at_rest(),

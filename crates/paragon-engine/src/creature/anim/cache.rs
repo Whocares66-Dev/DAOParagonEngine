@@ -4,9 +4,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Clip;
 
-use super::clip::{bevy_clip_scaled, rest_for};
+use super::clip::{bevy_clip_scaled, default_translations, rest_for};
 
-/// Compact hash/count fingerprint of a skeleton's rest at the nodes a clip translates.
+/// The rest values baked into a clip's translation curves, including constant ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct RestFingerprint {
     hash: u64,
@@ -26,16 +26,14 @@ fn rest_fingerprint(clip: &Clip, rest: &HashMap<String, Vec3>) -> RestFingerprin
     }
     let mut hasher = std::hash::DefaultHasher::new();
     let mut count = 0;
-    for channel in clip
+    let keyed = clip
         .channels
         .iter()
         .filter(|c| !c.keys.is_empty() && !c.is_rotation && c.what == "translation")
-    {
-        channel.node.hash(&mut hasher);
-        rest_for(rest, &channel.node)
-            .to_array()
-            .map(f32::to_bits)
-            .hash(&mut hasher);
+        .map(|c| (c.node.as_str(), rest_for(rest, &c.node)));
+    for (node, value) in keyed.chain(default_translations(clip, rest)) {
+        node.hash(&mut hasher);
+        value.to_array().map(f32::to_bits).hash(&mut hasher);
         count += 1;
     }
     RestFingerprint {
@@ -52,8 +50,7 @@ fn fit_fingerprint(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> Fi
     }
 }
 
-/// What of a skeleton's rest makes a clip's Bevy form differ (`bevy_clip` reads the rest only at the nodes the clip
-/// translates): equal for two creatures that rest alike where the clip moves them, so that they share the clip made.
+/// Two creatures share the clip when they rest alike at the properties it drives.
 #[cfg(test)]
 pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
     let RestFingerprint { hash, count } = rest_fingerprint(clip, rest);

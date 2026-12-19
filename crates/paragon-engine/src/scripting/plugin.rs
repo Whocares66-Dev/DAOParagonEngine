@@ -26,8 +26,7 @@ use performer::{
     mode_trees::apply_cast_trees, mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places,
     places::mark_named_nodes, places::placed_drawings, places::places_to_world, play_rows::animation_requests,
     play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
-    play_rows::saved_animations, play_rows::show_played, play_rows::start_rows, play_rows::statues,
-    stepping::trace_clips, weapons::hang_weapons,
+    play_rows::show_played, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -140,13 +139,7 @@ impl Plugin for ScriptPlugin {
                     mark_named_nodes.before(places_to_world),
                     // A restored creature's saved looping row is its load's, before the world's frame resumes its
                     // commands; a row kept while a creature was not drawn is given to its drawing first.
-                    (
-                        give_kept_rows,
-                        saved_animations.run_if(resource_exists::<crate::world::level::Install>),
-                        start_rows,
-                    )
-                        .chain()
-                        .before(world_pass::world_frame),
+                    (give_kept_rows, start_rows).chain().before(world_pass::world_frame),
                     statues.after(world_pass::world_frame).before(play_rows),
                     freeze_statues.after(show_played),
                     // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and

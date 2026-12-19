@@ -52,16 +52,6 @@ impl Body {
         self.set.play(&mut self.rows, player, row, node, blend)
     }
 
-    fn load_saved<'p>(
-        &mut self,
-        player: &'p mut AnimationPlayer,
-        row: i32,
-        node: AnimationNodeIndex,
-        blend: Duration,
-    ) -> &'p mut ActiveAnimation {
-        self.set.load_saved(&mut self.rows, player, row, node, blend)
-    }
-
     fn play_movement<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
@@ -124,21 +114,6 @@ impl std::ops::DerefMut for Body {
     fn deref_mut(&mut self) -> &mut ClipSet {
         &mut self.set
     }
-}
-
-/// A creature restored from a save is shown in the row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0,
-/// #566): its clip takes the place of the pause the creature was drawn in, and the row is both its playing and its
-/// next one, the next set before the play (0x00698FDC) where a plain play leaves the pause.
-#[test]
-fn load_from_struct_0x00698ed0_shows_the_row_saved_looping_in_place_of_the_pause() {
-    let (pause, sitting) = nodes();
-    let (mut set, mut player) = body();
-    set.play(&mut player, PAUSE_ROW, pause, Duration::ZERO).repeat();
-    set.load_saved(&mut player, ROW_B, sitting, BLEND_TWO_AND_A_HALF)
-        .repeat();
-    assert_eq!(set.main(), Some(sitting));
-    assert_eq!((set.row(), set.next_animation()), (ROW_B, ROW_B));
-    assert!(set.releasing.contains(&pause));
 }
 
 /// `AnimBase::AnimBase` (0x00A60B50) stores 0 in +0x13C and +0x144 (0x00A60C66, 0x00A60C76): a base that has played

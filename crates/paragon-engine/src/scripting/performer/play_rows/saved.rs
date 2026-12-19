@@ -2,33 +2,40 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
-use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::RowAssets;
+use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;
-use paragon_core::animation::body_animation_loops;
 use paragon_core::world::state::object_table::ObjectId;
-use std::time::Duration;
-
-use super::SavedAnimation;
 
 /// A newly built creature awaiting its first play.
 #[derive(Component)]
-pub struct StartRow;
+pub enum StartRow {
+    New,
+    Restored(i32),
+}
 
-/// BuildModel (0x006BDC70) plays GetNextAnimation before scripts and effects take over.
-/// A successful restore has already started its own row through SetCurrentAnimation.
+/// LoadFromStruct (0x00698ED0) sets the saved row before the model exists. BuildModel
+/// (0x006BDC70) then plays GetNextAnimation through the normal stream, after any earlier
+/// plays from setup and before resumed commands. Showing a saved clip directly would
+/// let a queued idle overwrite it while the object's current row still says otherwise.
 pub(in crate::scripting) fn start_rows(
     mut commands: Commands,
-    placed: Query<(Entity, &Draws), With<StartRow>>,
-    objects: Query<(&ObjectId, &paragon_core::animation::playing::PlayingRows)>,
+    placed: Query<(Entity, &Draws, &StartRow)>,
+    mut objects: Query<(&ObjectId, &mut paragon_core::animation::playing::PlayingRows)>,
+    install: Option<Res<crate::world::level::Install>>,
 ) {
-    for (entity, draws) in &placed {
-        let Ok((&ObjectId(object), rows)) = objects.get(draws.0) else {
+    let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
+    for (entity, draws, start) in &placed {
+        let Ok((&ObjectId(object), mut rows)) = objects.get_mut(draws.0) else {
             continue;
         };
         commands.entity(entity).remove::<StartRow>();
-        let preserve = rows.plays() != 0;
+        let preserve = match *start {
+            StartRow::New => rows.plays() != 0,
+            StartRow::Restored(row) => {
+                rows.load_saved(row, as_data(data.as_ref()));
+                false
+            }
+        };
         commands.queue(move |world: &mut World| {
             crate::scripting::rules::with_tables(world, |game| {
                 paragon_core::animation::playing::model_rebuilt(game, object, preserve);
@@ -41,7 +48,6 @@ pub(in crate::scripting) fn start_rows(
 /// start before cutscenes bind them, in the same frame they appear.
 pub(crate) fn start_drawn_bodies(world: &mut World) -> Result {
     world.run_system_cached(give_kept_rows)?;
-    world.run_system_cached(saved_animations)?;
     world.run_system_cached(start_rows)?;
     world.run_system_cached(super::show_played)?;
     Ok(())
@@ -64,13 +70,11 @@ impl LoopingRows {
     }
 }
 
-/// Each creature drawn whose next row is kept given it as a restored creature's [`SavedAnimation`], played by
-/// [`saved_animations`] as the load plays it (`CCObject::LoadFromStruct` 0x00698ED0): the row its save gave back, or
-/// the one its drawing let go of left, which the exe's body, never let go, plays on.
+/// A kept row replaces the model's initial idle, including on a party member drawn later.
 pub(in crate::scripting) fn give_kept_rows(
     mut commands: Commands,
     mut kept: ResMut<LoopingRows>,
-    drawn: Query<(Entity, &Draws), (With<ClipSet>, Without<SavedAnimation>)>,
+    drawn: Query<(Entity, &Draws), With<ClipSet>>,
     ids: Query<&ObjectId>,
 ) {
     if kept.0.is_empty() {
@@ -83,7 +87,7 @@ pub(in crate::scripting) fn give_kept_rows(
         };
         if let Some(row) = kept.bypass_change_detection().0.take(object) {
             took = true;
-            commands.entity(entity).insert(SavedAnimation(row));
+            commands.entity(entity).insert(StartRow::Restored(row));
         }
     }
     if took {
@@ -124,54 +128,6 @@ fn keep_rows(
             && let Some(rows) = rows.of(entity)
         {
             kept.0.keep(object, rows.next());
-        }
-    }
-}
-
-/// Each restored creature's [`SavedAnimation`] given to its animation set as the load gives it, once its clips are in:
-/// not through `CCObject::Play` (no replacement row, no draw for the pause's speed, no look-at resumed), but straight
-/// to the base (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, the call at 0x00699045: speed 1.0, the blend
-/// [`LOAD_BLEND`](paragon_core::animation::playing::LOAD_BLEND)), the row made the next first
-/// ([`ClipSet::load_saved`]). A creature whose trees have no clip for the row keeps the pause. Before [`start_rows`]
-/// and [`super::play_rows`], so that a command the load resumed plays over it, as it does in the exe.
-pub(in crate::scripting) fn saved_animations(
-    mut commands: Commands,
-    install: Res<crate::world::level::Install>,
-    mut assets: RowAssets,
-    mut placed: Query<
-        (
-            Entity,
-            &SavedAnimation,
-            &mut Performer,
-            &mut AnimationPlayer,
-            &mut ClipSet,
-            &AnimationGraphHandle,
-            &crate::world::level::ClipRest,
-        ),
-        With<crate::world::level::ClipTree>,
-    >,
-    mut bodies: crate::creature::clipset::RowsMut,
-) {
-    let data = InstallData::new(&install.0, None);
-    for (entity, saved, mut performer, mut player, mut set, graph, rest) in &mut placed {
-        commands.entity(entity).remove::<SavedAnimation>();
-        let row = saved.0;
-        let node = assets
-            .load_row_into(&install.0, graph, rest, &mut performer, row, Some(&mut set))
-            .map(|(node, _)| node)
-            .or_else(|| (row == crate::creature::clipset::PAUSE_ROW).then_some(performer.pause));
-        let Some(node) = node else {
-            continue;
-        };
-        let Some(mut recorded) = bodies.of_mut(entity) else {
-            continue;
-        };
-        let blend = Duration::from_secs_f32(1.0 / paragon_core::animation::playing::LOAD_BLEND);
-        let playing = set.load_saved(&mut recorded, &mut player, row, node, blend);
-        // The clip repeats as the node of the body's trees says, once its model is built
-        // (`AnimBase::IsAnimationLooping` 0x00A5E940 asks the same node), though the rows' next was the table's.
-        if body_animation_loops(&data, Some(recorded.trees()), row) {
-            playing.repeat();
         }
     }
 }

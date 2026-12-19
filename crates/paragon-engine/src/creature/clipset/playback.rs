@@ -52,22 +52,6 @@ impl ClipSet {
         self.play_node_leaving(player, row, node, blend, blend, restart)
     }
 
-    /// The row a creature restored from a save was saved looping, `node` its clip, played as the main clip over `blend`
-    /// (`CCObject::LoadFromStruct` 0x00698ED0), the rows recorded as core's
-    /// [`load_saved`](paragon_core::animation::playing::PlayingRows::load_saved) has it: made the next row, then
-    /// played. It does not loop unless the caller asks.
-    pub fn load_saved<'p>(
-        &mut self,
-        rows: &mut PlayingRows,
-        player: &'p mut AnimationPlayer,
-        row: i32,
-        node: AnimationNodeIndex,
-        blend: Duration,
-    ) -> &'p mut ActiveAnimation {
-        let restart = rows.load_saved(row, self.table_ref());
-        self.show(player, row, node, blend, restart)
-    }
-
     /// A clip the movement controller plays as its tree's own (a cycle): recorded as the movement tree,
     /// [`MOVEMENT_ANIMATION`]. A transition clip (a start, a stop, a standing turn) is
     /// [`play_transition`](Self::play_transition)'s.

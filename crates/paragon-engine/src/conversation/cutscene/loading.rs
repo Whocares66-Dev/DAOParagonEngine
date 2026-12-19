@@ -2,8 +2,7 @@
 
 use crate::conversation::cutscene::binding::{Drawings, bind, release, take_drawing};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
-use crate::conversation::cutscene::sounds::with_sounds;
-use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
+use crate::conversation::cutscene::{ANIMATION, Acted, Clip, Cutscenes, Figure, Playing, kind_number};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
@@ -354,21 +353,25 @@ fn cut_layers(graph: &mut AnimationGraph, own: Option<Layers>) -> Layers {
     }
 }
 
-/// The node of `clip` under `parent` on `graph`: the one a cut hung there before, else a new one. A creature's graph
-/// outlives the cut, and a line's cut is prepared on it for every line spoken: a new node each time left one more
-/// under the layer for every clip of every line. A cut's clips are made with their marks left out
-/// ([`crate::creature::anim::Marks::Left`]) and its baselines are its own ([`Baselines`]), so no other maker of a
-/// creature's clips hangs one of them: a node of `clip` under `parent` is a cut's, stopped when that cut let it go.
+/// The node of `clip` under `parent` on `graph` not yet claimed by another entry of this prepare: an unused one a cut
+/// hung there before, else a new one. A creature's graph outlives the cut, and a line's cut is prepared on it for every
+/// line spoken: a new node each time left one more under the layer for every clip of every line, while two named tree
+/// entries sharing the same `.ani` in one cut still need distinct nodes (`ModelAnimationTree::SetWeight` 0x00813740).
+/// A cut's clips are made with their marks left out ([`crate::creature::anim::Marks::Left`]) and its baselines are its
+/// own ([`Baselines`]), so no other maker of a creature's clips hangs one of them: a node of `clip` under `parent` is a
+/// cut's, stopped when that cut let it go.
 fn clip_node(
     graph: &mut AnimationGraph,
     clip: Handle<AnimationClip>,
     parent: AnimationNodeIndex,
+    claimed: &[AnimationNodeIndex],
 ) -> AnimationNodeIndex {
     let hung = graph.graph.neighbors(parent).find(|&node| {
-        matches!(
-            graph.get(node).map(|n| &n.node_type),
-            Some(AnimationNodeType::Clip(held)) if held.id() == clip.id()
-        )
+        !claimed.contains(&node)
+            && matches!(
+                graph.get(node).map(|n| &n.node_type),
+                Some(AnimationNodeType::Clip(held)) if held.id() == clip.id()
+            )
     });
     hung.unwrap_or_else(|| graph.add_clip(clip, 1.0, parent))
 }
@@ -395,7 +398,7 @@ pub(super) fn prepare(
     figures: Query<&crate::world::level::ClipTree>,
     objects: crate::scripting::ObjectDrawings,
     mut actors: Query<(
-        Option<&AnimationGraphHandle>,
+        Option<&mut AnimationGraphHandle>,
         (
             Option<&crate::world::level::ClipRest>,
             Option<&crate::world::doors::PlaceableRest>,
@@ -577,7 +580,7 @@ pub(super) fn prepare(
                 }
             }
         }
-        let (Some(graph), Some(mut player)) = (graph, player) else {
+        let (Some(mut handle), Some(mut player)) = (graph, player) else {
             continue;
         };
         let (translations, scale) = match (rest, placeable) {
@@ -587,16 +590,22 @@ pub(super) fn prepare(
         };
         commands.entity(entity).insert(crate::creature::figure::CutPrepared);
         acted.on_graph = true;
-        let graph_id = graph.0.id();
-        let Some(mut graph) = graphs.get_mut(&graph.0) else {
+        let graph_id = handle.id();
+        let Some(graph) = graphs.get_mut_untracked(graph_id) else {
             continue;
         };
-        let mut made: HashMap<String, Option<Clip>> = HashMap::default();
+        let mut entries = HashMap::<_, Option<Clip>>::default();
+        let mut claimed: Vec<AnimationNodeIndex> = Vec::new();
         let mut layers: Option<Layers> = None;
         let mut additive_bones: Vec<String> = Vec::new();
-        let mut node_of = |file: String, graph: &mut AnimationGraph| {
-            *made.entry(file.clone()).or_insert_with(|| {
-                let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
+        // ModelAnimationTree::SetWeight (0x00813740) addresses a named tree entry.
+        // An action and the idle pose can reference the same .ani at different times
+        // and weights. Share the animation asset, but keep their playback independent.
+        let mut node_of = |acted: &mut Acted, name: &str, file: String| {
+            // A follower's substituted idle can resolve the same name in its own tree.
+            let key = (name.to_ascii_lowercase(), file);
+            *entries.entry(key).or_insert_with_key(|(_, file)| {
+                let clip = paragon_data::animation_clips::read_clip(&install.0, file);
                 match clip {
                     Ok(clip) => {
                         if clip.additive {
@@ -613,7 +622,7 @@ pub(super) fn prepare(
                         let handle = crate::creature::anim::figure_clip(
                             &mut clip_assets,
                             &install.0,
-                            &file,
+                            file,
                             &clip,
                             translations,
                             scale,
@@ -628,11 +637,19 @@ pub(super) fn prepare(
                         let parent = layers
                             .get_or_insert_with(|| cut_layers(graph, own_layers))
                             .parent(sampling);
-                        Some(Clip {
-                            node: clip_node(graph, handle, parent),
+                        let node = clip_node(graph, handle, parent, &claimed);
+                        claimed.push(node);
+                        let clip = Clip {
+                            node,
                             length: clip.length,
                             sampling,
-                        })
+                        };
+                        acted.stop_names.insert(clip.node, name.to_owned());
+                        if acted.object.is_some() {
+                            let sounds = crate::audio::creature_sound::ClipSounds::read(&install.0, file);
+                            acted.sounds.insert(clip.node, sounds);
+                        }
+                        Some(clip)
                     }
                     Err(e) => {
                         warn!("cutscene clip {file}: {e}");
@@ -656,10 +673,8 @@ pub(super) fn prepare(
                 continue;
             }
             if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
-                let clip = node_of(file.clone(), &mut graph);
-                if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
-                    acted.clips.insert(n, node);
-                    acted.stop_names.insert(node.node, animation.animation.clone());
+                if let Some(clip) = node_of(acted, &animation.animation, file) {
+                    acted.clips.insert(n, clip);
                 }
             } else {
                 warn!("cutscene {}: {tree_name} has no {}", playing.name, animation.animation);
@@ -668,23 +683,13 @@ pub(super) fn prepare(
         if let Some(applied) = &applied {
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
             let idle = applied.idle.as_str();
-            if let Some(file) = tree.and_then(|t| idle_clip(&install.0, *t, idle)) {
-                let clip = node_of(file.clone(), &mut graph);
-                acted.pose = with_sounds(acted, &install.0, clip, &file);
-                if let Some(pose) = acted.pose {
-                    acted.stop_names.insert(pose.node, idle.to_owned());
-                }
-            } else {
-                acted.pose = None;
-            }
+            acted.pose = tree
+                .and_then(|t| idle_clip(&install.0, *t, idle))
+                .and_then(|file| node_of(acted, idle, file));
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");
             if let Some(file) = install.0.tree_node_clip(tree_name, &name) {
-                let clip = node_of(file.clone(), &mut graph);
-                acted.pose = with_sounds(acted, &install.0, clip, &file);
-                if let Some(pose) = acted.pose {
-                    acted.stop_names.insert(pose.node, name);
-                }
+                acted.pose = node_of(acted, &name, file);
             } else {
                 debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name);
             }
@@ -700,11 +705,7 @@ pub(super) fn prepare(
                 debug!("cutscene {}: {tree_name} has no {name}", playing.name);
                 continue;
             };
-            let clip = node_of(file.clone(), &mut graph);
-            let clip = with_sounds(acted, &install.0, clip, &file);
-            if let Some(c) = clip {
-                acted.stop_names.insert(c.node, name);
-            }
+            let clip = node_of(acted, &name, file);
             if n == 0 {
                 acted.entering = clip;
             } else {
@@ -728,10 +729,15 @@ pub(super) fn prepare(
                 baselines.insert(key, handle.clone());
                 Some(handle)
             });
-            kept.map(|baseline| clip_node(&mut graph, baseline, layers.base))
+            kept.map(|baseline| clip_node(graph, baseline, layers.base, &claimed))
         } else {
             None
         };
+        if layers.is_some() {
+            // Let prime_new_animation_graphs thread these nodes before the first pose.
+            // Normal asset notifications arrive after this frame's animation pass.
+            handle.set_changed();
+        }
         player.stop_all();
         if let Some(mut transitions) = transitions {
             acted.row_before = bodies
@@ -787,9 +793,9 @@ mod tests {
         }
     }
 
-    /// A creature's graph keeps one node for each clip its cuts hang under a layer, however many lines' cuts hang it:
-    /// the later cut is given the node the first made, while another clip, and the same clip under another layer, each
-    /// get their own.
+    /// A creature's graph keeps one node per concurrent entry for each clip its cuts hang under a layer, however many
+    /// lines' cuts hang it: a later cut reuses the nodes the first made, while a second named entry sharing the same
+    /// `.ani` within the same cut, another clip, and the same clip under another layer each get their own node.
     #[test]
     fn a_cut_clip_hung_again_under_its_layer_is_the_node_already_there() {
         let mut clips = Assets::<AnimationClip>::default();
@@ -798,15 +804,21 @@ mod tests {
         let mut graph = AnimationGraph::new();
         let own = Layers::new_for_creature(&mut graph);
         let layers = cut_layers(&mut graph, Some(own));
-        let first = clip_node(&mut graph, pose.clone(), layers.base);
+        let first = clip_node(&mut graph, pose.clone(), layers.base, &[]);
         let nodes = graph.graph.node_count();
         for _ in 0..3 {
-            assert_eq!(clip_node(&mut graph, pose.clone(), layers.base), first);
+            assert_eq!(clip_node(&mut graph, pose.clone(), layers.base, &[]), first);
         }
         assert_eq!(graph.graph.node_count(), nodes);
-        let other_clip = clip_node(&mut graph, wave, layers.base);
-        let other_layer = clip_node(&mut graph, pose, layers.over);
+        let same_clip_second_entry = clip_node(&mut graph, pose.clone(), layers.base, &[first]);
+        assert_ne!(first, same_clip_second_entry);
+        assert_eq!(
+            clip_node(&mut graph, pose.clone(), layers.base, &[first]),
+            same_clip_second_entry
+        );
+        let other_clip = clip_node(&mut graph, wave, layers.base, &[]);
+        let other_layer = clip_node(&mut graph, pose, layers.over, &[]);
         assert!(first != other_clip && first != other_layer && other_clip != other_layer);
-        assert_eq!(graph.graph.node_count(), nodes + 2);
+        assert_eq!(graph.graph.node_count(), nodes + 3);
     }
 }

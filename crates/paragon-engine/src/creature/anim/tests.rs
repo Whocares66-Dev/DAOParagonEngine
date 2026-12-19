@@ -434,11 +434,10 @@ fn channel(node: &str, what: &str, rotation: bool) -> ClipChannel {
     }
 }
 
-/// The clip made for a rest is the clip made for another rest that agrees with it where the clip translates, and
-/// only there: creatures share the clip as made, by the key.
+/// The cache must include every rest value baked into a translation curve.
 #[test]
 fn a_clips_key_follows_the_rest_where_it_translates() {
-    let clip = clip(vec![
+    let mut clip = clip(vec![
         channel("root", "translation", false),
         channel("bone_a", "rotation", true),
         channel("bone_b", "translation", false),
@@ -451,19 +450,21 @@ fn a_clips_key_follows_the_rest_where_it_translates() {
         ])
     };
     let base = rest(Vec3::X, Vec3::Y, Vec3::Z);
-    // A node the clip only turns, or one it does not name, does not matter.
-    let mut other = rest(Vec3::splat(9.0), Vec3::Y, Vec3::Z);
+    let mut other = base.clone();
     other.insert("not_in_the_clip".into(), Vec3::ONE);
     assert_eq!(rest_key(&clip, &base), rest_key(&clip, &other));
-    // One it translates does.
+    // Both the constant (bone_a) and animated (bone_b) translations matter.
+    let changed = rest(Vec3::splat(9.0), Vec3::Y, Vec3::Z);
+    assert_ne!(rest_key(&clip, &base), rest_key(&clip, &changed));
     assert_ne!(
         rest_key(&clip, &base),
         rest_key(&clip, &rest(Vec3::X, Vec3::Y, Vec3::splat(2.0)))
     );
-    // And a node with no rest is not a node with the zero rest in the key (as the clip takes it for both: equal
-    // results, so either key is right, but the two keys are not mistaken for a third).
     let missing = HashMap::from_iter([("root".to_owned(), Vec3::Y)]);
     assert_ne!(rest_key(&clip, &base), rest_key(&clip, &missing));
+    // An override only replaces the fields that it keys.
+    clip.is_override = true;
+    assert_eq!(rest_key(&clip, &base), rest_key(&clip, &changed));
 }
 
 /// While two figures rest alike where a clip translates them, they shall share the clip made for one exactly when
@@ -508,6 +509,52 @@ fn the_areas_cache_gives_a_figure_the_clip_made_for_one_like_it() {
     assert_eq!(made.get(), 3, "one clip made for each figure unlike the others");
     cache.clear();
     assert_ne!(ask(&mut cache, "mh_m.walk.ani", Vec3::ONE, Marks::Raised), first);
+}
+
+#[test]
+fn mabari_run_blends_the_shoulder_back_to_rest() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    // c_doga_0.mmh bone 49. Both exploration clips turn it, only runf translates it.
+    let shoulder = Vec3::new(0.074176, -0.149790, -0.0110657);
+    let rest = HashMap::from_iter([("rightclav".to_owned(), shoulder)]);
+    let mut app = animation_app();
+    let mut clips = app.world_mut().resource_mut::<Assets<AnimationClip>>();
+    let mut load = |name| {
+        let clip = paragon_data::animation_clips::read_clip(&install, name).unwrap();
+        (clips.add(bevy_clip_scaled(&clip, &rest, Vec3::ONE)), Sampling::Normal)
+    };
+    let made = creature_graph(Some(load("c_dog.p.ani")), [load("c_dog.rnf.ani")]);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
+    let mut player = AnimationPlayer::default();
+    player.play(made.pause).repeat().set_speed(0.0).set_weight(0.5);
+    player.play(made.nodes[0]).repeat().set_speed(0.0).set_weight(0.5);
+    let root = app.world_mut().spawn((player, AnimationGraphHandle(graph))).id();
+    let bone = app
+        .world_mut()
+        .spawn((
+            target_of("RightClav"),
+            AnimatedBy(root),
+            Transform::from_translation(shoulder),
+        ))
+        .id();
+    for _ in 0..3 {
+        app.update();
+    }
+    // BlendTreeVector3 (0x00544140) includes the default for a missing channel.
+    let run_delta = Vec3::new(-0.0123804, 0.023958, 0.108877);
+    let blended = app.world().get::<Transform>(bone).unwrap().translation;
+    app.world_mut()
+        .get_mut::<AnimationPlayer>(root)
+        .unwrap()
+        .stop(made.nodes[0]);
+    app.update();
+    let idle = app.world().get::<Transform>(bone).unwrap().translation;
+    assert!(
+        blended.abs_diff_eq(shoulder + run_delta * 0.5, 1e-5) && idle.abs_diff_eq(shoulder, 1e-5),
+        "shoulder at half run {blended:?}, idle {idle:?}"
+    );
 }
 
 #[test]
