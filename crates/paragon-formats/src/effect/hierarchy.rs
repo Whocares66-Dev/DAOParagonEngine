@@ -87,20 +87,23 @@ pub struct Effect {
     pub remote_material: Option<RemoteMaterial>,
     /// The model's nodes, in [`model::read`]'s order.
     pub items: Vec<Item>,
+    /// The blueprint's remote-material exports ([`model::Hierarchy::exports`]): the `xprt`s of the tint colour, the
+    /// fresnel falloff and the alpha, from the top struct and from under any node, in the file's order.
+    pub exports: Vec<model::Export>,
     pub total_exports: u32,
 }
 
 impl Effect {
     /// Returns the item of a name, in any case; `None` for none.
     pub fn find(&self, node: &str) -> Option<&Item> {
-        self.items.iter().find(|item| same_name(&item.node.name, node))
+        self.items.iter().find(|item| item.node.is_named(node))
     }
 
     /// Returns what a clip's channel drives: the export of its name, in any case. `None` for a channel no item exports.
     pub fn drives(&self, channel: &str) -> Option<Driven<'_>> {
         for (i, item) in self.items.iter().enumerate() {
             for exported in &item.node.exports {
-                if same_name(&exported.name, channel) {
+                if exported.is_named(channel) {
                     return Some(Driven {
                         item: i,
                         exported,
@@ -110,6 +113,14 @@ impl Effect {
             }
         }
         None
+    }
+
+    /// Returns the remote-material export a clip's channel names, in any case; `None` for a channel that names none.
+    pub fn remote_material_export(&self, channel: &str) -> Option<(&model::Export, Parameter)> {
+        self.exports
+            .iter()
+            .find(|exported| exported.is_named(channel))
+            .map(|exported| (exported, Parameter::of(exported.variable_type)))
     }
 }
 
@@ -126,6 +137,7 @@ pub fn read(bytes: &[u8]) -> Result<Effect, ReadError> {
         presimulate_time: f(&root, PRESIMULATE_TIME, 0.0),
         remote_material: None,
         items: Vec::with_capacity(hierarchy.nodes.len()),
+        exports: hierarchy.exports,
         total_exports: u32_of(&root, TOTAL_EXPORTS),
     };
     if root.has(REMOTE_TINT) {
@@ -143,12 +155,6 @@ pub fn read(bytes: &[u8]) -> Result<Effect, ReadError> {
         collect_items(&top, 0, &mut nodes, &mut effect.items);
     }
     Ok(effect)
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
 }
 
 fn part_of(from: &gff4::Struct<'_>, deep: usize) -> Part {
@@ -238,4 +244,62 @@ fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
         }
     }
     item
+}
+
+#[cfg(test)]
+mod hierarchy_tests {
+    use super::*;
+    use crate::gff4::GENERIC;
+    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U32};
+
+    #[test]
+    fn drives_splat_exports_and_exposes_remote_material_exports() {
+        let mut g = Gff::new(*b"MMH ");
+        let root_t = g.template(*b"mdlh", &[(6005, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let nemt_t = g.template(*b"nemt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let spla_t = g.template(*b"spla", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
+        let xprt_t = g.template(*b"xprt", &[(6052, STRING, 0), (6238, U32, 0)]);
+
+        let root = g.add(root_t);
+        let root_xprt = g.add(xprt_t);
+        g.string(root_xprt, 6052, "fx_rm_alpha");
+        g.u32(root_xprt, 6238, 35);
+
+        let splat_xprt = g.add(xprt_t);
+        g.string(splat_xprt, 6052, "pool_SplatColourMultiplier");
+        g.u32(splat_xprt, 6238, 37);
+
+        let node_xprt = g.add(xprt_t);
+        g.string(node_xprt, 6052, "fx_rm_tint");
+        g.u32(node_xprt, 6238, 33);
+
+        let spla = g.add(spla_t);
+        g.generic_refs(spla, CHILDREN, &[splat_xprt]);
+
+        let emit = g.add(nemt_t);
+        g.string(emit, MMH_NAME, "pool");
+        g.generic_refs(emit, CHILDREN, &[spla, node_xprt]);
+
+        g.generic_refs(root, CHILDREN, &[root_xprt, emit]);
+
+        let effect = read(&g.bytes()).expect("effect");
+        let driven = effect.drives("POOL_SPLATCOLOURMULTIPLIER").expect("splat export bound");
+        assert_eq!(driven.item, 0);
+        assert_eq!(driven.parameter, Parameter::SplatColourMultiplier);
+
+        let (root_exp, param) = effect
+            .remote_material_export("FX_RM_ALPHA")
+            .expect("top-level export bound");
+        assert_eq!(root_exp.name, "fx_rm_alpha");
+        assert_eq!(param, Parameter::RemoteMaterialAlpha);
+
+        // A remote material's export under a node is the blueprint's, not the node's.
+        let (node_exp, param) = effect
+            .remote_material_export("FX_RM_TINT")
+            .expect("node-level export bound");
+        assert_eq!(node_exp.name, "fx_rm_tint");
+        assert_eq!(param, Parameter::RemoteMaterialTintColour);
+        assert!(effect.drives("FX_RM_TINT").is_none());
+        assert!(effect.find("POOL").is_some());
+    }
 }

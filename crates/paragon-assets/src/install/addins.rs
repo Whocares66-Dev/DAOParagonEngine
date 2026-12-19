@@ -9,16 +9,22 @@ use std::path::Path;
 
 use paragon_formats::addins::{self, AddInItem, AddInRecord, DEFAULT_IMAGE, is_complete, to_add_in_record};
 use paragon_formats::xml;
-use paragon_math::parse::wcstod_f32;
+use paragon_math::parse::{wcstod_f32, wcstol};
 
 use super::paths::{find_ci, folders_sorted};
 
-/// An offer of `offers.xml` as the install mounts it: its UID, the module it extends and its priority.
+/// Characters `OfferManager`'s `AddInItem::s_trimChars` trims from XML fields (`\t`, `\n`, space).
+const OFFER_TRIM: [char; 3] = ['\t', '\n', ' '];
+
+/// An offer of `offers.xml` as the install mounts it: its UID, the module it extends, its priority, its offer type
+/// (`<Type>`), and whether its `<GameVersion>` passes `AddInItem::CheckGameVersion` (0x00497570).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OfferEntry {
     pub uid: String,
     pub extends: String,
     pub priority: i32,
+    pub kind: i32,
+    pub compatible: bool,
 }
 
 /// The image's two extensions `ResolveAddInImageName` (0x005F1350) tries, in order.
@@ -227,32 +233,82 @@ pub(super) fn offer_order(offers: &[OfferEntry]) -> Vec<usize> {
     order
 }
 
-/// The offers of the profile's `offers.xml` (or the install's userdocs copy), else of each `Offers/*/manifest.xml`.
-pub(super) fn offers(game: &Path, documents: Option<&Path>) -> Vec<OfferEntry> {
-    let entry = |e: &xml::Element| {
-        let item = addins::item(e, "en-us");
-        (!item.uid.is_empty()).then(|| OfferEntry {
-            uid: item.uid.trim().to_owned(),
-            extends: item.module.trim().to_owned(),
-            priority: item.priority,
-        })
+/// Whether `AddInsManager::FindAddInFolder` (0x005F0A90) picks `ADDINS:` (`Documents/AddIns/<uid>`) over
+/// `BUILD_ADDINS:` (`Game/AddIns/<uid>`): true when the profile folder exists and contains at least one entry.
+pub(super) fn profile_add_in_has_files(documents: Option<&Path>, uid: &str) -> bool {
+    let Some(docs) = documents else {
+        return false;
     };
-    if let Some(bytes) = settings_file(game, documents, "offers.xml") {
-        return xml::read(&bytes).map_or_default(|root| root.child_elements("OfferItem").filter_map(entry).collect());
+    let folder = find_ci(&find_ci(docs, "AddIns"), uid);
+    folder.is_dir() && fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Parses one `<OfferItem>` following `AddInItem::ParseXml` (0x004A1080), `ParseOfferFields` (0x004A0010),
+/// `IsComplete` (0x00498D90), and `CheckGameVersion` (0x00497570).
+fn parse_offer_entry(e: &xml::Element) -> Option<OfferEntry> {
+    let uid = e.attribute("UID")?.trim_matches(OFFER_TRIM);
+    if uid.is_empty() {
+        return None;
     }
+    let attr_int = |name| e.attribute(name).filter(|v| !v.is_empty()).map_or(-1, wcstol);
+    let elem_int = |name| {
+        e.first_child_element(name)
+            .map_or(-1, |child| wcstol(child.text().unwrap_or_default()))
+    };
+    let priority = attr_int("Priority");
+    let presentation = attr_int("Presentation");
+    let price = elem_int("Price");
+    let kind = elem_int("Type");
+    if [priority, presentation, price, kind].contains(&-1) {
+        return None;
+    }
+    let trimmed_attr = |name| {
+        e.attribute(name)
+            .map(|v| v.trim_matches(OFFER_TRIM))
+            .filter(|v| !v.is_empty())
+    };
+    let extends = trimmed_attr("ExtendedModuleUID")
+        .or_else(|| trimmed_attr("ExtendedModuleName"))
+        .unwrap_or("single player")
+        .to_owned();
+    let game_version = e
+        .first_child_element("GameVersion")
+        .and_then(xml::Element::text)
+        .unwrap_or_default()
+        .trim_matches(OFFER_TRIM);
+    Some(OfferEntry {
+        uid: uid.to_owned(),
+        extends,
+        priority,
+        kind,
+        compatible: check_game_version(game_version, EXECUTABLE_VERSION),
+    })
+}
+
+/// The complete offers of the profile's `offers.xml` (or the install's userdocs copy, requiring an `<OfferList>` root),
+/// else of each `Offers/*/manifest.xml` (profile `Offers/` first, then the install's).
+pub(super) fn offers(game: &Path, documents: Option<&Path>) -> Vec<OfferEntry> {
+    if let Some(bytes) = settings_file(game, documents, "offers.xml") {
+        return xml::read(&bytes)
+            .filter(|root| root.name == "OfferList")
+            .map_or_default(|root| root.child_elements("OfferItem").filter_map(parse_offer_entry).collect());
+    }
+    let profile_offers = documents.map(|docs| find_ci(docs, "Offers"));
     let mut seen = HashSet::new();
     let mut offers = Vec::new();
-    for (_, folder) in folders_sorted(&find_ci(game, "Offers")) {
-        let Ok(bytes) = fs::read(find_ci(&folder, "manifest.xml")) else {
-            continue;
-        };
-        let Some(root) = xml::read(&bytes).filter(|root| root.name == "Manifest") else {
-            continue;
-        };
-        for list in root.child_elements("OfferList").take(1) {
-            for offer in list.child_elements("OfferItem").filter_map(entry) {
-                if seen.insert(offer.uid.to_ascii_lowercase()) {
-                    offers.push(offer);
+    for root in profile_offers.into_iter().chain([find_ci(game, "Offers")]) {
+        for (_, folder) in folders_sorted(&root) {
+            let Ok(bytes) = fs::read(find_ci(&folder, "manifest.xml")) else {
+                continue;
+            };
+            let Some(root) = xml::read(&bytes).filter(|root| root.name == "Manifest") else {
+                continue;
+            };
+            for list in root.child_elements("OfferList").take(1) {
+                for offer in list.child_elements("OfferItem").filter_map(parse_offer_entry) {
+                    if seen.insert(offer.uid.to_ascii_lowercase()) {
+                        offers.push(offer);
+                    }
                 }
             }
         }

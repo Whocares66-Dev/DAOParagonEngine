@@ -77,8 +77,11 @@ impl Loads {
             if let Some(layout) = name.strip_suffix(".arl")
                 && copies.iter().any(|copy| {
                     let file = index.where_is(copy);
-                    (copy.archive == LOOSE || !extension(file).eq_ignore_ascii_case("rim"))
-                        && placer.of(index, copy.source, file, &mut path).unused == Unused::No
+                    if copy.archive != LOOSE && extension(file).eq_ignore_ascii_case("rim") {
+                        return false;
+                    }
+                    let place = placer.of(index, copy.source, file, &mut path);
+                    place.unused == Unused::No && (copy.archive == LOOSE || place.recursive)
                 })
             {
                 loads.levels.insert(layout.to_owned());
@@ -101,7 +104,7 @@ impl Loads {
             let folder = |i: usize| {
                 (
                     places[i].priority as u32,
-                    Kind::Folder,
+                    Kind::FolderRanked,
                     index.archives[i].path.rsplit_once('/').map_or("", |(dir, _)| dir),
                 )
             };

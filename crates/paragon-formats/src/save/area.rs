@@ -19,6 +19,7 @@ use super::placeable::SavedPlaceable;
 use super::trigger::SavedTrigger;
 use super::variables::{self, Var};
 use crate::gff4::Struct;
+use crate::plot::LocalisedString;
 
 /// A sound object (`SND1`, `CCSoundObject`), as `CCSoundObject` 0x007C2BE0 makes it from the struct alone: the three
 /// position floats override the object's Position, the sound's tag its object tag.
@@ -144,7 +145,10 @@ pub struct SavedMapNote {
     pub kind: u32,
     /// The note's text as a string reference (16714), where present and not unset.
     pub text: Option<u32>,
-    /// The note's text as a string (16712), which the loader takes where `text` is none.
+    /// The note's own text, "" for none: the one 16714 carries beside its string reference where that field is present
+    /// and not unset (`GetTlkString` reads the `LocString` whole), else the plain string (16712), which the loader
+    /// makes the note's own text (`CCWayPoint::SetMapNoteText` 0x007C3950). A save writes it back inside 16714. An own
+    /// text that is empty is not kept apart from none.
     pub text_string: String,
 }
 
@@ -163,15 +167,19 @@ pub struct SavedWaypoint {
 
 impl SavedWaypoint {
     fn read(s: &Struct<'_>) -> Self {
-        #[expect(
-            clippy::redundant_closure_for_method_calls,
-            reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
-        )]
-        let map_note = (fields::byte(s, l::WP_MAP_NOTE).unwrap_or(0) != 0).then(|| SavedMapNote {
-            enabled: fields::flag(s, l::WP_ENABLED).unwrap_or(false),
-            kind: fields::dword(s, l::WP_TYPE).unwrap_or(0),
-            text: fields::unset_aware(s, l::WP_LOC_TEXT, |s, label| s.tlk(label)).map(|t| t.strref),
-            text_string: fields::text(s, l::WP_TEXT).unwrap_or_default(),
+        let map_note = (fields::byte(s, l::WP_MAP_NOTE).unwrap_or(0) != 0).then(|| {
+            // `CCWayPoint::Load` (0x007C4520): 16714's `LocString` whole where the field is present and not unset, its
+            // string reference and its own text; else 16712's string as the note's own text.
+            let (text, text_string) = match fields::unset_aware(s, l::WP_LOC_TEXT, LocalisedString::of) {
+                Some(note) => (Some(note.strref), note.text),
+                None => (None, fields::text(s, l::WP_TEXT).unwrap_or_default()),
+            };
+            SavedMapNote {
+                enabled: fields::flag(s, l::WP_ENABLED).unwrap_or(false),
+                kind: fields::dword(s, l::WP_TYPE).unwrap_or(0),
+                text,
+                text_string,
+            }
         });
         Self {
             id: fields::dword(s, l::OBJECT_ID),

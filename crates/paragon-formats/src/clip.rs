@@ -21,12 +21,15 @@
 //!
 //! | Target | Data | What |
 //! |---|---|---|
+//! | 1 | 4036 to 4039: F32 each (or Quaternion at 4036) | an uncompressed rotation in four floats |
 //! | 2 | 4036: U32 | a rotation in 32 bits ([`rotation32`]) |
 //! | 3 | 4036 to 4038: U16 each | a rotation in three 16-bit numbers ([`rotation48`]) |
 //! | 4 | 4036: U64 | a rotation in 64 bits ([`rotation64`]) |
 //! | 6 | 4036 to 4038: F32 each | three floats: a translation, an emitter's bounds |
+//! | 7 | 4036 to 4039: F32 each (or Vector4 at 4036) | four floats: a vector |
 //! | 8 | 4036: F32 | a float: an emitter's value |
-//! | 10 | 4036 to 4039: F32 each | four floats: a colour |
+//! | 9 | 4036: F32 | a float: a 4-byte scalar track (stride 6) |
+//! | 10 | 4036 to 4039: F32 each (or Color at 4036) | four floats: a colour |
 //!
 //! A rotation is x, y, z, w, as a model's `rota` nodes are, packed as its three smaller parts and the place of the
 //! largest, which is made of what they leave of 1. A translation key is an offset added to the node's rest
@@ -72,6 +75,8 @@ const IGNORE_SCALE: u32 = 4040;
 /// The steps of a key's time over the clip's length.
 const TIME_STEPS: f32 = 65535.0;
 
+/// A target: an uncompressed rotation in four floats (`stride == 0x12` in `KeyTrack::SampleRotation`).
+pub const ROTATION_128: u8 = 1;
 /// A target: a rotation in 32 bits.
 pub const ROTATION_32: u8 = 2;
 /// A target: a rotation in three 16-bit numbers.
@@ -80,8 +85,12 @@ pub const ROTATION_48: u8 = 3;
 pub const ROTATION_64: u8 = 4;
 /// A target: three floats.
 pub const VECTOR: u8 = 6;
+/// A target: four floats (`stride == 0x12` in `g_keySizeByTarget`).
+pub const VECTOR4: u8 = 7;
 /// A target: a float.
 pub const FLOAT: u8 = 8;
+/// A target: a 4-byte scalar (`stride == 0x06` in `g_keySizeByTarget`, sampled by `KeyTrack::SampleFloatTrack`).
+pub const SCALAR: u8 = 9;
 /// A target: four floats, a colour.
 pub const COLOUR: u8 = 10;
 
@@ -147,7 +156,7 @@ pub fn rotation64(packed: u64) -> [f32; 4] {
 pub struct Key {
     /// Seconds into the clip.
     pub time: f32,
-    /// A rotation's x, y, z, w; three floats and 0; a float and three 0; a colour's red, green, blue, alpha.
+    /// A rotation's x, y, z, w; three floats and 0; a float and three 0; or four floats (a vector or colour).
     pub value: [f32; 4],
 }
 
@@ -169,7 +178,7 @@ pub struct Channel {
 impl Channel {
     /// Whether its keys are rotations.
     pub fn is_rotation(&self) -> bool {
-        matches!(self.target, ROTATION_32 | ROTATION_48 | ROTATION_64)
+        matches!(self.target, ROTATION_128 | ROTATION_32 | ROTATION_48 | ROTATION_64)
     }
 }
 
@@ -190,10 +199,23 @@ pub struct Clip {
     pub channels: Vec<Channel>,
 }
 
+/// Four floats from a key: a four-float field at `KEY_DATA` (`Quaternion`/`Vector4`/`Color`), or four `F32` fields
+/// `KEY_DATA..=KEY_DATA + 3` (0 where absent).
+fn four_floats(key: &gff4::Struct<'_>) -> [f32; 4] {
+    if let Some(f) = key.floats(KEY_DATA)
+        && f.len() == 4
+    {
+        return [f[0], f[1], f[2], f[3]];
+    }
+    let float = |i: u32| key.f32(KEY_DATA + i).unwrap_or(0.0);
+    [float(0), float(1), float(2), float(3)]
+}
+
 /// A key's value by its channel's target; none for a target of no kind this knows. A data field the key lacks is 0.
 fn value_of(key: &gff4::Struct<'_>, target: u8) -> Option<[f32; 4]> {
     let float = |i: u32| key.f32(KEY_DATA + i).unwrap_or(0.0);
     Some(match target {
+        ROTATION_128 | VECTOR4 | COLOUR => four_floats(key),
         ROTATION_32 => rotation32(key.u32(KEY_DATA).unwrap_or(0)),
         ROTATION_48 => {
             let half = |i: u32| key.u16(KEY_DATA + i).unwrap_or(0);
@@ -201,8 +223,7 @@ fn value_of(key: &gff4::Struct<'_>, target: u8) -> Option<[f32; 4]> {
         }
         ROTATION_64 => rotation64(key.u64(KEY_DATA).unwrap_or(0)),
         VECTOR => [float(0), float(1), float(2), 0.0],
-        FLOAT => [float(0), 0.0, 0.0, 0.0],
-        COLOUR => [float(0), float(1), float(2), float(3)],
+        FLOAT | SCALAR => [float(0), 0.0, 0.0, 0.0],
         _ => return None,
     })
 }
@@ -294,7 +315,7 @@ pub fn events(bytes: &[u8]) -> Result<Vec<Event>, ReadError> {
 mod tests {
     use super::*;
     use crate::gff4::{GENERIC, REFERENCE};
-    use crate::mesh::tests::{At, F32, F64, GENERIC_REFS, Gff, STRING, STRUCT_REFS, U8, U16, U32, U64};
+    use crate::mesh::tests::{At, F32, F64, GENERIC_REFS, Gff, QUATERNION, STRING, STRUCT_REFS, U8, U16, U32, U64};
 
     #[test]
     fn proof_animation_load_uses_the_image_and_fields() {
@@ -500,5 +521,89 @@ mod tests {
         );
         assert!(read(&bytes).unwrap().channels.is_empty());
         assert!(events(&bytes[..30]).is_err());
+    }
+
+    /// Targets 1 (uncompressed rotation), 7 (four-float vector), and 9 (four-byte scalar) from
+    /// `Animation::g_keySizeByTarget` shall be decoded rather than dropped, with target 1 marked as rotation.
+    #[test]
+    fn uncompressed_rotation_vector4_and_scalar_targets_are_read() {
+        let mut g = Gff::new(*b"ANI ");
+        let top = g.template(*b"ani ", &[(LENGTH, F32, 0), (NODE_LIST, GENERIC, GENERIC_REFS)]);
+        let chan = g.template(
+            *b"node",
+            &[(NODE_NAME, STRING, 0), (TARGET, U8, 0), (NODE_DATA, GENERIC, REFERENCE)],
+        );
+        let quat_key = g.template(*b"qk  ", &[(KEY_TIME, U16, 0), (KEY_DATA, QUATERNION, 0)]);
+        let quat_keys = g.template(*b"qks ", &[(NODE_DATA, quat_key, STRUCT_REFS)]);
+        let f4_key = g.template(
+            *b"f4k ",
+            &[
+                (KEY_TIME, U16, 0),
+                (KEY_DATA, F32, 0),
+                (KEY_DATA + 1, F32, 0),
+                (KEY_DATA + 2, F32, 0),
+                (KEY_DATA + 3, F32, 0),
+            ],
+        );
+        let f4_keys = g.template(*b"f4ks", &[(NODE_DATA, f4_key, STRUCT_REFS)]);
+        let f1_key = g.template(*b"f1k ", &[(KEY_TIME, U16, 0), (KEY_DATA, F32, 0)]);
+        let f1_keys = g.template(*b"f1ks", &[(NODE_DATA, f1_key, STRUCT_REFS)]);
+
+        let root = g.add(top);
+        g.f32s(root, LENGTH, &[1.0]);
+
+        let qk = g.add(quat_key);
+        g.put(qk, KEY_TIME, &0u16.to_le_bytes());
+        g.f32s(qk, KEY_DATA, &[0.0, 0.5, 0.0, 0.866_025_4]);
+        let rot = channel(
+            &mut g,
+            (top, chan, quat_keys, quat_key),
+            "spine_rotation",
+            ROTATION_128,
+            &[qk],
+        );
+
+        let vk = g.add(f4_key);
+        g.put(vk, KEY_TIME, &65535u16.to_le_bytes());
+        g.f32s(vk, KEY_DATA, &[0.25]);
+        g.f32s(vk, KEY_DATA + 1, &[0.5]);
+        g.f32s(vk, KEY_DATA + 2, &[0.75]);
+        g.f32s(vk, KEY_DATA + 3, &[1.0]);
+        let vec4 = channel(&mut g, (top, chan, f4_keys, f4_key), "fx_tint", VECTOR4, &[vk]);
+
+        let sk = g.add(f1_key);
+        g.put(sk, KEY_TIME, &65535u16.to_le_bytes());
+        g.f32s(sk, KEY_DATA, &[42.5]);
+        let scalar = channel(&mut g, (top, chan, f1_keys, f1_key), "fx_rate", SCALAR, &[sk]);
+
+        g.generic_refs(root, NODE_LIST, &[rot, vec4, scalar]);
+        let clip = read(&g.bytes()).unwrap();
+        let [rot, vec4, scalar] = clip.channels.as_slice() else {
+            panic!("three channels")
+        };
+        assert!(rot.is_rotation());
+        assert_eq!(
+            rot.keys,
+            vec![Key {
+                time: 0.0,
+                value: [0.0, 0.5, 0.0, 0.866_025_4]
+            }]
+        );
+        assert!(!vec4.is_rotation());
+        assert_eq!(
+            vec4.keys,
+            vec![Key {
+                time: 1.0,
+                value: [0.25, 0.5, 0.75, 1.0]
+            }]
+        );
+        assert!(!scalar.is_rotation());
+        assert_eq!(
+            scalar.keys,
+            vec![Key {
+                time: 1.0,
+                value: [42.5, 0.0, 0.0, 0.0]
+            }]
+        );
     }
 }

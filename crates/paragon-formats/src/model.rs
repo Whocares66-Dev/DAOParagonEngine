@@ -66,6 +66,7 @@ use crate::mesh::Chunk;
 
 const MATERIAL_OBJECT: u32 = 6001;
 const NODE_ID: u32 = 6004;
+const MESH_CAST_RUNTIME_SHADOW: u32 = 6176;
 const CHILDREN: u32 = 6999;
 
 /// How deep the walk of a model's tree goes: a tree deeper than this is not one (DAOLib's bound).
@@ -76,6 +77,11 @@ pub const NODES_DEEP: usize = 64;
 pub struct MeshRef {
     /// MMHMeshGroupName: the chunk's name in the model's `.msh`.
     pub chunk: String,
+    /// MMHNodeMeshName (6307): the `.msh` file this mesh node references in a multi-mesh model; empty when absent.
+    pub mesh_file: String,
+    /// Resolved index into [`Hierarchy::mesh_files`] from `MMHNodeMeshName` (case-insensitive match,
+    /// `ReadMeshBlueprint` 0x00594D40); `0` when absent or unmatched.
+    pub mesh_index: usize,
     /// MMHMaterialObject: the `.mao`, without its extension.
     pub material: String,
     /// MMHID: what a room's lightmap list knows the mesh by.
@@ -161,9 +167,14 @@ pub struct Cloth {
     pub external_acceleration: [f32; 3],
     pub wake_up_counter: f32,
     pub sleep_linear_velocity: f32,
-    /// The flag fields 6211 to 6224 as bits, bit n set where field 6211 + n is not 0: see [`Cloth::PRESSURE`] and the
+    /// The flag fields 6211 to 6224 packed into PhysX `NxClothFlag` bit positions (`0x1..=0x200` and
+    /// `0x800..=0x4000`, skipping `0x400`, matching `ReadClothBlueprint` 0x005918A0): see [`Cloth::PRESSURE`] and the
     /// others.
     pub flags: u32,
+    /// MMHMeshCastRuntimeShadow (6176): whether the cloth casts into shadow maps (`ReadClothBlueprint` 0x005918A0).
+    pub casts_runtime_shadow: bool,
+    /// Collision groups mask built from `MMHShapeCollisionMask*` (`groupsMaskBits` in `ReadClothBlueprint` 0x005918A0).
+    pub collision_mask: u32,
     pub attachments: Vec<ClothAttachment>,
     /// The cloth at rest, in the node's own frame, its vertices and indices its own; none where the node has none
     /// whole.
@@ -324,12 +335,17 @@ impl Default for Node {
 pub struct Hierarchy {
     /// MMHName.
     pub name: String,
-    /// The `.msh` its chunks are in, as the file names it.
+    /// The primary `.msh` its chunks are in (`MMHModelHierarchyModelDataName`, 6005), as the file names it.
     pub mesh_file: String,
+    /// All `.msh` files referenced by the model (`MMHModelHierarchyModelDataName` 6005 if non-empty, followed by
+    /// `MMHModelMeshNameList` 6306, matching `ReadObjectBlueprint` 0x00595E90).
+    pub mesh_files: Vec<String>,
     /// The model's count of bones (6256).
     pub total_bones: u32,
     /// In the file's order, each before its children.
     pub nodes: Vec<Node>,
+    /// Root-level `xprt` children directly under the top `mdlh` struct (`ReadObjectBlueprint` 0x00595E90).
+    pub exports: Vec<Export>,
     /// The model's box, min and max (x, y, z, w, as the file keeps them): the blueprint's (+0xE0 and +0xF0), which each
     /// `bbox` child read sets anew (`ReadNodeBoundingBox` 0x0058D2F0), so the last in the readers' walk; zeros where
     /// the file has none (the blueprint's constructor, 0x00568A30).
@@ -339,6 +355,14 @@ pub struct Hierarchy {
 }
 
 impl Hierarchy {
+    /// Resolves a mesh node's `.msh` file name: its `mesh_index` into [`Self::mesh_files`], falling back to
+    /// [`Self::mesh_file`] when `mesh_files` is empty or the index is out of range.
+    pub fn mesh_file_for(&self, mesh: &MeshRef) -> &str {
+        self.mesh_files
+            .get(mesh.mesh_index)
+            .map_or(self.mesh_file.as_str(), String::as_str)
+    }
+
     /// A bone's node: the last node in the file's order that carries it; none for a bone no node carries or one past
     /// [`Hierarchy::total_bones`].
     pub fn bone_node(&self, bone: u32) -> Option<usize> {

@@ -24,6 +24,10 @@ const LARGEST_RESOURCE: u32 = 1 << 30;
 /// GFF4 field label for `CampaignCIFPackagesList` in `.cif` files.
 const CIF_PACKAGES_LIST: u32 = 17_124;
 
+/// Direct-child names skipped in top-level `packages/core` scans (`ECResMan::SetUpSources` 0x0040DFF0,
+/// `EclipseGame::SetTextureQuality` 0x00402E30).
+const RESOURCE_SOURCE_SKIP_NAMES: [&str; 2] = ["toolset", "resmetrics"];
+
 impl InstallIndex {
     /// Builds an install index using default options (`Single Player`, `en-us`, `high` textures) with optional
     /// directory cache and plain archive copies directory.
@@ -252,6 +256,12 @@ impl IndexBuilder {
             self.collect(src, &folder, None);
         }
 
+        let docs_offers = find_ci(&docs, "Offers");
+        for (_, folder) in folders_sorted(&docs_offers) {
+            let src = self.add_source(SourceKind::Offer, Base::Documents, &folder);
+            self.collect(src, &folder, None);
+        }
+
         self.collect_core_and_modules(Base::Documents);
     }
 
@@ -276,18 +286,22 @@ impl IndexBuilder {
         }
     }
 
-    /// `AddInsManager::AddFolderSource` (0x005ECB30): whether an installed add-in folder's files are mounted. Each
-    /// folder `MountResources` (0x005EF460) and `ApplyChanges` (0x005F4610) mount is tried under the profile's
-    /// `AddIns\` first and, only where that is no folder, under the install's (whose copies `addin_copy` places 10000
-    /// lower). The mounts: the add-in's root and `module\` (alone), and of `module\` and `core\` the `data`, `env`,
-    /// `patch`, `override`, `audio\sound`, `audio\vo\<language>`, `locale\<locale>` and `textures\<quality>` folders
-    /// with what they hold.
+    /// `AddInsManager::AddFolderSource` (0x005ECB30) and `OfferManager::AddOfferSource` (0x00497670): whether an
+    /// installed add-in or offer folder's files are mounted. Each mounted subfolder is tried under the profile's
+    /// `AddIns\` or `Offers\` first and, only where no source opens there ([`directory_source_opens`]), under the
+    /// install's (add-in install copies are placed 10000 lower by `addin_copy`, while offer install copies share the
+    /// same priority). The root, `core\` and `module\` are mounted alone, every other folder with its subfolders.
     fn add_folder_source(&self, source: u32, root: &Path, dir: &Path) -> bool {
         let source = &self.sources[source as usize];
         let Some(docs) = &self.documents else {
             return true;
         };
-        if source.kind != SourceKind::AddIn || source.base != Base::Game {
+        let container = match source.kind {
+            SourceKind::AddIn => "AddIns",
+            SourceKind::Offer => "Offers",
+            _ => return true,
+        };
+        if source.base != Base::Game {
             return true;
         }
         let parts: Vec<_> = dir
@@ -296,19 +310,61 @@ impl IndexBuilder {
             .iter()
             .map(|p| p.to_string_lossy())
             .collect();
-        let depth = match parts.get(1).map(|folder| folder.to_ascii_lowercase()).as_deref() {
-            None => parts.len(),
-            Some("locale" | "textures") => 3,
-            Some("audio") if parts.get(2).is_some_and(|kind| kind.eq_ignore_ascii_case("vo")) => 4,
-            Some("audio") => 3,
-            Some(_) => 2,
+        let (depth, subfolders) = if parts
+            .first()
+            .is_some_and(|first| first.eq_ignore_ascii_case("core") || first.eq_ignore_ascii_case("module"))
+        {
+            match parts.get(1).map(|folder| folder.to_ascii_lowercase()).as_deref() {
+                None => (1, false),
+                Some("locale" | "textures") => (3, true),
+                Some("audio") if parts.get(2).is_some_and(|kind| kind.eq_ignore_ascii_case("vo")) => (4, true),
+                Some("audio") => (3, true),
+                Some(_) => (2, true),
+            }
+        } else {
+            (parts.len().min(1), !parts.is_empty())
         };
-        let profile = find_ci(&find_ci(docs, "AddIns"), &source.uid);
-        !parts
+        let profile = find_ci(&find_ci(docs, container), &source.uid);
+        let mount = parts
             .iter()
             .take(depth)
-            .fold(profile, |path, part| find_ci(&path, part))
-            .is_dir()
+            .fold(profile, |path, part| find_ci(&path, part));
+        !directory_source_opens(&mount, subfolders)
+    }
+
+    fn is_core_skip_root(&self, source: u32, root: &Path, dir: &Path) -> bool {
+        let source = &self.sources[source as usize];
+        if source.kind != SourceKind::Core {
+            return false;
+        }
+        let Ok(rel) = dir.strip_prefix(root) else {
+            return false;
+        };
+        if rel.iter().nth(3).is_some() {
+            return false;
+        }
+        let parts: Vec<String> = rel
+            .iter()
+            .map(|comp| comp.to_string_lossy().to_ascii_lowercase())
+            .collect();
+        let refs: [&str; 3] = [
+            parts.first().map_or("", String::as_str),
+            parts.get(1).map_or("", String::as_str),
+            parts.get(2).map_or("", String::as_str),
+        ];
+        match source.base {
+            Base::Documents => matches!(&refs[..parts.len()], ["data" | "patch"]),
+            Base::Game => match &refs[..parts.len()] {
+                ["data" | "patch"] | ["audio", "sound"] => true,
+                ["audio", "vo", voice] => *voice == self.options.voice,
+                ["textures", folder] => {
+                    *folder == self.options.textures
+                        || folder.strip_prefix("patch_") == Some(self.options.textures.as_str())
+                }
+                _ => false,
+            },
+            Base::Plugins => false,
+        }
     }
 
     fn collect(&mut self, source: u32, root: &Path, skip: Option<&Path>) {
@@ -321,10 +377,14 @@ impl IndexBuilder {
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let selected = self.add_folder_source(source, root, &dir);
+            let skip_entries = self.is_core_skip_root(source, root, &dir);
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
             for entry in entries.flatten() {
+                if skip_entries && is_skipped_resource_source_entry(&entry.file_name().to_string_lossy()) {
+                    continue;
+                }
                 let path = entry.path();
                 let Ok(ft) = entry.file_type() else {
                     continue;
@@ -496,6 +556,48 @@ impl IndexBuilder {
             copies: copies_dir,
             copied,
         });
+    }
+}
+
+/// Whether a folder gives `ResMan::AddSource` (0x004C7EA0) a source it keeps: the `DirectorySource` constructor
+/// (0x004CFC40) leaves `open` as the answer of `DirectorySource::Scan` (0x004CF690), which is true only where the scan
+/// added something, and a source that is not open is deleted. Alone, a folder adds its files of a valid resource name
+/// (`DirectorySource::Add` 0x004D01E0); with its subfolders it also adds each `.rim`, each `.erf` and each subfolder
+/// that opens the same way. So a folder that is missing, empty, or holds only folders it is not taken with opens
+/// nothing. Not ported: an `.erf` counts here without being opened, where the exe counts it only if its archive opens.
+fn directory_source_opens(folder: &Path, subfolders: bool) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let Ok(kind) = entry.file_type() else {
+            return false;
+        };
+        if kind.is_dir() {
+            return subfolders && directory_source_opens(&entry.path(), true);
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        match extension(&name) {
+            "erf" | "rim" => subfolders,
+            _ => paragon_formats::resources::is_valid_resource_name(&name),
+        }
+    })
+}
+
+/// Matches a direct child name against [`RESOURCE_SOURCE_SKIP_NAMES`] the way `DirectorySource::Scan`
+/// (0x004CF690) calls `ECString::PrefixEqualsNoCase` (0x004C0B00) with `rfind('.')`.
+fn is_skipped_resource_source_entry(name: &str) -> bool {
+    match name.rfind('.') {
+        None => RESOURCE_SOURCE_SKIP_NAMES
+            .iter()
+            .any(|skip| name.eq_ignore_ascii_case(skip)),
+        Some(dot) => {
+            let prefix = &name[..dot];
+            prefix.is_ascii()
+                && RESOURCE_SOURCE_SKIP_NAMES
+                    .iter()
+                    .any(|skip| skip.len() >= prefix.len() && prefix.eq_ignore_ascii_case(&skip[..prefix.len()]))
+        }
     }
 }
 

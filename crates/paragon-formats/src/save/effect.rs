@@ -53,11 +53,15 @@ impl DataArrays {
     }
 }
 
-/// The duration type whose effect, saved without a priority, takes [`PERMANENT_PRIORITY`] (`CGameEffect::GetPriority`
-/// 0x00A65380 tests it; DAOLib `Effect::Priority`).
-const PRIORITY_DURATION_TYPE: i32 = 6;
-/// The priority `CGameEffect::GetPriority` (0x00A65380) gives an effect of [`PRIORITY_DURATION_TYPE`] that has none.
-const PERMANENT_PRIORITY: i32 = 999;
+/// EFFECT_DURATION_TYPE_DEATH: the duration type whose effect a save always gives [`DEATH_PRIORITY`]
+/// (`CGameEffect::GetAnimationPriority` 0x00A65380 tests it first, CGameEffect.cpp:87).
+const DEATH_DURATION_TYPE: i32 = 6;
+/// The priority `CGameEffect::GetAnimationPriority` (0x00A65380) answers for an effect of [`DEATH_DURATION_TYPE`],
+/// whatever the effect stores.
+const DEATH_PRIORITY: i32 = 999;
+/// The first effect type that is a row of effects.gda rather than one of the engine's own: from it up,
+/// `CGameEffect::GetAnimationPriority` (0x00A65380) answers 0 for an effect that has no animation.
+const FIRST_TABLE_TYPE: i32 = 12;
 
 /// An effect on an object (`GME1`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,8 +76,8 @@ pub struct SavedEffect {
     pub duration_ms: i32,
     pub elapsed_ms: i32,
     pub animation: i32,
-    /// SavegameEffectPriority (16620) as saved; none where the struct lacks it ([`SavedEffect::priority`] is what the
-    /// engine ends with).
+    /// SavegameEffectPriority (16620) as saved: the effect's stored priority; none where the struct lacks it and the
+    /// effect keeps its constructor's 0 ([`SavedEffect::priority`] is what a save of the effect carries).
     pub saved_priority: Option<i32>,
     /// The effect's creator, -1 where the struct has none (the constructor's).
     pub creator: u32,
@@ -91,14 +95,18 @@ pub struct SavedEffect {
 }
 
 impl SavedEffect {
-    /// The priority the engine ends with (`CGameEffect::GetPriority` 0x00A65380, DAOLib `Effect::Priority`): the saved
-    /// one, else [`PERMANENT_PRIORITY`] for duration type [`PRIORITY_DURATION_TYPE`], else 0.
+    /// The priority a save of the effect carries: what `CGameEffect::WriteToSave` (0x00A65490, CGameEffect.cpp:149)
+    /// puts in SavegameEffectPriority, the answer of `CGameEffect::GetAnimationPriority` (0x00A65380) in its order.
+    /// [`DEATH_PRIORITY`] for [`DEATH_DURATION_TYPE`] whatever is stored; then 0 for a type of [`FIRST_TABLE_TYPE`] and
+    /// up with no animation; then the stored priority, the constructor's 0 where the struct had none (0x00A652A0).
     pub fn priority(&self) -> i32 {
-        match self.saved_priority {
-            Some(p) => p,
-            None if self.duration_type == PRIORITY_DURATION_TYPE => PERMANENT_PRIORITY,
-            None => 0,
+        if self.duration_type == DEATH_DURATION_TYPE {
+            return DEATH_PRIORITY;
         }
+        if self.animation == 0 && self.kind >= FIRST_TABLE_TYPE {
+            return 0;
+        }
+        self.saved_priority.unwrap_or(0)
     }
 
     fn read(s: &Struct<'_>) -> Self {

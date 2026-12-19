@@ -27,12 +27,34 @@ impl Place {
         } else {
             (kind, flags & STRUCT, slot)
         };
-        let at = if reference && !plain_string(kind, flags) {
+        let at = if (reference || flags & LIST != 0) && !plain_string(kind, flags) {
             file.follow(slot)?
         } else {
             slot
         };
         Some(Self { kind, flags, at })
+    }
+}
+
+impl File<'_> {
+    pub(super) fn list_at(&self, kind: u16, flags: u16, at: usize) -> Option<List<'_>> {
+        let count = self.u32(at)? as usize;
+        if count > self.bytes.len() {
+            return None;
+        }
+        let elem_flags = flags & !LIST;
+        let stride = self.size_of(kind, elem_flags)?;
+        let first = at.checked_add(4)?;
+        // The whole list lies in the bytes, so no element's place can overflow later.
+        bytes::slice(self.bytes, first, count.checked_mul(stride)?, "GFF4 list").ok()?;
+        Some(List {
+            file: self,
+            kind,
+            flags: elem_flags,
+            first,
+            count,
+            stride,
+        })
     }
 }
 
@@ -106,7 +128,7 @@ impl<'f> Struct<'f> {
     /// Where the value of a field of exactly this type is; a generic field holding the type counts.
     fn scalar(&self, label: u32, kind: Type) -> Option<usize> {
         let place = self.place(self.field(label)?)?;
-        (place.flags & STRUCT == 0 && place.kind == kind as u16).then_some(place.at)
+        (place.flags & (LIST | STRUCT) == 0 && place.kind == kind as u16).then_some(place.at)
     }
 
     /// A field's value whatever its type: a list as a [`List`], a struct, or the value. None where the struct has no
@@ -190,7 +212,7 @@ impl<'f> Struct<'f> {
     /// four, a Matrix's sixteen), a generic field holding one of those with them. None for a field of another type.
     pub fn floats(&self, label: u32) -> Option<Floats> {
         let place = self.place(self.field(label)?)?;
-        if place.flags & STRUCT != 0 {
+        if place.flags & (LIST | STRUCT) != 0 {
             return None;
         }
         match Type::of(place.kind)?.floats() {
@@ -248,48 +270,56 @@ impl<'f> Struct<'f> {
     /// and for a template the file lacks.
     pub fn child(&self, label: u32) -> Option<Self> {
         let place = self.place(self.field(label)?)?;
-        if place.flags & STRUCT == 0 {
+        if place.flags & STRUCT == 0 || place.flags & LIST != 0 {
             return None;
         }
         self.file.struct_at(place.kind as usize, place.at)
     }
 
-    /// A list field's elements. None where the struct has no such field, the field is no list, its offset is null,
-    /// or the count and elements run out of the bytes; an empty list that is there is `Some` and empty.
+    /// A list field's elements, or a generic field whose runtime type word is a list. None where the struct has no
+    /// such field, the field is no list, its offset is null, or the count and elements run out of the bytes; an empty
+    /// list that is there is `Some` and empty.
     pub fn list(&self, label: u32) -> Option<List<'f>> {
         self.list_of(self.field(label)?)
     }
 
     fn list_of(&self, field: &Field) -> Option<List<'f>> {
-        if !field.is_list() {
-            return None;
+        if field.is_list() {
+            let at = self.file.follow(self.slot(field)?)?;
+            return self.file.list_at(field.kind, field.flags, at);
         }
-        let at = self.file.follow(self.slot(field)?)?;
-        let count = self.file.u32(at)? as usize;
-        if count > self.file.bytes.len() {
-            return None;
+        if field.is_generic() {
+            let place = Place::resolve(self.file, field.kind, field.flags, self.slot(field)?)?;
+            if place.flags & LIST != 0 {
+                return self.file.list_at(place.kind, place.flags, place.at);
+            }
         }
-        let flags = field.flags & !LIST;
-        let stride = self.file.size_of(field.kind, flags)?;
-        let first = at.checked_add(4)?;
-        // The whole list lies in the bytes, so no element's place can overflow later.
-        bytes::slice(self.file.bytes, first, count.checked_mul(stride)?, "GFF4 list").ok()?;
-        Some(List {
-            file: self.file,
-            kind: field.kind,
-            flags,
-            first,
-            count,
-            stride,
-        })
+        None
     }
 
-    /// Whether the struct has a list field of the label that points at a list, empty or not.
+    /// Whether the struct has a list field (or generic field holding a list) of the label that points at a list, empty
+    /// or not.
     pub fn has_list(&self, label: u32) -> bool {
-        self.field(label)
-            .filter(|f| f.is_list())
-            .and_then(|f| self.file.u32(self.slot(f)?))
-            .is_some_and(|offset| offset != NULL)
+        let Some(field) = self.field(label) else {
+            return false;
+        };
+        let Some(slot) = self.slot(field) else {
+            return false;
+        };
+        if field.is_list() {
+            return self.file.u32(slot).is_some_and(|offset| offset != NULL);
+        }
+        if field.is_generic() {
+            return self
+                .file
+                .u32(slot)
+                .is_some_and(|word| ((word >> 16) as u16) & LIST != 0)
+                && slot
+                    .checked_add(4)
+                    .and_then(|s| self.file.u32(s))
+                    .is_some_and(|offset| offset != NULL);
+        }
+        false
     }
 
     /// A list's structs: of one template, in place or by reference, or a generic list's elements that are structs. A
@@ -421,10 +451,75 @@ impl<'f> List<'f> {
     fn into_structs(self) -> impl Iterator<Item = Struct<'f>> {
         (0..self.count).filter_map(move |i| {
             let place = self.place(i)?;
-            if place.flags & STRUCT == 0 {
+            if place.flags & STRUCT == 0 || place.flags & LIST != 0 {
                 return None;
             }
             self.file.struct_at(place.kind as usize, place.at)
         })
+    }
+}
+
+#[cfg(test)]
+mod generic_list_tests {
+    use super::*;
+    use crate::mesh::tests::{Gff, U32};
+
+    #[test]
+    fn generic_field_holding_a_list_reads_via_list_value_and_typed_helpers() {
+        let mut g = Gff::new(*b"TEST");
+        // The top struct is of the first template at the start of the data ([`File::root`]).
+        let root_t = g.template(*b"TOP ", &[(1, GENERIC, REFERENCE), (2, GENERIC, REFERENCE)]);
+        let item_t = g.template(*b"ITEM", &[(10, U32, 0)]);
+        let root = g.add(root_t);
+
+        // Field 1: GENERIC | REFERENCE whose runtime type word is U32 | LIST, pointing to [2, 11, 22].
+        let i0 = g.add(item_t);
+        g.u32(i0, 10, 11);
+        let i1 = g.add(item_t);
+        g.u32(i1, 10, 22);
+
+        // Build list data via a helper template so offsets stay exact inside `Gff`.
+        let list_holder_t = g.template(*b"HOLD", &[(100, U32, LIST), (101, item_t, LIST | STRUCT | REFERENCE)]);
+        let holder = g.add(list_holder_t);
+        let nums: Vec<u8> = [11u32, 22].iter().flat_map(|n| n.to_le_bytes()).collect();
+        g.list(holder, 100, 2, &nums);
+        g.refs(holder, 101, &[i0, i1]);
+
+        let raw = g.bytes();
+        let tmp = File::parse(&raw).expect("parse temp");
+        let holder_s = tmp
+            .struct_at(list_holder_t as usize, tmp.data_offset() + holder.offset as usize)
+            .unwrap();
+        let num_list_off = holder_s.read_dword(100).unwrap();
+        let struct_list_off = holder_s.read_dword(101).unwrap();
+
+        let type_u32_list = u32::from(Type::U32 as u16) | (u32::from(LIST) << 16);
+        let type_struct_list = u32::from(item_t) | (u32::from(LIST | STRUCT | REFERENCE) << 16);
+        g.put(
+            root,
+            1,
+            &[type_u32_list.to_le_bytes(), num_list_off.to_le_bytes()].concat(),
+        );
+        g.put(
+            root,
+            2,
+            &[type_struct_list.to_le_bytes(), struct_list_off.to_le_bytes()].concat(),
+        );
+
+        let bytes = g.bytes();
+        let file = File::parse(&bytes).expect("parse");
+        let r = file.root().expect("root");
+
+        assert!(r.has_list(1));
+        assert!(r.has_list(2));
+        assert_eq!(r.u32(1), None);
+        assert!(r.child(2).is_none());
+        assert_eq!(r.numbers(1), vec![11, 22]);
+        assert!(matches!(r.value(1), Some(Value::List(l)) if l.len() == 2));
+        let structs = r.structs(2);
+        assert_eq!(structs.len(), 2);
+        assert_eq!(structs[0].u32(10), Some(11));
+        assert_eq!(structs[1].u32(10), Some(22));
+        assert!(matches!(r.value(2), Some(Value::List(l)) if l.len() == 2));
     }
 }

@@ -5,7 +5,8 @@
 //!
 //! Sources: the game's files; DAOLib's reading (`level::LevelLayoutOf`, `src/dao/core/Level.cpp` at daa5266, read
 //! 2026-10-17 over all 213 layouts the game takes, DAOLib #154), whose fields, types and defaults this follows; and the
-//! exe's `IAreaLayout::Load` (0x005D1290) for the one file it refuses.
+//! exe's `IAreaLayout::Load` (0x005D1290) for the one file it refuses and `IAreaLayout::ReadAtmosphere` (0x005D00B0) for
+//! a layout with no atmosphere or no clouds.
 //!
 //! # The file
 //!
@@ -35,12 +36,15 @@
 //! | 3355 | EnvTreeList | list | each a SpeedTree file (3353, String) |
 //! | 3377 | EnvTreeColorLevelTint | floats | |
 //! | 3800 | LvlLightSubsetList | list | each its entries (3801, a list of U32 or S32), which the walk grid's cells index |
-//! | 22500 | the atmosphere | struct | the sun's scattering, fog and moon: every field floats ([`SKY_NAMES`] names them) |
-//! | 22600 | the clouds | struct | the same |
+//! | 22500 | AtmoData, the atmosphere | struct | the sun's scattering, fog and moon: every field floats ([`SKY_NAMES`] names them) |
+//! | 22600 | CloudData, the clouds | struct | the same |
 //!
 //! Every layout of the install has the rooms, the sun, the atmosphere and the clouds; the atmosphere's later fields
-//! (fog on water, the moon) are missing from 7, the chunks from all but the 80 terrain levels. One (orz703d) has an
-//! older fog of its own (EnvFog*), which this reader skips. An effect's parameter value is a generic field, a float in
+//! (fog on water, the moon) are missing from 7, the chunks from all but the 80 terrain levels. The engine loads a
+//! layout without either struct (`ReadAtmosphere` looks each up and leaves the block's defaults where it finds none),
+//! so [`LevelLayout::has_atmo_data`] and [`LevelLayout::has_cloud_data`] say which the file has. Exterior (chunked)
+//! layouts may also carry `EnvFog*` (`3165..=3169`), read into [`LevelLayout::fog`] when `EnvFogEnabled` is non-zero
+//! (`IAreaLayout::Load` 0x005D1290). An effect's parameter value is a generic field, a float in
 //! every file: the census of the parity pass (#561) found no `Vector4` value, which `LoadFBEffectFromGFF` (0x00457DF0)
 //! would also take.
 //!
@@ -52,6 +56,8 @@
 use crate::bytes::ReadError;
 use crate::gff4;
 use crate::level::{POSITION, Point, four, point};
+
+pub use super::room::EnvFog;
 
 const AREA_ID: u32 = 3011;
 const AREA_NAME: u32 = 3012;
@@ -101,7 +107,7 @@ const NO_TINT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 /// The atmosphere's and the clouds' fields by name, as xoreos names them (DAOLib's dev/gff4_fields.csv); a field not
 /// named here is called by its number.
-pub const SKY_NAMES: [(u32, &str); 24] = [
+pub const SKY_NAMES: [(u32, &str); 25] = [
     (22519, "AtmoSunColor"),
     (22520, "AtmoSunIntensity"),
     (22521, "AtmoTurbidity"),
@@ -125,6 +131,7 @@ pub const SKY_NAMES: [(u32, &str); 24] = [
     (22625, "CloudColor"),
     (22700, "MoonScale"),
     (22701, "MoonAlpha"),
+    (22702, "MoonCloudAlpha"),
     (22703, "MoonRotation"),
 ];
 
@@ -217,9 +224,15 @@ pub struct LevelLayout {
     /// light subset of the cell it stands on.
     pub sun_occluded_on_characters: Option<bool>,
     pub force_character_lighting: bool,
-    /// The atmosphere's values in the file's order.
+    /// Whether the layout has AtmoData (22500): `IAreaLayout::ReadAtmosphere` (0x005D00B0) reads the atmosphere's
+    /// fields only where it has, and leaves the block at `AtmosphereSky::SetDefaults(0)` (0x0055C910) where it has not.
+    pub has_atmo_data: bool,
+    /// The atmosphere's values in the file's order; none where the layout has no AtmoData.
     pub atmosphere: Vec<NamedFloats>,
-    /// The clouds' values in the file's order.
+    /// Whether the layout has CloudData (22600), which `IAreaLayout::ReadAtmosphere` (0x005D00B0) looks up apart from
+    /// AtmoData.
+    pub has_cloud_data: bool,
+    /// The clouds' values in the file's order; none where the layout has no CloudData.
     pub clouds: Vec<NamedFloats>,
     /// The level's SpeedTree files (`.spt`); a room's placed tree names one by its index here.
     pub trees: Vec<String>,
@@ -230,6 +243,9 @@ pub struct LevelLayout {
     pub local_winds: Vec<LocalWind>,
     /// A terrain level's chunks: present where EnvAreaChunkIsChunk is not 0.
     pub chunks: Option<Chunks>,
+    /// Exterior layout fog (`EnvFog*` 3165..=3169), read when [`Self::chunks`] is `Some` and `EnvFogEnabled` (3168) is
+    /// non-zero (`IAreaLayout::Load` 0x005D1290).
+    pub fog: Option<EnvFog>,
     pub start_point: String,
     /// EnvAreaCutoffHeight, where the layout gives it.
     pub cutoff_height: Option<i32>,
@@ -241,17 +257,18 @@ pub struct LevelLayout {
     pub light_subsets: Vec<Vec<u32>>,
 }
 
-/// A level's layout. An error for bytes that are no GFF4, for a file whose top struct lacks the room list or the
-/// atmosphere (no layout), and for a chunked layout whose rows, columns, width or height is 0, which the engine
-/// refuses to load (`IAreaLayout::Load` 0x005D1290 fails it, to 0x005D1A57).
+/// A level's layout. An error for bytes that are no GFF4, for a file whose top struct lacks the room list (no layout),
+/// and for a chunked layout whose rows, columns, width or height is 0, which the engine refuses to load
+/// (`IAreaLayout::Load` 0x005D1290 fails it, to 0x005D1A57). A layout with no atmosphere or no clouds is read, as the
+/// engine reads it (`IAreaLayout::ReadAtmosphere` 0x005D00B0).
 pub fn read(bytes: &[u8]) -> Result<LevelLayout, ReadError> {
     let file = gff4::File::parse(bytes)?;
     let not_a_layout = ReadError {
         at: file.data_offset(),
-        what: "a GFF4 that is no level layout (no room list or no atmosphere)",
+        what: "a GFF4 that is no level layout (no room list)",
     };
     let root = file.root().ok_or_else(|| not_a_layout.clone())?;
-    if !root.has(ROOMS) || !root.has(ATMOSPHERE) {
+    if !root.has(ROOMS) {
         return Err(not_a_layout);
     }
     let chunks = (root.i8(IS_CHUNKED).unwrap_or(0) != 0).then(|| Chunks {
@@ -268,6 +285,7 @@ pub fn read(bytes: &[u8]) -> Result<LevelLayout, ReadError> {
             what: "a chunked level layout with no chunks, which the engine refuses",
         });
     }
+    let fog = chunks.as_ref().and_then(|_| super::room::read_env_fog(&root));
     let text = |label| root.string(label).unwrap_or_default();
     Ok(LevelLayout {
         id: root.i32(AREA_ID).unwrap_or(0),
@@ -296,7 +314,9 @@ pub fn read(bytes: &[u8]) -> Result<LevelLayout, ReadError> {
         sun_colour_on_characters: four(&root, SUN_COLOUR_ON_CHARACTERS),
         sun_occluded_on_characters: root.u8(SUN_OCCLUDED_ON_CHARACTERS).map(|b| b != 0),
         force_character_lighting: root.i8(FORCE_CHARACTER_LIGHTING).unwrap_or(0) != 0,
+        has_atmo_data: root.has(ATMOSPHERE),
         atmosphere: root.child(ATMOSPHERE).map_or_default(|s| by_name(&s)),
+        has_cloud_data: root.has(CLOUDS),
         clouds: root.child(CLOUDS).map_or_default(|s| by_name(&s)),
         trees: root
             .structs(TREES)
@@ -315,6 +335,7 @@ pub fn read(bytes: &[u8]) -> Result<LevelLayout, ReadError> {
             })
             .collect(),
         chunks,
+        fog,
         start_point: text(START_POINT),
         cutoff_height: root.i32(CUTOFF_HEIGHT),
         cutoff_enabled: root.i8(CUTOFF_ENABLED).map(|b| b != 0),
@@ -554,10 +575,12 @@ mod tests {
     }
 
     /// The atmosphere's fields shall be named as xoreos names them, an unknown one by its number, each with its floats;
-    /// a layout without clouds has none.
+    /// a layout without clouds has none, and says so.
     #[test]
     fn the_atmosphere_is_read_by_name() {
         let l = read(&layout(false)).expect("a layout");
+        assert!(l.has_atmo_data);
+        assert!(!l.has_cloud_data);
         assert_eq!(
             l.atmosphere,
             [
@@ -580,7 +603,7 @@ mod tests {
         assert!(read(&layout(true)).is_err());
     }
 
-    /// A GFF4 with no room list or no atmosphere shall be refused, and so shall bytes cut short.
+    /// A GFF4 with no room list shall be refused, and so shall bytes cut short.
     #[test]
     fn what_is_no_layout_is_refused() {
         let mut b = Gff4::new(*b"ARL ");
@@ -589,5 +612,98 @@ mod tests {
         assert!(read(&b.bytes()).is_err());
         let whole = layout(false);
         assert!(read(&whole[..20]).is_err());
+    }
+
+    /// `IAreaLayout::ReadAtmosphere` (0x005D00B0) looks AtmoData and CloudData up each on its own: a layout with
+    /// neither shall read, marking both absent with no value of either; a layout with CloudData alone shall mark the
+    /// clouds present and the atmosphere absent.
+    #[test]
+    fn a_layout_says_which_of_the_atmosphere_and_the_clouds_it_has() {
+        let mut b = Gff4::new(*b"ARL ");
+        let top = b.template(*b"ARL ", &[(ROOMS, 1, STRUCT_REFS)]);
+        b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
+        let root = b.add(top);
+        b.structs(root, ROOMS, &[]);
+        let bare = read(&b.bytes()).expect("a layout with no atmosphere");
+        assert!(!bare.has_atmo_data && !bare.has_cloud_data);
+        assert!(bare.atmosphere.is_empty() && bare.clouds.is_empty());
+
+        let mut b = Gff4::new(*b"ARL ");
+        let top = b.template(*b"ARL ", &[(ROOMS, 1, STRUCT_REFS), (CLOUDS, 2, STRUCT_REF)]);
+        b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
+        let sky = b.template(*b"CLOU", &[(22621, F32, 0)]);
+        let root = b.add(top);
+        b.structs(root, ROOMS, &[]);
+        let clouds = b.add(sky);
+        b.f32(clouds, 22621, 0.4);
+        b.child(root, CLOUDS, clouds);
+        let clouded = read(&b.bytes()).expect("a layout with clouds alone");
+        assert!(!clouded.has_atmo_data && clouded.has_cloud_data);
+        assert_eq!(
+            clouded.clouds,
+            [NamedFloats {
+                name: "CloudSharpness".into(),
+                floats: vec![0.4],
+            }]
+        );
+    }
+
+    #[test]
+    fn moon_cloud_alpha_is_named_and_exterior_env_fog_is_parsed() {
+        let mut b = Gff4::new(*b"ARL ");
+        let (room, sky) = (1, 2);
+        let top = b.template(
+            *b"ARL ",
+            &[
+                (ROOMS, room, STRUCT_REFS),
+                (IS_CHUNKED, S8, 0),
+                (CHUNK_ROWS, S32, 0),
+                (CHUNK_COLUMNS, S32, 0),
+                (CHUNK_WIDTH, F32, 0),
+                (CHUNK_HEIGHT, F32, 0),
+                (3165, VECTOR3, 0),
+                (3166, F32, 0),
+                (3167, F32, 0),
+                (3168, U8, 0),
+                (3169, F32, 0),
+                (ATMOSPHERE, sky, STRUCT_REF),
+            ],
+        );
+        let _room = b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
+        let sky_t = b.template(*b"ATMO", &[(22702, F32, 0)]);
+
+        let root = b.add(top);
+        b.structs(root, ROOMS, &[]);
+        b.u8(root, IS_CHUNKED, 1);
+        b.i32(root, CHUNK_ROWS, 2);
+        b.i32(root, CHUNK_COLUMNS, 2);
+        b.f32(root, CHUNK_WIDTH, 32.0);
+        b.f32(root, CHUNK_HEIGHT, 32.0);
+        b.floats(root, 3165, &[0.1, 0.2, 0.3]);
+        b.f32(root, 3166, 80.0);
+        b.f32(root, 3167, 0.6);
+        b.u8(root, 3168, 1);
+        b.f32(root, 3169, 10.0);
+        let atmo = b.add(sky_t);
+        b.f32(atmo, 22702, 0.75);
+        b.child(root, ATMOSPHERE, atmo);
+
+        let parsed = read(&b.bytes()).expect("exterior layout");
+        assert_eq!(
+            parsed.atmosphere,
+            [NamedFloats {
+                name: "MoonCloudAlpha".into(),
+                floats: vec![0.75],
+            }]
+        );
+        assert_eq!(
+            parsed.fog,
+            Some(EnvFog {
+                color: [0.1, 0.2, 0.3],
+                min_distance: 10.0,
+                max_distance: 80.0,
+                max_intensity: 0.6,
+            })
+        );
     }
 }

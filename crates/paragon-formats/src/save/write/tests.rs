@@ -340,6 +340,8 @@ fn full_save_round_trips() {
                 completed: false,
                 title: Some(1000),
                 text: Some(1001),
+                title_string: "A Noble's Duty".to_owned(),
+                text_string: String::new(),
                 updated: true,
                 area: Some("bhn100ar_castle_cousland".to_owned()),
                 offer_id: None,
@@ -384,6 +386,7 @@ fn full_save_round_trips() {
             journal_conversations: vec![vec![[0, 12345, 1]]],
             journal_marked: "bhn100pt_main".to_owned(),
             journal_story_text: Some(9999),
+            journal_story_text_string: "The story so far".to_owned(),
             ambient_dialogs: vec![SavedBark {
                 owner: 10,
                 speaker: 11,
@@ -404,6 +407,7 @@ fn full_save_round_trips() {
             leader: Some(100),
             approval: vec![(1, 50), (2, -10)],
             approval_desc: vec![(1, 7777)],
+            approval_desc_text: vec![(1, "Warm".to_owned())],
             picker_gui_status: 2,
             hold_positions: Some(false),
             run_in_drive_mode: None,
@@ -524,7 +528,7 @@ fn full_save_round_trips() {
                 map_note: Some(SavedMapNote {
                     enabled: true,
                     kind: 2,
-                    text: None,
+                    text: Some(crate::save::NO_STRREF),
                     text_string: "Great Hall".to_owned(),
                 }),
             }],
@@ -692,6 +696,129 @@ fn full_save_round_trips() {
     assert_eq!(rewritten, expected);
     let parsed = Save::parse(&rewritten).unwrap();
     assert_eq!((parsed.seconds_played, parsed.hero.unwrap().money), (3601, Some(12345)));
+}
+
+/// A waypoint's note and the journal's strings shall be written whole (`CCWayPoint::SaveToStruct` 0x007C3C30,
+/// `Journal::WriteToSave` 0x006ED770): the text of the string's own beside its string reference, the unset reference
+/// where it has none. A note that came from the plain string of a save (16712) goes out in 16714 with 16712 empty, and
+/// a note of neither a reference nor a text leaves 16714 unset.
+#[test]
+fn own_texts_of_map_notes_and_journal_strings_are_written_beside_their_references() {
+    use crate::save::labels as l;
+    let note = |text, text_string: &str| SavedWaypoint {
+        map_note: Some(SavedMapNote {
+            enabled: true,
+            kind: 1,
+            text,
+            text_string: text_string.to_owned(),
+        }),
+        ..Default::default()
+    };
+    let quest = |title, title_string: &str, text, text_string: &str| SavedQuest {
+        resref: "plot".to_owned(),
+        title,
+        title_string: title_string.to_owned(),
+        text,
+        text_string: text_string.to_owned(),
+        ..Default::default()
+    };
+    let save = Save {
+        areas: vec![SavedArea {
+            tag: "ar".to_owned(),
+            waypoints: vec![
+                note(None, "Camp"),
+                note(Some(42), "Old Camp"),
+                note(Some(42), ""),
+                note(None, ""),
+            ],
+            ..Default::default()
+        }],
+        campaign: SavedCampaign {
+            journal_active: vec![
+                quest(None, "plot", Some(8), "Find the cave"),
+                quest(Some(7), "", Some(9), ""),
+            ],
+            journal_story_text: None,
+            journal_story_text_string: "So it began".to_owned(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let bytes = write_save(&save);
+    let parsed = Save::parse(&bytes).expect("valid written Save");
+    let notes: Vec<_> = parsed.areas[0]
+        .waypoints
+        .iter()
+        .map(|w| w.map_note.as_ref().expect("a note"))
+        .map(|n| (n.text, n.text_string.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            (Some(crate::save::NO_STRREF), "Camp"),
+            (Some(42), "Old Camp"),
+            (Some(42), ""),
+            (None, "")
+        ]
+    );
+    let file = File::parse(&bytes).unwrap();
+    let plain: Vec<Option<String>> = file
+        .root()
+        .unwrap()
+        .structs_iter(l::AREA_LIST)
+        .flat_map(|area| {
+            area.structs_iter(l::AREA_WAYPOINTS)
+                .map(|w| w.string(l::WP_TEXT))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(plain, vec![Some(String::new()); 4], "16712 is written empty");
+    let quests: Vec<_> = parsed
+        .campaign
+        .journal_active
+        .iter()
+        .map(|q| (q.title, q.title_string.as_str(), q.text, q.text_string.as_str()))
+        .collect();
+    assert_eq!(
+        quests,
+        [
+            (Some(crate::save::NO_STRREF), "plot", Some(8), "Find the cave"),
+            (Some(7), "", Some(9), "")
+        ]
+    );
+    assert_eq!(
+        (
+            parsed.campaign.journal_story_text,
+            parsed.campaign.journal_story_text_string.as_str()
+        ),
+        (Some(crate::save::NO_STRREF), "So it began")
+    );
+}
+
+/// An approval record's description shall be written whole (`CCParty::WriteToSave` 0x006343A0 hands the record's
+/// `LocString` to `SetTlkString`, CCParty.cpp:1988), as `CCParty::Load` 0x00637D50 reads it (CCParty.cpp:3014): the
+/// text of the string's own beside its string reference, the unset reference where a text has none, and the field
+/// left unset for a record with neither.
+#[test]
+fn own_texts_of_approval_descriptions_are_written_beside_their_references() {
+    let save = Save {
+        party: Some(SavedParty {
+            id: 50,
+            approval: vec![(1, 50), (2, -10), (3, 0), (4, 100)],
+            approval_desc: vec![(1, 7777), (4, 371)],
+            approval_desc_text: vec![(1, "Warm".to_owned()), (2, "Wary".to_owned())],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let bytes = write_save(&save);
+    let party = Save::parse(&bytes).expect("valid written Save").party.expect("party");
+    assert_eq!(party.approval, [(1, 50), (2, -10), (3, 0), (4, 100)]);
+    assert_eq!(party.approval_desc, [(1, 7777), (2, crate::save::NO_STRREF), (4, 371)]);
+    assert_eq!(
+        party.approval_desc_text,
+        [(1, "Warm".to_owned()), (2, "Wary".to_owned())]
+    );
 }
 
 #[test]

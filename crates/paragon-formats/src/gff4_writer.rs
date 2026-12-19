@@ -28,6 +28,8 @@ const TEMPLATE_SIZE: usize = 16;
 const FIELD_SIZE: usize = 12;
 /// A list, a reference or a string: a 4-byte data offset.
 const REFERENCE_SIZE: u32 = 4;
+/// A non-list `GENERIC | REFERENCE` field (`GetTypeSize` 0x004DA630): a 4-byte runtime type word plus a 4-byte offset.
+const GENERIC_REFERENCE_SIZE: u32 = 8;
 
 /// A template's field, as it is added: its label, its type (or a template's index, with [`gff4::STRUCT`]) and its
 /// flags.
@@ -163,9 +165,19 @@ impl Writer {
         let mut measures = Vec::with_capacity(fields.len());
         for &spec in fields {
             laid.push(Laid { spec, offset: 0 });
-            if spec.flags & (gff4::LIST | gff4::REFERENCE) != 0 {
+            if spec.flags & gff4::LIST != 0 {
                 measures.push(Measure {
                     size: REFERENCE_SIZE,
+                    align: REFERENCE_SIZE,
+                });
+            } else if spec.flags & gff4::REFERENCE != 0 {
+                let size = if spec.kind == gff4::GENERIC && (spec.flags & gff4::STRUCT) == 0 {
+                    GENERIC_REFERENCE_SIZE
+                } else {
+                    REFERENCE_SIZE
+                };
+                measures.push(Measure {
+                    size,
                     align: REFERENCE_SIZE,
                 });
             } else if spec.flags & gff4::STRUCT != 0 {
@@ -632,5 +644,41 @@ mod tests {
         assert_eq!(tmpl.size, 16); // 8 (u64) + 2 (u16) + 1 (u8) = 11 -> rounded to 16
         let labels: Vec<(u32, u32)> = tmpl.fields.iter().map(|f| (f.label, f.offset)).collect();
         assert_eq!(labels, vec![(10, 8), (20, 0), (30, 10)]);
+    }
+
+    /// A `GENERIC | REFERENCE` field occupies 8 bytes (align 4) per `Gff4::File::GetTypeSize` (0x004DA630), whereas a
+    /// `GENERIC | LIST | REFERENCE` field occupies 4 bytes (align 4).
+    #[test]
+    fn generic_reference_field_reserves_eight_bytes() {
+        let mut w = Writer::new("TEST", "V1");
+        let root = w.root(
+            "GEN ",
+            &[
+                FieldSpec {
+                    label: 1,
+                    kind: gff4::GENERIC,
+                    flags: gff4::REFERENCE,
+                },
+                FieldSpec::scalar(2, Type::U32),
+                FieldSpec {
+                    label: 3,
+                    kind: gff4::GENERIC,
+                    flags: gff4::LIST | gff4::REFERENCE,
+                },
+                FieldSpec::scalar(4, Type::U32),
+            ],
+        );
+        w.u32(root, 2, 0x1234_5678);
+        w.u32(root, 4, 0x9ABC_DEF0);
+
+        let bytes = w.save();
+        let file = File::parse(&bytes).expect("valid GFF4");
+        let tmpl = &file.templates()[0];
+        assert_eq!(tmpl.size, 20); // 8 + 4 + 4 + 4
+        let offsets: Vec<(u32, u32)> = tmpl.fields.iter().map(|f| (f.label, f.offset)).collect();
+        assert_eq!(offsets, vec![(1, 0), (2, 8), (3, 12), (4, 16)]);
+        let r = file.root().expect("root");
+        assert_eq!(r.u32(2), Some(0x1234_5678));
+        assert_eq!(r.u32(4), Some(0x9ABC_DEF0));
     }
 }

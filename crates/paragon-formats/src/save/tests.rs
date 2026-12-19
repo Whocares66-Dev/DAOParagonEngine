@@ -628,6 +628,85 @@ fn a_waypoints_map_note_needs_its_flag_and_falls_back_to_its_string() {
     assert_eq!(a.waypoints[2].map_note.as_ref().and_then(|m| m.text), Some(42));
 }
 
+/// A waypoint's map note shall carry the text of 16714's own beside its string reference, as `CCWayPoint::Load`
+/// (0x007C4520) reads the `LocString` whole, and shall pass the plain string (16712) over where 16714 is set.
+#[test]
+fn a_waypoints_map_note_keeps_the_text_of_its_fields_own() {
+    let waypoint = |fields| n(*b"WPT1", fields);
+    let a = area(vec![(
+        l::AREA_WAYPOINTS,
+        V::Structs(vec![
+            waypoint(vec![
+                (l::WP_MAP_NOTE, V::U8(1)),
+                (l::WP_LOC_TEXT, V::Tlk(42, Some("Old Camp"))),
+                (l::WP_TEXT, V::Str("passed over")),
+            ]),
+            waypoint(vec![
+                (l::WP_MAP_NOTE, V::U8(1)),
+                (l::WP_LOC_TEXT, V::Tlk(NO_STRREF, Some("Cave"))),
+            ]),
+            waypoint(vec![
+                (l::WP_MAP_NOTE, V::U8(1)),
+                (l::WP_LOC_TEXT, V::Tlk(42, None)),
+                (l::WP_TEXT, V::Str("passed over")),
+            ]),
+        ]),
+    )]);
+    let notes: Vec<_> = a
+        .waypoints
+        .iter()
+        .map(|w| w.map_note.as_ref().expect("a note"))
+        .map(|note| (note.text, note.text_string.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [(Some(42), "Old Camp"), (Some(NO_STRREF), "Cave"), (Some(42), "")]
+    );
+}
+
+/// A journal entry's title and text and the journal's story text shall each carry the text of the field's own beside
+/// its string reference (`Journal::ReadFromSave` 0x006F7290 reads each with `GetTlkString`), "" where the field has
+/// none or the struct lacks the field.
+#[test]
+fn the_journal_keeps_the_text_of_its_strings_own() {
+    let quest = |fields: Vec<(u32, V)>| n(*b"QEST", fields);
+    let journal = n(
+        *b"JRNL",
+        vec![
+            (
+                l::J_ACTIVE,
+                V::Structs(vec![
+                    quest(vec![
+                        (l::J_RESREF, V::Str("plot_a")),
+                        (l::Q_TITLE, V::Tlk(NO_STRREF, Some("plot_a"))),
+                        (l::Q_TEXT, V::Tlk(200, Some("Find the cave"))),
+                    ]),
+                    quest(vec![(l::J_RESREF, V::Str("plot_b")), (l::Q_TITLE, V::Tlk(100, None))]),
+                ]),
+            ),
+            (l::J_STORY_TEXT, V::Tlk(300, Some("So it began"))),
+        ],
+    );
+    let campaign = n(*b"CAMP", vec![(l::JOURNAL, V::Child(journal))]);
+    let c = save(vec![(l::CAMPAIGN, V::Child(campaign))]).campaign;
+    let strings: Vec<_> = c
+        .journal_active
+        .iter()
+        .map(|q| (q.title, q.title_string.as_str(), q.text, q.text_string.as_str()))
+        .collect();
+    assert_eq!(
+        strings,
+        [
+            (Some(NO_STRREF), "plot_a", Some(200), "Find the cave"),
+            (Some(100), "", None, "")
+        ]
+    );
+    assert_eq!(
+        (c.journal_story_text, c.journal_story_text_string.as_str()),
+        (Some(300), "So it began")
+    );
+}
+
 /// CCSoundObject::LoadFromSaveStruct (0x007C2BE0) reads the sound's own coordinates and activity.
 #[test]
 fn sound_position_and_activity_come_from_the_sound_fields() {
@@ -697,7 +776,9 @@ fn a_triggers_class_outline_and_music_are_read() {
     assert!(a.triggers[1].music.is_none() && a.triggers[1].trigger_type.is_none());
 }
 
-/// An effect's priority shall be the saved one, else 999 for duration type 6, else 0; its flags none where unset.
+/// An effect shall keep the priority its struct stores and answer 999 for duration type 6 whatever it stores
+/// (`CGameEffect::GetAnimationPriority` 0x00A65380, CGameEffect.cpp:88), 0 where it stores none; its flags none where
+/// unset.
 #[test]
 fn an_effects_priority_and_flags_follow_its_loader() {
     let effect = |fields| n(*b"GME1", fields);
@@ -713,7 +794,9 @@ fn an_effects_priority_and_flags_follow_its_loader() {
         ]),
     )]);
     let priorities: Vec<_> = c.effects.iter().map(effect::SavedEffect::priority).collect();
-    assert_eq!(priorities, [5, 999, 0]);
+    assert_eq!(priorities, [999, 999, 0]);
+    let stored: Vec<_> = c.effects.iter().map(|e| e.saved_priority).collect();
+    assert_eq!(stored, [Some(5), None, None]);
     assert_eq!((c.effects[1].flags, c.effects[2].flags), (None, Some(3)));
     assert_eq!(c.effects[2].creator, NO_OBJECT);
 }

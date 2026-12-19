@@ -6,13 +6,18 @@ use crate::save::journal::{SavedJournalGroup, SavedQuest};
 use crate::save::labels as l;
 use crate::save::world_map::SavedMap;
 
+/// A journal's `LocString` field written whole, as `Gff4::Block::SetLocalisedString` (0x006303C0) writes one: its
+/// string reference, the unset one where it has none, with the text of its own beside it. A string of neither is not
+/// written, and the field stays as the struct was made.
+fn put_loc_string(b: &mut Builder, n: Node, label: u32, strref: Option<u32>, own_text: &str) {
+    if strref.is_some() || !own_text.is_empty() {
+        b.put_tlk(n, label, strref.unwrap_or(crate::save::NO_STRREF), Some(own_text));
+    }
+}
+
 fn write_quest(b: &mut Builder, n: Node, q: &SavedQuest) {
-    if let Some(sr) = q.title {
-        b.put_tlk(n, l::Q_TITLE, sr, None);
-    }
-    if let Some(sr) = q.text {
-        b.put_tlk(n, l::Q_TEXT, sr, None);
-    }
+    put_loc_string(b, n, l::Q_TITLE, q.title, &q.title_string);
+    put_loc_string(b, n, l::Q_TEXT, q.text, &q.text_string);
     b.put_str(n, l::Q_PARENT, &q.parent);
     b.put_str(n, l::J_RESREF, &q.resref);
     if let Some(area) = &q.area {
@@ -54,9 +59,13 @@ pub(super) fn write_campaign(b: &mut Builder, n: Node, c: &SavedCampaign) {
         write_quests(b, jrnl, l::J_COMPLETE, &c.journal_completed);
         write_quests(b, jrnl, l::J_ORPHANS, &c.journal_bare);
         b.put_str(jrnl, l::J_RESREF, &c.journal_marked);
-        if let Some(sr) = c.journal_story_text {
-            b.put_tlk(jrnl, l::J_STORY_TEXT, sr, None);
-        }
+        put_loc_string(
+            b,
+            jrnl,
+            l::J_STORY_TEXT,
+            c.journal_story_text,
+            &c.journal_story_text_string,
+        );
         let pd_nodes = b.alloc_struct_list(jrnl, l::J_PLOT_DESTINATIONS, c.plot_destinations.len());
         for (node, (tag, guids)) in pd_nodes.zip(&c.plot_destinations) {
             b.put_str(node, l::PD_TAG, tag);

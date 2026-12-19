@@ -10,6 +10,7 @@
 use super::fields;
 use super::labels as l;
 use crate::gff4::Struct;
+use crate::plot::LocalisedString;
 
 /// The plot manager's flags of one plot (`PLEN`): its GUID (32 hexadecimal digits) and its four words of 32 flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,6 +53,11 @@ pub struct SavedQuest {
     /// The title's and the text's string references (16507, 16508), none where the field is absent.
     pub title: Option<u32>,
     pub text: Option<u32>,
+    /// The title's and the text's own strings, "" for none: what each field carries beside its string reference
+    /// (`Journal::ReadFromSave` 0x006F7290 reads each `LocString` whole, `Journal::WriteToSave` 0x006ED770 writes it
+    /// back so). An own text that is empty is not kept apart from none.
+    pub title_string: String,
+    pub text_string: String,
     /// The Updated flag (changed since the player last looked; 16540).
     pub updated: bool,
     /// The tag of the area the quest sends the player to (16512); none where absent or empty.
@@ -64,13 +70,17 @@ pub struct SavedQuest {
 impl SavedQuest {
     fn read(s: &Struct<'_>) -> Self {
         let nonempty = |t: Option<String>| t.filter(|t| !t.is_empty());
+        let (title, title_string) = loc_string(s, l::Q_TITLE);
+        let (text, text_string) = loc_string(s, l::Q_TEXT);
         Self {
             resref: fields::text(s, l::J_RESREF).unwrap_or_default(),
             parent: fields::text(s, l::Q_PARENT).unwrap_or_default(),
             group: fields::text(s, l::Q_GROUP).unwrap_or_default(),
             completed: fields::flag(s, l::Q_COMPLETED).unwrap_or(false),
-            title: s.tlk(l::Q_TITLE).map(|t| t.strref),
-            text: s.tlk(l::Q_TEXT).map(|t| t.strref),
+            title,
+            text,
+            title_string,
+            text_string,
             updated: fields::flag(s, l::Q_UPDATED).unwrap_or(false),
             area: nonempty(fields::text(s, l::Q_AREA_TAG)),
             offer_id: nonempty(fields::unset_aware(s, l::Q_OFFER, fields::text)),
@@ -80,6 +90,13 @@ impl SavedQuest {
     fn list(s: &Struct<'_>, label: u32) -> Vec<Self> {
         s.map_structs(label, Self::read)
     }
+}
+
+/// A `LocString` field as the journal's load takes one (`Gff4::BlockRef::GetTlkString` 0x00630880, which reads the
+/// string reference and the text of the field's own together): the string reference, none where the struct lacks the
+/// field, and the own text, "" where the field has none.
+fn loc_string(s: &Struct<'_>, label: u32) -> (Option<u32>, String) {
+    LocalisedString::of(s, label).map_or_else(|| (None, String::new()), |loc| (Some(loc.strref), loc.text))
 }
 
 /// A group of the journal's PlotGroups (16525), added on a load by `Journal::AddPlotGroup` (0x006F7290, 0x006F73B0).
@@ -103,18 +120,22 @@ pub(super) struct Journal {
     pub orphans: Vec<SavedQuest>,
     pub marked: String,
     pub story_text: Option<u32>,
+    /// The story text's own string (16511 read whole, at the end of `Journal::ReadFromSave` 0x006F7290), "" for none.
+    pub story_text_string: String,
     pub destinations: Vec<(String, Vec<String>)>,
     pub conversations: Vec<Vec<[u32; 3]>>,
     pub groups: Vec<SavedJournalGroup>,
 }
 
 pub(super) fn read(s: &Struct<'_>) -> Journal {
+    let (story_text, story_text_string) = loc_string(s, l::J_STORY_TEXT);
     Journal {
         active: SavedQuest::list(s, l::J_ACTIVE),
         completed: SavedQuest::list(s, l::J_COMPLETE),
         orphans: SavedQuest::list(s, l::J_ORPHANS),
         marked: fields::text(s, l::J_RESREF).unwrap_or_default(),
-        story_text: s.tlk(l::J_STORY_TEXT).map(|t| t.strref),
+        story_text,
+        story_text_string,
         destinations: s.map_structs(l::J_PLOT_DESTINATIONS, |d| {
             (fields::text(d, l::PD_TAG).unwrap_or_default(), d.strings(l::PD_GUIDS))
         }),

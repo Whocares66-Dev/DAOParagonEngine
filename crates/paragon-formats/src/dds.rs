@@ -9,8 +9,10 @@
 //! from the bytes rather than trusted from the header, which some of the game's own files get wrong (`beckmann.dds`
 //! holds ten pictures and counts one).
 //!
-//! Formats decoded: `DXT1`, `DXT3`, `DXT5`, uncompressed 24-bit (`B8G8R8`), uncompressed 32-bit (`B8G8R8A8`), and
-//! uncompressed 16-bit `A4R4G4B4` (identified by red mask `0x0F00` and alpha mask `0xF000`, the creatures' tint masks).
+//! Formats decoded: `DXT1`, `DXT3`, `DXT5`, `ATI2` (BC5), `A16B16G16R16F` (FourCC 113), uncompressed 8-bit
+//! luminance (`L8`), uncompressed 16-bit `A4R4G4B4` (identified by red mask `0x0F00` and alpha mask `0xF000`, the
+//! creatures' tint masks), uncompressed 24-bit (`B8G8R8`/`R8G8B8`), and uncompressed 32-bit
+//! (`B8G8R8A8`/`B8G8R8X8`/`R8G8B8A8`/`R8G8B8X8`).
 
 use crate::bytes;
 
@@ -20,6 +22,8 @@ const SIDE_MOST: u32 = 16384; // more is no texture's
 const DXT1: u32 = 0x3154_5844; // "DXT1"
 const DXT3: u32 = 0x3354_5844; // "DXT3"
 const DXT5: u32 = 0x3554_5844; // "DXT5"
+const ATI2: u32 = 0x3249_5441; // "ATI2" (BC5 / 3Dc)
+const A16B16G16R16F: u32 = 113; // D3DFMT_A16B16G16R16F (0x71)
 const CUBE_FLAG: u32 = 0x200;
 const VOLUME_FLAG: u32 = 0x20_0000;
 const NOT_FLAT: u32 = CUBE_FLAG | VOLUME_FLAG;
@@ -27,6 +31,8 @@ const HEADER_PITCH_FLAG: u32 = 0x8;
 const PF_ALPHAPIXELS: u32 = 0x1;
 const PF_FOURCC: u32 = 0x4;
 const PF_RGB: u32 = 0x40;
+/// The bytes of one `A16B16G16R16F` pixel: four half floats.
+const F16_PIXEL_BYTES: usize = 8;
 
 /// A picture as rows of pixels from its top, each red, green, blue, alpha.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -50,8 +56,9 @@ pub enum Shape {
 /// Metadata of a DDS file read without decoding its pixels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Description {
-    /// `"DXT1"`, `"DXT3"` or `"DXT5"`; `"B8G8R8"`, `"B8G8R8A8"` or `"A4R4G4B4"` for 24, 32 or 16 bits a pixel not
-    /// packed; another four-letter code as the file has it; or `"<n> bits"` for another plain format.
+    /// `"DXT1"`, `"DXT3"`, `"DXT5"`, `"ATI2"`, or `"A16B16G16R16F"`; `"L8"`, `"A4R4G4B4"`, `"B8G8R8"`, `"B8G8R8A8"`,
+    /// etc. for 8, 16, 24 or 32 bits a pixel not packed; another four-letter code as the file has it; or `"<n> bits"`
+    /// for another plain format.
     pub format: String,
     /// Width of the largest picture.
     pub width: u32,
@@ -170,6 +177,25 @@ fn decode_blocks(data: &[u8], format: u32, image: &mut Image) -> bool {
         for bx in 0..across {
             let block_at = (by * across + bx) * block_size;
             let block = &data[block_at..block_at + block_size];
+            if format == ATI2 {
+                // Direct3D 9's `ATI2` (ATI2N, 3Dc) keeps its two blocks Y then X: the first is the green channel and
+                // the second the red, and a sample's blue and alpha are 1. Direct3D 10's BC5 has the same two blocks
+                // the other way round. No texture in the game's own archives is of this format: the exe's loader only
+                // lists it among the block formats (`IsCompressedFormatId` 0x0084AEF0) and hands the bytes to the
+                // device.
+                let green = alpha_block(&block[..8]);
+                let red = alpha_block(&block[8..16]);
+                for i in 0..16 {
+                    let x = bx * 4 + (i % 4);
+                    let y = by * 4 + (i / 4);
+                    if x >= width || y >= height {
+                        continue;
+                    }
+                    let to = (y * width + x) * 4;
+                    image.rgba[to..to + 4].copy_from_slice(&[red[i], green[i], 255, 255]);
+                }
+                continue;
+            }
             let colours = colour_block(&block[block_size - 8..], format == DXT1);
             let alphas = if format == DXT5 { alpha_block(block) } else { [0; 16] };
             for i in 0..16 {
@@ -188,6 +214,67 @@ fn decode_blocks(data: &[u8], format: u32, image: &mut Image) -> bool {
                 let to = (y * width + x) * 4;
                 image.rgba[to..to + 4].copy_from_slice(&pixel);
             }
+        }
+    }
+    true
+}
+
+/// Converts an IEEE-754 binary16 half-float to `f32`.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let frac = u32::from(bits & 0x03FF);
+    let f32_bits = match exp {
+        0 => {
+            if frac == 0 {
+                sign
+            } else {
+                let shift = frac.leading_zeros() - 21;
+                let mant = (frac << shift) & 0x03FF;
+                let exp32 = 127 - 14 - shift;
+                sign | (exp32 << 23) | (mant << 13)
+            }
+        }
+        31 => sign | 0x7F80_0000 | (frac << 13),
+        _ => sign | ((exp + (127 - 15)) << 23) | (frac << 13),
+    };
+    f32::from_bits(f32_bits)
+}
+
+fn f16_channel(bits: u16) -> u8 {
+    let value = f16_to_f32(bits);
+    if value.is_nan() {
+        0
+    } else {
+        (value.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+}
+
+/// Decodes an uncompressed `A16B16G16R16F` (FourCC 113) picture into RGBA8 bytes, clamping `[0.0, 1.0]`.
+fn decode_f16(data: &[u8], row_pitch: usize, image: &mut Image) -> bool {
+    let width = image.width as usize;
+    let height = image.height as usize;
+    let Some(min_row) = width.checked_mul(8) else {
+        return false;
+    };
+    if row_pitch < min_row {
+        return false;
+    }
+    let Some(total_bytes) = row_pitch.checked_mul(height) else {
+        return false;
+    };
+    if data.len() < total_bytes {
+        return false;
+    }
+    for y in 0..height {
+        let row = &data[y * row_pitch..y * row_pitch + min_row];
+        for x in 0..width {
+            let from = &row[x * 8..][..8];
+            let to = (y * width + x) * 4;
+            image.rgba[to] = f16_channel(u16::from_le_bytes([from[0], from[1]]));
+            image.rgba[to + 1] = f16_channel(u16::from_le_bytes([from[2], from[3]]));
+            image.rgba[to + 2] = f16_channel(u16::from_le_bytes([from[4], from[5]]));
+            image.rgba[to + 3] = f16_channel(u16::from_le_bytes([from[6], from[7]]));
         }
     }
     true
@@ -239,7 +326,22 @@ struct PlainLayout {
 
 impl PlainLayout {
     fn from_header(bits: u32, pf_flags: u32, rmask: u32, gmask: u32, bmask: u32, amask: u32) -> Option<Self> {
-        if pf_flags != 0 && ((pf_flags & PF_FOURCC) != 0 || (pf_flags & PF_RGB) == 0) {
+        if (pf_flags & PF_FOURCC) != 0 {
+            return None;
+        }
+        // `TexManager::DDS::IsL8` (0x0084B040) tests these four fields and nothing else: 8 bits a pixel, a red mask of
+        // 0xFF, no green and no blue mask. The pixel format's flags and its alpha mask are not asked.
+        if bits == 8 && rmask == 0xFF && gmask == 0 && bmask == 0 {
+            let l = ChannelMask::from_mask(0xFF, 0xFF)?;
+            return Some(Self {
+                bpp: 1,
+                r: l,
+                g: l,
+                b: l,
+                a: None,
+            });
+        }
+        if pf_flags != 0 && (pf_flags & PF_RGB) == 0 {
             return None;
         }
         if bits == 16 {
@@ -295,6 +397,9 @@ impl PlainLayout {
     }
 
     fn format_name(self) -> String {
+        if self.bpp == 1 {
+            return "L8".to_owned();
+        }
         if self.bpp == 2 {
             return "A4R4G4B4".to_owned();
         }
@@ -335,6 +440,7 @@ fn decode_plain(data: &[u8], layout: PlainLayout, row_pitch: usize, image: &mut 
         for x in 0..width {
             let from = &row[x * layout.bpp..][..layout.bpp];
             let word = match layout.bpp {
+                1 => u32::from(from[0]),
                 2 => u32::from(u16::from_le_bytes([from[0], from[1]])),
                 3 => u32::from(from[0]) | (u32::from(from[1]) << 8) | (u32::from(from[2]) << 16),
                 4 => u32::from_le_bytes([from[0], from[1], from[2], from[3]]),
@@ -351,8 +457,8 @@ fn decode_plain(data: &[u8], layout: PlainLayout, row_pitch: usize, image: &mut 
 }
 
 /// Row stride in bytes for an uncompressed mip level (`top_level` honors `DDSD_PITCH`).
-fn plain_row_pitch(header: &Header, layout: PlainLayout, top_level: bool, width: u32) -> Option<usize> {
-    let min_row = (width as usize).checked_mul(layout.bpp)?;
+fn uncompressed_row_pitch(header: &Header, bpp: usize, top_level: bool, width: u32) -> Option<usize> {
+    let min_row = (width as usize).checked_mul(bpp)?;
     if top_level && let Some(pitch) = header.pitch {
         return (pitch >= min_row).then_some(pitch);
     }
@@ -361,8 +467,8 @@ fn plain_row_pitch(header: &Header, layout: PlainLayout, top_level: bool, width:
 
 /// How many bytes of the file a picture of this size occupies.
 fn level_bytes(header: &Header, top_level: bool, width: u32, height: u32) -> Option<usize> {
-    if let Some(layout) = header.plain {
-        return plain_row_pitch(header, layout, top_level, width)?.checked_mul(height as usize);
+    if let Some(bpp) = header.uncompressed_bpp {
+        return uncompressed_row_pitch(header, bpp, top_level, width)?.checked_mul(height as usize);
     }
     let blocks = (width as usize)
         .div_ceil(4)
@@ -380,7 +486,10 @@ struct Header {
     format: u32,
     bits: u32,
     packed: bool,
+    float16: bool,
     plain: Option<PlainLayout>,
+    /// The bytes of a pixel of a format that is not packed in blocks: a plain layout's, or a half-float pixel's.
+    uncompressed_bpp: Option<usize>,
     pitch: Option<usize>,
     pitch_invalid: bool,
 }
@@ -404,17 +513,19 @@ impl Header {
         let bmask = bytes::u32_at(file, 100, "DDS bmask").unwrap_or(0);
         let amask = bytes::u32_at(file, 104, "DDS amask").unwrap_or(0);
         let more = bytes::u32_at(file, 112, "DDS caps2").unwrap_or(0);
-        let packed = matches!(format, DXT1 | DXT3 | DXT5);
-        let plain = if !packed && format == 0 {
+        let packed = matches!(format, DXT1 | DXT3 | DXT5 | ATI2);
+        let float16 = format == A16B16G16R16F;
+        let plain = if !packed && !float16 && format == 0 {
             PlainLayout::from_header(bits, pf_flags, rmask, gmask, bmask, amask)
         } else {
             None
         };
-        let (pitch, pitch_invalid) = if let Some(layout) = plain
+        let uncompressed_bpp = plain.map(|l| l.bpp).or_else(|| float16.then_some(F16_PIXEL_BYTES));
+        let (pitch, pitch_invalid) = if let Some(bpp) = uncompressed_bpp
             && (header_flags & HEADER_PITCH_FLAG) != 0
             && pitch_or_linear != 0
         {
-            let min_row = (width as usize).checked_mul(layout.bpp);
+            let min_row = (width as usize).checked_mul(bpp);
             let pitch = pitch_or_linear as usize;
             if min_row.is_some_and(|min| pitch >= min) {
                 (Some(pitch), false)
@@ -433,7 +544,9 @@ impl Header {
             format,
             bits,
             packed,
+            float16,
             plain,
+            uncompressed_bpp,
             pitch,
             pitch_invalid,
         })
@@ -445,10 +558,13 @@ impl Header {
             && self.width <= SIDE_MOST
             && self.height <= SIDE_MOST
             && !self.pitch_invalid
-            && (self.packed || self.plain.is_some())
+            && (self.packed || self.plain.is_some() || self.float16)
     }
 
     fn format_name(&self) -> String {
+        if self.float16 {
+            return "A16B16G16R16F".to_owned();
+        }
         if self.format == 0 {
             if let Some(layout) = self.plain {
                 return layout.format_name();
@@ -496,10 +612,15 @@ fn decode_slice(data: &[u8], header: &Header, top_level: bool, image: &mut Image
     if header.packed {
         decode_blocks(data, header.format, image)
     } else if let Some(layout) = header.plain {
-        let Some(row_pitch) = plain_row_pitch(header, layout, top_level, image.width) else {
+        let Some(row_pitch) = uncompressed_row_pitch(header, layout.bpp, top_level, image.width) else {
             return false;
         };
         decode_plain(data, layout, row_pitch, image)
+    } else if header.float16 {
+        let Some(row_pitch) = uncompressed_row_pitch(header, 8, top_level, image.width) else {
+            return false;
+        };
+        decode_f16(data, row_pitch, image)
     } else {
         false
     }
@@ -1003,5 +1124,106 @@ mod tests {
         assert!(decode(&huge, 0).is_none());
         let huge_dxt = header(SIDE_MOST, SIDE_MOST, DXT5, 0, 0);
         assert!(decode(&huge_dxt, 0).is_none());
+    }
+
+    #[test]
+    fn l8_flat_and_volume_dds_decode_like_gore_default() {
+        // DDPF_LUMINANCE, the pixel format flag the shipped L8 files carry.
+        const PF_LUMINANCE: u32 = 0x2_0000;
+        // DDPF_ALPHA: a pixel format flag of a file that holds alpha alone.
+        const PF_ALPHA_ONLY: u32 = 0x2;
+        // 2x1 L8 flat texture with DDPF_LUMINANCE (0x20000), rMask = 0xFF.
+        let mut flat = header(2, 1, 0, 8, 0);
+        put_u32(&mut flat, 80, PF_LUMINANCE);
+        put_u32(&mut flat, 92, 0xFF);
+        flat.extend_from_slice(&[0, 128]);
+        let desc = describe(&flat).expect("L8 desc");
+        assert_eq!(desc.format, "L8");
+        assert!(desc.decodes);
+        let img = decode(&flat, 0).expect("L8 flat");
+        assert_eq!(img.rgba, vec![0, 0, 0, 255, 128, 128, 128, 255]);
+
+        // `IsL8` (0x0084B040) asks only the bit count and the three colour masks: whatever the flags say and whatever
+        // the alpha mask is, 8 bits with a red mask of 0xFF and no green or blue mask is L8.
+        for (flags, amask) in [
+            (0, 0),
+            (PF_ALPHA_ONLY, 0),
+            (PF_RGB | PF_ALPHAPIXELS, 0xFF00),
+            (PF_LUMINANCE, 0xFF),
+        ] {
+            let mut any = header(2, 1, 0, 8, 0);
+            put_u32(&mut any, 80, flags);
+            put_u32(&mut any, 92, 0xFF);
+            put_u32(&mut any, 104, amask);
+            any.extend_from_slice(&[7, 250]);
+            assert_eq!(describe(&any).expect("L8 desc").format, "L8", "flags {flags:#x}");
+            let img = decode(&any, 0).expect("L8 by its masks");
+            assert_eq!(img.rgba, vec![7, 7, 7, 255, 250, 250, 250, 255], "flags {flags:#x}");
+        }
+        // A green mask makes it another format, which is not decoded.
+        let mut two_channels = header(2, 1, 0, 8, 0);
+        put_u32(&mut two_channels, 92, 0xFF);
+        put_u32(&mut two_channels, 96, 0xFF);
+        two_channels.extend_from_slice(&[7, 250]);
+        assert!(decode(&two_channels, 0).is_none());
+
+        // 2x1x2 L8 volume texture (same pixel format flags as shipped gore_default.dds).
+        let mut vol = volume_header(2, 1, 2, 1, 0, 8);
+        put_u32(&mut vol, 80, PF_LUMINANCE);
+        put_u32(&mut vol, 92, 0xFF);
+        vol.extend_from_slice(&[10, 20, 200, 255]);
+        let vdesc = describe(&vol).expect("L8 volume desc");
+        assert_eq!(vdesc.shape, Shape::Volume);
+        assert_eq!(vdesc.format, "L8");
+        assert!(vdesc.decodes);
+        let decoded = decode_volume(&vol).expect("L8 volume");
+        assert_eq!(decoded.mips.len(), 1);
+        assert_eq!(
+            decoded.mips[0].rgba,
+            vec![
+                10, 10, 10, 255, 20, 20, 20, 255, // slice 0
+                200, 200, 200, 255, 255, 255, 255, 255, // slice 1
+            ]
+        );
+    }
+
+    #[test]
+    fn ati2_and_a16b16g16r16f_dds_decode() {
+        // ATI2 (Direct3D 9's ATI2N, 3Dc): 2x1 texture of two 8-byte interpolated blocks, the green (Y) block first and
+        // the red (X) block second; a sample's blue and alpha are 1.
+        let mut ati2 = header(2, 1, ATI2, 0, 0);
+        put_u32(&mut ati2, 80, PF_FOURCC);
+        // First block, green: g0=200, g1=100, pixel 0 -> 0 (200), pixel 1 -> 1 (100).
+        let g_block: u64 = 200 | (100 << 8) | (1 << 19);
+        // Second block, red: r0=50, r1=250 (5-step mode), pixel 0 -> 6 (0), pixel 1 -> 7 (255).
+        let r_block: u64 = 50 | (250 << 8) | (6 << 16) | (7 << 19);
+        ati2.extend_from_slice(&g_block.to_le_bytes());
+        ati2.extend_from_slice(&r_block.to_le_bytes());
+        let desc = describe(&ati2).expect("ATI2 desc");
+        assert_eq!(desc.format, "ATI2");
+        assert!(desc.decodes);
+        let img = decode(&ati2, 0).expect("ATI2");
+        assert_eq!(img.rgba, vec![0, 200, 255, 255, 255, 100, 255, 255]);
+
+        // A16B16G16R16F (FourCC 113): 2x1 pixels covering 0.0, 0.5, 1.0, >1.0 clamp, negative clamp, subnormal, NaN.
+        let mut f16 = header(2, 1, A16B16G16R16F, 0, 0);
+        put_u32(&mut f16, 80, PF_FOURCC);
+        for half in [
+            0x0000u16, // R = 0.0 -> 0
+            0x3800,    // G = 0.5 -> 128
+            0x3C00,    // B = 1.0 -> 255
+            0x4000,    // A = 2.0 -> clamped 255
+            0xBC00,    // R = -1.0 -> clamped 0
+            0x0001,    // G = smallest positive subnormal -> 0
+            0x7E00,    // B = NaN -> 0
+            0x3400,    // A = 0.25 -> 64
+        ] {
+            f16.extend_from_slice(&half.to_le_bytes());
+        }
+        let desc = describe(&f16).expect("F16 desc");
+        assert_eq!(desc.format, "A16B16G16R16F");
+        assert!(desc.decodes);
+        let img = decode(&f16, 0).expect("F16");
+        assert_eq!(img.rgba, vec![0, 128, 255, 255, 0, 0, 0, 64]);
     }
 }

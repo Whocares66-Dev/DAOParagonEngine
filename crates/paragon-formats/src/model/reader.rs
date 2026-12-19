@@ -1,6 +1,7 @@
 use super::cloth::cloth_of;
 use super::{
-    CHILDREN, Export, Hierarchy, MATERIAL_OBJECT, MeshRef, NODE_ID, NODES_DEEP, Node, NodeKind, WeaponTrail, flag,
+    CHILDREN, Export, Hierarchy, MATERIAL_OBJECT, MESH_CAST_RUNTIME_SHADOW, MeshRef, NODE_ID, NODES_DEEP, Node,
+    NodeKind, WeaponTrail, flag,
 };
 use crate::bytes::ReadError;
 use crate::gff4::{self, Type};
@@ -12,7 +13,6 @@ pub(super) const TRANSLATION: u32 = 6047;
 pub(super) const ROTATION: u32 = 6048;
 pub(super) const EXPORT_NAME: u32 = 6052;
 pub(super) const EXPORT_CONTROLLER_TYPE: u32 = 6053;
-const MESH_CAST_RUNTIME_SHADOW: u32 = 6176;
 pub(super) const MESH_CUT_AWAY: u32 = 6193;
 const CRUST_HOOK_ID: u32 = 6235;
 const EXPORT_VARIABLE_TYPE: u32 = 6238;
@@ -23,6 +23,8 @@ const EXPORT_CONTROLLER_INDEX: u32 = 6274;
 pub(super) const SCALE: u32 = 6278;
 const TRAIL_SEGMENT_LENGTH: u32 = 6292;
 const TRAIL_DURATION: u32 = 6293;
+const MODEL_MESH_LIST: u32 = 6306;
+const NODE_MESH_NAME: u32 = 6307;
 pub(super) const SOUND_MATERIAL: u32 = 6330;
 /// MMHBoundingBoxMin and MMHBoundingBoxMax (0x17A6, 0x17A7): a `bbox` child's corners, four floats each.
 pub(super) const BOUNDING_BOX_MIN: u32 = 6054;
@@ -33,8 +35,38 @@ const USE_VARIATION_TINT: u32 = 6340;
 const MESH_DEFAULT_HIDDEN: u32 = 6346;
 pub(super) const MMH_NAME: u32 = 6000;
 
+/// The variable types `ReadExport` passes over: a gob's rotation and translation.
+const GOB_VARIABLE_TYPES: [u32; 2] = [4, 5];
+/// The variable types `ReadExport` keeps on the blueprint itself: the remote material's tint colour, fresnel falloff
+/// and alpha (0x21, 0x22, 0x23).
+const REMOTE_MATERIAL_VARIABLE_TYPES: [u32; 3] = [33, 34, 35];
+
+/// `ReadExport` (0x0058F690): files an `xprt` by its variable type. A gob's rotation or translation is passed over,
+/// a remote material's export goes to the blueprint's list (`blueprint`) whichever node it sits under, and any other
+/// goes to the node's (`node`). Under the top struct there is no node (`ReadObjectBlueprint` 0x00595E90 hands the
+/// exe's reader a null one), so `node` is `None` there and an export of another type is left out.
+fn export_of(child: &gff4::Struct<'_>, node: Option<&mut Node>, blueprint: &mut Vec<Export>) {
+    let variable_type = child.u32(EXPORT_VARIABLE_TYPE).unwrap_or(0);
+    if GOB_VARIABLE_TYPES.contains(&variable_type) {
+        return;
+    }
+    let exports = if REMOTE_MATERIAL_VARIABLE_TYPES.contains(&variable_type) {
+        blueprint
+    } else if let Some(node) = node {
+        &mut node.exports
+    } else {
+        return;
+    };
+    exports.push(Export {
+        name: child.string(EXPORT_NAME).unwrap_or_default(),
+        controller_type: child.u32(EXPORT_CONTROLLER_TYPE).unwrap_or(0),
+        variable_type,
+        controller_index: child.u32(EXPORT_CONTROLLER_INDEX).unwrap_or(0),
+    });
+}
+
 /// A transform or export of a node. A later transform of a kind replaces an earlier one.
-fn transform_of(child: &gff4::Struct<'_>, node: &mut Node) {
+fn transform_of(child: &gff4::Struct<'_>, node: &mut Node, blueprint: &mut Vec<Export>) {
     match child.label() {
         "trsl" => {
             if let Some(at) = child.floats(TRANSLATION).filter(|f| f.len() >= 3) {
@@ -47,12 +79,15 @@ fn transform_of(child: &gff4::Struct<'_>, node: &mut Node) {
             }
         }
         "scal" => node.scale = child.f32(SCALE),
-        "xprt" => node.exports.push(Export {
-            name: child.string(EXPORT_NAME).unwrap_or_default(),
-            controller_type: child.u32(EXPORT_CONTROLLER_TYPE).unwrap_or(0),
-            variable_type: child.u32(EXPORT_VARIABLE_TYPE).unwrap_or(0),
-            controller_index: child.u32(EXPORT_CONTROLLER_INDEX).unwrap_or(0),
-        }),
+        "xprt" => export_of(child, Some(node), blueprint),
+        // `ReadEmitterSplatParams` (0x005902D0) routes `xprt` children under `spla` onto the parent emitter blueprint.
+        "spla" if node.kind == NodeKind::Emitter => {
+            for sub in child.structs_iter(CHILDREN) {
+                if sub.label() == "xprt" {
+                    export_of(&sub, Some(&mut *node), blueprint);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -62,15 +97,46 @@ fn is_node(s: &gff4::Struct<'_>) -> bool {
     s.has(CHILDREN) && s.has(MMH_NAME)
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+}
+
+impl Node {
+    /// Whether the node goes by a name, in any case.
+    pub fn is_named(&self, name: &str) -> bool {
+        same_name(&self.name, name)
+    }
+}
+
+impl Export {
+    /// Whether a clip's channel names this export, in any case.
+    pub fn is_named(&self, channel: &str) -> bool {
+        same_name(&self.name, channel)
+    }
+}
+
 /// A mesh node's mesh, where it names a chunk.
-fn mesh_of(s: &gff4::Struct<'_>) -> Option<MeshRef> {
+fn mesh_of(s: &gff4::Struct<'_>, mesh_files: &[String]) -> Option<MeshRef> {
     let chunk = s.string(MESH_GROUP_NAME).filter(|c| !c.is_empty())?;
+    let mesh_file = s.string(NODE_MESH_NAME).unwrap_or_default();
+    let mesh_index = if mesh_file.is_empty() {
+        0
+    } else {
+        mesh_files
+            .iter()
+            .position(|name| same_name(name, &mesh_file))
+            .unwrap_or(0)
+    };
     let bones = s
         .list_bytes(BONES_USED, Type::U32)
         .or_else(|| s.list_bytes(BONES_USED, Type::S32))
         .unwrap_or_default();
     Some(MeshRef {
         chunk,
+        mesh_file,
+        mesh_index,
         material: s.string(MATERIAL_OBJECT).unwrap_or_default(),
         part: s.string(NODE_ID).unwrap_or_default(),
         bones_used: bones
@@ -88,7 +154,7 @@ fn mesh_of(s: &gff4::Struct<'_>) -> Option<MeshRef> {
     })
 }
 
-fn node_of(s: &gff4::Struct<'_>, parent: Option<usize>) -> Node {
+fn node_of(s: &gff4::Struct<'_>, parent: Option<usize>, mesh_files: &[String]) -> Node {
     let kind = NodeKind::from_label(s.label());
     Node {
         name: s.string(MMH_NAME).unwrap_or_default(),
@@ -107,7 +173,7 @@ fn node_of(s: &gff4::Struct<'_>, parent: Option<usize>) -> Node {
         bone: number(s, BONE_INDEX)
             .and_then(|b| i32::try_from(b).ok())
             .and_then(|b| u32::try_from(b).ok()),
-        mesh: mesh_of(s),
+        mesh: mesh_of(s, mesh_files),
         kind,
         ..Node::default()
     }
@@ -124,20 +190,31 @@ fn corner(s: &gff4::Struct<'_>, label: u32) -> [f32; 4] {
     s.vector4(label).unwrap_or([0.0, 0.0, 0.0, 1.0])
 }
 
-#[derive(Default)]
-struct Tree {
+struct Tree<'a> {
+    mesh_files: &'a [String],
     nodes: Vec<Node>,
+    /// The blueprint's own exports, from every depth.
+    exports: Vec<Export>,
     bounding_box: [[f32; 4]; 2],
 }
 
-impl Tree {
+impl<'a> Tree<'a> {
+    fn new(mesh_files: &'a [String]) -> Self {
+        Self {
+            mesh_files,
+            nodes: Vec::new(),
+            exports: Vec::new(),
+            bounding_box: [[0.0; 4]; 2],
+        }
+    }
+
     /// Appends nodes in file order and stops at the depth limit. The last box read by a blueprint wins.
     fn walk(&mut self, s: &gff4::Struct<'_>, parent: Option<usize>, depth: usize, read_bounds: bool) {
         if depth > NODES_DEEP {
             return;
         }
         let index = self.nodes.len();
-        let node = node_of(s, parent);
+        let node = node_of(s, parent, self.mesh_files);
         let reads_box = read_bounds && READS_BOX.contains(&node.kind);
         self.nodes.push(node);
         if let Some(parent) = parent {
@@ -145,7 +222,7 @@ impl Tree {
         }
         let children = s.list(CHILDREN);
         for child in children.iter().flat_map(gff4::List::structs) {
-            transform_of(&child, &mut self.nodes[index]);
+            transform_of(&child, &mut self.nodes[index], &mut self.exports);
             let is_box = child.label() == "bbox";
             if is_box && reads_box {
                 self.bounding_box = [corner(&child, BOUNDING_BOX_MIN), corner(&child, BOUNDING_BOX_MAX)];
@@ -159,26 +236,199 @@ impl Tree {
     }
 }
 
-/// Reads a model's hierarchy. Refuses bytes that are no GFF4, or whose top struct names no mesh file (6005).
+/// Reads a model's hierarchy. Refuses bytes that are no GFF4, or whose top struct names no mesh file (6005 or 6306).
 pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
     let file = gff4::File::parse(bytes)?;
-    let root = file.root().filter(|r| r.has(MODEL_MESH_FILE)).ok_or(ReadError {
-        at: 0,
-        what: "a model hierarchy: a top struct with a mesh file",
-    })?;
-    let mut tree = Tree::default();
+    let root = file
+        .root()
+        .filter(|r| r.has(MODEL_MESH_FILE) || r.has(MODEL_MESH_LIST))
+        .ok_or(ReadError {
+            at: 0,
+            what: "a model hierarchy: a top struct with a mesh file",
+        })?;
+    let mesh_file = root.string(MODEL_MESH_FILE).unwrap_or_default();
+    let mut mesh_files = Vec::new();
+    if !mesh_file.is_empty() {
+        mesh_files.push(mesh_file.clone());
+    }
+    mesh_files.extend(root.strings(MODEL_MESH_LIST));
+
+    let mut tree = Tree::new(&mesh_files);
     let children = root.list(CHILDREN);
     for top in children.iter().flat_map(gff4::List::structs) {
-        if is_node(&top) {
+        if top.label() == "xprt" {
+            export_of(&top, None, &mut tree.exports);
+        } else if is_node(&top) {
             tree.walk(&top, None, 0, true);
         }
     }
+    let Tree {
+        nodes,
+        exports,
+        bounding_box,
+        ..
+    } = tree;
     Ok(Hierarchy {
         name: root.string(MMH_NAME).unwrap_or_default(),
-        mesh_file: root.string(MODEL_MESH_FILE).unwrap_or_default(),
+        mesh_file,
+        mesh_files,
         total_bones: word(&root, TOTAL_BONES),
-        nodes: tree.nodes,
-        bounding_box: tree.bounding_box,
+        nodes,
+        exports,
+        bounding_box,
         has_remote_material: root.has(REMOTE_TINT),
     })
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+    use crate::gff4::{GENERIC, LIST};
+    use crate::gff4_writer::{FieldSpec, Writer};
+    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U32};
+
+    #[test]
+    fn multi_mesh_model_resolves_mesh_name_list_and_node_mesh_names() {
+        let mut w = Writer::new("MMH", "V0.1");
+        let leaf_t = w.add_template("node", &[FieldSpec::scalar(MMH_NAME, Type::String)]);
+        let mesh_t = w.add_template(
+            "mshh",
+            &[
+                FieldSpec::scalar(MMH_NAME, Type::String),
+                FieldSpec::scalar(MESH_GROUP_NAME, Type::String),
+                FieldSpec::scalar(NODE_MESH_NAME, Type::String),
+                FieldSpec::of_struct(CHILDREN, leaf_t, LIST),
+            ],
+        );
+        let root = w.root(
+            "mdlh",
+            &[
+                FieldSpec::scalar(MMH_NAME, Type::String),
+                FieldSpec::scalar(MODEL_MESH_FILE, Type::String),
+                FieldSpec::typed(MODEL_MESH_LIST, Type::String, LIST),
+                FieldSpec::of_struct(CHILDREN, mesh_t, LIST),
+            ],
+        );
+        w.string(root, MMH_NAME, "fxg_aoe_p");
+        w.string(root, MODEL_MESH_FILE, "");
+        w.strings(root, MODEL_MESH_LIST, &["first.msh", "Second.msh"]);
+
+        let meshes = w.structs(root, CHILDREN, 2);
+        w.string(meshes[0], MMH_NAME, "ring");
+        w.string(meshes[0], MESH_GROUP_NAME, "ring_chunk");
+        w.string(meshes[0], NODE_MESH_NAME, "SECOND.MSH");
+
+        w.string(meshes[1], MMH_NAME, "fallback");
+        w.string(meshes[1], MESH_GROUP_NAME, "fb_chunk");
+        w.string(meshes[1], NODE_MESH_NAME, "");
+
+        let h = read(&w.save()).expect("multi-mesh model");
+        assert!(h.mesh_file.is_empty());
+        assert_eq!(h.mesh_files, vec!["first.msh", "Second.msh"]);
+        let ring = h.nodes[0].mesh.as_ref().expect("ring mesh");
+        assert_eq!(ring.mesh_file, "SECOND.MSH");
+        assert_eq!(ring.mesh_index, 1);
+        assert_eq!(h.mesh_file_for(ring), "Second.msh");
+        let fb = h.nodes[1].mesh.as_ref().expect("fallback mesh");
+        assert_eq!(fb.mesh_index, 0);
+        assert_eq!(h.mesh_file_for(fb), "first.msh");
+    }
+
+    /// `ReadExport` (0x0058F690): the remote material's exports reach the blueprint's list from the top struct and
+    /// from under a node, a gob's exports are passed over at any depth, a top-level export of another type has no node
+    /// to go to, and every other export stays with its node (a `spla` child's with the emitter).
+    #[test]
+    fn exports_are_filed_by_variable_type() {
+        let mut g = Gff::new(*b"MMH ");
+        let root_t = g.template(
+            *b"mdlh",
+            &[
+                (MMH_NAME, STRING, 0),
+                (MODEL_MESH_LIST, STRING, LIST),
+                (CHILDREN, GENERIC, GENERIC_REFS),
+            ],
+        );
+        let nemt_t = g.template(*b"nemt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let spla_t = g.template(*b"spla", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
+        let xprt_t = g.template(
+            *b"xprt",
+            &[
+                (EXPORT_NAME, STRING, 0),
+                (EXPORT_CONTROLLER_TYPE, U32, 0),
+                (EXPORT_VARIABLE_TYPE, U32, 0),
+                (EXPORT_CONTROLLER_INDEX, U32, 0),
+            ],
+        );
+
+        let root = g.add(root_t);
+        g.string(root, MMH_NAME, "fxa_bl_pool_s_p");
+        let root_xprt = g.add(xprt_t);
+        g.string(root_xprt, EXPORT_NAME, "root_alpha");
+        g.u32(root_xprt, EXPORT_VARIABLE_TYPE, 35);
+
+        let splat_xprt = g.add(xprt_t);
+        g.string(splat_xprt, EXPORT_NAME, "s_po_deca_f_splatcolourmultiplier");
+        g.u32(splat_xprt, EXPORT_CONTROLLER_TYPE, 2);
+        g.u32(splat_xprt, EXPORT_VARIABLE_TYPE, 37);
+        g.u32(splat_xprt, EXPORT_CONTROLLER_INDEX, 1);
+
+        let spla = g.add(spla_t);
+        g.generic_refs(spla, CHILDREN, &[splat_xprt]);
+
+        let mut typed = |name: &str, variable_type: u32| {
+            let xprt = g.add(xprt_t);
+            g.string(xprt, EXPORT_NAME, name);
+            g.u32(xprt, EXPORT_VARIABLE_TYPE, variable_type);
+            xprt
+        };
+        let root_birth_rate = typed("root_birthrate", 8);
+        let root_gob = typed("root_gob", 4);
+        let node_tint = typed("node_tint", 33);
+        let node_falloff = typed("node_falloff", 34);
+        let node_gob_rotation = typed("node_gob_rotation", 4);
+        let node_gob_translation = typed("node_gob_translation", 5);
+        let node_life = typed("node_life", 6);
+
+        let emit = g.add(nemt_t);
+        g.string(emit, MMH_NAME, "s_po_deca_f");
+        g.generic_refs(
+            emit,
+            CHILDREN,
+            &[
+                node_tint,
+                node_gob_rotation,
+                spla,
+                node_gob_translation,
+                node_life,
+                node_falloff,
+            ],
+        );
+
+        g.generic_refs(root, CHILDREN, &[root_xprt, root_birth_rate, root_gob, emit]);
+
+        let h = read(&g.bytes()).expect("model with root and spla exports");
+        let filed = |exports: &[Export]| -> Vec<(String, u32)> {
+            exports.iter().map(|e| (e.name.clone(), e.variable_type)).collect()
+        };
+        assert_eq!(
+            filed(&h.exports),
+            [
+                ("root_alpha".to_owned(), 35),
+                ("node_tint".to_owned(), 33),
+                ("node_falloff".to_owned(), 34)
+            ]
+        );
+        assert_eq!(h.nodes.len(), 1);
+        assert_eq!(
+            filed(&h.nodes[0].exports),
+            [
+                ("s_po_deca_f_splatcolourmultiplier".to_owned(), 37),
+                ("node_life".to_owned(), 6)
+            ]
+        );
+        assert_eq!(h.nodes[0].exports[0].controller_type, 2);
+        assert_eq!(h.nodes[0].exports[0].controller_index, 1);
+        assert!(h.nodes[0].is_named("S_PO_DECA_F"));
+        assert!(h.nodes[0].exports[1].is_named("Node_Life"));
+    }
 }

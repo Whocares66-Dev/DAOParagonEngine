@@ -48,9 +48,7 @@ pub(super) fn write_effects(b: &mut Builder, n: Node, effects: &[SavedEffect]) {
         b.put_i32(node, l::EFF_DURATION, eff.duration_ms);
         b.put_i32(node, l::EFF_TIME_INDEX, eff.elapsed_ms);
         b.put_i32(node, l::EFF_ANIMATION, eff.animation);
-        if let Some(p) = eff.saved_priority {
-            b.put_i32(node, l::EFF_PRIORITY, p);
-        }
+        b.put_i32(node, l::EFF_PRIORITY, eff.priority());
         b.put_u32(node, l::EFF_CREATOR, eff.creator);
         b.put_i32(node, l::EFF_ABILITY, eff.ability);
         if let Some(eng) = b.inline_child(node, l::EFF_ENGINE_DATA) {
@@ -107,6 +105,70 @@ pub(super) fn write_action_queue(
             if let Some(d) = b.inline_child(node, l::SUB_DATA) {
                 write_data_arrays(b, d, &sub.data);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::save::Save;
+    use crate::save::creature::SavedCreature;
+    use crate::save::effect::SavedEffect;
+    use crate::save::write::write_save;
+
+    /// When an effect is written, the save shall carry `CGameEffect::GetAnimationPriority`'s answer (0x00A65380,
+    /// written at CGameEffect.cpp:149) in its order: 999 for the death duration type whatever the effect stores, then
+    /// 0 for a type of 12 and up with no animation, then the stored priority, 0 where it stores none.
+    #[test]
+    fn the_priority_written_is_the_death_then_no_animation_then_stored() {
+        const DEATH: i32 = 6;
+        const INSTANT: i32 = 1;
+        // (type, duration type, animation, stored priority) and the priority the save shall carry.
+        let cases = [
+            ((1001, DEATH, 0, None), 999),
+            ((1001, DEATH, 3, Some(5)), 999),
+            ((8, DEATH, 0, Some(998)), 999),
+            ((1002, INSTANT, 0, Some(7)), 0),
+            ((12, INSTANT, 0, Some(7)), 0),
+            ((1002, INSTANT, 3, Some(7)), 7),
+            ((11, INSTANT, 0, Some(7)), 7),
+            ((8, INSTANT, 0, Some(998)), 998),
+            ((1002, INSTANT, 3, None), 0),
+            ((8, INSTANT, 0, None), 0),
+        ];
+        let effects: Vec<SavedEffect> = cases
+            .iter()
+            .zip(1..)
+            .map(
+                |(&((kind, duration_type, animation, saved_priority), _), id)| SavedEffect {
+                    id,
+                    kind,
+                    duration_type,
+                    animation,
+                    saved_priority,
+                    ..Default::default()
+                },
+            )
+            .collect();
+        for (effect, (case, written)) in effects.iter().zip(cases) {
+            assert_eq!(effect.priority(), written, "{case:?}");
+        }
+        let save = Save {
+            hero: Some(SavedCreature {
+                id: Some(100),
+                effects,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let bytes = write_save(&save);
+        let parsed = Save::parse(&bytes).expect("round-tripped save");
+        let read = parsed.hero.expect("hero").effects;
+        assert_eq!(read.len(), cases.len());
+        for (effect, (case, written)) in read.iter().zip(cases) {
+            assert_eq!(effect.saved_priority, Some(written), "{case:?}");
+            assert_eq!(effect.priority(), written, "{case:?}");
         }
     }
 }

@@ -801,6 +801,35 @@ fn disabled_addin_tlk_does_not_mask_core_en_us_fallback() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// An add-in `AddIns.xml` has disabled shall read whole where every copy of it is readable, as one enabled does, and
+/// not where a copy is not: a record's authorization is apart from its being enabled (`AddParsedEntry` 0x005FA590),
+/// while its resources stay unmounted until it is enabled (`MountResources` 0x005EF460).
+#[test]
+fn whole_is_apart_from_an_add_ins_being_enabled() {
+    let plain = make_erf(erf::Version::V20, 0, &[("probe.ncs", b"plain")]);
+    let encrypted = make_erf(erf::Version::V22, 2 << 4, &[("probe.ncs", b"cipher")]);
+    for (enabled, readable) in [(false, true), (true, true), (false, false), (true, false)] {
+        let root = temp_dir("whole_disabled");
+        let game = root.join("game");
+        let docs = root.join("docs");
+        let xml = format!(
+            r#"<AddInsList><AddInItem UID="DLC" ExtendedModuleUID="Single Player" Priority="200" Enabled="{}">
+            <Type>1</Type></AddInItem></AddInsList>"#,
+            u8::from(enabled)
+        );
+        write(&docs.join("Settings/AddIns.xml"), xml.as_bytes());
+        write(
+            &game.join("AddIns/dlc/module/data/dlc.erf"),
+            if readable { &plain } else { &encrypted },
+        );
+        let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+        assert_eq!(index.addins()[0].enabled, enabled);
+        assert_eq!(index.whole("dlc"), readable, "enabled {enabled}");
+        assert_eq!(index.has("probe.ncs"), enabled && readable, "enabled {enabled}");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
 #[test]
 fn whole_uses_documents_shadowing_addin() {
     let root = temp_dir("shadow");
@@ -1102,7 +1131,9 @@ fn proof_addin_version_gates_resource_mounts() {
     write(&game.join("modules/single player/data/quest.ncs"), b"base");
     let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
     assert!(!index.talk_table_stems().iter().any(|s| s.starts_with("future")));
-    assert!(!index.whole("future"));
+    // The record is disabled, which keeps its folders unmounted; its files are all readable all the same.
+    assert!(!index.addins()[0].enabled);
+    assert!(index.whole("future"));
     let found = index.read("quest.ncs").unwrap();
     fs::remove_dir_all(root).unwrap();
     assert_eq!(String::from_utf8(found).unwrap(), "base");
@@ -1271,4 +1302,379 @@ fn userdocs_add_ins_mount_through_the_managers_own_checks() {
     fs::remove_dir_all(game).unwrap();
     assert_eq!(kept, [("good", true), ("later", false)]);
     assert_eq!(mounted, [true, false, false]);
+}
+
+#[test]
+fn offers_walk_documents_shadow_per_mount_and_filter_subfolders_vo_textures_and_campaign() {
+    let root = temp_dir("offers_full");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    let offers_xml = br#"<OfferList>
+        <OfferItem UID="DAO_O_MAIN" Priority="100" Presentation="1">
+            <Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+        </OfferItem>
+        <OfferItem UID="DAO_O_OTHER" ExtendedModuleUID="other_camp" Priority="200" Presentation="1">
+            <Price>100</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+        </OfferItem>
+        <OfferItem UID="DAO_O_FUTURE" ExtendedModuleUID="Single Player" Priority="300" Presentation="1">
+            <Price>0</Price><Type>1</Type><GameVersion>99.0</GameVersion>
+        </OfferItem>
+        <OfferItem UID="DAO_O_BAD" ExtendedModuleUID="Single Player" Priority="400" Presentation="1">
+            <Type>1</Type>
+        </OfferItem>
+    </OfferList>"#;
+    write(&docs.join("Settings/offers.xml"), offers_xml);
+
+    // Documents/Offers is walked and shadows Game/Offers per mount.
+    write(&docs.join("Offers/dao_o_main/module/data/only_docs.gda"), b"docs_mod");
+    write(&docs.join("Offers/dao_o_main/core/override/win.gda"), b"docs_ovr");
+    write(&game.join("Offers/dao_o_main/core/override/shadowed.gda"), b"game_ovr");
+    write(&game.join("Offers/dao_o_main/core/data/game_data.gda"), b"game_data");
+    // Offer core/ root mounts non-recursively; data_tools/arttools.erf and module/textures/ are excluded. The
+    // profile's core/ holds only a folder, so taken alone it opens no source (DirectorySource::Scan 0x004CF690
+    // answers false) and the install's core/ root is the one mounted.
+    write(&game.join("Offers/dao_o_main/core/core_root.dds"), b"core_root");
+    write(
+        &game.join("Offers/dao_o_main/core/data_tools/arttools.erf"),
+        &make_erf(erf::Version::V20, 0, &[("art_tool.gda", b"tool")]),
+    );
+    write(
+        &game.join("Offers/dao_o_main/module/textures/high/mod_tex.dds"),
+        b"mod_tex",
+    );
+    // VO filtering stops ru-ru from overriding en-us.
+    write(&game.join("Offers/dao_o_main/module/audio/vo/en-us/vo/levi.fsb"), b"en");
+    write(&game.join("Offers/dao_o_main/module/audio/vo/ru-ru/vo/levi.fsb"), b"ru");
+    // core/textures/<q> and patch_<q> mount at 199_997, with patch_high winning over high.
+    write(&game.join("Offers/dao_o_main/core/textures/high/armor.dds"), b"high");
+    write(
+        &game.join("Offers/dao_o_main/core/textures/patch_high/armor.dds"),
+        b"patch_high",
+    );
+    write(
+        &game.join("Offers/dao_o_main/core/textures/medium/med_only.dds"),
+        b"med",
+    );
+    // Offer extending another campaign: core mounts everywhere, module only for that campaign.
+    write(&game.join("Offers/dao_o_other/core/data/other_core.gda"), b"other_core");
+    write(&game.join("Offers/dao_o_other/module/data/other_mod.gda"), b"other_mod");
+    // Incompatible offer: root icon mounts per LoadOffers before CheckGameVersion, core/module do not.
+    write(&game.join("Offers/dao_o_future/future_icon.dds"), b"icon");
+    write(&game.join("Offers/dao_o_future/core/data/future.gda"), b"future");
+    // Incomplete offer (no <Price>): nothing mounts.
+    write(&game.join("Offers/dao_o_bad/core/data/bad.gda"), b"bad");
+
+    let sp = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(sp.read("only_docs.gda").unwrap(), b"docs_mod");
+    assert_eq!(sp.read("win.gda").unwrap(), b"docs_ovr");
+    assert!(!sp.has("shadowed.gda"));
+    assert_eq!(sp.read("game_data.gda").unwrap(), b"game_data");
+    assert_eq!(sp.read("core_root.dds").unwrap(), b"core_root");
+    assert!(!sp.has("art_tool.gda"));
+    assert!(!sp.has("mod_tex.dds"));
+    assert_eq!(sp.read("levi.fsb").unwrap(), b"en");
+    assert_eq!(sp.read("armor.dds").unwrap(), b"patch_high");
+    assert!(!sp.has("med_only.dds"));
+    assert_eq!(sp.read("other_core.gda").unwrap(), b"other_core");
+    assert!(!sp.has("other_mod.gda"));
+    assert_eq!(sp.read("future_icon.dds").unwrap(), b"icon");
+    assert!(!sp.has("future.gda"));
+    assert!(!sp.has("bad.gda"));
+
+    let other = InstallIndex::build_with_options(
+        &game,
+        Some(&docs),
+        Options {
+            campaign: "other_camp".into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(other.read("other_mod.gda").unwrap(), b"other_mod");
+    assert!(!other.has("only_docs.gda"));
+
+    // Non-<OfferList> root is rejected by OfferManager::LoadOffers (0x004A3D40).
+    write(
+        &docs.join("Settings/offers.xml"),
+        br#"<Other>
+            <OfferItem UID="DAO_O_MAIN" Priority="100" Presentation="1"><Price>0</Price><Type>1</Type></OfferItem>
+        </Other>"#,
+    );
+    let rejected = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert!(!rejected.has("game_data.gda"));
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn addin_core_mounts_patch_textures_and_rejects_core_root_and_module_textures() {
+    let root = temp_dir("addin_textures");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="dlc_tex" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    write(&game.join("Addins/dlc_tex/core/textures/high/shield.dds"), b"high");
+    write(
+        &game.join("Addins/dlc_tex/core/textures/patch_high/shield.dds"),
+        b"patch_high",
+    );
+    write(
+        &game.join("Addins/dlc_tex/core/textures/patch_high/only_patch.dds"),
+        b"patch_only",
+    );
+    write(&game.join("Addins/dlc_tex/core/textures/medium/med_only.dds"), b"med");
+    write(&game.join("Addins/dlc_tex/core/stray_core_root.dds"), b"core_root");
+    write(
+        &game.join("Addins/dlc_tex/module/textures/high/stray_mod_tex.dds"),
+        b"mod_tex",
+    );
+    write(&game.join("Addins/dlc_tex/module/dlc_tex.cif"), b"cif");
+
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(index.read("shield.dds").unwrap(), b"patch_high");
+    assert_eq!(index.read("only_patch.dds").unwrap(), b"patch_only");
+    assert!(!index.has("med_only.dds"));
+    assert!(!index.has("stray_core_root.dds"));
+    assert!(!index.has("stray_mod_tex.dds"));
+    assert_eq!(index.read("dlc_tex.cif").unwrap(), b"cif");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn standalone_campaign_addin_checks_type_2_uses_module_priority_and_shadows_from_documents() {
+    let root = temp_dir("standalone_type2");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="camp_dlc" ModuleName="NonEmptyLegacy" Priority="100" Enabled="1" Format="1">
+                <Type>2</Type>
+            </AddInItem>
+            <AddInItem UID="ext_dlc" ExtendedModuleUID="camp_dlc" Priority="200" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+            <AddInItem UID="not_camp" ExtendedModuleUID="" Priority="300" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    write(&game.join("Addins/camp_dlc/module/data/camp.gda"), b"game_camp");
+    write(&game.join("Addins/camp_dlc/module/data/shared.gda"), b"camp_shared");
+    write(&game.join("Addins/ext_dlc/module/data/shared.gda"), b"ext_shared");
+    write(&game.join("Addins/not_camp/module/data/nope.gda"), b"type1");
+    write(&game.join("packages/core/data/camp.gda"), b"core_camp");
+    write(&game.join("modules/camp_dlc/data/shadowed_mod.gda"), b"from_modules");
+
+    let opts = |campaign: &str| Options {
+        campaign: campaign.into(),
+        ..Options::default()
+    };
+
+    // Type 2 mounts at 50000..=50008 even with non-empty ModuleName: beats core (100005), yields to ext_dlc (19000),
+    // and suppresses `modules/camp_dlc`.
+    let camp = InstallIndex::build_with_options(&game, Some(&docs), opts("camp_dlc")).unwrap();
+    assert_eq!(camp.read("camp.gda").unwrap(), b"game_camp");
+    assert_eq!(camp.read("shared.gda").unwrap(), b"ext_shared");
+    assert!(!camp.has("shadowed_mod.gda"));
+
+    // Type 1 never mounts as a standalone campaign even with empty ExtendedModuleUID.
+    let not_camp = InstallIndex::build_with_options(&game, Some(&docs), opts("not_camp")).unwrap();
+    assert!(!not_camp.has("nope.gda"));
+
+    // Whole-folder Documents shadowing per FindAddInFolder (0x005F0A90) + BuildModulePath (0x005D4550):
+    // once Documents/AddIns/camp_dlc has files, only Documents's module/ mounts (still at 50000..=50008, behind
+    // ext_dlc at 19000), and Game/Addins/camp_dlc/module/ is excluded, so its `camp.gda` gives way to core's.
+    write(&docs.join("AddIns/camp_dlc/module/data/user_camp.gda"), b"docs_camp");
+    write(&docs.join("AddIns/camp_dlc/module/data/shared.gda"), b"docs_shared");
+    let shadowed = InstallIndex::build_with_options(&game, Some(&docs), opts("camp_dlc")).unwrap();
+    assert_eq!(shadowed.read("user_camp.gda").unwrap(), b"docs_camp");
+    assert_eq!(shadowed.read("camp.gda").unwrap(), b"core_camp");
+    assert_eq!(shadowed.read("shared.gda").unwrap(), b"ext_shared");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn talk_table_stems_strip_spaces_from_addins_offers_and_packages() {
+    let root = temp_dir("tlk_spaces");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="My Add In" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+    write(
+        &docs.join("Settings/offers.xml"),
+        br#"<OfferList>
+            <OfferItem UID="My Offer" ExtendedModuleUID="Single Player" Priority="100" Presentation="1">
+                <Price>0</Price><Type>1</Type><GameVersion>1.0</GameVersion>
+            </OfferItem>
+            <OfferItem UID="Future Offer" ExtendedModuleUID="Single Player" Priority="200" Presentation="1">
+                <Price>0</Price><Type>1</Type><GameVersion>99.0</GameVersion>
+            </OfferItem>
+        </OfferList>"#,
+    );
+    write(&game.join("Addins/My Add In/module/data/a.gda"), b"a");
+    write(&game.join("packages/Core Pack 1/data/p.gda"), b"p");
+
+    let mut w = paragon_formats::gff4_writer::Writer::new("CIF ", "V0.1");
+    let root_s = w.root(
+        "CIF ",
+        &[paragon_formats::gff4_writer::FieldSpec::typed(
+            17_124,
+            paragon_formats::gff4::Type::String,
+            paragon_formats::gff4::LIST,
+        )],
+    );
+    w.strings(root_s, 17_124, &["Core Pack 1"]);
+    write(&game.join("modules/single player/singleplayer.cif"), &w.save());
+
+    let sp = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(
+        sp.talk_table_stems(),
+        [
+            "core",
+            "myaddin_c",
+            "myoffer_c",
+            "corepack1",
+            "myaddin",
+            "myoffer",
+            "singleplayer",
+        ]
+    );
+
+    let other = InstallIndex::build_with_options(
+        &game,
+        Some(&docs),
+        Options {
+            campaign: "Other Camp".into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let fallback = other.fallback_talk_table_stems();
+    assert!(fallback.contains(&"myaddin".to_owned()), "{fallback:?}");
+    assert!(fallback.contains(&"myoffer".to_owned()), "{fallback:?}");
+    assert!(fallback.contains(&"corepack1".to_owned()), "{fallback:?}");
+    assert!(!fallback.contains(&"futureoffer".to_owned()), "{fallback:?}");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn level_rim_priority_ranks_by_numeric_priority_against_regular_sources() {
+    let game = temp_dir("level_rim_prio");
+    write(&game.join("packages/core/data/wolf.utc"), b"core_wolf");
+    write(&game.join("packages/core/override/override_wolf.utc"), b"override_wolf");
+    write(
+        &game.join("packages/core/data/summonwolf.rim"),
+        &make_erf(
+            erf::Version::V20,
+            0,
+            &[("wolf.utc", b"rim_wolf"), ("override_wolf.utc", b"rim_override_wolf")],
+        ),
+    );
+    write(
+        &game.join("packages/core/data/base.erf"),
+        &make_erf(erf::Version::V20, 0, &[("face.dds", b"erf_face")]),
+    );
+    write(
+        &game.join("packages/core/data/chargen.rim"),
+        &make_erf(
+            erf::Version::V20,
+            0,
+            &[("face.dds", b"rim_face"), ("loose_face.dds", b"rim_loose")],
+        ),
+    );
+    write(&game.join("packages/core/data/loose_face.dds"), b"loose_face");
+
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    // summonwolf.rim (prio 80) beats core/data (100005), yields to override (1).
+    assert_eq!(index.read("wolf.utc").unwrap(), b"rim_wolf");
+    assert_eq!(index.read("override_wolf.utc").unwrap(), b"override_wolf");
+    // chargen.rim (100005, Kind::Rim) beats base.erf (100005, Kind::Erf), yields to loose folder (Kind::FolderRanked).
+    assert_eq!(index.read("face.dds").unwrap(), b"rim_face");
+    assert_eq!(index.read("loose_face.dds").unwrap(), b"loose_face");
+
+    fs::remove_dir_all(game).unwrap();
+}
+
+#[test]
+fn core_skip_names_non_recursive_archives_module_env_and_backslash_source_order() {
+    let root = temp_dir("a26_12");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList>
+            <AddInItem UID="dlc" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+                <Type>1</Type>
+            </AddInItem>
+        </AddInsList>"#,
+    );
+
+    // g_resourceSourceSkipNames ("toolset", "resmetrics") applies only to direct children of core skip roots.
+    write(
+        &game.join("packages/core/data/resmetrics.erf"),
+        &make_erf(erf::Version::V20, 0, &[("skipped_metrics.gda", b"skip")]),
+    );
+    write(&game.join("packages/core/data/toolset/skipped_tool.gda"), b"skip");
+    write(&game.join("packages/core/data/sub/toolset/nested_ok.gda"), b"nested");
+    write(
+        &game.join("packages/core/override/resmetrics.erf"),
+        &make_erf(erf::Version::V20, 0, &[("ovr_metrics.gda", b"ovr")]),
+    );
+    write(
+        &game.join("Addins/dlc/core/data/resmetrics.erf"),
+        &make_erf(erf::Version::V20, 0, &[("dlc_metrics.gda", b"dlc")]),
+    );
+
+    // Archives inside non-recursive folders are skipped by DirectorySource::Scan (0x004CF690).
+    let stray_erf = make_erf(erf::Version::V20, 0, &[("non_rec.gda", b"nope")]);
+    write(&game.join("packages/core/env/stray.erf"), &stray_erf);
+    write(&game.join("modules/single player/stray.erf"), &stray_erf);
+    write(&game.join("Addins/dlc/stray.erf"), &stray_erf);
+    write(&game.join("Addins/dlc/module/stray.erf"), &stray_erf);
+
+    // Base::Game module/env/ is not mounted by LoadModuleResources (0x005FCE80).
+    write(&game.join("modules/single player/env/mod_env.gda"), b"unused");
+
+    // DirectorySource::GetSortRank (0x004CF1B0): non-recursive module/ (rank 0) beats recursive module/data/ (rank 1)
+    // at identical priority `base`.
+    write(&game.join("Addins/dlc/module/rank_tie.gda"), b"non_recursive");
+    write(&game.join("Addins/dlc/module/data/rank_tie.gda"), b"recursive");
+
+    // Trailing `\` UTF-16 tie-breaking: `...\a\` ('\' = 0x5C) sorts after `...\a-b\` ('-' = 0x2D), so `a/` wins.
+    write(&game.join("packages/core/override/a/slash_tie.gda"), b"a");
+    write(&game.join("packages/core/override/a-b/slash_tie.gda"), b"a_dash_b");
+
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert!(!index.has("skipped_metrics.gda"));
+    assert!(!index.has("skipped_tool.gda"));
+    assert_eq!(index.read("nested_ok.gda").unwrap(), b"nested");
+    assert_eq!(index.read("ovr_metrics.gda").unwrap(), b"ovr");
+    assert_eq!(index.read("dlc_metrics.gda").unwrap(), b"dlc");
+    assert!(!index.has("non_rec.gda"));
+    assert!(!index.has("mod_env.gda"));
+    assert_eq!(index.read("rank_tie.gda").unwrap(), b"non_recursive");
+    assert_eq!(index.read("slash_tie.gda").unwrap(), b"a");
+
+    fs::remove_dir_all(root).unwrap();
 }

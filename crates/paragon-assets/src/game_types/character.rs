@@ -13,7 +13,9 @@ const ANIMATIONS: i32 = 0;
 const APPEARANCES: i32 = 2;
 const ITEMS: i32 = 6;
 
-const TREE_SLOTS: usize = 7;
+/// The apr_base tree columns a creature's own rows are found in ([`tree_columns`]): the seven `BuildModel`
+/// (0x006BDC70) loads less its `OverrideTree`.
+const TREE_SLOTS: usize = 6;
 
 /// The animation trees read of one install, kept on it ([`Index::kept`]): each by its file's name in lower case, none
 /// where there is none or it is no tree.
@@ -106,8 +108,37 @@ fn play_clip_of<'t>(
     }
 }
 
-/// The trees of an appearance's row as a creature plays from them, in the order they are looked in (provisional, as
-/// the shim had it), the combat trees first where `combat`; a female's own tree in place of one where there is one.
+/// The apr_base columns whose trees a creature's own rows are found in, in the order they are looked in (provisional,
+/// as the shim had it), the combat trees first where `combat`. The row's seventh tree column, `OverrideTree`, is not
+/// among them: `BuildModel` (0x006BDC70) loads it marked as an override tree (`LoadAppearanceTree` 0x006A1470 adds it
+/// with flags 0x1F, `AnimBase::AddTree` 0x00A61B10 keeping bit 4), and `AnimBase::FindTreeNameForClip` (0x00A5E730)
+/// passes over a tree so marked when it finds a row's clip. It is the tree the creature lends the one it holds in a
+/// sync animation (`GetSyncTreeName` 0x006A51C0, an ogre's `*_humovr.anb` of humanoid clips), read by its name where
+/// it is lent.
+const fn tree_columns(combat: bool) -> [&'static str; TREE_SLOTS] {
+    if combat {
+        [
+            "CombatModelTree",
+            "CombatMoveTree",
+            "ModelTree",
+            "MovementTree",
+            "OverlayTree",
+            "AmbientOverride",
+        ]
+    } else {
+        [
+            "AmbientOverride",
+            "ModelTree",
+            "MovementTree",
+            "OverlayTree",
+            "CombatModelTree",
+            "CombatMoveTree",
+        ]
+    }
+}
+
+/// The trees of an appearance's row as a creature plays from them ([`tree_columns`]); a female's own tree in place of
+/// one where there is one.
 fn anim_trees_of(
     index: &Index,
     appearances: &m2da::Merged,
@@ -115,29 +146,10 @@ fn anim_trees_of(
     gender: i32,
     combat: bool,
 ) -> [Option<Arc<anb::Tree>>; TREE_SLOTS] {
-    const EXPLORING: [&str; TREE_SLOTS] = [
-        "OverrideTree",
-        "AmbientOverride",
-        "ModelTree",
-        "MovementTree",
-        "OverlayTree",
-        "CombatModelTree",
-        "CombatMoveTree",
-    ];
-    const FIGHTING: [&str; TREE_SLOTS] = [
-        "OverrideTree",
-        "CombatModelTree",
-        "CombatMoveTree",
-        "ModelTree",
-        "MovementTree",
-        "OverlayTree",
-        "AmbientOverride",
-    ];
     let Some(row) = taken(appearances, i64::from(appearance)) else {
         return Default::default();
     };
-    let columns = if combat { FIGHTING } else { EXPLORING };
-    columns.map(|column| {
+    tree_columns(combat).map(|column| {
         let Some(gda::Cell::Text(name)) = cell_of(appearances, row, column) else {
             return None;
         };
@@ -631,6 +643,16 @@ impl Resolved {
 mod tests {
     use super::*;
 
+    /// The apr_base tree columns `BuildModel` (0x006BDC70) loads as a creature's own, in its order of loading.
+    const PLAYED_FROM: [&str; TREE_SLOTS] = [
+        "ModelTree",
+        "AmbientOverride",
+        "MovementTree",
+        "CombatModelTree",
+        "CombatMoveTree",
+        "OverlayTree",
+    ];
+
     #[test]
     fn a_failed_chest_worksheet_reaches_the_resolver() {
         let Some(game) = std::env::var_os("PARAGON_GAME") else {
@@ -646,6 +668,81 @@ mod tests {
 
         assert!(index.remove_virtual_file("issue-525", &file));
         assert_eq!(Resolved::resolve(&index, &alistair).unwrap().body[0], "hm_arm_medd");
+    }
+
+    /// When a creature's own row is looked up, its appearance's `OverrideTree` shall not be among the trees searched,
+    /// exploring or fighting, and each of the appearance's six other tree columns shall be. [BuildModel 0x006BDC70
+    /// loads column 0xD56E6E09 as an override tree; AnimBase::FindTreeNameForClip 0x00A5E730 skips `isOverrideTree`]
+    #[test]
+    fn a_creatures_own_rows_are_never_found_in_its_override_tree() {
+        for combat in [false, true] {
+            let columns = tree_columns(combat);
+            assert!(!columns.contains(&"OverrideTree"), "combat {combat}");
+            for column in PLAYED_FROM {
+                assert_eq!(
+                    columns.iter().filter(|&&c| c == column).count(),
+                    1,
+                    "{column}, combat {combat}"
+                );
+            }
+        }
+        // The combat trees lead only where the creature fights.
+        assert_eq!(tree_columns(true)[0], "CombatModelTree");
+        assert_ne!(tree_columns(false)[0], "CombatModelTree");
+    }
+
+    /// When a creature whose appearance names an `OverrideTree` is asked for a row of its own, the install shall never
+    /// answer with the clip that tree alone gives the row, exploring or fighting. [AnimBase::FindTreeNameForClip
+    /// 0x00A5E730; the tree is the one lent to a sync animation's other creature, GetSyncTreeName 0x006A51C0]
+    #[test]
+    fn an_installs_creature_never_plays_a_clip_only_its_override_tree_gives_a_row() {
+        let Some(game) = std::env::var_os("PARAGON_GAME") else {
+            return;
+        };
+        let cache = std::env::temp_dir().join("paragon-index");
+        let index = Index::build(std::path::Path::new(&game), None, Some(&cache)).unwrap();
+        let tables = super::super::Tables::of(&index);
+        let appearances = tables.worksheet(&index, APPEARANCES).unwrap();
+        let animations = tables.worksheet(&index, ANIMATIONS).unwrap();
+        let mut checked = 0;
+        for appearance in appearances.rows().iter().map(|row| row.id) {
+            let tree_of = |column: &str| {
+                let name = merged_text(appearances, i64::from(appearance), column);
+                if name.is_empty() {
+                    return None;
+                }
+                tree_named(&index, &name)
+            };
+            let Some(lent) = tree_of("OverrideTree") else {
+                continue;
+            };
+            let own: Vec<_> = PLAYED_FROM.into_iter().filter_map(tree_of).collect();
+            for row in animations.rows().iter().map(|row| row.id) {
+                let name = merged_text(animations, i64::from(row), "AnimName");
+                let Some(lent_file) = lent.find(&name).and_then(clip_file) else {
+                    continue;
+                };
+                let an_own_tree_gives_it = own
+                    .iter()
+                    .filter_map(|tree| tree.find(&name).and_then(clip_file))
+                    .any(|file| file == lent_file);
+                if an_own_tree_gives_it {
+                    continue;
+                }
+                for combat in [false, true] {
+                    assert_ne!(
+                        index.anim_clip_of(appearance, 1, row, combat, true),
+                        Some(lent_file.clone()),
+                        "appearance {appearance} row {row} combat {combat}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 0,
+            "the install has creatures whose override tree has clips of its own"
+        );
     }
 
     #[test]

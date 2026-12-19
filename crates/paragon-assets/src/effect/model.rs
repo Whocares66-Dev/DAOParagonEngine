@@ -39,6 +39,12 @@ pub struct EffectItem {
     pub crust_hook: Option<u8>,
     pub exports: Vec<EffectExport>,
     pub emitter: Option<Emitter>,
+    /// `MMHEmitterIsPhysicsObjectSpawnEmitter`: `Object::BindEmittersToPhysics` (0x0054DD80) only binds
+    /// [`Self::emitter_attachments`] when this flag is set.
+    pub is_physics_object_spawn_emitter: bool,
+    /// Every `emat` physics-bind rule from the emitter's `emas` list (`ReadEmitterAttachments` 0x0058E8F0):
+    /// kinds 1 (all shapes), 2 (by node `name`), 3 (by shape `name`), and 4 (followed actor).
+    pub emitter_attachments: Vec<fmt_effect::Attachment>,
     pub light: Option<EffectLight>,
 }
 
@@ -119,7 +125,15 @@ fn item_of(item: fmt_effect::Item) -> EffectItem {
             parameter: e.variable_type,
         })
         .collect();
-    let emitter = item.emitter.map(emitter_of);
+    let (is_physics_object_spawn_emitter, emitter_attachments, emitter) = match item.emitter {
+        Some(mut e) => {
+            let spawn = e.is_physics_object_spawn_emitter;
+            let attachments = std::mem::take(&mut e.attachments);
+            let converted = emitter_of(e, spawn, &attachments);
+            (spawn, attachments, Some(converted))
+        }
+        None => (false, Vec::new(), None),
+    };
     let light = item.light.map(|l| EffectLight {
         colour: l.colour,
         radius: l.radius,
@@ -139,20 +153,29 @@ fn item_of(item: fmt_effect::Item) -> EffectItem {
         crust_hook: item.node.crust_hook,
         exports,
         emitter,
+        is_physics_object_spawn_emitter,
+        emitter_attachments,
         light,
     }
 }
 
-fn emitter_of(e: fmt_effect::Emitter) -> Emitter {
-    let attachment = e
-        .attachments
-        .into_iter()
-        .find(|a| a.kind == 1 || a.kind == 4)
-        .map(|a| Attachment {
-            kind: a.kind,
-            surface: a.spawn_on_surface,
-            use_normal: a.use_normal_for_velocity,
-        });
+fn emitter_of(
+    e: fmt_effect::Emitter,
+    is_physics_object_spawn_emitter: bool,
+    attachments: &[fmt_effect::Attachment],
+) -> Emitter {
+    let attachment = is_physics_object_spawn_emitter
+        .then(|| {
+            attachments
+                .iter()
+                .find(|a| a.kind == 1 || a.kind == 4)
+                .map(|a| Attachment {
+                    kind: a.kind,
+                    surface: a.spawn_on_surface,
+                    use_normal: a.use_normal_for_velocity,
+                })
+        })
+        .flatten();
     let splat_width = e.splat.as_ref().map_or(0.0, |s| s.width);
     let splat = e.splat.map(|s| Splat {
         material: s.material,
@@ -244,5 +267,62 @@ fn emitter_of(e: fmt_effect::Emitter) -> Emitter {
         mesh_particle_model: e.mesh_particle_model,
         user_param_name: e.user_param_name,
         target_name: e.target_name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(kind: u32, name: &str, surface: bool, use_normal: bool) -> fmt_effect::Attachment {
+        fmt_effect::Attachment {
+            kind,
+            name: name.to_owned(),
+            spawn_on_surface: surface,
+            use_normal_for_velocity: use_normal,
+        }
+    }
+
+    #[test]
+    fn item_of_gates_emitter_attachment_on_physics_spawn_flag_and_keeps_all_rules() {
+        let rules = vec![
+            rule(2, "HeadBone", true, false),
+            rule(3, "BladeShape", false, true),
+            rule(1, "", true, true),
+            rule(4, "", false, false),
+        ];
+
+        // Flag false: `BindEmittersToPhysics` (0x0054DD80) skips the emitter even with `emat` rules present.
+        let disabled = item_of(fmt_effect::Item {
+            emitter: Some(fmt_effect::Emitter {
+                is_physics_object_spawn_emitter: false,
+                attachments: rules.clone(),
+                ..fmt_effect::Emitter::default()
+            }),
+            ..fmt_effect::Item::default()
+        });
+        assert!(!disabled.is_physics_object_spawn_emitter);
+        assert_eq!(disabled.emitter_attachments, rules);
+        assert_eq!(disabled.emitter.as_ref().unwrap().attachment, None);
+
+        // Flag true: `emitter.attachment` keeps the first kind 1/4 rule while `emitter_attachments` keeps every rule.
+        let enabled = item_of(fmt_effect::Item {
+            emitter: Some(fmt_effect::Emitter {
+                is_physics_object_spawn_emitter: true,
+                attachments: rules.clone(),
+                ..fmt_effect::Emitter::default()
+            }),
+            ..fmt_effect::Item::default()
+        });
+        assert!(enabled.is_physics_object_spawn_emitter);
+        assert_eq!(enabled.emitter_attachments, rules);
+        assert_eq!(
+            enabled.emitter.as_ref().unwrap().attachment,
+            Some(Attachment {
+                kind: 1,
+                surface: true,
+                use_normal: true,
+            })
+        );
     }
 }

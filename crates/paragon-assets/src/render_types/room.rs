@@ -90,7 +90,10 @@ pub struct PlacedTree {
     pub draw_distance: i32,
 }
 
-/// A room's definition (`.rml`): its place, what it sees and opens onto, and its placed models and trees.
+pub use fmt_room::EnvFog;
+
+/// A room's definition (`.rml`): its place, what it sees and opens onto, its fog and dynamic shadow, and its placed
+/// models and trees.
 pub struct Room(fmt_room::Room);
 
 impl Room {
@@ -106,9 +109,25 @@ impl Room {
         (self.0.at, self.0.turn)
     }
 
-    /// The room's bounding-box centre (`0xc5d` / 3165, `ReadRmlHeader`).
-    pub fn bounds_center(&self) -> [f32; 3] {
-        self.0.bounds_center
+    /// The room's fog: EnvFogColor (3165), EnvFogMinDistance (3169), EnvFogMaxDistance (3166) and EnvFogMaxIntensity
+    /// (3167), which `CRoom::LoadRml` (0x005D3750) takes only where EnvFogEnabled (3168) is not 0; none for a room with
+    /// its fog off. 3165 is the fog's colour and no place: a room's file holds no centre of its bounds, which the
+    /// exe takes from the level layout's room (EnvRoomLowerLeftPoint and EnvRoomUpperRightPoint, halved).
+    pub fn fog(&self) -> Option<EnvFog> {
+        self.0.fog
+    }
+
+    /// EnvRoomDynShadowEnabled (3055): whether the room takes the dynamic shadow, a signed byte above 0; on for a room
+    /// whose file gives none (`CRoom::LoadRml` 0x005D3750 reads it with a default of 1).
+    pub fn dynamic_shadow_enabled(&self) -> bool {
+        self.0.dynamic_shadow_enabled
+    }
+
+    /// The way the room's dynamic shadow falls, x, y, z, w: DynamicShadowVectorGame (3107) where the file has the
+    /// field, (0, 0, -1, 1) for one unset; else EnvRoomDynShadowDirection (3054) with a w of 0, (0, 0, -1, 0) for a room
+    /// with neither (`CRoom::LoadRml` 0x005D3750).
+    pub fn dynamic_shadow_direction(&self) -> [f32; 4] {
+        self.0.dynamic_shadow_direction
     }
 
     /// The numbers of the rooms seen from this one.
@@ -244,5 +263,91 @@ impl Layout {
                 })
                 .collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, StructAt, Writer};
+
+    const MODELS: u32 = 3050;
+    const DYN_SHADOW_ENABLED: u32 = 3055;
+    const MODEL_FILE: u32 = 3063;
+    const DYN_SHADOW_VECTOR_GAME: u32 = 3107;
+    const FOG_COLOR: u32 = 3165;
+    const FOG_MAX_DISTANCE: u32 = 3166;
+    const FOG_MAX_INTENSITY: u32 = 3167;
+    const FOG_ENABLED: u32 = 3168;
+    const FOG_MIN_DISTANCE: u32 = 3169;
+
+    /// A room's file with no models, its top struct having these fields besides the model list, filled by `fill`.
+    fn room_with(fields: &[FieldSpec], fill: impl FnOnce(&mut Writer, StructAt)) -> Room {
+        let mut w = Writer::new("RML ", "V4.0");
+        let model = w.add_template("MODL", &[FieldSpec::scalar(MODEL_FILE, Type::String)]);
+        let mut top = vec![FieldSpec::of_struct(MODELS, model, LIST)];
+        top.extend_from_slice(fields);
+        let root = w.root("ROOM", &top);
+        fill(&mut w, root);
+        Room::parse(&w.save()).expect("a room")
+    }
+
+    /// `CRoom::LoadRml` (0x005D3750) shall take a room's fog from EnvFogColor (3165), EnvFogMinDistance (3169),
+    /// EnvFogMaxDistance (3166) and EnvFogMaxIntensity (3167) where EnvFogEnabled (3168) is not 0, its dynamic shadow
+    /// off for an EnvRoomDynShadowEnabled (3055) of 0, and the shadow's way from DynamicShadowVectorGame (3107).
+    #[test]
+    fn load_rml_0x005d3750_gives_a_room_its_fog_and_its_dynamic_shadow() {
+        let room = room_with(
+            &[
+                FieldSpec::scalar(DYN_SHADOW_ENABLED, Type::S8),
+                FieldSpec::scalar(DYN_SHADOW_VECTOR_GAME, Type::Vector4),
+                FieldSpec::scalar(FOG_COLOR, Type::Vector3),
+                FieldSpec::scalar(FOG_MAX_DISTANCE, Type::F32),
+                FieldSpec::scalar(FOG_MAX_INTENSITY, Type::F32),
+                FieldSpec::scalar(FOG_ENABLED, Type::U8),
+                FieldSpec::scalar(FOG_MIN_DISTANCE, Type::F32),
+            ],
+            |w, root| {
+                w.u8(root, DYN_SHADOW_ENABLED, 0);
+                w.vector4(root, DYN_SHADOW_VECTOR_GAME, [0.5, -0.5, -0.7, 1.0]);
+                w.vector3(root, FOG_COLOR, [0.25, 0.05, 0.58]);
+                w.f32(root, FOG_MAX_DISTANCE, 45.0);
+                w.f32(root, FOG_MAX_INTENSITY, 0.85);
+                w.u8(root, FOG_ENABLED, 1);
+                w.f32(root, FOG_MIN_DISTANCE, 5.0);
+            },
+        );
+        assert_eq!(
+            room.fog(),
+            Some(EnvFog {
+                color: [0.25, 0.05, 0.58],
+                min_distance: 5.0,
+                max_distance: 45.0,
+                max_intensity: 0.85,
+            })
+        );
+        assert!(!room.dynamic_shadow_enabled());
+        assert_eq!(room.dynamic_shadow_direction(), [0.5, -0.5, -0.7, 1.0]);
+    }
+
+    /// A room whose EnvFogEnabled (3168) is 0 shall have no fog whatever its EnvFogColor (3165), and a room with no
+    /// dynamic shadow fields shall take the shadow, falling straight down with a w of 0 (`CRoom::LoadRml` 0x005D3750:
+    /// the enabled byte's default of 1, EnvRoomDynShadowDirection's default of -z).
+    #[test]
+    fn load_rml_0x005d3750_leaves_a_room_with_its_fog_off_no_fog_and_the_default_shadow() {
+        let room = room_with(
+            &[
+                FieldSpec::scalar(FOG_COLOR, Type::Vector3),
+                FieldSpec::scalar(FOG_ENABLED, Type::U8),
+            ],
+            |w, root| {
+                w.vector3(root, FOG_COLOR, [0.25, 0.05, 0.58]);
+                w.u8(root, FOG_ENABLED, 0);
+            },
+        );
+        assert_eq!(room.fog(), None);
+        assert!(room.dynamic_shadow_enabled());
+        assert_eq!(room.dynamic_shadow_direction(), [0.0, 0.0, -1.0, 0.0]);
     }
 }

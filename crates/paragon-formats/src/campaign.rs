@@ -15,8 +15,10 @@
 //! |---|---|---|
 //! | 3290 | struct | the tree of areas: a node (3293 its tag, String; 3294 its area's resref, String, empty for a group; 3292 its children, a list of nodes) |
 //! | 17000 | list of VARS | the module's script variables: 17001 the name (String), 17002 the kind (U8), 17003 the value (generic) |
+//! | 17100 | String | the area list a new game's area is in (CampaignCIFEntryAreaList) |
 //! | 17101 | String | the area a new game starts in |
 //! | 17104 | String | the module's script |
+//! | 17105 | String | the module's client script (CampaignCIFEntryClientScript) |
 //! | 17124 | list of String | the packages it lists; most files list none |
 //!
 //! # The variables
@@ -39,10 +41,12 @@ const VARIABLES: u32 = 17000;
 const VARIABLE_NAME: u32 = 17001;
 const VARIABLE_KIND: u32 = 17002;
 const VARIABLE_VALUE: u32 = 17003;
+const ENTRY_AREA_LIST: u32 = 17100;
 const ENTRY_AREA: u32 = 17101;
 const ENTRY_POSITION: u32 = 17102;
 const ENTRY_ORIENTATION: u32 = 17103;
 const SCRIPT: u32 = 17104;
+const CLIENT_SCRIPT: u32 = 17105;
 const PACKAGES: u32 = 17124;
 
 /// The file's type (`"CIF "`, without its trailing space).
@@ -68,6 +72,15 @@ const KIND_RESOURCE: u8 = 12;
 pub struct Campaign {
     /// The module's script (17104); empty for an add-in that extends another campaign.
     pub script: String,
+    /// The module's client script (17105, CampaignCIFEntryClientScript), which `CCModule::LoadCampaignCif` (0x00604E30)
+    /// keeps beside the module's script and runs on the controlled creature once the file is read
+    /// (`RunScriptOnControlledCreature`), the campaign's own first and then each extending add-in's; empty where the
+    /// file names none.
+    pub client_script: String,
+    /// The area list the starting area is in (17100, CampaignCIFEntryAreaList): the arrival's area resref in
+    /// `CCModule::LoadCampaignCif` (0x00604E30), which reads it apart from `entry_area` (the arrival's area tag); empty
+    /// where absent.
+    pub entry_area_list: String,
     /// The area a new game starts in (17101); empty for an add-in that extends another campaign.
     pub entry_area: String,
     /// The starting position in `entry_area` (17102, Vector3); none where absent.
@@ -132,6 +145,8 @@ impl Campaign {
         }
         Ok(Self {
             script: text(&root, SCRIPT),
+            client_script: text(&root, CLIENT_SCRIPT),
+            entry_area_list: text(&root, ENTRY_AREA_LIST),
             entry_area: text(&root, ENTRY_AREA),
             entry_position: root.vector3(ENTRY_POSITION),
             entry_orientation: root.vector3(ENTRY_ORIENTATION),
@@ -308,6 +323,41 @@ mod tests {
             (c.script.as_str(), c.entry_area.as_str(), c.packages),
             ("sp_module", "default_start_area", vec!["pkg_a".to_owned()])
         );
+    }
+
+    /// `CCModule::LoadCampaignCif` (0x00604E30) shall read the entry area list (17100) and the entry area (17101) as two
+    /// fields, each as written, and the client script (17105) beside the module's script (17104); a file with neither
+    /// 17100 nor 17105 shall give both empty (`ReadWStringById`'s defaults).
+    #[test]
+    fn load_campaign_cif_0x00604e30_reads_the_entry_area_list_and_the_client_script() {
+        let mut b = Builder::new(*b"CIF ", *b"V0.1");
+        let top_t = b.template(
+            *b"CMPN",
+            &[
+                (ENTRY_AREA_LIST, STRING, 0),
+                (ENTRY_AREA, STRING, 0),
+                (SCRIPT, STRING, 0),
+                (CLIENT_SCRIPT, STRING, 0),
+            ],
+        );
+        let top = b.add(top_t);
+        b.string(top, ENTRY_AREA_LIST, "mod01al_harbour");
+        b.string(top, ENTRY_AREA, "mod100ar_docks");
+        b.string(top, SCRIPT, "mod_module");
+        b.string(top, CLIENT_SCRIPT, "mod_client");
+        let c = Campaign::parse(&b.bytes()).expect("a campaign");
+        assert_eq!(
+            (c.entry_area_list.as_str(), c.entry_area.as_str()),
+            ("mod01al_harbour", "mod100ar_docks")
+        );
+        assert_eq!(
+            (c.script.as_str(), c.client_script.as_str()),
+            ("mod_module", "mod_client")
+        );
+
+        let plain = Campaign::parse(&campaign()).expect("a campaign");
+        assert_eq!(plain.entry_area, "default_start_area");
+        assert_eq!((plain.entry_area_list.as_str(), plain.client_script.as_str()), ("", ""));
     }
 
     /// Every area of the tree shall be given with its node's tag and the tag of the top-level group it is under,

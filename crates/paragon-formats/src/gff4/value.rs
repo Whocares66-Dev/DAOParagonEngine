@@ -59,12 +59,11 @@ impl File<'_> {
         Some(Floats { values, len: count })
     }
 
-    /// The value of a type and flags at a place: a struct where the flags say so, else the type's own reading. None
-    /// for a list (a field's list is read through [`Struct::list`]), for a type the files do not use, and for a value
-    /// out of the bytes.
+    /// The value of a type and flags at a place: a list where [`LIST`] is set, a struct where [`STRUCT`] is set, else
+    /// the type's own reading. None for a type the files do not use, or for a value out of the bytes.
     pub(super) fn value_at(&self, kind: u16, flags: u16, at: usize) -> Option<Value<'_>> {
         if flags & LIST != 0 {
-            return None;
+            return self.list_at(kind, flags, at).map(Value::List);
         }
         if flags & STRUCT != 0 {
             return self.struct_at(kind as usize, at).map(Value::Struct);

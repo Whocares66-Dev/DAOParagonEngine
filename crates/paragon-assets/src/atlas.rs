@@ -3,6 +3,7 @@
 
 use crate::Index;
 use crate::cache::LruCache;
+use paragon_math::parse::wcstol;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -278,10 +279,11 @@ impl Atlases {
     /// A picture a movie loads by name (`img://<name>`): an atlas's, else a texture of the install by its name (the
     /// icons are DDS files in `gui.erf`), else the game's own missing-texture picture (`default_missing.dds`).
     ///
-    /// A `?Width=<w>&Height=<h>` after the name is the engine's loader scaling the picture to that size.
+    /// A `?Width=<w>&Height=<h>` after the name is the engine's loader scaling the picture, each axis where the query
+    /// gives it ([`query_dimensions`]).
     pub fn picture(&mut self, name: &str) -> Option<Image> {
-        let wanted = query_size(name);
         let (picture, _) = self.unsized_picture_with_source(name)?;
+        let wanted = resolved_query_size(name, &picture);
         Some(match wanted {
             Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => picture.scaled(w, h),
             _ => picture,
@@ -312,8 +314,8 @@ impl Atlases {
         registered_stage_size: Option<(u32, u32)>,
         fallback_unregistered_stage_size: Option<(u32, u32)>,
     ) -> Option<(Image, Option<(u32, u32)>)> {
-        let wanted = query_size(name);
         let (picture, from_registered) = self.unsized_picture_with_source(name)?;
+        let wanted = resolved_query_size(name, &picture);
         let stage = wanted.or(if from_registered {
             registered_stage_size
         } else {
@@ -442,14 +444,30 @@ pub fn decode_dds(d: &[u8]) -> Option<Image> {
     })
 }
 
-pub fn query_size(name: &str) -> Option<(u32, u32)> {
-    let size = |key: &str| {
-        name.split(['?', '&'])
-            .find_map(|part| part.strip_prefix(key))
-            .and_then(|n| n.trim_end_matches('/').parse::<f32>().ok())
-            .map(|n| n.round() as u32)
+/// The width and height a picture's name asks for, as `GUI::ScaleformManager::LoadImage` (0x00516A20) reads them. From
+/// the name's first `?` on (one that is not its first character) the exe looks for the literal `?Width=` and the
+/// literal `&Height=`, reads the integer after each (`ECString::WideToLongSigned` 0x004C0950, a `wcstol` that stops at
+/// the first character past the digits) and takes an axis only where its number is above 0. The width is so the
+/// query's first parameter and the height a later one: `?Height=12` and `?Height=12&Width=8` ask for neither.
+pub fn query_dimensions(name: &str) -> (Option<u32>, Option<u32>) {
+    let Some(query) = name.find('?').filter(|&at| at > 0) else {
+        return (None, None);
     };
-    size("Width=").zip(size("Height="))
+    let size = |key: &str| {
+        let after = query + name[query..].find(key)? + key.len();
+        u32::try_from(wcstol(&name[after..])).ok().filter(|&n| n > 0)
+    };
+    (size("?Width="), size("&Height="))
+}
+
+pub fn query_size(name: &str) -> Option<(u32, u32)> {
+    let (w, h) = query_dimensions(name);
+    w.zip(h)
+}
+
+fn resolved_query_size(name: &str, picture: &Image) -> Option<(u32, u32)> {
+    let (w, h) = query_dimensions(name);
+    (w.is_some() || h.is_some()).then(|| (w.unwrap_or(picture.width), h.unwrap_or(picture.height)))
 }
 
 /// Strips Flash `?Width=...&Height=...` query suffixes from a `FILE:` image path and normalizes
@@ -769,6 +787,64 @@ mod tests {
         assert!(index.remove_virtual_file("mod", "atl_shared_sheet.dds"));
         drop(first);
         assert_eq!(second.image("Icon.dds").unwrap().rgba, vec![0x30, 0x20, 0x10, 0xff]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `GUI::ScaleformManager::LoadImage` (0x00516A20): the width is read after the literal `?Width=` and the height
+    /// after the literal `&Height=`, each an integer (`wcstol`) taken where it is above 0, and an axis the query does
+    /// not give stays the picture's own.
+    #[test]
+    fn single_axis_query_overrides_preserve_native_other_axis() {
+        assert_eq!(query_dimensions("icon.dds"), (None, None));
+        assert_eq!(query_dimensions("Width=12.dds"), (None, None));
+        assert_eq!(query_dimensions("icon.dds?Width=64"), (Some(64), None));
+        assert_eq!(query_dimensions("icon.dds?Width=64&Height=0"), (Some(64), None));
+        assert_eq!(query_dimensions("icon.dds?Width=-4&Height=48"), (None, Some(48)));
+        // The height is looked for as `&Height=` and the width as `?Width=`: neither is found the other way round.
+        assert_eq!(query_dimensions("icon.dds?Height=32/"), (None, None));
+        assert_eq!(query_dimensions("icon.dds?Height=32&Width=64"), (None, None));
+        assert_eq!(query_dimensions("icon.dds?Async=1&Height=32/"), (None, Some(32)));
+        // An integer is read as far as its digits go: no fraction, no rounding.
+        assert_eq!(query_dimensions("icon.dds?Width=12.7&Height=7.9"), (Some(12), Some(7)));
+        assert_eq!(query_dimensions("icon.dds?Width=abc&Height="), (None, None));
+        // A `?` that opens the name starts no query.
+        assert_eq!(query_dimensions("?Width=64&Height=32"), (None, None));
+        assert_eq!(query_size("icon.dds?Width=64"), None);
+        assert_eq!(query_size("icon.dds?Width=64&Height=32"), Some((64, 32)));
+
+        let dir = std::env::temp_dir().join(format!("paragon_assets_single_axis_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("packages/core/data")).unwrap();
+
+        let mut dds = vec![0u8; 128];
+        dds[..4].copy_from_slice(b"DDS ");
+        dds[12..16].copy_from_slice(&4u32.to_le_bytes());
+        dds[16..20].copy_from_slice(&8u32.to_le_bytes());
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
+        dds.extend(std::iter::repeat_n(0xffu8, 8 * 4 * 4));
+
+        let index = Arc::new(crate::Index::build(&game, None, None).expect("empty index"));
+        index.add_virtual_file("mod", "rect.dds", dds);
+        let mut atlases = Atlases::new(index);
+
+        let w_only = atlases.picture("rect.dds?Width=16").expect("width only");
+        assert_eq!((w_only.width, w_only.height), (16, 4));
+        let h_only = atlases.picture("rect.dds?Async=0&Height=12").expect("height only");
+        assert_eq!((h_only.width, h_only.height), (8, 12));
+        let h_first = atlases
+            .picture("rect.dds?Height=12")
+            .expect("a height the loader does not find");
+        assert_eq!((h_first.width, h_first.height), (8, 4));
+        let w_zero_h = atlases.picture("rect.dds?Width=6&Height=0").expect("zero height");
+        assert_eq!((w_zero_h.width, w_zero_h.height), (6, 4));
+
+        let (img, stage) = atlases
+            .picture_for_stage("rect.dds?Width=4", None)
+            .expect("stage downscale width");
+        assert_eq!((img.width, img.height), (8, 4));
+        assert_eq!(stage, Some((4, 4)));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

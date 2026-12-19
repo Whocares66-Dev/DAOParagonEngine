@@ -34,12 +34,19 @@ use crate::level::{ORIENTATION, POSITION, Point, Quaternion, exactly, four, poin
 
 const SEES: u32 = 3047;
 const MODELS: u32 = 3050;
+const DYN_SHADOW_DIRECTION: u32 = 3054;
+const DYN_SHADOW_ENABLED: u32 = 3055;
 const MODEL_SCALE: u32 = 3059;
 const MODEL_FILE: u32 = 3063;
 const CONNECTS: u32 = 3099;
+const DYN_SHADOW_VECTOR_GAME: u32 = 3107;
 const MODEL_CUT_AWAY_OVERRIDE: u32 = 3109;
 const LIGHT_VIS: u32 = 3164;
-const BOUNDS_CENTER: u32 = 3165;
+const FOG_COLOR: u32 = 3165;
+const FOG_MAX_DISTANCE: u32 = 3166;
+const FOG_MAX_INTENSITY: u32 = 3167;
+const FOG_ENABLED: u32 = 3168;
+const FOG_MIN_DISTANCE: u32 = 3169;
 const LIGHTMAP_PART: u32 = 3235;
 const MODEL_INSTANCE_ID: u32 = 3320;
 const MODEL_BOUNDS_CENTER: u32 = 3321;
@@ -60,11 +67,36 @@ const USER_PARAM_VALUE: u32 = 3508;
 
 /// The scale of a placed model or tree whose file gives none: its own size.
 const NO_SCALE: f32 = 1.0;
+/// The tint a placed tree takes where the file gives none (`IRoomLayout::ReadTreeInstances` 0x00A28D50).
+const NO_TINT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// A lightmap's offset and scale where the file gives none: the whole atlas, u and v offset 0, scale 1.
 const WHOLE_ATLAS: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 /// The value an emitter's user parameter takes where the placed model gives none of its name, or gives one that is
 /// not four floats.
 pub const UNSET_USER_PARAM: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+/// Fog parameters read from `EnvFog*` (`3165..=3169`) when `EnvFogEnabled` (`3168`) is non-zero (`CRoom::LoadRml`
+/// 0x005D3750, `IAreaLayout::Load` 0x005D1290).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EnvFog {
+    /// `EnvFogColor` (3165): RGB colour; `[0, 0, 0]` where absent.
+    pub color: Point,
+    /// `EnvFogMinDistance` (3169): near fog distance; `0.0` where absent.
+    pub min_distance: f32,
+    /// `EnvFogMaxDistance` (3166): far fog distance; `0.0` where absent.
+    pub max_distance: f32,
+    /// `EnvFogMaxIntensity` (3167): maximum fog intensity; `0.0` where absent.
+    pub max_intensity: f32,
+}
+
+pub(crate) fn read_env_fog(root: &gff4::Struct<'_>) -> Option<EnvFog> {
+    (root.read_byte(FOG_ENABLED).unwrap_or(0) != 0).then(|| EnvFog {
+        color: point(root, FOG_COLOR),
+        min_distance: root.f32(FOG_MIN_DISTANCE).unwrap_or(0.0),
+        max_distance: root.f32(FOG_MAX_DISTANCE).unwrap_or(0.0),
+        max_intensity: root.f32(FOG_MAX_INTENSITY).unwrap_or(0.0),
+    })
+}
 
 /// A lightmapped part of a placed model.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +143,10 @@ pub struct Placed {
     /// dev/MATERIALS.md, "The texture variant"); empty for none, as most are.
     pub instance_id: String,
     /// Its bounding sphere's centre in the level's space (`0xcf9` / 3321, `EC::CExteriorChunk::LoadTileLevel`
-    /// 0x005CF030), where the record gives three floats; falls back to the room's [`Room::bounds_center`].
+    /// 0x005CF030), where the record gives three floats. Where it gives none the engine takes the centre of the room's
+    /// bounds, `(lower + upper) * 0.5` of the layout's [`crate::level::layout::LevelRoom`] (`CRoom::LoadRml`
+    /// 0x005D3750, `EC::CExteriorChunk::ReadRmlHeader` 0x005CD970): a room's own file holds no centre (its 3165 is
+    /// EnvFogColor).
     pub bounds_center: Option<Point>,
     /// Its bounding sphere's radius (`0xcfa` / 3322); 0 where the record lacks it (0x005CF030 substitutes 40 m for a
     /// named model).
@@ -129,7 +164,8 @@ pub struct PlacedTree {
     pub scale: f32,
     /// Its model: an index into the layout's trees ([`crate::level::layout::LevelLayout::trees`]); 0 where none.
     pub tree: i32,
-    /// Red, green, blue, alpha; all 0 where the file gives no four floats.
+    /// Red, green, blue, alpha; [`NO_TINT`] (`[1.0; 4]`) where the file gives no four floats
+    /// (`IRoomLayout::ReadTreeInstances` 0x00A28D50).
     pub tint: [f32; 4],
     /// The engine's step of how far it is drawn, 0 to 3 (indexing the factors at 0x00BF73E0); 0 where the file lacks
     /// it.
@@ -141,8 +177,15 @@ pub struct PlacedTree {
 pub struct Room {
     pub at: Point,
     pub turn: Quaternion,
-    /// The room's bounding-box centre (`0xc5d` / 3165, `ReadRmlHeader`); `[0, 0, 0]` where absent.
-    pub bounds_center: Point,
+    /// Room fog parameters (`EnvFog*` 3165..=3169), present when `EnvFogEnabled` (3168) is non-zero (`CRoom::LoadRml`
+    /// 0x005D3750).
+    pub fog: Option<EnvFog>,
+    /// `EnvRoomDynShadowEnabled` (3055): signed byte `> 0`, defaulting to `true` (`1`) where absent (`CRoom::LoadRml`
+    /// 0x005D3750, `ReadRmlHeader` 0x005CD970).
+    pub dynamic_shadow_enabled: bool,
+    /// Dynamic shadow direction: `DynamicShadowVectorGame` (3107, fallback `[0, 0, -1, 1]`) when present in the
+    /// template, else `EnvRoomDynShadowDirection` (3054, fallback `[0, 0, -1]`) with `w = 0.0`.
+    pub dynamic_shadow_direction: [f32; 4],
     /// EnvRoomVisibilityList: the numbers of the rooms seen from it.
     pub sees: Vec<u32>,
     /// EnvRoomConnectivityList: the numbers of the rooms it opens onto; empty in most levels. The engine walks it room
@@ -163,10 +206,22 @@ pub fn read(bytes: &[u8]) -> Result<Room, ReadError> {
         at: file.data_offset(),
         what: "a GFF4 that is no room's definition (no model list)",
     })?;
+    let dynamic_shadow_enabled = root.read_byte(DYN_SHADOW_ENABLED).is_none_or(|b| (b as i8) > 0);
+    let dynamic_shadow_direction = if root.has(DYN_SHADOW_VECTOR_GAME) {
+        four(&root, DYN_SHADOW_VECTOR_GAME).unwrap_or([0.0, 0.0, -1.0, 1.0])
+    } else {
+        let dir = match root.floats(DYN_SHADOW_DIRECTION).as_deref() {
+            Some([x, y, z, ..]) => [*x, *y, *z],
+            _ => [0.0, 0.0, -1.0],
+        };
+        [dir[0], dir[1], dir[2], 0.0]
+    };
     Ok(Room {
         at: point(&root, POSITION),
         turn: quaternion(&root, ORIENTATION),
-        bounds_center: point(&root, BOUNDS_CENTER),
+        fog: read_env_fog(&root),
+        dynamic_shadow_enabled,
+        dynamic_shadow_direction,
         sees: root.numbers(SEES),
         connects: root.numbers(CONNECTS),
         light_vis: root.numbers(LIGHT_VIS).into_iter().map(|n| n as i32).collect(),
@@ -179,7 +234,7 @@ pub fn read(bytes: &[u8]) -> Result<Room, ReadError> {
                 turn: quaternion(t, ORIENTATION),
                 scale: t.f32(TREE_SCALE).unwrap_or(NO_SCALE),
                 tree: t.i32(TREE_MODEL).unwrap_or(0),
-                tint: four(t, TREE_TINT).unwrap_or_default(),
+                tint: four(t, TREE_TINT).unwrap_or(NO_TINT),
                 draw_distance: t.i8(TREE_DRAW_DISTANCE).unwrap_or(0),
             })
             .collect(),
@@ -336,7 +391,6 @@ mod tests {
         assert_eq!(m.instance_id, "");
         assert_eq!(m.bounds_center, None);
         assert_eq!(m.bounds_radius, 0.0);
-        assert_eq!(r.bounds_center, [0.0; 3]);
         assert_eq!(m.parts[0].offset_scale, [0.5, 0.25, 0.5, 0.5]);
         assert_eq!(m.parts[1].atlas, "");
         assert_eq!(m.parts[1].offset_scale, [0.0, 0.0, 1.0, 1.0]);
@@ -344,7 +398,7 @@ mod tests {
         assert_eq!(m.user_params[0].value, [0.0, 0.0, 0.0, 1.0]);
     }
 
-    /// A placed tree shall read as written, a turn and a tint it lacks as none and zero.
+    /// A placed tree shall read as written, a turn and a tint it lacks as identity and white (`[1.0; 4]`).
     #[test]
     fn a_placed_tree_reads_with_its_defaults() {
         let r = read(&room()).expect("a room");
@@ -355,10 +409,61 @@ mod tests {
                 turn: [0.0, 0.0, 0.0, 1.0],
                 scale: 0.3,
                 tree: 4,
-                tint: [0.0; 4],
+                tint: [1.0; 4],
                 draw_distance: 3,
             }]
         );
+    }
+
+    /// A room's fog (`EnvFog*` 3165..=3169) and dynamic shadow fields shall read as written, and as `CRoom::LoadRml`
+    /// (0x005D3750) defaults them where the file lacks them: no fog, shadows on, straight down.
+    #[test]
+    fn a_room_reads_its_fog_and_dynamic_shadows() {
+        let mut b = Gff4::new(*b"RML ");
+        let top = b.template(
+            *b"ROOM",
+            &[
+                (MODELS, 1, STRUCT_REFS),
+                (DYN_SHADOW_DIRECTION, VECTOR3, 0),
+                (DYN_SHADOW_ENABLED, S8, 0),
+                (DYN_SHADOW_VECTOR_GAME, VECTOR4, 0),
+                (FOG_COLOR, VECTOR3, 0),
+                (FOG_MAX_DISTANCE, F32, 0),
+                (FOG_MAX_INTENSITY, F32, 0),
+                (FOG_ENABLED, U8, 0),
+                (FOG_MIN_DISTANCE, F32, 0),
+            ],
+        );
+        let _model = b.template(*b"MODL", &[(MODEL_FILE, STRING, 0)]);
+        let t = b.add(top);
+        b.structs(t, MODELS, &[]);
+        b.floats(t, DYN_SHADOW_DIRECTION, &[0.1, 0.2, -0.3]);
+        b.u8(t, DYN_SHADOW_ENABLED, 0);
+        b.floats(t, DYN_SHADOW_VECTOR_GAME, &[0.5, -0.5, -0.7, 1.0]);
+        b.floats(t, FOG_COLOR, &[0.25, 0.05, 0.58]);
+        b.f32(t, FOG_MIN_DISTANCE, 5.0);
+        b.f32(t, FOG_MAX_DISTANCE, 45.0);
+        b.f32(t, FOG_MAX_INTENSITY, 0.85);
+        b.u8(t, FOG_ENABLED, 1);
+
+        let r = read(&b.bytes()).expect("room with fog");
+        assert!(!r.dynamic_shadow_enabled);
+        assert_eq!(r.dynamic_shadow_direction, [0.5, -0.5, -0.7, 1.0]);
+        assert_eq!(
+            r.fog,
+            Some(EnvFog {
+                color: [0.25, 0.05, 0.58],
+                min_distance: 5.0,
+                max_distance: 45.0,
+                max_intensity: 0.85,
+            })
+        );
+
+        // When fog is disabled, EnvFog is None; when shadow fields are absent, defaults match CRoom::LoadRml.
+        let r_plain = read(&room()).expect("plain room");
+        assert_eq!(r_plain.fog, None);
+        assert!(r_plain.dynamic_shadow_enabled);
+        assert_eq!(r_plain.dynamic_shadow_direction, [0.0, 0.0, -1.0, 0.0]);
     }
 
     /// A GFF4 whose top struct has no model list shall be refused, and so shall bytes cut short.

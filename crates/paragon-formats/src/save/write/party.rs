@@ -4,7 +4,7 @@ use super::item::write_items;
 
 use crate::save::journal::SavedPlot;
 use crate::save::party::{SavedParty, SavedStoredItem};
-use crate::save::{NO_OBJECT, labels as l};
+use crate::save::{NO_OBJECT, NO_STRREF, labels as l};
 
 pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
     b.put_u32(n, l::OBJECT_ID, p.id);
@@ -33,9 +33,20 @@ pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
     for (node, &(follower, level)) in app_nodes.zip(&p.approval) {
         b.put_i32(node, l::APPROVAL_ID, follower);
         b.put_i32(node, l::APPROVAL_LEVEL, level);
-        match p.approval_desc.iter().find(|&&(f, _)| f == follower) {
-            Some(&(_, sr)) => b.put_tlk(node, l::APPROVAL_DESC, sr, None),
-            None => b.unset(node, l::APPROVAL_DESC),
+        // The description goes out whole, its string reference with the text of its own beside it (`SetTlkString` of
+        // the record's `LocString`, CCParty.cpp:1988). A text with no string reference given is a literal's, which
+        // has the unset reference.
+        let strref = p.approval_desc.iter().find(|&&(f, _)| f == follower).map(|&(_, sr)| sr);
+        let own_text = p
+            .approval_desc_text
+            .iter()
+            .find(|(f, _)| *f == follower)
+            .map(|(_, text)| text.as_str())
+            .filter(|text| !text.is_empty());
+        if strref.is_some() || own_text.is_some() {
+            b.put_tlk(node, l::APPROVAL_DESC, strref.unwrap_or(NO_STRREF), own_text);
+        } else {
+            b.unset(node, l::APPROVAL_DESC);
         }
     }
     b.put_u32(n, l::LEADER, p.leader.unwrap_or(NO_OBJECT));

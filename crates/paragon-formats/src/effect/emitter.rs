@@ -15,15 +15,15 @@ impl Default for AgeKey {
     fn default() -> Self {
         Self {
             life_elapsed: 0.0,
-            scale_x: 1.0,
-            scale_y: 1.0,
-            colour: [1.0; 4],
+            scale_x: 0.0,
+            scale_y: 0.0,
+            colour: [0.0; 4],
         }
     }
 }
 
 /// Where an emitter's particles are born (`spnv`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpawnVolume {
     /// 0 a mesh (its points and indices), 1 a sphere (its radius), 2 a cylinder (its radius, length and axis), 3 a box
     /// (its corners); a shape's other fields are NaN in the files.
@@ -38,6 +38,24 @@ pub struct SpawnVolume {
     pub box_max: [f32; 3],
     pub points: Vec<[f32; 3]>,
     pub indices: Vec<u16>,
+}
+
+impl Default for SpawnVolume {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            spawn_within_volume: false,
+            invert_normals: false,
+            normals_as_direction: true,
+            radius: 1.0,
+            cylinder_length: 1.0,
+            cylinder_axis: [0.0; 3],
+            box_min: [0.0; 3],
+            box_max: [0.0; 3],
+            points: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
 }
 
 /// What an emitter's particles are born on: an `emat`.
@@ -215,7 +233,7 @@ impl Default for Emitter {
             mesh_particle_up_axis: [0.0; 3],
             mesh_particle_roll_axis: [0.0; 3],
             vertex_format: 0,
-            uv_distribution_size: 0,
+            uv_distribution_size: 1,
             ignore_distortion: false,
             can_particles_splat: false,
             lod: 0,
@@ -241,8 +259,8 @@ fn age_map_of(owner: &gff4::Struct<'_>) -> Vec<AgeKey> {
         for key in map.structs_iter(CHILDREN) {
             keys.push(AgeKey {
                 life_elapsed: f(&key, AGE_LIFE, 0.0),
-                scale_x: f(&key, AGE_SCALE_X, 1.0),
-                scale_y: f(&key, AGE_SCALE_Y, 1.0),
+                scale_x: f(&key, AGE_SCALE_X, 0.0),
+                scale_y: f(&key, AGE_SCALE_Y, 0.0),
                 colour: floats_or(&key, AGE_COLOUR, [0.0; 4]),
             });
         }
@@ -280,9 +298,9 @@ fn spawn_volume_of(volume: &gff4::Struct<'_>) -> SpawnVolume {
         kind: u8_of(volume, VOLUME_TYPE),
         spawn_within_volume: flag(volume, WITHIN_VOLUME),
         invert_normals: flag(volume, INVERT_NORMALS),
-        normals_as_direction: flag(volume, NORMALS_AS_DIRECTION),
-        radius: f(volume, VOLUME_RADIUS, 0.0),
-        cylinder_length: f(volume, CYLINDER_LENGTH, 0.0),
+        normals_as_direction: volume.read_byte(NORMALS_AS_DIRECTION).unwrap_or(1) != 0,
+        radius: f(volume, VOLUME_RADIUS, 1.0),
+        cylinder_length: f(volume, CYLINDER_LENGTH, 1.0),
         cylinder_axis: floats_or(volume, CYLINDER_AXIS, [0.0; 3]),
         box_min: floats_or(volume, VOLUME_BOX_MIN, [0.0; 3]),
         box_max: floats_or(volume, VOLUME_BOX_MAX, [0.0; 3]),
@@ -387,7 +405,7 @@ pub(super) fn emitter_of(node: &gff4::Struct<'_>) -> Emitter {
         mesh_particle_up_axis: floats_or(node, MESH_UP_AXIS, [0.0; 3]),
         mesh_particle_roll_axis: floats_or(node, MESH_ROLL_AXIS, [0.0; 3]),
         vertex_format: u8_of(node, VERTEX_FORMAT),
-        uv_distribution_size: u32_of(node, UV_DISTRIBUTION_SIZE),
+        uv_distribution_size: node.u32(UV_DISTRIBUTION_SIZE).unwrap_or(1),
         ignore_distortion: flag(node, IGNORE_DISTORTION),
         can_particles_splat: flag(node, CAN_SPLAT),
         lod: u8_of(node, LOD),
@@ -403,4 +421,55 @@ pub(super) fn emitter_of(node: &gff4::Struct<'_>) -> Emitter {
     };
     emitter_parts_of(node, &mut out);
     out
+}
+
+#[cfg(test)]
+mod emitter_tests {
+    use super::*;
+    use crate::effect::read;
+    use crate::gff4::GENERIC;
+    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U8};
+
+    #[test]
+    fn omitted_emitter_spawn_volume_and_age_key_fields_use_vanilla_defaults() {
+        assert_eq!(AgeKey::default().scale_x, 0.0);
+        assert_eq!(AgeKey::default().scale_y, 0.0);
+        assert!(SpawnVolume::default().normals_as_direction);
+        assert_eq!(SpawnVolume::default().radius, 1.0);
+        assert_eq!(SpawnVolume::default().cylinder_length, 1.0);
+        assert_eq!(Emitter::default().uv_distribution_size, 1);
+
+        let mut g = Gff::new(*b"MMH ");
+        let root_t = g.template(*b"mdlh", &[(6005, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let nemt_t = g.template(*b"nemt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let spnv_t = g.template(*b"spnv", &[(VOLUME_TYPE, U8, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let amap_t = g.template(*b"amap", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
+        let agek_t = g.template(*b"agek", &[]);
+
+        let root = g.add(root_t);
+        let emit = g.add(nemt_t);
+        let spnv = g.add(spnv_t);
+        let amap = g.add(amap_t);
+        let agek = g.add(agek_t);
+
+        g.string(emit, MMH_NAME, "bare_emitter");
+        g.put(spnv, VOLUME_TYPE, &[2]);
+        g.generic_refs(spnv, CHILDREN, &[]);
+        g.generic_refs(amap, CHILDREN, &[agek]);
+        g.generic_refs(emit, CHILDREN, &[spnv, amap]);
+        g.generic_refs(root, CHILDREN, &[emit]);
+
+        let effect = read(&g.bytes()).expect("effect");
+        let e = effect.items[0].emitter.as_ref().expect("emitter");
+        assert_eq!(e.uv_distribution_size, 1);
+        let vol = e.spawn_volume.as_ref().expect("spawn volume");
+        assert_eq!(vol.kind, 2);
+        assert!(vol.normals_as_direction);
+        assert_eq!(vol.radius, 1.0);
+        assert_eq!(vol.cylinder_length, 1.0);
+        assert_eq!(e.age_map.len(), 1);
+        assert_eq!(e.age_map[0].scale_x, 0.0);
+        assert_eq!(e.age_map[0].scale_y, 0.0);
+        assert_eq!(e.age_map[0].colour, [0.0; 4]);
+    }
 }

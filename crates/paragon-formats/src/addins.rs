@@ -308,6 +308,8 @@ pub struct AddInRecord {
     pub requires_authorization: bool,
     pub authorized: bool,
     pub had_authentication_failures: bool,
+    /// Its `State` (+0x170), copied from [`AddInItem::state`].
+    pub state: i32,
     /// Its details viewed (+0x174), from the profile's saved add-in state.
     pub details_viewed: bool,
     /// The manager's core and module mounts (+0x175, +0x176).
@@ -336,7 +338,7 @@ fn trimmed(s: &str) -> String {
 /// `AddInsManager::ToAddInRecord` (0x005F3AB0): the working entry made a record. The UID, the module, the title, the
 /// description, the rating and its description, the URL and the release date trimmed; the image trimmed, or
 /// [`DEFAULT_IMAGE`] where the item named none; the version, the game version, the publisher and the ten titles as
-/// they are; the type by `wcstol`; the priority, the switches as read. `release_date` is the item's date as
+/// they are; the type by `wcstol`; the priority, state and switches as read. `release_date` is the item's date as
 /// `ParseReleaseDate` (0x004AA890) leaves it, read only for an item of a non-zero format (`ParseAddInItem` 0x005F65C0
 /// calls it).
 pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<String>) -> AddInRecord {
@@ -368,6 +370,7 @@ pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<
         bioware: item.bioware,
         enabled: item.enabled,
         requires_authorization: item.requires_authorization,
+        state: item.state,
         prereqs: item
             .prereqs
             .iter()
@@ -494,5 +497,18 @@ mod tests {
         assert!(!is_complete("", "1", 100));
         assert!(!is_complete("x", "-1", 100));
         assert!(!is_complete("x", "1", -1));
+    }
+
+    /// Converting an `AddInItem` via `to_add_in_record` preserves `state` (+0x170) alongside priority and switches.
+    #[test]
+    fn to_add_in_record_copies_state() {
+        let items = read(FIXTURE.as_bytes(), "en-us").unwrap();
+        let first = to_add_in_record(&items[0], |_| None);
+        assert_eq!(first.state, 2);
+        assert_eq!(first.priority, 200);
+        assert!(first.enabled && first.bioware && first.requires_authorization);
+        let second = to_add_in_record(&items[1], |_| None);
+        assert_eq!(second.state, 0);
+        assert_eq!(second.image, DEFAULT_IMAGE);
     }
 }

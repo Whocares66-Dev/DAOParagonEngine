@@ -17,8 +17,6 @@ use crate::save::placeable::SavedPlaceable;
 use crate::save::trigger::{SavedMusic, SavedTrigger};
 use crate::save::{NO_OBJECT, NO_STRREF, OBJECT_GROUP, OBJECT_IDS, Save};
 
-const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-const NO_TEAM: i32 = -1;
 const LOADER_IMPORTANCE: i32 = -1;
 const LOADER_NEXT_EFFECT_ID: i32 = 1;
 
@@ -150,7 +148,10 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         position: overlay_opt(base.map(|b| b.position), i.position, [0.0; 3]),
         cost: overlay_opt(base.map(|b| b.cost), i.cost, 0),
         base_cost: overlay_opt(base.map(|b| b.base_cost), i.base_cost, 0),
-        stack: overlay_opt(base.map(|b| b.stack), i.stack, 1),
+        // Kept as the model has it, never left out for a record that lacked it: `CCItem::LoadFromStruct` (0x00758340)
+        // reads ItemStackSize with the item's own size for the default, which is not the 0 the writer leaves in a slot
+        // the model has none for.
+        stack: i.stack.or_else(|| base.and_then(|b| b.stack)),
         ability: overlay_opt(base.map(|b| b.ability), i.ability, 0),
         has_property_lists: base.unwrap_or(i).has_property_lists,
         properties: i.properties.clone(),
@@ -269,24 +270,36 @@ fn overlay_creature(
         heraldry: overlay_opt_vec(hb, ba.and_then(|x| x.heraldry.as_ref()), app.heraldry.as_ref()),
         morph_name: overlay_str(hb, ba.and_then(|x| x.morph_name.as_ref()), app.morph_name.as_ref()),
     };
+    // The orientation, Active, the group, the team, Controllable, Interactive, Trackable and the follow flag are written
+    // as the model has them, and never left out for a record that lacked them. `overlay_opt` leaves a field out where
+    // the live value is the one a record without it loads as, which holds only for a value of 0: the writer leaves 0
+    // in a slot the model has none for. These load as something else. `CCCreature::LoadFromStruct` (0x006BE980) reads
+    // SavegamePartyMemberFollow with a default of 1, and SavegameGroupID, SavegameCreatureTrackable,
+    // SavegameCreatureInteractive and SavegameCreatureControllable with the creature's own value for the default, as
+    // `CCObject::LoadFromStruct` (0x00698ED0) reads the Orientation (a quaternion, only where the record has the
+    // field), SavegameObjectActive and SavegameTeamID; the constructors start the group at -1, the team at none and
+    // the four flags on (`CCObject` 0x00699670, `CCCreature` 0x006B9ED0), and a template may give others. So a
+    // follower told to stay, a creature made inactive or one moved to group 0 keeps that over a record with no such
+    // field, where leaving the 0 out gave the base's bytes back for the load to turn it on again; and one whose value
+    // is on, -1 or the identity rotation is never written as the 0 of an empty slot (four zeros are no rotation).
     SavedCreature {
         plot_giver: overlay_opt(base.map(|b| b.plot_giver), c.plot_giver, false),
         id: overlay_id(hb, base.and_then(|b| b.id), c.id, alloc, !is_hero),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), c.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), c.tag.as_ref()),
         position: overlay_opt(base.map(|b| b.position), c.position, [0.0; 3]),
-        orientation: overlay_opt(base.map(|b| b.orientation), c.orientation, IDENTITY),
+        orientation: c.orientation.or_else(|| base.and_then(|b| b.orientation)),
         interaction_radius: overlay_opt(base.map(|b| b.interaction_radius), c.interaction_radius, 0.0),
         looping_animation: c.looping_animation,
-        active: overlay_opt(base.map(|b| b.active), c.active, false),
+        active: c.active.or_else(|| base.and_then(|b| b.active)),
         follower_state: overlay_opt(base.map(|b| b.follower_state), c.follower_state, 0),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), c.event_script.as_ref()),
         name_strref: overlay_no_strref(base.and_then(|b| b.name_strref), c.name_strref),
         name: c.name.as_ref().filter(|n| !n.is_empty()).cloned(),
         immortal: overlay_opt(base.map(|b| b.immortal), c.immortal, false),
         plot: overlay_opt(base.map(|b| b.plot), c.plot, false),
-        group: overlay_opt(base.map(|b| b.group), c.group, 0),
-        team: overlay_opt(base.map(|b| b.team), c.team, NO_TEAM),
+        group: c.group.or_else(|| base.and_then(|b| b.group)),
+        team: c.team.or_else(|| base.and_then(|b| b.team)),
         race: overlay_opt(base.map(|b| b.race), c.race, 0),
         rank: overlay_opt(base.map(|b| b.rank), c.rank, 0),
         importance: overlay_opt(base.map(|b| b.importance), c.importance, LOADER_IMPORTANCE),
@@ -315,13 +328,13 @@ fn overlay_creature(
         ),
         items_scaled: overlay_opt(base.map(|b| b.items_scaled), c.items_scaled, false),
         can_level_up: overlay_opt(base.map(|b| b.can_level_up), c.can_level_up, 0),
-        controllable: overlay_opt(base.map(|b| b.controllable), c.controllable, false),
-        interactive: overlay_opt(base.map(|b| b.interactive), c.interactive, false),
-        trackable: overlay_opt(base.map(|b| b.trackable), c.trackable, false),
+        controllable: c.controllable.or_else(|| base.and_then(|b| b.controllable)),
+        interactive: c.interactive.or_else(|| base.and_then(|b| b.interactive)),
+        trackable: c.trackable.or_else(|| base.and_then(|b| b.trackable)),
         non_party: overlay_opt(base.map(|b| b.non_party), c.non_party, false),
         follower_substate: overlay_opt(base.map(|b| b.follower_substate), c.follower_substate, 0),
         follower_locked: overlay_opt(base.map(|b| b.follower_locked), c.follower_locked, false),
-        follower_follow: overlay_opt(base.map(|b| b.follower_follow), c.follower_follow, false),
+        follower_follow: c.follower_follow.or_else(|| base.and_then(|b| b.follower_follow)),
         heartbeat_interval: overlay_opt(base.map(|b| b.heartbeat_interval), c.heartbeat_interval, 0.0),
         roam_radius: overlay_opt(base.map(|b| b.roam_radius), c.roam_radius, 0.0),
         roam_center: overlay_opt(base.map(|b| b.roam_center), c.roam_center, [0.0; 3]),
@@ -444,6 +457,23 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
             }
         }
     }
+    // A description's own text goes with its string reference (the record's `LocString` is one value, CCParty.cpp:
+    // 3014 and 1988). A model that gives no text for a record keeps the base's while the record's description still
+    // has the base's string reference; a description given another reference since is another string, with no text
+    // of the base's.
+    let mut approval_desc_text = p.approval_desc_text.clone();
+    if let Some(b) = base {
+        let strref_in = |list: &[(i32, u32)], id: i32| list.iter().find(|&&(did, _)| did == id).map(|&(_, sr)| sr);
+        for (id, text) in &b.approval_desc_text {
+            let kept = strref_in(&approval_desc, *id);
+            if kept.is_some()
+                && kept == strref_in(&b.approval_desc, *id)
+                && !approval_desc_text.iter().any(|(tid, _)| tid == id)
+            {
+                approval_desc_text.push((*id, text.clone()));
+            }
+        }
+    }
     SavedParty {
         id: p.id,
         pool: with_prior(&p.pool, base_pool, |c| c.id)
@@ -463,6 +493,7 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
         leader: overlay_opt(base.map(|b| b.leader), p.leader, 0),
         approval: p.approval.clone(),
         approval_desc,
+        approval_desc_text,
         picker_gui_status: p.picker_gui_status,
         hold_positions: p.hold_positions,
         run_in_drive_mode: p.run_in_drive_mode,
@@ -480,16 +511,24 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
 
 fn overlay_placeable(p: &SavedPlaceable, base: Option<&SavedPlaceable>, alloc: &mut IdAlloc) -> SavedPlaceable {
     let hb = base.is_some();
+    // The orientation, Useable, Active and the team are written as the model has them, and never left out for a record
+    // that lacked them, for the reason [`overlay_creature`] gives for its own: none of them loads as 0 from a record
+    // without it. `CCObject::LoadFromStruct` (0x00698ED0) reads the Orientation only where the record has the field,
+    // and SavegameObjectActive and SavegameTeamID with the object's own value for the default (Active starts on, the
+    // team at none); `CCPlaceable::LoadFromStruct` (0x0074FE30) reads SavegameAreaPlaceableUseable with the
+    // placeable's own interactive flag for the default. So a placeable made inactive or not useable keeps that over a
+    // record with no such field, and the identity rotation and the team -1 are never written as the 0 of an empty
+    // slot.
     SavedPlaceable {
         plot_giver: overlay_opt(base.map(|b| b.plot_giver), p.plot_giver, false),
         id: overlay_id(hb, base.and_then(|b| b.id), p.id, alloc, true),
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), p.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), p.tag.as_ref()),
         position: overlay_opt(base.map(|b| b.position), p.position, [0.0; 3]),
-        orientation: overlay_opt(base.map(|b| b.orientation), p.orientation, IDENTITY),
+        orientation: p.orientation.or_else(|| base.and_then(|b| b.orientation)),
         state: overlay_opt(base.map(|b| b.state), p.state, 0),
-        useable: overlay_opt(base.map(|b| b.useable), p.useable, false),
-        active: overlay_opt(base.map(|b| b.active), p.active, false),
+        useable: p.useable.or_else(|| base.and_then(|b| b.useable)),
+        active: p.active.or_else(|| base.and_then(|b| b.active)),
         immortal: overlay_opt(base.map(|b| b.immortal), p.immortal, false),
         plot: overlay_opt(base.map(|b| b.plot), p.plot, false),
         health: overlay_opt(base.map(|b| b.health), p.health, 0),
@@ -499,7 +538,7 @@ fn overlay_placeable(p: &SavedPlaceable, base: Option<&SavedPlaceable>, alloc: &
         max_items: p.max_items,
         treasure_group: overlay_opt(base.map(|b| b.treasure_group), p.treasure_group, 0),
         rank: overlay_opt(base.map(|b| b.rank), p.rank, 0),
-        team: overlay_opt(base.map(|b| b.team), p.team, NO_TEAM),
+        team: p.team.or_else(|| base.and_then(|b| b.team)),
         pick_lock: overlay_opt(base.map(|b| b.pick_lock), p.pick_lock, 0),
         trap_detected: overlay_opt(base.map(|b| b.trap_detected), p.trap_detected, false),
         detect_check: p.detect_check,
@@ -541,8 +580,10 @@ fn overlay_trigger(t: &SavedTrigger, base: Option<&SavedTrigger>, whole: bool, a
         template: overlay_str(hb, base.and_then(|b| b.template.as_ref()), t.template.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), t.tag.as_ref()),
         position: overlay_opt(base.map(|b| b.position), t.position, [0.0; 3]),
-        orientation: overlay_opt(base.map(|b| b.orientation), t.orientation, IDENTITY),
-        active: overlay_opt(base.map(|b| b.active), t.active, false),
+        // The orientation and Active as the model has them, never left out: `CCTrigger`'s load goes through
+        // `CCObject::LoadFromStruct` (0x00698ED0), as [`overlay_placeable`] has it.
+        orientation: t.orientation.or_else(|| base.and_then(|b| b.orientation)),
+        active: t.active.or_else(|| base.and_then(|b| b.active)),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), t.event_script.as_ref()),
         geometry: if whole {
             t.geometry.clone()
@@ -577,7 +618,9 @@ fn overlay_aoe(e: &SavedAoe, base: Option<&SavedAoe>, alloc: &mut IdAlloc) -> Sa
     SavedAoe {
         id,
         position: overlay_opt(base.map(|b| b.position), e.position, [0.0; 3]),
-        orientation: overlay_opt(base.map(|b| b.orientation), e.orientation, IDENTITY),
+        // The orientation as the model has it, never left out: the area-of-effect object's load goes through
+        // `CCObject::LoadFromStruct` (0x00698ED0), as [`overlay_placeable`] has it.
+        orientation: e.orientation.or_else(|| base.and_then(|b| b.orientation)),
         event_script: overlay_str(hb, base.and_then(|b| b.event_script.as_ref()), e.event_script.as_ref()),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), e.tag.as_ref()),
         row: overlay_opt(base.map(|b| b.row), e.row, 0),
@@ -615,8 +658,10 @@ fn overlay_waypoint(w: &SavedWaypoint, base: Option<&SavedWaypoint>) -> SavedWay
         id: overlay_opt(base.map(|b| b.id), w.id, 0),
         tag: overlay_str(hb, base.and_then(|b| b.tag.as_ref()), w.tag.as_ref()),
         position: overlay_opt(base.map(|b| b.position), w.position, [0.0; 3]),
-        orientation: overlay_opt(base.map(|b| b.orientation), w.orientation, IDENTITY),
-        active: overlay_opt(base.map(|b| b.active), w.active, false),
+        // The orientation and Active as the model has them, never left out: `CCWayPoint::Load` (0x007C4520) goes
+        // through `CCObject::LoadFromStruct` (0x00698ED0), as [`overlay_placeable`] has it.
+        orientation: w.orientation.or_else(|| base.and_then(|b| b.orientation)),
+        active: w.active.or_else(|| base.and_then(|b| b.active)),
         map_note,
     }
 }
@@ -839,9 +884,12 @@ pub fn write_original(save: &Save, original: &[u8]) -> Result<Written, String> {
         Some(v) => Some(v),
     };
 
-    let add_ins = if base.add_ins.is_empty() {
-        save.add_ins.clone()
-    } else if save.add_ins.is_empty() {
+    // The add-ins: a live save's list is the whole of the written one, as `AddInsManager::WriteToSave` (0x005F03D0)
+    // resizes SavegameAddinsList to the add-ins enabled now and writes each anew, so one enabled since the base was
+    // made is in and one turned off is out. A model with no list (a save read and written back, or one made with no
+    // add-in manager) says nothing of the add-ins and keeps the base's. The model has no way to say "none enabled"
+    // apart from that, so the base's list also stays over a game whose every add-in has been turned off.
+    let add_ins = if save.add_ins.is_empty() {
         base.add_ins.clone()
     } else {
         save.add_ins.clone()
@@ -984,10 +1032,291 @@ impl Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::meta::{ADD_IN_LANGUAGES, SavedAddIn};
     use crate::save::write::blank;
+
+    /// The rotation of an object that is not turned.
+    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    /// The team of an object on none.
+    const NO_TEAM: i32 = -1;
 
     fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
         Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, 0, 0)
+    }
+
+    /// The fields of a creature that a record without them does not load as 0.
+    fn kept_fields(c: &SavedCreature) -> [Option<i32>; 7] {
+        let flag = |f: Option<bool>| f.map(i32::from);
+        [
+            flag(c.active),
+            c.group,
+            c.team,
+            flag(c.controllable),
+            flag(c.interactive),
+            flag(c.trackable),
+            flag(c.follower_follow),
+        ]
+    }
+
+    /// A creature with those fields: every flag `flag`, in `group` and on `team`.
+    fn with_kept_fields(flag: bool, group: i32, team: i32) -> SavedCreature {
+        SavedCreature {
+            id: Some(7),
+            active: Some(flag),
+            group: Some(group),
+            team: Some(team),
+            controllable: Some(flag),
+            interactive: Some(flag),
+            trackable: Some(flag),
+            follower_follow: Some(flag),
+            ..Default::default()
+        }
+    }
+
+    /// `CCCreature::LoadFromStruct` (0x006BE980) reads the follow flag with a default of 1 and the group, the team,
+    /// Active, Controllable, Interactive and Trackable with the creature's own value, so over a record that has none
+    /// of them the overlay shall keep each as the model has it: off and group 0 are not left out (the load would turn
+    /// them on again), and on and -1 are not left out either (the writer leaves 0 in an empty slot).
+    #[test]
+    fn load_from_struct_0x006be980_fields_that_do_not_load_as_0_are_kept_over_a_record_without_them() {
+        let bare = SavedCreature {
+            id: Some(7),
+            ..Default::default()
+        };
+        assert_eq!(kept_fields(&bare), [None; 7]);
+        let mut alloc = IdAlloc {
+            last_id: 7,
+            allocated: 0,
+        };
+        for (flag, group, team) in [(false, 0, 0), (true, -1, NO_TEAM), (true, 3, 12)] {
+            let live = with_kept_fields(flag, group, team);
+            for base in [Some(&bare), None] {
+                let out = overlay_creature(&live, base, &mut alloc, false);
+                assert_eq!(
+                    kept_fields(&out),
+                    kept_fields(&live),
+                    "flags {flag}, group {group}, team {team}"
+                );
+            }
+        }
+        assert_eq!(alloc.allocated, 0);
+    }
+
+    /// A model that gives none of those fields shall leave the record's as they are, present or not, and one that gives
+    /// them shall replace the record's.
+    #[test]
+    fn load_from_struct_0x006be980_fields_the_model_leaves_out_stay_the_records() {
+        let bare = SavedCreature {
+            id: Some(7),
+            ..Default::default()
+        };
+        let had = with_kept_fields(false, 5, 9);
+        let mut alloc = IdAlloc {
+            last_id: 7,
+            allocated: 0,
+        };
+        assert_eq!(
+            kept_fields(&overlay_creature(&bare, Some(&had), &mut alloc, false)),
+            kept_fields(&had)
+        );
+        assert_eq!(
+            kept_fields(&overlay_creature(&bare, Some(&bare), &mut alloc, false)),
+            [None; 7]
+        );
+        let live = with_kept_fields(true, -1, NO_TEAM);
+        assert_eq!(
+            kept_fields(&overlay_creature(&live, Some(&had), &mut alloc, false)),
+            kept_fields(&live)
+        );
+    }
+
+    /// `CCObject::LoadFromStruct` (0x00698ED0) reads the Orientation only where the record has it and Active and the
+    /// team with the object's own value, `CCPlaceable::LoadFromStruct` (0x0074FE30) reads Useable with the placeable's
+    /// own, and `CCItem::LoadFromStruct` (0x00758340) the stack with the item's own: over a record that has none of
+    /// them the overlay shall keep each as the model has it, whether the value is the one the object starts with (the
+    /// writer leaves 0 in an empty slot) or not (the load would put the object's own back).
+    #[test]
+    fn load_from_struct_0x00698ed0_fields_of_the_other_objects_are_kept_over_a_record_without_them() {
+        const TURNED: [f32; 4] = [0.0, 0.0, 0.6, 0.8];
+        let mut alloc = IdAlloc {
+            last_id: 7,
+            allocated: 0,
+        };
+        for (turn, flag, team, stack) in [
+            (IDENTITY, true, NO_TEAM, 1),
+            (TURNED, false, 0, 0),
+            (TURNED, true, 4, 9),
+        ] {
+            let placeable = SavedPlaceable {
+                id: Some(7),
+                orientation: Some(turn),
+                useable: Some(flag),
+                active: Some(flag),
+                team: Some(team),
+                ..Default::default()
+            };
+            let trigger = SavedTrigger {
+                id: Some(7),
+                orientation: Some(turn),
+                active: Some(flag),
+                ..Default::default()
+            };
+            let waypoint = SavedWaypoint {
+                id: Some(7),
+                orientation: Some(turn),
+                active: Some(flag),
+                ..Default::default()
+            };
+            let aoe = SavedAoe {
+                id: Some(7),
+                orientation: Some(turn),
+                ..Default::default()
+            };
+            let creature = SavedCreature {
+                id: Some(7),
+                orientation: Some(turn),
+                ..Default::default()
+            };
+            let item = SavedItem {
+                id: Some(7),
+                stack: Some(stack),
+                ..Default::default()
+            };
+            let bare_placeable = SavedPlaceable {
+                id: Some(7),
+                ..Default::default()
+            };
+            let bare_trigger = SavedTrigger {
+                id: Some(7),
+                ..Default::default()
+            };
+            let bare_waypoint = SavedWaypoint {
+                id: Some(7),
+                ..Default::default()
+            };
+            let bare_aoe = SavedAoe {
+                id: Some(7),
+                ..Default::default()
+            };
+            let bare_creature = SavedCreature {
+                id: Some(7),
+                ..Default::default()
+            };
+            let bare_item = SavedItem {
+                id: Some(7),
+                ..Default::default()
+            };
+
+            let out = overlay_placeable(&placeable, Some(&bare_placeable), &mut alloc);
+            assert_eq!(
+                (out.orientation, out.useable, out.active, out.team),
+                (Some(turn), Some(flag), Some(flag), Some(team))
+            );
+            let out = overlay_trigger(&trigger, Some(&bare_trigger), true, &mut alloc);
+            assert_eq!((out.orientation, out.active), (Some(turn), Some(flag)));
+            let out = overlay_waypoint(&waypoint, Some(&bare_waypoint));
+            assert_eq!((out.orientation, out.active), (Some(turn), Some(flag)));
+            assert_eq!(overlay_aoe(&aoe, Some(&bare_aoe), &mut alloc).orientation, Some(turn));
+            assert_eq!(
+                overlay_creature(&creature, Some(&bare_creature), &mut alloc, false).orientation,
+                Some(turn)
+            );
+            assert_eq!(overlay_item(&item, Some(&bare_item), &mut alloc).stack, Some(stack));
+
+            // A model that gives none of them leaves the record's as they are, present or not.
+            let out = overlay_placeable(&bare_placeable, Some(&placeable), &mut alloc);
+            assert_eq!(
+                (out.orientation, out.useable, out.active, out.team),
+                (Some(turn), Some(flag), Some(flag), Some(team))
+            );
+            let out = overlay_placeable(&bare_placeable, Some(&bare_placeable), &mut alloc);
+            assert_eq!(
+                (out.orientation, out.useable, out.active, out.team),
+                (None, None, None, None)
+            );
+            assert_eq!(overlay_item(&bare_item, Some(&item), &mut alloc).stack, Some(stack));
+            assert_eq!(overlay_item(&bare_item, Some(&bare_item), &mut alloc).stack, None);
+        }
+        assert_eq!(alloc.allocated, 0);
+    }
+
+    /// The party with these approval records, descriptions and own texts.
+    fn party_with_approvals(approval: &[(i32, i32)], desc: &[(i32, u32)], text: &[(i32, &str)]) -> SavedParty {
+        SavedParty {
+            id: 9,
+            approval: approval.to_vec(),
+            approval_desc: desc.to_vec(),
+            approval_desc_text: text.iter().map(|&(id, t)| (id, t.to_owned())).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// An approval description is one `LocString`, its string reference and the text of its own together
+    /// (`CCParty::Load` 0x00637D50, CCParty.cpp:3014). A model that gives no text for a record shall keep the base's
+    /// while the record's description has the base's string reference still (a literal's unset reference, which the
+    /// overlay keeps for a record the model gives no description, included), and shall keep none of the base's for a
+    /// description given another reference, for a record that is gone, or over a text the model gives itself.
+    #[test]
+    fn an_approval_descriptions_own_text_stays_with_its_string_reference() {
+        let records = [(1, 10), (2, 20), (3, 30), (4, 40)];
+        let base = party_with_approvals(
+            &[(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)],
+            &[(1, 700), (2, NO_STRREF), (3, 900), (4, 400), (5, 500)],
+            &[(1, "one"), (2, "two"), (3, "three"), (4, "four"), (5, "five")],
+        );
+        let mut alloc = IdAlloc {
+            last_id: 9,
+            allocated: 0,
+        };
+        // The model: 1 as it was, 2 with no description (a literal's is not the world's), 3 given another string, 4
+        // with a text of the model's own, and 5 gone.
+        let live = party_with_approvals(&records, &[(1, 700), (3, 901), (4, 400)], &[(4, "fresh")]);
+        let out = overlay_party(&live, Some(&base), &mut alloc);
+        assert_eq!(out.approval_desc, [(1, 700), (3, 901), (4, 400), (2, NO_STRREF)]);
+        assert_eq!(
+            out.approval_desc_text,
+            [(4, "fresh".to_owned()), (1, "one".to_owned()), (2, "two".to_owned())]
+        );
+        // With no base there is nothing to keep, and a save read and written back is the base.
+        assert_eq!(
+            overlay_party(&live, None, &mut alloc).approval_desc_text,
+            live.approval_desc_text
+        );
+        assert_eq!(overlay_party(&base, Some(&base), &mut alloc), base);
+    }
+
+    fn add_in(uid: &str) -> SavedAddIn {
+        SavedAddIn {
+            uid: uid.to_owned(),
+            names: vec![format!("{uid} title"); ADD_IN_LANGUAGES],
+        }
+    }
+
+    /// `AddInsManager::WriteToSave` (0x005F03D0) resizes the save's list to the add-ins enabled now and writes each
+    /// anew, so a live save's add-ins shall replace the base's whole: one enabled since is written and one turned off
+    /// is not. A model with no list shall keep the base's.
+    #[test]
+    fn write_to_save_0x005f03d0_a_live_saves_add_ins_replace_the_bases() {
+        let mut old = make_save(
+            SavedCreature {
+                id: Some(1),
+                ..Default::default()
+            },
+            vec![],
+        );
+        old.add_ins = vec![add_in("dao_prc_cp_1"), add_in("dao_prc_promo_1")];
+        let first = old.write_original(&blank()).unwrap().bytes;
+        assert_eq!(Save::parse(&first).unwrap().add_ins, old.add_ins);
+
+        let mut live = Save::parse(&first).unwrap();
+        live.add_ins = vec![add_in("dao_prc_cp_1"), add_in("dao_prc_ep_1")];
+        let second = live.write_original(&first).unwrap().bytes;
+        assert_eq!(Save::parse(&second).unwrap().add_ins, live.add_ins);
+
+        let mut bare = Save::parse(&second).unwrap();
+        bare.add_ins.clear();
+        let third = bare.write_original(&second).unwrap().bytes;
+        assert_eq!(Save::parse(&third).unwrap().add_ins, live.add_ins);
     }
 
     #[test]

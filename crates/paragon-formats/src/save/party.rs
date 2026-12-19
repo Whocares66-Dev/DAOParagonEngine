@@ -9,7 +9,8 @@
 //! absent), the plot manager, the inventory (0x00740790: MaxItems, backpack, plot items, money, recipes), the seen
 //! lines, the four flags (each only where present, the byte 1 alone true; the run flag only where not unset), the quick
 //! bar's expansion (where present and not unset), the picker's status (2 where absent), the backpack's sort (where not
-//! unset), the approvals (each description where present and not unset), the stored items, the new items.
+//! unset), the approvals (each description where present and not unset, its string reference and the text of its own
+//! together), the stored items, the new items.
 
 use super::creature::SavedCreature;
 use super::fields;
@@ -17,6 +18,7 @@ use super::item::{SavedItem, items_if_present};
 use super::journal::{self, SavedPlot};
 use super::labels as l;
 use crate::gff4::Struct;
+use crate::plot::LocalisedString;
 
 /// The picker's status of a save that has none: PP_GUI_STATUS_USE, the load's default (CCPartyLoad.cpp, 0x3f92).
 const DEFAULT_PICKER_GUI_STATUS: i32 = 2;
@@ -59,6 +61,10 @@ pub struct SavedParty {
     /// Each approval record's description (16297), a string reference, by follower; a record without one, or with one
     /// unset, is absent.
     pub approval_desc: Vec<(i32, u32)>,
+    /// Each approval record's description's own text, by follower: what the field carries beside its string reference
+    /// (`CCParty::Load` 0x00637D50 reads the `LocString` whole, CCParty.cpp:3014, and `CCParty::WriteToSave`
+    /// 0x006343A0 writes it back so, CCParty.cpp:1988). A record whose description has no text of its own is absent.
+    pub approval_desc_text: Vec<(i32, String)>,
     /// The party picker's status (16274: 0 no use, 1 read only, 2 use).
     pub picker_gui_status: i32,
     /// HoldPositions (16293), RunInDriveMode (16294), QuickbarLocked (16292) and AutoLevelDefault (16291): the byte 1
@@ -89,15 +95,15 @@ impl SavedParty {
         let party_flag = |label| fields::byte(s, label).map(|b| b == FLAG_TRUE);
         let mut approval = Vec::new();
         let mut approval_desc = Vec::new();
+        let mut approval_desc_text = Vec::new();
         for entry in s.structs_iter(l::APPROVALS) {
             let id = fields::int(&entry, l::APPROVAL_ID).unwrap_or(0);
             approval.push((id, fields::int(&entry, l::APPROVAL_LEVEL).unwrap_or(0)));
-            #[expect(
-                clippy::redundant_closure_for_method_calls,
-                reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
-            )]
-            if let Some(desc) = fields::unset_aware(&entry, l::APPROVAL_DESC, |a, label| a.tlk(label)) {
+            if let Some(desc) = fields::unset_aware(&entry, l::APPROVAL_DESC, LocalisedString::of) {
                 approval_desc.push((id, desc.strref));
+                if !desc.text.is_empty() {
+                    approval_desc_text.push((id, desc.text));
+                }
             }
         }
         let (plots, unread_codex) = s.child(l::PLOT_MANAGER).map_or_default(|m| journal::plot_manager(&m));
@@ -113,6 +119,7 @@ impl SavedParty {
             leader: fields::dword(s, l::LEADER),
             approval,
             approval_desc,
+            approval_desc_text,
             picker_gui_status: fields::int(s, l::PICKER_GUI).unwrap_or(DEFAULT_PICKER_GUI_STATUS),
             hold_positions: party_flag(l::HOLD_POSITIONS),
             run_in_drive_mode: fields::unset_aware(s, l::RUN_IN_DRIVE_MODE, fields::byte).map(|b| b == FLAG_TRUE),

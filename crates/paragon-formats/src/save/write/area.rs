@@ -276,11 +276,21 @@ fn write_waypoint(b: &mut Builder, n: Node, w: &SavedWaypoint) {
     if let Some(note) = &w.map_note {
         b.put_bool(n, l::WP_MAP_NOTE, true);
         b.put_bool(n, l::WP_ENABLED, note.enabled);
-        b.put_str(n, l::WP_TEXT, &note.text_string);
+        // `CCWayPoint::SaveToStruct` (0x007C3C30), the struct having 16714 as every waypoint written here has: 16712
+        // empty, and the note's `LocString` whole in 16714, its own text beside its string reference. The fields go in
+        // their labels' order, as the rest of the struct's do. The other branch, the note's text into 16712 of a struct
+        // without 16714, is not reached. A note of neither a string reference nor a text of its own leaves 16714 unset.
+        b.put_str(n, l::WP_TEXT, "");
         b.put_u32(n, l::WP_TYPE, note.kind);
-        match note.text {
-            Some(sr) => b.put_tlk(n, l::WP_LOC_TEXT, sr, None),
-            None => b.unset(n, l::WP_LOC_TEXT),
+        if note.text.is_none() && note.text_string.is_empty() {
+            b.unset(n, l::WP_LOC_TEXT);
+        } else {
+            b.put_tlk(
+                n,
+                l::WP_LOC_TEXT,
+                note.text.unwrap_or(crate::save::NO_STRREF),
+                Some(&note.text_string),
+            );
         }
     } else {
         b.put_bool(n, l::WP_MAP_NOTE, false);

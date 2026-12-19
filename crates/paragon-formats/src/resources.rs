@@ -10,8 +10,9 @@
 //!
 //! - **The order of sources** (`ResMan::AddSource` 0x004C7EA0 and `IndexSourceByType` 0x004C7C50, by
 //!   `ResourceSource::ComesBefore` 0x004E6660): ascending priority number, compared unsigned; then the kind's rank, a
-//!   folder (0 or 1) before a RIM (2) before an ERF (3); then the name, the *later* name first, compared as given, with
-//!   case. A source whose name an earlier one already has is not added again.
+//!   folder (0 or 1) before a RIM (2) before an ERF (3); then the name, the *later* name first, compared with case in
+//!   the exe's form: `\` between its parts, a folder's ending in one. A source whose name an earlier one already has is
+//!   not added again.
 //! - **The walk** (`ResMan::FindResource` 0x004C5C80): the name in ASCII lower case; its last three characters choose
 //!   the list of sources that hold that type; the first source in the list that has the name gives it.
 //! - **An archive's entry of no bytes is not there** (`ResourceSource::Find` 0x004E6880): an ERF or RIM answers nothing
@@ -78,11 +79,24 @@ impl Kind {
 }
 
 /// `ResourceSource::ComesBefore` (0x004E6660) in list order. A greater result puts the first source later.
-/// ECString compares the original UTF-16 names (0x00414600), in reverse order for a priority and rank tie.
+/// ECString compares the UTF-16 names (0x00414600), in reverse order for a priority and rank tie. The names are
+/// compared in the exe's form ([`exe_name`]), so a caller may give its paths with either separator and a folder's
+/// with or without the closing one.
 pub fn source_order(a: (u32, Kind, &str), b: (u32, Kind, &str)) -> std::cmp::Ordering {
     (a.0, a.1.rank())
         .cmp(&(b.0, b.1.rank()))
-        .then_with(|| b.2.encode_utf16().cmp(a.2.encode_utf16()))
+        .then_with(|| exe_name(b.2, b.1).cmp(exe_name(a.2, a.1)))
+}
+
+/// A source's name as the exe holds it, in UTF-16: `\` between its parts, and a folder's ending in one (every folder
+/// source is added by a name that closes with `\`: `DirectorySource::Scan` 0x004CF690 adds each child folder as
+/// `name + child + "\"`). An empty name stays empty.
+fn exe_name(name: &str, kind: Kind) -> impl Iterator<Item = u16> + '_ {
+    let separator = u16::from(b'\\');
+    let closed = name.is_empty() || name.ends_with(['/', '\\']);
+    name.encode_utf16()
+        .map(move |unit| if unit == u16::from(b'/') { separator } else { unit })
+        .chain((kind.is_folder() && !closed).then_some(separator))
 }
 
 /// One resource of a source, as the caller found it: an archive's entry or a folder's file.
@@ -97,7 +111,7 @@ pub struct Resource {
 /// A source the caller adds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
-    /// Its name as the game gives it to the manager: its path. Compared with case.
+    /// Its name as the game gives it to the manager: its path, with either separator. Compared with case.
     pub name: String,
     pub kind: Kind,
     /// Its priority number: the lower comes first.
@@ -381,6 +395,30 @@ mod tests {
         index.add(source("data/B.erf", Kind::Erf, 5, &[("x.gda", 1)]));
         index.add(source("data/a.erf", Kind::Erf, 5, &[("x.gda", 1)]));
         assert_eq!(taken(&index, "x.gda"), Some("data/a.erf"));
+    }
+
+    /// Source names shall be compared as the exe holds them, `\` between their parts and a folder's closed by one,
+    /// whichever separator the caller's paths use (`ResourceSource::ComesBefore` 0x004E6660 over the names
+    /// `DirectorySource::Scan` 0x004CF690 builds). So of the folders `core/a` and `core/a-b` the first is the later
+    /// name (`\` sorts after `-`), where the names as given would put the second later; and of `core/a/b` and
+    /// `core/a0` the first is (`\` sorts after `0`, `/` before it). An archive's name gets no closing separator.
+    #[test]
+    fn source_names_are_compared_in_the_exes_form() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let folder = |name| (5, Kind::FolderRanked, name);
+        assert_eq!(source_order(folder("core/a"), folder("core/a-b")), Less);
+        assert_eq!(source_order(folder("core/a/b"), folder("core/a0")), Less);
+        assert_eq!(source_order(folder("core/a"), folder("core\\a\\")), Equal);
+        assert_eq!(source_order(folder("core/a/"), folder("core\\a")), Equal);
+        assert_eq!(source_order(folder(""), folder("a")), Greater);
+        let erf = |name| (5, Kind::Erf, name);
+        assert_eq!(source_order(erf("core/a"), erf("core/a-b")), Greater);
+        assert_eq!(source_order(erf("core/a/b.erf"), erf("core\\a\\b.erf")), Equal);
+
+        let mut index = Index::new();
+        index.add(source("core/a-b", Kind::Folder, 5, &[("x.gda", 1)]));
+        index.add(source("core/a", Kind::Folder, 5, &[("x.gda", 1)]));
+        assert_eq!(taken(&index, "x.gda"), Some("core/a"));
     }
 
     /// Where an archive's copy of a name has no bytes, the manager shall pass it over and take the next source's copy

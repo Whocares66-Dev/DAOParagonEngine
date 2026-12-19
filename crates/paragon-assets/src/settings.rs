@@ -99,26 +99,56 @@ pub fn mip_skip() -> u32 {
 }
 
 /// The side the loader's mip skip leaves of a DDS file's largest picture, as `Picture::decode`'s `side_most` (0: the
-/// largest, nothing skipped). The block-compressed loader stops dropping while a halved side is not a multiple of 4
-/// (0x0084BFA0's loop; an uncompressed file is taken alike, INFERRED: that loader, 0x0084B0xx's variants, is unread).
+/// largest, nothing skipped). Both `CreateTexture2DFromDDS` (0x0084B280) and `CreateCompressedTexture2DFromDDS`
+/// (0x0084B800) require `mips > skip && skip > 0`, where `mips` is `dwMipMapCount` when `DDSD_MIPMAPCOUNT` (0x20000)
+/// is set and 1 otherwise. Block-compressed formats (`IsCompressedFormatId` 0x0084AEF0: DXT1, DXT3, DXT5, ATI2) halve
+/// with `>> 1` (clamping 0 to 1) and stop when a halved side is not a multiple of 4; uncompressed formats halve with
+/// `(dim + 1) >> 1` without the block-multiple guard.
+///
+/// `CreateCompressedTexture2DFromDDS` (0x0084B800) first takes from `mips` every level whose width or height is under
+/// 4 (unless its caller keeps the small levels), and only then compares what is left with the skip; the count here is
+/// the header's, those levels included. For the skips [`mip_skip`] gives, 0 and 1, the two agree: where the reduced
+/// count is 1 the file's second level has a side under 4, so its first has one of 4 to 7 (the exe's reduction does not
+/// end for a first level with a side under 4), half of that is no multiple of 4, and the halving loop below leaves the
+/// picture whole as the exe's failed comparison does. A skip of 2 or more would need the reduced count.
 pub(crate) fn skipped_side(dds: &[u8], skip: u32) -> u32 {
+    const DDSD_MIPMAPCOUNT: u32 = 0x2_0000;
+    const DDPF_FOURCC: u32 = 0x4;
+
+    if skip == 0 {
+        return 0;
+    }
     let word = |at: usize| {
         dds.get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
-    let (Some(height), Some(width)) = (word(12), word(16)) else {
+    let (Some(flags), Some(height), Some(width), Some(mip_count), Some(pf_flags), Some(fourcc)) =
+        (word(8), word(12), word(16), word(28), word(80), dds.get(84..88))
+    else {
         return 0;
     };
-    let mut side = height.max(width);
-    let (mut h, mut w) = (height, width);
-    for _ in 0..skip {
-        let (nh, nw) = (h / 2, w / 2);
-        if nh == 0 || nw == 0 || nh % 4 != 0 || nw % 4 != 0 {
-            break;
-        }
-        (h, w, side) = (nh, nw, nh.max(nw));
+    let mips = if (flags & DDSD_MIPMAPCOUNT) != 0 { mip_count } else { 1 };
+    if mips <= skip {
+        return 0;
     }
-    if (h, w) == (height, width) { 0 } else { side }
+    let compressed = (pf_flags & DDPF_FOURCC) != 0 && matches!(fourcc, b"DXT1" | b"DXT3" | b"DXT5" | b"ATI2");
+    let (mut h, mut w) = (height, width);
+    if compressed {
+        for _ in 0..skip {
+            let (nh, nw) = (h >> 1, w >> 1);
+            if (nh & 3) != 0 || (nw & 3) != 0 {
+                break;
+            }
+            h = nh.max(1);
+            w = nw.max(1);
+        }
+    } else {
+        for _ in 0..skip {
+            h = ((u64::from(h) + 1) >> 1) as u32;
+            w = ((u64::from(w) + 1) >> 1) as u32;
+        }
+    }
+    if (h, w) == (height, width) { 0 } else { h.max(w) }
 }
 
 #[cfg(test)]

@@ -227,13 +227,17 @@ impl InstallIndex {
         &self.packages
     }
 
-    /// Returns whether an add-in is installed, enabled in `AddIns.xml`, and has every copy readable.
+    /// Returns whether an add-in of the manager's records is installed with every copy readable, whether `AddIns.xml`
+    /// has it enabled or not. Paragon's authorization of a record rests on this, and the exe's is the same for an
+    /// add-in enabled or disabled (`AddInsManager::AddParsedEntry` 0x005FA590 sets a record's `authorized` from the
+    /// offer manager's list alone, after and apart from its `enabled`), so an add-in the player turns back on is
+    /// authorized as it was at the start. Whether it is enabled is the record's own answer ([`Self::addins`]).
     pub(crate) fn whole(&self, uid: &str) -> bool {
         let Some(item) = self.addins.iter().rposition(|item| item.uid.eq_ignore_ascii_case(uid)) else {
             return false;
         };
         let mut folders = self.sources.iter().filter(|s| s.addin == Some(item)).peekable();
-        self.addins[item].enabled && folders.peek().is_some() && folders.all(|s| s.unreadable == 0)
+        folders.peek().is_some() && folders.all(|s| s.unreadable == 0)
     }
 
     /// The add-in manager's records, in its order (by priority).

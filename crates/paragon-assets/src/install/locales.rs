@@ -59,23 +59,32 @@ fn checked_entry(folder: &Path, wanted: &str, fallbacks: [Option<&str>; 2]) -> O
 
 impl InstallIndex {
     /// The talk-table stems in the order the game loads them (`CTlkTable::LoadTables` 0x004E5A80): core, the enabled
-    /// add-ins' `<uid>_c` and the offers' in their add-in order, the campaign's packages, the add-ins and offers
-    /// extending the campaign, and the campaign's own — each ASCII lower-case.
+    /// add-ins' `<uid>_c` and compatible offers' in their add-in order, the campaign's packages, the add-ins and
+    /// compatible offers extending the campaign, and the campaign's own — each ASCII lower-case with spaces stripped
+    /// (`ReplaceAll(" ", "")`, matching `0x005F4610`, `0x005EF460`, `0x0049AA90`, `0x00499A30`, `0x005FCE80`).
     pub(crate) fn talk_table_stems(&self) -> Vec<String> {
         let mut stems = Vec::new();
         let mut push = |name: &str, qualifier: &str| {
-            let mut stem = name.to_ascii_lowercase();
+            let mut stem = campaign_file_name(name);
             stem.push_str(qualifier);
             stems.push(stem);
         };
         let addins: Vec<_> = self.addins.iter().rev().filter(|record| record.enabled).collect();
-        let offers: Vec<_> = offer_order(&self.offers).into_iter().map(|i| &self.offers[i]).collect();
+        let offers: Vec<_> = offer_order(&self.offers)
+            .into_iter()
+            .map(|i| &self.offers[i])
+            .filter(|offer| offer.compatible)
+            .collect();
         push("core", "");
         for record in &addins {
-            push(&record.uid, "_c");
+            if matches!(record.kind, 0..=2) {
+                push(&record.uid, "_c");
+            }
         }
         for offer in &offers {
-            push(&offer.uid, "_c");
+            if matches!(offer.kind, 0..=2) {
+                push(&offer.uid, "_c");
+            }
         }
         for package in &self.packages {
             push(package, "");
@@ -88,7 +97,7 @@ impl InstallIndex {
                     push(uid, "");
                 }
             }
-            push(&campaign_file_name(campaign), "");
+            push(campaign, "");
         }
         stems
     }
@@ -108,7 +117,7 @@ impl InstallIndex {
         let mut seen = active;
         let mut stems = Vec::new();
         let mut push_unique = |name: &str| {
-            let stem = name.to_ascii_lowercase();
+            let stem = campaign_file_name(name);
             if seen.insert(stem.clone()) {
                 stems.push(stem);
             }
@@ -121,14 +130,16 @@ impl InstallIndex {
             .map(|r| (&r.uid, &r.module));
         let offers = offer_order(&self.offers)
             .into_iter()
-            .map(|i| (&self.offers[i].uid, &self.offers[i].extends));
+            .map(|i| &self.offers[i])
+            .filter(|offer| offer.compatible)
+            .map(|offer| (&offer.uid, &offer.extends));
         for (uid, extends) in addins.chain(offers) {
             if !uid.eq_ignore_ascii_case(campaign) && !extends.eq_ignore_ascii_case(campaign) {
-                push_unique(&campaign_file_name(uid));
+                push_unique(uid);
             }
         }
         if !campaign.eq_ignore_ascii_case("single player") {
-            push_unique(&campaign_file_name("single player"));
+            push_unique("single player");
         }
         // Include inactive custom campaign modules (`modules/<custom>/`) and inactive packages
         // (`packages/<custom>/`) in deterministic directory order so imported items from custom
@@ -137,7 +148,7 @@ impl InstallIndex {
             if matches!(source.kind, SourceKind::Campaign | SourceKind::Module)
                 && !source.uid.eq_ignore_ascii_case(campaign)
             {
-                push_unique(&campaign_file_name(&source.uid));
+                push_unique(&source.uid);
             }
         }
         for source in &self.sources {

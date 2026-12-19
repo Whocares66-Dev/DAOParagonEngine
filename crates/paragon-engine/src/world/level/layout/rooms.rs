@@ -7,6 +7,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::{LevelBounds, quat};
 use bevy::prelude::*;
 use paragon_assets::Room;
+use paragon_formats::level::layout::LevelRoom;
 
 /// The EnvModelCutAwayOverride for which a room's model creation calls `Object::SetEnvModelCutAwayOverride` with false
 /// (0x0053A73D): none of the model's meshes cut away.
@@ -56,6 +57,46 @@ fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<
     }
 }
 
+/// The centre of the bounds the level's layout gives room `room_id`, half the sum of its EnvRoomLowerLeftPoint and
+/// EnvRoomUpperRightPoint: where an exterior chunk's tile is centred when its model's record has no
+/// EnvModelBoundsCenter (3321). `EC::CExteriorChunk::LoadTileLevel` (0x005CF030) reads that field with the centre of
+/// the chunk's bounds for its default, the bounds `ReadRmlHeader` (0x005CD970) took from the layout by the room's
+/// number, as `CRoom::LoadRml` (0x005D3750) takes a room's; a room's own file holds no centre (its 3165 is
+/// EnvFogColor). A number the layout does not list has the map's default bounds, all 0 (`RoomBoundsMap::MapFindValue`
+/// 0x005D0B10), and so the origin.
+fn layout_bounds_centre(layout_rooms: &[LevelRoom], room_id: Option<i32>) -> [f32; 3] {
+    room_id
+        .and_then(|id| layout_rooms.iter().find(|room| room.id == id))
+        .map_or([0.0; 3], |room| {
+            std::array::from_fn(|axis| (room.lower[axis] + room.upper[axis]) * 0.5)
+        })
+}
+
+/// The names the level of a room file may have, the longest first: the file's name with no extension, then with each
+/// `_` part cut from its end (`<level>.rml`, `<level>_<room>.rml` and a terrain tile's `<level>_<x>_<y>_0.rml`, as
+/// core's `level_files::is_room_file` names a level's rooms).
+fn level_names(room_stem: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(room_stem), |name| name.rfind('_').map(|cut| &name[..cut]))
+}
+
+/// The rooms the level's layout lists (`<level>.arl`, EnvAreaRoomList), each with its bounds, for the level
+/// `room_file` is a room of: the layout of the longest of [`level_names`] that has one. The level's layout as the
+/// renderer holds it (`paragon_assets::LevelLayout`) keeps each room's number and file alone, so the bounds are read
+/// here, once a level and only for a level with a tile that needs them. No rooms where the install has no such
+/// layout.
+fn read_layout_rooms(install: &paragon_assets::Index, room_file: &str) -> Vec<LevelRoom> {
+    let lower = room_file.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".rml").unwrap_or(&lower);
+    let file = format!("{stem}.rml");
+    level_names(stem)
+        .filter(|level| paragon_core::world::level_files::is_room_file(level, &file))
+        .find_map(|level| {
+            let bytes = install.read(&format!("{level}.arl")).ok()?;
+            paragon_formats::level::layout::read(&bytes).ok()
+        })
+        .map_or_default(|layout| layout.rooms)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::world::level) fn spawn(
     commands: &mut Commands,
@@ -74,6 +115,8 @@ pub(in crate::world::level) fn spawn(
     let mut room_trees = crate::world::room_anim::RoomTrees::default();
     // Each node's entity and place in the level, its parents' composed, for the lamps it is given.
     let mut spawned = Vec::new();
+    // The level layout's rooms, read at the first tile whose model's record gives no bounds centre of its own.
+    let mut layout_rooms: Option<Vec<LevelRoom>> = None;
     for (((room_name, room), placed_room), &room_id) in rooms.iter().zip(room_models).zip(ids) {
         let (at, turn) = room.transform();
         let turn = quat(turn);
@@ -130,7 +173,10 @@ pub(in crate::world::level) fn spawn(
                 .copied()
                 .unwrap_or(false)
             {
-                let centre = placed.bounds_center.unwrap_or_else(|| room.bounds_center());
+                let centre = placed.bounds_center.unwrap_or_else(|| {
+                    let listed = layout_rooms.get_or_insert_with(|| read_layout_rooms(loader.install, room_name));
+                    layout_bounds_centre(listed, room_id)
+                });
                 commands
                     .entity(placed_entity)
                     .insert(crate::render::material_fade::ChunkTileModel(
@@ -236,7 +282,7 @@ pub(in crate::world::level) fn spawn(
                     && let Some(((handle, low, high), kind)) = {
                         let (colours, kind) = loader.room_mesh_inputs(&mesh.material);
                         loader
-                            .chunk(&model.mesh_file, &mesh.chunk, colours)
+                            .chunk(model.mesh_file_for(index), &mesh.chunk, colours)
                             .map(|chunk| (chunk, kind))
                     }
                 {
@@ -278,6 +324,7 @@ pub(in crate::world::level) fn spawn(
                     if let Vanilla::Static(ref static_handle) = materials.vanilla {
                         ported += 1;
                         if options.collect_sun_occluders
+                            && !model.default_hidden(index)
                             && loader
                                 .statics
                                 .get(static_handle)
@@ -324,6 +371,11 @@ pub(in crate::world::level) fn spawn(
                     }
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
+                    }
+                    // A mesh its model makes hidden (its node's flag 0x400, set as the node is made at 0x0057D010) is
+                    // held as the figures' hidden nodes are.
+                    if model.default_hidden(index) {
+                        entity.insert((Visibility::Hidden, crate::creature::model_lod::NodeHidden(true)));
                     }
                     spawned.push((node_entity, local_or_world));
                 } else if node.kind == paragon_assets::NodeKind::Cloth
@@ -384,7 +436,7 @@ pub(in crate::world::level) fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use super::room_lighting;
+    use super::{LevelRoom, layout_bounds_centre, level_names, room_lighting};
     use crate::world::level::lights::{LevelBody, LevelLamp, RoomsLights, SceneLights};
     use bevy::platform::collections::HashMap;
     use bevy::prelude::*;
@@ -466,5 +518,55 @@ mod tests {
         let low = scene_at_detail(0, &lamps);
         let lighting = room_lighting(&low, body(), None);
         assert_eq!(lighting.lamps, vec![3], "detail 0 caps static lamps to 1");
+    }
+
+    fn listed(id: i32, lower: [f32; 3], upper: [f32; 3]) -> LevelRoom {
+        LevelRoom {
+            id,
+            file: format!("tst100d_{id}"),
+            lower,
+            upper,
+        }
+    }
+
+    /// A tile whose model's record has no EnvModelBoundsCenter shall be centred at half the sum of the corners the
+    /// level's layout gives its room's number (`EC::CExteriorChunk::LoadTileLevel` 0x005CF030 over `ReadRmlHeader`
+    /// 0x005CD970's bounds), whichever place the room has in the layout's list.
+    #[test]
+    fn load_tile_level_0x005cf030_centres_a_tile_on_its_layout_rooms_bounds() {
+        // A terrain chunk's number: its column << 16 | its row.
+        const CHUNK: i32 = (2 << 16) | 3;
+        let rooms = [
+            listed(7, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            listed(CHUNK, [128.0, -64.0, -5.0], [192.0, 0.0, 35.0]),
+        ];
+        assert_eq!(layout_bounds_centre(&rooms, Some(CHUNK)), [160.0, -32.0, 15.0]);
+        assert_eq!(layout_bounds_centre(&rooms, Some(7)), [5.0, 5.0, 5.0]);
+    }
+
+    /// A room whose number the layout does not list, or that has none, shall have the map's default bounds, all 0, and
+    /// so the origin for its centre (`RoomBoundsMap::MapFindValue` 0x005D0B10).
+    #[test]
+    fn map_find_value_0x005d0b10_centres_an_unlisted_room_on_the_origin() {
+        let rooms = [listed(7, [2.0, 4.0, 6.0], [10.0, 10.0, 10.0])];
+        assert_eq!(layout_bounds_centre(&rooms, Some(8)), [0.0; 3]);
+        assert_eq!(layout_bounds_centre(&rooms, None), [0.0; 3]);
+        assert_eq!(layout_bounds_centre(&[], Some(7)), [0.0; 3]);
+    }
+
+    /// A room file's level shall be looked for under its whole name first and then with each `_` part cut from the
+    /// end, so a terrain tile's three numbers and a room's one both reach the level's own name, and a name with no
+    /// `_` is its own level alone.
+    #[test]
+    fn a_room_files_level_names_run_from_the_longest_to_the_level() {
+        assert_eq!(
+            level_names("kcc100d_12_7_0").collect::<Vec<_>>(),
+            ["kcc100d_12_7_0", "kcc100d_12_7", "kcc100d_12", "kcc100d"]
+        );
+        assert_eq!(
+            level_names("lak302d_1325").collect::<Vec<_>>(),
+            ["lak302d_1325", "lak302d"]
+        );
+        assert_eq!(level_names("single").collect::<Vec<_>>(), ["single"]);
     }
 }

@@ -69,6 +69,9 @@ pub struct SavedCampaign {
     pub journal_marked: String,
     /// The journal's story text (16511): its string reference, none where the field is absent.
     pub journal_story_text: Option<u32>,
+    /// The story text's own string, "" for none: what 16511 carries beside its string reference, read and written
+    /// with it (`Journal::ReadFromSave` 0x006F7290, `Journal::WriteToSave` 0x006ED770).
+    pub journal_story_text_string: String,
     pub ambient_dialogs: Vec<SavedBark>,
 }
 
@@ -126,6 +129,7 @@ impl SavedCampaign {
             journal_conversations: journal.conversations,
             journal_marked: journal.marked,
             journal_story_text: journal.story_text,
+            journal_story_text_string: journal.story_text_string,
             ambient_dialogs: s
                 .structs(l::AMBIENT_DIALOGS)
                 .iter()

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use paragon_formats::resources::{Kind, source_order};
 
-use super::addins::{add_in_slots, offer_order};
+use super::addins::{add_in_slots, offer_order, profile_add_in_has_files};
 use super::paths::extension;
 use super::{Base, CopyRecord, InstallIndex, LOOSE, Options, Source, SourceKind, Unused};
 
@@ -17,6 +17,9 @@ const PRIO_ADDIN_BASE: i32 = 9_000;
 const PRIO_ADDIN_STEP: i32 = 7;
 const PRIO_IN_GAME_FOLDER: i32 = 10_000;
 const PRIO_OFFER_BASE: i32 = 200_000;
+/// Fixed priority (`0x30D3D`) passed by `OfferManager::ApplyTextureQuality` (0x00498DC0) for all offers' texture
+/// folders.
+const PRIO_OFFER_TEXTURES: i32 = 199_997;
 const PRIO_PACKAGE_BASE: i32 = 70_000;
 const PRIO_PACKAGE_STEP: i32 = 100;
 
@@ -37,7 +40,10 @@ impl InstallIndex {
                 copy.unused = Unused::Folder;
                 continue;
             }
-            let place = placer.of(self, copy.source, self.where_is(copy), &mut path);
+            let mut place = placer.of(self, copy.source, self.where_is(copy), &mut path);
+            if copy.archive != LOOSE && place.unused == Unused::No && !place.recursive {
+                place.unused = Unused::Folder;
+            }
             copy.priority = place.priority;
             copy.unused = if place.unused == Unused::No && other_lang {
                 Unused::Language
@@ -59,7 +65,15 @@ impl InstallIndex {
         let mut of_archive: Vec<_> = self
             .archives
             .iter()
-            .map(|archive| placer.of(self, archive.source, &archive.path, &mut path))
+            .map(|archive| {
+                let mut place = placer.of(self, archive.source, &archive.path, &mut path);
+                // `DirectorySource::Scan` (0x004CF690) only opens `.erf` and registers `.rim` when
+                // `includeSubfolders == 1`.
+                if place.unused == Unused::No && !place.recursive {
+                    place.unused = Unused::Folder;
+                }
+                place
+            })
             .collect();
         rims.mount(self, &mut of_archive);
 
@@ -95,6 +109,7 @@ impl InstallIndex {
 struct Place {
     priority: i32,
     unused: Unused,
+    recursive: bool,
 }
 
 impl Place {
@@ -102,6 +117,15 @@ impl Place {
         Self {
             priority,
             unused: Unused::No,
+            recursive: true,
+        }
+    }
+
+    const fn non_recursive(priority: i32) -> Self {
+        Self {
+            priority,
+            unused: Unused::No,
+            recursive: false,
         }
     }
 
@@ -114,21 +138,52 @@ impl Place {
     }
 
     const fn unused(priority: i32, unused: Unused) -> Self {
-        Self { priority, unused }
+        Self {
+            priority,
+            unused,
+            recursive: true,
+        }
     }
 }
 
 pub(super) fn compare_copies(index: &InstallIndex, a: &CopyRecord, b: &CopyRecord) -> Ordering {
-    (b.unused == Unused::No)
-        .cmp(&(a.unused == Unused::No))
+    let active = |copy: &CopyRecord| matches!(copy.unused, Unused::No | Unused::Level);
+    active(b)
+        .cmp(&active(a))
         .then_with(|| source_order(sort_key(index, a), sort_key(index, b)))
+}
+
+fn is_non_recursive_loose(source: &Source, dir: &str) -> bool {
+    let rel = dir
+        .split_at_checked(source.folder.len())
+        .and_then(|(prefix, rest)| {
+            prefix
+                .eq_ignore_ascii_case(&source.folder)
+                .then(|| rest.strip_prefix('/').or_else(|| rest.is_empty().then_some("")))
+                .flatten()
+        })
+        .unwrap_or(dir);
+    match source.kind {
+        SourceKind::Core => source.base == Base::Game && rel.eq_ignore_ascii_case("env"),
+        SourceKind::Package => rel.eq_ignore_ascii_case("env"),
+        SourceKind::Campaign | SourceKind::Module => source.base == Base::Game && rel.is_empty(),
+        SourceKind::AddIn => rel.is_empty() || rel.eq_ignore_ascii_case("module"),
+        SourceKind::Offer => rel.is_empty() || rel.eq_ignore_ascii_case("core") || rel.eq_ignore_ascii_case("module"),
+        SourceKind::Override | SourceKind::Plugin => false,
+    }
 }
 
 fn sort_key<'a>(index: &'a InstallIndex, copy: &CopyRecord) -> (u32, Kind, &'a str) {
     let path = index.where_is(copy);
     let priority = copy.priority as u32;
     if copy.archive == LOOSE {
-        return (priority, Kind::Folder, path.rsplit_once('/').map_or("", |(dir, _)| dir));
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let kind = if is_non_recursive_loose(&index.sources[copy.source as usize], dir) {
+            Kind::Folder
+        } else {
+            Kind::FolderRanked
+        };
+        return (priority, kind, dir);
     }
     let kind = if extension(path).eq_ignore_ascii_case("rim") {
         Kind::Rim
@@ -140,8 +195,9 @@ fn sort_key<'a>(index: &'a InstallIndex, copy: &CopyRecord) -> (u32, Kind, &'a s
 
 struct Placer<'a> {
     addin_slots: HashMap<String, i32>,
-    offer_slots: HashMap<String, i32>,
+    offer_slots: HashMap<String, (i32, usize)>,
     campaign: &'a str,
+    active_campaign_is_addin: bool,
 }
 
 impl<'a> Placer<'a> {
@@ -151,12 +207,19 @@ impl<'a> Placer<'a> {
         for (slot, i) in offer_order(&index.offers).into_iter().enumerate() {
             offer_slots
                 .entry(index.offers[i].uid.to_ascii_lowercase())
-                .or_insert(slot as i32);
+                .or_insert((slot as i32, i));
         }
+        let campaign = index.options.campaign.as_str();
+        let active_campaign_is_addin = !campaign.is_empty()
+            && index
+                .addins
+                .iter()
+                .any(|item| item.enabled && item.kind == 2 && item.uid.eq_ignore_ascii_case(campaign));
         Self {
             addin_slots,
             offer_slots,
-            campaign: &index.options.campaign,
+            campaign,
+            active_campaign_is_addin,
         }
     }
 
@@ -171,12 +234,6 @@ impl<'a> Placer<'a> {
                 });
             }
             SourceKind::Plugin => return Place::active(PRIO_PLUGIN_FOLDER),
-            SourceKind::Offer => {
-                return match self.offer_slots.get(&source.uid) {
-                    Some(&slot) => Place::active(PRIO_OFFER_BASE - PRIO_ADDIN_STEP * slot),
-                    None => Place::unused(PRIO_OFFER_BASE, Unused::Disabled),
-                };
-            }
             _ => {}
         }
 
@@ -193,7 +250,7 @@ impl<'a> Placer<'a> {
         path.push_str(file);
         path.make_ascii_lowercase();
 
-        // Placement looks at up to four components, plus the leading core/module component of an add-in.
+        // Placement looks at up to four components, plus the leading core/module component of an add-in or offer.
         let mut components = [""; 5];
         let mut count = 0;
         for (slot, part) in components.iter_mut().zip(path.split('/').filter(|s| !s.is_empty())) {
@@ -217,7 +274,9 @@ impl<'a> Placer<'a> {
             }
             SourceKind::Campaign | SourceKind::Module => {
                 let mut found = campaign_place(parts, options, source.base);
-                if found.unused == Unused::No && !source.uid.eq_ignore_ascii_case(self.campaign) {
+                if found.unused == Unused::No
+                    && (self.active_campaign_is_addin || !source.uid.eq_ignore_ascii_case(self.campaign))
+                {
                     found.unused = Unused::Campaign;
                 }
                 found
@@ -226,13 +285,21 @@ impl<'a> Placer<'a> {
                 let Some(item) = source.addin.map(|i| &index.addins[i]) else {
                     return Place::unused(PRIO_ADDIN_BASE, Unused::Disabled);
                 };
-                self.addin_copy(source, &item.module, parts, options)
+                self.addin_copy(index, source, item, parts, options)
             }
-            SourceKind::Override | SourceKind::Plugin | SourceKind::Offer => unreachable!(),
+            SourceKind::Offer => self.offer_copy(index, source, parts, options),
+            SourceKind::Override | SourceKind::Plugin => unreachable!(),
         }
     }
 
-    fn addin_copy(&self, source: &Source, extends: &str, parts: &[&str], options: &Options) -> Place {
+    fn addin_copy(
+        &self,
+        index: &InstallIndex,
+        source: &Source,
+        item: &paragon_formats::addins::AddInRecord,
+        parts: &[&str],
+        options: &Options,
+    ) -> Place {
         let uid = source.uid.as_str();
         let Some(&slot) = self.addin_slots.get(uid) else {
             return Place::unused(PRIO_ADDIN_BASE, Unused::Disabled);
@@ -240,23 +307,87 @@ impl<'a> Placer<'a> {
         let in_game = source.base == Base::Game;
         let base = PRIO_ADDIN_BASE - PRIO_ADDIN_STEP * slot + if in_game { PRIO_IN_GAME_FOLDER } else { 0 };
         if parts.len() < 2 {
-            return Place::active(base);
+            return Place::non_recursive(base);
         }
         let rest = &parts[1..];
-        if parts[0] == "core" {
-            return addin_place(rest, base, options);
+        match parts[0] {
+            "core" => match item.kind {
+                0 => {
+                    if rest.first() == Some(&"textures") {
+                        texture_place(&rest[1..], &options.textures, base - 3, base - 3)
+                    } else {
+                        Place::unused(base, Unused::Folder)
+                    }
+                }
+                1 | 2 => addin_core_place(rest, base, base - 3, false, options),
+                _ => Place::unused(base, Unused::Folder),
+            },
+            "module" => {
+                // `CClientExoApp::BuildModulePath` (0x005D4550) and `AddInsManager::IsModuleAddInEnabled` (0x005EF0B0):
+                // a standalone campaign add-in (`addInType == 2`) matching the active campaign mounts as the module
+                // from `ADDINS:` if the profile folder has files, else `BUILD_ADDINS:`, at 50000..=50008 (because
+                // `LoadModuleResources` 0x005FCE80 calls `AddSource` for `forWrite = 0` first and `forWrite = 1`
+                // deduplicates against the identical path in `ResMan::AddSource` 0x004C7EA0).
+                if !self.campaign.is_empty() && item.kind == 2 && uid.eq_ignore_ascii_case(self.campaign) {
+                    if in_game && profile_add_in_has_files(index.documents.as_deref(), &item.uid) {
+                        return Place::unused(50_008, Unused::Folder);
+                    }
+                    return campaign_place(rest, options, Base::Game);
+                }
+                let mut found = addin_module_place(rest, base, options);
+                if found.unused == Unused::No
+                    && (self.campaign.is_empty() || !item.module.eq_ignore_ascii_case(self.campaign))
+                {
+                    found.unused = Unused::Campaign;
+                }
+                found
+            }
+            folder if item.kind == 0 && folder.eq_ignore_ascii_case(&item.uid) => Place::active(base),
+            _ => Place::unused(base, Unused::Folder),
         }
-        if parts[0] != "module" {
-            return Place::unused(base, Unused::Folder);
+    }
+
+    /// Places a file under `Offers/<uid>/` matching `OfferManager::LoadOffers` (0x004A3D40),
+    /// `OfferManager::RegisterAddInSources` (0x0049AA90), `OfferManager::ApplyTextureQuality` (0x00498DC0),
+    /// and `OfferManager::SetAddInModuleSources` (0x00499A30).
+    fn offer_copy(&self, index: &InstallIndex, source: &Source, parts: &[&str], options: &Options) -> Place {
+        let uid = source.uid.as_str();
+        let Some(&(slot, offer_idx)) = self.offer_slots.get(uid) else {
+            return Place::unused(PRIO_OFFER_BASE, Unused::Disabled);
+        };
+        let offer = &index.offers[offer_idx];
+        let base = PRIO_OFFER_BASE - PRIO_ADDIN_STEP * slot;
+        if parts.len() < 2 {
+            return Place::non_recursive(base);
         }
-        if !self.campaign.is_empty() && uid.eq_ignore_ascii_case(self.campaign) && extends.is_empty() {
-            return campaign_place(rest, options, Base::Game);
+        if !offer.compatible {
+            return Place::unused(base, Unused::Disabled);
         }
-        let mut found = addin_place(rest, base, options);
-        if found.unused == Unused::No && (self.campaign.is_empty() || !extends.eq_ignore_ascii_case(self.campaign)) {
-            found.unused = Unused::Campaign;
+        let rest = &parts[1..];
+        match parts[0] {
+            "core" => match offer.kind {
+                0 => {
+                    if rest.first() == Some(&"textures") {
+                        texture_place(&rest[1..], &options.textures, PRIO_OFFER_TEXTURES, PRIO_OFFER_TEXTURES)
+                    } else {
+                        Place::unused(base, Unused::Folder)
+                    }
+                }
+                1 | 2 => addin_core_place(rest, base, PRIO_OFFER_TEXTURES, true, options),
+                _ => Place::unused(base, Unused::Folder),
+            },
+            "module" => {
+                let mut found = addin_module_place(rest, base, options);
+                if found.unused == Unused::No
+                    && (self.campaign.is_empty() || !offer.extends.eq_ignore_ascii_case(self.campaign))
+                {
+                    found.unused = Unused::Campaign;
+                }
+                found
+            }
+            folder if offer.kind == 0 && folder.eq_ignore_ascii_case(&offer.uid) => Place::active(base),
+            _ => Place::unused(base, Unused::Folder),
         }
-        found
     }
 }
 
@@ -287,7 +418,7 @@ fn core_place(path: &[&str], options: &Options, base: Base) -> Place {
         "locale" => Place::selected(100_001, &path[1..], &options.language, Unused::Language),
         "env" => {
             if path.len() == 2 {
-                Place::active(100_002)
+                Place::non_recursive(100_002)
             } else {
                 Place::unused(100_007, Unused::Level)
             }
@@ -295,7 +426,7 @@ fn core_place(path: &[&str], options: &Options, base: Base) -> Place {
         "textures" => texture_place(&path[1..], &options.textures, 100_003, 50_001),
         "data" => Place::active(100_005),
         "audio" if path[1] == "vo" => Place::selected(100_006, &path[2..], &options.voice, Unused::Language),
-        "audio" if path[1] == "sound" => Place::active(100_008),
+        "audio" if path.len() > 2 && path[1] == "sound" => Place::active(100_008),
         _ => Place::unused(0, Unused::Folder),
     }
 }
@@ -312,7 +443,7 @@ fn campaign_place(path: &[&str], options: &Options, base: Base) -> Place {
         };
     }
     if path.len() < 2 {
-        return Place::active(50_008);
+        return Place::non_recursive(50_008);
     }
     match path[0] {
         "override" => Place::active(50_000),
@@ -321,8 +452,7 @@ fn campaign_place(path: &[&str], options: &Options, base: Base) -> Place {
         "data" => Place::active(50_004),
         "toolset" => Place::active(50_005),
         "audio" if path[1] == "vo" => Place::selected(50_006, &path[2..], &options.voice, Unused::Language),
-        "audio" if path[1] == "sound" => Place::active(50_007),
-        "env" => Place::active(50_008),
+        "audio" if path.len() > 2 && path[1] == "sound" => Place::active(50_007),
         _ => Place::unused(50_008, Unused::Folder),
     }
 }
@@ -337,7 +467,7 @@ fn package_place(path: &[&str], base: i32, options: &Options) -> Place {
         "locale" => Place::selected(base + 3, &path[1..], &options.language, Unused::Language),
         "env" => {
             if path.len() == 2 {
-                Place::active(base + 4)
+                Place::non_recursive(base + 4)
             } else {
                 Place::unused(base + 4, Unused::Level)
             }
@@ -345,20 +475,45 @@ fn package_place(path: &[&str], base: i32, options: &Options) -> Place {
         "textures" if path.len() > 2 => texture_place(&path[1..], &options.textures, base + 5, base + 1),
         "data" => Place::active(base + 6),
         "audio" if path[1] == "vo" => Place::selected(base + 7, &path[2..], &options.voice, Unused::Language),
-        "audio" if path[1] == "sound" => Place::active(base + 8),
+        "audio" if path.len() > 2 && path[1] == "sound" => Place::active(base + 8),
         _ => Place::unused(base, Unused::Folder),
     }
 }
 
-fn addin_place(path: &[&str], base: i32, options: &Options) -> Place {
+/// Core subfolder mounts for Type 1/2 add-ins (`AddInsManager::ApplyChanges` 0x005F4610,
+/// `AddInsManager::SetTextureQualitySources` 0x005EE270) and offers (`OfferManager::RegisterAddInSources` 0x0049AA90,
+/// `OfferManager::ApplyTextureQuality` 0x00498DC0): offers mount `core\` non-recursively while add-ins do not.
+fn addin_core_place(path: &[&str], base: i32, textures: i32, allow_root: bool, options: &Options) -> Place {
     if path.len() < 2 {
-        return Place::active(base);
+        return if allow_root {
+            Place::non_recursive(base)
+        } else {
+            Place::unused(base, Unused::Folder)
+        };
     }
     match path[0] {
         "data" | "env" => Place::active(base),
-        "audio" if path[1] == "sound" => Place::active(base - 1),
+        "audio" if path.len() > 2 && path[1] == "sound" => Place::active(base - 1),
         "audio" if path[1] == "vo" => Place::selected(base - 2, &path[2..], &options.voice, Unused::Language),
-        "textures" => Place::selected(base - 3, &path[1..], &options.textures, Unused::Textures),
+        "textures" => texture_place(&path[1..], &options.textures, textures, textures),
+        "locale" => Place::selected(base - 4, &path[1..], &options.language, Unused::Language),
+        "patch" => Place::active(base - 5),
+        "override" => Place::active(base - 6),
+        _ => Place::unused(base, Unused::Folder),
+    }
+}
+
+/// Module subfolder mounts for extending add-ins (`AddInsManager::MountResources` 0x005EF460) and offers
+/// (`OfferManager::SetAddInModuleSources` 0x00499A30): `module\` is mounted non-recursively and `module\textures\` is
+/// never mounted.
+fn addin_module_place(path: &[&str], base: i32, options: &Options) -> Place {
+    if path.len() < 2 {
+        return Place::non_recursive(base);
+    }
+    match path[0] {
+        "data" | "env" => Place::active(base),
+        "audio" if path.len() > 2 && path[1] == "sound" => Place::active(base - 1),
+        "audio" if path[1] == "vo" => Place::selected(base - 2, &path[2..], &options.voice, Unused::Language),
         "locale" => Place::selected(base - 4, &path[1..], &options.language, Unused::Language),
         "patch" => Place::active(base - 5),
         "override" => Place::active(base - 6),
@@ -394,36 +549,39 @@ fn selected_folders_require_a_matching_name_and_a_descendant() {
         voice: "fr-fr".into(),
         ..Options::default()
     };
-    let check = |path: &str, expected: [Unused; 4]| {
+    let check = |path: &str, expected: [Unused; 5]| {
         let parts: Vec<_> = path.split('/').collect();
         let places = [
             core_place(&parts, &options, Base::Game),
             campaign_place(&parts, &options, Base::Game),
             package_place(&parts, 100, &options),
-            addin_place(&parts, 100, &options),
+            addin_core_place(&parts, 100, 97, false, &options),
+            addin_module_place(&parts, 100, &options),
         ];
         assert_eq!(places.map(|p| p.unused), expected, "{path}");
-        places[2].priority
+        (places[2].priority, places[3].priority)
     };
     for (path, expected) in [
-        ("locale", [Folder, No, Folder, No]),
-        ("locale/en-us", [Language; 4]),
-        ("locale/fr-fr/a", [Language; 4]),
-        ("locale/en-us/a", [No; 4]),
-        ("audio/vo", [Language; 4]),
-        ("audio/vo/fr-fr", [Language; 4]),
-        ("audio/vo/en-us/a", [Language; 4]),
-        ("audio/vo/fr-fr/a", [No; 4]),
-        ("textures/high", [Textures, Folder, Folder, Textures]),
-        ("textures/medium/a", [Textures, Folder, Textures, Textures]),
-        ("textures/patch_high", [Textures, Folder, Folder, Textures]),
+        ("locale", [Folder, No, Folder, Folder, No]),
+        ("locale/en-us", [Language; 5]),
+        ("locale/fr-fr/a", [Language; 5]),
+        ("locale/en-us/a", [No; 5]),
+        ("audio/vo", [Language; 5]),
+        ("audio/vo/fr-fr", [Language; 5]),
+        ("audio/vo/en-us/a", [Language; 5]),
+        ("audio/vo/fr-fr/a", [No; 5]),
+        ("textures/high", [Textures, Folder, Folder, Textures, Folder]),
+        ("textures/medium/a", [Textures, Folder, Textures, Textures, Folder]),
+        ("textures/patch_high", [Textures, Folder, Folder, Textures, Folder]),
     ] {
         check(path, expected);
     }
-    assert_eq!(check("textures/high/a", [No, Folder, No, No]), 105);
-    assert_eq!(check("textures/patch_high/a", [No, Folder, No, Textures]), 101);
+    assert_eq!(check("textures/high/a", [No, Folder, No, No, Folder]), (105, 97));
+    assert_eq!(check("textures/patch_high/a", [No, Folder, No, No, Folder]), (101, 97));
     assert_eq!(
-        check("textures/patch_low/a", [Textures, Folder, Textures, Textures]),
-        105
+        check("textures/patch_low/a", [Textures, Folder, Textures, Textures, Folder]),
+        (105, 97)
     );
+    let offer_core_root = addin_core_place(&["icon.dds"], 100, PRIO_OFFER_TEXTURES, true, &options);
+    assert_eq!((offer_core_root.unused, offer_core_root.recursive), (No, false));
 }
