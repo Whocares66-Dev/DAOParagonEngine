@@ -49,13 +49,7 @@ use crate::game::combat::contract_support::*;
 /// Where the scripted scenes' target stands from the attacker at the origin: 2 m along +x.
 const TWO_AHEAD: Vec3 = Vec3::new(2.0, 0.0, 0.0);
 
-/// An effect whose flags are `flags`, held by `o`.
-fn hold_flags(w: &mut World, o: u32, flags: i32) {
-    w.effects_mut(o).unwrap().push(EffectData {
-        flags,
-        ..EffectData::default()
-    });
-}
+use crate::test_support::hold_effect_flags as hold_flags;
 
 /// A placeable in `area` at `at` of health `health`.
 fn placeable(w: &mut World, area: u32, at: Vec3, health: i32) -> u32 {

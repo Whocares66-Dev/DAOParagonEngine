@@ -369,9 +369,21 @@ fn the_creatures_own_milliseconds_cool_its_table() {
     let o = w.activity_mut(c).unwrap();
     o.active = true;
     o.ai_level.level = 1;
-    crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
-    crate::ai::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
-    update(&mut w, c, 1000.0);
+    crate::frame::update_creatures(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        16.0,
+        false,
+        &crate::frame::OpenHost,
+        &mut |_, _| {},
+    );
+    w.clock_mut().now += 0.5;
+    crate::frame::update_creatures(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        0.0,
+        false,
+        &crate::frame::OpenHost,
+        &mut |_, _| {},
+    );
     assert_eq!(table(&w, c), [(e, 19.5, 0.0)]);
 }
 

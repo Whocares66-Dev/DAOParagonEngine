@@ -11,7 +11,7 @@ mod view;
 
 pub use presets::{Edit, Lists, PresetHead, entry_of, load_head_preset_by_name, preset};
 pub use recipe::{build_morph_recipe, makeup_strength, reset_morph_editor};
-pub use sliders::{bearded, command_create_morph_execute, moved, race_gender, sliders};
+pub use sliders::{TATTOO_SLIDER, bearded, command_create_morph_execute, moved, race_gender, sliders};
 pub use targets::{
     apply_slider_values, flags, is_weight, read_back, scales, shown, slider_base_of, slider_base_weight, weight,
 };

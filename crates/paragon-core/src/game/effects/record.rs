@@ -46,6 +46,8 @@ pub const DURATION_INNATE: i32 = 5;
 pub(crate) const LAST_NATIVE: i32 = 11;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
+pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
+pub const FLAG_TURN_DISABLED: i32 = 2;
 pub const FLAG_DISABLE_COMBAT: i32 = 4;
 pub const FLAG_DISABLE_TALENTS: i32 = 8;
 pub const FLAG_DISABLE_SPELLS: i32 = 16;

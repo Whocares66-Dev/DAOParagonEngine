@@ -153,11 +153,12 @@ fn plate(layer: &mut FloatyLayer, scene: &Scripted) -> u32 {
 }
 
 /// 0x00765041-0x0076506F: sent at the first update (the stored flags start at 0), then only when the flags, the
-/// current or total health or the rank differ from the last sent; never for the name alone.
+/// current or total health or the rank differ from the last sent; never for the name alone. Off screen it is hidden
+/// without sending stats or being removed, and `set_stats_floaty(owner, false)` removes it.
 #[test]
 fn stats_floaty_update_0x00764e40_sent_only_when_a_number_changes() {
     let mut layer = FloatyLayer::default();
-    let scene = Scripted::plate(true);
+    let mut scene = Scripted::plate(true);
     let id = plate(&mut layer, &scene);
     assert_eq!(layer.pass(0.1, &scene).stats_ids, [id], "the first update sends");
     assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "nothing changed");
@@ -175,6 +176,13 @@ fn stats_floaty_update_0x00764e40_sent_only_when_a_number_changes() {
         [id],
         "back to an older value is a change"
     );
+    scene.still.shows = false;
+    let off = layer.pass(0.1, &scene);
+    assert!(off.stats_ids.is_empty());
+    assert_eq!(off.hide_ids, [id]);
+    assert!(layer.floaties.contains_key(&id), "off screen: hidden, not removed");
+    layer.set_stats_floaty(4, false);
+    assert!(layer.floaties.is_empty());
 }
 
 /// 0x0076507B-0x007650DB: a send fills the six lists in step: the id, the flags, the name, the healths, the rank.
@@ -253,19 +261,6 @@ fn stats_floaty_init_0x00764a40_the_last_sent_numbers_start_at_0() {
     }
 }
 
-/// 0x00764A95 and `SetMessage` 0x00765195: Init's 4 s never stands, as AddMessageFloaty sets the message straight
-/// after (0x0063FB5E): a message of 0.5 s lives 0.5 s and 2 s, so runs out well before 4 s.
-#[test]
-fn message_floaty_init_0x00764a80_set_message_replaces_the_lifetime() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    let id = layer.add_message_floaty(4, "Hm.", 0, WHITE, 0.5, None).unwrap();
-    layer.pass(0.1, &scene);
-    let b = layer.pass(3.0, &scene);
-    assert_eq!(b.destroy_ids, [id], "ran out at 2.5 s");
-    assert!(!layer.floaties.contains_key(&id));
-}
-
 /// 0x00764C45-0x00764C4C: a new arrow's last place sent starts at (0, 0), so its first update sends nothing for a
 /// place of (0, 0), and sends a place with either coordinate not 0.
 ///
@@ -289,9 +284,10 @@ fn offscreen_indicator_floaty_init_0x00764c30_the_last_place_sent_starts_at_0_0(
     }
 }
 
-/// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1
-/// (the newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes
-/// (hidden, destroyed) and the others' offsets follow.
+/// 0x0063E5B0, 0x0063E88D-0x0063E928: a floaty is not placed the frame it is made; then an owner's messages stack
+/// from N (the oldest) to 1 (the newest), sent with their place, distance, `CalcDistanceScale`, `CalcNearScale` and
+/// offset; nothing again until something changes; an expired one goes (hidden, destroyed) and the others' offsets
+/// follow.
 #[test]
 fn messages_stack_oldest_highest_and_the_layer_sends_only_changes() {
     let mut layer = FloatyLayer::default();
@@ -308,10 +304,15 @@ fn messages_stack_oldest_highest_and_the_layer_sends_only_changes() {
     assert_eq!(second.show_ids, [a, b]);
     assert_eq!(second.update_ids, [a, b]);
     assert_eq!(second.update_offsets, [2, 1]);
-    assert_eq!(&second.update_values[..3], &[700.0, 50.0, 10.0]);
+    assert_eq!(
+        &second.update_values[..5],
+        &[700.0, 50.0, 10.0, distance_scale(10.0), near_alpha(10.0)]
+    );
     assert!((second.update_values[3] - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
-    assert_eq!(second.update_values[4], 1.0);
-    assert!(layer.pass(0.1, &scene).is_empty(), "nothing changed");
+    let steady = layer.pass(0.1, &scene);
+    assert!(steady.is_empty(), "nothing changed");
+    assert!(steady.update_values.is_empty());
+    assert!(steady.update_offsets.is_empty());
     // The hit lives 1.25 s: gone; the newest stays at 1, so nothing is sent for it.
     let gone = layer.pass(1.1, &scene);
     assert_eq!(gone.hide_ids, [a]);
@@ -334,28 +335,13 @@ fn set_message_0x00765120_keeps_the_style_given() {
     assert_eq!(layer.pass(0.1, &Still { shows: true }).message_styles, styles);
 }
 
-/// 0x00765153-0x0076515B: a hit or a critical hit lives 1.25 s whatever duration it is given: alive after 1.2 s of
-/// updates, gone after 1.3 s.
-#[test]
-fn set_message_0x00765120_a_hit_lives_1_25_s_whatever_its_duration() {
-    for style in [STYLE_HIT, STYLE_CRITICAL] {
-        let mut layer = FloatyLayer::default();
-        let scene = Still { shows: true };
-        let id = layer.add_message_floaty(1, "12", style, WHITE, 9.0, None).unwrap();
-        assert_eq!(layer.floaties[&id].lifetime, HIT_SECONDS);
-        layer.pass(0.1, &scene);
-        layer.pass(1.2, &scene);
-        assert!(layer.floaties.contains_key(&id), "1.2 s in");
-        assert_eq!(layer.pass(0.1, &scene).destroy_ids, [id], "1.3 s in");
-    }
-}
-
-/// 0x00765160-0x00765187: a hit whose owner exists stays at the place it is given (the owner's raised place), not
-/// at the owner's place as it is at each update.
+/// 0x00765160-0x00765187, 0x00764877-0x007648AB: a hit whose owner exists stays at the place it is given (the
+/// owner's raised place), not at the owner's place as it is at each update.
 ///
 /// 0x0076515E: a hit with no owner is not pinned, so it follows the owner's place.
 ///
-/// 0x00765134-0x0076518C: only a hit or a critical hit is pinned; every other style ignores the place it is given.
+/// 0x00765134-0x0076518C: only a hit or a critical hit is pinned; every other style ignores the place it is given
+/// and is put on the stage at its owner's place.
 #[test]
 fn set_message_0x00765120_pins_only_a_hit_with_an_owner() {
     {
@@ -368,7 +354,11 @@ fn set_message_0x00765120_pins_only_a_hit_with_an_owner() {
             layer.pass(0.1, &scene);
             let b = layer.pass(0.1, &scene);
             assert_eq!(b.update_ids, [id]);
-            assert_eq!(b.update_values[0], 500.0, "the struck place's x, not the owner's 700");
+            assert_eq!(
+                &b.update_values[..3],
+                &[500.0, 50.0, 10.0],
+                "the struck place, not the owner's 700"
+            );
         }
     }
     {
@@ -377,36 +367,35 @@ fn set_message_0x00765120_pins_only_a_hit_with_an_owner() {
         let id = layer.add_message_floaty(7, "12", STYLE_HIT, WHITE, 0.0, None).unwrap();
         assert_eq!(layer.floaties[&id].fixed, None);
         layer.pass(0.1, &scene);
-        assert_eq!(layer.pass(0.1, &scene).update_values[0], 700.0);
+        assert_eq!(&layer.pass(0.1, &scene).update_values[..3], &[700.0, 50.0, 10.0]);
     }
     {
         let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
         let at = Some(Vec3::new(5.0, 0.0, 9.0));
+        let mut ids = Vec::new();
         for (owner, style) in [0, STYLE_AMBIENT, STYLE_DESCRIPTION, 7, -1].into_iter().enumerate() {
             let id = layer
                 .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 0.5, at)
                 .unwrap();
             assert_eq!(layer.floaties[&id].fixed, None, "style {style}");
+            ids.push(id);
         }
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(
+            &b.update_values[..3],
+            &[100.0, 50.0, 10.0],
+            "owner 1's place, not pinned"
+        );
+        assert_eq!(b.update_ids, ids);
     }
 }
 
-/// 0x00765140: an ambient line's lifetime is 0, so it never runs out.
-#[test]
-fn set_message_0x00765120_an_ambient_line_never_runs_out() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    let id = layer
-        .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
-        .unwrap();
-    layer.pass(0.1, &scene);
-    layer.pass(1.0e6, &scene);
-    assert!(layer.floaties.contains_key(&id));
-}
-
-/// 0x00765134, 0x0076518C-0x00765195: every style but 1, 2 and 3 (0, a description, any above, and a negative one,
-/// the comparisons being unsigned) lives its duration and 2 s; a hit lives its 1.25 s (0x00765153-0x0076515B) and
-/// an ambient line none (0x00765140).
+/// 0x00765134, 0x0076518C-0x00765195 (replacing `MessageFloaty::Init` 0x00764A80/0x00764A95's 4 s): every style
+/// but 1, 2 and 3 (0, a description, any above, and a negative one, the comparisons being unsigned) lives its
+/// duration and 2 s; a hit or critical hit lives 1.25 s whatever duration it is given (0x00765153-0x0076515B) and
+/// an ambient line lives forever (lifetime 0, 0x00765140).
 ///
 /// 0x007651D0-0x007651D9: every style but an ambient line sends the duration it is given, a hit's too.
 ///
@@ -414,6 +403,7 @@ fn set_message_0x00765120_an_ambient_line_never_runs_out() {
 #[test]
 fn set_message_0x00765120_lifetime_and_sent_duration_by_style() {
     const GIVEN: f32 = 1.5;
+    let scene = Still { shows: true };
     // (style, the lifetime made, the duration sent)
     let rows = [
         (0, GIVEN + MESSAGE_EXTRA, GIVEN),
@@ -425,16 +415,36 @@ fn set_message_0x00765120_lifetime_and_sent_duration_by_style() {
         (-1, GIVEN + MESSAGE_EXTRA, GIVEN),
     ];
     let mut layer = FloatyLayer::default();
+    let mut ids = Vec::new();
     for (owner, (style, lifetime, _)) in rows.into_iter().enumerate() {
         let id = layer
             .add_message_floaty(owner as u32 + 1, "a", style, WHITE, GIVEN, None)
             .unwrap();
         assert_eq!(layer.floaties[&id].lifetime, lifetime, "style {style}");
+        ids.push(id);
     }
-    assert_eq!(
-        layer.pass(0.1, &Still { shows: true }).message_durations,
-        rows.map(|(_, _, sent)| sent)
+    let short = layer.add_message_floaty(20, "Hm.", 0, WHITE, 0.5, None).unwrap();
+    let mut expected_durations = rows.map(|(_, _, sent)| sent).to_vec();
+    expected_durations.push(0.5);
+    assert_eq!(layer.pass(0.1, &scene).message_durations, expected_durations);
+    // Hits live 1.25 s regardless of duration (alive at 1.2 s, gone at 1.3 s).
+    layer.pass(1.2, &scene);
+    assert!(
+        layer.floaties.contains_key(&ids[1]) && layer.floaties.contains_key(&ids[2]),
+        "1.2 s in"
     );
+    assert_eq!(layer.pass(0.1, &scene).destroy_ids, [ids[1], ids[2]], "1.3 s in");
+    // A 0.5 s message runs out at 2.5 s (well before Init's 4 s); the 1.5 s messages outlive it until 3.5 s.
+    assert_eq!(
+        layer.pass(1.7, &scene).destroy_ids,
+        [short],
+        "3.0 s in: 0.5 s + 2 s ran out"
+    );
+    assert!(!layer.floaties.contains_key(&short));
+    assert_eq!(layer.pass(1.0, &scene).destroy_ids, [ids[0], ids[4], ids[5], ids[6]]);
+    // An ambient line never runs out.
+    layer.pass(1.0e6, &scene);
+    assert!(layer.floaties.contains_key(&ids[3]));
 }
 
 /// 0x00765198-0x007651D9: a message is added to the end of each of the five lists in step: the floaty's own id, the
@@ -598,8 +608,9 @@ fn floaty_init_queues_its_create_with_the_kinds_symbol() {
 }
 
 /// `Floaty::Init` (0x00764580, called by each kind's Init: 0x00764A50, 0x00764A90, 0x00764AC0, 0x00764AF0,
-/// 0x00764C40): a floaty has the owner it was given, is not shown until its own update shows it, and, but for a
-/// message (which `SetMessage` gives a lifetime), never runs out.
+/// 0x00764C40): a floaty has the owner it was given (+0x10) under its own id (+0x14), starts unshown (+0x18),
+/// unexpired (+0x1B), clean (+0x1E) and untimed (-1.0, 0x00764584-0x0076459F), so on its creation frame it is
+/// neither shown, placed nor removed, one never shown is never hidden, and non-message kinds never run out.
 #[test]
 fn floaty_init_starts_as_a_base_floaty_of_every_kind() {
     for (kind, _, owner, make) in each_kind() {
@@ -607,21 +618,42 @@ fn floaty_init_starts_as_a_base_floaty_of_every_kind() {
         let scene = Still { shows: true };
         let id = make(&mut layer);
         assert_eq!(layer.floaties[&id].owner, owner, "{kind:?}");
-        assert!(
-            layer.pass(0.1, &scene).show_ids.is_empty(),
-            "{kind:?}: not shown the frame it is made"
-        );
+        let created = layer.pass(0.1, &scene);
+        assert!(created.show_ids.is_empty(), "{kind:?}: not shown the frame it is made");
+        assert!(created.destroy_ids.is_empty(), "{kind:?}: not expired");
+        assert!(created.hide_ids.is_empty(), "{kind:?}: not hidden");
+        assert!(created.update_ids.is_empty(), "{kind:?}: not dirty");
         assert_eq!(layer.pass(0.1, &scene).show_ids, [id], "{kind:?}: shown by its update");
         if kind != Kind::Message {
             for _ in 0..5 {
-                assert!(
-                    layer.pass(1000.0, &scene).destroy_ids.is_empty(),
-                    "{kind:?}: never runs out"
-                );
+                let b = layer.pass(1000.0, &scene);
+                assert!(b.destroy_ids.is_empty(), "{kind:?}: never runs out");
+                assert!(b.hide_ids.is_empty(), "{kind:?}");
             }
             assert!(layer.floaties.contains_key(&id), "{kind:?}");
         }
     }
+    // Never shown -> never hidden; each floaty is placed at its own owner's position.
+    let mut layer = FloatyLayer::default();
+    layer.show_floaty_icon(5, "PlotGiver");
+    let behind = Still { shows: false };
+    for _ in 0..3 {
+        let b = layer.pass(0.1, &behind);
+        assert!(b.show_ids.is_empty());
+        assert!(b.hide_ids.is_empty(), "never shown, so never hidden");
+    }
+    let mut layer = FloatyLayer::default();
+    layer.show_floaty_icon(5, "PlotGiver");
+    layer.show_floaty_icon(7, "PlotGiver");
+    let on = Still { shows: true };
+    let b = layer.pass(0.1, &on);
+    assert_eq!(b.icon_ids, b.create_ids, "each icon is named under its own id");
+    let (five, seven) = (b.create_ids[0], b.create_ids[1]);
+    assert_ne!(five, seven);
+    let b = layer.pass(0.1, &on);
+    assert_eq!(b.update_ids, [five, seven]);
+    assert_eq!(b.update_values[0], 500.0, "owner 5's place");
+    assert_eq!(b.update_values[5], 700.0, "owner 7's place");
 }
 
 /// `IsKind` (stats 0x007645D2-0x007645D7, message 0x007645F2-0x007645F7, icon 0x00764622-0x00764627, action bar
@@ -698,6 +730,8 @@ fn add_floaty_0x0063e530_an_invalid_owner_gets_none_and_0() {
     }
 }
 
+/// 0x00523880, 0x0063E400: a new layer starts empty with nothing queued and its counter at 0.
+///
 /// 0x0063E550, 0x0063E566: ids come from one pre-incremented counter, the first 1, each one above the last, never
 /// reused once a floaty goes.
 ///
@@ -709,6 +743,8 @@ fn add_floaty_0x0063e530_an_invalid_owner_gets_none_and_0() {
 fn add_floaty_0x0063e530_files_each_floaty_under_the_next_id() {
     {
         let mut layer = FloatyLayer::default();
+        assert!(layer.stats.is_empty());
+        assert!(layer.pass(0.1, &Scripted::plate(true)).is_empty(), "nothing queued");
         let ids: Vec<u32> = [Kind::Stats, Kind::Icon, Kind::Offscreen]
             .iter()
             .enumerate()
@@ -783,9 +819,9 @@ fn queue_create_0x007647b0_queues_the_id_and_symbol_in_order() {
     }
 }
 
-/// 0x007647E0: a show marks the floaty shown (+0x18): staying on screen it is not shown again
-/// (0x007649B1-0x007649B9: `Floaty::Update` 0x00764820 shows a floaty that should show once), and leaving the
-/// screen it is hidden once (its checks of +0x18).
+/// 0x007647E0 (`Floaty::Show`) and 0x00764800 (`Floaty::Hide`): a show marks the floaty shown (+0x18) so staying on
+/// screen it is not shown again (0x007649B1-0x007649B9); leaving the screen clears +0x18 and files the id (+0x14) in
+/// the hide batch once.
 ///
 /// `OffscreenIndicatorFloaty::Update` (0x00765210) shows through the same mark: an arrow that keeps showing is
 /// shown once.
@@ -800,11 +836,13 @@ fn show_0x007647e0_marks_the_floaty_shown_and_queues_its_id() {
         let on = Still { shows: true };
         layer.pass(0.1, &on);
         let id = layer.pass(0.1, &on).show_ids[0];
+        assert!(layer.floaties[&id].shown);
         for _ in 0..3 {
             assert!(layer.pass(0.1, &on).show_ids.is_empty(), "already shown");
         }
         let off = Still { shows: false };
         assert_eq!(layer.pass(0.1, &off).hide_ids, [id], "shown, so hidden");
+        assert!(!layer.floaties[&id].shown);
         assert!(layer.pass(0.1, &off).hide_ids.is_empty());
     }
     {
@@ -824,7 +862,11 @@ fn show_0x007647e0_marks_the_floaty_shown_and_queues_its_id() {
         let on = Still { shows: true };
         let made = layer.pass(0.1, &on).create_ids;
         assert_eq!(layer.pass(0.1, &on).show_ids, made, "each its own id, in order");
-        layer.pass(0.1, &Still { shows: false });
+        assert_eq!(
+            layer.pass(0.1, &Still { shows: false }).hide_ids,
+            made,
+            "each shown floaty hidden in order"
+        );
         assert_eq!(layer.pass(0.1, &on).show_ids, made, "shown again, queued again");
     }
 }
@@ -893,43 +935,40 @@ fn count_floaties_of_kind_0x0063c3f0_counts_the_objects_messages() {
     }
 }
 
-/// 0x0063FAF5-0x0063FB0E: a description is refused while the owner has one, and nothing is made or queued.
+/// 0x0063FAF5-0x0063FB60: `AddMessageFloaty` refuses a second description while the owner has one (leaving the batch
+/// untouched, while allowing any other style), refuses a seventh message of any style (description included, while
+/// allowing another owner), spends no id on either refusal (`AddFloaty` at 0x0063FB29 is past both checks), and
+/// files each accepted message under the returned id with its owner and kind.
 #[test]
-fn add_message_floaty_0x0063faf0_a_second_description_is_refused() {
+fn add_message_floaty_0x0063faf0_enforces_description_and_per_owner_caps_without_spending_ids() {
     let mut layer = FloatyLayer::default();
-    layer
+    layer.show_floaty_icon(9, "PlotGiver");
+    let first = layer
         .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
         .unwrap();
+    assert_eq!(
+        (layer.floaties[&first].owner, layer.floaties[&first].kind),
+        (1, Kind::Message)
+    );
+    assert_eq!(layer.batch.create_ids.last(), Some(&first));
+    assert_eq!(layer.batch.create_symbols.last(), Some(&Kind::Message.symbol()));
+
+    // A second description is refused without mutating state or the batch.
     let before = layer.batch.clone();
     assert_eq!(
         layer.add_message_floaty(1, "b", STYLE_DESCRIPTION, WHITE, 0.5, None),
         None
     );
-    assert_eq!(layer.floaties.len(), 1);
     assert_eq!(layer.batch, before);
-}
 
-/// 0x0063FB00: only a description is checked for the owner's description; any other style is still made.
-#[test]
-fn add_message_floaty_0x0063faf0_other_styles_pass_the_owners_description() {
-    let mut layer = FloatyLayer::default();
-    layer
-        .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-        .unwrap();
+    // Every other style passes the owner's description up to MESSAGES_PER_OWNER (1 + 5 = 6).
     for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, 5] {
         assert!(
             layer.add_message_floaty(1, "b", style, WHITE, 0.5, None).is_some(),
             "{style}"
         );
     }
-}
-
-/// 0x0063FB15-0x0063FB22: six of the owner's messages refuse a seventh of any style, a description too; another
-/// owner is still given one.
-#[test]
-fn add_message_floaty_0x0063faf0_a_seventh_message_is_refused() {
-    let mut layer = FloatyLayer::default();
-    messages(&mut layer, 1, MESSAGES_PER_OWNER);
+    // A seventh message of any style (description included) is refused, spending no id.
     for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION] {
         assert_eq!(
             layer.add_message_floaty(1, "x", style, WHITE, 0.5, None),
@@ -937,41 +976,9 @@ fn add_message_floaty_0x0063faf0_a_seventh_message_is_refused() {
             "{style}"
         );
     }
-    assert_eq!(layer.floaties.len(), MESSAGES_PER_OWNER);
-    assert!(layer.add_message_floaty(2, "x", 0, WHITE, 0.5, None).is_some());
-}
-
-/// AddFloaty (0x0063FB29) is past both checks: a refused message spends no id.
-#[test]
-fn add_message_floaty_0x0063faf0_a_refused_message_spends_no_id() {
-    let mut layer = FloatyLayer::default();
-    let a = layer
-        .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-        .unwrap();
-    assert!(
-        layer
-            .add_message_floaty(1, "b", STYLE_DESCRIPTION, WHITE, 0.5, None)
-            .is_none()
-    );
-    messages(&mut layer, 1, MESSAGES_PER_OWNER - 1);
-    assert!(layer.add_message_floaty(1, "c", 0, WHITE, 0.5, None).is_none());
+    // Another owner is still given a message at the exact next id (no id spent on refusals).
     let next = layer.add_message_floaty(2, "d", 0, WHITE, 0.5, None).unwrap();
-    assert_eq!(next, a + MESSAGES_PER_OWNER as u32);
-}
-
-/// 0x0063FB24-0x0063FB29, 0x0063FB60: the message made is a message floaty of its owner, filed under the id
-/// returned.
-#[test]
-fn add_message_floaty_0x0063faf0_the_message_is_the_owners_message_floaty() {
-    let mut layer = FloatyLayer::default();
-    layer.show_floaty_icon(9, "PlotGiver");
-    let id = layer.add_message_floaty(7, "x", 0, WHITE, 0.5, None).unwrap();
-    assert_eq!(
-        (layer.floaties[&id].owner, layer.floaties[&id].kind),
-        (7, Kind::Message)
-    );
-    assert_eq!(layer.batch.create_ids.last(), Some(&id));
-    assert_eq!(layer.batch.create_symbols.last(), Some(&Kind::Message.symbol()));
+    assert_eq!(next, first + MESSAGES_PER_OWNER as u32);
 }
 
 /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress
@@ -1042,23 +1049,7 @@ fn a_gone_owner_sends_nothing_and_is_not_remembered() {
     assert_eq!(layer.pass(0.1, &bar_scene(0.0, false)).bars, [(id, 0.0, false)]);
 }
 
-/// 0x00764B5D: while the movie is not there no bar is updated, so nothing is remembered: the first update with it
-/// sends what the progress is then, compared with what was last sent before.
-#[test]
-fn no_movie_no_update_and_the_next_compares_with_the_last_sent() {
-    let mut layer = FloatyLayer::default();
-    let id = made_bar(&mut layer);
-    assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
-    // Frames without the movie, the progress at 0.5 then back at 0.25: the layer's pass is not run (`update`'s
-    // `floaty_ready`), so the 0.5 is neither sent nor remembered.
-    assert!(
-        layer.pass(0.1, &bar_scene(0.25, false)).bars.is_empty(),
-        "back where it was last sent: nothing"
-    );
-    assert_eq!(layer.pass(0.1, &bar_scene(0.75, false)).bars, [(id, 0.75, false)]);
-}
-
-/// 0x00764B91: a value other than the last sent is sent with the id and the held byte.
+/// 0x00764B5D, 0x00764B91: a value other than the last sent is sent with the id and the held byte.
 ///
 /// 0x00764BA1: the value and the held byte as last sent: no call.
 ///
@@ -1146,36 +1137,6 @@ fn the_id_is_sent_unsigned() {
     let sent = layer.pass(0.1, &bar_scene(0.25, true)).bars;
     assert_eq!(sent, [(0x8000_0001, 0.25, true)]);
     assert_eq!(f64::from(sent[0].0), 2_147_483_649.0);
-}
-
-/// 0x00764C0D: the bar's call is the movie's own, not one of the batch's arrays: a frame with only it sets no array
-/// and so no `ProcessBatchUpdates`.
-#[test]
-fn the_bar_call_is_no_batch_array() {
-    let mut layer = FloatyLayer::default();
-    let id = made_bar(&mut layer);
-    layer.pass(0.1, &bar_scene(0.0, false));
-    let only = layer.pass(0.1, &bar_scene(0.25, false));
-    assert_eq!(only.bars, [(id, 0.25, false)]);
-    assert!(only.arrays().is_empty());
-}
-
-/// 0x00764E40: the stats sent once, then again only when a number changes; off screen it is hidden, not removed.
-#[test]
-fn stats_are_sent_on_change_and_hidden_off_screen() {
-    let mut layer = FloatyLayer::default();
-    layer.set_stats_floaty(4, true);
-    let made = layer.pass(0.1, &Still { shows: true });
-    assert_eq!(made.create_symbols, [0]);
-    let first = layer.pass(0.1, &Still { shows: true });
-    assert_eq!(first.stats_flags, [3]);
-    assert_eq!(first.stats_names, ["Genlock"]);
-    assert_eq!((first.stats_current[0], first.stats_total[0]), (40, 50));
-    let off = layer.pass(0.1, &Still { shows: false });
-    assert!(off.stats_ids.is_empty());
-    assert_eq!(off.hide_ids, [layer.stats[&4]]);
-    layer.set_stats_floaty(4, false);
-    assert!(layer.floaties.is_empty());
 }
 
 /// A party arrow for owner 5 (untimed), past the frame it was made in; its id.
@@ -1349,14 +1310,15 @@ fn offscreen_indicator_floaty_update_0x00765210_a_send_fills_the_four_lists_in_s
     assert_eq!(b.offscreen_ys, [300, 300]);
 }
 
-/// 0x0063FB80 / 0x00764760 / 0x00765210: a damage signal makes the damager's arrow for 2 s, renewed by the next; it
-/// sends its type and place, never a position triple.
+/// 0x0063FB80 / 0x00764760 (0x0076476D-0x0076477C) / 0x00765210: a hostile damage signal makes the damager's arrow
+/// for 2.0 s, renewed by the next and removed once expired; it sends its type and place, never a position triple.
 #[test]
 fn a_damage_signal_shows_the_damagers_arrow_for_two_seconds() {
     let mut layer = FloatyLayer::default();
     let scene = Still { shows: true };
     layer.signal_damage(9, true);
     let id = layer.find(9, Kind::Offscreen).unwrap();
+    assert_eq!(layer.floaties[&id].lifetime, 2.0);
     layer.pass(0.1, &scene);
     let shown = layer.pass(0.5, &scene);
     assert_eq!(shown.show_ids, [id]);
@@ -1369,6 +1331,7 @@ fn a_damage_signal_shows_the_damagers_arrow_for_two_seconds() {
     assert!(layer.floaties.contains_key(&id), "renewed");
     let gone = layer.pass(0.2, &scene);
     assert_eq!(gone.destroy_ids, [id]);
+    assert!(!layer.floaties.contains_key(&id));
 }
 
 /// 0x0063FB96 / 0x0063FC75: a damager with no arrow gets one, an off-screen floaty of its own, its create queued.
@@ -1438,23 +1401,6 @@ fn damage_resets_only_hostile_arrow_lifetimes() {
         let id = layer.find(9, Kind::Offscreen).unwrap();
         assert_eq!(layer.floaties[&id].lifetime, after, "{hostile} {before:?}");
     }
-}
-
-/// 0x0076476D-0x0076477C: a hostile damager's arrow is given 2.0 of life, so it lasts that long from the
-/// signal and is then removed.
-#[test]
-fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts_two_seconds() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    layer.signal_damage(9, true);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, 2.0);
-    layer.pass(0.0, &scene);
-    layer.pass(1.75, &scene);
-    assert!(layer.floaties.contains_key(&id), "still within its 2 s");
-    let gone = layer.pass(0.5, &scene);
-    assert_eq!(gone.destroy_ids, [id]);
-    assert!(!layer.floaties.contains_key(&id));
 }
 
 /// OnSignalDamage (0x00764760) changes an untimed party arrow into a
@@ -1635,9 +1581,9 @@ fn hover(h: &mut Host, id: Option<u32>) {
     }
 }
 
-/// 0x006A52C0: with the tests passed the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is
-/// none (+0xC64), so the next update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty`
-/// 0x0069E520).
+/// 0x006A52C0, 0x0070D36B-0x0070D395 (slot 0x1A8 at 0x0070D3E8-0x0070D3F2): with the tests passed (or the highlight
+/// key held) the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is none (+0xC64), so the next
+/// update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty` 0x0069E520).
 #[test]
 fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
     let (mut h, c) = marker_host();
@@ -1751,18 +1697,6 @@ fn update_interaction_markers_0x0070d340_walks_only_the_controlled_creatures_are
     layer.markers(&h, true, &Choices::default());
     assert!(layer.find(c, Kind::Stats).is_some(), "the area's creature");
     assert_eq!(layer.find(other, Kind::Stats), None, "another area's");
-}
-
-/// 0x0070D36B-0x0070D395 into slot 0x1A8 (0x0070D3E8-0x0070D3F2): the highlight key's `IsDown` is the marker's
-/// force argument: held, an unhovered, untargeted creature has its plate; released, it has none.
-#[test]
-fn update_interaction_markers_0x0070d340_the_highlight_key_forces_the_creatures_plate() {
-    let (h, c) = marker_host();
-    let mut layer = FloatyLayer::default();
-    layer.markers(&h, false, &Choices::default());
-    assert_eq!(layer.find(c, Kind::Stats), None, "released");
-    layer.markers(&h, true, &Choices::default());
-    assert!(layer.find(c, Kind::Stats).is_some(), "held");
 }
 
 #[test]
@@ -2971,22 +2905,6 @@ fn update_0x00764820_a_lifetime_counts_down_only_above_0() {
     }
 }
 
-/// 0x00764877-0x007648AB: a floaty fixed at a place (+0x22, a hit's) is put on the stage there; any other at its
-/// owner's place.
-#[test]
-fn update_0x00764820_a_fixed_floaty_stays_at_its_place() {
-    let scene = Sight::new();
-    let mut layer = FloatyLayer::default();
-    let hit = layer
-        .add_message_floaty(5, "12", STYLE_HIT, WHITE, 0.0, Some(Vec3::new(30.0, 0.0, 0.0)))
-        .unwrap();
-    let line = layer.add_message_floaty(6, "Hm.", 0, WHITE, 0.0, None).unwrap();
-    layer.pass(0.1, &scene);
-    let b = layer.pass(0.1, &scene);
-    assert_eq!(sent_stage(&b, hit), Some((30.0, 50.0, 10.0)));
-    assert_eq!(sent_stage(&b, line), Some((6.0, 50.0, 10.0)));
-}
-
 /// 0x007648FE: a place behind the camera (`WorldToStage`'s flag false) is not shown, and a shown floaty is hidden.
 ///
 /// 0x00764922-0x0076497F: an icon out of sight is not shown, and one shown is hidden as it goes out of sight.
@@ -3289,30 +3207,6 @@ fn on_show_0x00725200_runs_once_as_the_scene_comes_up() {
     assert_eq!(icons_of(&layer, ids[0]), made, "not made again while it stays up");
 }
 
-/// 0x005238A1-0x005238A8: once made, the layer is kept and handed back to every caller: a floaty one caller adds is
-/// there for the next, and the id counter carries on rather than starting over.
-///
-/// 0x0063E400 through 0x005238C6: the layer made at the first call is empty: no floaties, nothing queued, and the
-/// counter not yet advanced, so the first floaty gets id 1.
-#[test]
-fn get_0x00523880_the_one_layer_starts_empty_and_is_shared() {
-    {
-        let mut layer = FloatyLayer::default();
-        let first = layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None);
-        assert_eq!(first, Some(1));
-        let second = layer.add_message_floaty(5, "Again", 0, 0xFFFFFF, 2.0, None);
-        assert_eq!(second, Some(2), "the counter carries on");
-        let b = layer.pass(0.1, &Scripted::plate(true));
-        assert_eq!(b.message_ids, [1, 2], "both callers' floaties are in the one layer");
-    }
-    {
-        let mut layer = FloatyLayer::default();
-        assert!(layer.stats.is_empty());
-        assert!(layer.pass(0.1, &Scripted::plate(true)).is_empty(), "nothing queued");
-        assert_eq!(layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None), Some(1));
-    }
-}
-
 /// 0x0063C11A-0x0063C12E: with a stage told, the pixel is over the screen's size and times the stage's.
 ///
 /// 0x0063C0FD: the scaling follows the projection with no test of its flag: a place behind the camera is scaled
@@ -3394,72 +3288,44 @@ fn shown_icon(layer: &mut FloatyLayer) -> u32 {
     b.show_ids[0]
 }
 
-/// 0x0063DD48-0x0063DD60: a held floaty is hidden, released (its destroy) and erased: no later frame updates it.
+/// `RemoveFloaty` (0x0063DD00: 0x0063DD2D, 0x0063DD48-0x0063DD60) and `ReleaseFloaty` (0x0063CDE0: 0x0063CDEF,
+/// 0x0063CE01): removing an absent or invalid-owner id does nothing; a held floaty is hidden, destroyed once (and
+/// nothing else queued, as re-Init passes announce 0), and erased for good so later frames and a second removal do
+/// nothing; the next floaty gets a new id and starts fresh (not shown on its creation frame, placed afresh on the
+/// next).
 #[test]
-fn remove_floaty_0x0063dd00_hides_destroys_and_erases_it() {
+fn remove_and_release_floaty_0x0063dd00_0x0063cde0_hides_destroys_erases_and_starts_next_fresh() {
+    let scene = Still { shows: true };
     let mut layer = FloatyLayer::default();
-    let id = shown_icon(&mut layer);
     layer.show_floaty_icon(5, "");
-    let b = layer.pass(0.1, &Still { shows: true });
-    assert_eq!(b.hide_ids, [id]);
-    assert_eq!(b.destroy_ids, [id]);
-    let b = layer.pass(0.1, &Still { shows: false });
-    assert!(b.hide_ids.is_empty(), "erased: not updated to a hide");
-    assert!(b.is_empty());
-}
+    assert!(layer.pass(0.1, &scene).is_empty(), "none ever made");
+    layer.show_floaty_icon(crate::scripting::value::OBJECT_INVALID, "");
+    assert!(layer.pass(0.1, &scene).is_empty(), "invalid owner");
 
-/// 0x0063CDEF: the release queues the floaty's destroy (`QueueDestroy` 0x007647D0), once, after RemoveFloaty's hide
-/// (0x0063DD48).
-///
-/// 0x0063CE01: the re-Init is given announce 0, so it queues no create (0x00764A66, 0x00764B05, 0x00764C78); the
-/// release sends nothing for the id but its hide and destroy.
-#[test]
-fn release_floaty_0x0063cde0_queues_the_destroy_once_and_nothing_else() {
-    let mut layer = FloatyLayer::default();
     let id = shown_icon(&mut layer);
     layer.show_floaty_icon(5, "");
-    let b = layer.pass(0.1, &Still { shows: true });
+    let b = layer.pass(0.1, &scene);
     assert_eq!(b.hide_ids, [id]);
     assert_eq!(b.destroy_ids, [id]);
     assert!(!b.create_ids.contains(&id));
     assert!(!b.show_ids.contains(&id));
     assert!(!b.update_ids.contains(&id));
     assert!(!b.icon_ids.contains(&id));
-}
-
-/// The released floaty is out of the layer: no later frame updates, shows or hides it, a second removal finds
-/// nothing to release (0x0063DD2D), and its id is never given again (the counter 0x00C343C4 only goes up).
-#[test]
-fn release_floaty_0x0063cde0_the_floaty_is_gone_for_good() {
-    let mut layer = FloatyLayer::default();
-    let id = shown_icon(&mut layer);
-    let scene = Still { shows: true };
-    layer.show_floaty_icon(5, "");
-    layer.pass(0.1, &scene);
     for _ in 0..3 {
         assert!(layer.pass(0.1, &scene).is_empty(), "nothing more for it");
     }
+    assert!(
+        layer.pass(0.1, &Still { shows: false }).is_empty(),
+        "erased: not updated to a hide"
+    );
     layer.show_floaty_icon(5, "");
     assert!(layer.pass(0.1, &scene).is_empty(), "a second removal releases nothing");
+
     layer.show_floaty_icon(5, "PlotGiver");
     let b = layer.pass(0.1, &scene);
     assert_eq!(b.create_ids.len(), 1);
-    assert_ne!(b.create_ids[0], id, "the id is not given again");
-}
-
-/// 0x0063CE01 and `Floaty::Init` 0x00764580: nothing of a released floaty is carried into the next one, even the
-/// owner's next of the same kind: it is not shown until its own update shows it, and its place is sent afresh.
-#[test]
-fn release_floaty_0x0063cde0_the_next_floaty_starts_fresh() {
-    let mut layer = FloatyLayer::default();
-    let first = shown_icon(&mut layer);
-    layer.show_floaty_icon(5, "");
-    let scene = Still { shows: true };
-    layer.pass(0.1, &scene);
-    layer.show_floaty_icon(5, "PlotGiver");
-    let b = layer.pass(0.1, &scene);
     let next = b.create_ids[0];
-    assert_ne!(next, first);
+    assert_ne!(next, id, "the id is not given again");
     assert!(b.show_ids.is_empty(), "not shown in the frame it is made");
     let b = layer.pass(0.1, &scene);
     assert_eq!(b.show_ids, [next], "shown afresh");
@@ -3495,75 +3361,6 @@ impl Scene for Origin {
     }
     fn progress(&self, owner: u32) -> Option<SubActionProgress> {
         Still { shows: true }.progress(owner)
-    }
-}
-
-/// 0x00764591, 0x00764596: each floaty is its owner's (+0x10) and filed under its own id (+0x14): the place sent
-/// for each id is its own owner's.
-#[test]
-fn floaty_init_0x00764580_owned_by_its_object_under_its_own_id() {
-    let mut layer = FloatyLayer::default();
-    layer.show_floaty_icon(5, "PlotGiver");
-    layer.show_floaty_icon(7, "PlotGiver");
-    let scene = Still { shows: true };
-    let b = layer.pass(0.1, &scene);
-    assert_eq!(b.icon_ids, b.create_ids, "each icon is named under its own id");
-    let (five, seven) = (b.create_ids[0], b.create_ids[1]);
-    assert_ne!(five, seven);
-    let b = layer.pass(0.1, &scene);
-    assert_eq!(b.update_ids, [five, seven]);
-    assert_eq!(b.update_values[0], 500.0, "owner 5's place");
-    assert_eq!(b.update_values[5], 700.0, "owner 7's place");
-}
-
-/// 0x00764599: a floaty starts not shown: nothing in the frame it is made, a show at its first update, and one that
-/// its update never shows is never hidden.
-///
-/// 0x00764584-0x0076458E: the lifetime starts at -1.0 (0x00AE2E00), never running out: a floaty whose kind gives it
-/// none (an icon, a stats floaty) is kept however long the frames.
-///
-/// 0x0076459C, 0x0076459F: a floaty starts neither expired nor dirty: in the frame it is made it is not removed and
-/// no place is sent for it.
-#[test]
-fn floaty_init_0x00764580_starts_unshown_unexpired_clean_and_untimed() {
-    {
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        let scene = Still { shows: true };
-        assert!(
-            layer.pass(0.1, &scene).show_ids.is_empty(),
-            "not shown in the frame it is made"
-        );
-        assert_eq!(layer.pass(0.1, &scene).show_ids.len(), 1, "shown by its first update");
-
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        let behind = Still { shows: false };
-        for _ in 0..3 {
-            let b = layer.pass(0.1, &behind);
-            assert!(b.show_ids.is_empty());
-            assert!(b.hide_ids.is_empty(), "never shown, so never hidden");
-        }
-    }
-    {
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        let scene = Still { shows: true };
-        layer.pass(0.1, &scene);
-        for _ in 0..5 {
-            let b = layer.pass(1000.0, &scene);
-            assert!(b.destroy_ids.is_empty(), "never expires");
-            assert!(b.hide_ids.is_empty());
-        }
-    }
-    {
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        let b = layer.pass(0.1, &Still { shows: true });
-        assert_eq!(b.create_ids.len(), 1);
-        assert!(b.destroy_ids.is_empty(), "not expired");
-        assert!(b.hide_ids.is_empty());
-        assert!(b.update_ids.is_empty(), "not dirty: no place sent");
     }
 }
 
@@ -3608,41 +3405,6 @@ fn floaty_init_0x00764580_starts_with_no_offset_or_place_sent() {
     assert_eq!(b.update_offsets, [1]);
 }
 
-/// `Floaty::Hide` (0x00764800) clears the shown byte (+0x18): a floaty hidden and then back on screen is shown
-/// again.
-///
-/// `Floaty::Hide` (0x00764800) files the id (+0x14) in the hide batch on the pass the floaty goes off screen.
-#[test]
-fn hide_0x00764800_clears_the_shown_mark_and_queues_the_id() {
-    {
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        let on = Still { shows: true };
-        let off = Still { shows: false };
-        let id = layer.pass(0.1, &on).create_ids[0];
-        layer.pass(0.1, &on);
-        assert!(layer.floaties[&id].shown, "fixture: shown");
-        layer.pass(0.1, &off);
-        assert!(!layer.floaties[&id].shown);
-        assert_eq!(layer.pass(0.1, &on).show_ids, [id], "shown again");
-    }
-    {
-        let mut layer = FloatyLayer::default();
-        layer.show_floaty_icon(5, "PlotGiver");
-        layer.show_floaty_icon(6, "PlotGiver");
-        let on = Still { shows: true };
-        layer.pass(0.1, &on);
-        let b = layer.pass(0.1, &on);
-        assert_eq!(b.show_ids.len(), 2, "fixture: both shown");
-        let b = layer.pass(0.1, &Still { shows: false });
-        let mut hidden = b.hide_ids;
-        hidden.sort();
-        let mut shown = layer.floaties.keys().copied().collect::<Vec<_>>();
-        shown.sort();
-        assert_eq!(hidden, shown);
-    }
-}
-
 /// `Floaty::Hide` (0x00764800) queues with no test of the shown byte: a floaty removed before it ever showed still
 /// sends its hide.
 #[test]
@@ -3656,21 +3418,6 @@ fn remove_floaty_0x0063dd00_hides_one_never_shown() {
     let b = layer.pass(0.1, &Still { shows: false });
     assert_eq!(b.hide_ids, [id]);
     assert_eq!(b.destroy_ids, [id]);
-}
-
-/// 0x0063DD2D: an id the layer does not hold is left alone: no hide, no destroy.
-#[test]
-fn remove_floaty_0x0063dd00_an_id_not_held_does_nothing() {
-    let mut layer = FloatyLayer::default();
-    layer.show_floaty_icon(5, "");
-    assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "none ever made");
-    shown_icon(&mut layer);
-    layer.show_floaty_icon(5, "");
-    layer.pass(0.1, &Still { shows: true });
-    layer.show_floaty_icon(5, "");
-    assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "already removed");
-    layer.show_floaty_icon(crate::scripting::value::OBJECT_INVALID, "");
-    assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "an invalid owner's");
 }
 
 /// 0x0063DD60: one erase by id: the owner's other floaties and another owner's stay and keep updating.
@@ -3740,27 +3487,6 @@ fn update_0x0063e5b0_stacks_each_owners_messages_oldest_highest() {
     let sent = layer.pass(0.1, &scene);
     assert_eq!(sent.update_ids, [a, b, icon, other, c]);
     assert_eq!(sent.update_offsets, [3, 2, 0, 1, 1]);
-}
-
-/// 0x0063E88D-0x0063E928: a place is sent with its id, its five values (x, y, the distance, `CalcDistanceScale` and
-/// `CalcNearScale` of the distance) and its offset; with nothing changed, nothing is sent.
-#[test]
-fn update_0x0063e5b0_sends_a_place_only_when_dirty_or_moved_in_the_stack() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    let id = layer.add_message_floaty(7, "Hello", 0, WHITE, 5.0, None).unwrap();
-    layer.pass(0.1, &scene);
-    let b = layer.pass(0.1, &scene);
-    assert_eq!(b.update_ids, [id]);
-    assert_eq!(
-        b.update_values,
-        [700.0, 50.0, 10.0, distance_scale(10.0), near_alpha(10.0)]
-    );
-    assert_eq!(b.update_offsets, [1]);
-    let b = layer.pass(0.1, &scene);
-    assert!(b.update_ids.is_empty(), "nothing changed");
-    assert!(b.update_values.is_empty());
-    assert!(b.update_offsets.is_empty());
 }
 
 /// 0x0063E84B: an expired floaty is removed as the walk reaches it, so its hide comes in id order before the later
@@ -3935,8 +3661,8 @@ fn queued_frames_append_every_field_and_only_emit_groups_with_ids() {
     assert_eq!(queued, batch, "append must retain payloads even without IDs");
 }
 
-/// 0x0063F967: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or only the
-/// direct calls: a status line, an action bar) there is none to set and no call.
+/// 0x0063F967, 0x00764C0D: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or
+/// only the direct calls: a status line, an action bar) there is none to set and no call.
 #[test]
 fn update_0x0063e5b0_no_arrays_no_process_call() {
     let mut layer = FloatyLayer::default();
@@ -3947,6 +3673,11 @@ fn update_0x0063e5b0_no_arrays_no_process_call() {
         ..Batch::default()
     };
     assert!(direct.arrays().is_empty(), "direct calls are no arrays");
+    let id = made_bar(&mut layer);
+    layer.pass(0.1, &bar_scene(0.0, false));
+    let only = layer.pass(0.1, &bar_scene(0.25, false));
+    assert_eq!(only.bars, [(id, 0.25, false)]);
+    assert!(only.arrays().is_empty());
     layer.show_floaty_icon(5, "PlotGiver");
     assert!(!layer.pass(0.1, &Still { shows: true }).arrays().is_empty());
 }

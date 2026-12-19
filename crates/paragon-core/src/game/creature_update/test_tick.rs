@@ -31,7 +31,8 @@ fn tick(world: &mut World, id: u32, ms: f32) {
     };
     if turn.statue_block {
         refresh_party_byte(world, id);
-        check_roam_distance(world, id, ms);
+        let update_ms = world.update_ms(id, ms);
+        check_roam_distance(world, id, update_ms);
     }
     heartbeat(world, id, ms);
 }

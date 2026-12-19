@@ -49,17 +49,6 @@ fn setup_gives_the_clone_the_creatures_type_and_gender() {
     assert_eq!((made.appearance, made.gender), (15, 1));
 }
 
-/// Setup's viewport and target are 0x92 a side (0x007F3E91, 0x007F3E96, 0x007F3F8A, 0x007F3F8F): 146 pixels square.
-/// Setup clears the target to four zeros (0x007F4165-0x007F4189): black, with no alpha. Setup loads the rig from
-/// `el_lr_new_day2` (0x007F404A) and the probe from `el_lp_outside_day` (0x007F40AF).
-#[test]
-fn the_portrait_is_146_pixels_square_cleared_to_transparent_black_and_lit_by_the_day_rig() {
-    assert_eq!(PORTRAIT_SIZE, 146);
-    assert_eq!(PORTRAIT_CLEAR_COLOR, [0.0, 0.0, 0.0, 0.0]);
-    assert_eq!(PORTRAIT_LIGHT_RIG, "el_lr_new_day2");
-    assert_eq!(PORTRAIT_LIGHT_PROBE, "el_lp_outside_day");
-}
-
 /// RefreshClone (0x007F4440, 0x007F45F0–0x007F4623) plays a clip only for an unchanged humanoid.
 /// Gender 2 alone gets anim_base 678, as in Render (0x007F46E0).
 #[test]

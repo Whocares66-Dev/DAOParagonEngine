@@ -813,6 +813,30 @@ fn a_drops_removal_is_told_to_the_holder_at_once() {
     assert_eq!(queued(&g, REMOVED).len(), queued_by_a_plain_removal);
 }
 
+/// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
+/// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
+/// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no
+/// object and for an object of another kind alike.
+#[test]
+fn dropping_a_missing_or_non_item_id_reports_no_move_sound_or_overlay() {
+    use crate::game::items::{GuiItemMove, drop_item_gui};
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    for item in [0x7FFF_0000, placeable] {
+        assert_eq!(
+            drop_item_gui(&mut f.game, 0x7FFF_0001, item),
+            GuiItemMove {
+                done: false,
+                sound_row: None,
+                flash_full: false,
+            },
+            "item {item}"
+        );
+    }
+}
+
 /// One row of a holder of an inventory: a creature outside the party, and the party.
 struct Owner {
     case: &'static str,

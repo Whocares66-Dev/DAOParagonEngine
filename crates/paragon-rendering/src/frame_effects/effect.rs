@@ -129,6 +129,11 @@ impl Effect {
         self.time
     }
 
+    /// Whether this effect's owner holds `Time` (`FBEclipseResource` +0x3C) so frames do not advance it.
+    pub fn is_time_held(&self) -> bool {
+        self.time_held
+    }
+
     pub(super) fn requires(&self) -> &[EffectId] {
         &self.requires
     }

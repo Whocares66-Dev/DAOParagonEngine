@@ -84,8 +84,8 @@ pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> Us
     }
     let flags = queries::default_effect_flags(world, data, caster);
     UseMoves {
-        approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
-        turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,
+        approach: flags & crate::game::effects::FLAG_MOVEMENT_DISABLED == 0,
+        turn: flags & crate::game::effects::FLAG_TURN_DISABLED == 0,
     }
 }
 

@@ -30,7 +30,7 @@ use crate::game::carry_out::{
     Search, Searching, SubAction, Toward, Turning, Walk, fly, fly_at,
 };
 use crate::game::combat::attack::turn_toward::{
-    FLAG_TURN_DISABLED, TURN_DISABLED, TURN_NO_WAY_SQUARED, TURN_TOWARD_DONE, TurnRun, turn_toward_run,
+    TURN_DISABLED, TURN_NO_WAY_SQUARED, TURN_TOWARD_DONE, TurnRun, turn_toward_run,
 };
 use crate::game::combat::attack::{FAILED, TARGET_DESTROYED};
 use crate::game::combat::combat_data::CombatState;
@@ -38,7 +38,7 @@ use crate::game::commands::{
     FLAG_DEACTIVATE, FLAG_RUN, FLY, INVALID_DATA, JUMP_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION,
     SUBACTION_MOVE_POINTS, USE_OBJECT, command_turn,
 };
-use crate::game::effects::EffectData;
+use crate::game::effects::{EffectData, FLAG_TURN_DISABLED};
 use crate::math::Vec2;
 use crate::scripting::commands::names::{COMMAND_WAIT, GET_LOCAL_OBJECT, SET_LOCAL_INT};
 use crate::test_support::events;

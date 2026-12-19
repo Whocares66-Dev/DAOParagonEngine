@@ -126,7 +126,7 @@ impl FloatyLayer {
                     };
                     self.queue_message(object, text, style, colour, duration, raised(f, object));
                 }
-                FloatyRequest::Icon { creature, icon } => self.queue_icon(creature, icon),
+                FloatyRequest::Icon { creature, icon } => self.show_floaty_icon(creature, icon),
                 FloatyRequest::Status { text, colour } => self.batch.status.push((text, colour)),
                 FloatyRequest::Damage { damager, target } => {
                     let (Some(d), Some(t)) = (w.place(damager), w.place(target)) else {

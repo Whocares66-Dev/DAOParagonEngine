@@ -2,9 +2,8 @@ use super::ambient::{AMBIENT_ENABLED, AMBIENT_RANGE_SQUARED, AMBIENT_RUNNING, AM
 use super::effects::{FLAG_EQUIPMENT_LOCK_SHIFT, FLAG_QUICKBAR_LOCK_SHIFT};
 use super::events::ROAM_CHECK_MS;
 use super::*;
-use crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED;
 use crate::game::commands::Location;
-use crate::game::effects::{EffectData, FLAG_DISABLE_INPUT};
+use crate::game::effects::{EffectData, FLAG_DISABLE_INPUT, FLAG_MOVEMENT_DISABLED};
 use crate::game::party::membership::{in_party, set_follower_state};
 use crate::game::party::selection::take_input_group_refreshes;
 use crate::gui::GameMode;
@@ -444,8 +443,9 @@ fn check_roam_distance_0x006a2d30_an_unordered_compare_counts_as_within() {
 /// the frame's milliseconds handed in.
 #[test]
 fn check_roam_distance_0x006a2d30_counts_the_creatures_update_time_under_a_pass() {
-    const FRAME: f32 = 999_999.0;
+    const FRAME: f32 = 0.0;
     let mut w = World::default();
+    w.slice_mut().set_clock(|| 0);
     let hero = w.hero();
     {
         let o = w.creature_data_mut(hero);
@@ -453,12 +453,21 @@ fn check_roam_distance_0x006a2d30_counts_the_creatures_update_time_under_a_pass(
     }
     crate::game::party::selection::restore_selected(&mut w, hero, hero);
     crate::ai::ai_level::update_all_ai_levels(&mut w);
-    crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
-    crate::ai::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
-        if id == hero {
-            check_roam_distance(w, id, FRAME);
-        }
-    });
+    crate::frame::update_creatures(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        16.0,
+        false,
+        &crate::frame::OpenHost,
+        &mut |_, _| {},
+    );
+    w.clock_mut().now += 1.0;
+    crate::frame::update_creatures(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        FRAME,
+        false,
+        &crate::frame::OpenHost,
+        &mut |_, _| {},
+    );
     let own = w.update_ms(hero, FRAME);
     assert_ne!(own, FRAME);
     assert_eq!(roam_timers(&w, hero).0, own);
@@ -554,15 +563,6 @@ fn the_quiet_level_is_the_level_the_model_is_drawn_at() {
     assert!(plays(bare));
 }
 
-/// The creature's effects: one valid effect with these flags.
-fn with_flags(w: &mut World, id: u32, flags: i32) {
-    *w.effects_mut(id).unwrap() = vec![EffectData {
-        flags,
-        ..EffectData::default()
-    }]
-    .into();
-}
-
 /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).
 fn groups(w: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) -> (bool, bool) {
     refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id);
@@ -591,7 +591,7 @@ fn refresh_input_effect_groups_0x0069f200_pushes_each_group_by_its_flag() {
         (!both, false, (false, false)),
     ] {
         let (mut w, c) = setup();
-        with_flags(&mut w, c, flags);
+        crate::test_support::hold_effect_flags(&mut w, c, flags);
         if pushed_before {
             let modes = &mut w.input_mut().modes;
             modes.push(Group::EffectDisableInput);
@@ -616,7 +616,7 @@ fn default_flags(flags: i32) -> crate::test_support::TableRows {
 #[test]
 fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and_valid_effects() {
     let (mut w, c) = setup();
-    with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
+    crate::test_support::hold_effect_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
     let data = default_flags(FLAG_DISABLE_INPUT);
     assert_eq!(groups(&mut w, Some(&data), c), (true, true));
     w.effects_mut(c).unwrap()[0].invalid = true;
@@ -629,8 +629,8 @@ fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and
 fn refresh_input_effect_groups_0x0069f200_a_later_refresh_replaces_the_groups() {
     let (mut w, c) = setup();
     let hero = w.hero();
-    with_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
-    with_flags(&mut w, hero, FLAG_MOVEMENT_DISABLED);
+    crate::test_support::hold_effect_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
+    crate::test_support::hold_effect_flags(&mut w, hero, FLAG_MOVEMENT_DISABLED);
     assert_eq!(groups(&mut w, None, c), (true, true));
     assert_eq!(groups(&mut w, None, hero), (false, true));
 }
@@ -1055,7 +1055,8 @@ fn the_updates_events_are_queued_in_the_pass_order() {
     crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
     crate::ai::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
         refresh_party_byte(w, id);
-        check_roam_distance(w, id, 1000.0);
+        let update_ms = w.update_ms(id, 1000.0);
+        check_roam_distance(w, id, update_ms);
         heartbeat(w, id, 1000.0);
     });
     let from: Vec<u32> = w.take_due_events_for_test().iter().map(|e| e.creator).collect();
@@ -1136,7 +1137,7 @@ fn box_selection_replaces_the_previous_controllers_effect_input_groups() {
         set_follower_state(&mut w, id, crate::game::party::membership::ACTIVE);
     }
     set_selection(&mut w, hero, false);
-    with_flags(&mut w, hero, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
+    crate::test_support::hold_effect_flags(&mut w, hero, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
     for id in [hero, other] {
         mark_effects_dirty(&mut w, id);
         refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);

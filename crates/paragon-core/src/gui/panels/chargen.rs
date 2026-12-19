@@ -77,7 +77,11 @@ impl Tree {
         };
         for (at, slider) in self.appearance.sliders.iter().enumerate() {
             if let Some(value) = pose.slider_value(slider.id) {
-                let value = if slider.id == 0x38 { portrait.background } else { value };
+                let value = if slider.id == crate::gui::portrait::BACKGROUND_SLIDER {
+                    portrait.background
+                } else {
+                    value
+                };
                 self.written.insert(slider_value_path(at), value.to_string());
             }
         }
@@ -105,7 +109,11 @@ impl Tree {
             // +0x2C4, 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head
             // wears.
             ["HasTattoo"] => {
-                let at = self.appearance.sliders.iter().position(|s| s.id == TATTOO_SLIDER)?;
+                let at = self
+                    .appearance
+                    .sliders
+                    .iter()
+                    .position(|s| s.id == appearance::TATTOO_SLIDER)?;
                 let value = self
                     .written
                     .get(&slider_value_path(at))
@@ -127,6 +135,3 @@ impl Tree {
         Some(self.chains.get(&kind).map_or(0, Vec::len))
     }
 }
-
-/// The tattoo's slider id (DAOLib dev/CHARGEN.md's tables).
-const TATTOO_SLIDER: u8 = 0x22;

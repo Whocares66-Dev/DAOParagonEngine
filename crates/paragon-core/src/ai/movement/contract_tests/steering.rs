@@ -108,7 +108,7 @@ fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
 fn no_key_is_read_under_the_disabling_flags() {
     let keys = [MoveCharacterForward, MoveCharacterRight];
     for flags in [
-        crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
+        crate::game::effects::FLAG_MOVEMENT_DISABLED,
         crate::game::effects::FLAG_DISABLE_INPUT,
         0x81,
         -1,

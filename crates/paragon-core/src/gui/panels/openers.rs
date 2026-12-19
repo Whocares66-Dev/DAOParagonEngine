@@ -39,9 +39,17 @@ pub fn ask(world: &mut World, ask: ScreenAsk) {
     world.interface_mut().screen_asks.push(ask);
 }
 
+/// Takes the messages scripts sent since the host last took them into `out` in order, reusing `out`'s allocation.
+pub fn take_screen_asks_into(interface: &mut crate::gui::Interface, out: &mut Vec<ScreenAsk>) {
+    out.clear();
+    std::mem::swap(out, &mut interface.screen_asks);
+}
+
 /// The messages the scripts sent since the host last took them, in order.
 pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
-    std::mem::take(&mut world.interface_mut().screen_asks)
+    let mut asks = Vec::new();
+    take_screen_asks_into(world.interface_mut(), &mut asks);
+    asks
 }
 
 impl Tree {
@@ -54,18 +62,35 @@ impl Tree {
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
         let status = world.world_map().gui_status();
         let mode = world.game_mode_controller().mode();
+        self.handle_screen_ask_with(world.interface_mut(), status, mode, ask)
+    }
+
+    /// Split-resource entry point for [`Self::handle_screen_ask`] so parallel ECS systems share the same handler.
+    pub fn handle_screen_ask_with(
+        &mut self,
+        interface: &mut crate::gui::Interface,
+        world_map_status: i32,
+        mode: GameMode,
+        ask: ScreenAsk,
+    ) -> Option<Screen> {
         let shown = match ask {
             ScreenAsk::FullScreen(screen) => {
-                self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
+                self.handle_message_set_full_screen_gui_message(screen.name(), world_map_status, mode)
             }
-            ScreenAsk::Crafting { skill } => self.handle_message_show_crafting_gui_message(skill, status, mode),
+            ScreenAsk::Crafting { skill } => {
+                self.handle_message_show_crafting_gui_message(skill, world_map_status, mode)
+            }
             ScreenAsk::Container => {
                 self.written.remove(super::inventory::SHOW_CONTAINER);
-                return self.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode);
+                return self.handle_message_set_full_screen_gui_message(
+                    Screen::Inventory.name(),
+                    world_map_status,
+                    mode,
+                );
             }
         };
-        if shown.is_some() {
-            world.interface_mut().open_container = None;
+        if shown.is_some() && interface.open_container.is_some() {
+            interface.open_container = None;
         }
         shown
     }

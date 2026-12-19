@@ -12,7 +12,6 @@ pub(crate) use crate::game::carrier::recorded::Recorded;
 pub(crate) use crate::game::combat::aoe::{AoeData, AreaOfEffectApplied, ENTER, EXIT, HEARTBEAT, listed};
 pub(crate) use crate::game::combat::attack::attack_record::Hand;
 pub(crate) use crate::game::combat::attack::reach::MELEE_REACH;
-pub(crate) use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 pub(crate) use crate::game::combat::attack::tests_support::{KIT, armed, command_result, impact};
 pub(crate) use crate::game::combat::attack::{FAILED, RESULT_DEATHBLOW, RESULT_MISS};
 pub(crate) use crate::game::combat::melee_ring::{
@@ -21,8 +20,8 @@ pub(crate) use crate::game::combat::melee_ring::{
 };
 pub(crate) use crate::game::commands::contract_tests::{FRAME_MS, Stage, on, open_body};
 pub(crate) use crate::game::commands::{ATTACK, CLEARED, COMMAND_COMPLETE, SUCCESSFUL};
-pub(crate) use crate::game::effects::EffectData;
 pub(crate) use crate::game::effects::life::Notify;
+pub(crate) use crate::game::effects::{EffectData, FLAG_DISABLE_COMBAT, FLAG_MOVEMENT_DISABLED, FLAG_TURN_DISABLED};
 pub(crate) use crate::game::swing::{ATTACK_SWING, NO_SPACE};
 pub(crate) use crate::gui::GameMode;
 pub(crate) use crate::math::{Vec2, Vec3};

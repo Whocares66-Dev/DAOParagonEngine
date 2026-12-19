@@ -172,11 +172,21 @@ fn the_attack_target_has_its_other_writers() {
     chosen(&mut world, OBJECT_INVALID);
     assert_eq!(target(&mut world), [O(ally)]);
     // A target gone or dead is cleared at the next update, not before.
+    let update = |w: &mut World| {
+        w.slice_mut().set_clock(|| 0);
+        crate::frame::update_creatures(
+            &mut crate::scripting::delivery::functions(w).game,
+            0.0,
+            false,
+            &crate::frame::OpenHost,
+            &mut |_, _| {},
+        );
+    };
     chosen(&mut world, foe);
-    crate::game::combat::combat_data::clear_targets_if_gone(&mut world);
+    update(&mut world);
     assert_eq!(target(&mut world), [O(foe)]);
     world.set_dead_for_test(foe, true);
-    crate::game::combat::combat_data::clear_targets_if_gone(&mut world);
+    update(&mut world);
     assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
     // The cast's end clears it for a party member out of combat, not in combat, not for a creature outside the
     // party.

@@ -3,16 +3,11 @@
 use crate::game::Game;
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::TARGET_DESTROYED;
-use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 use crate::game::combat::melee_ring;
-use crate::game::effects::queries;
+use crate::game::effects::{FLAG_DISABLE_COMBAT, FLAG_TURN_DISABLED, queries};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
-
-/// The bit of `GetEffectsFlags` that fails a turn (`CSSubActionHandler::TurnToward` 0x007A51F0, `& 2`): movement
-/// disabled.
-pub(crate) const FLAG_TURN_DISABLED: i32 = 2;
 
 /// The turn's failure, -8 (the same code as the swing's, `ability::DISABLED`).
 pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
@@ -166,7 +161,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
         return Err(crate::game::commands::INVALID_DATA);
     }
     let flags = queries::effects_flags(game.world, game.tables, owner);
-    if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
+    if flags & (FLAG_DISABLE_COMBAT | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }
     if game.world.get(target).is_none() {

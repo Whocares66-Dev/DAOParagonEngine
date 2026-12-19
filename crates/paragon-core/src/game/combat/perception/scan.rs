@@ -28,7 +28,7 @@ struct PerceptionScratch {
 /// ([`arm_stealth_check`]). The turn has already checked activity. Check the perceiver now, as an earlier
 /// turn can activate it after the area built its tree. Dead, arealess and roomless perceivers keep their sets
 /// (0x006B89F4 through 0x006B8A11).
-pub fn perceive_one(world: &mut World, frame_ms: f32, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
+pub fn perceive_one(world: &mut World, update_ms: f32, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
     if world.creature_dead(perceiver) || world.area(perceiver).is_none() {
         return;
     }
@@ -43,10 +43,12 @@ pub fn perceive_one(world: &mut World, frame_ms: f32, perceiver: u32, data: &dyn
     let view = |w: &World, _: u32, other: u32| {
         (senses.room_masks)(w, other).is_some_and(|target| room.seen.intersects(target.own))
     };
-    // The countdown is lowered by the update's `ObjectTimer` milliseconds (`[+0x2B8]+8`), all the time since the
-    // perceiver's last update.
-    let ms = world.update_ms(perceiver, frame_ms);
-    let Some(due) = world.creature_mut(perceiver).map(|p| p.perception.count_down(ms)) else {
+    // The countdown is lowered by the update's `ObjectTimer` milliseconds (`[+0x2B8]+8`), computed once at the head
+    // of `statue_block`.
+    let Some(due) = world
+        .creature_mut(perceiver)
+        .map(|p| p.perception.count_down(update_ms))
+    else {
         return;
     };
     announce_hostility_changes(world, perceiver);

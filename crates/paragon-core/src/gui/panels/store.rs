@@ -100,40 +100,6 @@ mod tests {
     use crate::gui::full_screen::Screen;
     use crate::gui::panels::item_list::{ItemFilter, refresh};
 
-    /// `Store::BuyItem` 0x007ECF00: the refusal callback carries the (empty) text of the move's message.
-    #[test]
-    fn the_full_overlay_callback_carries_the_empty_move_text() {
-        let invoke = flash_full_overlay();
-        assert_eq!(invoke.method, "FlashFullOverlay");
-        assert_eq!(invoke.argument.as_deref(), Some(""));
-    }
-
-    /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
-    /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
-    /// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no
-    /// object and for an object of another kind alike.
-    #[test]
-    fn dropping_a_missing_or_non_item_id_reports_no_move_sound_or_overlay() {
-        use crate::game::items::{GuiItemMove, drop_item_gui};
-        use crate::math::Vec3;
-        use crate::world::state::object::ObjectType;
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        for item in [0x7FFF_0000, placeable] {
-            assert_eq!(
-                drop_item_gui(&mut f.game, 0x7FFF_0001, item),
-                GuiItemMove {
-                    done: false,
-                    sound_row: None,
-                    flash_full: false
-                },
-                "item {item}"
-            );
-        }
-    }
-
     /// Items of ids 1, 2, 3 made by `with` from the location's order of `fields`.
     fn items<T: Copy>(fields: [T; 3], with: impl Fn(u32, T) -> ItemView) -> Vec<ItemView> {
         (1..).zip(fields).map(|(id, f)| with(id, f)).collect()
@@ -162,7 +128,7 @@ mod tests {
         refresh(items, filter, &[], sort, false).iter().map(|i| i.id).collect()
     }
 
-    /// The message's keys, in order, and the category, filter and backpack list (sorted ids) they leave; each row named
+    /// The message's keys, in order, and the category, filter and both views' entries they leave; each row named
     /// by the rule it holds to.
     #[test]
     fn set_item_list_filter_0x00729a00() {
@@ -193,10 +159,40 @@ mod tests {
                 assert!(t.handle_message_set_item_list_filter_message(key), "{rule}");
             }
             assert_eq!(t.category, *keys.last().expect("a key"), "{rule}");
-            assert_eq!(ItemFilter::from_key(t.category), filter, "{rule}");
-            let mut backpack = listed(armoury(), ItemFilter::from_key(t.category), 0);
-            backpack.sort();
-            assert_eq!(backpack, ids, "{rule}");
+            let chosen = ItemFilter::from_key(t.category);
+            assert_eq!(chosen, filter, "{rule}");
+            let mut store_items = refresh(armoury(), chosen, &[], 0, false);
+            store_items.sort_by_key(|i| i.id);
+            let mut backpack = refresh(armoury(), chosen, &[], 0, false);
+            backpack.sort_by_key(|i| i.id);
+            let store = StoreView {
+                id: 9,
+                items: store_items,
+                ..Default::default()
+            };
+            assert_eq!(count(Some(&store), &backpack, STORE_VIEW), Some(ids.len()), "{rule}");
+            assert_eq!(count(Some(&store), &backpack, BACKPACK_VIEW), Some(ids.len()), "{rule}");
+            assert_eq!(scene_path(Some(&store), &backpack, &["StoreView"]), Some(String::new()));
+            for (index, &id) in ids.iter().enumerate() {
+                let n = index.to_string();
+                let want = Some(id.to_string());
+                assert_eq!(
+                    scene_path(Some(&store), &backpack, &["StoreView", &n, "Item", "ID"]),
+                    want,
+                    "{rule}: {STORE_VIEW}.{n}"
+                );
+                assert_eq!(
+                    scene_path(Some(&store), &backpack, &["PartyBackpackView", &n, "Item", "ID"]),
+                    want,
+                    "{rule}: {BACKPACK_VIEW}.{n}"
+                );
+            }
+            let past = ids.len().to_string();
+            assert_eq!(
+                scene_path(Some(&store), &backpack, &["StoreView", &past, "Item", "ID"]),
+                None,
+                "{rule}: past end of {STORE_VIEW}"
+            );
         }
     }
 
@@ -246,6 +242,7 @@ mod tests {
     /// 0x0060B973..0x0060B983: the popup layer (Scene 0x1E) is shown when it is not up.
     /// 0x0060B99D..0x0060B9AA: one `PopupLayer.ShowItemSplitDialogFromGame` on the popup layer's movie, no argument.
     /// 0x0060B97A: a popup layer already up is not shown again; it stays up and the movie is still invoked once.
+    /// `Store::BuyItem` 0x007ECF00: the refusal callback carries the (empty) text of the move's message.
     #[test]
     fn show_item_split_dialog_0x0060b960_brings_the_popup_layer_up_and_invokes_it_once() {
         for up in [false, true] {
@@ -264,5 +261,11 @@ mod tests {
         // 0x0060B9B0: the message sent again on the same tree, the popup layer now up, is handled again.
         let mut t = split(false);
         assert!(t.handle_message_show_item_split_dialog_message());
+        let full = flash_full_overlay();
+        assert_eq!(
+            (full.movie.as_str(), full.object.as_str(), full.method.as_str()),
+            ("store", "Store", "FlashFullOverlay")
+        );
+        assert_eq!(full.argument.as_deref(), Some(""));
     }
 }

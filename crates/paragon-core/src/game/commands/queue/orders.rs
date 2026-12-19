@@ -1,5 +1,5 @@
+use crate::game::combat::attack::swing;
 use crate::game::commands::{CommandData, DRIVE, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, SUCCESSFUL};
-use crate::game::effects::queries;
 use crate::game::party::membership;
 use crate::world::World;
 use crate::world::game::Data;
@@ -70,7 +70,7 @@ pub(crate) fn queue_index(index: i32) -> usize {
 /// 0x007420F0). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub(crate) fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
-    if queries::effects_flags(world, tables, object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED != 0 {
+    if swing::movement_disabled(world, tables, object) {
         return true;
     }
     let Some(command) = world.orders(object).and_then(|o| o.current.as_ref()) else {

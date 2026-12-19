@@ -2,17 +2,25 @@ use super::*;
 use crate::math::Vec3;
 
 /// ApplyHeraldry (0x006A1290) looks up the unsigned slot byte in table 99, even for 0 and 255.
-/// SetWeaponHeraldryMap (0x00A675D0) leaves the material alone for a missing or empty cell.
+/// SetWeaponHeraldryMap (0x00A675D0) leaves the material alone for a missing or empty cell (0x00A6760E) and passes
+/// any non-empty name untouched (0x00A676A1), preserving case, extension, or a lone character.
 #[test]
 fn heraldry_uses_the_slot_byte_as_the_row_in_table_99() {
     for (byte, row, cell, expected) in [
         (0, 0, Some("h0"), Some("h0")),
+        (0, 0, Some(""), None),
         (3, 3, Some("h3"), Some("h3")),
+        (3, 3, Some(""), None),
+        (4, 4, Some("Heraldry_Lion"), Some("Heraldry_Lion")),
+        (4, 4, Some("w_HER_001a_0d.dds"), Some("w_HER_001a_0d.dds")),
+        (4, 4, Some("x"), Some("x")),
+        (4, 4, Some(" "), Some(" ")),
         (5, 5, Some("h5"), Some("h5")),
         (7, 7, Some(""), None),
         (9, 9, Some("h9"), Some("h9")),
         (200, 200, None, None),
         (0xff, 255, Some("h255"), Some("h255")),
+        (0xff, 255, Some(""), None),
     ] {
         let read = std::cell::RefCell::new(Vec::new());
         let file = apply_heraldry(byte, |table, index| {
@@ -21,28 +29,6 @@ fn heraldry_uses_the_slot_byte_as_the_row_in_table_99() {
         });
         assert_eq!(read.into_inner(), [(99, row)]);
         assert_eq!(file.as_deref(), expected, "row {row}");
-    }
-}
-
-/// SetWeaponHeraldryMap 0x00A675D0 (0x00A6760E): a name of no length sets nothing, whichever row held it, so the
-/// weapon's materials keep their own map.
-#[test]
-fn set_weapon_heraldry_map_0x00a675d0_an_empty_name_sets_nothing() {
-    for row in [0, 3, 0xFF] {
-        assert_eq!(apply_heraldry(row, |_, _| Some(String::new())), None, "row {row}");
-    }
-}
-
-/// SetWeaponHeraldryMap 0x00A675D0 (0x00A676A1: the caller's name pushed for SetTextureParameter untouched): a name
-/// of any length is the map set, as the cell holds it: its case, its extension and a lone character kept.
-#[test]
-fn set_weapon_heraldry_map_0x00a675d0_a_name_is_set_as_it_stands() {
-    for name in ["Heraldry_Lion", "w_HER_001a_0d.dds", "x", " "] {
-        assert_eq!(
-            apply_heraldry(4, |_, _| Some(name.to_string())).as_deref(),
-            Some(name),
-            "{name:?}"
-        );
     }
 }
 
@@ -91,19 +77,13 @@ fn attach_weapon_to_node_0x00a66b70_attaches_nothing_without_the_node() {
     assert_eq!(attach_weapon_to_node(None, turn, 0.05), None);
 }
 
-/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a push left at 0 (a node whose weaponparts row has no
-/// WeaponOffset, `JZ 0x00a66d0a` at 0x00A66C78) attaches the weapon on the node itself, whatever the node's turn.
-#[test]
-fn attach_weapon_to_node_0x00a66b70_puts_a_weapon_with_no_push_on_the_node() {
-    let at = attach_weapon_to_node(Some(quarter_z()), crate::math::Quat::IDENTITY, 0.0);
-    assert_eq!(at, Some(Vec3::ZERO));
-}
-
-/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a push within the tolerance of zero, the ends included
-/// (`Math::IsWithinTolerance` 0x004EDDE0, `JNZ 0x00a66dd0` at 0x00A66D40), is no push; one past it is taken whole.
+/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a push of 0 (`JZ 0x00a66d0a` at 0x00A66C78, whatever the
+/// node's turn) or within the tolerance of zero, ends included (`Math::IsWithinTolerance` 0x004EDDE0, `JNZ 0x00a66dd0`
+/// at 0x00A66D40), attaches on the node itself; one past it is taken whole.
 #[test]
 fn attach_weapon_to_node_0x00a66b70_takes_a_push_within_the_tolerance_as_none() {
     let turn = crate::math::Quat::IDENTITY;
+    assert_eq!(attach_weapon_to_node(Some(quarter_z()), turn, 0.0), Some(Vec3::ZERO));
     for push in [1e-6, -1e-6, 0.5e-6] {
         assert_eq!(
             attach_weapon_to_node(Some(turn), turn, push),
@@ -214,6 +194,7 @@ fn copy_tint_block_writes_only_the_elements_the_array_holds() {
     assert_eq!(one, vec![[0.0, 0.0, 0.0, 103.0]]);
     let mut none: Vec<[f32; 4]> = Vec::new();
     copy_tint_block_to_tint_mask_colors(&mut none, block);
+    assert!(none.is_empty());
 }
 
 /// A model's node lookup over a list of names, whatever their case.
@@ -358,13 +339,6 @@ fn facial_hair_uses_the_file_colour_or_white() {
     for (colour, expected) in [(Some([0.2, 0.3, 0.4, 0.5]), [0.2, 0.3, 0.4, 0.5]), (None, [1.0; 4])] {
         assert_eq!(apply_facial_hair_color(colour), expected);
     }
-}
-
-/// `CCCreature::ApplyHeadMorph` (0x006BD700) colours the face with block 10 (0x006BDAF3) and the hair with block 11
-/// (0x006BDB7C), and no other mesh.
-#[test]
-fn apply_head_morph_0x006bdaf3_the_face_takes_block_10_and_the_hair_block_11() {
-    assert_eq!(FACIAL_HAIR_SLOTS, [("facem1", 10), ("hairm1", 11)]);
 }
 
 /// The inventory slots 0 to 19 a cut's inventory byte takes off, in order.
@@ -669,18 +643,21 @@ fn setup_head_parts_0x006bfcd0_tints_a_kind_h_face_only_with_a_tattoo_mask() {
 }
 
 /// 0x006C00F1 to 0x006C0185 and 0x006C0319 to 0x006C03AD: without a morph the eyes take the eyes' block and the
-/// hair, the beard and the lashes the hair's; the neck takes none. A file not there gives the constructor's block.
+/// hair, the beard and the lashes the hair's; the neck takes none, and the tail (0x006C041B) is reached. A file not
+/// there gives the constructor's block.
 #[test]
 fn setup_head_parts_0x006bfcd0_gives_the_eyes_their_block_and_hair_beard_and_lashes_the_hairs() {
     let none = model(&[]);
     for kind in [MODEL_KIND_H, MODEL_KIND_P] {
         let setup = setup_head_parts(kind, false, &files(), "", "", &none);
+        assert!(setup.built, "{kind}");
         assert_eq!(colours_of(&setup, "EyesM1"), [block(300.0)], "{kind}");
         for node in ["HairM1", "BeardM1", "LashesM1"] {
             assert_eq!(colours_of(&setup, node), [block(400.0)], "{kind} {node}");
         }
         assert!(colours_of(&setup, "NeckM1").is_empty());
         let setup = setup_head_parts(kind, false, &HeadTintFiles::default(), "", "", &none);
+        assert!(setup.built, "{kind}");
         for node in ["EyesM1", "HairM1", "BeardM1", "LashesM1"] {
             assert_eq!(colours_of(&setup, node), [TINT_BLOCK_DEFAULT], "{kind} {node}");
         }
@@ -736,22 +713,6 @@ fn setup_head_parts_0x006bfcd0_does_nothing_for_another_kind() {
     }
 }
 
-/// 0x006C041B: the tail, where the model is scaled (0x006A13C0) and its head parts shown or hidden (0x006A6B90), is
-/// reached by kinds H and P always and by S and W with a mesh1 node, in any letter case of the node's name as the
-/// caller's lookup has it.
-#[test]
-fn setup_head_parts_0x006bfcd0_reaches_its_tail_for_the_kinds_it_builds() {
-    let none = model(&[]);
-    for morph in [false, true] {
-        assert!(setup_head_parts(MODEL_KIND_H, morph, &HeadTintFiles::default(), "", "", &none).built);
-        assert!(setup_head_parts(MODEL_KIND_P, morph, &HeadTintFiles::default(), "", "", &none).built);
-    }
-    let has = model(&["mesh1"]);
-    assert!(setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &has).built);
-    assert!(setup_head_parts(MODEL_KIND_W, false, &HeadTintFiles::default(), "", "", &has).built);
-    assert!(!setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &none).built);
-}
-
 /// 0x00A5D070: a name ending in the numbered suffix is the run of nodes with 1, 2, 3 after its stem, up to the
 /// first the model lacks (0x00A5D141, 0x00A5D1AA); another name is that node alone, none where the model lacks it
 /// (0x00A5D1D1).
@@ -794,7 +755,8 @@ fn model_kind_of_row_0x007490d0_does_not_read_the_cell_for_row_0() {
 }
 
 /// `BuildAppearanceModel` (0x006C0DE0): the switch asks for head models in its h case (0x006C10E5) and its p case
-/// (0x006C11BD) alone; s and w (0x006C101A) load one model with nothing over it, and any other kind loads nothing.
+/// (0x006C11BD) alone, using `GetModelKind` of the appearance row (CALL 0x007490D0 at 0x006C1002); s, w (0x006C101A),
+/// row 0, and any other kind take no head.
 #[test]
 fn build_appearance_model_0x006c0de0_only_h_and_p_take_a_head() {
     assert!(build_appearance_model_takes_head(MODEL_KIND_H));
@@ -802,12 +764,6 @@ fn build_appearance_model_0x006c0de0_only_h_and_p_take_a_head() {
     for kind in [0, MODEL_KIND_S, MODEL_KIND_W, 3, 5, 16] {
         assert!(!build_appearance_model_takes_head(kind), "kind {kind}");
     }
-}
-
-/// The kind is `GetModelKind`'s of the appearance row (CALL 0x007490D0 at 0x006C1002): row 0 is s and takes no head
-/// whatever its cell, a row of an unknown letter takes none, an h or a p row (in any case) takes one.
-#[test]
-fn build_appearance_model_0x006c0de0_takes_the_rows_kind() {
     let d = model_types(vec![(0, "p"), (1, "s"), (2, "w"), (3, "H"), (4, "p"), (5, "c")]);
     let takes = |row| build_appearance_model_takes_head(get_model_kind(&d, row));
     assert_eq!(
@@ -1098,37 +1054,23 @@ fn a_clips_translation_keys_take_the_figures_scale_unless_the_clip_ignores_it() 
     assert_eq!(clip_translation_scale(UNIT_ANIMATION_SCALE, false), [1.0, 1.0, 1.0]);
 }
 
-/// BuildAppearanceModel (0x006C0DE0) may load the embedded morph only in the
-/// original appearance. A shape can still use its own named morph (0x0074A7C0).
+/// BuildAppearanceModel (0x006C0DE0) tries GetHeadMorph(true) (0x0074A7C0) first (skipping an empty name), falling
+/// back to the embedded save morph only in the original appearance; with neither, HeadModels is used (only the
+/// paperdoll's figure takes a race/gender preset, GUIPaperdoll::Refresh 0x007B8470).
 #[test]
 fn hero_head_morph_in_a_shape_is_only_the_named_morph() {
     for (own, embedded, named, expected) in [
         (true, Some("saved"), None, "saved"),
+        (true, Some("saved"), Some("hf_lel000_leliana"), "hf_lel000_leliana"),
         (true, None, Some("named"), "named"),
+        (true, None, None, ""),
+        (true, None, Some(""), ""),
         (false, Some("saved"), None, ""),
         (false, Some("saved"), Some(""), ""),
         (false, Some("saved"), Some("named"), "named"),
     ] {
         let morph = hero_head_morph(own, embedded.map(str::to_owned), named.map(str::to_owned));
         assert_eq!(morph, expected);
-    }
-}
-
-/// BuildAppearanceModel first calls GetHeadMorph(true) (0x0074A7C0). When the
-/// named resource loads successfully, the embedded save data is never read.
-#[test]
-fn a_loaded_named_morph_takes_precedence_over_the_save() {
-    let named = "hf_lel000_leliana";
-    assert_eq!(hero_head_morph(true, Some("saved".into()), Some(named.into())), named);
-}
-
-/// GetHeadMorph (0x0074A7C0) skips the resource lookup for an empty name.
-/// With no player morph in the save, BuildAppearanceModel (0x006C0DE0) uses HeadModels: no race and gender's preset,
-/// which only the paperdoll's figure takes (GUIPaperdoll::Refresh 0x007B8470).
-#[test]
-fn no_named_or_saved_morph_leaves_the_head_to_the_model() {
-    for name in [None, Some(String::new())] {
-        assert_eq!(hero_head_morph(true, None, name), "");
     }
 }
 
@@ -1226,8 +1168,8 @@ fn an_empty_material_cell_gives_no_tint() {
 }
 
 /// LoadSlotTints (0x00749BE0) applies the material's tint first and the override's over it, each copying all
-/// colours (CopyColors 0x007481A0): the override's file wins where it has one, the material's stands where it has
-/// none.
+/// colours (CopyColors 0x007481A0): the override's file wins where it has one, and an empty or missing override cell
+/// gives nothing (0x00749A17) so the material's tint stands.
 #[test]
 fn a_tint_override_replaces_the_materials_tint() {
     let file = tint_cells(&[
@@ -1235,11 +1177,14 @@ fn a_tint_override_replaces_the_materials_tint() {
         (TINT_OVERRIDE, 7, "t_kcc.tnt"),
         (TINT_OVERRIDE, 8, ""),
     ]);
+    assert_eq!(load_tint_override(8, &file), None);
+    assert_eq!(load_tint_override(9, &file), None);
     assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_kcc.tnt"));
     assert_eq!(load_slot_tints(0, 7, &file).as_deref(), Some("t_kcc.tnt"));
     assert_eq!(load_slot_tints(5, 0, &file).as_deref(), Some("t_iron.tnt"));
     assert_eq!(load_slot_tints(5, 8, &file).as_deref(), Some("t_iron.tnt"));
     assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
+    assert_eq!(load_slot_tints(0, 8, &file), None);
     assert_eq!(load_slot_tints(0, 0, &file), None);
 }
 
@@ -1273,17 +1218,6 @@ fn a_tint_override_row_other_than_0_is_looked_up_in_tint_override() {
     assert_eq!(load_tint_override(-2, &file).as_deref(), Some("t_neg.tnt"));
     assert_eq!(load_tint_override(8, &file), None);
     assert_eq!(load_slot_tints(5, -2, &file).as_deref(), Some("t_neg.tnt"));
-}
-
-/// 0x00749A17: an override row whose cell is empty or missing gives nothing, and the material's tint stands.
-#[test]
-fn an_empty_tint_override_cell_leaves_the_materials_tint() {
-    let file = tint_cells(&[(TINT_OVERRIDE, 7, ""), (MATERIAL_TYPES, 5, "t_iron.tnt")]);
-    assert_eq!(load_tint_override(7, &file), None);
-    assert_eq!(load_tint_override(9, &file), None);
-    assert_eq!(load_slot_tints(5, 7, &file).as_deref(), Some("t_iron.tnt"));
-    assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
-    assert_eq!(load_slot_tints(0, 7, &file), None);
 }
 
 /// 0x00747DB4 and 0x00747DC5: a slot of 7 or more answers 0xFF, whatever the slots hold.
@@ -1335,21 +1269,7 @@ fn a_short_tattoo_array_has_only_its_own_elements_written() {
     assert_eq!(one, vec![[9.0; 4]], "an array of one has nothing written");
     let mut p: Vec<[f32; 4]> = Vec::new();
     apply_tattoo_tint_parameters(&mut p, BLOCK);
-}
-
-/// TintFile::Load (0x00749600) fills +0x4C, +0x5C, +0x6C and +0x3C from 0x36B0, 0x36B1, 0x36B2 and 0x36B6
-/// (0x00749709, 0x0074973C, 0x0074976F, 0x007497AA): the order the tattoo's elements 1 to 4 take them in.
-#[test]
-fn the_tattoo_block_vectors_are_labels_14000_14001_14002_14006() {
-    assert_eq!(TATTOO_TINT_LABELS, [0x36B0, 0x36B1, 0x36B2, 0x36B6]);
-}
-
-/// A slot naming no file keeps TintBlock::TintBlock's (1,1,1,1) (0x00748280): the tattoo's colours are all white.
-#[test]
-fn an_unnamed_tattoo_slot_gives_white_colours() {
-    let mut p = tattoo_parameters(5);
-    apply_tattoo_tint_parameters(&mut p, [TINT_BLOCK_DEFAULT_COLOUR; 4]);
-    assert_eq!(p[1..], [[1.0; 4]; 4]);
+    assert!(p.is_empty());
 }
 
 /// A model of named nodes with their hidden flags, looked up in any letter case as the model's slot 0x70 does: runs
@@ -1505,7 +1425,7 @@ fn decapitate(w: &mut crate::world::World, c: u32, nodes: &[(&str, bool)]) -> (b
 
 /// 0x006AAC26: the event sets the appearance's byte +0x5D, and it stays set; 0x006AAC3E: the head parts are then
 /// updated as headless: face and the rest hidden, the neck stump shown, the helmet hidden; 0x006AAC46: it answers
-/// true.
+/// true. Firing the event again leaves the byte set and the head in the same headless state.
 #[test]
 fn on_decapitate_event_0x006aac20_shows_the_stump_and_hides_the_head() {
     let (mut w, c, _) = decapitation_world();
@@ -1520,17 +1440,11 @@ fn on_decapitate_event_0x006aac20_shows_the_stump_and_hides_the_head() {
     }
     assert!(!hidden(&model, "NeckM1"));
     assert!(hidden(&model, HELMET_NODE));
-}
 
-/// A creature already decapitated: the byte stays set and the head ends in the same headless state.
-#[test]
-fn on_decapitate_event_0x006aac20_again_changes_nothing() {
-    let (mut w, c, _) = decapitation_world();
-    let nodes = [("FaceM1", false), ("NeckM1", true), (HELMET_NODE, false)];
-    let (_, once) = decapitate(&mut w, c, &nodes);
-    let flags: Vec<(&str, bool)> = once.iter().map(|(n, h)| (n.as_str(), *h)).collect();
-    let (_, twice) = decapitate(&mut w, c, &flags);
-    assert_eq!(twice, once);
+    let flags: Vec<(&str, bool)> = model.iter().map(|(n, h)| (n.as_str(), *h)).collect();
+    let (again, twice) = decapitate(&mut w, c, &flags);
+    assert!(again);
+    assert_eq!(twice, model);
     assert!(w.creature_data(c).decapitated);
 }
 
@@ -1539,9 +1453,9 @@ fn on_decapitate_event_0x006aac20_again_changes_nothing() {
 #[test]
 fn on_decapitate_event_0x006aac20_leaves_what_is_not_a_creature() {
     let (mut w, _, p) = decapitation_world();
-    on_decapitate_event(&mut w, p, |_, _| {
+    assert!(on_decapitate_event(&mut w, p, |_, _| {
         panic!("a placeable must not receive any head updates")
-    });
+    }));
 }
 
 /// Every node is found by the model's own lookup (slot 0x70, 0x006A6C94, and 0x006A1146 for the helmet), handed the

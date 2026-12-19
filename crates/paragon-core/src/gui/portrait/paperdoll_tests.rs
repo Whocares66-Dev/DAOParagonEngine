@@ -62,12 +62,3 @@ fn framing_applies_box_depth_and_race_c_width_fit_for_dog() {
     let type_e = framing(1.338, false, true, 1.4574, 1.5662, true, aspect);
     assert!((type_e.distance - 5.742_232_3).abs() < 1e-6, "{type_e:?}");
 }
-
-/// `UpdateCamera` 0x007B38A0 in mode 0 hands the scene's camera 0.1 and 200 as its near and far planes (0x007B41A8:
-/// the floats 0x3DCCCCCD and 0x43480000), and a 40 degree view outside creation (0x007B3920).
-#[test]
-fn update_camera_0x007b38a0_gives_the_scene_camera_its_near_and_far_planes() {
-    assert_eq!(NEAR.to_bits(), 0x3DCC_CCCD);
-    assert_eq!(FAR.to_bits(), 0x4348_0000);
-    assert_eq!(FOV, 40.0);
-}

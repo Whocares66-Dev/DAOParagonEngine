@@ -3,7 +3,6 @@
 use crate::game::combat;
 use crate::game::party::selection;
 use crate::world::World;
-use std::ops::Bound::{Excluded, Unbounded};
 
 /// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
 pub(crate) fn group(world: &World, id: u32) -> i32 {
@@ -17,29 +16,21 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
     }
 }
 
-/// Appends the matching perceived ids directly to the creature's announcement list, in ascending order.
+/// Appends the matching perceived ids to the creature's announcement list, in ascending order.
 fn queue_perceived(world: &mut World, creature: u32, matches: impl Fn(&World, u32) -> bool) {
-    let eligible = |world: &World, id| combat::is_creature(world, id) && matches(world, id);
-    let Some(first) = world
+    let ids: Vec<u32> = world
         .creature(creature)
-        .and_then(|me| me.perception.perceived().find(|&id| eligible(world, id)))
-    else {
+        .into_iter()
+        .flat_map(|me| me.perception.perceived())
+        .filter(|&id| combat::is_creature(world, id) && matches(world, id))
+        .collect();
+    if ids.is_empty() {
         return;
-    };
-    let Some(me) = world.creature_mut(creature) else { return };
-    let mut pending = std::mem::take(&mut me.perception.pending);
-    pending.push(first);
-    if let Some(me) = world.creature(creature) {
-        pending.extend(
-            me.perception
-                .perceived
-                .range((Excluded(first), Unbounded))
-                .copied()
-                .filter(|&id| eligible(world, id)),
-        );
     }
     if let Some(me) = world.creature_mut(creature) {
-        me.perception.pending = pending;
+        for id in ids {
+            me.perception.announce_again(id);
+        }
     }
 }
 

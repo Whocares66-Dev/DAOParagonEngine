@@ -21,8 +21,9 @@ pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
 /// at its turn: with a radius (+0xCE0) other than 0, its timer counts the update's milliseconds; once past 2,000 ms the
 /// 3-D distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears,
 /// beyond it and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before
-/// it counts the update. `ms` is the frame's, which a world with no pass gives. Run where the turn's statue block runs.
-pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
+/// it counts the update. `update_ms` is the creature's update milliseconds (`ObjectTimer` +8, computed once at the head
+/// of `statue_block`). Run where the turn's statue block runs.
+pub(crate) fn check_roam_distance(world: &mut World, id: u32, update_ms: f32) {
     let Some(entity) = world.entity_of(id) else { return };
     let Ok(entity_ref) = world.ecs().get_entity(entity) else {
         return;
@@ -37,8 +38,6 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let Some(at) = entity_ref.get::<Place>().map(|p| p.position) else {
         return;
     };
-    // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
-    let ms = world.update_ms(id, ms);
     let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
         return;
     };
@@ -56,7 +55,7 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
         }
         c.timers.roam_ms = 0.0;
     }
-    c.timers.roam_ms += ms;
+    c.timers.roam_ms += update_ms;
     if out {
         raise(
             world,

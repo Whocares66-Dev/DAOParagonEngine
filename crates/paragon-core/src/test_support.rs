@@ -161,6 +161,14 @@ pub(crate) fn set_health(w: &mut World, c: u32, health: f32) {
         .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, health);
 }
 
+/// Pushes a valid effect carrying `flags` onto `object`.
+pub(crate) fn hold_effect_flags(w: &mut World, object: u32, flags: i32) {
+    w.effects_mut(object).unwrap().push(crate::game::effects::EffectData {
+        flags,
+        ..Default::default()
+    });
+}
+
 /// `names` declared on `o`'s variable table as ints of 0, as its template's VarTable declares a variable: a script's
 /// SetLocalInt of a name keeps it only where the name is declared (`FindOrCreateVariable` 0x00703BF0 asked with create
 /// 0 by every script setter).

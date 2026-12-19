@@ -84,7 +84,7 @@ pub fn sliders(
     // of +0x2C4, the double at 0x00AF0EB0); that list is the hero's own, by race and background (BuildTattooList
     // 0x00804390, core's `tattoo_list`: the game's 8.001 for a human's nine, 16.001 for a Dalish elf's seventeen).
     let tattoo_list = tattoo_list(race, background, lists("tattoos"));
-    add(0x22, 374701, 1, 0.0, tattoo_list.len() as f32 - 0.999, true);
+    add(TATTOO_SLIDER, 374701, 1, 0.0, tattoo_list.len() as f32 - 0.999, true);
     add(0x23, 374702, 1, 0.0, top("tattoo_colors"), true);
     add(0x24, 374703, 1, 0.4, 1.0, false);
     // Hair.
@@ -165,7 +165,7 @@ pub fn sliders(
     add(0x34, 374753, 8, 0.5, 0.72, false);
     add(0x35, 374754, 8, -0.036, 0.036, false);
     add(0x36, 374755, 8, -0.02, 0.1, false);
-    add(0x38, 374756, 8, 1.0, 20.0, true);
+    add(crate::gui::portrait::BACKGROUND_SLIDER, 374756, 8, 1.0, 20.0, true);
     // `GetPortraitExpressionMax` (0x007FDC90) returns the constant [`EXPRESSION_MAX`], which the slider's top is.
     add(0x39, 374757, 8, 0.0, EXPRESSION_MAX, false);
     let read = read_back(rg, models);
@@ -293,7 +293,7 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
             .filter(|b| set(face(FACIAL_HAIR_WEIGHTS, 4 + b)))
             .fold(0u32, |bits, b| bits | 1 << b) as f32,
         0x23 => place("tattoo_colors", tint(6)),
-        0x22 => texture(TATTOO_MASK).map_or(0.0, |mask| {
+        TATTOO_SLIDER => texture(TATTOO_MASK).map_or(0.0, |mask| {
             let mask = bare(mask);
             let c = tattoo_component() as i32;
             tattoos
@@ -388,6 +388,9 @@ pub fn command_create_morph_execute(
 /// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the
 /// float 1e-6 at 0x00B1AB70 compared with the slider's value).
 pub(super) const BEARD_THRESHOLD: f32 = 1e-6;
+
+/// The Tattoo slider's id (DAOLib dev/CHARGEN.md's tables).
+pub const TATTOO_SLIDER: u8 = 0x22;
 
 /// The Beard slider's id, whose place `AddAppearanceSlider` 0x00739B10 keeps at +0x114 (the id compared at
 /// 0x00739CDD-0x00739CFA) for `CharGenUpdateBeardMessage` 0x00737050 to read.

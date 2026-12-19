@@ -2,7 +2,7 @@
 //! (`CSSubActionHandler::Swing` 0x007A8A8E..0x007A8BA7, `StartRootMotionLunge` 0x006A3C50, `AttackPrepare` 0x007A6150).
 
 use super::*;
-use crate::game::combat::attack::swing::{FLAG_MOVEMENT_DISABLED, LUNGE_CONE, swing_lunge, turn_attack_wanted};
+use crate::game::combat::attack::swing::{LUNGE_CONE, swing_lunge, turn_attack_wanted};
 use crate::game::combat::attack::tests_support::fight as scripted;
 use crate::game::combat::melee_ring::striking_point;
 use crate::math::Quat;

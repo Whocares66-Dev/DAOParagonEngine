@@ -191,11 +191,11 @@ fn floor_at_zero(v: f32) -> f32 {
 
 /// A creature's threat table at its update (`CCCreature::UpdateThreatTable` 0x006AB620, called at 0x006BE7EE in the
 /// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the
-/// one test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
-pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
+/// one test, 0x006AB62C); `update_ms` is the creature's update milliseconds (`ObjectTimer` +8, computed once at the head
+/// of `statue_block`).
+pub fn threat_update(game: &mut Game<'_>, id: u32, update_ms: f32) {
     crate::world::properties::read_property_tables(game.world, game.tables);
     let world = &mut *game.world;
-    let ms = world.update_ms(id, ms);
     let Some(entity) = world.entity_of(id) else { return };
     let ecs = world.ecs_mut();
     let (Some(_), Some(place), Some(properties), Some(c)) = (
@@ -210,7 +210,7 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
-    let by = ai_slice::secs_of_ms(ms) * properties.value(THREAT_DECREASE_RATE, TOTAL);
+    let by = ai_slice::secs_of_ms(update_ms) * properties.value(THREAT_DECREASE_RATE, TOTAL);
     let at = place.position;
     // Keep the entries' allocation while releasing the creature borrow for the enemy lookups.
     let mut table = std::mem::take(ecs.get_mut::<CreatureData>(entity).unwrap().combat.threat_mut());

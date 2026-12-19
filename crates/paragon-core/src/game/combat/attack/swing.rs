@@ -10,7 +10,7 @@ use crate::game::combat::attack::{
     FAILED, RESULT_BACKSTAB, RESULT_CRITICAL, RESULT_DEATHBLOW, RESULT_HIT, RESULT_MISS, TARGET_DESTROYED,
 };
 use crate::game::combat::melee_ring;
-use crate::game::effects::queries;
+use crate::game::effects::{FLAG_DISABLE_COMBAT, FLAG_MOVEMENT_DISABLED, queries};
 use crate::game::items::item_props;
 use crate::game::performing;
 use crate::math::Vec3;
@@ -101,10 +101,6 @@ pub fn on_attack_impact_reaction_event(world: &World, attacker: u32, event_text:
 pub fn attack_end(status: i32, ranged: bool) -> bool {
     status != crate::game::commands::SUCCESSFUL && ranged
 }
-
-/// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832):
-/// script.ldf's `EFFECT_FLAG_DISABLE_COMBAT` (4).
-pub const FLAG_SWING_DISABLED: i32 = 4;
 
 /// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
 /// the angle `Vector::Elevation` `0x004EE5A0`, 0x007A88FE).
@@ -198,7 +194,7 @@ pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Opt
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
-    (queries::effects_flags(world, tables, attacker) & FLAG_SWING_DISABLED != 0)
+    (queries::effects_flags(world, tables, attacker) & FLAG_DISABLE_COMBAT != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
@@ -344,11 +340,6 @@ pub fn swing_lunge(
     }
     Ok(Some(spot))
 }
-
-/// The bit of `GetEffectsFlags` that stops a creature's own movement (`EFFECT_FLAG_DISABLE_MOVEMENT`, 1): an approach's
-/// later runs fail −8 with it (`ApproachMelee` 0x007AA560 at 0x007AA7D0), and the swing's lunge does not start
-/// (0x006A3C64).
-pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
 
 /// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
 pub fn movement_disabled(world: &World, tables: &dyn Data, object: u32) -> bool {

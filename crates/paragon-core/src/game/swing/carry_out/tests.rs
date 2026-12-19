@@ -192,13 +192,13 @@ fn swinging(target: u32, result: i32) -> Swing {
     swing
 }
 
-/// The attacker disabled: an effect whose flags hold the swing's bit (`FLAG_SWING_DISABLED`).
+/// The attacker disabled: an effect whose flags hold the combat bit (`FLAG_DISABLE_COMBAT`).
 fn disable(world: &mut World, attacker: u32) {
     world
         .effects_mut(attacker)
         .unwrap()
         .push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::swing::FLAG_SWING_DISABLED,
+            flags: crate::game::effects::FLAG_DISABLE_COMBAT,
             ..Default::default()
         });
 }

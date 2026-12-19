@@ -44,7 +44,7 @@ pub fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
 }
 
 /// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
-pub(super) const BACKGROUND_SLIDER: u8 = 0x38;
+pub const BACKGROUND_SLIDER: u8 = 0x38;
 
 /// Of the paper moves, those whose setters end in `CCCreature::RenderPortrait` (0x0069ED50), so the paper creature's
 /// portrait is made again when they change: every portrait slider's but the Background's, whose setter

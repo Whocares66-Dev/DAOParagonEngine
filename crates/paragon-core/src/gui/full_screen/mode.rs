@@ -103,18 +103,26 @@ impl Tree {
     }
 
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of
-    /// the world they were over: the loot panel's container, the store, the party picker, the Chanter's board. The
+    /// the world they were over: the loot panel's container, the store, the party picker, the Chanter's board,
+    /// crafting's recipes, the save list (`SaveView::gui_save_load_close`), and any open or pending popup dialog. The
     /// picker's cover, shown on no stack, is closed as the picker's leave closes it (`CloseScene(0x22)`,
     /// `GameModePartyPicker::Leave` 0x0076BEC0).
     pub fn close_screens(&mut self, world: &mut World) {
-        self.full_screens.pop_all();
+        self.pop_full_screens();
         self.full_screens.close(Screen::FadeToBlackLoading);
         self.handle_message_dialog_box_closed_message(world);
-        self.saves.mode = 0;
+        world.interface_mut().popup_pending = None;
+        crate::gui::panels::popup::reset_popup_layer(&mut self.written);
+        let popup_movie = Screen::PopupLayer.movie();
+        self.invokes.retain(|call| call.movie != popup_movie);
+        self.invokes.push(crate::gui::tree::Invoke::new(
+            popup_movie,
+            "PopupLayer",
+            "HideAllPopups",
+        ));
+        self.saves.gui_save_load_close();
         self.container = None;
-        self.store = None;
         self.picker = None;
-        self.chanters = None;
     }
 }
 

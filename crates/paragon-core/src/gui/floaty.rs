@@ -41,7 +41,7 @@
 //! `crate::gui::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is `[[+0xC60]] == 1`, the combat word
 //! `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's start is the explore controller's
 //! focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not ported: a placeable's room test on a room level
-//! (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is still to be read).
+//! (`CCParty::IsObjectInMemberRoom`).
 
 mod batch;
 mod markers;
@@ -237,11 +237,7 @@ impl FloatyLayer {
 
     /// `ShowFloatyIcon` (0x0063FCF0): the owner's icon removed, and for a name a new one made with it (`SetIcon`
     /// 0x007651F0): a new id each call.
-    pub fn show_floaty_icon(&mut self, owner: u32, icon: &str) {
-        self.queue_icon(owner, icon);
-    }
-
-    fn queue_icon(&mut self, owner: u32, icon: impl AsRef<str> + Into<String>) {
+    pub fn show_floaty_icon(&mut self, owner: u32, icon: impl AsRef<str> + Into<String>) {
         if let Some(id) = self.find(owner, Kind::Icon) {
             self.remove_floaty(id);
         }

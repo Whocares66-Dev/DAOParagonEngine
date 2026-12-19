@@ -31,8 +31,6 @@ mod weapons;
 pub use impact::KEPT_IMPACT_EFFECTS;
 pub use state::CombatState;
 pub(crate) use state::clear_creatures_target_if_gone;
-#[cfg(test)]
-pub(crate) use state::clear_targets_if_gone;
 pub use weapons::{DrawnHand, WeaponSet, WeaponStyle};
 
 /// The creature's combat record (`CCCombatData`); the module's head says what it holds and who writes it.

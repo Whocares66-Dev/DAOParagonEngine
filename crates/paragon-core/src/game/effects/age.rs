@@ -210,32 +210,18 @@ impl EffectData {
     }
 }
 
-/// Test frame that ages effects in pass order, then advances started death commands for holders
-/// that received an update. A queued death still needs its first command step.
+/// Every active object's effect update through the production world-pass driver (`frame::update_creatures`),
+/// advancing started death commands at each creature's command step.
+/// Passes `loading: true` so every active object updates once without clock-budget slicing, including when a
+/// dying creature moves off its AI level list mid-pass.
 #[cfg(test)]
 pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
-    for holder in game.world.update_order() {
-        if crate::game::creature_update::object_updates(game.world, holder) {
-            game.world.update_object_timer(holder);
-            crate::game::effects::age::age_listed(game, holder);
+    crate::frame::update_creatures(game, 0.0, true, &crate::frame::OpenHost, &mut |game, id| {
+        if super::death::started_death_step(game.world, id) {
+            let ms = game.world.update_ms(id, 0.0);
+            crate::game::carry_out::step_object_commands(game, id, ms);
         }
-    }
-    let mut dying = Vec::new();
-    game.world.snapshot_pending_deaths(&mut dying);
-    for (_, creature) in dying {
-        if crate::game::creature_update::object_updates(game.world, creature)
-            && super::death::started_death_step(game.world, creature)
-        {
-            let ms = game.world.activity(creature).unwrap().timer.step_ms();
-            crate::game::carry_out::step_object_commands(game, creature, ms as f32);
-        }
-    }
-}
-
-/// Thin delegation for test callers outside `effects` that still pass `&mut Game<'_>`.
-#[cfg(test)]
-pub(crate) fn expire_effects(game: &mut Game<'_>) {
-    expire_effects_in(game);
+    });
 }
 
 #[cfg(test)]

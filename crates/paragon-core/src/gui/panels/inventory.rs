@@ -34,6 +34,14 @@ impl Tree {
         }
     }
 
+    /// `GUI::GUIInventory::HandleMessage_SetItemListFilterMessage` (0x00731B10): sets the backpack view's filter by
+    /// the tab's key (`FilteredGroupedItemView::SetFilterByKey` 0x007FBBD0, which notifies its observers) and keeps
+    /// the active filter key on the screen (`+0x1F4`). Always handled (`return true`).
+    pub fn handle_message_inventory_set_item_list_filter_message(&mut self, key: i32) -> bool {
+        self.category = key;
+        true
+    }
+
     /// A path below `Container`: the object the loot panel is open on; nothing while none is.
     pub(crate) fn container_path(&self, rest: &[&str]) -> Option<String> {
         let c = self.container.as_ref()?;
@@ -43,6 +51,27 @@ impl Tree {
             ["Tag"] => Some(c.tag.clone()),
             ["Inventory"] => Some(c.items.len().to_string()),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::panels::item_list::ItemFilter;
+
+    #[test]
+    fn set_item_list_filter_0x00731b10() {
+        let mut t = Tree::default();
+        for (key, filter) in [
+            (1, ItemFilter::Weapons),
+            (2, ItemFilter::Armour),
+            (0, ItemFilter::All),
+            (42, ItemFilter::All),
+        ] {
+            assert!(t.handle_message_inventory_set_item_list_filter_message(key));
+            assert_eq!(t.category, key);
+            assert_eq!(ItemFilter::from_key(t.category), filter);
         }
     }
 }

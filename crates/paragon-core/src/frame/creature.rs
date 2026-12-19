@@ -218,8 +218,7 @@ impl UpdateRun {
 /// block run as its [`Turn`] says, the parts testing none of its conditions.
 fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn CreatureHost) {
     let id = turn.id;
-    let ms = frame.frame_ms;
-    let seconds = crate::ai::ai_slice::secs_of_ms(ms);
+    let update_ms = f.world.update_ms(id, frame.frame_ms);
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
     crate::game::effects::age::age_effects(f, id);
     if f.tables.has_install() {
@@ -227,14 +226,14 @@ fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn Creature
         crate::game::effects::animation::pending_effect(f.world, id, f.tables, playing);
     }
     // V8d: a hidden corpse (0x006BE771).
-    crate::game::combat::decay::decay_corpse_hidden(f, id, seconds);
+    crate::game::combat::decay::decay_corpse_hidden_ms(f, id, update_ms);
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block && frame.perceives {
         let senses = crate::game::combat::perception::Senses {
             room_masks: &|w, id| host.room_masks(w, id),
             sight: &|w, a, b| host.sees(w, a, b),
         };
-        crate::game::combat::perception::perceive_one(f.world, ms, id, f.tables, senses);
+        crate::game::combat::perception::perceive_one(f.world, update_ms, id, f.tables, senses);
     }
     if !turn.statue_block {
         return;
@@ -242,17 +241,16 @@ fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn Creature
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
     crate::game::creature_update::refresh_party_byte(f.world, id);
-    crate::game::combat::threat::threat_update(f, id, ms);
-    // 0x006BE7F5 uses this creature's ObjectTimer. Idle creatures need no time lookup or ECS change.
-    if f.world.creature(id).is_some_and(|c| c.timers.approach.ticking) {
-        let update_ms = f.world.update_ms(id, ms);
-        if let Some(creature) = f.world.creature_mut(id) {
-            creature.timers.approach.tick_approach_timer(update_ms);
-        }
+    crate::game::combat::threat::threat_update(f, id, update_ms);
+    // 0x006BE7F5 uses this creature's ObjectTimer. Idle creatures need no ECS mutation.
+    if f.world.creature(id).is_some_and(|c| c.timers.approach.ticking)
+        && let Some(creature) = f.world.creature_mut(id)
+    {
+        creature.timers.approach.tick_approach_timer(update_ms);
     }
-    crate::game::creature_update::check_roam_distance(f.world, id, ms);
+    crate::game::creature_update::check_roam_distance(f.world, id, update_ms);
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.world, id);
-    crate::world::properties::regeneration::regenerate_one(f, id, seconds);
+    crate::world::properties::regeneration::regenerate_one(f, id, update_ms);
     crate::game::combat::melee_ring::refresh_melee_ring(
         f.world,
         f.tables,

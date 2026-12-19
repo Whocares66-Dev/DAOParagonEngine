@@ -1241,7 +1241,7 @@ fn players_order(w: &mut World, c: u32) {
 /// Effects on `c` whose flags disable movement.
 pub(super) fn disable_movement(w: &mut World, c: u32) {
     w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
-        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
+        flags: crate::game::effects::FLAG_MOVEMENT_DISABLED,
         ..crate::game::effects::EffectData::default()
     });
 }

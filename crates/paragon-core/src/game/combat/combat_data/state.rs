@@ -120,14 +120,3 @@ pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
         o.combat.clear_target_if_gone(|_| gone);
     }
 }
-
-/// [`clear_creatures_target_if_gone`] for every creature whose turn runs its statue block, in the pass's order: what a
-/// test runs in place of the whole loop ([`crate::world_update`]).
-#[cfg(test)]
-pub(crate) fn clear_targets_if_gone(world: &mut World) {
-    for id in world.update_order() {
-        if crate::frame::turn_of(world, id).is_some_and(|t| t.statue_block) {
-            clear_creatures_target_if_gone(world, id);
-        }
-    }
-}

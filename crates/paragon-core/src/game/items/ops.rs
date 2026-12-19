@@ -166,21 +166,30 @@ pub(crate) fn hand_types(world: &World, tables: &dyn Data, creature: u32) -> (i3
     )
 }
 
+/// One item stat scaled by its material's rule: itemstats at `base_item` and the stat's lowercased itemstatdefines
+/// `Label`, times materialrules at `material` and the same column (skipped for material 0 when `skip_material_zero` is
+/// true, matching `ForScript_GetItemStat` 0x00753CE0; `CCCreatureStats::ApplyItemStats` 0x0071B3C0 asks row 0 too); a
+/// multiplier at or below 0, or absent, counts as [`NO_FACTOR`].
+fn scaled_stat(tables: &dyn Data, base_item: i32, material: i32, stat: i32, skip_material_zero: bool) -> f32 {
+    let mut label = itemstatdefines::label(tables, stat);
+    label.make_ascii_lowercase();
+    let value = itemstats::stat(tables, &label, base_item);
+    // ForScript_GetItemStat (0x00753D33): `JZ` skips only material 0.
+    let factor = if skip_material_zero && material == 0 {
+        NO_FACTOR
+    } else {
+        materialrules::stat(tables, &label, material)
+    };
+    value * if factor > 0.0 { factor } else { NO_FACTOR }
+}
+
 /// `GetItemStat` (`ForScript_GetItemStat` 0x00753CE0): itemstats at the base item's row, the stat's column
 /// (itemstatdefines' Label, the column `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased), times
 /// materialrules at the material's row (materialtypes' Material) and the same column; a multiplier of 0 or less, or
 /// none, counts as 1.
 pub(crate) fn stat_of(tables: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
-    let label = itemstatdefines::label(tables, stat);
-    let value = itemstats::stat(tables, &label, base_item);
     let material = material_type_material(tables, material_type);
-    // Any material but 0 asks materialrules (0x00753D33: `JZ` skips only 0).
-    let factor = if material != 0 {
-        materialrules::stat(tables, &label, material)
-    } else {
-        NO_FACTOR
-    };
-    value * if factor > 0.0 { factor } else { NO_FACTOR }
+    scaled_stat(tables, base_item, material, stat, true)
 }
 
 /// `CCItem::GetMaterialTypeMaterial` (0x00753C90): the materialrules row of an item's material, materialtypes'
@@ -192,8 +201,18 @@ pub(crate) fn material_type_material(tables: &dyn Data, material_type: i32) -> i
     materialtypes::material(tables, material_type).unwrap_or(0)
 }
 
-/// Walks each stat an item adds to its wearer's properties at the scale 1 (`CCCreatureStats::ApplyItemStats`
-/// 0x0071B3C0), invoking `f(property, amount)` in row order without allocating an intermediate `Vec`.
+/// Walks each stat an item adds to its wearer's properties at the scale 1, as `CCCreatureStats::ApplyItemStats`
+/// (0x0071B3C0) works them out, invoking `f(property, amount)` in row order without allocating an intermediate `Vec`:
+/// one for each itemstatdefines row whose CreatureProp is not 0 (`JZ` at 0x0071B4D2: a negative one counts), an amount
+/// of 0 kept (its `AddModifier` is made all the same). The amount is itemstats at the base item's row, the column the
+/// row's Label lowercased names (0 where it cannot be read, or the row has no Label), times materialrules at the row
+/// of materialtypes' Material for the item's material (0 where it cannot be read, and row 0 is asked too: no test of
+/// it, unlike `GetItemStat`'s) and the same column: a multiplier that cannot be read is 1 (stored before the read,
+/// 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1` at 0x0071B573).
+///
+/// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
+/// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
+/// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
 pub(in crate::game::items) fn for_each_stat(
     tables: &dyn Data,
     base_item: i32,
@@ -208,27 +227,11 @@ pub(in crate::game::items) fn for_each_stat(
         if property == 0 {
             continue;
         }
-        let mut label = itemstatdefines::label(tables, stat);
-        label.make_ascii_lowercase();
-        let value = itemstats::stat(tables, &label, base_item);
-        let factor = materialrules::stat(tables, &label, material);
-        let factor = if factor <= 0.0 { NO_FACTOR } else { factor };
-        f(property, factor * value);
+        f(property, scaled_stat(tables, base_item, material, stat, false));
     }
 }
 
-/// The stats an item adds to its wearer's properties at the scale 1, as `CCCreatureStats::ApplyItemStats` (0x0071B3C0)
-/// works them out: by (property, amount), one for each itemstatdefines row (in row order) whose CreatureProp is not 0
-/// (`JZ` at 0x0071B4D2: a negative one counts), an amount of 0 kept (its `AddModifier` is made all the same). The
-/// amount is itemstats at the base item's row, the column the row's Label lowercased names (0 where it cannot be read,
-/// or the row has no Label), times materialrules at the row of materialtypes' Material for the item's material (0 where
-/// it cannot be read, and row 0 is asked too: no test of it, unlike `GetItemStat`'s) and the same column: a multiplier
-/// that cannot be read is 1 (stored before the read, 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1`
-/// at 0x0071B573).
-///
-/// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
-/// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
-/// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
+/// Collects [`for_each_stat`] into a `Vec` for tests.
 #[cfg(test)]
 pub(crate) fn stats_of(tables: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
     let mut stats = Vec::new();

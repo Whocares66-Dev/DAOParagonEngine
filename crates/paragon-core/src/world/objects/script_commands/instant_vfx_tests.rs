@@ -78,7 +78,7 @@ fn instant_visual_plays_the_row_once_on_its_creator() {
         assert_eq!((e.kind, e.duration_type, e.duration_ms), (4, 1, 0));
         assert_eq!(e.script.ints(), [row]);
     }
-    crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w).game);
+    crate::game::effects::age::expire_effects_in(&mut crate::scripting::delivery::functions(&mut w).game);
     assert!(w.effects(c).unwrap().is_empty());
     assert!(w.effects(other).unwrap().is_empty());
 }

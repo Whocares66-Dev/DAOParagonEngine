@@ -19,16 +19,15 @@ use crate::world::state::object::Object;
 const PERIOD_MS: f32 = 3000.0;
 const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 
-/// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene)
-/// nothing runs.
-pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
+/// One creature's regeneration at its turn in the world pass, given its update milliseconds (`ObjectTimer` +8,
+/// computed once at the head of `statue_block`). In a held world (a cutscene) nothing runs.
+pub fn regenerate_one(game: &mut Game<'_>, id: u32, update_ms: f32) {
     properties::read_property_tables(game.world, game.tables);
     if game.world.world_held() {
         return;
     }
     let world = &mut *game.world;
-    let natural_ms = world.update_ms(id, seconds * 1000.0);
-    let own_ms = world.effect_clock_mut().take_regen_step_ms(id, natural_ms);
+    let own_ms = world.effect_clock_mut().take_regen_step_ms(id, update_ms);
     let Some(entity) = world.entity_of(id) else { return };
     if world.ecs().get::<Object>(entity).is_none() {
         return;

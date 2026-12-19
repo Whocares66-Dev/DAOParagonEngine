@@ -285,9 +285,9 @@ fn set_tattoo_edits_the_old_and_the_new_tattoo() {
     assert!(set_tattoo(2.0, 0.0, 0.5, &[]).is_empty());
 }
 
-/// LoadHeadPresetFile's race rule (0x0080AAF7): a Dalish elf, from the reset's tattoo and intensity, wears the
-/// list's entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first; a dwarf
-/// commoner's entry 1 is UH_PMT_001_0T on component 3.
+/// LoadHeadPresetFile's race rule (0x0080AAF7), after `BuildTattooList` (0x0080AA8F): a Dalish elf, from the reset's
+/// tattoo and intensity, wears the rebuilt list's entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's
+/// component zeroed first; a dwarf commoner's entry 1 is UH_PMT_001_0T on component 3, whatever the config's tattoos.
 #[test]
 fn set_tattoo_from_the_reset_gives_the_dalish_elf_and_the_dwarf_commoner_their_mark() {
     for (race, background, name, component) in [
@@ -295,7 +295,9 @@ fn set_tattoo_from_the_reset_gives_the_dalish_elf_and_the_dwarf_commoner_their_m
         (RACIAL_DWARF, 2, "UH_PMT_001_0T", 3),
     ] {
         assert!(default_tattoo(race, background));
-        let list = tattoo_list(race, background, &[]);
+        let list = tattoo_list(race, background, &config_ab());
+        assert_eq!(pairs(&list[1..2]), [(name, component)]);
+        assert_eq!(set_tattoo_intensity(1.0, &list), Some(component));
         assert_eq!(
             set_tattoo(RESET_TATTOO, DEFAULT_TATTOO, RESET_TATTOO_INTENSITY, &list),
             vec![param(0, 0.0), mask(name), param(component, 1.0)]
@@ -443,17 +445,8 @@ const FACE_PAIRS: [(u8, &str, &str); 27] = [
     (0x21, "UH_NEC_03a_0", "UH_NEC_02a_0"),
 ];
 
-/// SetSliderTargetWeight (0x00807F10) applies magnitude only to the chosen side.
-#[test]
-fn apply_slider_values_uses_the_side_selected_by_the_sign() {
-    for (value, positive, negative) in [(0.5, 0.5, 0.0), (-0.5, 0.0, 0.5)] {
-        let m = applied(&[(0, value)]);
-        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), positive);
-        assert_eq!(weight_of(&m, "UH_MTH_05a_0"), negative);
-    }
-}
-
-/// 0x00808510 writes both halves of each pair. The cheeks at 0xD and 0xF have only a positive side.
+/// `ApplySliderValues` (0x00808510) and `SetSliderTargetWeight` (0x00807F10) apply magnitude only to the side
+/// selected by the sign and zero the other. The cheeks at 0xD and 0xF have only a positive side.
 #[test]
 fn apply_slider_values_reads_each_slider_by_its_id() {
     for (id, plus, minus) in FACE_PAIRS.into_iter().chain([
@@ -701,28 +694,6 @@ fn load_head_preset_keeps_the_value_unrounded() {
     }
 }
 
-/// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the
-/// loop runs out to 0x00739D00): no beard or stubble for a woman, no make-up for a man, neither beard nor stubble
-/// for an elf man (no beards list), and never 0x37 (added at 0x0073A43C, never built).
-#[test]
-fn add_appearance_slider_adds_no_slider_for_an_id_with_no_definition() {
-    let c = config();
-    let has = |s: &[Slider], id: u8| s.iter().any(|s| s.id == id);
-    let human_male = built(&c, 3, 1, 5, 0.0);
-    let human_female = built(&c, 3, 2, 5, 0.0);
-    let elf_male = built(&c, 2, 1, 3, 0.0);
-    for id in [0x2E, 0x2F, 0x30, 0x31, 8, 9] {
-        assert!(!has(&human_male, id), "a man has no make-up slider {id:#x}");
-        assert!(has(&human_female, id), "a woman has the make-up slider {id:#x}");
-    }
-    assert!(has(&human_male, 0x2A) && has(&human_male, 0x26));
-    assert!(!has(&human_female, 0x2A) && !has(&human_female, 0x26));
-    assert!(!has(&elf_male, 0x2A) && !has(&elf_male, 0x26));
-    for s in [&human_male, &human_female, &elf_male] {
-        assert!(!has(s, 0x37));
-    }
-}
-
 /// A built slider by its id.
 fn entry(s: &[Slider], id: u8) -> &Slider {
     s.iter()
@@ -952,11 +923,15 @@ fn build_slider_entries_any_gender_but_one_gets_no_beard_or_stubble() {
     }
 }
 
-/// 0x0080C973 to 0x0080CD27: any gender but 1 gets the make-up: each colour 0 to its list's count less 1, whole
-/// numbers, each intensity 0 to 1, not whole numbers.
+/// 0x0080C973 to 0x0080CD27 (`AddAppearanceSlider` 0x00739B10): any gender but 1 gets the make-up (each colour 0 to
+/// its list's count less 1, whole numbers; each intensity 0 to 1, not whole numbers), and a man (gender 1) gets none.
 #[test]
 fn build_slider_entries_any_gender_but_one_gets_the_make_up() {
     let c = config();
+    let male = built(&c, 3, 1, 5, 0.0);
+    for id in [0x2E, 0x2F, 0x30, 0x31, 8, 9] {
+        assert!(!male.iter().any(|s| s.id == id), "a man has no make-up slider {id:#x}");
+    }
     for gender in [0, 2] {
         let s = built(&c, 3, gender, 5, 0.0);
         assert_eq!(spec(&s, 0x2E), ("374695".into(), 0.0, 24.0, true));
@@ -1323,25 +1298,6 @@ fn get_morph_slider_scales_by_race_and_gender() {
     assert_eq!(scales(4, 0x1E), (1.0, 1.0));
 }
 
-/// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi,
-/// the hero's own race and gender's (0x007FDD00): the ends of the human man's 6 are -0.5 and 0.3, the dwarf man's
-/// -0.3 and 0.3; the elf man's 0x17 takes the elf woman's 0.5 top; `SliderValueFromWeight` (0x007FE9E0) shows them
-/// as -1 and 1.
-#[test]
-fn get_morph_slider_scales_ends_of_the_weights() {
-    for (rg, id, lo, hi) in [
-        (0u8, 6u8, 0.5f32, 0.3f32),
-        (2, 6, 0.3, 0.3),
-        (4, 0x17, 0.2, 0.5),
-        (1, 0x21, 0.6, 0.4),
-    ] {
-        assert!((weight(rg, id, -1.0) + lo).abs() < 1e-6, "rg {rg} id {id:#x}");
-        assert!((weight(rg, id, 1.0) - hi).abs() < 1e-6, "rg {rg} id {id:#x}");
-        assert!((shown(rg, id, -lo) + 1.0).abs() < 1e-5, "rg {rg} id {id:#x}");
-        assert!((shown(rg, id, hi) - 1.0).abs() < 1e-5, "rg {rg} id {id:#x}");
-    }
-}
-
 /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed,
 /// the inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
 #[test]
@@ -1440,6 +1396,18 @@ fn slider_value_from_weight() {
         ("unsigned, clamped above", 0, 0x20, 2.0, 1.0),
         ("the dwarf woman's 6 has lo 0.6, the human man's 0.5", 3, 6, -0.3, -0.5),
         ("the human man's 6", 0, 6, -0.3, -0.6),
+        ("the dwarf man's 6 has scales 0.3 and 0.3", 2, 6, -0.3, -1.0),
+        ("the dwarf man's 6 top", 2, 6, 0.3, 1.0),
+        (
+            "the elf man's 0x17 has lo 0.2 and takes the elf woman's 0.5 top",
+            4,
+            0x17,
+            -0.2,
+            -1.0,
+        ),
+        ("the elf man's 0x17 top", 4, 0x17, 0.5, 1.0),
+        ("the human woman's 0x21 has scales 0.6 and 0.4", 1, 0x21, -0.6, -1.0),
+        ("the human woman's 0x21 top", 1, 0x21, 0.4, 1.0),
         (
             "the elf man's 0x20 has scales 0.4 and 1.0",
             4,
@@ -1513,6 +1481,18 @@ fn slider_weight_from_value() {
         ("unsigned, the middle", 0, 0x20, 0.0, 0.4),
         ("unsigned, three quarters", 0, 0x20, 0.5, 0.7),
         ("the dwarf woman's 6 has lo 0.6, the human man's 0.5", 3, 6, -1.0, -0.6),
+        ("the dwarf man's 6 has scales 0.3 and 0.3", 2, 6, -1.0, -0.3),
+        ("the dwarf man's 6 top", 2, 6, 1.0, 0.3),
+        (
+            "the elf man's 0x17 has lo 0.2 and takes the elf woman's 0.5 top",
+            4,
+            0x17,
+            -1.0,
+            -0.2,
+        ),
+        ("the elf man's 0x17 top", 4, 0x17, 1.0, 0.5),
+        ("the human woman's 0x21 has scales 0.6 and 0.4", 1, 0x21, -1.0, -0.6),
+        ("the human woman's 0x21 top", 1, 0x21, 1.0, 0.4),
         (
             "the elf man's 0x20 has scales 0.4 and 1.0, the human man's 0.2 and 1.0",
             4,
@@ -1714,50 +1694,8 @@ fn get_eye_shape_targets_read_back() {
     assert_eq!(eye(3, &[("UHM_CDF_05a_0", 0.7)]), Some(4.0));
 }
 
-/// The tattoo list is the hero's own (0x00804390): a human 9 entries, a Dalish elf 17, a city elf 9, a Circle dwarf
-/// only the config's.
-#[test]
-fn the_tattoo_list_follows_race_and_background() {
-    let config: Vec<String> = ["a", "b"].iter().map(|s| (*s).to_owned()).collect();
-    assert_eq!(tattoo_list(3, 5, &config).len(), 9);
-    assert_eq!(tattoo_list(2, 1, &config).len(), 17);
-    let dalish = tattoo_list(2, 1, &config);
-    assert_eq!(
-        dalish[1],
-        TattooEntry {
-            mask: "UH_TAT_ED1_0T".into(),
-            component: 2
-        }
-    );
-    assert_eq!(dalish[2].component, 3);
-    assert_eq!(tattoo_list(2, 3, &config).len(), 9);
-    assert_eq!(tattoo_list(2, 6, &config).len(), 25);
-    // A dwarf commoner: the mark of the casteless and the commoner's, 1 + 1 + 4.
-    let commoner = tattoo_list(1, 2, &config);
-    assert_eq!(commoner.len(), 6);
-    assert_eq!(
-        commoner[1],
-        TattooEntry {
-            mask: "UH_PMT_001_0T".into(),
-            component: 3
-        }
-    );
-    // A dwarf noble: the noble's four.
-    assert_eq!(tattoo_list(1, 5, &config).len(), 5);
-    // A race or background with nothing of its own takes the config's, four components each.
-    assert_eq!(tattoo_list(1, 4, &config).len(), 1 + 8);
-    assert_eq!(tattoo_list(0, 0, &[]).len(), 1);
-}
-
-/// A Dalish elf and a dwarf commoner wear their mark as the preset loads (0x00809F50); no one else does.
-#[test]
-fn default_tattoo_is_the_dalish_elf_and_the_dwarf_commoner() {
-    assert!(default_tattoo(2, 1) && default_tattoo(1, 2));
-    assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
-}
-
 /// 0x0080AA9A to 0x0080AAE6: the tattoo is given only for background 1 with racial type 2, or background 2 with
-/// racial type 1; every other race and background, the human's included, goes on to 0x0080AB03 with none.
+/// racial type 1 (0x00809F50); every other race and background, the human's included, goes on to 0x0080AB03 with none.
 #[test]
 fn load_head_preset_file_race_rule_takes_only_the_two_pairings() {
     for race in [0, RACIAL_DWARF, RACIAL_ELF, RACIAL_HUMAN, 4, -1] {
@@ -1769,22 +1707,6 @@ fn load_head_preset_file_race_rule_takes_only_the_two_pairings() {
                 "race {race} background {background}"
             );
         }
-    }
-}
-
-/// The race rule's `SetTattoo(1.0)` (0x0080AAF7) comes after the list is rebuilt for the hero (`BuildTattooList`
-/// 0x0080AA8F), so it wears entry 1 of the hero's own list: the Dalish elf's ED1 at component 2, the dwarf
-/// commoner's PMT_001 at component 3, whatever the config's tattoos.
-#[test]
-fn load_head_preset_file_race_rule_wears_entry_one_of_the_rebuilt_list() {
-    for (race, background, mask, component) in [
-        (RACIAL_ELF, 1, "UH_TAT_ED1_0T", 2),
-        (RACIAL_DWARF, 2, "UH_PMT_001_0T", 3),
-    ] {
-        assert!(default_tattoo(race, background));
-        let list = tattoo_list(race, background, &config_ab());
-        assert_eq!(pairs(&list[1..2]), [(mask, component)]);
-        assert_eq!(set_tattoo_intensity(1.0, &list), Some(component));
     }
 }
 
@@ -1900,34 +1822,7 @@ fn build_tattoo_list_with_no_config_tattoos_takes_the_one_empty_name() {
         [("", 0), ("", 0), ("", 1), ("", 2), ("", 3)]
     );
     assert_eq!(pairs(&tattoo_list(1, 4, &[])), [("", 0)]);
-}
-
-/// A tattoo entry holds its own copy of the mask it is built with (0x007FEC70: wstring_copy into +0x00,
-/// 0x007FECB3): the config's list dropped after the build leaves the entries' masks as they were.
-#[test]
-fn a_tattoo_entry_keeps_its_own_copy_of_the_mask() {
-    let mut config = vec!["mask_a".to_owned(), "mask_b".to_owned()];
-    let list = tattoo_list(0, 0, &config);
-    config[0].push_str("_changed");
-    drop(config);
-    let masks: Vec<&str> = list.iter().map(|e| e.mask.as_str()).collect();
-    assert_eq!(
-        masks,
-        [
-            "", "mask_a", "mask_a", "mask_a", "mask_a", "mask_b", "mask_b", "mask_b", "mask_b"
-        ]
-    );
-}
-
-/// A tattoo entry's component is the number it is built with, unchanged (0x007FEC70: e7 to +0x1C, 0x007FECBC): the
-/// config's masks carry 0 to 3 in turn, the Dalish elf's first mask 2, 3, 0, 1, the casteless mark 3 alone.
-#[test]
-fn a_tattoo_entry_keeps_the_component_it_is_given() {
-    let config = vec!["m".to_owned()];
-    let components = |list: &[TattooEntry]| list.iter().map(|e| e.component).collect::<Vec<_>>();
-    assert_eq!(components(&tattoo_list(0, 0, &config)), [0, 0, 1, 2, 3]);
-    assert_eq!(components(&tattoo_list(2, 1, &config)[..5]), [0, 2, 3, 0, 1]);
-    assert_eq!(components(&tattoo_list(1, 2, &config)[..2]), [0, 3]);
+    assert_eq!(pairs(&tattoo_list(0, 0, &[])), [("", 0)]);
 }
 
 /// A file headed `GFF V4.0` of `len` bytes (at least 8), the rest given by `fill`.
@@ -2335,37 +2230,12 @@ fn build_morph_recipe_tests_the_beard_before_a_womans_setters() {
     assert_eq!(edits[0], Edit::Part(3, String::new()));
 }
 
-/// `QueueMorphUpdate` (0x00802BF0, 0x00802C1E on): once a head is built (the create command started, +4), a setter
-/// asks for a new one. The head stands made from [`moved`]'s list, and a slider moved after it makes that list
-/// differ.
-#[test]
-fn queue_morph_update_a_move_after_the_build_asks_for_a_new_head() {
-    let sliders = vec![built_slider(0), built_slider(4)];
-    let mut written = std::collections::HashMap::new();
-    let made = moved(&sliders, &written);
-    assert!(made.is_empty());
-    written.insert(slider_value_path(1), "-0.2".to_string());
-    let now = moved(&sliders, &written);
-    assert_ne!(now, made);
-    assert_eq!(now, vec![(4, -0.2)]);
-}
-
-/// `QueueMorphUpdate` (0x00802BF0): while a create command for the same hero waits unstarted, a setter queues
-/// nothing (0x00802C18), so several moves give one head, made from where all the sliders stand when it is built:
-/// [`moved`] reads each slider's last value, once.
-#[test]
-fn queue_morph_update_folds_moves_before_the_build_into_one_head() {
-    let sliders = vec![built_slider(0), built_slider(4)];
-    let mut written = std::collections::HashMap::new();
-    written.insert(slider_value_path(0), "0.2".to_string());
-    written.insert(slider_value_path(1), "0.3".to_string());
-    written.insert(slider_value_path(0), "-0.4".to_string());
-    assert_eq!(moved(&sliders, &written), vec![(0, -0.4), (4, 0.3)]);
-}
-
+/// `QueueMorphUpdate` (0x00802BF0): `moved` reads canonical slider paths in slider order, returning empty when no
+/// slider has moved and taking each slider's current written value once.
 #[test]
 fn moved_uses_canonical_slider_paths_in_slider_order() {
     let sliders: Vec<_> = (0..12).map(built_slider).collect();
+    assert!(moved(&sliders, &std::collections::HashMap::new()).is_empty());
     let written = [
         ("GUICharGen.AppearanceSliders.10.Value", "0.8"),
         ("GUICharGen.AppearanceSliders.01.Value", "0.7"),

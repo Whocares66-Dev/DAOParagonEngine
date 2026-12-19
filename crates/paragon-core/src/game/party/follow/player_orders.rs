@@ -20,8 +20,7 @@ const SAME_DESTINATION: f32 = 0.1;
 const STAGGER_MS: i32 = 300;
 /// The effects flags that leave a selected creature out of a group move (`00638a3a PUSH 0x81` for
 /// `GetSelectionFiltered` at 0x00638A48): `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
-const IMMOBILE: i32 =
-    crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
+const IMMOBILE: i32 = crate::game::effects::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
 
 /// The move click (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0, read 2026-11-06), once the controlled
 /// creature is alive (`0070ca4a CALL EDX (slot 0x1D0) / JNZ 0x0070cab5`) and the ground under the cursor walkable

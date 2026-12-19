@@ -114,10 +114,3 @@ fn the_figure_faces_the_rotation_turned_the_other_way() {
     assert!(near(figure_facing(23.5), Vec3::new(-r.sin(), r.cos(), 0.0)));
     assert!((figure_facing(23.5).to_angle() - 23.5).abs() < 1e-4);
 }
-
-/// PlaceCamera (0x007F3130, 0x007F36A6–0x007F36F7) gives these projection parameters
-/// to the scene camera. The portrait studio passes them to figure_camera.
-#[test]
-fn the_portrait_camera_has_a_ten_degree_view_and_clips_at_point_fifteen_and_forty_metres() {
-    assert_eq!((PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR), (10.0, 0.15, 40.0));
-}

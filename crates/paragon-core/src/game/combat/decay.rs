@@ -25,6 +25,7 @@ pub use eligibility::get_corpse_limit;
 pub(crate) use eligibility::{behaviour, behaviour_of, decayable, pooled};
 #[cfg(test)]
 pub(crate) use tests::decay_corpses;
+pub(crate) use update::decay_corpse_hidden_ms;
 pub use update::{decay_corpse_hidden, decay_corpses_shown};
 
 /// `DecayBehaviour` values that decay: default (0) and short body-bag delay (3, e.g. Rage Demon, Shade, Ash Wraith).

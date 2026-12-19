@@ -53,12 +53,17 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
 /// then 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time
 /// (`ObjectTimer` +8), all the frames since its last update.
 pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
+    let ms = game.world.update_ms(id, crate::ai::ai_slice::ms_of(seconds));
+    decay_corpse_hidden_ms(game, id, ms);
+}
+
+/// Hidden corpse decay given the creature's already-resolved update milliseconds (`[ESP+0x1C]`), avoiding a
+/// seconds-to-milliseconds round-trip on the frame hot path.
+pub(crate) fn decay_corpse_hidden_ms(game: &mut Game<'_>, id: u32, update_ms: f32) {
     let hidden = crate::game::combat::is_creature(game.world, id)
         && game.world.model_state(id).is_some_and(|m| !m.scene.shown());
     if hidden {
-        // The update's own whole milliseconds, as they are (`PUSH [ESP+0x1C]`), not made seconds and back.
-        let ms = game.world.update_ms(id, crate::ai::ai_slice::ms_of(seconds));
-        decay_by(game, id, ms as i32);
+        decay_by(game, id, update_ms as i32);
     }
 }
 

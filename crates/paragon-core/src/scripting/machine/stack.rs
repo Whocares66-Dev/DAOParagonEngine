@@ -148,7 +148,6 @@ impl Machine {
             .ok_or_else(|| format!("base pointer offset {offset} is outside the stack"))
     }
 
-    /// One instruction: the next to run, or None when the outermost call has returned.
     /// Mutates the top `Value::Int` cell in place without popping and re-pushing.
     pub(super) fn mutate_top_int(&mut self, f: impl FnOnce(i32) -> i32) -> Result<(), String> {
         match self.stack.last_mut() {

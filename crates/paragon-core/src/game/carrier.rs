@@ -249,7 +249,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         if disabled {
             world.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
-                flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
+                flags: crate::game::effects::FLAG_TURN_DISABLED,
                 ..crate::game::effects::EffectData::default()
             });
         }

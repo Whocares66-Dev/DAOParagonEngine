@@ -9,7 +9,6 @@ use crate::game::combat::attack::swing::{NO_SHOOTER, attack_pending, swing_run_f
 use crate::game::combat::attack::tests_support::{
     Table, command_result as result_is, fight as scripted, pending_ran, shot, tables_with_flags, turn, turn_scene,
 };
-use crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED;
 use crate::test_support::world;
 
 /// [`tables_with_flags`]'s appearance rows: a humanoid, and a humanoid whose DefaultEffectFlags are the table's flags.
@@ -45,15 +44,15 @@ impl Scene {
             Self::Plain => {}
             Self::AttackerDead => w.set_dead_for_test(a, true),
             Self::AttackerDeadDisabledTargetGone => {
-                hold_flags(w, a, FLAG_SWING_DISABLED);
+                hold_flags(w, a, FLAG_DISABLE_COMBAT);
                 w.set_dead_for_test(a, true);
                 t = OBJECT_INVALID;
             }
             Self::AttackerPlaceable => a = placeable(w, area, Vec3::ZERO, 5),
             Self::AttackerGone => a = OBJECT_INVALID,
-            Self::AttackerDisabled => hold_flags(w, a, FLAG_SWING_DISABLED),
+            Self::AttackerDisabled => hold_flags(w, a, FLAG_DISABLE_COMBAT),
             Self::AttackerDisabledTargetGone => {
-                hold_flags(w, a, FLAG_SWING_DISABLED);
+                hold_flags(w, a, FLAG_DISABLE_COMBAT);
                 t = OBJECT_INVALID;
             }
             Self::TargetDestroyed => {
@@ -140,7 +139,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
     let chest = placeable(&mut w, area, Vec3::X, 0);
-    let disabled = tables_with_flags(FLAG_SWING_DISABLED);
+    let disabled = tables_with_flags(FLAG_DISABLE_COMBAT);
     let ask = |w: &mut World, c: u32| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = &disabled;
@@ -173,7 +172,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let (mut s, a, t) = fight(CLOSE);
     attack(&mut s, a, t, HIT);
     until_swing(&mut s, a);
-    hold_flags(&mut s.w, a, FLAG_SWING_DISABLED);
+    hold_flags(&mut s.w, a, FLAG_DISABLE_COMBAT);
     s.frame(FRAME_MS);
     assert_eq!((s.current(a), s.previous(a)), (0, ATTACK), "ended in that step");
     assert_eq!(s.completes(a), [(ATTACK, DISABLED)]);
@@ -242,9 +241,9 @@ fn an_attacks_turn_fails_in_its_order_before_the_scripts() {
     let cases = [
         ("an owner that is a placeable", Case::OwnerPlaceable, -3),
         ("an owner that is no object", Case::OwnerGone, -3),
-        ("may not swing", Case::Flags(FLAG_SWING_DISABLED), DISABLED),
+        ("may not swing", Case::Flags(FLAG_DISABLE_COMBAT), DISABLED),
         ("may not turn", Case::Flags(FLAG_TURN_DISABLED), DISABLED),
-        ("may not swing, the target gone", Case::FlagsTargetGone(FLAG_SWING_DISABLED), DISABLED),
+        ("may not swing, the target gone", Case::FlagsTargetGone(FLAG_DISABLE_COMBAT), DISABLED),
         ("may not turn, the target gone", Case::FlagsTargetGone(FLAG_TURN_DISABLED), DISABLED),
         ("a target gone", Case::TargetGone, TARGET_DESTROYED),
     ];

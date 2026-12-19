@@ -211,8 +211,8 @@ impl Machine {
             }
             // The compiler's OBJECT_SELF (CONST of type 6, operand 0, 0x00A301B0 case 4): the run's own object where the
             // run was given it as valid (`selfValid[nestingLevel] == 1`, [`Machine::self_valid`]), else -1 whatever
-            // the id. The decoder makes it; a constant is otherwise an object as it stands (the pool begins at 1, so
-            // an id may be 0 or 1's).
+            // the id. The decoder turns operand 0 into `Op::SelfObject` and any other type-6 constant operand into
+            // `Op::Const(Value::Object(OBJECT_INVALID))`.
             Op::SelfObject => {
                 let own = if self.self_valid() { self.caller } else { OBJECT_INVALID };
                 self.stack.push(Value::Object(own));
