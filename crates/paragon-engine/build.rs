@@ -63,8 +63,14 @@ fn main() {
 
     match built {
         Ok(()) => {
-            // Stage next to target/<profile> binaries (`OUT_DIR` is `target/<profile>/build/<pkg>/out`).
-            if let Some(profile_dir) = out.ancestors().nth(3) {
+            // Stage next to `target/<profile>` binaries. Works for both Cargo's classic
+            // (`target/<profile>/build/<pkg>-<hash>/out`) and build-dir-new-layout
+            // (`target/<profile>/build/<pkg>/<hash>/out`) paths.
+            if let Some(profile_dir) = out
+                .ancestors()
+                .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+                .and_then(|build_dir| build_dir.parent())
+            {
                 let _ = std::fs::copy(&exe, profile_dir.join("spt_bake.exe"));
             }
         }

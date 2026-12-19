@@ -515,15 +515,16 @@ pub fn execute_slot_write(prepared: PreparedSlotWrite) -> Result<Made, String> {
             };
             let _ = std::fs::copy(from, to);
         }
-        // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a
-        // save of Paragon's own writes its own).
+        // Copy the hero portrait (`*.jpg`) from a profile base folder when saving outside Paragon's own characters
+        // directory. Never copy the base slot's stale `screen.dds`: fresh thumbnails are written either via
+        // `screenshot` above or asynchronously by `Picture::ask_to_folder` (`write_thumbnail` uses `create_new`).
         if let (Some(base_folder), None) = (base_folder, characters.as_deref()) {
             for e in std::fs::read_dir(base_folder)
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
             {
                 let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-                if name == "screen.dds" || name.ends_with(".jpg") {
+                if name.ends_with(".jpg") {
                     let _ = std::fs::copy(e.path(), staging.join(e.file_name()));
                 }
             }
