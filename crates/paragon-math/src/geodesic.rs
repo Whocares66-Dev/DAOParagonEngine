@@ -143,10 +143,13 @@ mod tests {
     #[test]
     fn a_draw_is_the_table_entry_the_generator_picks() {
         let s = get_geodesic_sphere();
+        assert_eq!(s.vertices().len(), 162);
         let mut seed = 0;
         assert_eq!(s.random_vertex(&mut seed), s.vertices()[38]);
         assert_eq!(seed, 0x0026_9EC3);
-        for index in [105, 16, 7, 107, 133, 103, 47] {
+        assert_eq!(s.random_vertex(&mut seed), s.vertices()[105]);
+        assert_eq!(seed, 0x1E27_8E7A);
+        for index in [16, 7, 107, 133, 103, 47] {
             assert_eq!(s.random_vertex(&mut seed), s.vertices()[index]);
         }
     }

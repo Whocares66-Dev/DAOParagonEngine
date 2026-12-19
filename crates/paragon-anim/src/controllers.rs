@@ -3,6 +3,8 @@
 //! from the clips playing on it, the normal tree's clips meant by weight, the override list over them and the additive
 //! list added after. A visual effect's phase clips are blended so (render/vfx's `advance_effects`).
 
+use std::cmp::Ordering;
+
 use crate::clip_set::Sampling;
 use paragon_math::math::Quat;
 use paragon_math::tag;
@@ -24,7 +26,7 @@ impl Channel {
     pub fn sample(&self, t: f32) -> [f32; 4] {
         let keys = &self.keys;
         let Some(first) = keys.first() else { return [0.0; 4] };
-        if t <= first.0 || keys.len() == 1 {
+        if t.partial_cmp(&first.0) != Some(Ordering::Greater) || keys.len() == 1 {
             return first.1;
         }
         let at = keys.partition_point(|k| k.0 <= t);
@@ -213,6 +215,23 @@ mod tests {
         assert_eq!(channel.sample(0.0)[0], 2.0);
         assert_eq!(channel.sample(2.0)[0], 4.0);
         assert_eq!(channel.sample(9.0)[0], 6.0);
+    }
+
+    #[test]
+    fn sampling_nan_time_returns_the_first_key_without_panicking() {
+        let first = [2.0, 0.0, 0.0, 0.0];
+        let channel = Channel {
+            item: 0,
+            parameter: tag::BIRTH_RATE,
+            keys: vec![(1.0, first), (3.0, [6.0, 0.0, 0.0, 0.0])],
+        };
+        assert_eq!(channel.sample(f32::NAN), first);
+        let empty = Channel {
+            item: 0,
+            parameter: tag::BIRTH_RATE,
+            keys: Vec::new(),
+        };
+        assert_eq!(empty.sample(f32::NAN), [0.0; 4]);
     }
 
     /// How near two blended floats must be: the exe's mean is x87 arithmetic, the port's f32.

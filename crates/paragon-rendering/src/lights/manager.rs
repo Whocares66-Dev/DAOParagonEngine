@@ -27,7 +27,7 @@ pub use renderable::{
 pub use storage::{ListKind, SubsetRef};
 
 use super::LightId;
-use super::choice::{Candidate, LightGroup, Pace};
+use super::choice::{Candidate, LightGroup, MAX_GROUP_LIGHTS, Pace, insert_ranked};
 use super::flicker::{Wave, WaveSeed};
 use super::node::{Body, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
@@ -316,6 +316,25 @@ impl LightManager {
         })
     }
 
+    /// Top reaching (`score > 0`) lights of `kind` for `body` under `subset`, in `LightBefore` (0x00461EB0) rank
+    /// order, capped at `kind.capacity(self.detail)`.
+    pub fn ranked_top(&self, kind: ListKind, body: &Body, subset: Option<SubsetRef<'_>>) -> Vec<LightId> {
+        let capacity = kind.capacity(self.detail);
+        if capacity == 0 {
+            return Vec::new();
+        }
+        let mut candidates = self.candidates(kind, body, subset).filter(|c| c.score > 0.0);
+        let Some(first) = candidates.next() else {
+            return Vec::new();
+        };
+        let mut top = [first; MAX_GROUP_LIGHTS];
+        let mut filled = 1usize;
+        for candidate in candidates {
+            insert_ranked(&mut top, &mut filled, capacity, candidate);
+        }
+        top[..filled].iter().map(|c| c.light).collect()
+    }
+
     /// One group's choice from one list (`ChooseFor` 0x00463E40), optionally returning its second-ranked light.
     fn choose(
         &self,
@@ -327,7 +346,7 @@ impl LightManager {
         need_second: bool,
         dt: f32,
     ) -> Option<LightId> {
-        group.choose_scored(
+        group.choose(
             self.candidates(kind, body, subset),
             kind.capacity(self.detail),
             pace,
@@ -614,5 +633,46 @@ mod tests {
         manager.choose_for_figure(&mut lit, &body(Vec3::ZERO), Some(1), 0.0);
         assert_eq!(lit.sun_share(), 1.0, "first entry == -1 lets sun in");
         assert_eq!(lit.held()[1].slots()[0].light, lamp);
+    }
+
+    /// `ranked_top` returns reaching lights in `LightBefore` rank order, capped at `kind.capacity(detail)` and
+    /// respecting subset occlusion.
+    #[test]
+    fn ranked_top_respects_rank_subset_and_detail_capacity() {
+        let mut manager = LightManager::new(3);
+        let mut priority = fill(Vec3::new(8.0, 0.0, 0.0), [1.0; 4]);
+        priority.light.priority = true;
+        let mut occluded = fill(Vec3::new(0.5, 0.0, 0.0), [1.0; 4]);
+        occluded.light.occludable = true;
+        occluded.light.id = 7;
+        let near = fill(Vec3::new(1.0, 0.0, 0.0), [1.0; 4]);
+        let mid = fill(Vec3::new(3.0, 0.0, 0.0), [1.0; 4]);
+        let far = fill(Vec3::new(5.0, 0.0, 0.0), [1.0; 4]);
+        let out_of_range = fill(Vec3::new(50.0, 0.0, 0.0), [1.0; 4]);
+        let ids = manager.add_model([far, occluded, mid, near, priority, out_of_range]);
+        let [id_far, id_occluded, id_mid, id_near, id_priority, _] = ids[..] else {
+            panic!();
+        };
+        manager.set_layout(SceneLayout::Rooms, RoomLights::default(), vec![vec![99]]);
+        let at = body(Vec3::ZERO);
+        assert_eq!(
+            manager.ranked_top(ListKind::FigureStatic, &at, Some(manager.subset(0))),
+            vec![id_priority, id_near, id_mid]
+        );
+        assert_eq!(
+            manager.ranked_top(ListKind::FigureStatic, &at, None),
+            vec![id_priority, id_occluded, id_near]
+        );
+        manager.set_graphics_detail(0);
+        assert_eq!(
+            manager.ranked_top(ListKind::FigureStatic, &at, None),
+            vec![id_priority],
+            "detail 0 caps FigureStatic at capacity 1"
+        );
+        assert!(
+            manager.ranked_top(ListKind::FigureDynamic, &at, None).is_empty(),
+            "detail 0 caps FigureDynamic at capacity 0"
+        );
+        let _ = id_far;
     }
 }

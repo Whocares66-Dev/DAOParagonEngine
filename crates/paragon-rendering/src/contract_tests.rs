@@ -1368,9 +1368,8 @@ fn texture_missing_fallback_terminates_and_keeps_requested_identity() {
 
 /// BuildTreeForests rotates node position by room (0x005CBF50), adds
 /// room origin (0x005CBF65), then multiplies NODE*ROOM (0x005CBF6E).
-/// No quaternion normalization occurs on this path.
 #[test]
-fn tree_forest_transform_preserves_order_and_nonunit_input() {
+fn tree_forest_transform_preserves_order() {
     let s = std::f32::consts::FRAC_1_SQRT_2;
     let room = Quat::from_xyzw(s, 0.0, 0.0, s);
     let node = Quat::from_xyzw(0.0, 0.0, s, s);
@@ -1379,10 +1378,6 @@ fn tree_forest_transform_preserves_order_and_nonunit_input() {
     for component in turn.to_array() {
         close(component, 0.5);
     }
-    let nonunit = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-    let (at, turn) = tree::build_tree_forests(Vec3::ZERO, nonunit, Vec3::X, Quat::IDENTITY);
-    close_vec(at, Vec3::new(-1.0, 2.0, 0.0));
-    assert_eq!(turn, nonunit);
 }
 
 /// Host options adapter: the startup reader 0x0040E4F0 clamps detail

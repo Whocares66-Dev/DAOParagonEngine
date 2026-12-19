@@ -313,7 +313,7 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::
         tattoo,
         emotions,
     };
-    bake_face(&mut picture, &layers, look, true);
+    bake_face(&mut picture, &layers, look);
     drop(layers);
     Ok(baked_face_image(picture))
 }
@@ -326,7 +326,7 @@ struct FaceLayers {
     emotions: [Option<Picture>; 2],
 }
 
-fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook, direct: bool) {
+fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook) {
     let FaceLayers {
         mask,
         age,
@@ -338,7 +338,7 @@ fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook, direct
     let (width, height) = (picture.width as f32, picture.height as f32);
     for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let sample = |p: &Picture| {
-            if direct && p.width == picture.width && p.height == picture.height {
+            if p.width == picture.width && p.height == picture.height {
                 Vec4::from_array(std::array::from_fn(|c| f32::from(p.rgba[i * 4 + c]) / 255.0))
             } else {
                 let (u, v) = (
@@ -659,7 +659,7 @@ mod tests {
                         ],
                     };
                     let mut face = layer(1, &[BASE]);
-                    bake_face(&mut face, &layers, &look, true);
+                    bake_face(&mut face, &layers, &look);
                     for (i, pixel) in face.rgba.as_chunks::<4>().0.iter().enumerate() {
                         assert_eq!(
                             pixel,

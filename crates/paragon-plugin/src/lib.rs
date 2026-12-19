@@ -205,41 +205,69 @@ impl ModRegistry {
     }
 
     fn resolve(&self, batch: &[ModMetadata]) -> Result<Vec<usize>, ModError> {
-        let mut loaded: BTreeSet<&str> = self.mods.iter().map(|metadata| metadata.id.as_str()).collect();
-        let mut pending = BTreeMap::new();
-        for (index, metadata) in batch.iter().enumerate() {
-            if loaded.contains(metadata.id.as_str()) || pending.insert(metadata.id.as_str(), index).is_some() {
-                return Err(ModError::DuplicateId {
-                    id: metadata.id.clone(),
-                });
-            }
-        }
-        for (&id, &index) in &pending {
-            for dependency in &batch[index].dependencies {
-                if !loaded.contains(dependency.as_str()) && !pending.contains_key(dependency.as_str()) {
-                    return Err(ModError::MissingDependency {
-                        mod_id: id.to_owned(),
-                        dependency: dependency.clone(),
-                    });
-                }
-            }
-        }
-        let mut order = Vec::with_capacity(batch.len());
-        while !pending.is_empty() {
-            let next = pending
-                .iter()
-                .find(|&(_, &index)| batch[index].dependencies.iter().all(|id| loaded.contains(id.as_str())));
-            let Some((&id, &index)) = next else {
-                return Err(ModError::DependencyCycle {
-                    ids: pending.keys().map(|id| (*id).to_owned()).collect(),
-                });
-            };
-            pending.remove(id);
-            loaded.insert(id);
-            order.push(index);
-        }
-        Ok(order)
+        resolve_order(
+            self.mods.iter().map(|metadata| metadata.id.as_str()),
+            batch,
+            |metadata| OrderNode {
+                id: &metadata.id,
+                dependencies: &metadata.dependencies,
+                load_after: &[],
+            },
+        )
     }
+}
+
+pub(crate) struct OrderNode<'a> {
+    pub id: &'a str,
+    pub dependencies: &'a [String],
+    pub load_after: &'a [String],
+}
+
+/// Topologically orders `items` by hard `dependencies` and optional soft `load_after` hints (lexicographic tie-break).
+pub(crate) fn resolve_order<'a, T>(
+    already_loaded: impl IntoIterator<Item = &'a str>,
+    items: &'a [T],
+    node_of: impl Fn(&'a T) -> OrderNode<'a>,
+) -> Result<Vec<usize>, ModError> {
+    let mut loaded: BTreeSet<&'a str> = already_loaded.into_iter().collect();
+    let mut pending = BTreeMap::new();
+    for (index, item) in items.iter().enumerate() {
+        let id = node_of(item).id;
+        if loaded.contains(id) || pending.insert(id, index).is_some() {
+            return Err(ModError::DuplicateId { id: id.to_owned() });
+        }
+    }
+    for (&id, &index) in &pending {
+        for dependency in node_of(&items[index]).dependencies {
+            if !loaded.contains(dependency.as_str()) && !pending.contains_key(dependency.as_str()) {
+                return Err(ModError::MissingDependency {
+                    mod_id: id.to_owned(),
+                    dependency: dependency.clone(),
+                });
+            }
+        }
+    }
+    let mut order = Vec::with_capacity(items.len());
+    while !pending.is_empty() {
+        let next = pending
+            .iter()
+            .find(|&(_, &index)| {
+                let node = node_of(&items[index]);
+                let deps_ok = node.dependencies.iter().all(|d| loaded.contains(d.as_str()));
+                let after_ok = node.load_after.iter().all(|d| !pending.contains_key(d.as_str()));
+                deps_ok && after_ok
+            })
+            .map(|(&id, &index)| (id, index));
+        let Some((id, index)) = next else {
+            return Err(ModError::DependencyCycle {
+                ids: pending.keys().map(|id| (*id).to_owned()).collect(),
+            });
+        };
+        pending.remove(id);
+        loaded.insert(id);
+        order.push(index);
+    }
+    Ok(order)
 }
 
 /// Ordered extension points in `Update` covering every phase of Paragon's frame loop; save systems must use

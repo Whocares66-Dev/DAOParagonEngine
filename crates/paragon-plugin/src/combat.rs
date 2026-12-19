@@ -13,21 +13,20 @@ use paragon_core::world::properties::PropertyValue;
 use paragon_core::world::state::object::ObjectType;
 use paragon_math::math::Vec3;
 
-pub use paragon_core::tables::{TABLE_EFFECTS, TABLE_ITEMS, TABLE_PROPERTIES};
-
 /// Table IDs matching Dragon Age's `m2da_base.gda`.
-pub const TABLE_ABILITIES: i32 = 1;
-pub const TABLE_APPEARANCE: i32 = 2;
-pub const TABLE_RULES_CLASSES: i32 = 3;
-pub const TABLE_ITEMSTATS: i32 = 109;
-pub const TABLE_SPELL_CONJURE_SPEEDS: i32 = 135;
+pub use paragon_core::tables::{
+    TABLE_EFFECTS, TABLE_ITEMS, TABLE_PROPERTIES, abi_base::ID as TABLE_ABILITIES, apr_base::ID as TABLE_APPEARANCE,
+    cla_data::ID as TABLE_RULES_CLASSES, itemstatdefines::ID as TABLE_ITEMSTATDEFINES,
+    itemstats::ID as TABLE_ITEMSTATS, spellconjuringspeeds::ID as TABLE_SPELL_CONJURE_SPEEDS,
+};
 
 /// Effect types frequently inspected by combat mods (`effect_constants_h.nss` / `effects.gda`).
-pub const EFFECT_TYPE_PARALYZE: i32 = 8;
+pub use paragon_core::game::effects::animation::{
+    EFFECT_KNOCKDOWN as EFFECT_TYPE_KNOCKDOWN, TYPE_PARALYZE as EFFECT_TYPE_PARALYZE,
+};
 pub const EFFECT_TYPE_MOVEMENT_RATE: i32 = 9;
 pub const EFFECT_TYPE_MOVEMENT_RATE_DEBUFF: i32 = 11;
 pub const EFFECT_TYPE_ROOT: i32 = 1003;
-pub const EFFECT_TYPE_KNOCKDOWN: i32 = 1014;
 pub const EFFECT_TYPE_UPKEEP: i32 = 1016;
 pub const EFFECT_TYPE_DAZE: i32 = 1020;
 pub const EFFECT_TYPE_STEALTH: i32 = 1021;
@@ -43,7 +42,7 @@ pub struct PropertyMeta {
     pub ui_mapping: i32,
 }
 
-/// Class or specialization metadata from `cla_data.gda` (table 17).
+/// Class or specialization metadata from `cla_data.gda` (table 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassMeta {
     pub id: i32,
@@ -460,24 +459,23 @@ pub fn attack_approach(
     }
 }
 
-/// Returns the main-hand equipped weapon's base item type (`bitm_base` row), if any.
-pub fn main_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
+fn equipped_base_item_type(world: &ParagonWorld, creature: u32, slot: i32) -> Option<i32> {
     let holdings = world.holdings(creature)?;
-    let weapon_id = holdings.equipped.get(&0).copied()?;
-    if weapon_id == OBJECT_INVALID {
+    let item_id = holdings.equipped.get(&slot).copied()?;
+    if item_id == OBJECT_INVALID {
         return None;
     }
-    world.item(weapon_id).map(|i| i.base_item)
+    world.item(item_id).map(|i| i.base_item)
+}
+
+/// Returns the main-hand equipped weapon's base item type (`bitm_base` row), if any.
+pub fn main_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
+    equipped_base_item_type(world, creature, 0)
 }
 
 /// Returns the off-hand equipped item's base item type (`bitm_base` row), if any.
 pub fn off_hand_base_item_type(world: &ParagonWorld, creature: u32) -> Option<i32> {
-    let holdings = world.holdings(creature)?;
-    let weapon_id = holdings.equipped.get(&1).copied()?;
-    if weapon_id == OBJECT_INVALID {
-        return None;
-    }
-    world.item(weapon_id).map(|i| i.base_item)
+    equipped_base_item_type(world, creature, 1)
 }
 
 /// Ability metadata resolved from `abi_base.gda` + creature state.
@@ -523,22 +521,8 @@ pub fn ability_info_with_data(world: &ParagonWorld, data: &dyn Data, caster: u32
 
 /// Reads metadata for `ability` on `caster`.
 pub fn ability_info(world: &ParagonWorld, tables: &ModTables, caster: u32, ability: i32) -> AbilityInfo {
-    let mut info = if let Some(data) = tables.data() {
-        ability_info_with_data(world, data, caster, ability)
-    } else {
-        let is_modal_active = world.creature(caster).is_some_and(|c| c.modal.contains(&ability));
-        AbilityInfo {
-            id: ability,
-            name: format!("Ability {ability}"),
-            ability_type: 0,
-            use_type: 0,
-            is_sustained: false,
-            is_modal_active,
-            conjure_anim: 0,
-            conjure_loops: 0,
-            flags: 0,
-        }
-    };
+    let data = tables.data().unwrap_or(&paragon_core::game::NoTables);
+    let mut info = ability_info_with_data(world, data, caster, ability);
     if let Some(name) = tables
         .m2da_int(TABLE_ABILITIES, "NameStrRef", ability)
         .and_then(|r| u32::try_from(r).ok())
@@ -685,14 +669,14 @@ pub fn read_creature_sheet(world: &ParagonWorld, tables: &ModTables, id: u32) ->
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| if mage { "Mana" } else { "Stamina" }.to_owned());
     let crit_word = tables
-        .m2da_int(TABLE_ITEMSTATS, "NameStrRef", 5)
+        .m2da_int(TABLE_ITEMSTATDEFINES, "NameStrRef", 5)
         .and_then(|r| u32::try_from(r).ok())
         .filter(|&r| r > 0)
         .and_then(|r| tables.talk_string(r))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Critical chance".to_owned());
     let penetration_word = tables
-        .m2da_int(TABLE_ITEMSTATS, "NameStrRef", 6)
+        .m2da_int(TABLE_ITEMSTATDEFINES, "NameStrRef", 6)
         .and_then(|r| u32::try_from(r).ok())
         .filter(|&r| r > 0)
         .and_then(|r| tables.talk_string(r))
@@ -713,4 +697,44 @@ pub fn read_creature_sheet(world: &ParagonWorld, tables: &ModTables, id: u32) ->
         main_hand_kind: classify_weapon_kind(tables, main_hand_base_item_type(world, id)),
         off_hand_kind: classify_weapon_kind(tables, off_hand_base_item_type(world, id)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reexported_table_and_effect_constants_match_core_ids() {
+        assert_eq!(TABLE_ABILITIES, 1);
+        assert_eq!(TABLE_APPEARANCE, 2);
+        assert_eq!(TABLE_RULES_CLASSES, 3);
+        assert_eq!(TABLE_ITEMSTATDEFINES, 109);
+        assert_eq!(TABLE_ITEMSTATS, 110);
+        assert_eq!(TABLE_SPELL_CONJURE_SPEEDS, 135);
+        assert_eq!(EFFECT_TYPE_PARALYZE, 8);
+        assert_eq!(EFFECT_TYPE_KNOCKDOWN, 1014);
+    }
+
+    #[test]
+    fn ability_info_falls_back_to_no_tables_when_provider_absent() {
+        let mut ecs = bevy_ecs::world::World::new();
+        let hero = ParagonWorld::install(&mut ecs).hero();
+        let world = ParagonWorld::from_ecs(&ecs);
+        let tables = ModTables::default();
+        let info = ability_info(world, &tables, hero, 42);
+        assert_eq!(
+            info,
+            AbilityInfo {
+                id: 42,
+                name: "Ability 42".to_owned(),
+                ability_type: 0,
+                use_type: 0,
+                is_sustained: false,
+                is_modal_active: false,
+                conjure_anim: 0,
+                conjure_loops: 0,
+                flags: 0,
+            }
+        );
+    }
 }

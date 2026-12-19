@@ -334,55 +334,6 @@ impl FrameEffects {
         }
     }
 
-    fn literal_prefix<const N: usize>(&self, effect: &Effect, sources: &[Source]) -> Option<[f32; N]> {
-        let mut values = [0.0; N];
-        let mut filled = 0;
-        for source in sources {
-            if filled == N {
-                break;
-            }
-            values[filled] = match source {
-                Source::Literal(v) => *v,
-                Source::Float(at) => effect.float_value(*at),
-                Source::Vector(at) => {
-                    let count = (N - filled).min(4);
-                    values[filled..filled + count].copy_from_slice(&effect.vector_value(*at)[..count]);
-                    filled += count;
-                    continue;
-                }
-                Source::TargetSize(..) => return None,
-                Source::Runtime(runtime) => {
-                    let PlannedValue::Literal(value) = self.runtime_value(effect, *runtime) else {
-                        return None;
-                    };
-                    value
-                }
-            };
-            filled += 1;
-        }
-        (filled == N).then_some(values)
-    }
-
-    /// The first `N` literals of the last matching running draw that supplies them, without allocating a plan.
-    /// A shorter draw or a deferred dimension in its prefix leaves an earlier match intact.
-    pub fn active_semantic_literals<const N: usize>(
-        &self,
-        semantic_matches: impl Fn(usize) -> bool,
-    ) -> Option<[f32; N]> {
-        let mut found = None;
-        for effect in self.running() {
-            for step in &effect.program().steps {
-                if let Step::Draw(draw) = step
-                    && semantic_matches(draw.semantic)
-                    && let Some(values) = self.literal_prefix(effect, &draw.values)
-                {
-                    found = Some(values);
-                }
-            }
-        }
-        found
-    }
-
     /// The frame's steps: those of every effect that runs, in the order they run, with their values now; and the
     /// targets they name. An unshared target is its instance's own texture, made at its load (`Create` 0x00461C00 at
     /// 0x00461D03) and kept as long as the instance is, running or not, so every live effect's unshared targets are

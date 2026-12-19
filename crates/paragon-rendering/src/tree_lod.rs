@@ -546,8 +546,9 @@ mod tests {
     #[test]
     fn build_tree_forests_0x005cbde0_takes_the_turns_as_given() {
         let long = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-        let (at, _) = build_tree_forests(Vec3::ZERO, long, Vec3::X, Quat::IDENTITY);
+        let (at, turn) = build_tree_forests(Vec3::ZERO, long, Vec3::X, Quat::IDENTITY);
         assert!(near(at, Vec3::new(-1.0, 2.0, 0.0)), "{at:?}");
+        assert_eq!(turn, long);
         let (_, turn) = build_tree_forests(Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, long);
         assert!(near_quat(turn, long), "{turn:?}");
     }

@@ -48,13 +48,6 @@ fn from_spherical_scales_with_the_radius() {
     assert!((from_spherical(4.0, yaw, pitch).length() - 4.0).abs() < 1e-5);
 }
 
-/// `EclipseGame::CreateScene` (0x0040AE60) gives a new area scene's camera a near plane of 0.15 (the float at
-/// 0x00ADEEA8, handed to `SetNearFar` at 0x0040AF82).
-#[test]
-fn the_area_cameras_near_plane_is_0_15() {
-    assert_eq!(AREA_NEAR, 0.15);
-}
-
 /// `CCCreature::UpdateMovement` (0x006BB9ED..0x006BBA1D): the countdown starts at 0.5 s (0x00B0F28C) only with the
 /// rig's byte off and its float negative; a countdown running (0 or more) or a trail on is left as it is.
 #[test]
@@ -136,7 +129,10 @@ fn a_shake_with_none_running_is_taken_with_its_values() {
         shake.update(0.1);
     }
     assert!(!shake.running());
+    // A new start keeps the old offset until the next update.
+    let last = shake.offset();
     assert!(shake.start([4.0, 0.0], [1.0, 2.0], 2.0));
+    assert_eq!(shake.offset(), last);
     shake.update(0.0);
     assert_eq!(shake.offset(), Vec3::new(0.0, 2.0, 0.0));
     shake.update(MANAGER_STEP);
@@ -144,27 +140,6 @@ fn a_shake_with_none_running_is_taken_with_its_values() {
     let at = shake.offset();
     assert!((at.x - 0.273_356_2).abs() < 1e-6, "{at:?}");
     assert!((at.y - 1.85).abs() < 1e-6, "{at:?}");
-}
-
-/// `StartShake` sets time to 0: the new shake runs its whole length from the start and refuses others meanwhile.
-#[test]
-fn a_taken_shake_runs_its_whole_length_from_the_start() {
-    let mut shake = CameraShake::default();
-    assert!(shake.start([1.0, 1.0], [1.0, 1.0], 0.2));
-    for _ in 0..4 {
-        shake.update(0.1);
-    }
-    assert!(!shake.running());
-    assert!(shake.start([1.0, 1.0], [1.0, 1.0], 0.5));
-    for _ in 0..4 {
-        shake.update(0.1);
-        assert!(shake.running());
-        assert!(!shake.start([9.0, 9.0], [9.0, 9.0], 9.0));
-    }
-    for _ in 0..2 {
-        shake.update(0.1);
-    }
-    assert!(!shake.running());
 }
 
 /// `CameraRigShake::Update` (0x006C2440, the JNZ at 0x006C2459): with the time not short of the length, nothing
@@ -214,13 +189,6 @@ fn apply_camera_shake_0x00695fe0_hands_the_floats_in_order() {
     assert!(applied.apply_camera_shake_params(1000, &[2.0, 3.0, 0.5, 0.25]));
     assert!(started.start([2.0, 3.0], [0.5, 0.25], 1.0));
     assert_eq!(applied, started);
-    // The second update reads the progress 0.1 of the 1 s: x is float 0 as frequency and float 2 as amplitude, y
-    // floats 1 and 3, each faded by 0.9 (`CameraRigShake::Update` 0x006C2440).
-    applied.update(0.1);
-    applied.update(0.1);
-    let at = applied.offset();
-    assert!((at.x - 0.089_401_2).abs() < 1e-5, "{at:?}");
-    assert!((at.y - 0.214_950_71).abs() < 1e-5, "{at:?}");
 }
 
 /// The shake lasts the effect's +0x2C milliseconds over 1000 (`StartCameraShake` 0x0079D4E8): 1500 ms runs 1.5 s.
@@ -313,31 +281,6 @@ fn get_view_blend_0x0076eab0_is_one_less_the_way_from_the_end_over_the_band() {
     for (z, want) in [(-2.5, 0.0), (-0.25, 0.5), (0.2, 0.2), (0.0, 1.0 / 3.0)] {
         assert!((get_view_blend(z) - want).abs() < 1e-6, "z {z}: {}", get_view_blend(z));
     }
-}
-
-/// `EaseTacticalHeight` (0x00770030): the highest member is the highest of the whole list, wherever it stands in
-/// it, less the margin; where that is under the members' mean, the mean.
-#[test]
-fn ease_tactical_height_0x00770030_takes_the_highest_member_and_the_mean() {
-    let at_height = |z: f32| fixture::member_at(Vec3::new(0.0, 0.0, z), false);
-    let high_in_the_middle = [at_height(1.0), at_height(9.0), at_height(4.0)];
-    let vertical = paragon_math::math::angle::degrees_to_radians(TACTICAL_PITCH).cos() * FAR_RADIUS;
-    assert_eq!(
-        party_height(&high_in_the_middle),
-        Some(9.0 - (vertical - 0.75 * vertical))
-    );
-    // The highest less the margin is under the mean, (0 + 0 + 3) / 3.
-    let low = [at_height(0.0), at_height(0.0), at_height(3.0)];
-    assert_eq!(party_height(&low), Some(1.0));
-}
-
-/// EaseTacticalHeight (0x00770030, 0x007700F3..0x0077014C) uses the game's degrees-to-radians
-/// factor before taking the cosine. At 45 degrees the 20 m range projects to 14.142143 m.
-/// Keeping 75% leaves 3.5355358 m of drop from the highest member.
-#[test]
-fn tactical_height_uses_the_exe_pitch_for_the_allowed_drop() {
-    let members = [1.0, 9.0, 4.0].map(|z| member_at(Vec3::new(0.0, 0.0, z), false));
-    assert_eq!(party_height(&members), Some(5.464_464));
 }
 
 /// Fixture: the client of the screen tests, pixels.

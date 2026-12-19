@@ -202,7 +202,7 @@ mod tests {
             version: 0,
             score: 1.0,
         };
-        state.ambient.choose_scored(
+        state.ambient.choose(
             [candidate(LightId(0))].into_iter(),
             1,
             Pace::AtOnce,
@@ -210,7 +210,7 @@ mod tests {
             |_| true,
             0.0,
         );
-        state.statics.choose_scored(
+        state.statics.choose(
             [candidate(LightId(1))].into_iter(),
             3,
             Pace::AtOnce,

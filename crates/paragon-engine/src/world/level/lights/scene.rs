@@ -14,11 +14,11 @@ use paragon_core::rendering::lights::sun::SceneLayout;
 /// How a reaching figure-domain point light is accumulated in character/moving-object shaders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FigureLightRole {
-    /// Vanilla top-3 reaching `FigureStatic` light (ranked by `(priority, version, score)`):
-    /// accumulated in authored root-irradiance space to match BioWare's authored rigs.
+    /// Vanilla top-N reaching `FigureStatic` light (up to `ListKind::FigureStatic.capacity(detail)`, ranked by
+    /// `(priority, version, score)`): accumulated in authored root-irradiance space to match BioWare's authored rigs.
     BaseAuthored,
-    /// Rank 4+ `FigureStatic` light or any `FigureDynamic` light: soft-compressed and accumulated
-    /// directly in working linear HDR so uncapped local fires and VFX never super-linearly blow out.
+    /// Extra `FigureStatic` light beyond the vanilla capacity or any `FigureDynamic` light: soft-compressed and
+    /// accumulated directly in working linear HDR so uncapped local fires and VFX never super-linearly blow out.
     LinearExtra,
 }
 
@@ -173,8 +173,8 @@ impl SceneLights {
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
     /// `ChooseForMoving`) plus practical local fire/VFX lights (`LevelStatic` flickering flames and
     /// visible `LevelDynamic` VFX lights not already represented by a nearby figure-domain twin)
-    /// that reach the figure, tagged with whether each is in the vanilla top-3 `FigureStatic` set
-    /// (`BaseAuthored`, ranked by `ranks_before`) or an extra / dynamic light (`LinearExtra`).
+    /// that reach the figure, tagged with whether each is in the vanilla top-N `FigureStatic` set
+    /// (`BaseAuthored`, via [`LightManager::ranked_top`]) or an extra / dynamic light (`LinearExtra`).
     ///
     /// `promoted_sun` is the light [`Self::low_detail_figure_sun`] made the figure's directional sun for the same body
     /// and subset, which the caller reckons once a figure a frame: it is left out of the points, so it is not counted
@@ -189,43 +189,11 @@ impl SceneLights {
         const TWIN_DEDUP_DIST_SQ: f32 = 0.5 * 0.5;
 
         let rooms = self.manager.rooms();
-        let mut top3: [Option<Candidate>; 3] = [None; 3];
+        let base_ids = self.manager.ranked_top(ListKind::FigureStatic, body, subset);
         let mut emitted_places: Vec<paragon_core::math::Vec3> = Vec::new();
-        for &id in self.manager.list(ListKind::FigureStatic) {
-            let Some(light) = self.manager.light(id) else {
-                continue;
-            };
-            let reaches = !light.occludable || subset.is_none_or(|ids| ids.contains(light.id));
-            if !reaches {
-                continue;
-            }
-            let score = light.score(body, rooms);
-            if score <= 0.0 {
-                continue;
-            }
-            emitted_places.push(light.place);
-            let candidate = Candidate {
-                light: id,
-                priority: light.priority,
-                version: light.point().map_or(0, |point| point.version),
-                score,
-            };
-            if let Some(pos) = top3
-                .iter()
-                .position(|slot| slot.is_none_or(|other| ranks_before(&candidate, &other)))
-            {
-                top3[pos..].rotate_right(1);
-                top3[pos] = Some(candidate);
-            }
-        }
-        let base_ids = top3.map(|slot| slot.map(|c| c.light));
-
-        let mut results = Vec::with_capacity(emitted_places.len() + 4);
+        let mut results = Vec::with_capacity(base_ids.len() + 4);
         for (list, dynamic) in [(ListKind::FigureStatic, false), (ListKind::FigureDynamic, true)] {
             for &id in self.manager.list(list) {
-                if !dynamic && Some(id) == promoted_sun {
-                    continue;
-                }
                 let Some(light) = self.manager.light(id) else {
                     continue;
                 };
@@ -237,10 +205,11 @@ impl SceneLights {
                 if !reaches || light.score(body, rooms) <= 0.0 {
                     continue;
                 }
-                if dynamic {
-                    emitted_places.push(light.place);
+                emitted_places.push(light.place);
+                if !dynamic && Some(id) == promoted_sun {
+                    continue;
                 }
-                let role = if !dynamic && base_ids.contains(&Some(id)) {
+                let role = if !dynamic && base_ids.contains(&id) {
                     FigureLightRole::BaseAuthored
                 } else {
                     FigureLightRole::LinearExtra

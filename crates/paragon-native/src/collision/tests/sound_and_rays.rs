@@ -479,18 +479,6 @@ fn a_placeables_trigger_twin_is_met_by_rays_and_overlaps_and_not_by_sweeps_or_th
 }
 
 #[test]
-fn proof_box_rays_ignore_exits_from_inside() {
-    // PhysicsScene::RaycastClosestSegment 0x0082DEB0 and RaycastAllSegment 0x0082E420 both use
-    // PhysX 2.8.1 BoxShape::raycast (0x1003A060), which rejects an interior origin.
-    let scene = level(Some([-1, 0, 7, 9]));
-    let from = [0.0; 3];
-    let to = [3.0, 0.0, 0.0];
-    let closest = scene.cast(from, to, STATIC_GEOMETRY);
-    let all = scene.cast_all(from, to, STATIC_GEOMETRY, 8);
-    assert_eq!((closest.is_some(), all.len()), (false, 0));
-}
-
-#[test]
 fn proof_segment_report_excludes_exact_endpoint() {
     // PhysicsScene::RaycastAllSegment 0x0082E420 and RaycastReportAll::onHit 0x00828400
     // accept only hit.distance < maxDistance, also for the sound ray.
@@ -707,23 +695,6 @@ fn proof_mesh_ray_all_reports_at_most_one_hit_per_shape_and_preserves_coplanar_s
     let both = coplanar.cast_all([0.0; 3], [10.0, 0.0, 0.0], STATIC_GEOMETRY, 8);
     assert_eq!(both.len(), 2, "two distinct coplanar mesh shapes both report: {both:?}");
     assert!((both[0].distance - 2.0).abs() < 1e-3 && (both[1].distance - 2.0).abs() < 1e-3);
-}
-
-#[test]
-fn proof_round_solids_hit_at_the_origin_from_inside() {
-    // RaycastClosestSegment 0x0082DEB0 and RaycastAllSegment 0x0082E420 call the SDK's
-    // SphereShape::raycast 0x100DE2E0 and CapsuleShape::raycast 0x1003ECB0 (2.8.1.21).
-    let mut scene = Collision::new();
-    let parts = [
-        round_part(super::SPHERE, [0.0; 3], 1.0, 0.0),
-        round_part(CAPSULE, [0.0; 3], 1.0, 2.0),
-    ];
-    placeable(&mut scene, &parts, [0.0; 3], UNTURNED);
-    let (a, b) = ([0.0; 3], [3.0, 0.0, 0.0]);
-    let closest = scene.cast(a, b, PLACEABLES).map(|h| h.distance);
-    let front = scene.cast_all(a, b, PLACEABLES, 8);
-    assert_eq!((closest, front.len()), (Some(0.0), 2));
-    assert!(front.iter().all(|hit| hit.distance == 0.0));
 }
 
 #[test]

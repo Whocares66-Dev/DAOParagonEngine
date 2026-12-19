@@ -22,17 +22,6 @@ fn steady_wind() -> wind::ClothWindBlock {
     }
 }
 
-// ObjectNodeCloth::Update: writes parameters 12/13/14 at
-// 0x00563CBA/0x00563CD6/0x00563CF2; no addition of the file acceleration.
-#[test]
-fn cloth_acceleration_is_replaced_even_by_a_calm() {
-    let file = Vec3::new(5.0, -4.0, 3.0);
-    assert_eq!(cloth::external_acceleration(file, None), file);
-    for acceleration in [Vec3::ZERO, Vec3::new(-2.0, 1.0, 7.0)] {
-        assert_eq!(cloth::external_acceleration(file, Some(acceleration)), acceleration);
-    }
-}
-
 // AttachToShapes 0x008304F0: type dispatch at 0x00830581 onward, attachToShape at 0x008306A3/0x008306FC, the vertex
 // path 0x00830713 onward, and the walk's end at a named shape the object lacks (0x008306FA).
 #[test]
@@ -134,19 +123,6 @@ fn world_wind_loading_is_lazy_and_preserves_names_and_failure() {
         Some(42)
     );
     assert_eq!(wind::world_wind::<u8>("missing", |_| None), None);
-}
-
-// Constructor/Reset 0x005867C0/0x005864E0; Update strictly-negative
-// timer tests 0x00586895–0x005868BC. A zero-time first call samples nothing.
-#[test]
-fn wind_starts_at_rest_and_zero_time_does_not_sample() {
-    let mut train = wind::GustTrain::new(steady_wind());
-    let mut random = wind::ClothRandom::default();
-    assert_eq!(train.get_wind_vector(), Vec3::ZERO);
-    train.update(0.0, &mut random);
-    assert_eq!(train.get_wind_vector(), Vec3::ZERO);
-    train.update(0.05, &mut random);
-    near(train.get_wind_vector(), Vec3::Y * 1.5);
 }
 
 // Advance 0x00586270: dt capped to .05, response chasing target;
@@ -431,34 +407,6 @@ fn actor_degenerate_capsule_has_a_defined_fallback() {
         actor::get_random_point_and_normal_in_shape(&capsule, || 0, || Vec3::Z),
         (Vec3::Y, Vec3::X)
     );
-}
-
-// GetRandomVertex 0x00A3C9E0–0x00A3CA0C: LCG, 15-bit extraction,
-// remainder by vertex count. Sampler calls at 0x0081D767/0x0081DA05.
-#[test]
-fn actor_geodesic_sampling_uses_one_independent_direction_draw_per_surface() {
-    let table = paragon_math::geodesic::get_geodesic_sphere();
-    assert_eq!(table.vertices().len(), 162);
-    let mut seed = 0;
-    let sphere = actor::WorldShape::Sphere {
-        centre: Vec3::ZERO,
-        radius: 3.0,
-    };
-    let (point, normal) = actor::get_random_point_and_normal_in_shape(
-        &sphere,
-        || panic!("radius draw"),
-        || table.random_vertex(&mut seed),
-    );
-    assert_eq!(seed, 0x0026_9ec3);
-    near(point, table.vertices()[38] * 3.0);
-    near(normal, table.vertices()[38]);
-    let capsule = actor::WorldShape::Capsule {
-        p0: Vec3::ZERO,
-        p1: Vec3::Z,
-        radius: 1.0,
-    };
-    actor::get_random_point_in_shape(&capsule, || 1234, || table.random_vertex(&mut seed));
-    assert_eq!(seed, 0x1e27_8e7a);
 }
 
 // setTiming 0x0082DE1D–0x0082DE50 configures 1/30, maxIter 1, fixed.

@@ -161,6 +161,11 @@ pub enum TileStep {
 
 /// Per-tile LOD and fade state (`EC::ChunkTile`: `ChooseDetail` `0x005CCFE0`, `SetDetail` `0x005CCBC0`, `Update`
 /// `0x005CD180`).
+///
+/// Left: `ChunkManager::forceFullDetail` (`SetDetail` 0x005CCBC0, `-capturemovie` forcing detail 0),
+/// `ChunkManager::useLodPosition` / `lodPosition` (`ChooseDetail` 0x005CCFE0, cutscene secondary LOD anchor), and
+/// model flag `0x400`'s `chunkDiagonal` switch-distance override and `blockingDetailDistanceSq` sync-load threshold
+/// (`PlaceModel` 0x005CC9E0, `ChooseDetail` 0x005CCFE0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileFadeState {
     pub bounds: TileBounds,
@@ -200,6 +205,10 @@ impl TileFadeState {
     }
 
     /// `EC::ChunkTile::ChooseDetail` (`0x005CCFE0`).
+    ///
+    /// Left: `ChunkManager::forceFullDetail` (`SetDetail` 0x005CCBC0), `ChunkManager::useLodPosition` / `lodPosition`
+    /// fallback check, and model flag `0x400`'s `chunkDiagonal` override / `blockingDetailDistanceSq` blocking-load
+    /// flag (Paragon does not queue async tile construction tasks).
     pub fn choose_detail(&self, viewer: [f32; 3]) -> u8 {
         let dist = self.dist_sq(viewer);
         let switch = self.bounds.switch_distance;
@@ -249,21 +258,16 @@ impl TileFadeState {
         }
         self.previous_detail = self.current_detail;
         self.current_detail = wanted;
-        if !self.has_detail[wanted as usize] {
-            if self.previous_detail != -1 {
-                *active_fades += 1;
-                self.fade_duration = if *active_fades > MAX_SMOOTH_TILE_FADES {
-                    TILE_FADE_CROWDED_SECONDS
-                } else {
-                    TILE_FADE_SECONDS
-                };
-                self.fade_elapsed = 0.0;
-                self.fading = true;
-                return TileStep::StartedFade;
-            }
-            return TileStep::Settled {
-                active_detail: wanted as u8,
+        if !self.has_detail[wanted as usize] && self.previous_detail != -1 {
+            *active_fades += 1;
+            self.fade_duration = if *active_fades > MAX_SMOOTH_TILE_FADES {
+                TILE_FADE_CROWDED_SECONDS
+            } else {
+                TILE_FADE_SECONDS
             };
+            self.fade_elapsed = 0.0;
+            self.fading = true;
+            return TileStep::StartedFade;
         }
         TileStep::Settled {
             active_detail: wanted as u8,

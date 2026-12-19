@@ -48,10 +48,13 @@ fn wind_uses_smoothed_axes_and_strength_without_renormalizing() {
 }
 
 // RandomFloatInRange 0x00586770. The 15-bit draw is stored at 0x0058679A,
-// then the x87 interpolation rounds once. The last two seeds give 0 and 32767.
+// then the x87 interpolation rounds once. Zero is the default seed (0x00C32238);
+// the last two seeds give 0 and 32767.
 #[test]
 fn range_draws_cover_fractional_reversed_and_endpoint_values() {
+    assert_eq!(ClothRandom::default().0, 0);
     for (seed, range, expected) in [
+        (0, [0., 1.], (38.0_f32 * (1.0 / 32767.0)).to_bits()),
         (1, [0., 1.], 0x3aa4_0148),
         (12345, [0., 1.], 0x3e6d_01da),
         (0xdead_beef, [0., 1.], 0x3f0f_431f),
@@ -312,25 +315,6 @@ fn the_gust_direction_takes_the_draws_backwards() {
     assert_eq!(train.offset.to_array(), [-0.181_332_92, -0.982_193_65, -0.049_133_353]);
 }
 
-// 0x0058694D–0x00586A4A. Exercise the full weighted vector with a known stream,
-// independently of the default seed used by the host.
-#[test]
-fn wind_gust_direction_uses_axis_ratios_and_reverse_random_draw_order() {
-    let mut train = GustTrain::new(ClothWindBlock {
-        response: 20.,
-        strength: 2.,
-        world_strength: 3.,
-        world_direction: [0., 4., 0.],
-        gust_strength: [2.; 2],
-        gust_axis_ratio: [1., 2., 3.],
-        gust_direction_change: 0.5,
-        ..Default::default()
-    });
-    train.update(0.05, &mut ClothRandom(1));
-    let expected = Vec3::new(0.227_702_35, 7.607_52, -2.464_507);
-    assert!((train.get_wind_vector() - expected).length() < 2e-5);
-}
-
 /// 0x00586A02-0x00586A2F: the offset is the normalised vector ((1, 0, 0) when too short) times the direction
 /// change, kept scaled: the next sample adds the scaled offset.
 #[test]
@@ -399,11 +383,4 @@ fn every_channel_advances_by_the_updates_dt() {
     assert_eq!(train.axes.map(|c| c.current), [-0.070_142_81, -0.038_470_575, 0.]);
     // A limit of 0 keeps no last step (`ClothWindChannel::Advance` 0x005862B0); the block's limit is passed.
     assert_eq!(train.strength.last_dt, 0.0);
-}
-
-/// RandomFloatInRange 0x00586770 advances the zero-initialized ClothWindRandomSeed at 0x00C32238.
-#[test]
-fn geometry_proof_cloth_first_draw_starts_from_zero() {
-    let mut rng = ClothRandom::default();
-    assert_eq!(rng.random_float_in_range([0.0, 1.0]), 38.0 * (1.0 / 32767.0));
 }

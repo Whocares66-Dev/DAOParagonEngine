@@ -47,21 +47,17 @@ pub fn apply_brightness_contrast_gamma(gamma: f32) -> [u16; RAMP_LEN] {
 mod tests {
     use super::*;
 
-    /// pow(0, x) = 0 and pow(1, x) = 1, and the pivot's round trip keeps both: the ends of the ramp are 0 and 65535 for
-    /// any gamma the option gives (0.5 to 3).
+    /// Gamma 1: entry i is 257 * i or one below it, and the display's ramp[i] >> 8 is i: the identity.
+    /// pow(0, x) = 0 and pow(1, x) = 1, and the pivot's round trip keeps both: every gamma the option gives (0.5 to 3)
+    /// produces a monotone ramp from 0 to 65535.
     #[test]
-    fn the_ramp_runs_from_0_to_65535_at_any_gamma() {
+    fn gamma_one_shows_each_byte_as_it_is() {
         for gamma in [0.5, 0.75, 1.0, 1.7, 2.0, 3.0] {
             let ramp = apply_brightness_contrast_gamma(gamma);
             assert!(ramp.windows(2).all(|pair| pair[0] <= pair[1]), "gamma {gamma}");
             assert_eq!(ramp[0], 0, "gamma {gamma}");
             assert_eq!(ramp[255], 65535, "gamma {gamma}");
         }
-    }
-
-    /// Gamma 1: entry i is 257 * i or one below it, and the display's ramp[i] >> 8 is i: the identity.
-    #[test]
-    fn gamma_one_shows_each_byte_as_it_is() {
         let ramp = apply_brightness_contrast_gamma(1.0);
         for (i, &entry) in ramp.iter().enumerate() {
             let exact = 257 * i as u32;

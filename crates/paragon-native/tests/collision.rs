@@ -362,11 +362,11 @@ fn an_asset_capsules_local_y_axis_is_converted_to_modern_physx() {
     assert!((hit.t - 0.675).abs() < 0.001, "{hit:?}");
 }
 
-/// A capsule swept at a cooked mesh meets only the faces it moves against: PhysX 2.8.1's
+/// A capsule or sphere swept at a cooked mesh meets only the faces it moves against: PhysX 2.8.1's
 /// `TriangleMeshShape::sweepCapsule` (PhysXCore.dll 0x100EDF70) hands `sweepCapsuleTriangle` (0x100E8670) the flags 7,
-/// whose clear bit 3 culls every triangle whose normal does not oppose the motion. The wall here is wound to face +x:
-/// a sweep toward -x meets it, one toward +x passes through its back, and a mask that does not share its bit meets
-/// nothing from the front either.
+/// whose clear bit 3 culls every triangle whose normal does not oppose the motion (`dot(N, motion) >= 0`). The wall
+/// here is wound to face +x: a sweep toward -x meets it across `sweep_capsule`, `sweep_first`, and `sweep_static`, one
+/// toward +x passes through its back, and a mask that does not share its bit meets nothing from the front either.
 #[test]
 fn cooked_mesh_sweeps_cull_back_faces_and_are_filtered() {
     let scene = level(
@@ -379,21 +379,48 @@ fn cooked_mesh_sweeps_cull_back_faces_and_are_filtered() {
         IDENTITY,
     );
     let (front, toward_front) = ([4.0, 0.0, 0.0], [-2.0, 0.0, 0.0]);
+    let cam = scene
+        .sweep_capsule(front, [0.0; 3], 0.25, 0.1, 32)
+        .expect("front-facing wall stops camera sweep");
+    assert!(
+        (cam[0] - 2.25).abs() < 0.01 && cam[1].abs() < 0.01 && cam[2].abs() < 0.01,
+        "{cam:?}"
+    );
     let hit = scene
         .sweep_first(front, HEIGHT, RADIUS, toward_front, 32, &[])
         .expect("the wall's front face");
     assert!((hit.t - 0.8).abs() < 0.001, "{hit:?}");
+    assert!((hit.point[0] - 2.0).abs() < 0.01, "{hit:?}");
     assert!((hit.normal[0] - 1.0).abs() < 0.001, "{hit:?}");
     assert_eq!(hit.bits0, 32);
+    let particle = scene
+        .sweep_static(front, 0.2, [-4.0, 0.0, 0.0])
+        .expect("front-facing wall stops sweep_static");
+    assert!(
+        (particle.t - 0.45).abs() < 0.01 && particle.normal[0] > 0.99,
+        "{particle:?}"
+    );
+    assert!(
+        scene.sweep_capsule([0.0; 3], front, 0.25, 0.1, 32).is_none(),
+        "the back face is culled in sweep_capsule"
+    );
     assert!(
         scene
-            .sweep_first([0.0; 3], HEIGHT, RADIUS, [2.0, 0.0, 0.0], 32, &[])
+            .sweep_first([0.0; 3], HEIGHT, RADIUS, [4.0, 0.0, 0.0], 32, &[])
             .is_none(),
-        "the back face is culled"
+        "the back face is culled in sweep_first"
+    );
+    assert!(
+        scene.sweep_static([0.0; 3], 0.2, [4.0, 0.0, 0.0]).is_none(),
+        "the back face is culled in sweep_static"
+    );
+    assert!(
+        scene.sweep_capsule(front, [0.0; 3], 0.25, 0.1, 4).is_none(),
+        "the front face under a mask without its bit (sweep_capsule)"
     );
     assert!(
         scene.sweep_first(front, HEIGHT, RADIUS, toward_front, 4, &[]).is_none(),
-        "the front face under a mask without its bit"
+        "the front face under a mask without its bit (sweep_first)"
     );
 }
 
@@ -624,6 +651,34 @@ fn the_closest_ray_from_inside_a_solid_misses_a_box_and_meets_a_sphere_or_capsul
             "from the centre or the axis to the start: {hit:?}"
         );
     }
+    // Placeable sphere + capsule at the origin: both closest and all-rays (`RaycastAllSegment` 0x0082E420) hit at
+    // distance 0 from inside.
+    let mut prop_scene = Collision::new();
+    let shapes = [
+        paragon_formats::collision::Shape {
+            kind: paragon_formats::collision::Kind::Sphere,
+            radius: 1.0,
+            mask: paragon_formats::collision::PLACEABLES,
+            ..Default::default()
+        },
+        paragon_formats::collision::Shape {
+            kind: paragon_formats::collision::Kind::Capsule,
+            radius: 1.0,
+            height: 2.0,
+            mask: paragon_formats::collision::PLACEABLES,
+            ..Default::default()
+        },
+    ];
+    prop_scene
+        .add_prop_parsed(&shapes, None, 0, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+        .expect("round placeable");
+    let (a, b) = ([0.0; 3], [3.0, 0.0, 0.0]);
+    let closest = prop_scene
+        .cast(a, b, paragon_formats::collision::PLACEABLES)
+        .map(|h| h.distance);
+    let front = prop_scene.cast_all(a, b, paragon_formats::collision::PLACEABLES, 8);
+    assert_eq!((closest, front.len()), (Some(0.0), 2));
+    assert!(front.iter().all(|hit| hit.distance == 0.0));
 }
 
 /// `TriangleMeshShape::raycast` (PhysXCore.dll 2.8.1.21 0x100F7CF0) culls a mesh's back faces unless its shape has

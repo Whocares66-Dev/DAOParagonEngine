@@ -1,6 +1,5 @@
 //! Standard `mod.toml` manifest format, out-of-tree mod directory discovery, and load-order resolution.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -245,50 +244,12 @@ pub fn discover_mod_manifests_with_errors(mods_root: &Path) -> Result<ManifestDi
 
 /// Topologically orders discovered mods by hard `dependencies` and soft `load_after` hints (lexicographic tie-break).
 pub fn resolve_discovered_order(mods: Vec<DiscoveredMod>) -> Result<Vec<DiscoveredMod>, ManifestError> {
-    let mut pending: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, m) in mods.iter().enumerate() {
-        if pending.insert(m.manifest.id.clone(), idx).is_some() {
-            return Err(ManifestError::Resolve(ModError::DuplicateId {
-                id: m.manifest.id.clone(),
-            }));
-        }
-    }
-    for (id, &idx) in &pending {
-        for dep in &mods[idx].manifest.dependencies {
-            if !pending.contains_key(dep) {
-                return Err(ManifestError::Resolve(ModError::MissingDependency {
-                    mod_id: id.clone(),
-                    dependency: dep.clone(),
-                }));
-            }
-        }
-    }
-
-    let present: BTreeSet<String> = pending.keys().cloned().collect();
-    let mut loaded: BTreeSet<String> = BTreeSet::new();
-    let mut order = Vec::with_capacity(mods.len());
-
-    while !pending.is_empty() {
-        let next = pending
-            .iter()
-            .find(|(_, idx)| {
-                let m = &mods[**idx].manifest;
-                let deps_ok = m.dependencies.iter().all(|d| loaded.contains(d));
-                let after_ok = m.load_after.iter().all(|d| !present.contains(d) || loaded.contains(d));
-                deps_ok && after_ok
-            })
-            .map(|(id, &idx)| (id.clone(), idx));
-
-        let Some((id, idx)) = next else {
-            return Err(ManifestError::Resolve(ModError::DependencyCycle {
-                ids: pending.keys().cloned().collect(),
-            }));
-        };
-        pending.remove(&id);
-        loaded.insert(id);
-        order.push(idx);
-    }
-
+    let order = crate::resolve_order(std::iter::empty(), &mods, |m| crate::OrderNode {
+        id: &m.manifest.id,
+        dependencies: &m.manifest.dependencies,
+        load_after: &m.manifest.load_after,
+    })
+    .map_err(ManifestError::Resolve)?;
     let mut slots: Vec<Option<DiscoveredMod>> = mods.into_iter().map(Some).collect();
     Ok(order.into_iter().filter_map(|idx| slots[idx].take()).collect())
 }
@@ -341,6 +302,38 @@ mod tests {
         .unwrap();
         let ids: Vec<&str> = ordered.iter().map(|m| m.manifest.id.as_str()).collect();
         assert_eq!(ids, ["mod_z", "mod_b", "mod_a"]);
+    }
+
+    #[test]
+    fn resolve_discovered_order_reports_duplicates_missing_deps_and_load_after_cycles() {
+        let make = |toml: &str| DiscoveredMod {
+            manifest: ModManifest::parse(toml).unwrap(),
+            root: PathBuf::new(),
+            override_path: None,
+        };
+        assert_eq!(
+            resolve_discovered_order(vec![
+                make("id = 'dup'\nversion = '1'"),
+                make("id = 'dup'\nversion = '1'"),
+            ]),
+            Err(ManifestError::Resolve(ModError::DuplicateId { id: "dup".into() }))
+        );
+        assert_eq!(
+            resolve_discovered_order(vec![make("id = 'a'\nversion = '1'\ndependencies = ['missing']")]),
+            Err(ManifestError::Resolve(ModError::MissingDependency {
+                mod_id: "a".into(),
+                dependency: "missing".into(),
+            }))
+        );
+        assert_eq!(
+            resolve_discovered_order(vec![
+                make("id = 'b'\nversion = '1'\nload_after = ['a']"),
+                make("id = 'a'\nversion = '1'\nload_after = ['b']"),
+            ]),
+            Err(ManifestError::Resolve(ModError::DependencyCycle {
+                ids: vec!["a".into(), "b".into()],
+            }))
+        );
     }
 
     #[test]

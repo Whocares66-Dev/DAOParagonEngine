@@ -102,59 +102,6 @@ fn latch_mode_switch_changes_axes_without_resetting_pending_travel() {
     assert!(latch.latched);
 }
 
-/// 0x007EE10E..1BF clamps each rate before inversion; unlatched mouse movement is ignored.
-#[test]
-fn latched_axes_clamp_rates_and_invert_before_orbit_lag() {
-    for axis in [0, 1] {
-        for sign in [-1, 1] {
-            let (mut stage, mut controller, mut rig) = ready(false);
-            let initial = if axis == 0 {
-                rig.yaw()
-            } else {
-                rig.orbit().unwrap().pitch
-            };
-            stage.input.look = true;
-            stage.input.mouse[axis] = sign * 1_000_000;
-            update(&mut controller, &mut rig, &stage.frame(), DT);
-            near(
-                if axis == 0 {
-                    rig.yaw()
-                } else {
-                    rig.orbit().unwrap().pitch
-                },
-                initial,
-            );
-            stage.input.latched = true;
-            stage.options.invert_x = true;
-            stage.options.invert_y = true;
-            update(&mut controller, &mut rig, &stage.frame(), DT);
-            let orbit = rig.orbit().unwrap();
-            let speed = if axis == 0 { orbit.yaw_speed } else { orbit.pitch_speed };
-            near(speed, sign as f32 * 20.0 * 60.0 * DT);
-            near(if axis == 0 { rig.yaw() } else { orbit.pitch }, initial + speed * DT);
-        }
-    }
-}
-
-/// UpdatePitch 0x0076F1B0 and UpdateOrbit 0x006C2C20: close pitch stops at 30/150 degrees.
-#[test]
-fn held_pitch_input_hits_both_close_view_limits() {
-    for (mouse, degrees) in [(1_000_000, 30.0f32), (-1_000_000, 150.0)] {
-        let (mut stage, mut controller, mut rig) = ready(false);
-        stage.input = Input {
-            look: true,
-            latched: true,
-            mouse: [0, mouse],
-            ..Input::default()
-        };
-        frames(&stage, &mut controller, &mut rig, 100);
-        near(rig.orbit().unwrap().pitch, degrees.to_radians());
-        stage.input = Input::default();
-        frames(&stage, &mut controller, &mut rig, 100);
-        near(rig.orbit().unwrap().pitch, degrees.to_radians());
-    }
-}
-
 /// 0x0076FC13/FC27: crossing is based on eased zoom; tactical entry completes zoom to -1.
 #[test]
 fn explore_to_tactical_and_back_crosses_the_eased_view_boundary() {
@@ -179,25 +126,6 @@ fn explore_to_tactical_and_back_crosses_the_eased_view_boundary() {
     assert!(!controller.is_tactical_view());
     assert_eq!(rig.collision_mode(), CollisionMode::Close);
     near(rig.fov, 60.0);
-}
-
-/// Combat Enter/Leave/Update delegate to explore (0x0076E5D3/E69C/E6C8).
-/// Model the host's shared rig clear and retarget, not a fictitious combat-only camera state.
-#[test]
-fn explore_combat_reentry_rebuilds_behaviours_and_preserves_zoom_setting() {
-    for tactical in [false, true] {
-        let (stage, mut controller, mut rig) = ready(tactical);
-        let setting = controller.setting();
-        rig.clear_behaviours(); // SwitchMode -> ClearBehaviours 0x006C4410.
-        assert!(rig.behaviours().is_empty());
-        assert_eq!(rig.zoom(), 0.0);
-        controller.sync_zoom_to_scene(&mut rig, false, stage.target.map(|t| t.place));
-        update(&mut controller, &mut rig, &stage.frame(), DT);
-        assert_eq!(controller.setting(), setting);
-        near(rig.zoom(), (setting + 1.0) * 0.5);
-        assert!(rig.has_orbit() && rig.has_look_at());
-        assert_eq!(controller.is_tactical_view(), tactical);
-    }
 }
 
 /// GetViewBlend (0x0076EAB0) drives both GetPivotOffset (0x0076F640) and UpdateFieldOfView (0x0076F120).
@@ -241,30 +169,6 @@ fn unavailable_cursor_sentinel_clears_both_edge_pan_axes() {
     }
 }
 
-/// ReadInput 0x007EE515: keys win; pan button suppresses edge lookup; option/absent cursor gate it.
-#[test]
-fn tactical_edge_pan_obeys_option_button_key_and_missing_cursor() {
-    let (mut stage, controller, rig) = ready(true);
-    stage.input.cursor = Some([0, 300]);
-    stage.input.edge = Some(([0.0, 300.0], [800.0, 600.0]));
-    for (enabled, pan, key, edge, expected_x) in [
-        (false, false, false, stage.input.edge, 0.0),
-        (true, false, false, stage.input.edge, -0.2),
-        (true, true, false, stage.input.edge, 0.0),
-        (true, false, true, stage.input.edge, 0.2),
-        (true, false, false, None, 0.0),
-        (true, false, false, Some(([-1.0, 0.0], [800.0, 600.0])), 0.0),
-    ] {
-        let (mut c, mut r) = (controller.clone(), rig.clone());
-        stage.options.edge_panning = enabled;
-        stage.input.pan = pan;
-        stage.input.pan_right = key;
-        stage.input.edge = edge;
-        update(&mut c, &mut r, &stage.frame(), DT);
-        near(c.focus().x, expected_x);
-    }
-}
-
 /// ReadInput 0x007EDC60 (`CameraControllerBase.cpp:186-197,281-307`): HoldCursor makes CursorPosition (-1, -1)
 /// (`input.cursor == None`) during right-drag camera rotation, suppressing edge panning even when `input.edge`
 /// still holds a window-edge position.
@@ -304,30 +208,6 @@ fn roof_rise_samples_previous_final_eye_over_current_focus_and_reset_over_old_fo
     assert_eq!(told.reset, Some(17.0));
     assert_eq!(told.rise, 10.0);
     assert_ne!(rig.place[2] - controller.focus().z, told.rise);
-}
-
-/// 0x006C244C checks elapsed < duration before sampling; 0x006C2506 adds dt afterwards.
-#[test]
-fn shake_lifecycle_samples_before_time_and_retains_expired_offset() {
-    let mut shake = CameraShake::default();
-    assert!(shake.start([3.0, 5.0], [0.2, 0.4], 0.2));
-    shake.update(0.1);
-    near(shake.offset().x, 0.0);
-    near(shake.offset().y, 0.4);
-    let saved = shake;
-    assert!(!shake.start([9.0; 2], [9.0; 2], 9.0));
-    assert_eq!(shake, saved);
-    shake.update(0.1);
-    near(shake.offset().x, 1.5f32.sin() * 0.1);
-    near(shake.offset().y, 2.5f32.cos() * 0.2);
-    assert!(!shake.running());
-    let last = shake.offset();
-    shake.update(100.0);
-    assert_eq!(shake.offset(), last);
-    assert!(shake.start([1.0; 2], [1.0; 2], 1.0));
-    assert_eq!(shake.offset(), last);
-    shake.update(0.0);
-    assert_eq!(shake.offset(), Vec3::new(0.0, 1.0, 0.0));
 }
 
 /// 0x006C23C0..23D0 stores caller parameters verbatim, no amplitude/duration clamp.

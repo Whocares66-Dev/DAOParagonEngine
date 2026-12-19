@@ -116,7 +116,7 @@ pub fn update(header: &BinkHeader, external: f32, next: u32, shown: u32) -> Opti
     }
     let behind = due.wrapping_sub(next); // SUB EAX, EDX at 0x00468679
     let target = shown.wrapping_add(behind); // LEA EDI, [ECX + EDX*0x1] at 0x00468734
-    header.next_key_frame(target).filter(|&k| k > target)
+    header.next_key_frame(target)
 }
 
 /// Whether a movie's sound is on, as `CClientOptions::ApplyAudioOptions` (0x005DDA30) tells the player with the audio

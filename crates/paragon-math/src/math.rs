@@ -19,12 +19,10 @@
 //! does at 0x004D4C40) or reads only x and y. [`Vec3`] stands for both layouts' x, y and z, and [`Vec2`] for a vector
 //! whose z the exe zeroes or never reads.
 //!
-//! [`legacy`] holds the one formula still in use that is not the exe's, until its rule is compared with the exe. The
-//! app keeps glam for Bevy and converts where it calls the rules.
+//! The app keeps glam for Bevy and converts where it calls the rules.
 
 pub mod angle;
 pub mod ease;
-pub mod legacy;
 mod mat4;
 mod quat;
 mod vec2;

@@ -78,7 +78,7 @@ fn the_partys_height_is_under_its_highest_member_and_not_under_its_mean_0x007700
     let member = |z: f32| member_at(Vec3::new(0.0, 0.0, z), false);
     assert_eq!(party_height(&[]), None);
     let high = [member(1.0), member(9.0), member(4.0)];
-    assert!(close(party_height(&high).unwrap(), 5.464_464, 1e-5));
+    assert_eq!(party_height(&high), Some(5.464_464));
     assert_eq!(party_height(&[member(0.0), member(0.0), member(3.0)]), Some(1.0));
     assert!(close(
         party_height(&[member(0.0), member(10.0)]).unwrap(),
@@ -143,6 +143,18 @@ fn after_a_switch_of_mode_the_zoom_is_on_the_setting_at_once_0x006c2bf0() {
         b.zoom(),
         b.setting()
     );
+    assert!(!b.controller.is_tactical_view());
+    // Tactical view re-entry rebuilds behaviours and keeps the tactical setting.
+    let mut b = Bench::tactical();
+    let setting = b.setting();
+    b.rig.clear_behaviours();
+    assert!(b.rig.behaviours().is_empty() && b.rig.zoom() == 0.0);
+    b.controller.sync_zoom_to_scene(&mut b.rig, false, Some(b.at));
+    b.frame(In::default(), FRAME);
+    assert!(b.rig.has_orbit() && b.rig.has_look_at());
+    assert_eq!(b.setting(), setting);
+    assert!(close(b.zoom(), setting, 1e-6), "{} against {setting}", b.zoom());
+    assert!(b.controller.is_tactical_view());
 }
 
 /// `World::IsObjectOnScreen` (0x007C4D20) for the rig's camera: a point nearer than the near plane is off the screen; a
@@ -271,6 +283,12 @@ fn the_screens_edge_pans_the_tactical_view_as_a_key_does_0x007edc60() {
         15,
     );
     assert!(close(b.focus().x, x + 5.0, 2e-2), "{:?}", b.focus());
+    // A missing edge or an unavailable (-1) sentinel cursor stops edge panning.
+    let x = b.focus().x;
+    for edge in [None, Some([-1.0, 0.0])] {
+        b.frames(In { edge, ..at_edge }, FRAME, 5);
+        assert!(close(b.focus().x, x, 1e-4), "edge {edge:?}: {:?}", b.focus());
+    }
 }
 
 /// The blocked tactical view (`CameraRig::UpdateTacticalCollision` 0x006C3180, `OnZoomChanged` 0x0076FAA0,
