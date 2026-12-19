@@ -74,6 +74,50 @@ struct InputStreams<'w> {
     ime: Res<'w, Messages<Ime>>,
 }
 
+const MODIFIER_KEYS: [KeyCode; 6] = [
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::AltLeft,
+    KeyCode::AltRight,
+];
+
+fn modifier_slot(key: KeyCode) -> Option<usize> {
+    MODIFIER_KEYS.iter().position(|&k| k == key)
+}
+
+/// Reconstructs which left/right Shift, Control, and Alt keys were held at the start of the frame
+/// before this frame's `KeyboardInput` events updated `ButtonInput<KeyCode>`.
+fn start_of_frame_modifiers<'a>(
+    keyboard: &ButtonInput<KeyCode>,
+    events: impl Iterator<Item = &'a KeyboardInput>,
+) -> [bool; 6] {
+    let mut first_event: [Option<(bool, bool)>; 6] = [None; 6];
+    for event in events {
+        if let Some(slot) = modifier_slot(event.key_code)
+            && first_event[slot].is_none()
+        {
+            first_event[slot] = Some((event.state.is_pressed(), event.repeat));
+        }
+    }
+    std::array::from_fn(|i| {
+        let key = MODIFIER_KEYS[i];
+        match (keyboard.just_pressed(key), keyboard.just_released(key)) {
+            (false, false) => keyboard.pressed(key),
+            (true, false) => false,
+            (false, true) => true,
+            // Both pressed and released in this frame: a fresh Press first means unheld at frame start,
+            // while a Release or repeat Press first means held at frame start.
+            (true, true) => !matches!(first_event[i], Some((true, false)) | None),
+        }
+    })
+}
+
+fn modifier_flags_from_held(held: [bool; 6]) -> u32 {
+    keys::modifier_flags(held[0] || held[1], held[2] || held[3], held[4] || held[5])
+}
+
 fn collect_input(
     (InMut(raw), InMut(keep)): (InMut<Raw>, InMut<Kept>),
     streams: InputStreams,
@@ -99,23 +143,19 @@ fn collect_input(
     let pointer_buttons = physical_buttons.map(|i| streams.mouse.pressed(mouse[i]) || remote.down[i]);
     let remote_focus = remote.at_window();
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
-    // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
-    let keyboard = &streams.keyboard;
-    let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
-    let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
-    let modifiers = keys::modifier_flags(
-        shift,
-        held(KeyCode::ControlLeft, KeyCode::ControlRight),
-        held(KeyCode::AltLeft, KeyCode::AltRight),
-    );
+    // commits, a test's typing) and the key records, with the exact modifier state held at each event.
+    let mut held = start_of_frame_modifiers(&streams.keyboard, raw.keys.clone().read(&streams.keys));
     let records = &mut keep.records;
     records.clear();
     for k in raw.keys.read(&streams.keys) {
+        if let Some(slot) = modifier_slot(k.key_code) {
+            held[slot] = k.state.is_pressed();
+        }
         if let Some(code) = vk_of(k.key_code) {
             records.push(RawKey {
                 code,
                 state: if k.state.is_pressed() { keys::KEY_DOWN } else { 0 },
-                flags: modifiers,
+                flags: modifier_flags_from_held(held),
             });
         }
         if k.state.is_pressed()
@@ -496,5 +536,204 @@ mod tests {
         let frame = read(&mut world, &mut raw, &mut keep);
         assert!(frame.remote_focus);
         assert_eq!(keep.focus_events, [true, false]);
+    }
+
+    fn key_event(window: Entity, key_code: KeyCode, down: bool) -> KeyboardInput {
+        use bevy::input::ButtonState;
+        use bevy::input::keyboard::Key;
+        KeyboardInput {
+            key_code,
+            logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+            state: if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+            text: None,
+            repeat: false,
+            window,
+        }
+    }
+
+    fn feed_keys_and_sync(world: &mut World, window: Entity, events: &[(KeyCode, bool)]) {
+        use bevy::input::keyboard::{Key, KeyboardFocusLost, keyboard_input_system};
+        if !world.contains_resource::<ButtonInput<Key>>() {
+            world.init_resource::<ButtonInput<Key>>();
+            world.init_resource::<Messages<KeyboardFocusLost>>();
+        }
+        for &(key_code, down) in events {
+            world.write_message(key_event(window, key_code, down));
+        }
+        world
+            .run_system_cached(keyboard_input_system)
+            .expect("keyboard_input_system");
+    }
+
+    #[test]
+    fn single_frame_ctrl_v_press_and_release_preserves_ctrl_modifier() {
+        let mut world = world();
+        let window = world.spawn_empty().id();
+        let (mut raw, mut keep) = (Raw::default(), Kept::default());
+
+        feed_keys_and_sync(
+            &mut world,
+            window,
+            &[
+                (KeyCode::KeyA, true),
+                (KeyCode::ControlLeft, true),
+                (KeyCode::KeyV, true),
+                (KeyCode::KeyV, false),
+                (KeyCode::ControlLeft, false),
+                (KeyCode::KeyB, true),
+            ],
+        );
+        let _ = read(&mut world, &mut raw, &mut keep);
+        let events: Vec<_> = keys::key_events(&keep.records).collect();
+        assert_eq!(
+            events,
+            vec![
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x41,
+                    modifiers: 0
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x11,
+                    modifiers: keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x56,
+                    modifiers: keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: false,
+                    code: 0x56,
+                    modifiers: keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: false,
+                    code: 0x11,
+                    modifiers: 0
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x42,
+                    modifiers: 0
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn modifier_pressed_mid_frame_applies_only_to_following_keys() {
+        let mut world = world();
+        let window = world.spawn_empty().id();
+        let (mut raw, mut keep) = (Raw::default(), Kept::default());
+
+        feed_keys_and_sync(
+            &mut world,
+            window,
+            &[(KeyCode::KeyA, true), (KeyCode::ShiftLeft, true), (KeyCode::KeyB, true)],
+        );
+        let _ = read(&mut world, &mut raw, &mut keep);
+        let events: Vec<_> = keys::key_events(&keep.records).collect();
+        assert_eq!(
+            events,
+            vec![
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x41,
+                    modifiers: 0
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x10,
+                    modifiers: keys::SHIFT
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x42,
+                    modifiers: keys::SHIFT
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn held_modifiers_track_left_right_releases_and_same_frame_repress() {
+        let mut world = world();
+        let window = world.spawn_empty().id();
+        let (mut raw, mut keep) = (Raw::default(), Kept::default());
+
+        // Frame 1: hold both Shift keys and left Ctrl.
+        feed_keys_and_sync(
+            &mut world,
+            window,
+            &[
+                (KeyCode::ShiftLeft, true),
+                (KeyCode::ShiftRight, true),
+                (KeyCode::ControlLeft, true),
+            ],
+        );
+        let _ = read(&mut world, &mut raw, &mut keep);
+
+        // Frame 2: release ShiftLeft (ShiftRight remains held), release+repress CtrlLeft around KeyA and KeyV.
+        feed_keys_and_sync(
+            &mut world,
+            window,
+            &[
+                (KeyCode::ShiftLeft, false),
+                (KeyCode::Home, true),
+                (KeyCode::ShiftRight, false),
+                (KeyCode::ControlLeft, false),
+                (KeyCode::KeyA, true),
+                (KeyCode::ControlLeft, true),
+                (KeyCode::KeyV, true),
+            ],
+        );
+        let _ = read(&mut world, &mut raw, &mut keep);
+        let events: Vec<_> = keys::key_events(&keep.records).collect();
+        assert_eq!(
+            events,
+            vec![
+                keys::KeyEvent {
+                    down: false,
+                    code: 0x10,
+                    modifiers: keys::SHIFT | keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x24,
+                    modifiers: keys::SHIFT | keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: false,
+                    code: 0x10,
+                    modifiers: keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: false,
+                    code: 0x11,
+                    modifiers: 0
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x41,
+                    modifiers: 0
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x11,
+                    modifiers: keys::CTRL
+                },
+                keys::KeyEvent {
+                    down: true,
+                    code: 0x56,
+                    modifiers: keys::CTRL
+                },
+            ]
+        );
     }
 }

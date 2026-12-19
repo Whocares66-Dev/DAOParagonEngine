@@ -241,7 +241,7 @@ fn send_keys_and_text_0x00514c90_keys() {
         },
     ];
     assert_eq!(
-        keys::key_events(&records),
+        keys::key_events(&records).collect::<Vec<_>>(),
         vec![
             KeyEvent {
                 down: true,
@@ -277,6 +277,12 @@ fn send_keys_and_text_0x00514c90_keys() {
 #[test]
 fn send_keys_and_text_0x00514c90_characters() {
     let typed = ['h', '\0', 'e', '/', 'l', 'é', 'ß'];
-    assert_eq!(keys::typed_characters(&typed, ""), ['h', 'e', '/', 'l', 'é', 'ß']);
-    assert_eq!(keys::typed_characters(&typed, "/\\"), ['h', 'e', 'l', 'é', 'ß']);
+    assert_eq!(
+        keys::typed_characters(&typed, "").collect::<Vec<_>>(),
+        ['h', 'e', '/', 'l', 'é', 'ß']
+    );
+    assert_eq!(
+        keys::typed_characters(&typed, "/\\").collect::<Vec<_>>(),
+        ['h', 'e', 'l', 'é', 'ß']
+    );
 }

@@ -13,7 +13,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A movie made plain SWF, or why it could not be.
-type Converted = Result<Arc<Vec<u8>>, String>;
+type Converted = Result<Arc<[u8]>, String>;
+
+fn hash_swf_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// App-owned cache of converted SWF movie definitions (`ScaleformManager` +0x18, `GetMovieDef` 0x005146E0) and GUI
 /// atlas tables, shared with background pre-conversion (`convert_ahead`) and movie file loaders via `Arc`.
@@ -38,8 +45,13 @@ pub(crate) struct MovieCache(Arc<MovieCacheInner>);
 #[derive(Default)]
 struct MovieCacheState {
     overlay_generation: Option<u64>,
+    patch_generation: Option<u64>,
     converted: HashMap<String, Arc<OnceLock<Converted>>>,
-    final_swf: HashMap<(String, bool, u64), Arc<OnceLock<Converted>>>,
+    /// Patched/smoothed vanilla movies for the active `(overlay_generation, patch_generation)`.
+    final_swf: HashMap<(String, bool), Arc<OnceLock<Converted>>>,
+    /// Processed standalone mod movies for the active `(overlay_generation, patch_generation)`,
+    /// keyed by `(movie_name_lower, swf_hash, swf_len, smooth)`.
+    mod_swf: HashMap<(String, u64, usize, bool), Arc<OnceLock<Arc<[u8]>>>>,
     atlases: Option<Atlases>,
     fonts: Option<Option<(Arc<[u8]>, Arc<[u8]>)>>,
 }
@@ -56,8 +68,18 @@ impl MovieCache {
             state.overlay_generation = Some(generation);
             state.converted.clear();
             state.final_swf.clear();
+            state.mod_swf.clear();
             state.atlases = None;
             state.fonts = None;
+        }
+    }
+
+    fn sync_generations(index: &paragon_assets::Index, patch_generation: u64, state: &mut MovieCacheState) {
+        Self::sync_overlay(index, state);
+        if state.patch_generation != Some(patch_generation) {
+            state.patch_generation = Some(patch_generation);
+            state.final_swf.clear();
+            state.mod_swf.clear();
         }
     }
 
@@ -131,13 +153,13 @@ impl MovieCache {
                 report.external,
                 report.missing.len()
             );
-            Ok(Arc::new(swf))
+            Ok(Arc::from(swf))
         })
     }
 
-    /// Converts `file` via [`Self::converted`], applies matching mod SWF patchers via `apply_movie_patches_shared`,
-    /// and optionally applies bitmap-fill smoothing, caching the final `Arc<Vec<u8>>` by
-    /// `(resolved, smooth_bitmaps, patch_generation)` and invalidating on `Index::overlay_generation` changes.
+    /// Converts `file` via [`Self::converted`], applies matching mod SWF patchers, and optionally applies
+    /// bitmap-fill smoothing, caching the final `Arc<[u8]>` for the active `(overlay_generation, patch_generation)`
+    /// and evicting stale entries whenever either generation advances.
     pub(super) fn converted_patched(
         &self,
         index: &Arc<paragon_assets::Index>,
@@ -150,15 +172,15 @@ impl MovieCache {
             && let Some(child) = sf.child_swf(file).or_else(|| sf.child_swf(&resolved))
         {
             let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
-            return Ok(Arc::new(swf));
+            return Ok(Arc::from(swf));
         }
         let patch_generation = scaleform.map_or(0, paragon_plugin::gui::ModScaleform::patch_generation);
         let cell = {
             let mut state = self.0.state.lock().unwrap();
-            Self::sync_overlay(index, &mut state);
+            Self::sync_generations(index, patch_generation, &mut state);
             state
                 .final_swf
-                .entry((resolved.to_ascii_lowercase(), smooth_bitmaps, patch_generation))
+                .entry((resolved.to_ascii_lowercase(), smooth_bitmaps))
                 .or_default()
                 .clone()
         };
@@ -166,15 +188,73 @@ impl MovieCache {
             let base = self.converted(index, &resolved)?;
             let patched = if let Some(sf) = scaleform {
                 let movie_name = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
-                sf.apply_movie_patches_shared(movie_name, &base)
+                if sf.has_patches_for(movie_name) {
+                    Arc::from(sf.apply_movie_patches(movie_name, base.to_vec()))
+                } else {
+                    base
+                }
             } else {
                 base
             };
             if smooth_bitmaps {
-                Ok(Arc::new(paragon_gui::smooth::smooth_bitmap_fills(&patched)))
+                Ok(Arc::from(paragon_gui::smooth::smooth_bitmap_fills(&patched)))
             } else {
                 Ok(patched)
             }
+        })
+        .clone()
+    }
+
+    /// Unpacks, inlines imported libraries, applies mod SWF patches, and optionally smooths bitmap fills
+    /// for a standalone mod movie, caching the result as `Arc<[u8]>` by content hash, smoothing flag,
+    /// overlay generation, and patch generation so reopening a mod movie does not reprocess it.
+    pub(super) fn converted_mod_movie(
+        &self,
+        index: &Arc<paragon_assets::Index>,
+        movie_name: &str,
+        raw_swf: &[u8],
+        scaleform: Option<&paragon_plugin::gui::ModScaleform>,
+        smooth_bitmaps: bool,
+    ) -> Arc<[u8]> {
+        let patch_generation = scaleform.map_or(0, paragon_plugin::gui::ModScaleform::patch_generation);
+        let name_lower = movie_name.to_ascii_lowercase();
+        let content_hash = hash_swf_bytes(raw_swf);
+        let content_len = raw_swf.len();
+        let cell = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_generations(index, patch_generation, &mut state);
+            state
+                .mod_swf
+                .retain(|(n, h, l, _), _| n != &name_lower || (*h == content_hash && *l == content_len));
+            state
+                .mod_swf
+                .entry((name_lower, content_hash, content_len, smooth_bitmaps))
+                .or_default()
+                .clone()
+        };
+        cell.get_or_init(|| {
+            let unpacked = paragon_gui::patch::unpack(raw_swf).unwrap_or_else(|| raw_swf.to_vec());
+            let inlined = paragon_gui::inline_imports::inline_imported_assets(&unpacked, &mut |url| {
+                let lib_file = url.rsplit('/').next().unwrap_or(url);
+                if let Some(sf) = scaleform
+                    && let Some(child) = sf.child_swf(lib_file)
+                {
+                    return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
+                }
+                self.converted_patched(index, lib_file, scaleform, false)
+                    .ok()
+                    .map(|s| s.to_vec())
+            });
+            let patched = match scaleform {
+                Some(sf) => sf.apply_movie_patches(movie_name, inlined),
+                None => inlined,
+            };
+            let final_bytes = if smooth_bitmaps {
+                paragon_gui::smooth::smooth_bitmap_fills(&patched)
+            } else {
+                patched
+            };
+            Arc::from(final_bytes)
         })
         .clone()
     }
@@ -361,8 +441,8 @@ pub(super) struct Movie {
     pub(super) held: [bool; 3],
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     pub(super) picture_bound: bool,
-    /// The portraits' targets the movie has been given, by name (drive_movies.rs `portrait_targets`).
-    pub(super) portraits_bound: std::collections::HashSet<String>,
+    /// The portraits' targets the movie has been given, mapped to each target's texture generation (drive_movies.rs).
+    pub(super) portraits_bound: HashMap<String, u64>,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     pub(super) drawn: bool,
     /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
@@ -414,6 +494,9 @@ pub(super) const PAPERDOLL_ART: [(&str, &str); 2] = [
 pub(super) struct Movies {
     pub(super) list: Vec<Movie>,
     placeholder: Option<Handle<Image>>,
+    /// Layer indices where late-registered mod movies were inserted since the last drive frame so `drive_movies`
+    /// keeps retained `Pointer` indices aligned with `list`.
+    pub(super) inserted_places: Vec<usize>,
 }
 
 impl Movies {
@@ -508,6 +591,17 @@ impl Movie {
     }
 }
 
+/// Returns the layer-order insertion index for a standalone mod movie: HUD mod movies land immediately
+/// after `floatylayer` (below panels, `popuplayer`, and `tooltips`), while non-HUD mod movies land
+/// immediately before `popuplayer` (below popups and `tooltips`).
+fn mod_movie_insert_index<'a>(mut names: impl Iterator<Item = &'a str>, len: usize, is_hud: bool) -> usize {
+    if is_hud {
+        names.position(|n| n == "floatylayer").map_or(len, |pos| pos + 1)
+    } else {
+        names.position(|n| n == "popuplayer").unwrap_or(len)
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn spawn_nodes(
     mut commands: Commands,
@@ -528,17 +622,7 @@ pub(super) fn spawn_nodes(
             if entries.iter().any(|(n, _)| n == &spec.name) {
                 continue;
             }
-            let insert_at = if spec.is_hud {
-                entries
-                    .iter()
-                    .position(|(n, _)| n == "floatylayer")
-                    .map_or(entries.len(), |pos| pos + 1)
-            } else {
-                entries
-                    .iter()
-                    .position(|(n, _)| n == "popuplayer")
-                    .unwrap_or(entries.len())
-            };
+            let insert_at = mod_movie_insert_index(entries.iter().map(|(n, _)| n.as_str()), entries.len(), spec.is_hud);
             entries.insert(insert_at, (spec.name.clone(), Some(spec)));
         }
     }
@@ -584,7 +668,7 @@ pub(super) fn sync_mod_movies(
     }
     let size = movie_size(windows.single().ok(), render_resolution.as_deref());
     let placeholder = movies.placeholder(&mut images);
-    let mut frames_resized = false;
+    let mut inserted = false;
     for spec in specs {
         if let Some(existing) = movies.list.iter_mut().find(|m| m.name == spec.name) {
             let swf_changed = existing
@@ -599,23 +683,44 @@ pub(super) fn sync_mod_movies(
             existing.mod_movie = Some(spec);
             continue;
         }
-        let idx = movies.list.len();
+        let insert_at = mod_movie_insert_index(
+            movies.list.iter().map(|m| m.name.as_str()),
+            movies.list.len(),
+            spec.is_hud,
+        );
         let mut image_node = ImageNode::new(placeholder.clone());
         if frame.on {
             image_node.color = Color::NONE;
         }
-        movies.list.push(Movie::spawn(
-            &mut commands,
-            idx,
-            spec.name.clone(),
-            Some(spec),
-            size,
-            image_node,
-        ));
-        frames_resized = true;
+        movies.list.insert(
+            insert_at,
+            Movie::spawn(
+                &mut commands,
+                insert_at,
+                spec.name.clone(),
+                Some(spec),
+                size,
+                image_node,
+            ),
+        );
+        {
+            let mut frames = shared.0.frames.lock().unwrap();
+            if insert_at <= frames.len() {
+                frames.insert(insert_at, None);
+            } else {
+                frames.resize(movies.list.len(), None);
+            }
+        }
+        movies.inserted_places.push(insert_at);
+        inserted = true;
     }
-    if frames_resized {
-        shared.0.frames.lock().unwrap().resize(movies.list.len(), None);
+    if inserted {
+        for (idx, movie) in movies.list.iter_mut().enumerate() {
+            commands.entity(movie.node).insert(GlobalZIndex(1000 + idx as i32));
+            if let Some(gui) = movie.gui.as_mut() {
+                gui.set_layer_place(idx);
+            }
+        }
     }
 }
 
@@ -1063,13 +1168,13 @@ mod tests {
         let made = std::cell::Cell::new(0);
         let make = || {
             made.set(made.get() + 1);
-            Ok(Arc::new(vec![1, 2, 3]))
+            Ok(Arc::from([1u8, 2, 3]))
         };
         let first = cache.kept_movie("create_movie_view_once.gfx", make).unwrap();
         let second = cache
             .kept_movie("create_movie_view_once.gfx", || {
                 made.set(made.get() + 1);
-                Ok(Arc::new(vec![4]))
+                Ok(Arc::from([4u8]))
             })
             .unwrap();
         assert_eq!(made.get(), 1);
@@ -1087,7 +1192,7 @@ mod tests {
         let made = std::cell::Cell::new(0);
         let fail = || {
             made.set(made.get() + 1);
-            Err::<Arc<Vec<u8>>, _>("no movie".to_owned())
+            Err::<Arc<[u8]>, _>("no movie".to_owned())
         };
         assert!(cache.kept_movie("create_movie_view_failed.gfx", fail).is_err());
         assert!(cache.kept_movie("create_movie_view_failed.gfx", fail).is_err());
@@ -1452,6 +1557,214 @@ mod tests {
         assert_eq!(MovieCache::resolve_movie_file(&index, "quickbar.gfx"), "quickbar.swf");
         assert_eq!(MovieCache::resolve_movie_file(&index, "quickbar.swf"), "quickbar.swf");
         assert_eq!(MovieCache::resolve_movie_file(&index, "other.swf"), "other.gfx");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn late_registered_mod_movies_keep_startup_z_order_and_update_shifted_nodes() {
+        use paragon_plugin::gui::{ModMovieSpec, ModScaleform, ScaleformScaleMode};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<crate::ui::gui::Shared>()
+            .init_resource::<ModScaleform>()
+            .init_non_send::<Movies>()
+            .insert_resource(MovieNames(vec![
+                "floatylayer".into(),
+                "quickbar".into(),
+                "inventory".into(),
+                "popuplayer".into(),
+                "tooltips".into(),
+            ]))
+            .add_systems(Startup, spawn_nodes)
+            .add_systems(Update, sync_mod_movies);
+
+        app.update();
+        // Attach a live Gui to `popuplayer` (currently at index 3) when a GPU adapter is available so we also
+        // prove over-the-frame `MovieTarget::place` shifts in lockstep with `GlobalZIndex`.
+        if let Some(device) = crate::ui::gui::frame::tests::movie_device() {
+            let layers = app.world().resource::<crate::ui::gui::Shared>().0.layers.clone();
+            let img = paragon_assets::atlas::Image {
+                width: 1,
+                height: 1,
+                rgba: vec![255; 4],
+            };
+            let swf = paragon_gui::smooth::image_as_swf(&img, 16, 16);
+            let mut movies = app.world_mut().non_send_mut::<Movies>();
+            let popup = movies.list.iter_mut().find(|m| m.name == "popuplayer").unwrap();
+            popup.gui = Some(
+                Gui::on_device(
+                    device,
+                    &swf,
+                    "popuplayer",
+                    (16, 16),
+                    Box::new(|_| None),
+                    None,
+                    &[],
+                    (layers, 3),
+                )
+                .unwrap(),
+            );
+        }
+        let sf = app.world().resource::<ModScaleform>().clone();
+
+        // Register a late HUD mod movie -> must land right after `floatylayer` and below `popuplayer`/`tooltips`.
+        sf.register_movie(ModMovieSpec {
+            name: "late_hud".into(),
+            swf: vec![1, 2, 3],
+            scale_mode: ScaleformScaleMode::NoScale,
+            visible: true,
+            is_hud: true,
+            hide_in_screenshots: false,
+        });
+        // Register a late non-HUD mod movie -> must land immediately before `popuplayer` and below `tooltips`.
+        sf.register_movie(ModMovieSpec {
+            name: "late_modal".into(),
+            swf: vec![4, 5, 6],
+            scale_mode: ScaleformScaleMode::NoScale,
+            visible: true,
+            is_hud: false,
+            hide_in_screenshots: false,
+        });
+        app.update();
+
+        let names: Vec<String> = app
+            .world()
+            .non_send::<Movies>()
+            .list
+            .iter()
+            .map(|m| m.name.clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "floatylayer",
+                "late_hud",
+                "quickbar",
+                "inventory",
+                "late_modal",
+                "popuplayer",
+                "tooltips",
+            ]
+        );
+        // Every UI node's GlobalZIndex must match its shifted list index in lockstep.
+        let nodes: Vec<(String, Entity)> = app
+            .world()
+            .non_send::<Movies>()
+            .list
+            .iter()
+            .map(|m| (m.name.clone(), m.node))
+            .collect();
+        for (idx, (name, entity)) in nodes.into_iter().enumerate() {
+            let z = app.world().get::<GlobalZIndex>(entity).expect("GlobalZIndex").0;
+            assert_eq!(z, 1000 + idx as i32, "z-index mismatch for {name}");
+        }
+        if let Some(gui) = app
+            .world_mut()
+            .non_send_mut::<Movies>()
+            .list
+            .iter_mut()
+            .find(|m| m.name == "popuplayer")
+            .and_then(|m| m.gui.as_mut())
+        {
+            assert_eq!(
+                gui.layer_place(),
+                Some(5),
+                "over-the-frame MovieTarget::place must shift with popuplayer's new index"
+            );
+        }
+        assert_eq!(
+            app.world()
+                .resource::<crate::ui::gui::Shared>()
+                .0
+                .frames
+                .lock()
+                .unwrap()
+                .len(),
+            names.len()
+        );
+    }
+
+    #[test]
+    fn movie_cache_caches_mod_movies_and_evicts_old_patch_generations() {
+        use paragon_plugin::gui::ModScaleform;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = std::env::temp_dir().join(format!("paragon_movie_cache_patch_gen_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let overrides = root.join("mod_override");
+        std::fs::create_dir_all(&overrides).unwrap();
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let valid_swf = paragon_gui::smooth::image_as_swf(&img, 16, 16);
+        std::fs::write(overrides.join("quickbar.swf"), &valid_swf).unwrap();
+
+        let index = Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+        assert_eq!(index.add_override_folder("base", &overrides), 1);
+
+        let sf = ModScaleform::default();
+        let patch_runs = Arc::new(AtomicUsize::new(0));
+        let patch_runs_mod = patch_runs.clone();
+        sf.add_movie_patch_for(
+            "count_mod",
+            "turnorder",
+            0,
+            Arc::new(move |_, swf| {
+                patch_runs_mod.fetch_add(1, Ordering::Relaxed);
+                swf
+            }),
+        );
+
+        let cache = MovieCache::default();
+        let m1 = cache.converted_mod_movie(&index, "turnorder", &valid_swf, Some(&sf), false);
+        let m2 = cache.converted_mod_movie(&index, "turnorder", &valid_swf, Some(&sf), false);
+        assert!(Arc::ptr_eq(&m1, &m2), "reopening mod movie must hit MovieCache");
+        assert_eq!(patch_runs.load(Ordering::Relaxed), 1);
+
+        // Vanilla final_swf caches per active patch generation and evicts older generations.
+        let v1 = cache
+            .converted_patched(&index, "quickbar.swf", Some(&sf), false)
+            .expect("vanilla gen 1");
+        let v1_again = cache
+            .converted_patched(&index, "quickbar.swf", Some(&sf), false)
+            .expect("vanilla gen 1 cached");
+        assert!(Arc::ptr_eq(&v1, &v1_again));
+        assert_eq!(cache.0.state.lock().unwrap().final_swf.len(), 1);
+        assert_eq!(cache.0.state.lock().unwrap().mod_swf.len(), 1);
+
+        // Advancing patch_generation evicts stale final_swf and mod_swf entries instead of retaining them.
+        sf.bump_patch_generation();
+        let v2 = cache
+            .converted_patched(&index, "quickbar.swf", Some(&sf), true)
+            .expect("vanilla gen 2");
+        assert!(!Arc::ptr_eq(&v1, &v2));
+        {
+            let state = cache.0.state.lock().unwrap();
+            assert_eq!(
+                state.final_swf.len(),
+                1,
+                "stale patch generation entries must be evicted from final_swf"
+            );
+            assert!(
+                state.mod_swf.is_empty(),
+                "stale patch generation entries must be evicted from mod_swf"
+            );
+        }
+
+        // Reprocessing mod movie on the new generation runs patcher once and caches it again.
+        let m3 = cache.converted_mod_movie(&index, "turnorder", &valid_swf, Some(&sf), false);
+        assert!(!Arc::ptr_eq(&m1, &m3));
+        assert_eq!(patch_runs.load(Ordering::Relaxed), 2);
+
+        // Updating mod movie SWF bytes in place evicts the old content hash entry for that movie.
+        let alt_swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let m4 = cache.converted_mod_movie(&index, "turnorder", &alt_swf, Some(&sf), false);
+        assert!(!Arc::ptr_eq(&m3, &m4));
+        assert_eq!(cache.0.state.lock().unwrap().mod_swf.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

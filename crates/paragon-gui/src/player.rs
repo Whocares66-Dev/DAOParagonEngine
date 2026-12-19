@@ -92,8 +92,13 @@ impl From<Value> for Reply {
     }
 }
 
-/// The movie's other files by their URL as the movie gives it: `gfxfontlib.swf` as SWF, or `img://name.dds` as a PNG.
-pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+/// The movie's other files by their URL as the movie gives it: `gfxfontlib.swf` as shared SWF bytes,
+/// or `img://name.dds` as PNG/SWF bytes.
+pub type Files = Box<dyn Fn(&str) -> Option<Arc<[u8]>>>;
+
+/// Direct decoded RGBA image provider for HTML `<img src="img://...">` tags, bypassing PNG encode→decode
+/// round-trips and stage-sized SWF wrappers.
+pub type HtmlImages = Box<dyn Fn(&str) -> Option<paragon_assets::atlas::Image>>;
 
 /// How a movie's stage scales to its viewport.
 ///
@@ -365,10 +370,23 @@ impl Gui {
         )
     }
 
+    fn backend_mut(player: &mut Player) -> Option<&mut WgpuRenderBackend<MovieTarget>> {
+        let renderer: &mut dyn std::any::Any = player.renderer_mut();
+        renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>()
+    }
+
     fn with_backend<R>(&mut self, f: impl FnOnce(&mut WgpuRenderBackend<MovieTarget>) -> R) -> Option<R> {
-        self.with_player(|p| {
-            let renderer: &mut dyn std::any::Any = p.renderer_mut();
-            renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>().map(f)
+        self.with_player(|player| Self::backend_mut(player).map(f))
+    }
+
+    fn with_player_and_backend<T, R>(
+        &mut self,
+        from_backend: impl FnOnce(&mut WgpuRenderBackend<MovieTarget>) -> T,
+        with_player: impl FnOnce(&mut Player, T) -> R,
+    ) -> Option<R> {
+        self.with_player(|player| {
+            let value = Self::backend_mut(player).map(from_backend)?;
+            Some(with_player(player, value))
         })
     }
 
@@ -476,14 +494,12 @@ impl Gui {
     /// shapes draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded
     /// (`is_ready`) and before its first frame is drawn: false when the movie has no such picture or has drawn it.
     pub fn bind_bitmap(&mut self, name: &str, texture: wgpu::Texture) -> bool {
-        let bound = self.with_player(|player| {
-            let renderer: &mut dyn std::any::Any = player.renderer_mut();
-            let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
-                return false;
-            };
-            let handle = backend.register_texture(texture);
-            player.set_bitmap_handle(name, handle)
-        });
+        let bound = self
+            .with_player_and_backend(
+                |backend| backend.register_texture(texture),
+                |player, handle| player.set_bitmap_handle(name, handle),
+            )
+            .unwrap_or(false);
         if bound {
             self.dirty = true;
         }
@@ -495,26 +511,49 @@ impl Gui {
     /// portrait's render target, `PortraitRenderer::Setup` 0x007F3E20): what is drawn into the texture shows at once,
     /// with no reload. For the loads after the call; false on a renderer that is not the device's.
     pub fn bind_url_bitmap(&mut self, url: &str, texture: wgpu::Texture) -> bool {
-        let bound = self.with_player(|player| {
-            let renderer: &mut dyn std::any::Any = player.renderer_mut();
-            let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
-                return false;
-            };
-            let handle = backend.register_texture(texture);
-            // MovieUtils.GetImageUrl appends .dds to a bare portrait token. The game looks up the texture
-            // before the first dot (0x00845E15), but Ruffle strips only the query. Bind both spellings to
-            // the same target so LoadImageFixedSize shows later draws, including changes of head preset.
-            let path = url.split_once('?').map_or(url, |(path, _)| path);
-            if path.starts_with("img://") && !path.contains('.') {
-                player.set_url_bitmap_handle(&format!("{path}.dds"), handle.clone());
-            }
-            player.set_url_bitmap_handle(url, handle);
-            true
-        });
+        let bound = self
+            .with_player_and_backend(
+                |backend| backend.register_texture(texture),
+                |player, handle| {
+                    // MovieUtils.GetImageUrl appends .dds to a bare portrait token. The game looks up the texture
+                    // before the first dot (0x00845E15), but Ruffle strips only the query. Bind both spellings to
+                    // the same target so LoadImageFixedSize shows later draws, including changes of head preset.
+                    let path = url.split_once('?').map_or(url, |(path, _)| path);
+                    if path.starts_with("img://") && !path.contains('.') {
+                        player.set_url_bitmap_handle(&format!("{path}.dds"), handle.clone());
+                    }
+                    player.set_url_bitmap_handle(url, handle);
+                    true
+                },
+            )
+            .unwrap_or(false);
         if bound {
             self.dirty = true;
         }
         bound
+    }
+
+    /// Removes a host texture previously bound to `url` (and its `.dds` alias when `url` is a bare `img://` name)
+    /// via [`Self::bind_url_bitmap`], releasing Ruffle's handle so the underlying GPU texture can be dropped.
+    pub fn unbind_url_bitmap(&mut self, url: &str) -> bool {
+        let removed = self.with_player(|player| {
+            let path = url.split_once('?').map_or(url, |(path, _)| path);
+            let mut removed = player.remove_url_bitmap_handle(url);
+            if path.starts_with("img://") && !path.contains('.') {
+                removed |= player.remove_url_bitmap_handle(&format!("{path}.dds"));
+            }
+            removed
+        });
+        if removed {
+            self.dirty = true;
+        }
+        removed
+    }
+
+    /// Installs a direct decoded-RGBA image loader for HTML `<img src="img://...">` tags so decoded DDS/atlas
+    /// textures bypass PNG encode→decode round-trips and stage-sized SWF wrappers.
+    pub fn set_html_images(&mut self, loader: HtmlImages) {
+        *self.shared.html_images.borrow_mut() = Some(loader);
     }
 
     /// The engine's side, after the player is made.
@@ -565,6 +604,16 @@ impl Gui {
         self.with_backend(|b| b.target().set_keep_own_blends(keep));
     }
 
+    /// Updates this movie's over-the-frame layer order index when another movie is inserted ahead of it.
+    pub fn set_layer_place(&mut self, place: usize) {
+        self.with_backend(|b| b.target().set_place(place));
+    }
+
+    /// Returns this movie's current over-the-frame layer order index when backed by a device [`MovieTarget`].
+    pub fn layer_place(&mut self) -> Option<usize> {
+        self.with_backend(|b| b.target().place())
+    }
+
     /// While the movies are drawn over the frame: the last frame was drawn to be replayed each frame (its blend modes
     /// act on the scene), so it must be drawn again for each.
     pub fn replays(&mut self) -> bool {
@@ -580,13 +629,13 @@ impl Gui {
     pub fn render(&mut self) {
         self.dirty = false;
         // The staging belts of the frames the render world has submitted since, free again (layers.rs).
-        let mut player = self.player.lock().unwrap();
-        let renderer: &mut dyn std::any::Any = player.renderer_mut();
-        if let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() {
-            let done = backend.target().take_done();
-            backend.recall_staging(done);
-        }
-        player.render();
+        self.with_player(|player| {
+            if let Some(backend) = Self::backend_mut(player) {
+                let done = backend.target().take_done();
+                backend.recall_staging(done);
+            }
+            player.render();
+        });
     }
 
     /// The renderer, for what a target gives (`capture_frame` on the offscreen one).

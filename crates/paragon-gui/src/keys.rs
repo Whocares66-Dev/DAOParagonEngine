@@ -75,40 +75,33 @@ pub struct KeyEvent {
 
 /// The key events for the raw input's key records (0x00514E13 to 0x00514F59): a record whose mapped code is 0 is
 /// skipped (0x00514E3E), the rest are sent in order.
-pub fn key_events(records: &[RawKey]) -> Vec<KeyEvent> {
-    records
-        .iter()
-        .filter_map(|r| {
-            let code = map_key_code(r.code);
-            if code == 0 {
-                return None;
-            }
-            let mut modifiers = 0;
-            if r.flags & SHIFT_FLAG != 0 {
-                modifiers |= SHIFT;
-            }
-            if r.flags & CTRL_FLAG != 0 {
-                modifiers |= CTRL;
-            }
-            if r.flags & ALT_FLAG != 0 {
-                modifiers |= ALT;
-            }
-            Some(KeyEvent {
-                down: r.state == KEY_DOWN,
-                code,
-                modifiers,
-            })
+pub fn key_events(records: &[RawKey]) -> impl Iterator<Item = KeyEvent> {
+    records.iter().filter_map(|r| {
+        let code = map_key_code(r.code);
+        if code == 0 {
+            return None;
+        }
+        let mut modifiers = 0;
+        if r.flags & SHIFT_FLAG != 0 {
+            modifiers |= SHIFT;
+        }
+        if r.flags & CTRL_FLAG != 0 {
+            modifiers |= CTRL;
+        }
+        if r.flags & ALT_FLAG != 0 {
+            modifiers |= ALT;
+        }
+        Some(KeyEvent {
+            down: r.state == KEY_DOWN,
+            code,
+            modifiers,
         })
-        .collect()
+    })
 }
 
 /// The characters sent as character events (0x00514D17 to 0x00514D81): each of the typed characters that is not zero
 /// and, when the movie has an illegal-character string, is not in it (0x00514D40, 0x00514D6A), in order. Every typed
 /// character is sent, not the first of each key (0x00514D88).
-pub fn typed_characters(typed: &[char], illegal: &str) -> Vec<char> {
-    typed
-        .iter()
-        .copied()
-        .filter(|&c| c != '\0' && !illegal.contains(c))
-        .collect()
+pub fn typed_characters(typed: &[char], illegal: &str) -> impl Iterator<Item = char> {
+    typed.iter().copied().filter(|&c| c != '\0' && !illegal.contains(c))
 }

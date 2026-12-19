@@ -1341,7 +1341,9 @@ mod tests {
                 .read(file)
                 .ok()
                 .or_else(|| gfx_name.as_deref().and_then(|g| index.read(g).ok()))?;
-            crate::gfx::to_swf(&bytes, &mut |_| None).ok().map(|(swf, _)| swf)
+            crate::gfx::to_swf(&bytes, &mut |_| None)
+                .ok()
+                .map(|(swf, _)| Arc::from(swf))
         });
         let view = (1024, 768);
         let renderer = ruffle_render::backend::null::NullRenderer::new(ruffle_core::ViewportDimensions {

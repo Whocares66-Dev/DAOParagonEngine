@@ -1,4 +1,4 @@
-use super::target::{FigureTarget, PICTURE, SIZE};
+use super::target::{FigureTarget, SIZE};
 use bevy::prelude::*;
 
 /// `GUIPaperdoll::BindToMovie` 0x007BC600 asks `GuiMovie::BindRenderTargetImage` 0x0051A5D0 for a target of the
@@ -14,13 +14,6 @@ fn bind_render_target_image_0x0051a5d0_makes_the_paperdolls_target_its_size() {
     let scaled = FigureTarget::descriptor_for((608, 1033)).size;
     assert_eq!((scaled.width, scaled.height), (608, 1033));
     assert_eq!(scaled.depth_or_array_layers, 1);
-}
-
-/// `GUIPaperdoll::BindToMovie` 0x007BC600 binds the movie's picture named `paperdoll` (the wide string at
-/// 0x00AECC9C, pushed at 0x007BC659) as the render target.
-#[test]
-fn bind_to_movie_0x007bc600_binds_the_picture_named_paperdoll() {
-    assert_eq!(PICTURE, "paperdoll");
 }
 
 /// `BindToMovie` 0x007BC600 with no movie gives `SetTextureHandle` 0x007BBF80 a null handle (0x007BC639,

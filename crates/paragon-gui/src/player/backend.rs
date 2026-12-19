@@ -1,7 +1,7 @@
 //! Ruffle backend adapters: log capture, `fscommand` dispatch, `ExternalInterface` bridge, and file navigator.
 
 use super::observers::Observers;
-use super::{Files, Host, Reply, debug_enabled};
+use super::{Files, Host, HtmlImages, Reply, debug_enabled};
 use crate::bridge;
 use crate::input::MovieInput;
 use ruffle_core::backend::log::LogBackend;
@@ -19,11 +19,14 @@ use ruffle_core::loader::Error as LoadError;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 use url::{ParseError, Url};
 
 pub(super) struct Shared {
     pub(super) host: RefCell<Option<Box<dyn Host>>>,
+    /// Optional direct decoded-RGBA image loader for HTML `<img>`, avoiding PNG encode→decode round-trips.
+    pub(super) html_images: RefCell<Option<HtmlImages>>,
     /// An fscommand's answer not yet moved into the movie's `_root.fsc_retval` and `fsc_retval2` (see `bridge.as`).
     pub(super) retval: RefCell<Option<Value>>,
     pub(super) retval2: RefCell<Option<Value>>,
@@ -50,6 +53,7 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             host: RefCell::default(),
+            html_images: RefCell::default(),
             retval: RefCell::default(),
             retval2: RefCell::default(),
             observers: RefCell::default(),
@@ -237,21 +241,27 @@ impl UiBackend for Ui {
         if !is_img_url(url) {
             return None;
         }
-        // Prefer the raw PNG (stripping `?Width=&Height=` if a host returns an SWF wrapper for stage sizing)
-        // since HTML `<img width=.. height=..>` scales during layout.
-        if let Some(bytes) = (self.files)(url) {
-            if bytes.starts_with(b"\x89PNG") {
-                return decode_html_bitmap(&bytes);
-            }
-            if let Some((base, _)) = url.split_once('?')
-                && let Some(raw) = (self.files)(base)
-                && let Some(bmp) = decode_html_bitmap(&raw)
-            {
-                return Some(bmp);
-            }
-            return decode_html_bitmap(&bytes);
+        // Direct decoded RGBA path: avoids PNG encode→decode round-trips and stage-sized SWF wrappers.
+        if let Some(loader) = self.shared.html_images.borrow().as_ref()
+            && let Some(img) = loader(url)
+        {
+            return Some(ruffle_render::bitmap::Bitmap::new(
+                img.width,
+                img.height,
+                ruffle_render::bitmap::BitmapFormat::Rgba,
+                img.rgba,
+            ));
         }
-        None
+        // Fallback for `Files`-only callers: check the URL without `?Width=&Height=` FIRST so a host
+        // that wraps queried URLs in an `image_as_swf` stage container does not build and discard one.
+        if let Some((base, _)) = url.split_once('?')
+            && let Some(raw) = (self.files)(base)
+            && let Some(bmp) = decode_html_bitmap(&raw)
+        {
+            return Some(bmp);
+        }
+        let bytes = (self.files)(url)?;
+        decode_html_bitmap(&bytes)
     }
 
     fn load_sync_movie(&self, url: &str) -> Option<(String, Vec<u8>)> {
@@ -259,7 +269,7 @@ impl UiBackend for Ui {
             return None;
         }
         let data = (self.files)(url)?;
-        Some((url.to_owned(), data))
+        Some((url.to_owned(), data.to_vec()))
     }
 }
 
@@ -409,7 +419,7 @@ impl ExternalInterfaceProvider for External {
 
 struct Response {
     url: String,
-    data: Vec<u8>,
+    data: Arc<[u8]>,
     sent: bool,
 }
 
@@ -423,7 +433,7 @@ impl SuccessResponse for Response {
     }
 
     fn body(self: Box<Self>) -> OwnedFuture<Vec<u8>, LoadError> {
-        Box::pin(async move { Ok(self.data) })
+        Box::pin(async move { Ok(self.data.to_vec()) })
     }
 
     fn text_encoding(&self) -> Option<&'static encoding_rs::Encoding> {
@@ -443,7 +453,7 @@ impl SuccessResponse for Response {
             None
         } else {
             self.sent = true;
-            Some(std::mem::take(&mut self.data))
+            Some(self.data.to_vec())
         };
         Box::pin(async move { Ok(chunk) })
     }
@@ -516,7 +526,7 @@ mod tests {
     fn movie_import_keeps_the_resource_key_and_reports_an_absolute_url() {
         let executor = NullExecutor::new();
         let files: Rc<Files> = Rc::new(Box::new(|key| match key {
-            "gfxfontlib.swf" | "img://icon.dds" => Some(vec![42]),
+            "gfxfontlib.swf" | "img://icon.dds" => Some(Arc::from([42u8])),
             _ => None,
         }));
         let navigator = Navigator {
@@ -541,6 +551,55 @@ mod tests {
         assert_eq!(ui.clipboard_content(), "");
         ui.set_clipboard_content("Warden".to_owned());
         assert_eq!(ui.clipboard_content(), "Warden");
+    }
+
+    #[test]
+    fn html_image_fallback_checks_base_url_before_queried_url() {
+        let requested = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = requested.clone();
+        let png: Arc<[u8]> = Arc::from(crate::gfx::encode_png_uncompressed(&paragon_assets::atlas::Image {
+            width: 2,
+            height: 2,
+            rgba: [10, 20, 30, 255].repeat(4),
+        }));
+        let files: Rc<Files> = Rc::new(Box::new(move |url| {
+            seen.borrow_mut().push(url.to_owned());
+            (url == "img://portrait_a0.dds").then(|| png.clone())
+        }));
+        let ui = Ui::new(Rc::new(Shared::default()), files);
+        let bmp = ui
+            .load_html_image("img://portrait_a0.dds?Width=76&Height=76")
+            .expect("base PNG resolved");
+        assert_eq!((bmp.width(), bmp.height()), (2, 2));
+        assert_eq!(
+            requested.borrow().as_slice(),
+            ["img://portrait_a0.dds"],
+            "queried URL must not be requested when base URL resolves"
+        );
+    }
+
+    #[test]
+    fn html_image_prefers_direct_rgba_loader_over_files() {
+        let shared = Rc::new(Shared::default());
+        *shared.html_images.borrow_mut() = Some(Box::new(|url| {
+            (url == "img://icon.dds?Width=32&Height=32").then(|| paragon_assets::atlas::Image {
+                width: 3,
+                height: 4,
+                rgba: vec![99; 3 * 4 * 4],
+            })
+        }));
+        let files_called = Rc::new(Cell::new(0usize));
+        let counter = files_called.clone();
+        let files: Rc<Files> = Rc::new(Box::new(move |_| {
+            counter.set(counter.get() + 1);
+            None
+        }));
+        let ui = Ui::new(shared, files);
+        let bmp = ui
+            .load_html_image("img://icon.dds?Width=32&Height=32")
+            .expect("direct RGBA resolved");
+        assert_eq!((bmp.width(), bmp.height()), (3, 4));
+        assert_eq!(files_called.get(), 0);
     }
 }
 

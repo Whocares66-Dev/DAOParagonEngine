@@ -25,7 +25,7 @@
 use ruffle_render_wgpu::target::{RenderTarget, RenderTargetFrame};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 fn replay_all() -> bool {
@@ -486,7 +486,7 @@ pub struct MovieTarget {
     texture: wgpu::Texture,
     layers: Layers,
     /// The movie's place in the order the movies are drawn.
-    place: usize,
+    place: AtomicUsize,
     /// This player's id, for its frames in flight.
     player: u64,
     /// The picture this frame is drawn over and into, when it is the shared one.
@@ -545,7 +545,7 @@ impl MovieTarget {
         Self {
             texture: own_texture(device, size),
             layers,
-            place,
+            place: AtomicUsize::new(place),
             player: PLAYERS.fetch_add(1, Ordering::Relaxed),
             over: None,
             needs_backdrop: true,
@@ -555,6 +555,16 @@ impl MovieTarget {
             device: device.clone(),
             blend,
         }
+    }
+
+    /// Updates this movie's place in the over-the-frame layer order when another movie is inserted ahead of it.
+    pub fn set_place(&self, place: usize) {
+        self.place.store(place, Ordering::Relaxed);
+    }
+
+    /// Returns this movie's current place in the over-the-frame layer order.
+    pub fn place(&self) -> usize {
+        self.place.load(Ordering::Relaxed)
     }
 
     /// Keep the movie's own texture even when it uses non-normal blend modes (because those blends only act on the
@@ -573,7 +583,7 @@ impl MovieTarget {
     pub fn show_kept(&self) -> bool {
         match &self.kept {
             Some(kept) if self.keeping && self.layers.picture_for(self.texture.size()).is_some() => {
-                self.layers.show(self.place, self.player, kept);
+                self.layers.show(self.place.load(Ordering::Relaxed), self.player, kept);
                 true
             }
             _ => false,
@@ -653,7 +663,8 @@ impl RenderTarget for MovieTarget {
             // Nothing is submitted now, so there is no index (an empty submission for one ran the device's maintenance
             // for every movie every frame, #333).
             let kept = self.kept.as_ref().filter(|_| self.keeping);
-            self.layers.record(self.place, self.player, kept, command_buffers);
+            self.layers
+                .record(self.place.load(Ordering::Relaxed), self.player, kept, command_buffers);
             None
         } else {
             Some(queue.submit(command_buffers))

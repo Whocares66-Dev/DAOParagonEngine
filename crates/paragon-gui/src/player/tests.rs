@@ -70,7 +70,7 @@ fn map_note_images_attach_only_for_named_symbols() {
                 let name = url.rsplit('/').next()?.replace(".swf", ".gfx");
                 crate::gfx::to_swf(&files.read(&name).ok()?, &mut |_| None)
                     .ok()
-                    .map(|(swf, _)| swf)
+                    .map(|(swf, _)| Arc::from(swf))
             });
             let mut gui = Gui::new(Box::new(renderer), &swf, file, view, load, None, &[]).unwrap();
             for _ in 0..20 {
@@ -139,7 +139,7 @@ pub(super) fn installed_movie(name: &str) -> Option<Gui> {
     let files = Box::new(move |url: &str| {
         let file = url.rsplit('/').next().unwrap_or("");
         let bytes = index.read(&file.replace(".swf", ".gfx")).ok()?;
-        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
+        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| Arc::from(s))
     });
     let init = [
         ("_root.Filename".to_owned(), Init::Str(name.to_owned())),

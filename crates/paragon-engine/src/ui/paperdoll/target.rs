@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 /// The target's size in pixels, the inventory's and the record's (0x00731280 and 0x0073C1D0 push 0x10E and 0x1CB).
 pub(crate) const SIZE: (u32, u32) = (270, 459);
-/// The movies' picture the target is given as (0x007BC600's name).
+/// The movie's picture bound as the paperdoll render target: `GUIPaperdoll::BindToMovie` (0x007BC600) passes
+/// the wide string `"paperdoll"` (0x00AECC9C, pushed at 0x007BC659) to `GuiMovie::BindRenderTargetImage` (0x0051A5D0).
 pub(crate) const PICTURE: &str = "paperdoll";
 
 /// The paperdoll's render target, which the page's movies are given as their picture `paperdoll` (gui.rs), shared by

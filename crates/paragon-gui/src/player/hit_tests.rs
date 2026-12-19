@@ -1449,7 +1449,7 @@ fn text_field_exposes_scaleform_text_auto_size_and_vertical_align() {
 fn load_movie_img_populates_dimensions_synchronously() {
     let files: Files = Box::new(|url| {
         (url == "img://icon.dds?Width=23&Height=23").then(|| {
-            crate::smooth::image_as_swf(
+            Arc::from(crate::smooth::image_as_swf(
                 &paragon_assets::atlas::Image {
                     width: 4,
                     height: 4,
@@ -1457,7 +1457,7 @@ fn load_movie_img_populates_dimensions_synchronously() {
                 },
                 23,
                 23,
-            )
+            ))
         })
     });
     let view = (100, 100);

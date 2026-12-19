@@ -237,9 +237,8 @@ fn party_movie() -> (App, Hook, u32, u32) {
         w.interface_mut().quickbars.entry(id).or_default();
         w.interface_mut().auto_level_up.insert(id, 0);
     }
-    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
     let hook = Hook {
-        install: Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap()),
+        install: crate::test_support::empty_install(),
         talks: Talks::default(),
         tree: SharedTree::default(),
         calls: Arc::default(),
@@ -490,7 +489,7 @@ fn start_installed_movie(app: &mut App, hook: Hook, device: Device, shared: &Sha
         size,
         Box::new(move |url| {
             let file = url.rsplit('/').next()?.replace(".swf", ".gfx");
-            cache.converted(&install, &file).ok().map(|swf| swf.as_ref().clone())
+            cache.converted(&install, &file).ok()
         }),
         Some(Box::new(hook)),
         &init,

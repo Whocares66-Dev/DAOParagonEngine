@@ -49,7 +49,9 @@ fn main() {
     let files = Box::new(move |url: &str| {
         let file = url.rsplit('/').next().unwrap_or("");
         let bytes = files_index.read(&file.replace(".swf", ".gfx")).ok()?;
-        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
+        gfx::to_swf(&bytes, &mut |_| None)
+            .ok()
+            .map(|(s, _)| std::sync::Arc::from(s))
     });
 
     let backend =

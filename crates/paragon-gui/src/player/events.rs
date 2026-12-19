@@ -8,6 +8,8 @@ use crate::input::EventKind;
 use ruffle_core::PlayerEvent;
 use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton};
 use ruffle_core::external::Value;
+use ruffle_core::focus_tracker::{BoundsMode, TDisplayObject};
+use ruffle_core::swf::{Point, Twips};
 
 impl Gui {
     pub fn mouse_move(&mut self, x: f64, y: f64) {
@@ -233,6 +235,46 @@ impl Gui {
         outcome.answer
     }
 
+    /// Viewport pixel position `(x, y)` of the currently focused editable text field's caret (or the field's
+    /// bottom-left corner when empty), or `None` when no editable text field has focus.
+    pub fn ime_target(&self) -> Option<(f64, f64)> {
+        if !self.preloaded {
+            return None;
+        }
+        self.player.lock().unwrap().mutate_with_update_context(|context| {
+            let text = context.focus_tracker.get_as_edit_text()?;
+            if !text.is_editable() {
+                return None;
+            }
+            let world = text.world_bounds(BoundsMode::Engine);
+            // Undo `char_bounds`'s Flash hscroll adjustment so scrolled fields anchor inside the visible box.
+            let caret_stage = text.selection().and_then(|sel| {
+                let caret = sel.to();
+                let hscroll = Twips::from_pixels(text.hscroll());
+                let local = if let Some(b) = text.char_bounds(caret) {
+                    Point::new(b.x_min - hscroll, b.y_max)
+                } else if let Some(prev) = caret.checked_sub(1)
+                    && let Some(b) = text.char_bounds(prev)
+                {
+                    Point::new(b.x_max - hscroll, b.y_max)
+                } else {
+                    return None;
+                };
+                Some(text.local_to_global_matrix() * local)
+            });
+            let stage = match caret_stage {
+                Some(p) if world.is_valid() => {
+                    Point::new(p.x.clamp(world.x_min, world.x_max), p.y.clamp(world.y_min, world.y_max))
+                }
+                Some(p) => p,
+                None if world.is_valid() => Point::new(world.x_min, world.y_max),
+                None => Point::ZERO,
+            };
+            let viewport = context.stage.view_matrix() * stage;
+            Some((viewport.x.to_pixels(), viewport.y.to_pixels()))
+        })
+    }
+
     /// A typed character, for the movie's text fields.
     pub fn text_input(&mut self, c: char) {
         if !self.shared.input.borrow_mut().admit(EventKind::Char, 0) {
@@ -248,5 +290,99 @@ impl Gui {
             .lock()
             .unwrap()
             .handle_event(PlayerEvent::TextInput { codepoint: c });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::{MovieScaleMode, ViewportDimensions};
+
+    fn empty_swf(w: u32, h: u32) -> Vec<u8> {
+        const BITS: u32 = 16;
+        const TWIPS: u32 = 20;
+        let mut bits: Vec<bool> = (0..5).rev().map(|i| BITS >> i & 1 == 1).collect();
+        for v in [0, w * TWIPS, 0, h * TWIPS] {
+            bits.extend((0..BITS).rev().map(|i| v >> i & 1 == 1));
+        }
+        let mut swf = b"FWS\x08\0\0\0\0".to_vec();
+        swf.extend(bits.chunks(8).map(|c| {
+            c.iter()
+                .enumerate()
+                .fold(0u8, |b, (i, &on)| b | u8::from(on) << (7 - i))
+        }));
+        swf.extend_from_slice(&[0, 30, 1, 0, 0x40, 0x00, 0, 0]);
+        let len = swf.len() as u32;
+        swf[4..8].copy_from_slice(&len.to_le_bytes());
+        swf
+    }
+
+    #[test]
+    fn ime_target_tracks_editable_text_field_focus_and_bounds() {
+        let view = (400, 300);
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: view.0,
+            height: view.1,
+            scale_factor: 1.0,
+        });
+        let mut gui = Gui::new_with_scale_factor(
+            Box::new(renderer),
+            &empty_swf(view.0, view.1),
+            "ime_focus_test",
+            view,
+            Box::new(|_| None),
+            None,
+            &[],
+            MovieScaleMode::NoScale,
+            1.0,
+        )
+        .unwrap();
+        assert_eq!(gui.ime_target(), None, "unpreloaded movie has no IME target");
+
+        gui.tick(0.0);
+        assert_eq!(gui.ime_target(), None, "no focused field");
+
+        // Dynamic (non-editable) text field must not enable IME when focused.
+        gui.invoke(
+            "_root",
+            "createTextField",
+            &[
+                Value::String("ro".into()),
+                Value::Number(1.0),
+                Value::Number(20.0),
+                Value::Number(30.0),
+                Value::Number(120.0),
+                Value::Number(24.0),
+            ],
+        );
+        gui.invoke("Selection", "setFocus", &[Value::String("_root.ro".into())]);
+        assert_eq!(
+            gui.ime_target(),
+            None,
+            "read-only dynamic text field must not request IME"
+        );
+
+        // Editable input text field activates IME at its viewport bounds.
+        gui.invoke(
+            "_root",
+            "createTextField",
+            &[
+                Value::String("input_box".into()),
+                Value::Number(2.0),
+                Value::Number(100.0),
+                Value::Number(50.0),
+                Value::Number(200.0),
+                Value::Number(30.0),
+            ],
+        );
+        gui.set_variable("_root.input_box.type", Value::String("input".into()));
+        gui.invoke("Selection", "setFocus", &[Value::String("_root.input_box".into())]);
+        let target = gui.ime_target().expect("focused input field reports an IME target");
+        assert!((target.0 - 100.0).abs() < 1.0, "expected x near 100, got {}", target.0);
+        assert!((target.1 - 80.0).abs() < 1.0, "expected y near 80, got {}", target.1);
+
+        // Clearing focus turns IME back off.
+        gui.invoke("Selection", "setFocus", &[Value::Null]);
+        assert_eq!(gui.ime_target(), None, "clearing focus disables IME");
     }
 }

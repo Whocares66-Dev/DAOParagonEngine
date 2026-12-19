@@ -220,7 +220,35 @@ fn apply_focus(gui: &mut Gui, focus_events: &[bool], window_unfocused: bool, rem
 #[derive(Default)]
 pub(super) struct PortraitTargets {
     drawn: MessageCursor<crate::ui::portrait::PortraitDrawn>,
-    textures: std::collections::HashMap<String, paragon_gui::player::wgpu::Texture>,
+    next_generation: u64,
+    textures: std::collections::HashMap<String, (u64, paragon_gui::player::wgpu::Texture)>,
+}
+
+/// Synchronizes a loaded movie's Ruffle `img://` portrait URL bindings with [`PortraitTargets`]:
+/// always unbinds portrait names that left `targets.textures` or were recreated with a new generation
+/// (even on hidden movies so resized textures drop immediately), and binds active portraits when `bind_active` is set.
+fn sync_movie_portraits(movie: &mut crate::ui::gui::movies::Movie, targets: &PortraitTargets, bind_active: bool) {
+    let Some(gui) = movie.gui.as_mut() else {
+        movie.portraits_bound.clear();
+        return;
+    };
+    movie.portraits_bound.retain(|name, &mut bound_gen| {
+        if targets.textures.get(name).map(|(generation, _)| *generation) == Some(bound_gen) {
+            true
+        } else {
+            gui.unbind_url_bitmap(&format!("img://{name}"));
+            false
+        }
+    });
+    if bind_active {
+        for (name, (generation, texture)) in &targets.textures {
+            if movie.portraits_bound.get(name) != Some(generation)
+                && gui.bind_url_bitmap(&format!("img://{name}"), texture.clone())
+            {
+                movie.portraits_bound.insert(name.clone(), *generation);
+            }
+        }
+    }
 }
 
 /// The portraits' targets drawn as `PortraitRenderer::Render` (0x007F46E0) draws them: each picture the studio made,
@@ -247,8 +275,14 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
             height: picture.height,
             depth_or_array_layers: 1,
         };
-        let texture = targets.textures.entry(drawn.name.clone()).or_insert_with(|| {
-            device
+        let needs_create = targets
+            .textures
+            .get(&drawn.name)
+            .is_none_or(|(_, texture)| texture.size() != size);
+        if needs_create {
+            targets.next_generation = targets.next_generation.wrapping_add(1);
+            let generation = targets.next_generation;
+            let texture = device
                 .device
                 .create_texture(&paragon_gui::player::wgpu::TextureDescriptor {
                     label: Some("paragon portrait"),
@@ -260,11 +294,12 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
                     usage: paragon_gui::player::wgpu::TextureUsages::TEXTURE_BINDING
                         | paragon_gui::player::wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
-                })
-        });
-        if texture.size() != size {
-            continue;
+                });
+            targets.textures.insert(drawn.name.clone(), (generation, texture));
         }
+        let Some((_, texture)) = targets.textures.get(&drawn.name) else {
+            continue;
+        };
         device.queue.write_texture(
             texture.as_image_copy(),
             &picture.rgba,
@@ -319,7 +354,7 @@ pub(in crate::ui) fn quickbar_key(
 /// app's world during playback, then publishes the frame's input and image changes after the world is returned.
 pub(super) fn drive(
     world: &mut World,
-    windows: &mut QueryState<&Window, With<PrimaryWindow>>,
+    windows: &mut QueryState<&mut Window, With<PrimaryWindow>>,
     mut raw: Local<Raw>,
     mut keep: Local<Kept>,
 ) {
@@ -379,9 +414,67 @@ fn takes_input<'a>(movies: &'a mut Movies, open: &[bool], i: usize) -> Option<&'
     movie.gui.as_ref().is_some_and(Gui::is_ready).then_some(movie)
 }
 
+/// Returns the active editable text field's viewport position `(x, y)` across open ready movies,
+/// preferring the front pointer movie so hovered tooltips do not disrupt an active composition.
+fn active_ime_target(movies: &Movies, open: &[bool], front: Option<usize>) -> Option<(f64, f64)> {
+    let target_of = |i: usize| -> Option<(f64, f64)> {
+        if open.get(i) != Some(&true) {
+            return None;
+        }
+        let movie = movies.list.get(i)?;
+        if movie.hid {
+            return None;
+        }
+        movie.gui.as_ref().filter(|g| g.is_ready())?.ime_target()
+    };
+    if let Some(front) = front
+        && let Some(pos) = target_of(front)
+    {
+        return Some(pos);
+    }
+    (0..movies.list.len()).rev().find_map(target_of)
+}
+
+/// Converts a movie viewport pixel position into logical client-area window coordinates for
+/// `Window::ime_position` (`bevy_winit` forwards it as `LogicalPosition`), accounting for pillarbox
+/// offset, offscreen render scaling, and window DPI scale factor.
+fn ime_logical_position(viewport_pos: (f64, f64), view_x: u32, render_size: (u32, u32), window: &Window) -> Vec2 {
+    if render_size.0 == 0 || render_size.1 == 0 {
+        return Vec2::ZERO;
+    }
+    let rx = (viewport_pos.0 + f64::from(view_x)) as f32;
+    let ry = viewport_pos.1 as f32;
+    let width = window.width();
+    let height = window.height();
+    Vec2::new(
+        (rx * width / render_size.0 as f32).clamp(0.0, width),
+        (ry * height / render_size.1 as f32).clamp(0.0, height),
+    )
+}
+
+/// Updates `Window::ime_enabled` and `Window::ime_position` only on transitions or caret movement,
+/// avoiding per-frame Bevy `Changed<Window>` triggers and redundant winit IME calls.
+fn sync_window_ime(mut window: Mut<'_, Window>, target: Option<Vec2>) {
+    match target {
+        Some(pos) => {
+            if !window.ime_enabled {
+                window.ime_enabled = true;
+            }
+            if (window.ime_position - pos).length_squared() > 0.25 {
+                window.ime_position = pos;
+            }
+        }
+        None => {
+            if window.ime_enabled {
+                window.ime_enabled = false;
+            }
+        }
+    }
+}
+
 fn drive_movies(
     world: &mut World,
-    windows: &mut QueryState<&Window, With<PrimaryWindow>>,
+    windows: &mut QueryState<&mut Window, With<PrimaryWindow>>,
     raw: &mut Raw,
     keep: &mut Kept,
     movies: &mut Movies,
@@ -406,8 +499,8 @@ fn drive_movies(
     let render_res = world
         .get_resource::<crate::render::render_scale::RenderResolution>()
         .copied();
-    let windows = windows.query(world);
-    let Ok(window) = windows.single() else {
+    let window_query = windows.query(world);
+    let Ok(window) = window_query.single() else {
         return;
     };
     let size = render_res.map_or_else(
@@ -431,6 +524,9 @@ fn drive_movies(
         // A minimised window drives no movie: the floaty layer waits with it (floaty.rs stops at `floaty_ready`)
         // rather than gathering every frame's lists for the movie to take all at once when the window comes back (#617).
         world.resource::<SharedTree>().lock().floaty_ready = false;
+        if let Ok(window) = windows.single_mut(world) {
+            sync_window_ime(window, None);
+        }
         return;
     }
     // ResizeView uses the interface's rectangle. The data the movies observe stays the window's.
@@ -525,6 +621,33 @@ fn drive_movies(
     // Snapshot before movie callbacks can change it, retaining the string's capacity across frames.
     let illegal = &mut keep.illegal;
     illegal.clone_from(&tree.lock().illegal);
+    // Shift retained pointer indices if `sync_mod_movies` inserted any late-registered mod movies.
+    for insert_at in movies.inserted_places.drain(..) {
+        let mut drag = std::mem::take(&mut keep.pointer.drag);
+        let mut capture = keep.pointer.capture.take();
+        let stale_hits: Vec<usize> = keep
+            .pointer
+            .hits()
+            .iter()
+            .copied()
+            .filter(|&m| m >= insert_at)
+            .collect();
+        for m in stale_hits {
+            keep.pointer.forget(m);
+        }
+        for m in &mut drag {
+            if *m >= insert_at {
+                *m += 1;
+            }
+        }
+        if let Some(c) = capture.as_mut()
+            && *c >= insert_at
+        {
+            *c += 1;
+        }
+        keep.pointer.drag = drag;
+        keep.pointer.capture = capture;
+    }
     // `ScaleformManager::Update` 0x00516760: the keys go to the movie in front under the pointer as it stood at the
     // last update, then the moves (`SendMouseMoves` 0x00515680), then the movies are stepped.
     let keys_to = keep.pointer.front();
@@ -763,18 +886,14 @@ fn drive_movies(
         keep.outro_done.clear();
         keep.outro_done.resize(movie_count, false);
 
-        // Phase 1: step, initialize, lay out, and advance outro state for every open movie.
+        // Phase 1: sync portrait targets across loaded movies, then step, initialize, lay out, and advance outro state.
         for (i, movie) in movies.list.iter_mut().enumerate() {
+            // Unbind removed/resized portrait textures on every loaded movie (including hidden HUD movies),
+            // and bind active portrait targets into open movies before their step loads `img://<name>`.
+            sync_movie_portraits(movie, &keep.portraits, keep.open[i]);
             let Some(gui) = movie.gui.as_mut().filter(|_| keep.open[i]) else {
                 continue;
             };
-            // The portraits' targets, given the movie before its step loads any of them (the image resource a movie
-            // finds by `img://<name>` is the target of that name).
-            for (name, texture) in &keep.portraits.textures {
-                if movie.portraits_bound.insert(name.clone()) {
-                    gui.bind_url_bitmap(&format!("img://{name}"), texture.clone());
-                }
-            }
             // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the
             // loading movies are stepped and given their tokens.
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
@@ -979,6 +1098,15 @@ fn drive_movies(
     };
     drop(lending);
     ime_messages.clear();
+    let ime_target = if stepped {
+        active_ime_target(movies, &keep.open, keep.pointer.front())
+    } else {
+        None
+    };
+    if let Ok(window) = windows.single_mut(world) {
+        let logical = ime_target.map(|pos| ime_logical_position(pos, view_x, size, &window));
+        sync_window_ime(window, logical);
+    }
     world.resource_mut::<GuiTaken>().set_if_neq(taken);
     sync_movie_textures(world, movies, &shared, view, loading_task, loading_cover);
     if stepped {
@@ -1303,5 +1431,295 @@ mod tests {
         movies.list[0].started = true;
         super::updates::deliver_callbacks(&tree, &mut movies, &mut scratch, &mut pointer, (0, 0));
         assert!(waiting(&tree).is_empty());
+    }
+
+    #[test]
+    fn sync_movie_portraits_unbinds_removed_and_replaced_targets_even_when_hidden() {
+        use super::{PortraitTargets, sync_movie_portraits};
+        use crate::ui::gui::movies::Movie;
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        let make_tex = |side: u32| {
+            device
+                .device
+                .create_texture(&paragon_gui::player::wgpu::TextureDescriptor {
+                    label: Some("test portrait"),
+                    size: paragon_gui::player::wgpu::Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: paragon_gui::player::wgpu::TextureDimension::D2,
+                    format: paragon_gui::player::wgpu::TextureFormat::Rgba8Unorm,
+                    usage: paragon_gui::player::wgpu::TextureUsages::TEXTURE_BINDING
+                        | paragon_gui::player::wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+        };
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let mut nodes = bevy::prelude::World::new();
+        let mut movie = Movie {
+            name: "portraits".into(),
+            node: nodes.spawn_empty().id(),
+            image: None,
+            gui: Some(
+                paragon_gui::player::Gui::on_device(
+                    device.clone(),
+                    &swf,
+                    "portraits",
+                    (32, 32),
+                    Box::new(|_| None),
+                    None,
+                    &[],
+                    (shared.0.layers.clone(), 0),
+                )
+                .unwrap(),
+            ),
+            size: (32, 32),
+            scale: 1.0,
+            own: (32, 32),
+            elapsed: 0.0,
+            time_scale: std::sync::Arc::new(std::sync::Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            started: false,
+            double: [false; 3],
+            held: [false; 3],
+            picture_bound: false,
+            portraits_bound: Default::default(),
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: false,
+            last_hit: None,
+            mod_movie: None,
+        };
+        let mut targets = PortraitTargets::default();
+        targets.textures.insert("portrait_a0".into(), (1, make_tex(64)));
+        sync_movie_portraits(&mut movie, &targets, true);
+        assert_eq!(movie.portraits_bound.get("portrait_a0"), Some(&1));
+
+        // Simulate window resize dropping portrait_a0 and adding portrait_a4 while movie is hidden.
+        targets.textures.remove("portrait_a0");
+        targets.textures.insert("portrait_a4".into(), (2, make_tex(128)));
+        sync_movie_portraits(&mut movie, &targets, false);
+        assert!(
+            !movie.portraits_bound.contains_key("portrait_a0"),
+            "removed portrait must unbind immediately even on a hidden movie"
+        );
+        assert!(
+            !movie.portraits_bound.contains_key("portrait_a4"),
+            "hidden movie does not bind new portraits until open"
+        );
+
+        // Opening the movie binds the new resized portrait and rebinds if its generation changes.
+        sync_movie_portraits(&mut movie, &targets, true);
+        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&2));
+        targets.textures.insert("portrait_a4".into(), (3, make_tex(192)));
+        sync_movie_portraits(&mut movie, &targets, true);
+        assert_eq!(movie.portraits_bound.get("portrait_a4"), Some(&3));
+    }
+
+    #[test]
+    fn ime_logical_position_maps_pillarbox_render_scale_and_hidpi() {
+        use bevy::prelude::{Vec2, Window};
+        use bevy::window::WindowResolution;
+
+        // 2560x1080 ultrawide at 1x scale, dialog pillarboxed at x=320.
+        let win_uw = Window {
+            resolution: WindowResolution::new(2560, 1080),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::ime_logical_position((100.0, 80.0), 320, (2560, 1080), &win_uw),
+            Vec2::new(420.0, 80.0)
+        );
+
+        // 3840x2160 HiDPI (2x -> logical 1920x1080) rendered natively at 3840x2160.
+        let mut res_hidpi = WindowResolution::new(3840, 2160);
+        res_hidpi.set_scale_factor_override(Some(2.0));
+        let win_hidpi = Window {
+            resolution: res_hidpi,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::ime_logical_position((200.0, 160.0), 0, (3840, 2160), &win_hidpi),
+            Vec2::new(100.0, 80.0)
+        );
+
+        // Same 3840x2160 HiDPI window with HD offscreen render scale (1920x1080): 1:1 with logical window coords.
+        assert_eq!(
+            super::ime_logical_position((200.0, 160.0), 0, (1920, 1080), &win_hidpi),
+            Vec2::new(200.0, 160.0)
+        );
+    }
+
+    #[test]
+    fn sync_window_ime_toggles_and_updates_without_spurious_change_detection() {
+        use bevy::prelude::{DetectChanges, Vec2, Window, World};
+
+        let mut world = World::new();
+        let entity = world.spawn(Window::default()).id();
+        world.clear_trackers();
+
+        // Staying disabled does not mark Window changed.
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), None);
+        assert!(!world.get::<Window>(entity).unwrap().ime_enabled);
+        assert!(!world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+
+        // Enabling IME sets ime_enabled and ime_position and marks Window changed once.
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), Some(Vec2::new(120.0, 240.0)));
+        assert!(world.get::<Window>(entity).unwrap().ime_enabled);
+        assert_eq!(
+            world.get::<Window>(entity).unwrap().ime_position,
+            Vec2::new(120.0, 240.0)
+        );
+        assert!(world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+
+        // Repeating the same (or sub-half-pixel jittered) position does not trigger Window change detection.
+        world.clear_trackers();
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), Some(Vec2::new(120.2, 240.1)));
+        assert!(!world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+
+        // Caret movement updates ime_position.
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), Some(Vec2::new(140.0, 240.0)));
+        assert_eq!(
+            world.get::<Window>(entity).unwrap().ime_position,
+            Vec2::new(140.0, 240.0)
+        );
+        assert!(world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+
+        // Clearing focus turns IME off; staying off triggers no further changes.
+        world.clear_trackers();
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), None);
+        assert!(!world.get::<Window>(entity).unwrap().ime_enabled);
+        assert!(world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+
+        world.clear_trackers();
+        super::sync_window_ime(world.get_mut::<Window>(entity).unwrap(), None);
+        assert!(!world.entity(entity).get_ref::<Window>().unwrap().is_changed());
+    }
+
+    #[test]
+    fn active_ime_target_syncs_window_for_open_focused_movie_and_clears_on_blur_or_close() {
+        use crate::ui::gui::movies::{Movie, Movies};
+        use bevy::prelude::{Window, World};
+        use bevy::window::WindowResolution;
+        use paragon_gui::player::{ExternalValue, Gui};
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 400, 300);
+        let mut world = World::new();
+        let win_entity = world
+            .spawn(Window {
+                resolution: WindowResolution::new(400, 300),
+                ..Default::default()
+            })
+            .id();
+        let mut gui = Gui::on_device(
+            device,
+            &swf,
+            "ime_sync",
+            (400, 300),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
+        assert!(gui.is_ready());
+        gui.invoke(
+            "_root",
+            "createTextField",
+            &[
+                ExternalValue::String("name".into()),
+                ExternalValue::Number(1.0),
+                ExternalValue::Number(80.0),
+                ExternalValue::Number(40.0),
+                ExternalValue::Number(160.0),
+                ExternalValue::Number(24.0),
+            ],
+        );
+        gui.set_variable("_root.name.type", ExternalValue::String("input".into()));
+
+        let mut movies = Movies::default();
+        movies.list.push(Movie {
+            name: "chargen".into(),
+            node: world.spawn_empty().id(),
+            image: None,
+            gui: Some(gui),
+            size: (400, 300),
+            scale: 1.0,
+            own: (400, 300),
+            elapsed: 0.0,
+            time_scale: std::sync::Arc::new(std::sync::Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            started: true,
+            double: [false; 3],
+            held: [false; 3],
+            picture_bound: false,
+            portraits_bound: Default::default(),
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: false,
+            last_hit: None,
+            mod_movie: None,
+        });
+
+        let sync = |world: &mut World, movies: &Movies, open: &[bool], front: Option<usize>| {
+            let target = super::active_ime_target(movies, open, front);
+            let window = world.get_mut::<Window>(win_entity).unwrap();
+            let logical = target.map(|pos| super::ime_logical_position(pos, 0, (400, 300), &window));
+            super::sync_window_ime(window, logical);
+        };
+
+        // Unfocused input field keeps IME disabled.
+        sync(&mut world, &movies, &[true], Some(0));
+        assert!(!world.get::<Window>(win_entity).unwrap().ime_enabled);
+
+        // Focusing the editable input field enables IME and positions the candidate box.
+        movies.list[0].gui.as_mut().unwrap().invoke(
+            "Selection",
+            "setFocus",
+            &[ExternalValue::String("_root.name".into())],
+        );
+        sync(&mut world, &movies, &[true], Some(0));
+        assert!(world.get::<Window>(win_entity).unwrap().ime_enabled);
+        let pos = world.get::<Window>(win_entity).unwrap().ime_position;
+        assert!(pos.x > 0.0 && pos.y > 0.0, "unexpected IME position {pos:?}");
+
+        // Closing the movie (open = false) turns IME off immediately.
+        sync(&mut world, &movies, &[false], None);
+        assert!(!world.get::<Window>(win_entity).unwrap().ime_enabled);
+
+        // Reopening restores IME; blurring focus turns IME off again.
+        sync(&mut world, &movies, &[true], Some(0));
+        assert!(world.get::<Window>(win_entity).unwrap().ime_enabled);
+        movies.list[0]
+            .gui
+            .as_mut()
+            .unwrap()
+            .invoke("Selection", "setFocus", &[ExternalValue::Null]);
+        sync(&mut world, &movies, &[true], Some(0));
+        assert!(!world.get::<Window>(win_entity).unwrap().ime_enabled);
     }
 }

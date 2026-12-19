@@ -388,7 +388,7 @@ fn check_live_picture(device: &Device, requested: &'static str) {
     const SIDE: u32 = 146;
     let files: Files = Box::new(move |url| {
         (url == requested).then(|| {
-            crate::smooth::image_as_swf(
+            Arc::from(crate::smooth::image_as_swf(
                 &paragon_assets::atlas::Image {
                     width: 2,
                     height: 2,
@@ -396,7 +396,7 @@ fn check_live_picture(device: &Device, requested: &'static str) {
                 },
                 SIDE,
                 SIDE,
-            )
+            ))
         })
     });
     let mut g = Gui::on_device(
@@ -613,11 +613,11 @@ fn html_img_tag_renders_scaleform_img_url_in_text_field() {
     let (device, _drawing) = device();
     let files: Files = Box::new(|url| {
         (url == "img://coin.dds").then(|| {
-            crate::gfx::encode_png_uncompressed(&paragon_assets::atlas::Image {
+            Arc::from(crate::gfx::encode_png_uncompressed(&paragon_assets::atlas::Image {
                 width: 8,
                 height: 8,
                 rgba: [0xFF, 0, 0, 0xFF].repeat(64),
-            })
+            }))
         })
     });
     let mut g = Gui::on_device(
@@ -652,4 +652,120 @@ fn html_img_tag_renders_scaleform_img_url_in_text_field() {
     g.tick(33.0);
     // Inside the 40x40 red icon (after TextField's 2px gutter), pixels must be red, not the white background.
     assert_eq!(drawn(&device, &mut g, (20, 20)), [0xFF, 0, 0, 0xFF]);
+}
+
+/// `Gui::unbind_url_bitmap` removes both the bare `img://<name>` binding and its `.dds` alias from Ruffle's
+/// library so stale portrait GPU textures drop cleanly on resize and later loads resolve from `Files` again.
+#[test]
+fn unbind_url_bitmap_clears_bare_and_dds_aliases_and_releases_texture_binding() {
+    let (device, _drawing) = device();
+    let files: Files = Box::new(|url| {
+        (url == "img://portrait_a0.dds?Width=64&Height=64").then(|| {
+            Arc::from(crate::smooth::image_as_swf(
+                &paragon_assets::atlas::Image {
+                    width: 2,
+                    height: 2,
+                    rgba: [0, 0xFF, 0, 0xFF].repeat(4),
+                },
+                64,
+                64,
+            ))
+        })
+    });
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "unbind_test",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.tick(0.0);
+
+    let target = solid(&device, [0xFF, 0, 0, 0xFF]);
+    assert!(g.bind_url_bitmap("img://portrait_a0", target));
+    let has_mapping = |gui: &mut Gui, url: &str| {
+        gui.with_player(|p| p.mutate_with_update_context(|ctx| ctx.library.url_bitmap(url).is_some()))
+    };
+    assert!(has_mapping(&mut g, "img://portrait_a0"));
+    assert!(has_mapping(&mut g, "img://portrait_a0.dds"));
+
+    assert!(g.unbind_url_bitmap("img://portrait_a0"));
+    assert!(!has_mapping(&mut g, "img://portrait_a0"));
+    assert!(!has_mapping(&mut g, "img://portrait_a0.dds"));
+    assert!(!g.unbind_url_bitmap("img://portrait_a0"));
+
+    // After unbinding, loading the URL uses the Files payload (green) instead of the unbound red target.
+    g.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[ExternalValue::String("c".into()), ExternalValue::Number(5.0)],
+    );
+    g.invoke(
+        "_root.c",
+        "loadMovie",
+        &[ExternalValue::String("img://portrait_a0.dds?Width=64&Height=64".into())],
+    );
+    for _ in 0..3 {
+        g.tick(33.0);
+    }
+    assert_eq!(drawn(&device, &mut g, (10, 10)), [0, 0xFF, 0, 0xFF]);
+}
+
+/// HTML `<img>` uses `Gui::set_html_images` direct decoded RGBA pixels without calling `Files` or PNG encoding.
+#[test]
+fn html_img_uses_direct_rgba_provider_without_calling_files() {
+    let (device, _drawing) = device();
+    let files_called = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let files_called_clone = files_called.clone();
+    let files: Files = Box::new(move |_| {
+        files_called_clone.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        None
+    });
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "html_direct_rgba",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.set_html_images(Box::new(|url| {
+        (url == "img://gem.dds?Width=40&Height=40").then(|| paragon_assets::atlas::Image {
+            width: 8,
+            height: 8,
+            rgba: [0, 0, 0xFF, 0xFF].repeat(64),
+        })
+    }));
+    g.tick(0.0);
+    g.invoke(
+        "_root",
+        "createTextField",
+        &[
+            ExternalValue::String("tf".into()),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(120.0),
+            ExternalValue::Number(80.0),
+        ],
+    );
+    g.set_variable("_root.tf.html", ExternalValue::Bool(true));
+    g.set_variable(
+        "_root.tf.htmlText",
+        ExternalValue::String(r#"<img src="img://gem.dds?Width=40&Height=40" width="40" height="40">"#.into()),
+    );
+    g.tick(33.0);
+    assert_eq!(drawn(&device, &mut g, (20, 20)), [0, 0, 0xFF, 0xFF]);
+    assert_eq!(
+        files_called.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "direct RGBA HTML image loader must bypass Files/PNG round-trip"
+    );
 }
