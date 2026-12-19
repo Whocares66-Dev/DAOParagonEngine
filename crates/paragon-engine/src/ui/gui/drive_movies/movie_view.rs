@@ -110,10 +110,14 @@ impl CreateView<'_> {
                         return crate::ui::profile_gallery::picture(&trimmed[5..]).map(Arc::from);
                     }
                     debug!("gui: {url}");
+                    // Wrap every `img://` load in a bilinear-smoothed SWF (`is_smoothed: true`) so Ruffle uses
+                    // linear filtering like Scaleform GFx rather than its raw-PNG `Bitmap(smoothing = false)` path.
                     if let Some(sf) = &files_scaleform
                         && let Some(img) = sf.resolve_image(&trimmed)
                     {
-                        return Some(Arc::from(gfx::encode_png_uncompressed(&img)));
+                        return Some(Arc::from(paragon_gui::smooth::image_as_swf(
+                            &img, img.width, img.height,
+                        )));
                     }
                     let portrait_stage = (
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
@@ -123,10 +127,8 @@ impl CreateView<'_> {
                         .borrow_mut()
                         .picture_for_stage(&trimmed, Some(portrait_stage))
                         .map(|(p, stage)| {
-                            Arc::from(match stage {
-                                Some((w, h)) => paragon_gui::smooth::image_as_swf(&p, w, h),
-                                None => gfx::encode_png_uncompressed(&p),
-                            })
+                            let (w, h) = stage.unwrap_or((p.width, p.height));
+                            Arc::from(paragon_gui::smooth::image_as_swf(&p, w, h))
                         });
                 }
                 let file = url.rsplit('/').next().unwrap_or("");

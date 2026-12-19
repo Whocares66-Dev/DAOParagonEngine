@@ -128,6 +128,103 @@ fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
 
+struct ParsedImport<'a> {
+    url: &'a [u8],
+    count: u16,
+    entries: &'a [u8],
+}
+
+struct MergedImport {
+    code: u16,
+    url: Vec<u8>,
+    count: u16,
+    entries: Vec<u8>,
+    tag_count: usize,
+}
+
+impl MergedImport {
+    fn payload(&self) -> Vec<u8> {
+        let extra = if self.code == 71 { 5 } else { 3 };
+        let mut buf = Vec::with_capacity(self.url.len() + extra + self.entries.len());
+        buf.extend_from_slice(&self.url);
+        buf.push(0);
+        if self.code == 71 {
+            buf.extend_from_slice(&[1, 0]);
+        }
+        buf.extend_from_slice(&self.count.to_le_bytes());
+        buf.extend_from_slice(&self.entries);
+        buf
+    }
+}
+
+/// Parses an SWF `ImportAssets` (57) or `ImportAssets2` (71) tag payload, validating that `count` `(u16, cstr)`
+/// entries fit cleanly inside `payload`.
+fn parse_import_assets(code: u16, payload: &[u8]) -> Option<ParsedImport<'_>> {
+    let nul = payload.iter().position(|&b| b == 0)?;
+    let url = &payload[..nul];
+    let mut rest = &payload[nul + 1..];
+    if code == 71 {
+        rest = rest.get(2..)?;
+    }
+    let count = u16_at(rest, 0)?;
+    let entries = &rest[2..];
+    let mut pos: usize = 0;
+    for _ in 0..count {
+        pos = pos.checked_add(2)?;
+        let end = entries.get(pos..)?.iter().position(|&b| b == 0)?;
+        pos += end + 1;
+    }
+    (pos == entries.len()).then_some(ParsedImport { url, count, entries })
+}
+
+/// Scans `tags` for `ImportAssets` (57) / `ImportAssets2` (71) tags sharing a URL (ASCII case-insensitive) and
+/// returns the coalesced tag for each URL that appears more than once, wrapped in `Option` so emission emits once at
+/// the first occurrence and drops subsequent duplicates.
+fn collect_duplicate_imports(tags: &[u8]) -> std::collections::HashMap<Vec<u8>, Option<MergedImport>> {
+    let mut groups: std::collections::HashMap<Vec<u8>, MergedImport> = std::collections::HashMap::new();
+    let mut at = 0;
+    while at < tags.len() {
+        let Some(tag) = read_tag(&tags[at..]) else {
+            break;
+        };
+        if matches!(tag.code, 57 | 71)
+            && let Some(parsed) = parse_import_assets(tag.code, tag.payload)
+        {
+            let key = parsed.url.to_ascii_lowercase();
+            match groups.entry(key) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(MergedImport {
+                        code: tag.code,
+                        url: parsed.url.to_vec(),
+                        count: parsed.count,
+                        entries: parsed.entries.to_vec(),
+                        tag_count: 1,
+                    });
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    let group = slot.get_mut();
+                    if let Some(total) = group.count.checked_add(parsed.count) {
+                        if tag.code == 71 {
+                            group.code = 71;
+                        }
+                        group.count = total;
+                        group.entries.extend_from_slice(parsed.entries);
+                        group.tag_count += 1;
+                    }
+                }
+            }
+        }
+        at += tag.raw.len();
+        if tag.code == 0 {
+            break;
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(k, v)| (v.tag_count > 1).then_some((k, Some(v))))
+        .collect()
+}
+
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
@@ -185,6 +282,10 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     }
     let mut at = rect + 4;
     let mut out = body.get(..at).ok_or("cut frame rate or count")?.to_vec();
+    // Coalesce multiple `ImportAssets` / `ImportAssets2` tags referencing the same URL (37 vanilla DAO `.gfx` movies
+    // emit separate `gfxfontlib.swf` tags for `$TitleFont` and `$BodyFont`) into one tag at the first import's slot.
+    // Otherwise Ruffle loads the imported library twice and re-registers every earlier import ID with a collision.
+    let mut merged_imports = collect_duplicate_imports(&body[at..]);
     // The gradient images, (the gradient's index among the movie's gradient fills, its picture's character id, its
     // side), and whether the exporter flagged them as the gradients' pictures.
     let mut gradient_images: Vec<(u16, u16, u16)> = Vec::new();
@@ -288,6 +389,20 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                         }
                     }
                     None => report.missing.push(name),
+                }
+            }
+            57 | 71 if !merged_imports.is_empty() => {
+                if let Some(parsed) = parse_import_assets(tag.code, tag.payload) {
+                    let key = parsed.url.to_ascii_lowercase();
+                    if let Some(slot) = merged_imports.get_mut(&key) {
+                        if let Some(merged) = slot.take() {
+                            push_tag(&mut out, merged.code, &merged.payload());
+                        }
+                    } else {
+                        out.extend_from_slice(tag.raw);
+                    }
+                } else {
+                    out.extend_from_slice(tag.raw);
                 }
             }
             code @ 1000..=1100 => match report.dropped.iter_mut().find(|(c, _)| *c == code) {
@@ -515,5 +630,77 @@ mod tests {
             assert!(encode_png(&empty).is_empty(), "{width}x{height}");
             assert!(encode_png_uncompressed(&empty).is_empty(), "{width}x{height}");
         }
+    }
+
+    #[test]
+    fn convert_coalesces_duplicate_url_import_assets_tags() {
+        fn import2(url: &str, entries: &[(u16, &str)]) -> Vec<u8> {
+            let mut p = Vec::new();
+            p.extend_from_slice(url.as_bytes());
+            p.push(0);
+            p.extend_from_slice(&[1, 0]);
+            p.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            for &(id, name) in entries {
+                p.extend_from_slice(&id.to_le_bytes());
+                p.extend_from_slice(name.as_bytes());
+                p.push(0);
+            }
+            p
+        }
+
+        let mut body = vec![0u8, 0, 30, 1, 0]; // empty RECT (1 byte), fps 30, 1 frame
+        push_tag(&mut body, 71, &import2("gfxfontlib.swf", &[(6, "$BodyFont")]));
+        push_tag(&mut body, 9, &[0, 0, 0]); // SetBackgroundColor between the two imports
+        push_tag(&mut body, 71, &import2("other.swf", &[(99, "OtherSym")]));
+        push_tag(&mut body, 71, &import2("GFXFontLib.swf", &[(16, "$TitleFont")]));
+        push_tag(&mut body, 1, &[]); // ShowFrame
+        push_tag(&mut body, 0, &[]); // End
+
+        let mut gfx = Vec::with_capacity(body.len() + 8);
+        gfx.extend_from_slice(b"GFX");
+        gfx.push(8);
+        gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        gfx.extend_from_slice(&body);
+
+        let (swf, _) = to_swf(&gfx, &mut |_| None).expect("to_swf");
+        let mut at = 8 + 1 + 4;
+        let mut codes = Vec::new();
+        let mut imports = Vec::new();
+        while at < swf.len() {
+            let tag = read_tag(&swf[at..]).expect("tag");
+            codes.push(tag.code);
+            if tag.code == 71 {
+                let parsed = parse_import_assets(tag.code, tag.payload).expect("import2");
+                let mut entries = Vec::new();
+                let mut pos: usize = 0;
+                for _ in 0..parsed.count {
+                    let id = u16_at(parsed.entries, pos).unwrap();
+                    pos += 2;
+                    let end = parsed.entries[pos..].iter().position(|&b| b == 0).unwrap();
+                    entries.push((
+                        id,
+                        std::str::from_utf8(&parsed.entries[pos..pos + end]).unwrap().to_owned(),
+                    ));
+                    pos += end + 1;
+                }
+                imports.push((std::str::from_utf8(parsed.url).unwrap().to_owned(), entries));
+            }
+            at += tag.raw.len();
+            if tag.code == 0 {
+                break;
+            }
+        }
+        // Merged tag stays at first import's position; second duplicate is removed; distinct URL stays untouched.
+        assert_eq!(codes, [71, 9, 71, 1, 0]);
+        assert_eq!(
+            imports,
+            [
+                (
+                    "gfxfontlib.swf".to_owned(),
+                    vec![(6, "$BodyFont".to_owned()), (16, "$TitleFont".to_owned())],
+                ),
+                ("other.swf".to_owned(), vec![(99, "OtherSym".to_owned())]),
+            ]
+        );
     }
 }

@@ -244,13 +244,13 @@ impl Atlases {
         })
     }
 
-    /// Resolves `img://<name>` for a Flash movie without downscaling hi-res images down to logical stage pixels.
+    /// Resolves `img://<name>` for a Flash movie without CPU-resampling images down or up to logical stage pixels.
     ///
-    /// When the resolved picture has higher resolution than its logical stage size (from `?Width=<w>&Height=<h>` or
+    /// When a logical stage size differs from the image's native dimensions (from `?Width=<w>&Height=<h>` or
     /// `registered_stage_size` for host-registered portraits), returns `(picture, Some((stage_w, stage_h)))` so the
-    /// caller can wrap the full-resolution bitmap in a stage-sized SWF instead of discarding pixels before UI scaling.
-    /// Registered targets also need the SWF at equal or larger stage sizes. Only the SWF bitmap definition binds
-    /// to the live texture in Ruffle. A plain PNG would keep the first frame.
+    /// caller can wrap the original texels in a stage-sized bilinear-smoothed SWF and let the GPU sample once instead
+    /// of discarding pixels or double-filtering. Registered targets also need the SWF at equal stage sizes because
+    /// only a SWF bitmap definition binds to the live texture in Ruffle.
     pub fn picture_for_stage(
         &mut self,
         name: &str,
@@ -260,11 +260,8 @@ impl Atlases {
         let wanted = resolved_query_size(name, &picture);
         let stage = wanted.or(if from_registered { registered_stage_size } else { None });
         match stage {
-            Some((w, h)) if w > 0 && h > 0 && (from_registered || picture.width > w || picture.height > h) => {
+            Some((w, h)) if w > 0 && h > 0 && (from_registered || (w, h) != (picture.width, picture.height)) => {
                 Some((picture, Some((w, h))))
-            }
-            Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => {
-                Some((picture.scaled(w, h), None))
             }
             _ => Some((picture, None)),
         }
@@ -777,6 +774,13 @@ mod tests {
             .expect("stage downscale width");
         assert_eq!((img.width, img.height), (8, 4));
         assert_eq!(stage, Some((4, 4)));
+
+        // Upscaled stage queries also keep original texels so the GPU bilinear-samples once instead of double-filtering.
+        let (img, stage) = atlases
+            .picture_for_stage("rect.dds?Width=16&Height=8", None)
+            .expect("stage upscale");
+        assert_eq!((img.width, img.height), (8, 4));
+        assert_eq!(stage, Some((16, 8)));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
