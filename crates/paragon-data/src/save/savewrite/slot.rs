@@ -451,14 +451,21 @@ pub fn execute_slot_write(prepared: PreparedSlotWrite) -> Result<Made, String> {
     verify(&save, &written.bytes, &met)?;
     // Build the full slot contents (including any mod co-save sidecar) inside a private per-writer directory under
     // `<saves>/.staging/` — completely outside the catalog namespace and never colliding with concurrent writers.
+    // Creating `.staging` and reserving our subdirectory under `saves_lock` prevents another writer's post-commit
+    // `remove_dir(&staging_root)` from removing `.staging` between `create_dir_all`, `real_dir`, and `create_dir`.
     let staging_root = saves.join(STAGING_DIR);
-    std::fs::create_dir_all(&staging_root).map_err(|e| format!("{}: {e}", staging_root.display()))?;
-    if !real_dir(&staging_root) {
-        return Err(format!("{} is not a private staging directory", staging_root.display()));
-    }
-    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let staging = staging_root.join(format!("{STAGE_PREFIX}{}-{seq}", std::process::id()));
-    std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    let staging = {
+        let lock = saves_lock(&saves);
+        let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::fs::create_dir_all(&staging_root).map_err(|e| format!("{}: {e}", staging_root.display()))?;
+        if !real_dir(&staging_root) {
+            return Err(format!("{} is not a private staging directory", staging_root.display()));
+        }
+        let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let staging = staging_root.join(format!("{STAGE_PREFIX}{}-{seq}", std::process::id()));
+        std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+        staging
+    };
     // The save's name with what a file name cannot hold dropped (`SaveGame::Write` 0x00646377), `savegame` for an
     // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name. In
     // a characters folder of Paragon's own, the files and the hero's picture are `SaveGame::Write`'s, the folder the
@@ -525,6 +532,8 @@ pub fn execute_slot_write(prepared: PreparedSlotWrite) -> Result<Made, String> {
         Ok(())
     })();
     if let Err(e) = staged {
+        let lock = saves_lock(&saves);
+        let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_dir(&staging_root);
         return Err(e);

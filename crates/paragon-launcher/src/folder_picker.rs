@@ -132,7 +132,7 @@ fn pick_folder_blocking(initial_dir: Option<&std::path::Path>) -> Option<PathBuf
 }
 
 fn parse_picked_path(stdout: &str) -> Option<PathBuf> {
-    let trimmed = stdout.trim();
+    let trimmed = stdout.trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -158,6 +158,10 @@ mod tests {
         assert_eq!(
             parse_picked_path("  C:\\Games\\Dragon Age — Édition\\日本語\r\n"),
             Some(PathBuf::from("C:\\Games\\Dragon Age — Édition\\日本語"))
+        );
+        assert_eq!(
+            parse_picked_path("\u{feff}C:\\Games\\DAO\r\n"),
+            Some(PathBuf::from("C:\\Games\\DAO"))
         );
     }
 }
