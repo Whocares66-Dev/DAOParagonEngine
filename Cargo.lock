@@ -306,6 +306,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 [[package]]
 name = "asc"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "anyhow",
 ]
@@ -2111,6 +2112,7 @@ dependencies = [
 [[package]]
 name = "build_playerglobal"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "asc",
  "clap",
@@ -3056,6 +3058,7 @@ dependencies = [
 [[package]]
 name = "flv-rs"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror 2.0.21",
@@ -4492,6 +4495,7 @@ dependencies = [
 [[package]]
 name = "naga-agal"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "bitflags 2.13.2",
  "naga",
@@ -4502,6 +4506,7 @@ dependencies = [
 [[package]]
 name = "naga-pixelbender"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "anyhow",
  "naga",
@@ -5489,6 +5494,7 @@ dependencies = [
 [[package]]
 name = "pixel_bender"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "byteorder",
  "num-derive",
@@ -5865,6 +5871,7 @@ dependencies = [
 [[package]]
 name = "ruffle_common"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "fnv",
  "gc-arena",
@@ -5882,6 +5889,7 @@ dependencies = [
 [[package]]
 name = "ruffle_core"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -5940,6 +5948,7 @@ dependencies = [
 [[package]]
 name = "ruffle_macros"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5949,6 +5958,7 @@ dependencies = [
 [[package]]
 name = "ruffle_render"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "byteorder",
  "enum-map",
@@ -5976,6 +5986,7 @@ dependencies = [
 [[package]]
 name = "ruffle_render_wgpu"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "bytemuck",
  "enum-map",
@@ -5999,6 +6010,7 @@ dependencies = [
 [[package]]
 name = "ruffle_video"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "ruffle_render",
  "slotmap",
@@ -6009,6 +6021,7 @@ dependencies = [
 [[package]]
 name = "ruffle_wstr"
 version = "0.8.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 
 [[package]]
 name = "rustc-hash"
@@ -6429,6 +6442,7 @@ dependencies = [
 [[package]]
 name = "swf"
 version = "0.5.0"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=84fe283dd09bad0d98be31a79de7ef05fb7017ed#84fe283dd09bad0d98be31a79de7ef05fb7017ed"
 dependencies = [
  "bitflags 2.13.2",
  "bitter",
