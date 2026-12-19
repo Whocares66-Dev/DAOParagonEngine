@@ -165,14 +165,22 @@ fn vectors_of<'a>(node: &'a mut morph::Node, name: &str, count: usize) -> &'a mu
     values
 }
 
+/// Upper bound on a material vector or component index: Direct3D 9 shader constant arrays are at most 256 four-float
+/// registers (shipped presets use indices 0..=23), so an out-of-range index is ignored instead of resizing to gigabytes.
+const MAX_PRESET_INDEX: usize = 256;
+
 fn materials_of(preset: &Preset, head: &mut morph::Morph) {
     for vector in &preset.vectors {
-        if let Ok(at) = usize::try_from(vector.index) {
+        if let Ok(at) = usize::try_from(vector.index)
+            && at < MAX_PRESET_INDEX
+        {
             vectors_of(node_named(head, &vector.node), &vector.parameter, at + 1)[at] = vector.value;
         }
     }
     for value in &preset.values {
-        if let Ok(at) = usize::try_from(value.index) {
+        if let Ok(at) = usize::try_from(value.index)
+            && at < MAX_PRESET_INDEX
+        {
             vectors_of(node_named(head, &value.node), &value.parameter, (at / 4) + 1)[at / 4][at % 4] = value.value;
         }
     }
@@ -203,4 +211,66 @@ pub fn compose_head(preset: &Preset, mut mesh_of: impl FnMut(&str) -> Option<Mes
     }
     materials_of(preset, &mut head);
     head
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::head_preset::{MaterialValue, MaterialVector};
+
+    #[test]
+    fn out_of_range_material_indices_are_ignored_without_allocating() {
+        let preset = Preset {
+            name: "crafted".to_owned(),
+            vectors: vec![
+                MaterialVector {
+                    node: "FaceM1".to_owned(),
+                    parameter: "mml_vTintMaskColours".to_owned(),
+                    index: i32::MAX,
+                    value: [1.0; 4],
+                },
+                MaterialVector {
+                    node: "FaceM1".to_owned(),
+                    parameter: "mml_vTintMaskColours".to_owned(),
+                    index: MAX_PRESET_INDEX as i32,
+                    value: [2.0; 4],
+                },
+                MaterialVector {
+                    node: "FaceM1".to_owned(),
+                    parameter: "mml_vTintMaskColours".to_owned(),
+                    index: i32::MIN,
+                    value: [3.0; 4],
+                },
+            ],
+            values: vec![
+                MaterialValue {
+                    node: "FaceM1".to_owned(),
+                    parameter: "g_vFacialHairWeights".to_owned(),
+                    index: i32::MAX,
+                    value: 1.0,
+                },
+                MaterialValue {
+                    node: "FaceM1".to_owned(),
+                    parameter: "g_vFacialHairWeights".to_owned(),
+                    index: MAX_PRESET_INDEX as i32,
+                    value: 2.0,
+                },
+                MaterialValue {
+                    node: "FaceM1".to_owned(),
+                    parameter: "g_vFacialHairWeights".to_owned(),
+                    index: (MAX_PRESET_INDEX - 1) as i32,
+                    value: 0.5,
+                },
+            ],
+            ..Preset::default()
+        };
+
+        let head = compose_head(&preset, |_| None);
+        let face = &head.nodes[0];
+        assert_eq!(face.name, "FaceM1");
+        assert_eq!(face.vectors.len(), 1);
+        assert_eq!(face.vectors[0].name, "g_vFacialHairWeights");
+        assert_eq!(face.vectors[0].values.len(), MAX_PRESET_INDEX / 4);
+        assert_eq!(face.vectors[0].values[MAX_PRESET_INDEX / 4 - 1][3], 0.5);
+    }
 }

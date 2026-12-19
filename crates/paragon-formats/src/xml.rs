@@ -60,6 +60,10 @@ impl Element {
     }
 }
 
+/// How deep elements may nest. The game's XML files nest only a few levels deep; deeper nesting is rejected instead of
+/// overflowing the stack.
+const MAX_XML_DEPTH: usize = 128;
+
 /// The document's first element (`TiXmlDocument::FirstChildElement`), none where the bytes do not parse as a document
 /// (`LoadFile` false) or hold no element.
 pub fn read(bytes: &[u8]) -> Option<Element> {
@@ -78,7 +82,7 @@ pub fn read(bytes: &[u8]) -> Option<Element> {
             // Text outside every element: the document's parse stops there (`Identify` gives no node).
             break;
         }
-        if let Some(Node::Element(e)) = p.node()? {
+        if let Some(Node::Element(e)) = p.node(0)? {
             first = first.or(Some(e));
         }
     }
@@ -133,7 +137,7 @@ impl<'a> Parser<'a> {
 
     /// A node at a `<` (`TiXmlNode::Identify`, then its parse): an element, a CDATA text, or none for a comment, a
     /// declaration or another `<!`; an error where it does not parse.
-    fn node(&mut self) -> Option<Option<Node>> {
+    fn node(&mut self, depth: usize) -> Option<Option<Node>> {
         if self.eat("<?") {
             self.past("?>")?;
             Some(None)
@@ -147,7 +151,7 @@ impl<'a> Parser<'a> {
             Some(None)
         } else if self.rest()[1..].starts_with(name_start) {
             self.at += 1;
-            Some(Some(Node::Element(self.element()?)))
+            Some(Some(Node::Element(self.element(depth)?)))
         } else {
             None
         }
@@ -165,7 +169,10 @@ impl<'a> Parser<'a> {
 
     /// An element after its `<`: its name, attributes, and either `/>` or its content and its closing tag of the same
     /// name.
-    fn element(&mut self) -> Option<Element> {
+    fn element(&mut self, depth: usize) -> Option<Element> {
+        if depth >= MAX_XML_DEPTH {
+            return None;
+        }
         let mut e = Element {
             name: self.name()?,
             ..Element::default()
@@ -214,7 +221,7 @@ impl<'a> Parser<'a> {
                 return (closing == e.name && self.eat(">")).then_some(e);
             }
             if rest.starts_with('<') {
-                if let Some(node) = self.node()? {
+                if let Some(node) = self.node(depth + 1)? {
                     e.children.push(node);
                 }
             } else {
@@ -331,5 +338,22 @@ mod tests {
         assert_eq!(read(b"<a><b></a>"), None);
         assert_eq!(read(b"<a>"), None);
         assert_eq!(read(b"<a x=\"1\" x=\"2\"/>"), None);
+    }
+
+    /// Deeply nested XML is rejected cleanly instead of overflowing the stack.
+    #[test]
+    fn deeply_nested_xml_is_rejected_without_stack_overflow() {
+        let deep = format!("{}{}", "<a>".repeat(500), "</a>".repeat(500));
+        assert_eq!(read(deep.as_bytes()), None);
+        assert_eq!(read("<a>".repeat(500).as_bytes()), None);
+
+        let at_limit = format!("{}{}", "<a>".repeat(MAX_XML_DEPTH), "</a>".repeat(MAX_XML_DEPTH));
+        assert!(read(at_limit.as_bytes()).is_some());
+        let over_limit = format!(
+            "{}{}",
+            "<a>".repeat(MAX_XML_DEPTH + 1),
+            "</a>".repeat(MAX_XML_DEPTH + 1)
+        );
+        assert_eq!(read(over_limit.as_bytes()), None);
     }
 }

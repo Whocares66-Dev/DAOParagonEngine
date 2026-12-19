@@ -163,6 +163,21 @@ impl<'a> Cursor<'a> {
         }
         Ok(count)
     }
+
+    /// A counted list: the count ([`Cursor::count`]), then that many of what `read` reads.
+    pub(crate) fn list<T>(
+        &mut self,
+        each: usize,
+        what: &'static str,
+        mut read: impl FnMut(&mut Self) -> Result<T, ReadError>,
+    ) -> Result<Vec<T>, ReadError> {
+        let count = self.count(each, what)?;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            entries.push(read(self)?);
+        }
+        Ok(entries)
+    }
 }
 
 #[cfg(test)]

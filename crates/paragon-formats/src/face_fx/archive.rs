@@ -23,7 +23,7 @@ pub fn read_anim_set(bytes: &[u8]) -> Result<AnimSet, ReadError> {
     }
     let name = read_name(&mut c, &header)?;
     let second_slot = c.u32("FaceFX anim set second slot")?;
-    let groups = c.fx_list(4, "FaceFX anim set groups", |c| read_group(c, &header))?;
+    let groups = c.list(4, "FaceFX anim set groups", |c| read_group(c, &header))?;
     if c.remaining() != 0 {
         return Err(c.err("FaceFX anim set trailing bytes"));
     }
@@ -55,11 +55,11 @@ pub fn read_actor(bytes: &[u8]) -> Result<Actor, ReadError> {
     }
     let name = read_name(&mut c, &header)?;
     let second_slot = c.u32("FaceFX actor second slot")?;
-    let bones = c.fx_list(4, "FaceFX master bones", |c| read_master_bone(c, &header))?;
-    let nodes = c.fx_list(4, "FaceFX face graph nodes", |c| read_node(c, &header))?;
+    let bones = c.list(4, "FaceFX master bones", |c| read_master_bone(c, &header))?;
+    let nodes = c.list(4, "FaceFX face graph nodes", |c| read_node(c, &header))?;
     let node_index_by_name = read_node_map(&mut c, nodes.len())?;
     let default_group = read_group(&mut c, &header)?;
-    let groups = c.fx_list(4, "FaceFX actor groups", |c| read_group(c, &header))?;
+    let groups = c.list(4, "FaceFX actor groups", |c| read_group(c, &header))?;
     let (phoneme_map, phoneme_names) = read_phonemes(&mut c, &header)?;
     if c.remaining() != 0 {
         return Err(c.err("FaceFX actor trailing bytes"));
@@ -82,20 +82,6 @@ impl Cursor<'_> {
     fn fx_string(&mut self, what: &'static str) -> Result<String, ReadError> {
         let len = self.count(1, what)?;
         Ok(String::from_utf8_lossy(self.take(len, what)?).into_owned())
-    }
-
-    fn fx_list<T>(
-        &mut self,
-        each: usize,
-        what: &'static str,
-        mut read: impl FnMut(&mut Self) -> Result<T, ReadError>,
-    ) -> Result<Vec<T>, ReadError> {
-        let count = self.count(each, what)?;
-        let mut entries = Vec::with_capacity(count);
-        for _ in 0..count {
-            entries.push(read(self)?);
-        }
-        Ok(entries)
     }
 }
 
@@ -126,7 +112,7 @@ fn read_header(c: &mut Cursor<'_>) -> Result<Header, ReadError> {
             class_versions.push((name, ver));
         }
     }
-    let names = c.fx_list(4, "FaceFX name table", |c| c.fx_string("FaceFX name entry"))?;
+    let names = c.list(4, "FaceFX name table", |c| c.fx_string("FaceFX name entry"))?;
     Ok(Header {
         archive_version,
         licensee,
@@ -189,7 +175,7 @@ fn read_curve_keys(c: &mut Cursor<'_>, curves: &mut [AnimCurve], mut pool: Curso
 
 fn read_anim(c: &mut Cursor<'_>, h: &Header) -> Result<Anim, ReadError> {
     let name = read_name(c, h)?;
-    let mut curves = c.fx_list(8, "FaceFX anim curves", |c| {
+    let mut curves = c.list(8, "FaceFX anim curves", |c| {
         let node_name = read_name(c, h)?;
         let interpolation = c.u32("FaceFX curve interpolation")?;
         Ok(AnimCurve {
@@ -204,7 +190,7 @@ fn read_anim(c: &mut Cursor<'_>, h: &Header) -> Result<Anim, ReadError> {
     read_curve_keys(c, &mut curves, Cursor::new(pool))?;
     let blend_in = c.f32("FaceFX anim blend_in")?;
     let blend_out = c.f32("FaceFX anim blend_out")?;
-    let bone_weights = c.fx_list(8, "FaceFX anim bone weights", |c| {
+    let bone_weights = c.list(8, "FaceFX anim bone weights", |c| {
         Ok(AnimBoneWeight {
             bone: read_name(c, h)?,
             weight: c.f32("FaceFX anim bone weight")?,
@@ -227,7 +213,7 @@ fn read_anim(c: &mut Cursor<'_>, h: &Header) -> Result<Anim, ReadError> {
 
 fn read_group(c: &mut Cursor<'_>, h: &Header) -> Result<AnimGroup, ReadError> {
     let name = read_name(c, h)?;
-    let anims = c.fx_list(4, "FaceFX group anims", |c| read_anim(c, h))?;
+    let anims = c.list(4, "FaceFX group anims", |c| read_anim(c, h))?;
     Ok(AnimGroup { name, anims })
 }
 
@@ -245,7 +231,7 @@ fn read_master_bone(c: &mut Cursor<'_>, h: &Header) -> Result<MasterBone, ReadEr
     let conjugate = c.f32s::<4>("FaceFX master bone conjugate")?;
     let unknown_index = c.u32("FaceFX master bone unknown_index")?;
     let unknown_float = c.f32("FaceFX master bone unknown_float")?;
-    let poses = c.fx_list(4 + 4 + 40, "FaceFX master bone poses", |c| {
+    let poses = c.list(4 + 4 + 40, "FaceFX master bone poses", |c| {
         Ok(BonePose {
             node_index: c.u32("FaceFX bone pose node_index")?,
             pose: read_bone(c, h)?,
@@ -265,7 +251,7 @@ fn read_user_property(c: &mut Cursor<'_>, h: &Header) -> Result<FaceGraphUserPro
     let a = c.u32("FaceFX user property a")?;
     let b = c.u32("FaceFX user property b")?;
     let c_val = c.f32("FaceFX user property c")?;
-    let strings = c.fx_list(4, "FaceFX user property strings", |c| {
+    let strings = c.list(4, "FaceFX user property strings", |c| {
         c.fx_string("FaceFX user property string")
     })?;
     Ok(FaceGraphUserProperty {
@@ -285,17 +271,17 @@ fn read_node(c: &mut Cursor<'_>, h: &Header) -> Result<FaceGraphNode, ReadError>
     let max = c.f32("FaceFX node max")?;
     let max_reciprocal = c.f32("FaceFX node max_reciprocal")?;
     let input_operation = c.u32("FaceFX node input_operation")?;
-    let links = c.fx_list(12, "FaceFX node links", |c| {
+    let links = c.list(12, "FaceFX node links", |c| {
         let input_node = c.u32("FaceFX link input_node")?;
         let function_id = c.u32("FaceFX link function_id")?;
-        let parameters = c.fx_list(4, "FaceFX link parameters", |c| c.f32("FaceFX link parameter"))?;
+        let parameters = c.list(4, "FaceFX link parameters", |c| c.f32("FaceFX link parameter"))?;
         Ok(FaceGraphLink {
             input_node,
             function_id,
             parameters,
         })
     })?;
-    let user_properties = c.fx_list(20, "FaceFX node user properties", |c| read_user_property(c, h))?;
+    let user_properties = c.list(20, "FaceFX node user properties", |c| read_user_property(c, h))?;
     Ok(FaceGraphNode {
         kind,
         name,
@@ -332,13 +318,13 @@ fn read_node_map(c: &mut Cursor<'_>, node_count: usize) -> Result<Vec<(String, u
 }
 
 fn read_phonemes(c: &mut Cursor<'_>, h: &Header) -> Result<(Vec<PhonemeMapEntry>, Vec<String>), ReadError> {
-    let phoneme_map = c.fx_list(12, "FaceFX phoneme map", |c| {
+    let phoneme_map = c.list(12, "FaceFX phoneme map", |c| {
         Ok(PhonemeMapEntry {
             phoneme: c.u32("FaceFX phoneme id")?,
             node: read_name(c, h)?,
             weight: c.f32("FaceFX phoneme weight")?,
         })
     })?;
-    let phoneme_names = c.fx_list(4, "FaceFX phoneme names", |c| read_name(c, h))?;
+    let phoneme_names = c.list(4, "FaceFX phoneme names", |c| read_name(c, h))?;
     Ok((phoneme_map, phoneme_names))
 }

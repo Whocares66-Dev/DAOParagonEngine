@@ -18,7 +18,6 @@ fn number_bits(text: &str) -> u32 {
     0
 }
 
-/// Returns an attribute's value with its name matched in any case: the engine compares attribute names with `__wcsicmp`
 /// Returns the state a name (`"DS_CULLMODE"`) gives, matched whole and with case; `None` where the engine gives `-1`
 /// and drops the entry.
 pub fn parse_device_state(name: &str) -> Option<DeviceState> {

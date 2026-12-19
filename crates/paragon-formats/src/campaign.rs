@@ -55,6 +55,8 @@ const FILE_TYPE: &str = "CIF";
 /// The deepest node of the tree read: a deeper one is a loop in the file (DAOLib's `kDeepest`; a struct may refer to
 /// itself, [`crate::gff4`]). The install's trees are four deep at most.
 const DEEPEST: usize = 32;
+/// Total nodes visited in a campaign's area tree, bounding non-cyclic DAG fan-out.
+const MAX_VISITED: usize = 65_536;
 
 /// The id of no object, which an object variable holds where its value is no U32.
 const OBJECT_INVALID: u32 = u32::MAX;
@@ -138,9 +140,11 @@ impl Campaign {
         })?;
         let mut areas = Vec::new();
         if let Some(tree) = root.child(TREE) {
-            for top in tree.structs(CHILDREN) {
+            let mut ancestors = vec![tree.offset()];
+            let mut visited = 0;
+            for top in tree.structs_iter(CHILDREN) {
                 let list = text(&top, TAG);
-                walk(&top, &list, 1, &mut areas);
+                walk(&top, &list, 1, &mut ancestors, &mut visited, &mut areas);
             }
         }
         Ok(Self {
@@ -162,7 +166,19 @@ fn text(s: &gff4::Struct<'_>, label: u32) -> String {
 }
 
 /// A node of the tree and those under it, each that names an area added to `out` under `list`; `depth` the node's.
-fn walk(node: &gff4::Struct<'_>, list: &str, depth: usize, out: &mut Vec<Area>) {
+fn walk(
+    node: &gff4::Struct<'_>,
+    list: &str,
+    depth: usize,
+    ancestors: &mut Vec<usize>,
+    visited: &mut usize,
+    out: &mut Vec<Area>,
+) {
+    let at = node.offset();
+    if *visited >= MAX_VISITED || ancestors.contains(&at) {
+        return;
+    }
+    *visited += 1;
     let resref = text(node, AREA);
     if !resref.is_empty() {
         out.push(Area {
@@ -172,9 +188,14 @@ fn walk(node: &gff4::Struct<'_>, list: &str, depth: usize, out: &mut Vec<Area>) 
         });
     }
     if depth < DEEPEST {
-        for child in node.structs(CHILDREN) {
-            walk(&child, list, depth + 1, out);
+        ancestors.push(at);
+        for child in node.structs_iter(CHILDREN) {
+            if *visited >= MAX_VISITED {
+                break;
+            }
+            walk(&child, list, depth + 1, ancestors, visited, out);
         }
+        ancestors.pop();
     }
 }
 
@@ -413,5 +434,36 @@ mod tests {
         let top = b.template(*b"TOP ", &[(SCRIPT, STRING, 0)]);
         b.add(top);
         assert!(Campaign::parse(&b.bytes()).is_err());
+    }
+
+    /// A self-referencing area node listing `[self, self]` terminates cleanly instead of blowing up exponentially.
+    #[test]
+    fn self_referencing_area_node_terminates_cleanly() {
+        use crate::gff4::test_file::STRUCT_REFS;
+
+        let mut b = Gff4::new(*b"CIF ", *b"V0.1");
+        let top_t = b.template(*b"CMPN", &[(TREE, 1, STRUCT | REFERENCE)]);
+        let node_t = b.template(
+            *b"RIMN",
+            &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCT_REFS)],
+        );
+        let top = b.add(top_t);
+        let root = b.add(node_t);
+        node(&mut b, root, "root", "");
+        let looper = b.add(node_t);
+        node(&mut b, looper, "camp", "camp_area");
+        b.structs(looper, CHILDREN, &[looper, looper]);
+        b.structs(root, CHILDREN, &[root, looper]);
+        b.u32(top, TREE, root.offset);
+
+        let c = Campaign::parse(&b.bytes()).expect("cyclic campaign terminates cleanly");
+        assert_eq!(
+            c.areas,
+            [Area {
+                resref: "camp_area".to_owned(),
+                tag: "camp".to_owned(),
+                list: "camp".to_owned(),
+            }]
+        );
     }
 }

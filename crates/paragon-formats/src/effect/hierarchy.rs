@@ -7,6 +7,8 @@ use crate::model;
 
 /// A [`Part`]'s structs deeper than this are left out: the game's go three deep under a node.
 const PARTS_DEEP: usize = 8;
+/// Total unparsed [`Part`] structs read across an effect model, bounding non-cyclic DAG fan-out.
+const MAX_PARTS: usize = 65_536;
 
 /// A struct of a node that the typed members do not read: its label and fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -151,24 +153,41 @@ pub fn read(bytes: &[u8]) -> Result<Effect, ReadError> {
         });
     }
     let mut nodes = hierarchy.nodes.into_iter();
+    let mut ancestors = vec![root.offset()];
+    let mut part_budget = MAX_PARTS;
     for top in root.structs_iter(CHILDREN).filter(is_node) {
-        collect_items(&top, 0, &mut nodes, &mut effect.items);
+        if nodes.len() == 0 {
+            break;
+        }
+        collect_items(&top, 0, &mut ancestors, &mut part_budget, &mut nodes, &mut effect.items);
     }
     Ok(effect)
 }
 
-fn part_of(from: &gff4::Struct<'_>, deep: usize) -> Part {
+fn part_of(from: &gff4::Struct<'_>, deep: usize, ancestors: &mut Vec<usize>, budget: &mut usize) -> Option<Part> {
+    let at = from.offset();
+    if *budget == 0 || ancestors.contains(&at) {
+        return None;
+    }
+    *budget -= 1;
     let mut parts = Vec::new();
     if deep < PARTS_DEEP {
+        ancestors.push(at);
         for child in from.structs_iter(CHILDREN) {
-            parts.push(part_of(&child, deep + 1));
+            if *budget == 0 {
+                break;
+            }
+            if let Some(part) = part_of(&child, deep + 1, ancestors, budget) {
+                parts.push(part);
+            }
         }
+        ancestors.pop();
     }
-    Part {
+    Some(Part {
         label: from.label().to_owned(),
         fields: fields_of(from),
         parts,
-    }
+    })
 }
 
 fn is_node(from: &gff4::Struct<'_>) -> bool {
@@ -179,17 +198,25 @@ fn is_node(from: &gff4::Struct<'_>) -> bool {
 fn collect_items(
     from: &gff4::Struct<'_>,
     deep: usize,
-    nodes: &mut impl Iterator<Item = model::Node>,
+    ancestors: &mut Vec<usize>,
+    part_budget: &mut usize,
+    nodes: &mut std::vec::IntoIter<model::Node>,
     items: &mut Vec<Item>,
 ) {
-    if deep > model::NODES_DEEP {
+    let at = from.offset();
+    if deep > model::NODES_DEEP || ancestors.contains(&at) {
         return;
     }
     let Some(node) = nodes.next() else { return };
-    items.push(item_of(node, from));
+    ancestors.push(at);
+    items.push(item_of(node, from, ancestors, part_budget));
     for child in from.structs_iter(CHILDREN).filter(is_node) {
-        collect_items(&child, deep + 1, nodes, items);
+        if nodes.len() == 0 {
+            break;
+        }
+        collect_items(&child, deep + 1, ancestors, part_budget, nodes, items);
     }
+    ancestors.pop();
 }
 
 fn light_of(node: &gff4::Struct<'_>) -> Light {
@@ -214,7 +241,7 @@ fn is_read(kind: model::NodeKind, child: &str) -> bool {
     kind == model::NodeKind::Emitter && matches!(child, "amap" | "spnv" | "emas" | "spla")
 }
 
-fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
+fn item_of(node: model::Node, from: &gff4::Struct<'_>, ancestors: &mut Vec<usize>, part_budget: &mut usize) -> Item {
     let kind = node.kind;
     let mut item = Item {
         emitter: (kind == model::NodeKind::Emitter).then(|| emitter_of(from)),
@@ -239,8 +266,10 @@ fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
                 floats_or(&child, BOX_MAX, [0.0; 4]),
             ]);
         }
-        if !is_read(item.node.kind, child.label()) {
-            item.parts.push(part_of(&child, 0));
+        if !is_read(item.node.kind, child.label())
+            && let Some(part) = part_of(&child, 0, ancestors, part_budget)
+        {
+            item.parts.push(part);
         }
     }
     item
@@ -301,5 +330,32 @@ mod hierarchy_tests {
         assert_eq!(param, Parameter::RemoteMaterialTintColour);
         assert!(effect.drives("FX_RM_TINT").is_none());
         assert!(effect.find("POOL").is_some());
+    }
+
+    #[test]
+    fn self_referencing_node_and_part_terminate_cleanly() {
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
+        let root_t = g.template(*b"mdlh", &[(6005, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let node_t = g.template(*b"node", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let part_t = g.template(*b"cust", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
+
+        let root = g.add(root_t);
+        let looper = g.add(node_t);
+        g.string(looper, MMH_NAME, "looper");
+        let cyclic_part = g.add(part_t);
+        g.generic_structs(cyclic_part, CHILDREN, &[cyclic_part, cyclic_part, looper]);
+        g.generic_structs(looper, CHILDREN, &[looper, looper, cyclic_part]);
+        let sibling = g.add(node_t);
+        g.string(sibling, MMH_NAME, "sibling");
+        g.generic_structs(sibling, CHILDREN, &[]);
+        g.generic_structs(root, CHILDREN, &[looper, sibling]);
+
+        let effect = read(&g.bytes()).expect("cyclic effect terminates cleanly");
+        assert_eq!(effect.items.len(), 2);
+        assert_eq!(effect.items[0].node.name, "looper");
+        assert_eq!(effect.items[0].parts.len(), 1);
+        assert_eq!(effect.items[0].parts[0].label, "cust");
+        assert!(effect.items[0].parts[0].parts.is_empty());
+        assert_eq!(effect.items[1].node.name, "sibling");
     }
 }

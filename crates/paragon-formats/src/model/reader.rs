@@ -190,12 +190,16 @@ fn corner(s: &gff4::Struct<'_>, label: u32) -> [f32; 4] {
     s.vector4(label).unwrap_or([0.0, 0.0, 0.0, 1.0])
 }
 
+/// Total nodes read from a single model hierarchy, bounding non-cyclic DAG fan-out.
+const MAX_NODES: usize = 65_536;
+
 struct Tree<'a> {
     mesh_files: &'a [String],
     nodes: Vec<Node>,
     /// The blueprint's own exports, from every depth.
     exports: Vec<Export>,
     bounding_box: [[f32; 4]; 2],
+    ancestors: Vec<usize>,
 }
 
 impl<'a> Tree<'a> {
@@ -205,14 +209,18 @@ impl<'a> Tree<'a> {
             nodes: Vec::new(),
             exports: Vec::new(),
             bounding_box: [[0.0; 4]; 2],
+            ancestors: Vec::new(),
         }
     }
 
-    /// Appends nodes in file order and stops at the depth limit. The last box read by a blueprint wins.
+    /// Appends nodes in file order and stops at the depth limit, ancestor cycles, or the total node cap. The last box
+    /// read by a blueprint wins.
     fn walk(&mut self, s: &gff4::Struct<'_>, parent: Option<usize>, depth: usize, read_bounds: bool) {
-        if depth > NODES_DEEP {
+        let at = s.offset();
+        if depth > NODES_DEEP || self.nodes.len() >= MAX_NODES || self.ancestors.contains(&at) {
             return;
         }
+        self.ancestors.push(at);
         let index = self.nodes.len();
         let node = node_of(s, parent, self.mesh_files);
         let reads_box = read_bounds && READS_BOX.contains(&node.kind);
@@ -229,10 +237,11 @@ impl<'a> Tree<'a> {
             }
 
             // A bbox with node fields is still in the hierarchy. The box reader treats it as a leaf.
-            if is_node(&child) {
+            if is_node(&child) && self.nodes.len() < MAX_NODES {
                 self.walk(&child, Some(index), depth + 1, read_bounds && !is_box);
             }
         }
+        self.ancestors.pop();
     }
 }
 
@@ -254,6 +263,7 @@ pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
     mesh_files.extend(root.strings(MODEL_MESH_LIST));
 
     let mut tree = Tree::new(&mesh_files);
+    tree.ancestors.push(root.offset());
     let children = root.list(CHILDREN);
     for top in children.iter().flat_map(gff4::List::structs) {
         if top.label() == "xprt" {
@@ -430,5 +440,97 @@ mod reader_tests {
         assert_eq!(h.nodes[0].exports[0].controller_index, 1);
         assert!(h.nodes[0].is_named("S_PO_DECA_F"));
         assert!(h.nodes[0].exports[1].is_named("Node_Life"));
+    }
+
+    #[test]
+    fn self_referencing_node_terminates_without_exponential_walk() {
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
+        let root_t = g.template(
+            *b"mdlh",
+            &[
+                (MMH_NAME, STRING, 0),
+                (MODEL_MESH_FILE, STRING, 0),
+                (CHILDREN, GENERIC, GENERIC_REFS),
+            ],
+        );
+        let node_t = g.template(*b"node", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+
+        let root = g.add(root_t);
+        g.string(root, MMH_NAME, "cyclic");
+        g.string(root, MODEL_MESH_FILE, "cyclic.msh");
+
+        let looper = g.add(node_t);
+        g.string(looper, MMH_NAME, "looper");
+        g.generic_structs(looper, CHILDREN, &[looper, looper]);
+
+        let sibling = g.add(node_t);
+        g.string(sibling, MMH_NAME, "sibling");
+        g.generic_structs(sibling, CHILDREN, &[]);
+
+        g.generic_structs(root, CHILDREN, &[root, looper, sibling]);
+
+        let h = read(&g.bytes()).expect("cyclic model terminates cleanly");
+        assert_eq!(h.nodes.len(), 2);
+        assert_eq!(h.nodes[0].name, "looper");
+        assert!(h.nodes[0].children.is_empty());
+        assert_eq!(h.nodes[1].name, "sibling");
+    }
+
+    #[test]
+    fn shared_non_cyclic_leaf_is_visited_under_both_siblings() {
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
+        let root_t = g.template(
+            *b"mdlh",
+            &[(MODEL_MESH_FILE, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)],
+        );
+        let node_t = g.template(*b"node", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+
+        let root = g.add(root_t);
+        g.string(root, MODEL_MESH_FILE, "shared.msh");
+        let leaf = g.add(node_t);
+        g.string(leaf, MMH_NAME, "leaf");
+        g.generic_structs(leaf, CHILDREN, &[]);
+
+        let left = g.add(node_t);
+        g.string(left, MMH_NAME, "left");
+        g.generic_structs(left, CHILDREN, &[leaf]);
+
+        let right = g.add(node_t);
+        g.string(right, MMH_NAME, "right");
+        g.generic_structs(right, CHILDREN, &[leaf]);
+
+        g.generic_structs(root, CHILDREN, &[left, right]);
+
+        let h = read(&g.bytes()).expect("shared leaf model");
+        let names: Vec<&str> = h.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["left", "leaf", "right", "leaf"]);
+    }
+
+    #[test]
+    fn diamond_dag_stops_at_node_cap() {
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
+        let root_t = g.template(
+            *b"mdlh",
+            &[(MODEL_MESH_FILE, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)],
+        );
+        let node_t = g.template(*b"node", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+
+        let root = g.add(root_t);
+        g.string(root, MODEL_MESH_FILE, "dag.msh");
+        let layers: Vec<_> = (0..24)
+            .map(|_| {
+                let n = g.add(node_t);
+                g.string(n, MMH_NAME, "n");
+                n
+            })
+            .collect();
+        for pair in layers.windows(2) {
+            g.generic_structs(pair[0], CHILDREN, &[pair[1], pair[1]]);
+        }
+        g.generic_structs(layers[layers.len() - 1], CHILDREN, &[]);
+        g.generic_structs(root, CHILDREN, &[layers[0]]);
+
+        let h = read(&g.bytes()).expect("diamond DAG model terminates at cap");
+        assert_eq!(h.nodes.len(), MAX_NODES);
     }
 }

@@ -36,6 +36,7 @@ const TYPE_STRUCT: u32 = 6998;
 const CHILDREN: u32 = 6999;
 
 const MAX_PHY_DEPTH: usize = 64;
+const MAX_PHY_VISITED: usize = 65_536;
 
 /// Returns a triangle mesh from PhysX's cooked form, the `MMHShapeCookedDataStream` of a `.phy`'s mesh shape: its
 /// points and its triangles' indices.
@@ -165,14 +166,28 @@ fn shape_of(shap: &gff4::Struct<'_>, node: &str, object_type: u32) -> Shape {
     shape
 }
 
-fn walk_phy(node: &gff4::Struct<'_>, name: &str, object_type: u32, depth: usize, out: &mut Vec<Shape>) {
-    if depth >= MAX_PHY_DEPTH {
+fn walk_phy(
+    node: &gff4::Struct<'_>,
+    name: &str,
+    object_type: u32,
+    depth: usize,
+    ancestors: &mut Vec<usize>,
+    visited: &mut usize,
+    out: &mut Vec<Shape>,
+) {
+    let at = node.offset();
+    if depth >= MAX_PHY_DEPTH || *visited >= MAX_PHY_VISITED || ancestors.contains(&at) {
         return;
     }
+    *visited += 1;
     let Some(children) = node.list(CHILDREN) else {
         return;
     };
+    ancestors.push(at);
     for child in children.structs() {
+        if *visited >= MAX_PHY_VISITED {
+            break;
+        }
         let label = child.label();
         if label == "shap" {
             out.push(shape_of(&child, name, object_type));
@@ -185,8 +200,9 @@ fn walk_phy(node: &gff4::Struct<'_>, name: &str, object_type: u32, depth: usize,
         } else {
             object_type
         };
-        walk_phy(&child, next_name, next_type, depth + 1, out);
+        walk_phy(&child, next_name, next_type, depth + 1, ancestors, visited, out);
     }
+    ancestors.pop();
 }
 
 /// Returns a placeable model's shapes, in the file's order; empty for a file that is no `.phy`.
@@ -199,7 +215,9 @@ pub fn shapes_of(phy: &gff4::File<'_>) -> Vec<Shape> {
         return out;
     }
     let root_name = root.string(MMH_NAME).unwrap_or_default();
-    walk_phy(&root, &root_name, 0, 0, &mut out);
+    let mut ancestors = Vec::new();
+    let mut visited = 0;
+    walk_phy(&root, &root_name, 0, 0, &mut ancestors, &mut visited, &mut out);
     out
 }
 
@@ -245,4 +263,46 @@ pub fn local_pose_of(shape: &Shape) -> Pose {
         );
     }
     compose(shape.frame, own)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gff4::GENERIC;
+    use crate::gff4::test_file::{GENERIC_REFS, Gff4, STRING, U32};
+
+    #[test]
+    fn self_referencing_phy_node_terminates_cleanly() {
+        let mut g = Gff4::new(*b"PHY ", *b"V0.1");
+        let root_t = g.template(*b"GOB ", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let cobj_t = g.template(
+            *b"cobj",
+            &[
+                (MMH_NAME, STRING, 0),
+                (OBJ_TYPE, U32, 0),
+                (CHILDREN, GENERIC, GENERIC_REFS),
+            ],
+        );
+        let shap_t = g.template(*b"shap", &[(SHAPE_NAME, STRING, 0), (SHAPE_TYPE, U32, 0)]);
+
+        let root = g.add(root_t);
+        g.string(root, MMH_NAME, "GOB");
+        let cobj = g.add(cobj_t);
+        g.string(cobj, MMH_NAME, "door");
+        g.u32(cobj, OBJ_TYPE, 2);
+        let shap = g.add(shap_t);
+        g.string(shap, SHAPE_NAME, "box0");
+        g.u32(shap, SHAPE_TYPE, Kind::Box as u32);
+
+        g.generic_structs(cobj, CHILDREN, &[shap, cobj, cobj]);
+        g.generic_structs(root, CHILDREN, &[root, cobj]);
+
+        let raw = g.bytes();
+        let phy = gff4::File::parse(&raw).expect("valid GFF4");
+        let shapes = shapes_of(&phy);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(shapes[0].name, "box0");
+        assert_eq!(shapes[0].node, "door");
+        assert_eq!(shapes[0].object_type, 2);
+    }
 }

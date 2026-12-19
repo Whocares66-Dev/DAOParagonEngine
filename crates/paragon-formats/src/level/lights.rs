@@ -49,6 +49,8 @@ const CHILDREN: u32 = 6999;
 
 /// How deep a layout's nodes are walked: a tree deeper than this is not one (DAOLib's bound).
 pub const NODES_DEEP: usize = 64;
+/// Total nodes visited in a single light layout, bounding non-cyclic DAG fan-out.
+const MAX_VISITED: usize = 65_536;
 /// The irradiance's colour channels: red, green, blue.
 const CHANNELS: usize = 3;
 /// A channel's irradiance matrix: 4 by 4.
@@ -120,7 +122,12 @@ pub fn read(bytes: &[u8]) -> Result<Lights, ReadError> {
     let file = gff4::File::parse(bytes)?;
     let mut out = Lights::default();
     if let Some(root) = file.root() {
-        lights_under(&root, [0.0; 3], NO_TURN, 0, &mut out);
+        let mut walk = Walk {
+            out: &mut out,
+            ancestors: Vec::new(),
+            visited: 0,
+        };
+        walk.lights_under(&root, [0.0; 3], NO_TURN, 0);
     }
     Ok(out)
 }
@@ -128,7 +135,7 @@ pub fn read(bytes: &[u8]) -> Result<Lights, ReadError> {
 /// A node's own translation and rotation: its children of those kinds, the last of each.
 fn place_of(node: &gff4::Struct<'_>) -> (Point, Quaternion) {
     let (mut at, mut turn) = ([0.0; 3], NO_TURN);
-    for child in node.structs(CHILDREN) {
+    for child in node.structs_iter(CHILDREN) {
         match child.label() {
             "trsl" => at = point(&child, TRANSLATION),
             "rota" => turn = quaternion(&child, ROTATION),
@@ -138,31 +145,46 @@ fn place_of(node: &gff4::Struct<'_>) -> (Point, Quaternion) {
     (at, turn)
 }
 
-/// The lights under a node, each placed through the nodes above it.
-fn lights_under(node: &gff4::Struct<'_>, parent_at: Point, parent_turn: Quaternion, deep: usize, out: &mut Lights) {
-    if deep > NODES_DEEP {
-        return;
-    }
-    for child in node.structs(CHILDREN) {
-        let (own, own_turn) = place_of(&child);
-        let t = turned(parent_turn, own);
-        let at = [parent_at[0] + t[0], parent_at[1] + t[1], parent_at[2] + t[2]];
-        match child.label() {
-            "nplt" => out.lamps.push(lamp(&child, at)),
-            "nalt" => {
-                if out.ambient.is_none() {
-                    out.ambient = Some(Ambient {
-                        name: child.string(NODE_NAME).unwrap_or_default(),
-                        at,
-                        colour: colour(&child, AMBIENT_COLOUR),
-                        use_variation_tint: flag(&child, VARIATION_TINT),
-                    });
-                }
-            }
-            "nlpr" => out.probes.push(probe(&child, at)),
-            _ if child.has(CHILDREN) => lights_under(&child, at, then(own_turn, parent_turn), deep + 1, out),
-            _ => {}
+struct Walk<'a> {
+    out: &'a mut Lights,
+    ancestors: Vec<usize>,
+    visited: usize,
+}
+
+impl Walk<'_> {
+    /// The lights under a node, each placed through the nodes above it.
+    fn lights_under(&mut self, node: &gff4::Struct<'_>, parent_at: Point, parent_turn: Quaternion, deep: usize) {
+        let at = node.offset();
+        if deep > NODES_DEEP || self.visited >= MAX_VISITED || self.ancestors.contains(&at) {
+            return;
         }
+        self.visited += 1;
+        self.ancestors.push(at);
+        for child in node.structs_iter(CHILDREN) {
+            if self.visited >= MAX_VISITED {
+                break;
+            }
+            let (own, own_turn) = place_of(&child);
+            let t = turned(parent_turn, own);
+            let at = [parent_at[0] + t[0], parent_at[1] + t[1], parent_at[2] + t[2]];
+            match child.label() {
+                "nplt" => self.out.lamps.push(lamp(&child, at)),
+                "nalt" => {
+                    if self.out.ambient.is_none() {
+                        self.out.ambient = Some(Ambient {
+                            name: child.string(NODE_NAME).unwrap_or_default(),
+                            at,
+                            colour: colour(&child, AMBIENT_COLOUR),
+                            use_variation_tint: flag(&child, VARIATION_TINT),
+                        });
+                    }
+                }
+                "nlpr" => self.out.probes.push(probe(&child, at)),
+                _ if child.has(CHILDREN) => self.lights_under(&child, at, then(own_turn, parent_turn), deep + 1),
+                _ => {}
+            }
+        }
+        self.ancestors.pop();
     }
 }
 
@@ -385,16 +407,33 @@ mod tests {
         assert_eq!(p.irradiance[2 * MATRIX_FLOATS..], [2.0; MATRIX_FLOATS]);
     }
 
-    /// A node that holds itself shall be walked no deeper than [`NODES_DEEP`], one lamp a level.
+    /// A node that holds itself (even twice) stops at the cycle instead of re-walking it.
     #[test]
-    fn a_node_that_holds_itself_is_walked_to_a_bound() {
+    fn a_node_that_holds_itself_stops_at_the_cycle() {
         let mut b = Gff4::new(*b"MMH ", *b"V1.0");
         let k = kinds(&mut b);
         let gob = b.add_unset(k.gob);
         let group = b.add_unset(k.group);
         let lamp = b.add_unset(k.lamp);
-        b.generic_structs(group, CHILDREN, &[lamp, group]);
+        b.generic_structs(group, CHILDREN, &[lamp, group, group]);
         b.generic_structs(gob, CHILDREN, &[group]);
+        let l = read(&b.bytes()).expect("lights");
+        assert_eq!(l.lamps.len(), 1);
+    }
+
+    /// A chain of distinct groups deeper than [`NODES_DEEP`] is walked no deeper than that bound.
+    #[test]
+    fn a_deep_chain_is_walked_to_a_bound() {
+        let mut b = Gff4::new(*b"MMH ", *b"V1.0");
+        let k = kinds(&mut b);
+        let gob = b.add_unset(k.gob);
+        let lamp = b.add_unset(k.lamp);
+        let groups: Vec<At> = (0..NODES_DEEP + 5).map(|_| b.add_unset(k.group)).collect();
+        for pair in groups.windows(2) {
+            b.generic_structs(pair[0], CHILDREN, &[lamp, pair[1]]);
+        }
+        b.generic_structs(groups[groups.len() - 1], CHILDREN, &[lamp]);
+        b.generic_structs(gob, CHILDREN, &[groups[0]]);
         let l = read(&b.bytes()).expect("lights");
         assert_eq!(l.lamps.len(), NODES_DEEP);
     }

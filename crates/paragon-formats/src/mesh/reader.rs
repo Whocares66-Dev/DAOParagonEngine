@@ -31,16 +31,10 @@ pub(super) const DECLARATOR_USAGE: u32 = 8029;
 pub(super) const DECLARATOR_USAGE_INDEX: u32 = 8030;
 pub(super) const DECLARATOR_METHOD: u32 = 8031;
 
-/// A whole-number field of whatever width and sign the file gave it (U32, S32, U16, S16, U8 or S8), widened: how
-/// DAOLib reads a model's numbers. None for a field that is none of those.
+/// A whole-number field of whatever width and sign the file gave it, widened: how DAOLib reads a model's numbers. None
+/// for a field that is no whole number.
 pub(crate) fn number(s: &gff4::Struct<'_>, label: u32) -> Option<i64> {
-    s.u32(label)
-        .map(i64::from)
-        .or_else(|| s.i32(label).map(i64::from))
-        .or_else(|| s.u16(label).map(i64::from))
-        .or_else(|| s.i16(label).map(i64::from))
-        .or_else(|| s.u8(label).map(i64::from))
-        .or_else(|| s.i8(label).map(i64::from))
+    s.int(label)
 }
 
 /// A whole-number field as a 32-bit word, 0 where there is none.
