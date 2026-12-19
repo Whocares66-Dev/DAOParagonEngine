@@ -108,6 +108,15 @@ fn check_effect_model(name: &str, bytes: &[u8], faults: &mut Vec<String>) -> Opt
     if !same_remote(&theirs, ours.remote_material.as_ref()) {
         faults.push(format!("{name}: remote material differs"));
     }
+    let blueprint_exports_match = theirs.exports.len() == ours.exports.len()
+        && theirs
+            .exports
+            .iter()
+            .zip(&ours.exports)
+            .all(|(a, b)| a.name == b.name && a.parameter == b.variable_type);
+    if !blueprint_exports_match {
+        faults.push(format!("{name}: blueprint exports differ"));
+    }
     if theirs.items.len() != ours.items.len() {
         faults.push(format!(
             "{name}: {} items, ours {}",

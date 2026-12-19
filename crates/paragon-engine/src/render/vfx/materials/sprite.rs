@@ -105,6 +105,7 @@ impl EffectLibrary {
     /// An emitter's material: its material object (`<MMHMaterialObject>.mao`; the library, a
     /// `.mal`, only lists its objects' names), its definition's pass for its semantic, and the
     /// family that draws it, by the pass's shaders. None for a family not drawn yet.
+    #[expect(clippy::too_many_arguments, reason = "emitter material lookup parameters")]
     pub(crate) fn material(
         &mut self,
         install: &paragon_assets::Index,
@@ -112,6 +113,7 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         emitter: &Emitter,
         mesh_emitter: bool,
+        crust: bool,
         contact_sheet: Option<[f32; 4]>,
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
@@ -119,10 +121,11 @@ impl EffectLibrary {
             return self.mesh_particle(install, definitions, assets, emitter);
         }
         // Facing 2 (`WORLD_AXES`) lies flat in the horizontal ground plane (ground mist, water ripples,
-        // spell rings), and mesh-attached emitters (`attachment.is_some()`, e.g. Flaming/Frost/Telekinetic
-        // Weapons and character crusts) spawn directly inside/on weapon or body meshes where a 35 cm
-        // universal depth fade erases them whenever they sit flush against the blade or armor.
-        let suppress_soft_particles = emitter.orientation_behavior == 2 || emitter.attachment.is_some();
+        // spell rings), and character/weapon crusts (`crust`) or mesh-attached emitters (`attachment.is_some()`,
+        // e.g. Flaming/Frost/Telekinetic Weapons and Health Poultice / Regeneration spawn-volume crusts) spawn
+        // directly inside/around weapon or body meshes where a 35 cm universal depth fade erases them whenever
+        // they sit flush against the blade, limbs, or armor. Authored `_DBA` materials still use their own bias.
+        let suppress_soft_particles = crust || emitter.orientation_behavior == 2 || emitter.attachment.is_some();
         self.material_object(
             install,
             definitions,

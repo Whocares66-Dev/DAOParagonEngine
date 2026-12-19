@@ -380,6 +380,7 @@ impl EffectLibrary {
                     assets,
                     emitter,
                     mesh,
+                    crust,
                     emitter.contact_sheet(),
                     tint,
                 )
@@ -426,18 +427,36 @@ impl EffectLibrary {
     }
 }
 
-/// What a clip's channel of `what` on `node` drives: the item exporting the name `<node>_<what>` (in any case) and
-/// the export's parameter; none for a channel naming no export, which the engine ignores. A splat's colour multiplier
-/// (tag 37) is such an export too: the model keeps its `xprt` under the emitter's `spla`, and the reader gives it to
-/// the emitter (`ReadEmitterSplatParams` 0x005902D0), so the blood pools' and ground rings' clips bind it by name.
+/// Sentinel item index for blueprint-level exports (`Effect::exports`, remote-material tags 33/34/35 bound by
+/// `ObjectBlueprint::BuildExportValues` 0x005665B0 rather than a node). Never indexes `Effect::items`.
+const BLUEPRINT_ITEM: usize = usize::MAX;
+
+/// What a clip's channel of `what` on `node` drives: either a node item exporting `<node>_<what>` (in any case,
+/// including an emitter splat's tag 37 under `spla`, `ReadEmitterSplatParams` 0x005902D0) or, when the model has a
+/// remote material (`Object::GetRemoteMaterialField` 0x00542A50), a blueprint-level remote-material export
+/// (`ObjectBlueprint::BuildExportValues` 0x005665B0: tags 33/34/35); none for a channel naming no export, which the
+/// engine ignores.
 fn exported(effect: &Effect, node: &str, what: &str) -> Option<(usize, u32)> {
     let name = format!("{node}_{what}");
-    effect.items.iter().enumerate().find_map(|(i, item)| {
-        item.exports
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(&name))
-            .map(|e| (i, e.parameter))
-    })
+    effect
+        .items
+        .iter()
+        .enumerate()
+        .find_map(|(i, item)| {
+            item.exports
+                .iter()
+                .find(|e| e.name.eq_ignore_ascii_case(&name))
+                .map(|e| (i, e.parameter))
+        })
+        .or_else(|| {
+            effect.remote_material.is_some().then(|| {
+                effect
+                    .exports
+                    .iter()
+                    .find(|e| e.name.eq_ignore_ascii_case(&name))
+                    .map(|e| (BLUEPRINT_ITEM, e.parameter))
+            })?
+        })
 }
 
 /// A phase's clip, its channels bound by the exports they name ([`exported`]), and its events (`<clip>.evt` beside
@@ -554,14 +573,15 @@ mod tests {
         assert_eq!(sized_model(&[], 1.0), None);
     }
 
-    /// A clip's channel drives the export it names, in any case. A splat's colour multiplier is one (tag 37, the
-    /// `xprt` the model keeps under its emitter's `spla`: `ReadEmitterSplatParams` 0x005902D0); a channel naming no
-    /// export drives nothing, though an emitter of its node's name is there.
+    /// A clip's channel drives the export it names, in any case: node exports (including a splat's tag 37 under
+    /// `spla`: `ReadEmitterSplatParams` 0x005902D0) and blueprint-level remote-material exports when the model has a
+    /// remote material (`ObjectBlueprint::BuildExportValues` 0x005665B0); a channel naming no export drives nothing,
+    /// though an emitter of its node's name is there.
     #[test]
     fn a_channel_drives_only_the_export_it_names() {
-        use super::exported;
-        use paragon_assets::{Effect, EffectExport, EffectItem};
-        use paragon_core::rendering::emitter::tag::{BIRTH_RATE, SPLAT_COLOUR_MULTIPLIER};
+        use super::{BLUEPRINT_ITEM, exported};
+        use paragon_assets::{Effect, EffectExport, EffectItem, RemoteMaterial};
+        use paragon_core::rendering::emitter::tag::{BIRTH_RATE, REMOTE_ALPHA, SPLAT_COLOUR_MULTIPLIER};
 
         let emitter_of = |name: &str, exports: &[(&str, u32)]| EffectItem {
             name: name.to_owned(),
@@ -575,7 +595,8 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let effect = Effect {
+        let mut effect = Effect {
+            remote_material: Some(RemoteMaterial::default()),
             items: vec![
                 EffectItem::default(),
                 emitter_of(
@@ -587,6 +608,10 @@ mod tests {
                 ),
                 emitter_of("bare", &[]),
             ],
+            exports: vec![EffectExport {
+                name: "gob_remotematerialalpha".to_owned(),
+                parameter: REMOTE_ALPHA,
+            }],
             ..Default::default()
         };
         assert_eq!(
@@ -595,5 +620,44 @@ mod tests {
         );
         assert_eq!(exported(&effect, "pool", "Birthrate"), Some((1, BIRTH_RATE)));
         assert_eq!(exported(&effect, "bare", "SplatColourMultiplier"), None);
+        assert_eq!(
+            exported(&effect, "GOB", "RemoteMaterialAlpha"),
+            Some((BLUEPRINT_ITEM, REMOTE_ALPHA))
+        );
+        // Without a remote material on the model (`Object::GetRemoteMaterialField` 0x00542A50), nothing binds.
+        effect.remote_material = None;
+        assert_eq!(exported(&effect, "GOB", "RemoteMaterialAlpha"), None);
+    }
+
+    /// Health Poultice / Regeneration (`fxa_regen_c.mmh`) keeps `gob_remotematerialalpha` as a blueprint-level export
+    /// (`ReadExport` 0x0058F690); both its impact and cessation clips must bind it.
+    #[test]
+    fn installed_health_poultice_binds_remote_material_alpha() {
+        use super::{BLUEPRINT_ITEM, phase_clip};
+        use paragon_assets::Effect;
+        use paragon_core::rendering::emitter::tag::REMOTE_ALPHA;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let bytes = install.read("fxa_regen_c.mmh").expect("fxa_regen_c.mmh");
+        let effect = Effect::parse(&bytes).expect("parse fxa_regen_c.mmh");
+        assert!(effect.remote_material.is_some());
+        assert!(
+            effect
+                .exports
+                .iter()
+                .any(|e| e.name.eq_ignore_ascii_case("gob_remotematerialalpha") && e.parameter == REMOTE_ALPHA),
+            "fxa_regen_c.mmh must retain gob_remotematerialalpha in Effect::exports"
+        );
+        for file in ["fxa_regen_c.impa.ani", "fxa_regen_c.cess.ani"] {
+            let clip = phase_clip(&install, &effect, file).expect(file);
+            assert!(
+                clip.channels
+                    .iter()
+                    .any(|c| c.item == BLUEPRINT_ITEM && c.parameter == REMOTE_ALPHA),
+                "{file} must bind gob_remotematerialalpha"
+            );
+        }
     }
 }

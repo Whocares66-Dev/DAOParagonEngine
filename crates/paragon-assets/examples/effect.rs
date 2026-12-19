@@ -20,6 +20,17 @@ fn main() {
     let model = name.trim().to_ascii_lowercase();
     let effect = Effect::parse(&index.read(&format!("{model}.mmh")).unwrap()).unwrap();
     println!("presimulate {} s", effect.presimulate_time);
+    if let Some(rm) = effect.remote_material {
+        let rm_exports: Vec<_> = effect
+            .exports
+            .iter()
+            .map(|e| format!("{}:{}", e.name, e.parameter))
+            .collect();
+        println!(
+            "remote_material decal={:?} tint={:?} falloff={} invert={} alpha={} exports={rm_exports:?}",
+            effect.remote_decal, rm.tint, rm.falloff, rm.invert, rm.alpha
+        );
+    }
     for (i, item) in effect.items.iter().enumerate() {
         print!(
             "{i} {} {} under {:?} at {:?}",

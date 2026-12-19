@@ -405,7 +405,7 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
         ..attached_emitter.clone()
     };
 
-    let (attached_mat, unattached_mat) = {
+    let (attached_mat, crust_mat, unattached_mat) = {
         let mut assets = state.get_mut(app.world_mut()).unwrap();
         let a = library.material(
             &install,
@@ -413,6 +413,17 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
             &mut assets,
             &attached_emitter,
             false,
+            false,
+            None,
+            None,
+        );
+        let c = library.material(
+            &install,
+            &definitions,
+            &mut assets,
+            &unattached_emitter,
+            false,
+            true,
             None,
             None,
         );
@@ -422,13 +433,17 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
             &mut assets,
             &unattached_emitter,
             false,
+            false,
             None,
             None,
         );
-        (a, u)
+        (a, c, u)
     };
     let Some(VfxMaterial::Sprite { sprite: attached_h, .. }) = attached_mat else {
         panic!("attached emitter did not resolve to sprite");
+    };
+    let Some(VfxMaterial::Sprite { sprite: crust_h, .. }) = crust_mat else {
+        panic!("crust emitter did not resolve to sprite");
     };
     let Some(VfxMaterial::Sprite {
         sprite: unattached_h, ..
@@ -438,6 +453,7 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
     };
     let vfx_assets = app.world().resource::<Assets<DaoVfx>>();
     assert_eq!(vfx_assets.get(&attached_h).unwrap().params.depth_alpha.z, 1.0);
+    assert_eq!(vfx_assets.get(&crust_h).unwrap().params.depth_alpha.z, 1.0);
     assert_eq!(vfx_assets.get(&unattached_h).unwrap().params.depth_alpha.z, 0.0);
 }
 

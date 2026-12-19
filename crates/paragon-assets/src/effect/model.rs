@@ -60,6 +60,9 @@ pub struct Effect {
     pub remote_decal: String,
     /// In depth-first order, as collected by the model reader.
     pub items: Vec<EffectItem>,
+    /// The blueprint's remote-material exports (`ReadExport` 0x0058F690, tags 33/34/35: tint colour, fresnel falloff,
+    /// and alpha), bound by `ObjectBlueprint::BuildExportValues` (0x005665B0).
+    pub exports: Vec<EffectExport>,
 }
 
 /// An effect model's remote material (MMHRemoteMaterialTint, FresnelFalloff, InvertFresnel, Alpha; its decal is
@@ -87,11 +90,13 @@ impl Effect {
             )
         });
         let items = parsed.items.into_iter().map(item_of).collect();
+        let exports = parsed.exports.into_iter().map(export_of).collect();
         Ok(Self {
             presimulate_time: parsed.presimulate_time,
             remote_material,
             remote_decal,
             items,
+            exports,
         })
     }
 
@@ -115,16 +120,15 @@ fn age_key_of(k: fmt_effect::AgeKey) -> AgeKey {
     }
 }
 
+fn export_of(e: paragon_formats::model::Export) -> EffectExport {
+    EffectExport {
+        name: e.name,
+        parameter: e.variable_type,
+    }
+}
+
 fn item_of(item: fmt_effect::Item) -> EffectItem {
-    let exports = item
-        .node
-        .exports
-        .into_iter()
-        .map(|e| EffectExport {
-            name: e.name,
-            parameter: e.variable_type,
-        })
-        .collect();
+    let exports = item.node.exports.into_iter().map(export_of).collect();
     let (is_physics_object_spawn_emitter, emitter_attachments, emitter) = match item.emitter {
         Some(mut e) => {
             let spawn = e.is_physics_object_spawn_emitter;
