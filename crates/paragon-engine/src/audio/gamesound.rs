@@ -34,6 +34,7 @@ fn read_sound_settings(
     }
     mixer.settings = crate::audio::mixer::read_sound_settings(&install.0);
     mixer.bank = Arc::new(SoundBank::from_install(install.0.clone()));
+    mixer.bank_generation = mixer.bank_generation.wrapping_add(1);
     if let Some(mut voices) = voices
         && settings.is_none_or(|s| s.voice == crate::settings::Voice::Install)
     {
@@ -78,11 +79,9 @@ impl Plugin for GameSoundPlugin {
                 // update, each in the frame it was asked, as the exe's calls play at once: the rules' messages read every
                 // frame, with no run condition (a reader skipped through a pause would read its backlog late).
                 (
-                    (
-                        scripts::script_requests,
-                        cutscene::cutscene_sounds,
-                        interface::interface_sounds,
-                    ),
+                    scripts::script_requests,
+                    cutscene::cutscene_sounds,
+                    interface::interface_sounds,
                     start_music,
                 )
                     .chain()

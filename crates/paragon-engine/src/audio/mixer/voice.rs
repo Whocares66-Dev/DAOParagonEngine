@@ -45,6 +45,8 @@ pub struct VoiceSpec {
     /// [`paragon_core::audio::reverb_groups::reverb_send`]'s.
     pub reverb_path: String,
     pub reverb_preset: String,
+    /// Authored FEV `reverb_wet` (`FMOD_EVENTPROPERTY_REVERBWETLEVEL`) converted to linear gain in `[0.0, 1.0]`.
+    pub reverb_wet: f32,
 }
 
 impl VoiceSpec {
@@ -66,6 +68,7 @@ impl VoiceSpec {
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
             reverb_path: String::new(),
             reverb_preset: String::new(),
+            reverb_wet: 1.0,
         }
     }
 }
@@ -132,6 +135,10 @@ pub(super) struct Entry {
     pub(super) limit: Option<PlaybackLimit>,
     /// Stopped by the playback limits and still wanted: silent and held until the limits start it again.
     pub(super) limited: bool,
+    /// Product of event-level and sound-definition template linear volume randomization for the current wave.
+    pub(super) random_gain: f32,
+    /// Sum of event-level and sound-definition template pitch randomization (octaves) for the current wave.
+    pub(super) random_pitch: f32,
 }
 
 impl Live {
@@ -152,7 +159,7 @@ pub(super) enum Step {
 impl Entry {
     fn playback_modulation(&self) -> super::timeline::Modulation {
         super::timeline::Modulation {
-            speed: f64::from(self.spec.pitch).exp2() as f32 * self.modulation.speed,
+            speed: f64::from(self.spec.pitch + self.random_pitch).exp2() as f32 * self.modulation.speed,
             ..self.modulation
         }
     }
@@ -282,7 +289,7 @@ impl Entry {
         }
         let spec = &self.spec;
         live.controls.set_modulation(modulation);
-        let gain = spec.gain * self.modulation.gain * live.fade * category;
+        let gain = spec.gain * self.random_gain * self.modulation.gain * live.fade * category;
         let length = live.lead + (live.seconds - live.start).max(0.0);
         let done = !spec.looping && live.age >= length;
         if done || (live.stopping && live.fade <= 0.0) {
@@ -306,7 +313,7 @@ impl Entry {
     pub(super) fn mix(&self, gain: f32, occ: f32, listener: &Listener, groups: Option<&ReverbGroups>) {
         let State::Live(live) = &self.state else { return };
         let spec = &self.spec;
-        let wet = gain * self.modulation.wet;
+        let wet = gain * spec.reverb_wet * self.modulation.wet;
         let (mut wet_left, mut wet_right) = (wet, wet);
         let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {

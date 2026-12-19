@@ -444,6 +444,8 @@ fn combat_death_replaces_a_dialogue_voice_waiting_for_its_face() {
         },
         reverb: String::new(),
         keep_previous: Some(false),
+        face_level: Speak::VOICE_LEVEL,
+        actor_entity: None,
     });
     app.world_mut().write_message(SoundRequest::SoundSet {
         creature,
@@ -491,6 +493,8 @@ fn failed_replacement_answers_has_voice_after_stopping_the_speaker() {
             },
             reverb: String::new(),
             keep_previous: Some(keep),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.update();
         let world = app.world();
@@ -705,6 +709,53 @@ fn play_a_then_assign_b_same_tick() {
         orders.iter().map(|order| order.track.as_str()).collect::<Vec<_>>(),
         ["from_a"]
     );
+}
+
+/// Part of `CCPlaceable::PlayOpenContainerSound` (0x0074C2B0): `interface_sounds` consumes
+/// `Interface::open_container_sound`, playing it once when `open_container` is active and discarding any stale
+/// path if the container closed before the sound system ran.
+#[test]
+fn open_container_sound_plays_when_container_open_and_drops_when_closed() {
+    use super::interface::interface_sounds;
+    use crate::audio::mixer::{Mixer, tests::event_named};
+    use paragon_core::gui::Interface;
+
+    let install =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-open-container"), None, None).unwrap();
+    let mut app = sound_app(Arc::new(install));
+    app.add_systems(Update, interface_sounds);
+    let event = event_named("plc/open", &["#duck:music,1,0,1,-6"]);
+    app.world()
+        .resource::<Mixer>()
+        .bank
+        .cache_test_project("plc", event.fev);
+
+    // Closed container: stale sound is cleared without playing.
+    app.world_mut().resource_mut::<Interface>().open_container_sound = Some("plc/open".into());
+    app.update();
+    assert!(app.world().resource::<Interface>().open_container_sound.is_none());
+    assert!(app.world().resource::<Mixer>().ducking_events().is_empty());
+
+    // Open container: sound plays once and is cleared so subsequent frames do not replay it.
+    {
+        let mut ui = app.world_mut().resource_mut::<Interface>();
+        ui.open_container = Some(42);
+        ui.open_container_sound = Some("plc/open".into());
+    }
+    app.update();
+    assert!(app.world().resource::<Interface>().open_container_sound.is_none());
+    let paths: Vec<_> = app
+        .world()
+        .resource::<Mixer>()
+        .ducking_events()
+        .iter()
+        .map(|(_, e)| e.path().to_owned())
+        .collect();
+    assert_eq!(paths, ["plc/open"]);
+
+    // Second frame with nothing queued does not replay or dirty `Interface`.
+    app.update();
+    assert_eq!(app.world().resource::<Mixer>().ducking_events().len(), 1);
 }
 
 mod pinned;

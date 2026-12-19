@@ -48,6 +48,8 @@ pub(crate) struct CreatureEmitter {
     pub(super) weapon: Vec<VoiceId>,
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
     pub(super) places: Option<(Vec3, Vec3)>,
+    /// Last stealth state applied to the movement slots (`CCCreature::SetStealthEnabled` 0x006A2400).
+    pub(super) stealthed: bool,
 }
 
 /// Kept by the body for sound-set lines (0x005B7704, 0x0069FF3F), even with no voices.
@@ -84,6 +86,14 @@ impl CreatureEmitter {
     pub(super) fn set_reverb_preset_name(&self, mixer: &mut Mixer, name: &str) {
         for v in self.held_by_body().chain(self.weapon.iter().copied()) {
             mixer.set_reverb_preset_name(v, name);
+        }
+    }
+
+    /// Updates the owner volume factor of active footstep and movement-foley slot voices
+    /// (`CCCreature::SetStealthEnabled` 0x006A2400 sets the four movement instances' volume on stealth changes).
+    pub(super) fn set_movement_volume(&self, mixer: &mut Mixer, volume: f32) {
+        for id in self.feet.into_iter().chain(self.foley).flatten() {
+            mixer.set_event_volume(id, volume);
         }
     }
 
@@ -338,6 +348,18 @@ pub(super) fn update_sound_emitters(
                 &models,
             );
             state.places = Some((body, weapon));
+            // `CCCreature::SetStealthEnabled` (0x006A2400): update already-playing movement-slot voices live when
+            // stealth mode toggles on or off.
+            let stealthed = creature.is_some_and(|c| c.concealment.stealth_mode != 0);
+            if state.stealthed != stealthed {
+                state.stealthed = stealthed;
+                let factor = if stealthed {
+                    paragon_core::audio::event_properties::decibels_to_gain(mixer.settings.stealth_db.unwrap_or(0.0))
+                } else {
+                    1.0
+                };
+                state.set_movement_volume(&mut mixer, factor);
+            }
             for v in state.held_by_body() {
                 mixer.place_event(v, body, None);
             }

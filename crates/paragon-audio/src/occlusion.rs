@@ -160,6 +160,12 @@ impl OcclusionState {
         std::mem::take(&mut self.fresh)
     }
 
+    /// Re-arms immediate snap (`occlusionSnap = true` in `SoundManager::Update` 0x005BD9EC when `!IsPlaying(1)`),
+    /// so the next occlusion measurement when playback resumes lands immediately instead of gliding from a stale value.
+    pub fn arm_snap(&mut self) {
+        self.snap = true;
+    }
+
     /// `SoundManager::TestOcclusion` (0x005B7220) past its gates (the manager's occlusion switch, the instance's
     /// occludable byte, the mode, the instance being 3-D: the caller's). At its start a sound beyond 1.25 times its max
     /// distance is not tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose
@@ -520,6 +526,13 @@ mod occlusion_tests {
         assert_eq!(s.applied(), 0.75, "the first result is applied whole");
         s.store(0.25);
         assert_eq!(s.applied(), 0.75, "while it plays on, a result only moves the target");
+        s.arm_snap();
+        s.store(0.1);
+        assert_eq!(
+            s.applied(),
+            0.1,
+            "re-arming snap applies the next measurement immediately"
+        );
     }
 
     // 0x005B7235, 0x005B7242, 0x005B724C, 0x005B7256: the gates, each a return that touches nothing.

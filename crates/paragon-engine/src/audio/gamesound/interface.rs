@@ -57,9 +57,20 @@ pub(super) fn interface_sounds(
     install: Res<crate::world::level::Install>,
     listener: Res<crate::audio::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
+    interface: Option<ResMut<paragon_core::gui::Interface>>,
     mut taken: Local<Vec<InterfaceSound>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::interface_sounds");
+    // Part of `CCPlaceable::PlayOpenContainerSound` (0x0074C2B0): consume the sound event queued when
+    // `GUIInventory::OnShow` (0x00731280) opens a placeable container panel. Avoid dereferencing `Interface` mutably
+    // when nothing is pending so Bevy change detection stays quiet on ordinary frames.
+    if interface.as_deref().is_some_and(|ui| ui.open_container_sound.is_some())
+        && let Some(mut ui) = interface
+        && let Some(path) = ui.open_container_sound.take()
+        && ui.open_container.is_some()
+    {
+        crate::audio::creature_sound::play_event(&mut mixer, &listener, &path, listener.at, false, &[], "container");
+    }
     {
         let mut queue = sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if queue.is_empty() {

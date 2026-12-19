@@ -10,7 +10,7 @@ use crate::event_properties::decibels_to_gain;
 /// `Settings::Load` 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others
 /// (DAOLib dev/AUDIO.md section 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this
 /// mixer uses are kept; a row the table lacks is none, as no setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SoundSettings {
     /// Row 0, "Stealth Ducking" (the manager's +0x28): a stealthed creature's footsteps and movement foley, in dB
     /// (`SetStealthEnabled` 0x006A2400 sets the creature's four movement emitters' volume to it).
@@ -29,9 +29,26 @@ pub struct SoundSettings {
     /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
     /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
     pub listener_blend: Option<f32>,
-    /// Row 20, "force 7.1 to 5.1" (+0x3C, set when the value is above 0, 0x005B5F20): a 7.1 driver is set to 5.1
-    /// (`CContentRenderer_FMOD::Init` 0x005C5636, [`speaker_mode`](crate::voice::speaker_mode)).
+    /// Row 20, "force 7.1 to 5.1" (+0x3C, set to 1 by the settings' constructor, inline in
+    /// `SoundManager::SoundManager` 0x005B8DF0, and updated when row 20 is read by `Settings::Load` 0x005B5F20): a 7.1
+    /// driver is set to 5.1 (`CContentRenderer_FMOD::Init` 0x005C5636, [`speaker_mode`](crate::voice::speaker_mode)).
     pub limit_surround_51: bool,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            stealth_db: None,
+            ambient_vo_limit: None,
+            real_channels: None,
+            virtual_channels: None,
+            conversation_scale: None,
+            listener_blend: None,
+            // The settings' constructor, inline in `SoundManager::SoundManager` (0x005B8DF0; DAODecomp
+            // `include/SoundManager.h:189`), sets `limitSurroundTo51` (+0x3C, row 20's) to 1.
+            limit_surround_51: true,
+        }
+    }
 }
 
 /// A playing wave. Gain includes the category and fade, audibility also includes 3D attenuation and occlusion.
@@ -85,7 +102,7 @@ impl SoundSettings {
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             stealth_db: stealth_row,
             ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
-            limit_surround_51: false,
+            limit_surround_51: true,
         }
     }
 }
@@ -164,10 +181,10 @@ pub const VOICE_CATEGORIES: [&str; 6] = [
 pub fn slider_gain(x: f32) -> f32 {
     let db = if x > 9.99 {
         0.0
-    } else if x <= 0.01 {
-        -60.0
-    } else {
+    } else if x > 0.01 {
         (10.0 - x) * -3.0
+    } else {
+        -60.0
     };
     decibels_to_gain(db)
 }
@@ -238,12 +255,13 @@ mod mixer_tests {
             SoundSettings::from_values(None, Some(-1.0), None, None, None, None),
             SoundSettings::default()
         );
+        assert!(SoundSettings::default().limit_surround_51);
     }
 
     // VolumeSliderToDecibels 0x005B61B0 and DecibelsToGain 0x005B6110.
     #[test]
     fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {
-        for slider in [0.0, 0.01] {
+        for slider in [0.0, 0.01, -1.0, f32::NAN] {
             assert_eq!(slider_gain(slider), 0.0, "{slider}");
         }
         for slider in [9.995, 10.0] {

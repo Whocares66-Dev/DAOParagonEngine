@@ -38,10 +38,11 @@ impl Volumes {
             effects: gain("AudioOptions.SFXDisabled", "AudioOptions.SoundFXVolume"),
             music: gain("AudioOptions.MusicDisabled", "AudioOptions.MusicVolume"),
             dialog: gain("AudioOptions.DialogDisabled", "AudioOptions.DialogVolume"),
-            movie_sound: paragon_core::video::movie_player::sound_enabled(
-                o.number("AudioOptions.SFXDisabled") != 0.0,
-                o.number("AudioOptions.SoundFXVolume"),
-            ),
+            movie_sound: o.number("AudioOptions.SoundDisabled") == 0.0
+                && paragon_core::video::movie_player::sound_enabled(
+                    o.number("AudioOptions.SFXDisabled") != 0.0,
+                    o.number("AudioOptions.SoundFXVolume"),
+                ),
         }
     }
 

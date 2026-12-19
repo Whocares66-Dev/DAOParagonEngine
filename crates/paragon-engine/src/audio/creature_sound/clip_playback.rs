@@ -235,6 +235,7 @@ pub(super) fn clip_sounds(
             Ok(state) => state.into_inner(),
             Err(_) => pending.entry(ev.entity).or_default(),
         };
+        state.stealthed = stealthed;
         let on_weapon = plays_on_weapon_emitter(ev.id);
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
@@ -298,8 +299,13 @@ pub(super) fn clip_sounds(
                     if let Some(refused) = refused {
                         mixer.set_movement_instance_occludable(v, refused);
                     }
-                    if stealthed && movement {
-                        mixer.add_decibels(v, stealth_db);
+                    if movement {
+                        let factor = if stealthed {
+                            paragon_core::audio::event_properties::decibels_to_gain(stealth_db)
+                        } else {
+                            1.0
+                        };
+                        mixer.set_volume(v, factor);
                     }
                 }
                 // The emitter and clip own one event handle. Volume and occlusion above are per wave.

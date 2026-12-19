@@ -42,11 +42,12 @@ pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
     }
 }
 
-/// A script's `ActivateSoundByTag` changes the area's own sound object in the script world (core's command over
-/// `CCArea::ActivateSoundByTag` 0x0067C230, which walks the area's list), and the audio host plays and saves the
-/// object as that object stands (the writer 0x007C2970 writes Active as it is): one object, not two. A sounds
-/// region's object of the same tag is not on the area's list (0x0079A620 never adds it) and is left on. The tick's
-/// start (`AIUpdate` 0x007C2150 calling `PlaySoundObject`) goes back to the object's playing flag.
+/// A script's `ActivateSoundByTag` changes every matching sound object in the script world — both the area's own
+/// sound objects and Type 4 sounds region pannable sound objects (`CCTriggerAudioVolume::SetLocation` 0x0079B7D0 ->
+/// `CCSoundObject::AddToArea` 0x007C3110 puts them on the area's object list that `CCArea::ActivateSoundByTag`
+/// 0x0067C230 walks) — and the audio host plays and saves each object as its script-world object stands (the writer
+/// 0x007C2970 writes Active as it is). The tick's start (`AIUpdate` 0x007C2150 calling `PlaySoundObject`) goes back
+/// to the object's playing flag.
 #[test]
 fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     use super::playback::play_sounds;
@@ -82,11 +83,12 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     };
     let amb = add("amb");
     let looping = add("loop");
+    let region_amb = add("amb");
     let (mixer, mut ambience, mut listener) = looping_object();
     ambience.objects.insert(0, object("amb", None));
     ambience.objects.push(object("amb", Some(3)));
     ambience.area = tag.into();
-    assert!(!ambience.link_objects(area, "another_area", &[amb, looping]));
+    assert!(!ambience.link_objects(area, "another_area", &[amb, looping, region_amb]));
     assert!(
         !ambience.link_objects(area, tag, &[]),
         "not before the area's load made them"
@@ -101,11 +103,12 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
                 ..default()
             },
             outlines: vec![],
-            sounds: vec![amb, looping],
+            sounds: vec![amb, looping, region_amb],
         },
     );
-    // ActivateSoundByTag("amb", FALSE) before the listener is placed.
+    // ActivateSoundByTag("amb", FALSE) before the listener is placed: switches off both own and region sounds.
     world.sound_mut(amb).unwrap().active = false;
+    world.sound_mut(region_amb).unwrap().active = false;
     listener.placed = false;
     ecs.insert_resource(kept);
     ecs.insert_resource(ShownArea(Some(area)));
@@ -117,10 +120,15 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     ecs.run_system_once(play_sounds).unwrap();
     let ambience = ecs.resource::<Ambience>();
     let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
-    assert!(!own[0].active, "the object a script switched off");
-    assert_eq!((regions[0].0, regions[0].1[0].active), (3, true));
+    assert!(!own[0].active, "the own object a script switched off");
+    assert_eq!(
+        (regions[0].0, regions[0].1[0].active, regions[0].1[0].id),
+        (3, false, region_amb),
+        "the region object a script switched off follows its script-world object"
+    );
     assert!(ambience.saved("another_area").is_none());
     assert!(rules(ecs).sound(amb).unwrap().in_world);
+    assert!(rules(ecs).sound(region_amb).unwrap().in_world);
     assert!(!rules(ecs).sound(looping).unwrap().playing);
 
     // No event resolved for amb. SetActive stores Active without a start.
@@ -374,4 +382,21 @@ fn pannable_uses_the_same_scaled_range_as_the_playing_voice() {
         });
         assert_eq!(heard, Some((expected, 20.0, Position::X, 1.0)));
     }
+}
+
+/// `CContent_FMOD::GetEventProperties` (0x005BE8E0): a 2-D FEV event (lacking `MODE_3D`) placed on an area sound
+/// object must not be forced into spatial attenuation or occlusion.
+#[test]
+fn non_3d_sound_object_is_not_spatialized() {
+    let (mut mixer, mut ambience, listener) = looping_object();
+    let o = &mut ambience.objects[0];
+    let mut event = o.event.take().unwrap().source;
+    std::sync::Arc::make_mut(&mut event.fev).events[0].event.mode = 0;
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
+    tick(&mut ambience, &mut mixer, &listener);
+    let id = ambience.objects[0].instance.expect("2-D sound object starts");
+    assert_eq!(mixer.place_and_preset(id).expect("alive").0, None);
+    let mut spatial_count = 0usize;
+    mixer.each_spatial(&default(), |_, _, _| spatial_count += 1);
+    assert_eq!(spatial_count, 0);
 }

@@ -110,6 +110,97 @@ pub fn update_playback_limits(group: &mut [LimitedVoice], listener: Vec3) -> Vec
     orders
 }
 
+/// One currently active instance of an event considered by native FMOD `max_playbacks` enforcement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActivePlayback {
+    /// Monotonic instance key (smaller = older, larger = newer).
+    pub id: u64,
+    /// Estimated or last-frame audibility in `[0.0, ..)`.
+    pub audibility: f32,
+}
+
+/// FMOD Ex `Event.max_playbacks_behaviour` (`fmod_event.dll` `0x1000c4d2` -> `0x1000c950`, `0x1000a960..0x1000abd7`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaxPlaybacksBehaviour {
+    /// Values `0`, `1`, or any unrecognized value: steal the oldest active instance.
+    StealOldest,
+    /// Value `2`: steal the newest active instance.
+    StealNewest,
+    /// Value `3`: steal the quietest active instance (oldest breaks ties).
+    StealQuietest,
+    /// Value `4`: refuse the new instance without stopping any active instance.
+    JustFail,
+    /// Value `5`: refuse the new instance if its audibility is not strictly louder than the quietest active instance;
+    /// otherwise steal the quietest active instance.
+    JustFailIfQuietest,
+}
+
+impl MaxPlaybacksBehaviour {
+    /// Decodes the authored FEV `max_playbacks_behaviour` integer.
+    pub fn from_fev(raw: u32) -> Self {
+        match raw {
+            2 => Self::StealNewest,
+            3 => Self::StealQuietest,
+            4 => Self::JustFail,
+            5 => Self::JustFailIfQuietest,
+            _ => Self::StealOldest,
+        }
+    }
+}
+
+/// Outcome of enforcing native FMOD `max_playbacks` before starting a new event instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackLimitDecision {
+    /// Active count is below `max_playbacks` (or `max_playbacks == 0`): start immediately.
+    Allow,
+    /// Stop the identified active instance to free a slot for the new instance.
+    Steal(u64),
+    /// Refuse to start the new instance.
+    Fail,
+}
+
+/// Resolves FMOD Ex native `max_playbacks` / `max_playbacks_behaviour` (`fmod_event.dll` `0x1000a960..0x1000abd7`) for
+/// events not opted into DAO's distance-based `UseMaxPlaybacksFix` (`0x005BBFF0`).
+pub fn resolve_max_playbacks(
+    max_playbacks: u32,
+    behaviour: u32,
+    active: &[ActivePlayback],
+    new_audibility: f32,
+) -> PlaybackLimitDecision {
+    if max_playbacks == 0 || active.len() < max_playbacks as usize {
+        return PlaybackLimitDecision::Allow;
+    }
+    let quietest = || {
+        active
+            .iter()
+            .min_by(|a, b| a.audibility.total_cmp(&b.audibility).then_with(|| a.id.cmp(&b.id)))
+    };
+    match MaxPlaybacksBehaviour::from_fev(behaviour) {
+        MaxPlaybacksBehaviour::StealOldest => active
+            .iter()
+            .min_by_key(|a| a.id)
+            .map_or(PlaybackLimitDecision::Allow, |v| PlaybackLimitDecision::Steal(v.id)),
+        MaxPlaybacksBehaviour::StealNewest => active
+            .iter()
+            .max_by_key(|a| a.id)
+            .map_or(PlaybackLimitDecision::Allow, |v| PlaybackLimitDecision::Steal(v.id)),
+        MaxPlaybacksBehaviour::StealQuietest => {
+            quietest().map_or(PlaybackLimitDecision::Allow, |v| PlaybackLimitDecision::Steal(v.id))
+        }
+        MaxPlaybacksBehaviour::JustFail => PlaybackLimitDecision::Fail,
+        MaxPlaybacksBehaviour::JustFailIfQuietest => {
+            let Some(victim) = quietest() else {
+                return PlaybackLimitDecision::Allow;
+            };
+            if new_audibility > victim.audibility {
+                PlaybackLimitDecision::Steal(victim.id)
+            } else {
+                PlaybackLimitDecision::Fail
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,6 +533,60 @@ mod tests {
         assert_eq!(
             update_playback_limits(&mut second, Vec3::ZERO),
             vec![LimitOrder::Start(0)]
+        );
+    }
+
+    #[test]
+    fn native_max_playbacks_enforces_all_fmod_behaviours() {
+        let active = [
+            ActivePlayback {
+                id: 10,
+                audibility: 0.5,
+            },
+            ActivePlayback {
+                id: 20,
+                audibility: 0.2,
+            },
+            ActivePlayback {
+                id: 30,
+                audibility: 0.8,
+            },
+        ];
+        // Unlimited or under limit always allows.
+        assert_eq!(resolve_max_playbacks(0, 4, &active, 0.1), PlaybackLimitDecision::Allow);
+        assert_eq!(resolve_max_playbacks(4, 4, &active, 0.1), PlaybackLimitDecision::Allow);
+        // 0 and 1 steal oldest.
+        assert_eq!(
+            resolve_max_playbacks(3, 0, &active, 0.1),
+            PlaybackLimitDecision::Steal(10)
+        );
+        assert_eq!(
+            resolve_max_playbacks(3, 1, &active, 0.1),
+            PlaybackLimitDecision::Steal(10)
+        );
+        // 2 steals newest.
+        assert_eq!(
+            resolve_max_playbacks(3, 2, &active, 0.1),
+            PlaybackLimitDecision::Steal(30)
+        );
+        // 3 steals quietest (with oldest breaking ties).
+        assert_eq!(
+            resolve_max_playbacks(3, 3, &active, 0.1),
+            PlaybackLimitDecision::Steal(20)
+        );
+        let tied = [
+            ActivePlayback { id: 5, audibility: 0.4 },
+            ActivePlayback { id: 8, audibility: 0.4 },
+        ];
+        assert_eq!(resolve_max_playbacks(2, 3, &tied, 0.9), PlaybackLimitDecision::Steal(5));
+        // 4 refuses without stealing.
+        assert_eq!(resolve_max_playbacks(3, 4, &active, 1.0), PlaybackLimitDecision::Fail);
+        // 5 refuses if not strictly louder than quietest, steals quietest otherwise.
+        assert_eq!(resolve_max_playbacks(3, 5, &active, 0.2), PlaybackLimitDecision::Fail);
+        assert_eq!(resolve_max_playbacks(3, 5, &active, 0.1), PlaybackLimitDecision::Fail);
+        assert_eq!(
+            resolve_max_playbacks(3, 5, &active, 0.25),
+            PlaybackLimitDecision::Steal(20)
         );
     }
 }

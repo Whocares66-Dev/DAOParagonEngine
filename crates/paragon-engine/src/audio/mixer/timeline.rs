@@ -1,14 +1,20 @@
 //! A playing FEV event owns its clock and parameters. Each authored part has a stable
 //! handle for its emitter, including between the waves it plays.
 use super::voice::{Entry, State};
-use super::{Listener, Mixer, VoiceId, VoiceSpec};
+use super::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{
     AudioRng, EventRef, Part, SoundBank, collect_parts, curve_parameter, distance_parameter, envelope_value,
 };
-use paragon_core::audio::event::{Repeat, instance_plays, parameter_fraction};
+use bevy::prelude::Vec3;
+use paragon_core::audio::event::{
+    MODE_3D, Repeat, event_pitch_randomization_octaves, event_position_randomization, event_volume_randomization,
+    instance_plays, parameter_fraction, template_pitch_randomization_octaves, template_position_randomization,
+    template_volume_randomization,
+};
 use paragon_core::audio::event_parameters::{
     ParameterDesign, ParameterState, cut_curve_value, is_time_parameter, keeps_silent_instance, stops_playing_instance,
 };
+use paragon_core::audio::event_properties::decibels_to_gain;
 use paragon_formats::fev;
 use std::sync::Arc;
 
@@ -50,7 +56,7 @@ struct Parameter {
 }
 
 struct Slot {
-    id: VoiceId,
+    ids: Vec<VoiceId>,
     part: Part,
     inside: bool,
     selected: usize,
@@ -67,24 +73,125 @@ pub(super) struct Timeline {
     owner: EventOwner,
     time_max: Option<f32>,
     playback_time: f32,
+    event_gain: f32,
+    event_pitch: f32,
+    event_pos_offset: Vec3,
 }
 
 fn in_range(p: &Parameter, inst: &fev::Instance) -> bool {
     instance_plays(p.design.min, p.design.max, inst.start, inst.length, p.state.value())
 }
 
+fn apply_wave_randomization(
+    entry: &mut Entry,
+    part: &Part,
+    event_gain: f32,
+    event_pitch: f32,
+    event_pos_offset: Vec3,
+    rng: &mut AudioRng,
+) {
+    let (tpl_gain, tpl_pitch, tpl_offset) = if let Some(template) = part.template() {
+        let gain =
+            template_volume_randomization(template.unknown1[0], template.volume_randomization, || rng.next_f32());
+        let pitch =
+            template_pitch_randomization_octaves(template.unknown2[0], template.pitch_randomization, || rng.next_f32());
+        let offset = Vec3::from_array(template_position_randomization(template.position_randomization, || {
+            rng.next_f32()
+        }));
+        (gain, pitch, offset)
+    } else {
+        (1.0, 0.0, Vec3::ZERO)
+    };
+    entry.random_gain = event_gain * tpl_gain;
+    entry.random_pitch = event_pitch + tpl_pitch;
+    if let Some(spatial) = &mut entry.spec.spatial {
+        spatial.random_offset = event_pos_offset + tpl_offset;
+    }
+}
+
+fn estimate_audibility(event: &EventRef, parts: &[Part], values: &[(&str, f32)]) -> f32 {
+    let e = event.event();
+    let base_gain = if parts.is_empty() {
+        e.volume.max(0.0)
+    } else {
+        parts.iter().map(|p| p.gain).fold(0.0_f32, f32::max)
+    };
+    if e.mode & MODE_3D == 0 {
+        return base_gain;
+    }
+    let distance = values
+        .iter()
+        .find(|(name, _)| distance_parameter(name))
+        .map_or(0.0, |(_, d)| *d);
+    let props = event.properties();
+    let spatial = Spatial {
+        at: Vec3::ZERO,
+        min: e.min_distance.max(0.0),
+        max: props.max_distance,
+        envelope: parts.iter().find_map(Part::distance_envelope).cloned(),
+        occludable: false,
+        scale: 1.0,
+        custom_rolloff: props.custom_rolloff,
+        relative: false,
+        cone: paragon_core::audio::voice::Cone::OMNI,
+        random_offset: Vec3::ZERO,
+    };
+    base_gain * super::spatial::rolloff(&spatial, distance)
+}
+
 impl Timeline {
-    fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, mut voice: VoiceSpec, start: bool) -> VoiceId {
+    fn draw_event_randomization(&mut self, rng: &mut AudioRng) {
+        let e = self.event.event();
+        self.event_gain = event_volume_randomization(e.volume_randomization, || rng.next_f32());
+        self.event_pitch = event_pitch_randomization_octaves(e.pitch_randomization, || rng.next_f32());
+        self.event_pos_offset = Vec3::from_array(event_position_randomization(e.position_randomization, || {
+            rng.next_f32()
+        }));
+    }
+
+    fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, mut voice: VoiceSpec, start: bool) -> Vec<VoiceId> {
         let modulation = modulation(&part, &self.parameters, voice.spatial.is_some());
         voice.music = self.owner == EventOwner::Music;
         let event = part.event.event();
         voice.priority = event.priority;
         voice.pan.speakers = event.speakers;
         voice.pan.level = event.pan_level;
-        let id = mixer.reserve(voice, start);
-        mixer.voices.get_mut(&id).expect("reserved voice").modulation = modulation;
+        voice.reverb_wet = if event.reverb_wet.is_finite() {
+            decibels_to_gain(event.reverb_wet)
+        } else {
+            1.0
+        };
+        let capacity = if matches!(part.repeat, Repeat::Spawn { .. }) {
+            part.template().map_or(1, |t| t.max_spawned.clamp(1, 32) as usize)
+        } else {
+            1
+        };
+        let mut spec_slot = Some(voice);
+        let mut ids = Vec::with_capacity(capacity);
+        for slot_idx in 0..capacity {
+            let slot_start = start && slot_idx == 0;
+            let spec = if slot_idx + 1 == capacity {
+                spec_slot.take().expect("voice spec")
+            } else {
+                spec_slot.as_ref().expect("voice spec").clone()
+            };
+            let id = mixer.reserve(spec, slot_start);
+            let entry = mixer.voices.get_mut(&id).expect("reserved voice");
+            entry.modulation = modulation;
+            if slot_start {
+                apply_wave_randomization(
+                    entry,
+                    &part,
+                    self.event_gain,
+                    self.event_pitch,
+                    self.event_pos_offset,
+                    &mut mixer.rng,
+                );
+            }
+            ids.push(id);
+        }
         self.slots.push(Slot {
-            id,
+            ids: ids.clone(),
             part,
             inside: start,
             selected: i,
@@ -92,7 +199,7 @@ impl Timeline {
             began: self.playback_time,
             respawn: None,
         });
-        id
+        ids
     }
 
     pub(super) fn set_named(&mut self, name: &str, value: f32) {
@@ -106,6 +213,17 @@ impl Timeline {
             let p = &mut self.parameters[index];
             p.state.set(&p.design, value, false);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn parameter_value(&self, name: &str) -> Option<f32> {
+        let index = self
+            .event
+            .event()
+            .parameters
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))?;
+        Some(self.parameters[index].state.value())
     }
 
     fn retain_silent(&self) -> bool {
@@ -127,15 +245,25 @@ impl Timeline {
         let mut keep = false;
         let mut waiting_for_music = false;
         for slot in &mut self.slots {
-            let entry = voices.get_mut(&slot.id).expect("event owns its part");
-            if expired && entry.stop_after.is_none() {
-                entry.fade_out(entry.spec.fade_out);
+            for id in &slot.ids {
+                let entry = voices.get_mut(id).expect("event owns its part");
+                if expired && entry.stop_after.is_none() {
+                    entry.fade_out(entry.spec.fade_out);
+                }
             }
-            let pending = slot.step(entry, bank, rng, &self.parameters, self.playback_time, dt);
-            waiting_for_music |= entry.spec.music && entry.stop_after.is_none() && !slot.inside;
-            keep |= !matches!(entry.state, State::Dormant)
-                || (!time_ended && pending)
-                || (retain_silent && entry.stop_after.is_none());
+            let pending = slot.step(
+                voices,
+                bank,
+                rng,
+                &self.parameters,
+                (self.event_gain, self.event_pitch, self.event_pos_offset),
+                self.playback_time,
+                dt,
+            );
+            let first = &voices[&slot.ids[0]];
+            waiting_for_music |= first.spec.music && first.stop_after.is_none() && !slot.inside;
+            let active = slot.ids.iter().any(|id| !matches!(voices[id].state, State::Dormant));
+            keep |= active || (!time_ended && pending) || (retain_silent && first.stop_after.is_none());
         }
         // Mage Origin/main is silent at state 0, but must still respond to a subsequent state 1 or 3.
         keep || (waiting_for_music && self.slots.iter().all(|s| !s.inside))
@@ -169,6 +297,9 @@ impl Timeline {
             owner,
             playback_time: 0.0,
             time_max: e.parameters.iter().find(|p| is_time_parameter(&p.name)).map(|p| p.max),
+            event_gain: 1.0,
+            event_pitch: 0.0,
+            event_pos_offset: Vec3::ZERO,
         }
     }
 }
@@ -222,19 +353,27 @@ fn filter_hz(env: &fev::Envelope, value: f32, min: f32) -> f32 {
 impl Slot {
     fn step(
         &mut self,
-        entry: &mut Entry,
+        voices: &mut std::collections::BTreeMap<VoiceId, Entry>,
         bank: &Arc<SoundBank>,
         rng: &mut AudioRng,
         parameters: &[Parameter],
+        (event_gain, event_pitch, event_pos_offset): (f32, f32, Vec3),
         now: f32,
         dt: f32,
     ) -> bool {
-        if entry.stop_after.is_some() {
+        if self.ids.iter().any(|id| voices[id].stop_after.is_some()) {
             return false;
         }
+        let first = &voices[&self.ids[0]];
+        let spatial = first.spec.spatial.is_some();
+        let looping = first.spec.looping;
+        let music = first.spec.music;
         let layer = &self.part.event.event().layers[self.part.layer];
         let param = layer.parameter_index().and_then(|i| parameters.get(i));
-        entry.modulation = modulation(&self.part, parameters, entry.spec.spatial.is_some());
+        let m = modulation(&self.part, parameters, spatial);
+        for id in &self.ids {
+            voices.get_mut(id).expect("event owns its part").modulation = m;
+        }
         let inst = &layer.instances[self.part.instance];
         let inside = param.is_none_or(|p| in_range(p, inst));
         let was_inside = std::mem::replace(&mut self.inside, inside);
@@ -245,47 +384,58 @@ impl Slot {
         });
         let initial = !self.played
             && param.is_some_and(|p| instance_plays(p.design.min, p.design.max, inst.start, inst.length, p.previous));
-        let entered = inside && !was_inside || ((crossed || initial) && !entry.spec.looping);
+        let entered = inside && !was_inside || ((crossed || initial) && !looping);
 
-        if inside
-            && entered
-            && let State::Live(live) = &mut entry.state
-            && live.stopping
-        {
-            live.restart(&entry.spec);
-            live.stopping = false;
+        if inside && entered {
+            let entry = voices.get_mut(&self.ids[0]).expect("event owns its part");
+            if let State::Live(live) = &mut entry.state
+                && live.stopping
+            {
+                live.restart(&entry.spec);
+                live.stopping = false;
+            }
         }
         if !inside {
             self.respawn = None;
         }
-        if was_inside && !inside && (entry.spec.looping || entry.spec.music) {
-            match &mut entry.state {
-                State::Live(l) => {
-                    l.target = 0.0;
-                    l.rate = 1.0 / entry.spec.fade_out;
-                    l.stopping = true;
+        if was_inside && !inside && (looping || music) {
+            for id in &self.ids {
+                let entry = voices.get_mut(id).expect("event owns its part");
+                match &mut entry.state {
+                    State::Live(l) => {
+                        l.target = 0.0;
+                        l.rate = 1.0 / entry.spec.fade_out;
+                        l.stopping = true;
+                    }
+                    State::Loading(_) => entry.state = State::Dormant,
+                    State::Dormant => {}
                 }
-                State::Loading(_) => entry.state = State::Dormant,
-                State::Dormant => {}
             }
         }
-        if matches!(entry.state, State::Dormant) {
+        let free = self
+            .ids
+            .iter()
+            .copied()
+            .find(|id| matches!(voices[id].state, State::Dormant));
+        if let Some(target_id) = free {
             if inside
                 && was_inside
                 && let Repeat::Spawn { min_ms, max_ms } = self.part.repeat
             {
-                // Music intervals run from the start of the last wave (e.g. Lothering/Sten).
-                let from = if entry.spec.music { self.began } else { now };
+                // Music intervals and concurrent spawn pools (`max_spawned > 1`) run from the start of the last wave.
+                let from = if music || self.ids.len() > 1 { self.began } else { now };
                 self.respawn
                     .get_or_insert_with(|| from + Repeat::spawn_wait(min_ms, max_ms, rng.next_f32()));
             }
             if entered || self.respawn.is_some_and(|at| now >= at) {
+                let entry = voices.get_mut(&target_id).expect("event owns its part");
                 if self.played
                     && let Some(i) = self.part.pick(Some(self.selected), rng)
                 {
                     self.selected = i;
                     entry.spec.wave = self.part.entries[i].0.clone();
                 }
+                apply_wave_randomization(entry, &self.part, event_gain, event_pitch, event_pos_offset, rng);
                 self.played = true;
                 self.began = now;
                 entry.state = State::load(bank, &entry.spec.wave);
@@ -309,9 +459,15 @@ impl Mixer {
         if self.off {
             return Vec::new();
         }
+        let parts = collect_parts(event, |_, _| true);
+        let est_audibility = estimate_audibility(event, &parts, values);
+        if owner != EventOwner::Music && !self.enforce_max_playbacks(event, est_audibility) {
+            return Vec::new();
+        }
         let mut timeline = Timeline::new(event, values, owner);
+        timeline.draw_event_randomization(&mut self.rng);
         let mut ids = Vec::new();
-        for mut part in collect_parts(event, |_, _| true) {
+        for mut part in parts {
             let layer = &event.event().layers[part.layer];
             let parameter = layer.parameter_index().and_then(|i| timeline.parameters.get(i));
             let inside = parameter.is_none_or(|p| in_range(p, &layer.instances[part.instance]));
@@ -323,7 +479,7 @@ impl Mixer {
             if !repeat {
                 part.repeat = Repeat::Once;
             }
-            ids.push(timeline.add_part(self, part, i, voice, start));
+            ids.extend(timeline.add_part(self, part, i, voice, start));
         }
         if owner == EventOwner::Music {
             // SwitchTrack (0x005C2D00) plays the theme directly through FMOD. Only the
@@ -341,6 +497,11 @@ impl Mixer {
                 ids.push(self.allocate_id());
             }
             self.on_start(&ids, event);
+            if let Some(&id) = ids.first()
+                && let Some(inst) = self.instances.get_mut(&id)
+            {
+                inst.last_audibility = est_audibility;
+            }
         }
         if let Some(&id) = ids.first() {
             self.timelines.insert(id, timeline);
@@ -429,7 +590,7 @@ impl Mixer {
             t.playback_time += dt;
             let keep = t.step_parts(voices, bank, rng, dt);
             if !keep {
-                ended.extend(t.slots.iter().map(|s| s.id));
+                ended.extend(t.slots.iter().flat_map(|s| s.ids.iter().copied()));
             }
             keep
         });

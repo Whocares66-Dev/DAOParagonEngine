@@ -29,7 +29,7 @@
 //! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80); the duck's pitch is kept by its category the same way,
 //! the largest in magnitude (`duck_pitch`), and added to its voices' pitch.
 
-use crate::audio::mixer::{Listener, Mixer, VoiceId};
+use crate::audio::mixer::{Listener, Mixer, SoundFrameDt, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::prelude::*;
 use paragon_core::audio::ducking::{DuckOrder, parse_duck_order};
@@ -99,19 +99,24 @@ pub(crate) fn carry_out(mixer: &mut Mixer, listener: &Listener, sound: DuckSound
 }
 
 /// Part of `SoundManager::UpdateDucking` (0x005BD220). Apply core's commands to the mixer and feed
-/// the resulting active sources back to core before the music controller advances.
-fn duck(
-    time: Res<Time<crate::frame::Frame>>,
+/// the resulting active sources back to core before the music controller advances. Its envelopes run on the frame's
+/// sound delta ([`SoundFrameDt`], taken before this system: mixer/systems.rs `register`), as the manager's other
+/// parts do.
+pub(crate) fn duck(
+    (time, sound_dt): (Res<Time<crate::frame::Frame>>, Option<Res<SoundFrameDt>>),
     mut music: ResMut<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
     (volumes, listener): (Res<crate::audio::mixer::Volumes>, Res<Listener>),
-    mut loaded: Local<bool>,
+    mut loaded_bank: Local<Option<u64>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys ducking::duck");
-    let dt = time.delta_secs();
-    // `SoundManager::Initialize` loads the category ducking events once (`LoadCategoryDuckingEvents` 0x005BCF60).
-    if !std::mem::replace(&mut *loaded, true)
+    let dt = SoundFrameDt::delta_secs(sound_dt.as_deref(), &time);
+    // Load `audio_categories.fev` on startup (`LoadCategoryDuckingEvents` 0x005BCF60) and reload whenever
+    // `SoundManager::SyncProjects` (0x005B8630) swaps `mixer.bank` on a campaign/module switch, which counts
+    // `bank_generation` up.
+    let generation = mixer.bank_generation;
+    if loaded_bank.replace(generation) != Some(generation)
         && let Some(fev) = mixer.bank.project("audio_categories")
     {
         mixer.category_ducking =

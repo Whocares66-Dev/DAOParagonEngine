@@ -36,6 +36,9 @@ pub struct Mixer {
     /// The options' `UseStereoSound` as the start gave it (`SoundManager::Initialize`'s `forceStereo`, which
     /// [`paragon_core::audio::voice::speaker_mode`] reads).
     pub force_stereo: bool,
+    /// `SoundManager::occlusionEnabled` (+0x55, set by `EclipseGame::InitializeSound` 0x00404260 from
+    /// `!DebugOptions.DisableSoundOcclusion`).
+    pub occlusion_enabled: bool,
     /// The event instances of the ambient VO categories counted at the end of the last frame (the manager's +0x58,
     /// recounted by 0x005BD880 each frame, [`paragon_core::audio::voice::update_ambient_vo_count`]), which the start of another is judged
     /// against ([`Mixer::refuses_ambient_vo`]).
@@ -66,6 +69,8 @@ pub struct Mixer {
     pub category_volumes: HashMap<String, f32>,
     /// Per-mixer PRNG stream for wave picks and spawn waits.
     pub rng: AudioRng,
+    /// Monotonic counter bumped whenever [`Self::bank`] is swapped on campaign/install switch.
+    pub(crate) bank_generation: u64,
     /// The projects the manager holds (`SoundProjectMap`, +0x94), each with its holders' count and its sound sets'
     /// shuffle bags: a creature's set (`SetSoundSet` 0x006BD0E0), an instance its pin keeps (`PinProject`
     /// 0x005BAF30).
@@ -87,7 +92,7 @@ pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
     };
     // Internal rows 0 and 1 are the real and total channel counts (0x005B5F20).
     SoundSettings {
-        limit_surround_51: value(TABLE, 20).is_some_and(|v| v > 0.0),
+        limit_surround_51: value(TABLE, 20).is_none_or(|v| v > 0.0),
         ..SoundSettings::from_values(
             value(TABLE, 0),
             value(TABLE, 1),
@@ -115,6 +120,7 @@ impl Mixer {
             pitches: Default::default(),
             categories: Default::default(),
             force_stereo: false,
+            occlusion_enabled: true,
             ambient_vo: 0,
             settings: SoundSettings::default(),
             buses: Arc::default(),
@@ -126,6 +132,7 @@ impl Mixer {
             category_ducking: CategoryDucking::default(),
             category_volumes: HashMap::new(),
             rng: AudioRng::default(),
+            bank_generation: 0,
             projects: Default::default(),
         }
     }
@@ -229,19 +236,35 @@ impl Mixer {
         Some((e.spec.spatial.as_ref().map(|s| s.at), e.spec.reverb_preset.clone()))
     }
 
+    /// The owner volume factor currently applied to a voice (tests).
+    #[cfg(test)]
+    pub(crate) fn voice_volume(&self, id: VoiceId) -> Option<f32> {
+        self.voices.get(&id).map(|e| e.volume)
+    }
+
     /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice
-    /// left widened by its start goes back to the scale 1.0, and `ApplyMaxDistanceScale` (0x005B6AF0) is run again,
-    /// which here is [`Spatial::reach`] reading the scale.
+    /// left widened by its start goes back to the scale 1.0, `ApplyMaxDistanceScale` (0x005B6AF0) is run again (which
+    /// here is [`Spatial::reach`] reading the scale), and `"cutscene"` returns to `0.0` for 3D and 2D events alike.
     pub(super) fn restore_scales(&mut self) {
         let mode = self.mode;
-        for (id, e) in &mut self.voices {
+        for e in self.voices.values_mut() {
             if let Some(s) = &mut e.spec.spatial
                 && let Some(scale) = scale_after_cutscene(mode, s.scale)
             {
-                if let Some(t) = self.timelines.get_mut(id) {
+                if let Some(t) = self.timelines.get_mut(&e.instance) {
                     t.set_named("cutscene", 0.0);
                 }
                 s.scale = scale;
+            }
+        }
+        if !mode.is_dialog_or_cutscene() {
+            for (&id, inst) in &mut self.instances {
+                if inst.cutscene_scaled {
+                    inst.cutscene_scaled = false;
+                    if let Some(t) = self.timelines.get_mut(&id) {
+                        t.set_named("cutscene", 0.0);
+                    }
+                }
             }
         }
     }
@@ -249,6 +272,17 @@ impl Mixer {
     /// TestOcclusion (0x005B7220) samples the first active layer, including a loading one so the
     /// first frame is already occluded. All layers share the event's smoothing and first-test flag.
     pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
+        self.each_spatial_occlusion(volumes, |spatial, state, gain, _| f(spatial, state, gain));
+    }
+
+    /// Walks the first non-dormant spatial layer of each event instance, also reporting whether the layer is actively
+    /// playing (`IsPlaying(1)` in `SoundManager::Update` 0x005BD9DD: live and neither paused, category-held, nor
+    /// playback-limited) so `occlusion.rs` skips `TestOcclusion(false)` and re-arms `occlusionSnap` when idle.
+    pub(crate) fn each_spatial_occlusion(
+        &mut self,
+        volumes: &Volumes,
+        mut f: impl FnMut(&Spatial, &mut OcclusionState, f32, bool),
+    ) {
         let frame = super::voice::CategoryFrame {
             ducks: &self.ducks,
             pitches: &self.pitches,
@@ -260,14 +294,22 @@ impl Mixer {
             let layers = self.voices.range(id..).map(|(_, e)| e).take_while(|e| e.instance == id);
             for e in layers {
                 let Some(spatial) = &e.spec.spatial else { continue };
-                let fade = match &e.state {
-                    State::Live(l) => l.fade,
-                    State::Loading(_) if e.spec.fade_in > 0.0 => 0.0,
-                    State::Loading(_) => 1.0,
+                let (fade, playing) = match &e.state {
+                    State::Live(l) => {
+                        let held = (e.paused || e.limited || e.category_held(&frame)) && !l.stopping;
+                        (l.fade, !held)
+                    }
+                    State::Loading(_) if e.spec.fade_in > 0.0 => (0.0, false),
+                    State::Loading(_) => (1.0, false),
                     State::Dormant => continue,
                 };
-                let gain = e.spec.gain * e.modulation.gain * fade * e.category_gain(volumes, &frame);
-                f(spatial, &mut instance.occlusion, gain);
+                let gain = e.spec.gain
+                    * e.random_gain
+                    * e.modulation.gain
+                    * fade
+                    * e.category_gain(volumes, &frame)
+                    * e.volume;
+                f(spatial, &mut instance.occlusion, gain, playing);
                 break;
             }
         }
@@ -308,6 +350,8 @@ impl Mixer {
                 volume: 1.0,
                 limit: None,
                 limited: false,
+                random_gain: 1.0,
+                random_pitch: 0.0,
             },
         );
         id

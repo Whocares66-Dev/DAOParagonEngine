@@ -39,6 +39,7 @@ pub(crate) fn register(app: &mut App) {
         PostUpdate,
         occlude
             .after(crate::camera::CameraFadeSystems)
+            .after(crate::audio::effect_sounds::effect_sounds)
             .before(crate::audio::mixer::DriveSet),
     );
 }
@@ -67,17 +68,21 @@ fn surface_factor(install: &paragon_assets::Index, rows: &mut HashMap<i32, Optio
 /// each live instance is smoothed, 0x005B6EB0, then tested, 0x005B7220).
 ///
 /// A sound is tested when its voice is spatial and its event says `Occludable` (a sound object's field; every other
-/// event but the conversation and narration voices, which `Load` 0x005BAB98 clears), and the mode is not the party
-/// picker's (0x005B724C). `DisableSoundOcclusion` (the manager's +0x55) is not an option of Paragon's, so occlusion is
-/// on.
+/// event but the conversation and narration voices, which `Load` 0x005BAB98 clears), the mode is not the party
+/// picker's (0x005B724C), and `SoundManager::occlusionEnabled` (+0x55, from `!DebugOptions.DisableSoundOcclusion`) is
+/// enabled. Instances that are not playing past their start test (`!IsPlaying(1)` at 0x005BD9DD: still loading,
+/// paused, category-held, or playback-limited) skip `TestOcclusion(false)` and re-arm `occlusionSnap` (0x005BD9EC).
 ///
 /// The ray runs from the sound to the listener, as `Query` is called (0x00A2C852: from = the sound's position).
 ///
 /// The event's audibility (`Event::getInfo`) is FMOD's closed and not reachable: this mixer's is the voice's volume,
 /// fade and category gain times its rolloff at the distance times what the occlusion lets through, 0 once it is beyond
 /// its reach or fully occluded. That is this mixer's design, not the exe's.
-fn occlude(
-    time: Res<Time<crate::frame::Frame>>,
+pub(crate) fn occlude(
+    (time, sound_dt): (
+        Res<Time<crate::frame::Frame>>,
+        Option<Res<crate::audio::mixer::SoundFrameDt>>,
+    ),
     listener: Res<Listener>,
     objects: Res<Objects>,
     models: Query<&ModelState>,
@@ -103,56 +108,63 @@ fn occlude(
     if !listener.placed {
         return;
     }
-    let dt = time.delta_secs();
+    let dt = crate::audio::mixer::SoundFrameDt::delta_secs(sound_dt.as_deref(), &time);
     let mode = *mode.get();
-    mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
-        state.smooth_occlusion(dt);
-        let at_start = state.take_start();
-        // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
-        if !passes_gates(true, spec.occludable, mode, true) {
-            return;
-        }
-        let offset = spec.offset(&listener);
-        let inputs = TestInputs {
-            start_distance: offset.length(),
-            max: spec.max,
-            audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
-            occlusion: state.applied(),
-            ray_length: spec.at.distance(listener.at),
-        };
-        // `rand() % 100` (0x005B7378, 0x005B737D), the C runtime's stream, drawn only past the other gates.
-        let roll = || (random.crt_rand() % ROLL_MODULUS as u32) as i32;
-        let direct = match state.test_occlusion(at_start, &inputs, roll) {
-            Verdict::Return => return,
-            Verdict::Clear => 0.0,
-            Verdict::Query => {
-                // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
-                // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
-                let hits = ground
-                    .as_deref()
-                    .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
-                let kinds: Vec<Occluder> = hits
-                    .iter()
-                    .map(|(hit, owner)| match hit.bits0 {
-                        b if b & 0x4 != 0 => Occluder::Placeable(
-                            owner
-                                .and_then(|id| models.get(objects.entity(id)?).ok())
-                                .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
-                        ),
-                        b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
-                        b if b & 0x20 != 0 => Occluder::Static {
-                            reach: occluder_reach(Vec3::from_array(hit.point).core()),
-                            angle: hit.edge_angle,
-                            low: surface_factor(&install.0, &mut surfaces, hit.sound),
-                        },
-                        _ => Occluder::Other,
-                    })
-                    .collect();
-                direct_occlusion(&kinds)
+    let occlusion_enabled = mixer.occlusion_enabled;
+    mixer.each_spatial_occlusion(
+        &volumes,
+        |spec: &Spatial, state: &mut OcclusionState, gain: f32, playing: bool| {
+            state.smooth_occlusion(dt);
+            let at_start = state.take_start();
+            if !at_start && !playing {
+                state.arm_snap();
+                return;
             }
-        };
-        state.store(direct);
-    });
+            if !passes_gates(occlusion_enabled, spec.occludable, mode, true) {
+                return;
+            }
+            let offset = spec.offset(&listener);
+            let inputs = TestInputs {
+                start_distance: offset.length(),
+                max: spec.max,
+                audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
+                occlusion: state.applied(),
+                ray_length: spec.at.distance(listener.at),
+            };
+            // `rand() % 100` (0x005B7378, 0x005B737D), the C runtime's stream, drawn only past the other gates.
+            let roll = || (random.crt_rand() % ROLL_MODULUS as u32) as i32;
+            let direct = match state.test_occlusion(at_start, &inputs, roll) {
+                Verdict::Return => return,
+                Verdict::Clear => 0.0,
+                Verdict::Query => {
+                    // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
+                    // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
+                    let hits = ground
+                        .as_deref()
+                        .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
+                    let kinds: Vec<Occluder> = hits
+                        .iter()
+                        .map(|(hit, owner)| match hit.bits0 {
+                            b if b & 0x4 != 0 => Occluder::Placeable(
+                                owner
+                                    .and_then(|id| models.get(objects.entity(id)?).ok())
+                                    .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
+                            ),
+                            b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
+                            b if b & 0x20 != 0 => Occluder::Static {
+                                reach: occluder_reach(Vec3::from_array(hit.point).core()),
+                                angle: hit.edge_angle,
+                                low: surface_factor(&install.0, &mut surfaces, hit.sound),
+                            },
+                            _ => Occluder::Other,
+                        })
+                        .collect();
+                    direct_occlusion(&kinds)
+                }
+            };
+            state.store(direct);
+        },
+    );
 }
 
 #[cfg(test)]
@@ -239,5 +251,33 @@ mod tests {
                 wave_rng.next_f32()
             );
         }
+    }
+
+    // SoundManager::Update (0x005BD880): voices still loading after frame 1 skip TestOcclusion(false) and re-arm
+    // occlusionSnap; DebugOptions.DisableSoundOcclusion (0x00404260) disables the occlusion pass altogether.
+    #[test]
+    fn occlude_skips_non_playing_past_start_and_respects_disable_flag() {
+        let mut app = layered_event(5.0);
+        // Frame 1 runs the start test (`at_start == true`) and draws once.
+        app.update();
+        let after_first = *app.world().resource::<Randoms>();
+        assert_ne!(after_first, Randoms::default());
+        // Frame 2: voice is still loading (`!playing`, `!at_start`), so TestOcclusion(false) is skipped and snap is
+        // re-armed without advancing the CRT stream.
+        app.update();
+        assert_eq!(*app.world().resource::<Randoms>(), after_first);
+        // Verify snap was re-armed: storing a value applies immediately.
+        app.world_mut()
+            .resource_mut::<Mixer>()
+            .each_spatial(&Volumes::default(), |_, state, _| {
+                state.store(0.6);
+                assert_eq!(state.applied(), 0.6);
+            });
+
+        // With `occlusion_enabled == false`, even frame 1 skips TestOcclusion without drawing RNG.
+        let mut disabled = layered_event(5.0);
+        disabled.world_mut().resource_mut::<Mixer>().occlusion_enabled = false;
+        disabled.update();
+        assert_eq!(*disabled.world().resource::<Randoms>(), Randoms::default());
     }
 }

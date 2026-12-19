@@ -65,6 +65,7 @@ impl Plugin for CreatureSoundPlugin {
             Update,
             cache_model_centres
                 .in_set(crate::frame::WorldLiveSet)
+                .after(crate::frame::WorldPassSet)
                 .before(update_sound_emitters),
         )
         .init_resource::<Flights>()
@@ -85,19 +86,15 @@ impl Plugin for CreatureSoundPlugin {
                 update_sound_emitters,
                 release_clip_sounds,
                 clip_sounds,
+                // In the frame the scripts launch or land a projectile (carry_out).
+                projectile_sounds,
                 // A cut's bind stops them in the frame it binds (`bound_to_cut`, after the cutscene mode's enter).
                 stop_all_sounds.after(crate::scripting::performer::combat_moves::bound_to_cut),
             )
                 .chain()
                 // What the creatures' updates of the world pass asked of their emitters, in the frame they asked.
                 .after(crate::frame::WorldPassSet)
-                .before(crate::frame::ModeUpdateSet),
-        )
-        // In the frame the scripts launch or land a projectile (carry_out).
-        .add_systems(
-            Update,
-            projectile_sounds
-                .after(crate::frame::WorldPassSet)
+                .after(crate::audio::ambience::AmbienceSet)
                 .before(crate::frame::ModeUpdateSet),
         );
     }

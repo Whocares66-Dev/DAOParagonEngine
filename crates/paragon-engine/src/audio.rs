@@ -249,6 +249,23 @@ pub struct Speak {
     /// (0x0068E8EF), a sound set's and an ambient line's set (0x0069FF40, 0x006FE6F6). None for a cut's line, which
     /// `ActionSpeakLine::Update` (0x007CF840) starts itself and which stops no other instance of its event.
     pub keep_previous: Option<bool>,
+    /// The bone level its face plays at (`FacialAnimationPlayer::PlayAnimation` 0x0084EEF0's fourth argument, +0x80):
+    /// [`Speak::VOICE_LEVEL`] from `PlayVoice`, a cut line's `faHeadMove` from `ActionSpeakLine::Update` (0x007CF840).
+    pub face_level: i32,
+    /// The drawing whose face player takes the voice where the caller holds it: a cut's actor
+    /// (`Actor::GetFacialAnimationPlayer`, asked by `ActionSpeakLine::Update` 0x007CF840 of the actor's own model,
+    /// mapped to a script object or a figure of the cut's). None where the face is the `speaker`'s drawing.
+    pub actor_entity: Option<Entity>,
+}
+
+impl Speak {
+    /// The level `PlayVoice` (0x00A5DA60) plays a line's face at: 0, every bound bone.
+    pub const VOICE_LEVEL: i32 = 0;
+
+    /// Whether a face player may hold the voice until its first tick: it names a drawing or a script object.
+    pub fn has_face_owner(&self) -> bool {
+        self.actor_entity.is_some() || self.speaker.is_some()
+    }
 }
 
 /// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the
@@ -340,16 +357,21 @@ pub(crate) fn register_sound(app: &mut App) {
                 // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved
                 // or put in its place this frame is heard where it stands (crate::transforms), not at the origin or
                 // a frame behind; the mixer's drive, after it, hears the voices placed.
-                speak.in_set(VoiceDecideSet),
+                speak.in_set(VoiceDecideSet).before(TransformSystems::Propagate),
                 paper_creature
                     .pipe(sound_voices)
                     .in_set(SpeakSet)
                     .after(VoiceDecideSet)
-                    .after(TransformSystems::Propagate),
-                hush_orphans,
-                follow_speakers
-                    .before(crate::audio::mixer::DriveSet)
-                    .after(TransformSystems::Propagate),
+                    .after(TransformSystems::Propagate)
+                    .after(crate::audio::effect_sounds::effect_sounds)
+                    .before(crate::audio::occlusion::occlude)
+                    .before(crate::audio::mixer::DriveSet),
+                (hush_orphans, follow_speakers)
+                    .chain()
+                    .after(SpeakSet)
+                    .after(TransformSystems::Propagate)
+                    .before(crate::audio::occlusion::occlude)
+                    .before(crate::audio::mixer::DriveSet),
                 reap_mixer_voices.after(crate::audio::mixer::DriveSet),
             ),
         );
@@ -434,6 +456,14 @@ impl SpeakerEntities<'_, '_> {
         }
         self.objects.entity(who)
     }
+
+    /// The drawing whose face player holds a voice until its first tick: the one its caller names
+    /// ([`Speak::actor_entity`]), else its speaker's.
+    pub(crate) fn face_owner(&self, speak: &Speak) -> Option<Entity> {
+        speak
+            .actor_entity
+            .or_else(|| speak.speaker.and_then(|who| self.entity(who)))
+    }
 }
 
 pub(crate) fn speak(
@@ -453,7 +483,6 @@ pub(crate) fn speak(
     ),
 ) {
     let _phase = paragon_assets::profile::phase("sys audio::speak");
-    let speaker_entity = |who: u32| speakers.entity(who);
     let state = &mut *state;
     if rules_replaced.as_ref().is_some_and(DetectChanges::is_changed) {
         state.clear();
@@ -465,12 +494,7 @@ pub(crate) fn speak(
             {
                 return false;
             }
-            if let Some(speaker) = p.speaker
-                && speaker_entity(speaker).is_none_or(|e| !faces.contains(e))
-            {
-                return false;
-            }
-            true
+            !(p.has_face_owner() && speakers.face_owner(p).is_none_or(|e| !faces.contains(e)))
         });
     }
     state.stopped.clear();
@@ -567,7 +591,7 @@ pub(crate) fn speak(
         if !order.start {
             continue;
         }
-        if s.speaker.is_some() {
+        if s.has_face_owner() {
             state.parked.push(s.clone());
         } else {
             state.due.push(s.clone());
@@ -843,6 +867,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_a),
@@ -853,6 +879,8 @@ mod tests {
             speaker: Some(ACTOR_B),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_b),
@@ -876,6 +904,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(false),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Conversation,
@@ -896,6 +926,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(bark_a2),
@@ -937,6 +969,71 @@ mod tests {
         assert!(app.world().get_entity(other).is_ok());
     }
 
+    /// `ActionSpeakLine::Update` (0x007CF840) hands the line's voice to the actor's own face player
+    /// (`PlayAnimation(set, group, sound, faHeadMove, false)`), mapped to a script object or not: a cut line that names
+    /// its actor's drawing is held for that face's first tick, and one with no drawing and no speaker starts in the
+    /// same call (`voiceEvent->Start`).
+    #[test]
+    fn a_cut_line_naming_its_actors_drawing_waits_for_the_face_and_one_with_none_starts_at_once() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Assets<Pcm>>()
+            .add_message::<Speak>()
+            .add_message::<Hush>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
+            .add_message::<VoiceAnswered>()
+            .init_resource::<SpeakScratch>()
+            .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
+        let line = |actor_entity: Option<Entity>| Speak {
+            slot: VoiceSlot::Cutscene,
+            clip: VoiceClip {
+                line: "bank/1_m.wav".to_owned(),
+                event: None,
+                seconds: 1.5,
+                tone: Some(Pcm::tone(330.0, 1.5, 24_000)),
+            },
+            speaker: None,
+            reverb: String::new(),
+            keep_previous: None,
+            face_level: 1,
+            actor_entity,
+        };
+        let sounding = |app: &mut App| app.world_mut().query::<&Speaking>().iter(app.world()).count();
+
+        let figure = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(line(Some(figure)));
+        app.update();
+        assert_eq!(sounding(&mut app), 0, "held for the figure's face");
+        let answers: Vec<(i32, Option<Entity>)> = app
+            .world_mut()
+            .resource_mut::<Messages<VoiceAnswered>>()
+            .drain()
+            .map(|a| (a.speak.face_level, a.speak.actor_entity))
+            .collect();
+        assert_eq!(answers, [(1, Some(figure))], "asked at the line's level on the figure");
+        // No face was put on the figure: the voice it held is dropped with it.
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Cutscene,
+        });
+        app.update();
+        assert_eq!(sounding(&mut app), 0);
+        // The face's first tick in the frame the line is asked starts it.
+        app.world_mut().write_message(line(Some(figure)));
+        app.world_mut().write_message(StartVoice {
+            slot: VoiceSlot::Cutscene,
+        });
+        app.update();
+        assert_eq!(sounding(&mut app), 1);
+
+        app.world_mut().write_message(Hush(VoiceSlot::Cutscene));
+        app.update();
+        app.world_mut().write_message(line(None));
+        app.update();
+        assert_eq!(sounding(&mut app), 1, "no face player to hold it");
+    }
+
     #[test]
     fn despawned_or_unfaced_parked_bark_and_rules_replaced_do_not_mute_future_barks() {
         const ACTOR_A: u32 = 101;
@@ -974,6 +1071,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.update();
         assert!(active_slots(&mut app).is_empty());
@@ -988,6 +1087,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(next_bark),
@@ -1007,6 +1108,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.update();
 
@@ -1020,6 +1123,8 @@ mod tests {
             speaker: Some(ACTOR_A),
             reverb: String::new(),
             keep_previous: Some(true),
+            face_level: Speak::VOICE_LEVEL,
+            actor_entity: None,
         });
         app.world_mut().write_message(StartVoice {
             slot: VoiceSlot::Bark(post_reload_bark),

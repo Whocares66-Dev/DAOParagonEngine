@@ -939,3 +939,45 @@ fn voice_playback_obeys_the_same_music_group_rule_as_other_instances() {
         assert_eq!(voice.is_some(), allowed, "{path}");
     }
 }
+
+/// `CCCreature::SetStealthEnabled` (0x006A2400): toggling stealth updates the volume of already-playing footstep
+/// and movement-foley slot voices live while leaving non-movement body voices unchanged.
+#[test]
+fn toggling_stealth_updates_playing_movement_slot_voices_live() {
+    let (mut app, entity) = emitter_app(empty_install(), false);
+    let creature = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    app.world_mut().resource_mut::<Mixer>().settings.stealth_db = Some(-12.0);
+    let [foot, foley, body] = {
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO))
+    };
+    {
+        let mut state = emitter(&mut app, entity);
+        state.feet[0] = Some(foot);
+        state.foley[0] = Some(foley);
+        state.body.push(body);
+    }
+
+    rules::rules_mut(app.world_mut())
+        .creature_mut(creature)
+        .unwrap()
+        .concealment
+        .stealth_mode = 1;
+    step(&mut app);
+    let stealth_gain = paragon_core::audio::event_properties::decibels_to_gain(-12.0);
+    let mixer = app.world().resource::<Mixer>();
+    assert_eq!(mixer.voice_volume(foot), Some(stealth_gain));
+    assert_eq!(mixer.voice_volume(foley), Some(stealth_gain));
+    assert_eq!(mixer.voice_volume(body), Some(1.0));
+
+    rules::rules_mut(app.world_mut())
+        .creature_mut(creature)
+        .unwrap()
+        .concealment
+        .stealth_mode = 0;
+    step(&mut app);
+    let mixer = app.world().resource::<Mixer>();
+    assert_eq!(mixer.voice_volume(foot), Some(1.0));
+    assert_eq!(mixer.voice_volume(foley), Some(1.0));
+    assert_eq!(mixer.voice_volume(body), Some(1.0));
+}

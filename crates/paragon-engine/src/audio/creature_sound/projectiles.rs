@@ -85,7 +85,7 @@ fn overlapping_shots_move_and_stop_independently() {
     install.add_virtual_file(
         "base",
         "m2da_base.gda",
-        test_table(&["ID", "Worksheet"], &[&[Int(1006), Text("prj_base".into())]]),
+        test_table(&["ID", "Worksheet"], &[&[Int(4), Text("prj_".into())]]),
     );
     install.add_virtual_file(
         "base",

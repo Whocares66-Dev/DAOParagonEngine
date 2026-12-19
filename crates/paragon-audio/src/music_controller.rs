@@ -12,11 +12,10 @@
 //!   track is cancelled and the mode's track asked for; then the theme's own update.
 //!
 //! Left out: the one-shot theme (+0x92 and +0x38, `Update`'s return at 0x005BB9B3), which no caller sets (every
-//! `SetTheme` passes false: 0x005BB9C8, 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8); `RestartTheme` as a load
-//! ends (0x005BB6D1), which reloads only a theme whose project file changed ([`crate::music_theme`]'s head); and
-//! the "music system disabled" option (+0x91, the client option at +0x3D0), which no option here sets. The volume a
-//! theme taken is given again (`SetVolume` 0x005B7130: the controller's own 1.0 times the options' music volume) is the
-//! host mixer's, which lays the options' volume on every music voice.
+//! `SetTheme` passes false: 0x005BB9C8, 0x005BBA5D, 0x005BBB00's, 0x0064CC88, 0x0067C1F8); and `RestartTheme` as a
+//! load ends (0x005BB6D1), which reloads only a theme whose project file changed ([`crate::music_theme`]'s head). The
+//! volume a theme taken is given again (`SetVolume` 0x005B7130: the controller's own 1.0 times the options' music
+//! volume) is the host mixer's, which lays the options' volume on every music voice.
 
 use crate::event::MusicOrder;
 use crate::music_theme::{COMBAT, DEATH, MAIN, MusicHost, THEME_CHANGE_FRAMES, Theme};
@@ -49,9 +48,21 @@ pub struct MusicController {
     pending_track: Option<PendingTrack>,
     /// The `music_state` waiting for its delay (+0x8C, +0x88).
     pending_state: Option<MusicStateOrder>,
+    /// `AudioOptions.MusicSystemDisabled` (+0x91, set by `MusicController::Initialize` 0x005B6CB0).
+    disabled: bool,
 }
 
 impl MusicController {
+    /// `MusicController::Initialize` (0x005B6CB0): records whether `AudioOptions.MusicSystemDisabled`
+    /// disables the music controller (`SetTheme` 0x005BB510 stops any active theme and refuses new ones).
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    /// Whether the music system is disabled by `AudioOptions.MusicSystemDisabled`.
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
     /// The theme's name as it was given; none before the first.
     pub fn theme_name(&self) -> Option<&str> {
         self.theme_name.as_deref()
@@ -74,7 +85,7 @@ impl MusicController {
     /// [`THEME_CHANGE_FRAMES`] frames, the name is kept where the theme takes it, and the next update asks for the
     /// mode's track again either way.
     pub fn set_theme(&mut self, name: &str, host: &mut impl MusicHost) {
-        if name.is_empty() {
+        if self.disabled || name.is_empty() {
             if let Some(theme) = &mut self.theme {
                 theme.stop(host);
             }
@@ -277,5 +288,26 @@ mod tests {
         let mut none = MusicController::default();
         none.return_to_main_if_flagged();
         assert!(none.theme().is_none());
+    }
+
+    // MusicController::Initialize (0x005B6CB0) and SetTheme (0x005BB510): when musicDisabled is set,
+    // SetTheme stops any active theme and refuses to load or start a new one.
+    #[test]
+    fn disabled_music_controller_refuses_new_themes_and_stops_active_theme() {
+        let mut host = FakeMusicHost::town();
+        let mut disabled = MusicController::default();
+        disabled.set_disabled(true);
+        assert!(disabled.is_disabled());
+        disabled.set_theme("music/town", &mut host);
+        disabled.update(GameMode::Explore, 0.1, &mut host);
+        assert!(disabled.theme().is_none());
+        assert_eq!(disabled.theme_name(), None);
+        assert!(!host.plays(MAIN));
+
+        let mut active = playing_main(&mut host);
+        active.set_disabled(true);
+        active.set_theme("music/_menu", &mut host);
+        assert_eq!(active.theme().map(Theme::state), Some(ThemeState::Stopped));
+        assert!(!host.plays(MAIN));
     }
 }

@@ -7,7 +7,9 @@ use crate::audio::soundbank::EventRef;
 use paragon_core::audio::event::start_track;
 use paragon_core::audio::mixer::pause_names;
 use paragon_core::audio::music_ducks::stop_sound_matches;
-use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
+use paragon_core::audio::playback_limits::{
+    ActivePlayback, PlaybackLimitDecision, USE_MAX_PLAYBACKS_FIX, resolve_max_playbacks,
+};
 use paragon_core::audio::voice;
 
 /// An event instance (`SoundEventInstance`), by its first voice or silent timeline: its event, the `#pause:`
@@ -24,6 +26,12 @@ pub(super) struct Instance {
     started: bool,
     /// The project its pin holds (`holdsProject`, `PinProject` 0x005BAF30), let go as it is deleted (0x005BA350).
     pub(super) project: Option<String>,
+    /// Last known audibility of this event instance for FMOD native `max_playbacks` stealing (`StealQuietest` /
+    /// `JustFailIfQuietest`).
+    pub(super) last_audibility: f32,
+    /// Whether this instance received the conversation/cutscene `"cutscene"` parameter (`SoundEventInstance::Start`
+    /// 0x005BAC80), including non-spatial events so `restore_scales` (0x005BD970) resets `"cutscene"` to `0.0`.
+    pub(super) cutscene_scaled: bool,
 }
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
@@ -95,11 +103,58 @@ impl Mixer {
                 ducks: has_duck_orders(event),
                 started: false,
                 project: None,
+                last_audibility: 1.0,
+                cutscene_scaled: false,
             };
             self.instances.insert(instance, instance_record);
             self.start(instance);
         } else if let Some(order) = start_track(e.parameters.iter().map(|p| p.name.as_str())) {
             self.music.push(order);
+        }
+    }
+
+    /// Enforces native FMOD Ex `max_playbacks` / `max_playbacks_behaviour` (`fmod_event.dll` `0x1000a960..0x1000abd7`)
+    /// for events not registered under DAO's distance-based `UseMaxPlaybacksFix`. Returns `false` when the behaviour
+    /// refuses the new instance (`JustFail` / `JustFailIfQuietest`).
+    pub(super) fn enforce_max_playbacks(&mut self, event: &EventRef, new_audibility: f32) -> bool {
+        let e = event.event();
+        if e.max_playbacks == 0 || paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1) {
+            return true;
+        }
+        let target = event.path();
+        loop {
+            let active: Vec<ActivePlayback> = self
+                .instances
+                .iter()
+                .filter_map(|(&id, inst)| {
+                    (inst.started && inst.event.path().eq_ignore_ascii_case(target)).then_some(ActivePlayback {
+                        id,
+                        audibility: inst.last_audibility,
+                    })
+                })
+                .collect();
+            match resolve_max_playbacks(e.max_playbacks, e.max_playbacks_behaviour, &active, new_audibility) {
+                PlaybackLimitDecision::Allow => return true,
+                PlaybackLimitDecision::Steal(victim) => self.stop_event(victim, true),
+                PlaybackLimitDecision::Fail => return false,
+            }
+        }
+    }
+
+    /// Marks an instance as having received the cutscene parameter (`SoundEventInstance::Start` 0x005BAC80),
+    /// so `restore_scales` resets its `"cutscene"` parameter when leaving Dialog/Cutscene even for 2D events.
+    pub(crate) fn mark_cutscene_scaled(&mut self, id: VoiceId) {
+        let instance = self.voices.get(&id).map_or(id, |e| e.instance);
+        if let Some(inst) = self.instances.get_mut(&instance) {
+            inst.cutscene_scaled = true;
+        }
+    }
+
+    /// Sets the owner volume factor on every layer of an event instance (`SoundEventInstance::SetVolume` 0x005B9450).
+    pub fn set_event_volume(&mut self, id: VoiceId, volume: f32) {
+        let instance = self.voices.get(&id).map_or(id, |e| e.instance);
+        for entry in self.instance_voices(instance) {
+            entry.volume = volume;
         }
     }
 

@@ -36,7 +36,7 @@ pub use events::pause_orders;
 pub use spatial::{Listener, Spatial, audibility, spatial_gains};
 pub use state::{Mixer, read_sound_settings};
 pub use systems::DriveSet;
-pub(crate) use systems::register;
+pub(crate) use systems::{SoundFrameDt, register};
 pub use voice::{VoiceId, VoiceSpec};
 pub use volumes::Volumes;
 

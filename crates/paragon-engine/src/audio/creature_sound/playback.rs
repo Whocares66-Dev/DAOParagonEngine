@@ -112,7 +112,11 @@ pub fn start_event(
     if cutscene_param {
         params.push(("cutscene", 1.0));
     }
-    play_parts(mixer, &event, &params, (what, path), heard, keep, owner, "")
+    let voices = play_parts(mixer, &event, &params, (what, path), heard, keep, owner, "");
+    if cutscene_param && let Some(&id) = voices.first() {
+        mixer.mark_cutscene_scaled(id);
+    }
+    voices
 }
 
 /// One voice of each of `event`'s parts as `values` pick them, with the event's category, fade-out and rolloff; heard
@@ -137,7 +141,7 @@ fn play_parts(
         props.fade_in_ms.max(0) as f32 / 1000.0,
         props.fade_out_ms.max(0) as f32 / 1000.0,
     );
-    let min = e.min_distance.max(1.0);
+    let min = e.min_distance.max(0.0);
     let max = props.max_distance;
     let custom_rolloff = e.mode & MODE_CUSTOM_ROLLOFF != 0;
     let relative = e.mode & MODE_HEAD_RELATIVE != 0;
@@ -173,6 +177,7 @@ fn play_parts(
                 e.cone_outside_volume,
                 paragon_core::audio::voice::DEFAULT_CONE_DIRECTION,
             ),
+            random_offset: Vec3::ZERO,
         });
         spec
     })

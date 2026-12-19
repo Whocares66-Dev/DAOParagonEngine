@@ -322,8 +322,19 @@ impl Theme {
     /// the fade step (0x005C3F26 on): between 0 and 1 it rises by dt over the fade-in (in seconds) to 1; a fade-in of 0
     /// or less ends it at once. So what is heard is one frame behind the fade.
     pub(super) fn step_fade(&mut self, dt: f32, host: &mut impl MusicHost) {
+        // `CMusicThemeContent_FMOD::SetVolume` (0x005BFFC0): apply the fade-in factor to `currentEvent` and full
+        // theme volume (1.0) to `previousEvent`, `deathEvent`, `stingerEvent`, `fromMainStinger`, and `toMainStinger`,
+        // so an interrupted fade-in does not leave an outgoing track stuck at partial volume.
         if let Some(playing) = self.playing {
             host.set_volume(playing, self.fade);
+        }
+        for event in [self.leaving, self.death, self.stinger, self.from_main, self.to_main]
+            .into_iter()
+            .flatten()
+        {
+            if Some(event) != self.playing {
+                host.set_volume(event, 1.0);
+            }
         }
         if self.fade > 0.0 && self.fade < 1.0 {
             let risen = self.fade_in_ms > 0 && {

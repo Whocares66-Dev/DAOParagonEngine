@@ -102,8 +102,13 @@ impl Controls {
         self.send.store(send, Ordering::Relaxed);
     }
 
-    fn wet(&self) -> ([f32; 2], u32) {
+    pub(super) fn wet(&self) -> ([f32; 2], u32) {
         (load_pair(&self.wet), self.send.load(Ordering::Relaxed))
+    }
+
+    #[cfg(test)]
+    pub(super) fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
     }
 
     /// Set only the front pair, clearing every other speaker.

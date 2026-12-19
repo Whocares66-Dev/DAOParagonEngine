@@ -240,3 +240,22 @@ fn a_track_switches_on_the_first_sync_point_past_the_lead_within_the_window() {
     );
     assert_eq!(sync_point(13_000, []), None);
 }
+
+/// `CMusicThemeContent_FMOD::SetVolume` (0x005BFFC0): interrupting a track mid-fade-in restores the outgoing track
+/// (`previousEvent`) and stingers to full theme volume (1.0) instead of stranding them at the partial fade value.
+#[test]
+fn interrupting_a_fade_in_restores_the_leaving_tracks_volume_to_full() {
+    let mut host = FakeMusicHost::town();
+    let mut theme = town_theme(&mut host);
+    theme.set_track(MAIN, false, false);
+    settle(&mut theme, &mut host, false);
+    assert_eq!(host.named(MAIN).map(|e| e.volume), Some(0.0001));
+    // Switch to combat before main finishes fading in; combat loads over a sync wait so main stays leaving.
+    if let Some(combat) = host.named(COMBAT) {
+        combat.state.channels_active = false;
+    }
+    theme.set_track(COMBAT, false, false);
+    theme.update(0.1, false, &mut host);
+    theme.update(0.1, false, &mut host);
+    assert_eq!(host.named(MAIN).map(|e| e.volume), Some(1.0));
+}

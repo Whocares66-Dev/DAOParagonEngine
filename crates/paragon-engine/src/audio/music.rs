@@ -71,7 +71,14 @@ pub struct Music {
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Music>().add_systems(
+    let options =
+        crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
+    let mut music = Music::default();
+    // `EclipseGame::InitializeSound` (0x00404260) -> `MusicController::Initialize` (0x005B6CB0).
+    music
+        .controller
+        .set_disabled(options.number("AudioOptions.MusicSystemDisabled") != 0.0);
+    app.insert_resource(music).add_systems(
         Update,
         (area_theme, drive_music)
             .chain()
@@ -113,6 +120,7 @@ pub(super) fn area_theme(
 fn drive_music(
     mut reader: MessageReader<MusicCommand>,
     time: Res<Time<crate::frame::Frame>>,
+    sound_dt: Option<Res<crate::audio::mixer::SoundFrameDt>>,
     mut music: ResMut<Music>,
     mut mixer: ResMut<Mixer>,
 ) {
@@ -145,7 +153,8 @@ fn drive_music(
             MusicCommand::ReturnToMain => music.controller.return_to_main_if_flagged(),
         }
     }
-    music.controller.update(mode, time.delta_secs(), &mut player);
+    let dt = crate::audio::mixer::SoundFrameDt::delta_secs(sound_dt.as_deref(), &time);
+    music.controller.update(mode, dt, &mut player);
 }
 
 /// The theme's events played by the mixer: what `CMusicThemeContent_FMOD` asks of FMOD.
@@ -306,13 +315,22 @@ impl MusicHost for ThemePlayer<'_> {
         let Some(e) = self.events.events.get_mut(&event) else {
             return;
         };
+        // `CMusicThemeContent_FMOD::StopMusicEvent` (0x005BFEA0): clear pause before stopping.
+        e.paused = false;
+        for &v in &e.voices {
+            self.mixer.set_paused(v, false);
+        }
         if let Some(&id) = e.voices.first() {
             self.mixer.stop_event(id, immediate);
         }
-        e.fading.retain(|&v| self.mixer.alive(v));
         if immediate {
+            for &id in &e.fading {
+                self.mixer.stop_event(id, true);
+            }
+            e.fading.clear();
             e.voices.clear();
         } else {
+            e.fading.retain(|&v| self.mixer.alive(v));
             e.fading.append(&mut e.voices);
         }
     }
@@ -324,7 +342,9 @@ impl MusicHost for ThemePlayer<'_> {
         let voices = || e.voices.iter().chain(&e.fading);
         EventState {
             loading: voices().any(|&v| self.mixer.is_loading(v)),
-            playing: e.voices.first().is_some_and(|&id| self.mixer.alive(id)),
+            // FMOD Ex keeps `FMOD_EVENT_STATE_PLAYING` set on active fading-out channels until the fade completes.
+            playing: e.voices.iter().any(|&v| self.mixer.alive(v))
+                || e.fading.iter().any(|&v| self.mixer.is_sounding(v)),
             channels_active: voices().any(|&v| self.mixer.is_sounding(v)),
         }
     }
@@ -372,7 +392,7 @@ impl MusicHost for ThemePlayer<'_> {
             return;
         };
         e.volume = factor;
-        for &v in &e.voices {
+        for &v in e.voices.iter().chain(&e.fading) {
             self.mixer.set_volume(v, factor);
         }
     }
@@ -508,5 +528,44 @@ mod tests {
             shared_cue("flemmeth_conv", [cue, "music/other/flemmeth_conv"].into_iter()),
             None
         );
+    }
+
+    /// `IsMusicEventPlaying` (0x005BFE60) and `StopMusicEvent` (0x005BFEA0): a live music event fading out keeps
+    /// `playing: true` and `channels_active: true` until stopped immediately or faded out, and `stop` clears `paused`.
+    #[test]
+    fn fading_live_music_stays_playing_and_stop_clears_paused() {
+        use crate::audio::mixer::tests::{cache_test_sound, make_voice_live, test_mixer};
+        use std::sync::Arc;
+
+        let mut mixer = test_mixer();
+        cache_test_sound(&mixer);
+        let mut track = mixer.bank.event("fixture/loop").unwrap();
+        let cue = &mut Arc::make_mut(&mut track.fev).events[0];
+        cue.path = "music/test_theme/main".into();
+        cue.event.fade_out_ms = 2000;
+        mixer.bank.cache_test_project("music", track.fev);
+
+        let mut events = ThemeEvents::default();
+        let mut player = ThemePlayer::new(&mut events, &mut mixer);
+        assert!(player.load_group("music", "test_theme"));
+        let main = player.event("main").unwrap();
+        player.set_paused(main, true);
+        player.start(main);
+        let id = player.events.events[&main].voices[0];
+        make_voice_live(player.mixer, id, 10.0);
+
+        player.stop(main, false);
+        assert!(!player.events.events[&main].paused, "stop clears paused flag");
+        let fading_state = player.state(main);
+        assert!(fading_state.playing, "fading-out live channels stay playing");
+        assert!(fading_state.channels_active);
+
+        player.set_volume(main, 0.75);
+        assert_eq!(player.mixer.voice_volume(id), Some(0.75));
+
+        player.stop(main, true);
+        let stopped_state = player.state(main);
+        assert!(!stopped_state.playing);
+        assert!(!stopped_state.channels_active);
     }
 }

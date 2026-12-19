@@ -155,7 +155,79 @@ pub fn envelope_at(points: impl IntoIterator<Item = (f32, f32)>, x: f32) -> f32 
 /// under 0x22 to it (the `MOV EAX, 0x22` at 0x005C3466; `sound_settings` row 5's "force minimum fadeout", hard-coded).
 pub const MIN_FADE_OUT_MS: u32 = 34;
 
-/// An event's fade-out as it is loaded, ms: never under [`MIN_FADE_OUT_MS`] (`LoadEvent` 0x005C3390).
+/// One raw FMOD pitch unit (`FMOD_EVENT_PITCHUNITS_RAW`) equals four octaves (`speed = 2^(4 * raw)`), verified in
+/// GOG `fmod_event.dll` (`0x1000f850`, `0x10011b99`, `0x1002eb21`).
+pub const OCTAVES_PER_PITCH_UNIT: f32 = 4.0;
+
+/// Per-instance FEV event volume randomization (`fmod_event.dll` `0x10011b08..0x10011b58`): uniform linear factor in
+/// `[1 - randomization, 1]`, returning `1.0` without drawing from `rand` when inactive.
+pub fn event_volume_randomization(randomization: f32, mut rand: impl FnMut() -> f32) -> f32 {
+    if !randomization.is_finite() || randomization <= 0.0 {
+        return 1.0;
+    }
+    ((1.0 - randomization) + rand() * randomization).clamp(0.0, 1.0)
+}
+
+/// Per-instance FEV event pitch randomization in octaves (`fmod_event.dll` `0x1000f790`, `0x10011b88..0x10011bad`):
+/// bipolar offset in `[-randomization, +randomization]` raw pitch units (`* OCTAVES_PER_PITCH_UNIT` octaves),
+/// returning `0.0` without drawing from `rand` when inactive.
+pub fn event_pitch_randomization_octaves(randomization: f32, mut rand: impl FnMut() -> f32) -> f32 {
+    if !randomization.is_finite() || randomization == 0.0 {
+        return 0.0;
+    }
+    (2.0 * rand() - 1.0) * randomization * OCTAVES_PER_PITCH_UNIT
+}
+
+/// Per-instance FEV 3D position randomization offset in metres (`fmod_event.dll` `0x1000f6b0..0x1000f78e`):
+/// axis-aligned cube offset in `[-radius, +radius]` along each axis, returning `[0.0; 3]` without drawing from
+/// `rand` when `0`.
+pub fn event_position_randomization(radius: u32, mut rand: impl FnMut() -> f32) -> [f32; 3] {
+    if radius == 0 {
+        return [0.0; 3];
+    }
+    let r = radius as f32;
+    [
+        (1.0 - 2.0 * rand()) * r,
+        (1.0 - 2.0 * rand()) * r,
+        (1.0 - 2.0 * rand()) * r,
+    ]
+}
+
+/// Per-spawn sound-definition template volume randomization (`fmod_event.dll` `0x1002e9f0..0x1002eac4`): mode `1`
+/// draws uniformly in `[randomization, 1.0]`, returning `1.0` without drawing from `rand` when inactive.
+pub fn template_volume_randomization(mode: u32, randomization: f32, mut rand: impl FnMut() -> f32) -> f32 {
+    if mode != 1 || !randomization.is_finite() || randomization == 1.0 {
+        return 1.0;
+    }
+    let min = randomization.clamp(0.0, 1.0);
+    min + rand() * (1.0 - min)
+}
+
+/// Per-spawn sound-definition template pitch randomization in octaves (`fmod_event.dll` `0x1002eb00..0x1002eb8b`):
+/// mode `1` draws bipolar in `[-randomization, +randomization]` raw pitch units (`* OCTAVES_PER_PITCH_UNIT` octaves),
+/// returning `0.0` without drawing from `rand` when inactive.
+pub fn template_pitch_randomization_octaves(mode: u32, randomization: f32, mut rand: impl FnMut() -> f32) -> f32 {
+    if mode != 1 || !randomization.is_finite() || randomization == 0.0 {
+        return 0.0;
+    }
+    (2.0 * rand() - 1.0) * randomization * OCTAVES_PER_PITCH_UNIT
+}
+
+/// Per-spawn sound-definition template 3D position randomization offset in metres (`fmod_event.dll`
+/// `0x1002ecc0..0x1002ed68`): axis-aligned cube offset in `[-radius, +radius]` along each axis, returning `[0.0; 3]`
+/// without drawing from `rand` when inactive.
+pub fn template_position_randomization(radius: f32, mut rand: impl FnMut() -> f32) -> [f32; 3] {
+    if !radius.is_finite() || radius <= 0.0 {
+        return [0.0; 3];
+    }
+    [
+        (1.0 - 2.0 * rand()) * radius,
+        (1.0 - 2.0 * rand()) * radius,
+        (1.0 - 2.0 * rand()) * radius,
+    ]
+}
+
+/// How an event's fade-out is loaded, ms: never under [`MIN_FADE_OUT_MS`] (`LoadEvent` 0x005C3390).
 pub fn load_event_fade_out_ms(fade_out_ms: u32) -> u32 {
     fade_out_ms.max(MIN_FADE_OUT_MS)
 }
@@ -452,6 +524,55 @@ mod tests {
         assert_eq!(
             (order.track.as_str(), order.return_to_main, order.delay),
             ("stinger", true, 0.0)
+        );
+    }
+
+    #[test]
+    fn inactive_randomization_returns_identity_without_drawing_rng() {
+        let mut draws = 0usize;
+        let mut draw = || {
+            draws += 1;
+            0.5
+        };
+        assert_eq!(event_volume_randomization(0.0, &mut draw), 1.0);
+        assert_eq!(event_volume_randomization(-0.2, &mut draw), 1.0);
+        assert_eq!(event_volume_randomization(f32::NAN, &mut draw), 1.0);
+        assert_eq!(event_pitch_randomization_octaves(0.0, &mut draw), 0.0);
+        assert_eq!(event_pitch_randomization_octaves(f32::NAN, &mut draw), 0.0);
+        assert_eq!(event_position_randomization(0, &mut draw), [0.0; 3]);
+        assert_eq!(template_volume_randomization(0, 0.5, &mut draw), 1.0);
+        assert_eq!(template_volume_randomization(1, 1.0, &mut draw), 1.0);
+        assert_eq!(template_pitch_randomization_octaves(0, 0.1, &mut draw), 0.0);
+        assert_eq!(template_pitch_randomization_octaves(1, 0.0, &mut draw), 0.0);
+        assert_eq!(template_position_randomization(0.0, &mut draw), [0.0; 3]);
+        assert_eq!(template_position_randomization(-3.0, &mut draw), [0.0; 3]);
+        assert_eq!(draws, 0);
+    }
+
+    #[test]
+    fn event_and_template_randomization_match_fmod_bounds() {
+        assert!((event_volume_randomization(0.5, || 0.0) - 0.5).abs() < 1e-6);
+        assert!((event_volume_randomization(0.5, || 0.5) - 0.75).abs() < 1e-6);
+        assert!((event_volume_randomization(0.5, || 1.0) - 1.0).abs() < 1e-6);
+
+        assert!((event_pitch_randomization_octaves(0.125, || 0.0) + 0.5).abs() < 1e-6);
+        assert!(event_pitch_randomization_octaves(0.125, || 0.5).abs() < 1e-6);
+        assert!((event_pitch_randomization_octaves(0.125, || 1.0) - 0.5).abs() < 1e-6);
+
+        let mut seq = [0.0_f32, 0.5, 1.0].into_iter();
+        assert_eq!(
+            event_position_randomization(10, || seq.next().unwrap()),
+            [10.0, 0.0, -10.0]
+        );
+
+        assert!((template_volume_randomization(1, 0.5, || 0.0) - 0.5).abs() < 1e-6);
+        assert!((template_volume_randomization(1, 0.5, || 1.0) - 1.0).abs() < 1e-6);
+        assert!((template_pitch_randomization_octaves(1, 0.05, || 0.0) + 0.2).abs() < 1e-6);
+        assert!((template_pitch_randomization_octaves(1, 0.05, || 1.0) - 0.2).abs() < 1e-6);
+        let mut seq = [0.25_f32, 0.75, 0.5].into_iter();
+        assert_eq!(
+            template_position_randomization(4.0, || seq.next().unwrap()),
+            [2.0, -2.0, 0.0]
         );
     }
 }

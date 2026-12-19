@@ -31,6 +31,9 @@ pub struct Spatial {
     /// Directional 3D cone settings (`FMOD_EVENT_PROPERTY` 0x14–0x16) and emitter forward axis (`Set3DOrientation`
     /// 0x005BF660).
     pub cone: voice::Cone,
+    /// Per-instance and per-spawn 3D position randomization offset in metres (FMOD Ex `position_randomization`),
+    /// added to `at` when computing listener offset without overwriting the tracked emitter position.
+    pub random_offset: Vec3,
 }
 
 impl Spatial {
@@ -41,7 +44,7 @@ impl Spatial {
 
     /// The listener's offset to the sound, as FMOD takes it ([`voice::listener_offset`]).
     pub fn offset(&self, listener: &Listener) -> Vec3 {
-        voice::listener_offset(self.at.core(), listener.at.core(), self.relative).glam()
+        voice::listener_offset((self.at + self.random_offset).core(), listener.at.core(), self.relative).glam()
     }
 }
 /// The listener in the game's space: where FMOD's is, and its right and forward axes.
@@ -66,7 +69,7 @@ impl Default for Listener {
 }
 
 /// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
-fn rolloff(s: &Spatial, d: f32) -> f32 {
+pub(super) fn rolloff(s: &Spatial, d: f32) -> f32 {
     let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
     voice::rolloff(
         s.reach(),

@@ -38,7 +38,7 @@ pub struct Ambience {
     objects: Vec<Object>,
     /// The area the objects are of.
     area: String,
-    /// The area object the own list's objects were linked under (`Ambience::link_objects`), none before.
+    /// The area object the sound objects were linked under (`Ambience::link_objects`), none before.
     linked: Option<u32>,
 }
 
@@ -71,13 +71,13 @@ impl Ambience {
         if !self.area.eq_ignore_ascii_case(tag) {
             return false;
         }
-        // Area loading appends region sounds after the area's own list.
-        let own = self.objects.partition_point(|o| o.trigger.is_none());
-        if own != objects.len() {
+        // Area loading appends Type 4 sound region objects after the area's own list, matching `area_sounds`.
+        if self.objects.len() != objects.len() {
             return false;
         }
-        for (o, &id) in self.objects[..own].iter_mut().zip(objects) {
+        for (o, &id) in self.objects.iter_mut().zip(objects) {
             o.object = Some(id);
+            o.sound.id = id;
         }
         self.linked = Some(area);
         true
@@ -104,6 +104,10 @@ impl Ambience {
     }
 }
 
+/// `Update` set for area sound object setup and per-frame playback, ordered before creature and projectile sounds.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct AmbienceSet;
+
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<Ambience>()
         .init_resource::<ListenerReverbState>()
@@ -116,6 +120,7 @@ pub(crate) fn register(app: &mut App) {
                 playback::play_sounds,
             )
                 .chain()
+                .in_set(AmbienceSet)
                 .in_set(crate::frame::WorldLiveSet)
                 .after(crate::frame::WorldPassSet)
                 .before(crate::frame::ModeUpdateSet),

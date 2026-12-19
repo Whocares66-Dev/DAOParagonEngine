@@ -167,6 +167,13 @@ impl Part {
     fn event(&self) -> &fev::Event {
         self.event.event()
     }
+
+    /// The sound-definition template authored for this part's instance, if present.
+    pub fn template(&self) -> Option<&fev::Template> {
+        let inst = self.event().layers.get(self.layer)?.instances.get(self.instance)?;
+        let def = self.event.fev.project.definitions.get(usize::from(inst.definition))?;
+        Some(self.event.fev.template(def))
+    }
 }
 
 impl EventRef {

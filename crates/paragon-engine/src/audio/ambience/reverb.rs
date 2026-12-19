@@ -33,6 +33,7 @@ pub struct ListenerReverbState {
 pub(crate) fn listener_reverb(
     shown: Res<crate::world::level::AreaToShow>,
     time: Res<Time<crate::frame::Frame>>,
+    sound_dt: Option<Res<crate::audio::mixer::SoundFrameDt>>,
     listener: Res<Listener>,
     state: Option<ResMut<ListenerReverbState>>,
 ) {
@@ -56,5 +57,8 @@ pub(crate) fn listener_reverb(
     if shown.0.is_some() {
         area.update_at_listener(listener.at.truncate().core(), groups);
     }
-    groups.update_fade(time.delta_secs());
+    groups.update_fade(crate::audio::mixer::SoundFrameDt::delta_secs(
+        sound_dt.as_deref(),
+        &time,
+    ));
 }

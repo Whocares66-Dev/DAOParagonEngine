@@ -105,6 +105,7 @@ pub(crate) fn spatial(at: Vec3) -> Spatial {
         custom_rolloff: true,
         relative: false,
         cone: paragon_core::audio::voice::Cone::OMNI,
+        random_offset: Vec3::ZERO,
     }
 }
 
@@ -139,6 +140,11 @@ pub(crate) fn test_voice_sounding(m: &mut Mixer, entity: Entity, seconds: f32, p
         ..sounding(entity, seconds)
     });
     id
+}
+
+/// Promotes an existing loading voice to live for tests outside `mixer`.
+pub(crate) fn make_voice_live(m: &mut Mixer, id: VoiceId, seconds: f32) {
+    m.voices.get_mut(&id).unwrap().state = State::Live(sounding(Entity::PLACEHOLDER, seconds));
 }
 
 pub(crate) fn stop_delay(mixer: &Mixer, id: VoiceId) -> Option<f32> {
@@ -2454,4 +2460,390 @@ fn testduck_changes_footstep_pitch() {
         age,
         Duration::from_millis(16).as_secs_f32() * f64::from(-0.2_f32).exp2() as f32
     );
+}
+
+/// Authored FEV `reverb_wet` (`FMOD_EVENTPROPERTY_REVERBWETLEVEL`) scales the wet reverb send while leaving dry
+/// speaker gains unchanged (`-60 dB` is completely dry).
+#[test]
+fn fev_reverb_wet_scales_reverb_send_while_preserving_dry_gain() {
+    for (db, expected_wet) in [(0.0, 1.0), (-20.0, 0.1), (-60.0, 0.0)] {
+        let mut mixer = test_mixer();
+        cache_test_sound(&mixer);
+        let mut event = mixer.bank.event("fixture/loop").unwrap();
+        Arc::make_mut(&mut event.fev).events[0].event.reverb_wet = db;
+        let id = mixer.play_fev(&event, &[], EventOwner::Caller, false, |_, _| test_spec())[0];
+        let mut app = driven(mixer);
+        let mut reverb_state = crate::audio::ambience::ListenerReverbState::default();
+        reverb_state.groups.set_reverb_channel_group_preset(1, "hall", 0.0);
+        app.insert_resource(reverb_state);
+        let entity = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<Mixer>()
+            .voices
+            .get_mut(&id)
+            .unwrap()
+            .state = State::Live(sounding(entity, 60.0));
+        app.update();
+        let m = app.world().resource::<Mixer>();
+        let live = live(m, id);
+        let [l, r, ..] = live.controls.get();
+        assert!((l - 1.0).abs() < 1e-5 && (r - 1.0).abs() < 1e-5, "dry gain at {db} dB");
+        let ([wl, wr], send) = live.controls.wet();
+        assert_ne!(send, NO_SEND);
+        assert!(
+            (wl - expected_wet).abs() < 1e-5 && (wr - expected_wet).abs() < 1e-5,
+            "wet send at {db} dB: got [{wl}, {wr}], expected {expected_wet}"
+        );
+    }
+}
+
+/// FEV event-level and sound-definition template randomization vary gain, pitch, and spatial offset within FMOD Ex
+/// bounds while leaving `Spatial::at` intact, and spawning templates refresh template randomization per wave.
+#[test]
+fn fev_event_and_template_randomization_vary_gain_pitch_and_position() {
+    let mut mixer = test_mixer();
+    let mut event = loop_event("fx/rand");
+    let proj = Arc::make_mut(&mut event.fev);
+    let e = &mut proj.events[0].event;
+    e.simple = false;
+    e.volume_randomization = 0.5;
+    e.pitch_randomization = 0.05;
+    e.position_randomization = 4;
+    e.layers[0].instances[0].unknown1 = 1;
+    let tpl = &mut proj.project.templates[0];
+    tpl.spawn_min = 100;
+    tpl.spawn_max = 100;
+    tpl.unknown1[0] = 1;
+    tpl.volume_randomization = 0.5;
+    tpl.unknown2[0] = 1;
+    tpl.pitch_randomization = 0.05;
+    tpl.position_randomization = 2.0;
+
+    let mut samples = Vec::new();
+    for _ in 0..8 {
+        let id = mixer.play_fev(&event, &[], EventOwner::Caller, true, |_, _| VoiceSpec {
+            spatial: Some(spatial(Vec3::new(10.0, 20.0, 0.0))),
+            ..test_spec()
+        })[0];
+        let entry = &mixer.voices[&id];
+        let s = entry.spec.spatial.as_ref().unwrap();
+        assert_eq!(s.at, Vec3::new(10.0, 20.0, 0.0));
+        assert!((0.25..=1.0).contains(&entry.random_gain), "{}", entry.random_gain);
+        assert!((-0.4..=0.4).contains(&entry.random_pitch), "{}", entry.random_pitch);
+        assert!(s.random_offset.x.abs() <= 6.0 && s.random_offset.y.abs() <= 6.0 && s.random_offset.z.abs() <= 6.0);
+        samples.push((entry.random_gain, entry.random_pitch, s.random_offset));
+    }
+    assert!(
+        samples.windows(2).any(|w| w[0] != w[1]),
+        "repeated plays must randomize gain, pitch, and offset"
+    );
+
+    // Triggering a respawn refreshes template randomization while keeping `at` untouched.
+    let id = mixer.play_fev(&event, &[], EventOwner::Caller, true, |_, _| VoiceSpec {
+        spatial: Some(spatial(Vec3::new(5.0, 5.0, 0.0))),
+        ..test_spec()
+    })[0];
+    let first = (
+        mixer.voices[&id].random_gain,
+        mixer.voices[&id].random_pitch,
+        mixer.voices[&id].spec.spatial.as_ref().unwrap().random_offset,
+    );
+    mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+    let mut ended = Vec::new();
+    mixer.step_events(0.05, &Listener::default(), &mut ended);
+    mixer.step_events(0.15, &Listener::default(), &mut ended);
+    assert!(mixer.is_loading(id));
+    let second = (
+        mixer.voices[&id].random_gain,
+        mixer.voices[&id].random_pitch,
+        mixer.voices[&id].spec.spatial.as_ref().unwrap().random_offset,
+    );
+    assert_ne!(first, second);
+    assert_eq!(
+        mixer.voices[&id].spec.spatial.as_ref().unwrap().at,
+        Vec3::new(5.0, 5.0, 0.0)
+    );
+
+    // Verify random_pitch reaches the live decoder speed control.
+    let expected_speed = f64::from(mixer.voices[&id].random_pitch).exp2() as f32;
+    let mut app = driven(mixer);
+    let entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(entity, 60.0));
+    app.update();
+    let actual_speed = live(app.world().resource::<Mixer>(), id).controls.speed();
+    assert!((actual_speed - expected_speed).abs() < 1e-5);
+}
+
+/// Native FMOD Ex `max_playbacks` / `max_playbacks_behaviour` applies to all events with `max_playbacks > 0` even
+/// without `UseMaxPlaybacksFix`.
+#[test]
+fn native_max_playbacks_enforces_stealing_and_just_fail_without_fix_property() {
+    use paragon_core::audio::event::MODE_3D;
+
+    let make = |behaviour: u32| {
+        let mut event = loop_event("fx/limited");
+        let e = &mut Arc::make_mut(&mut event.fev).events[0].event;
+        e.max_playbacks = 2;
+        e.max_playbacks_behaviour = behaviour;
+        e.mode = MODE_3D;
+        e.min_distance = 1.0;
+        e.max_distance = 20.0;
+        event
+    };
+
+    // StealOldest (1)
+    let mut m = test_mixer();
+    let ev = make(1);
+    let a = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let b = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let c = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    assert!(m.is_stopping(a) && !m.is_stopping(b) && !m.is_stopping(c));
+
+    // StealNewest (2)
+    let mut m = test_mixer();
+    let ev = make(2);
+    let a = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let b = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let c = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    assert!(!m.is_stopping(a) && m.is_stopping(b) && !m.is_stopping(c));
+
+    // StealQuietest (3)
+    let mut m = test_mixer();
+    let ev = make(3);
+    let near = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let far = m.play_fev(&ev, &[("(distance)", 15.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let mid = m.play_fev(&ev, &[("(distance)", 4.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    assert!(!m.is_stopping(near) && m.is_stopping(far) && !m.is_stopping(mid));
+
+    // JustFail (4)
+    let mut m = test_mixer();
+    let ev = make(4);
+    let a = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let b = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let c = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    });
+    assert!(c.is_empty() && !m.is_stopping(a) && !m.is_stopping(b));
+
+    // JustFailIfQuietest (5)
+    let mut m = test_mixer();
+    let ev = make(5);
+    let near = m.play_fev(&ev, &[("(distance)", 1.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let mid = m.play_fev(&ev, &[("(distance)", 5.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    })[0];
+    let quieter = m.play_fev(&ev, &[("(distance)", 15.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    });
+    assert!(quieter.is_empty() && !m.is_stopping(near) && !m.is_stopping(mid));
+    let louder = m.play_fev(&ev, &[("(distance)", 2.0)], EventOwner::Manager, false, |_, _| {
+        test_spec()
+    });
+    assert_eq!(louder.len(), 1);
+    assert!(!m.is_stopping(near) && m.is_stopping(mid) && !m.is_stopping(louder[0]));
+}
+
+/// `Template.max_spawned` lets a `Repeat::Spawn` definition overlap up to `max_spawned` concurrent waves and stops
+/// spawning once all slots are busy.
+#[test]
+fn template_max_spawned_allows_overlapping_waves_up_to_cap() {
+    let mut mixer = test_mixer();
+    let mut event = loop_event("amb/forest");
+    let proj = Arc::make_mut(&mut event.fev);
+    let e = &mut proj.events[0].event;
+    e.simple = false;
+    e.layers[0].instances[0].unknown1 = 1;
+    let tpl = &mut proj.project.templates[0];
+    tpl.spawn_min = 100;
+    tpl.spawn_max = 100;
+    tpl.max_spawned = 3;
+
+    let ids = mixer.play_fev(&event, &[], EventOwner::Caller, true, |_, _| test_spec());
+    assert_eq!(ids.len(), 3);
+    let active = |m: &Mixer| ids.iter().filter(|&&id| m.is_loading(id)).count();
+    assert_eq!(active(&mixer), 1);
+
+    let mut ended = Vec::new();
+    mixer.step_events(0.1, &Listener::default(), &mut ended);
+    assert_eq!(active(&mixer), 2);
+    mixer.step_events(0.1, &Listener::default(), &mut ended);
+    assert_eq!(active(&mixer), 3);
+    mixer.step_events(0.2, &Listener::default(), &mut ended);
+    assert_eq!(active(&mixer), 3);
+    assert!(ended.is_empty());
+}
+
+/// `EclipseGame::InitializeSound` (0x00404260): `AudioOptions.SoundDisabled = 1` mutes movie audio alongside SFX,
+/// music, and dialog.
+#[test]
+fn sound_disabled_mutes_movie_sound_in_volumes() {
+    use paragon_core::gui::panels::options::Options;
+
+    let mut options = Options::from_texts(None, None);
+    assert!(Volumes::from_options(&options).movie_sound);
+    options.set("AudioOptions.SoundDisabled", "1");
+    let muted = Volumes::from_options(&options);
+    assert!(!muted.movie_sound);
+    assert_eq!((muted.effects, muted.music, muted.dialog), (0.0, 0.0, 0.0));
+}
+
+/// `Settings::Reset` (0x005B8DF0) and `Settings::Load` (0x005B5F20): when `sound_settings` row 20 is absent,
+/// `limit_surround_51` defaults to `true`; an explicit row 20 of `0` clears it.
+#[test]
+fn read_sound_settings_defaults_limit_surround_51_true_when_row_20_absent() {
+    use crate::scripting::install_data::test_table;
+    use paragon_formats::gda::Cell::{Float, Int, Text};
+
+    let dir = std::env::temp_dir().join(format!("paragon-sound-settings-row20-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = paragon_assets::Index::build(&dir, None, None).unwrap();
+    assert!(read_sound_settings(&index).limit_surround_51);
+
+    index.add_virtual_file(
+        "test",
+        "m2da_base.gda",
+        test_table(&["ID", "Worksheet"], &[&[Int(273), Text("sound_settings".into())]]),
+    );
+    index.add_virtual_file(
+        "test",
+        "sound_settings.gda",
+        test_table(&["ID", "Value"], &[&[Int(20), Float(0.0)]]),
+    );
+    assert!(!read_sound_settings(&index).limit_surround_51);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `SoundManager::SyncProjects` (0x005B8630): ducking reloads `audio_categories.fev` category volumes and hierarchy
+/// whenever `mixer.bank` is replaced on a campaign switch.
+#[test]
+fn ducking_reloads_audio_categories_when_mixer_bank_changes() {
+    let bank_with_volume = |vol: f32| {
+        let bank = Arc::new(SoundBank::new(std::path::Path::new("")));
+        let mut project = event_named("audio_categories/CustomDucking/Placeholder", &[]).fev;
+        Arc::make_mut(&mut project).project.categories =
+            category("master", 1.0, vec![category("footsteps", vol, vec![])]);
+        bank.cache_test_project("audio_categories", project);
+        bank
+    };
+
+    let mut mixer = test_mixer();
+    mixer.bank = bank_with_volume(0.5);
+    let mut app = ducking_app(mixer);
+    app.update();
+    assert_eq!(
+        app.world().resource::<Mixer>().category_volumes.get("footsteps"),
+        Some(&0.5)
+    );
+
+    {
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        mixer.bank = bank_with_volume(0.25);
+        mixer.bank_generation += 1;
+    }
+    app.update();
+    assert_eq!(
+        app.world().resource::<Mixer>().category_volumes.get("footsteps"),
+        Some(&0.25)
+    );
+}
+
+/// `SoundManager::Update` (0x005BD970) resets `"cutscene"` on 2-D events too, and `SetEventProperties` (0x005BEC30)
+/// preserves authored `min_distance` values down to `0.0` without clamping to `1.0`.
+#[test]
+fn restore_scales_resets_2d_cutscene_parameter_and_preserves_sub_1m_min_distance() {
+    use paragon_core::audio::event::MODE_3D;
+
+    let mut mixer = test_mixer();
+    mixer.mode = GameMode::Cutscene;
+
+    // 2-D event with a `"cutscene"` parameter.
+    let mut ev2d = loop_event("fx/two_d");
+    {
+        let e = &mut Arc::make_mut(&mut ev2d.fev).events[0].event;
+        e.mode = 0;
+        e.parameters = event_named("fx/two_d", &["cutscene"]).event().parameters.clone();
+    }
+    mixer.bank.cache_test_project("fx", ev2d.fev);
+    let ids = crate::audio::creature_sound::start_event(
+        &mut mixer,
+        &Listener::default(),
+        "fx/two_d",
+        Vec3::ZERO,
+        true,
+        false,
+        EventOwner::Manager,
+        true,
+        &[],
+        "test",
+    );
+    let id = ids[0];
+    assert_eq!(mixer.timelines[&id].parameter_value("cutscene"), Some(1.0));
+    mixer.mode = GameMode::Explore;
+    mixer.restore_scales();
+    assert_eq!(mixer.timelines[&id].parameter_value("cutscene"), Some(0.0));
+
+    // 3-D event with `min_distance = 0.25`.
+    let mut ev3d = loop_event("near/three_d");
+    {
+        let e = &mut Arc::make_mut(&mut ev3d.fev).events[0].event;
+        e.mode = MODE_3D;
+        e.min_distance = 0.25;
+        e.max_distance = 10.0;
+    }
+    mixer.bank.cache_test_project("near", ev3d.fev);
+    let ids = crate::audio::creature_sound::start_event(
+        &mut mixer,
+        &Listener::default(),
+        "near/three_d",
+        Vec3::X,
+        true,
+        false,
+        EventOwner::Manager,
+        false,
+        &[],
+        "test",
+    );
+    let min = mixer.voices[&ids[0]].spec.spatial.as_ref().unwrap().min;
+    assert_eq!(min, 0.25);
+}
+
+/// Pre-`FrameStep` audio delta snapshots let `Update` and `PostUpdate` audio systems consume the identical frame delta,
+/// while falling back to `Time<Frame>::delta_secs()` in standalone tests where `ModeUpdateSet` has not run.
+#[test]
+fn sound_frame_dt_uses_snapshot_or_falls_back_to_frame_time() {
+    let mut time = Time::<crate::frame::Frame>::default();
+    time.advance_by(Duration::from_millis(25));
+    assert!((SoundFrameDt::delta_secs(None, &time) - 0.025).abs() < 1e-6);
+    assert!((SoundFrameDt::delta_secs(Some(&SoundFrameDt(None)), &time) - 0.025).abs() < 1e-6);
+    assert!((SoundFrameDt::delta_secs(Some(&SoundFrameDt(Some(0.04))), &time) - 0.04).abs() < 1e-6);
 }

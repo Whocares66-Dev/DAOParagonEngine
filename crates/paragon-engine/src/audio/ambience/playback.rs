@@ -8,7 +8,7 @@ use crate::vector::ToCore;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::event::{MODE_HEAD_RELATIVE, Repeat};
+use paragon_core::audio::event::{MODE_3D, MODE_HEAD_RELATIVE, Repeat};
 use paragon_core::audio::sound_object::InWorldOrder;
 use paragon_core::audio::sound_object_pannable::{Pannable, audio_volume_radius};
 use paragon_core::audio::voice::Cone;
@@ -286,7 +286,7 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
         spec.fade_out = props.fade_out_ms.max(0) as f32 / 1000.0;
         spec.looping = part.repeat == Repeat::Loop;
         spec.fade_in = props.fade_in_ms.max(0) as f32 / 1000.0;
-        spec.spatial = Some(Spatial {
+        spec.spatial = (event.event().mode & MODE_3D != 0).then(|| Spatial {
             at,
             // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
             min: props.min_distance_property(event.event().min_distance),
@@ -302,6 +302,7 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
                 props.cone_outside_volume,
                 o.direction.core(),
             ),
+            random_offset: Vec3::ZERO,
         });
         spec
     });

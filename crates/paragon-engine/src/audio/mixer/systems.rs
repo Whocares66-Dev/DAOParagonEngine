@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future};
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
+use std::collections::BTreeMap;
 
 /// The picker's enter and leave on the categories ([`picker_categories`]), in `StateTransition` after the mode's enter
 /// hooks, as the switch is published (crate::modes).
@@ -23,25 +24,52 @@ pub(super) fn add_mode_hooks(app: &mut App) {
     );
 }
 
+/// Pre-`FrameStep` frame delta shared across all `SoundManager::Update` (0x005BD880) counterparts (`duck`,
+/// `drive_music`, `occlude`, `listener_reverb`, `drive`), so audio systems split across `Update` and `PostUpdate`
+/// advance by the identical `FrameUpdate` delta.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub(crate) struct SoundFrameDt(pub(super) Option<f32>);
+
+impl SoundFrameDt {
+    /// Returns the snapshotted pre-`FrameStep` delta when available, falling back to `time.delta_secs()` in
+    /// standalone tests where `ModeUpdateSet` has not run.
+    pub(crate) fn delta_secs(dt: Option<&Self>, time: &Time<crate::frame::Frame>) -> f32 {
+        dt.and_then(|s| s.0).unwrap_or_else(|| time.delta_secs())
+    }
+}
+
+fn snapshot_sound_dt(time: Res<Time<crate::frame::Frame>>, mut dt: ResMut<SoundFrameDt>) {
+    dt.0 = Some(time.delta_secs());
+}
+
 pub(crate) fn register(app: &mut App) {
     add_mode_hooks(app);
     let options =
         crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
-    // `EclipseGame::InitializeSound` (0x00404260) gives the option to `SoundManager::Initialize` once, at the start.
+    // `EclipseGame::InitializeSound` (0x00404260) gives the options to `SoundManager` once, at the start.
     if let Some(mut mixer) = app.world_mut().get_resource_mut::<Mixer>() {
         mixer.force_stereo = options.number("AudioOptions.UseStereoSound") != 0.0;
+        mixer.occlusion_enabled = options.number("DebugOptions.DisableSoundOcclusion") == 0.0;
     }
     app.add_device_audio::<Clip>()
         .init_resource::<Listener>()
+        .init_resource::<SoundFrameDt>()
         .insert_resource(Volumes::from_options(&options))
         .init_resource::<ReverbPresets>()
         .add_observer(pause_audio)
         // Sample the accepted pause and published switch before the sound systems following WorldPassSet.
         .add_systems(
             Update,
-            track_mode
-                .after(crate::scripting::world_pass::world_frame)
-                .in_set(crate::frame::WorldPassSet),
+            (
+                track_mode
+                    .after(crate::scripting::world_pass::world_frame)
+                    .in_set(crate::frame::WorldPassSet),
+                // Before `duck`, the first of the manager's parts to read it (the music's follow `duck`), so each reads
+                // this frame's delta and none the last frame's.
+                snapshot_sound_dt
+                    .in_set(crate::frame::ModeUpdateSet)
+                    .before(crate::audio::ducking::duck),
+            ),
         )
         // `UpdateSoundListener` (0x005D6610) at the head of `FrameUpdate` (0x005D7560), before the controller's update
         // (the switch, the client pass, World_Update): the camera and the controlled creature where the last frame
@@ -141,7 +169,7 @@ pub(super) struct DriveScratch {
 /// IsPlaying(true) (0x005C0590) requires active channels. A pending decode has none.
 ///
 pub(super) fn drive(
-    time: Res<Time<crate::frame::Frame>>,
+    (time, sound_dt): (Res<Time<crate::frame::Frame>>, Option<Res<SoundFrameDt>>),
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
@@ -158,7 +186,7 @@ pub(super) fn drive(
         }
         return;
     }
-    let dt = time.delta_secs();
+    let dt = SoundFrameDt::delta_secs(sound_dt.as_deref(), &time);
     let groups = reverb.as_deref().map(|r| &r.groups);
     // The layout a voice started now plays out in (`CContentRenderer_FMOD::Init` 0x005C54B0's speaker mode).
     let speakers = voice::speaker_mode(
@@ -196,7 +224,8 @@ pub(super) fn drive(
         paused: paused_categories,
         tree: categories,
     };
-    let occlusion = |e: &super::voice::Entry| {
+    // The instances are given at each call: the audibility pass below writes them between the two uses.
+    let occlusion = |instances: &BTreeMap<VoiceId, super::events::Instance>, e: &super::voice::Entry| {
         if e.spec.spatial.is_some() {
             instances.get(&e.instance).map_or(0.0, |i| i.occlusion.applied())
         } else {
@@ -220,7 +249,7 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        match entry.step_live(id, step_dt, occlusion(entry), &listener, &volumes, &frame) {
+        match entry.step_live(id, step_dt, occlusion(instances, entry), &listener, &volumes, &frame) {
             Step::Dormant => {}
             Step::Ended(entity) => {
                 commands.entity(entity).try_despawn();
@@ -229,10 +258,25 @@ pub(super) fn drive(
             Step::Playing(channel) => channels.push(channel),
         }
     }
+    // Track per-instance live audibility for native FMOD `max_playbacks` stealing (`StealQuietest` /
+    // `JustFailIfQuietest`). Only update instances that have at least one live channel this frame so newly
+    // loading instances retain their start-time estimated audibility.
+    for channel in &*channels {
+        let inst_id = voices[&channel.id].instance;
+        if let Some(inst) = instances.get_mut(&inst_id) {
+            inst.last_audibility = 0.0;
+        }
+    }
+    for channel in &*channels {
+        let inst_id = voices[&channel.id].instance;
+        if let Some(inst) = instances.get_mut(&inst_id) {
+            inst.last_audibility = inst.last_audibility.max(channel.audibility);
+        }
+    }
     let (mixed, silent, stolen) = settings.channels(channels);
     for channel in mixed {
         let entry = &voices[&channel.id];
-        entry.mix(channel.gain, occlusion(entry), &listener, groups);
+        entry.mix(channel.gain, occlusion(instances, entry), &listener, groups);
     }
     for channel in silent {
         if let State::Live(live) = &voices[&channel.id].state {
