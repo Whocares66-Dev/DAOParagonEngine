@@ -146,9 +146,9 @@ pub(super) fn key_of(
 }
 
 /// Maps Windows text-editing shortcuts (`GFxTextKeyMap::InitWindowsKeyMap` 0x00926B20) to Ruffle's `TextControlCode`
-/// actions: navigation (`Home`/`End`/`Left`/`Right` with `Shift` selection and `Ctrl` word/document jumps), deletion
-/// (`Backspace`/`Delete`, `Ctrl` word variants), `Enter`, and clipboard/select-all (`Ctrl+A/C/V/X`, `Ctrl+Insert`,
-/// `Shift+Insert`, `Shift+Delete`).
+/// actions: navigation (`Home`/`End`/`Left`/`Right`/`Up`/`Down`/`PageUp`/`PageDown` with `Shift` selection and `Ctrl`
+/// word/document jumps), deletion (`Backspace`/`Delete`, `Ctrl` word variants), `Enter`, and clipboard/select-all
+/// (`Ctrl+A/C/V/X`, `Ctrl+Insert`, `Shift+Insert`, `Shift+Delete`).
 pub(super) fn text_control_of(key: KeyCode, modifiers: u8) -> Option<TextControlCode> {
     if modifiers & ALT != 0 {
         return None;
@@ -172,6 +172,14 @@ pub(super) fn text_control_of(key: KeyCode, modifiers: u8) -> Option<TextControl
         (KeyCode::RIGHT, false, true) => Some(TextControlCode::SelectRight),
         (KeyCode::RIGHT, true, false) => Some(TextControlCode::MoveRightWord),
         (KeyCode::RIGHT, true, true) => Some(TextControlCode::SelectRightWord),
+        (KeyCode::UP, false, false) => Some(TextControlCode::MoveUp),
+        (KeyCode::UP, false, true) => Some(TextControlCode::SelectUp),
+        (KeyCode::DOWN, false, false) => Some(TextControlCode::MoveDown),
+        (KeyCode::DOWN, false, true) => Some(TextControlCode::SelectDown),
+        (KeyCode::PAGE_UP, false, false) => Some(TextControlCode::MovePageUp),
+        (KeyCode::PAGE_UP, false, true) => Some(TextControlCode::SelectPageUp),
+        (KeyCode::PAGE_DOWN, false, false) => Some(TextControlCode::MovePageDown),
+        (KeyCode::PAGE_DOWN, false, true) => Some(TextControlCode::SelectPageDown),
         (KeyCode::BACKSPACE, true, _) => Some(TextControlCode::BackspaceWord),
         (KeyCode::BACKSPACE, false, _) => Some(TextControlCode::Backspace),
         (KeyCode::DELETE, false, true) => Some(TextControlCode::Cut),
@@ -209,6 +217,14 @@ mod tests {
             (KeyCode::RIGHT, SHIFT, Some(TextControlCode::SelectRight)),
             (KeyCode::RIGHT, CTRL, Some(TextControlCode::MoveRightWord)),
             (KeyCode::RIGHT, CTRL | SHIFT, Some(TextControlCode::SelectRightWord)),
+            (KeyCode::UP, 0, Some(TextControlCode::MoveUp)),
+            (KeyCode::UP, SHIFT, Some(TextControlCode::SelectUp)),
+            (KeyCode::DOWN, 0, Some(TextControlCode::MoveDown)),
+            (KeyCode::DOWN, SHIFT, Some(TextControlCode::SelectDown)),
+            (KeyCode::PAGE_UP, 0, Some(TextControlCode::MovePageUp)),
+            (KeyCode::PAGE_UP, SHIFT, Some(TextControlCode::SelectPageUp)),
+            (KeyCode::PAGE_DOWN, 0, Some(TextControlCode::MovePageDown)),
+            (KeyCode::PAGE_DOWN, SHIFT, Some(TextControlCode::SelectPageDown)),
             (KeyCode::A, CTRL, Some(TextControlCode::SelectAll)),
             (KeyCode::C, CTRL, Some(TextControlCode::Copy)),
             (KeyCode::V, CTRL, Some(TextControlCode::Paste)),

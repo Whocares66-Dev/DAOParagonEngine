@@ -302,25 +302,9 @@ impl Atlases {
         name: &str,
         registered_stage_size: Option<(u32, u32)>,
     ) -> Option<(Image, Option<(u32, u32)>)> {
-        self.picture_for_stage_with_fallback(name, registered_stage_size, None)
-    }
-
-    /// Like [`Self::picture_for_stage`], with an optional `fallback_unregistered_stage_size` used
-    /// only when the URL omitted `?Width=&Height=` and the image is not a host-registered texture
-    /// (e.g. Ruffle async `loadMovie` reading `0×0` mid-reload on a fixed-size UI icon clip).
-    pub fn picture_for_stage_with_fallback(
-        &mut self,
-        name: &str,
-        registered_stage_size: Option<(u32, u32)>,
-        fallback_unregistered_stage_size: Option<(u32, u32)>,
-    ) -> Option<(Image, Option<(u32, u32)>)> {
         let (picture, from_registered) = self.unsized_picture_with_source(name)?;
         let wanted = resolved_query_size(name, &picture);
-        let stage = wanted.or(if from_registered {
-            registered_stage_size
-        } else {
-            fallback_unregistered_stage_size
-        });
+        let stage = wanted.or(if from_registered { registered_stage_size } else { None });
         match stage {
             Some((w, h)) if w > 0 && h > 0 && (from_registered || picture.width > w || picture.height > h) => {
                 Some((picture, Some((w, h))))

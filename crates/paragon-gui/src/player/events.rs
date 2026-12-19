@@ -95,26 +95,17 @@ impl Gui {
     /// The path of the topmost entity under the mouse (`Mouse.getTopMostEntity`), any clip with `all`, else one that
     /// takes the mouse; empty for none.
     pub fn top_entity(&mut self, all: bool) -> String {
-        match self.call_bridge(bridge::TARGET, [Value::Bool(all)]) {
-            Value::String(s) => s,
-            _ => String::new(),
-        }
+        self.player
+            .lock()
+            .unwrap()
+            .top_most_entity_target(all)
+            .unwrap_or_default()
     }
 
     /// Whether a visible shape of the movie is under the point, in the viewport's coordinates: the view's `HitTest(x,
     /// y, 3)` that `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
     pub fn hit_test(&mut self, x: i32, y: i32) -> bool {
-        let hit = {
-            let mut player = self.player.lock().unwrap();
-            let inverse = player.mutate_with_update_context(|context| context.stage.inverse_view_matrix());
-            let stage = inverse * ruffle_core::swf::Point::from_pixels(f64::from(x), f64::from(y));
-            player.call_internal_interface(
-                bridge::HIT,
-                [Value::Number(stage.x.to_pixels()), Value::Number(stage.y.to_pixels())],
-            )
-        };
-        self.executor.run();
-        matches!(hit, Value::Bool(true))
+        self.player.lock().unwrap().hit_test_stage(f64::from(x), f64::from(y))
     }
 
     /// A viewport point in the stage's pixels. `GFxMovieRoot::HitTest` (vtable +0xA4, 0x00950870) maps the viewport

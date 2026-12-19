@@ -11,7 +11,6 @@ use ruffle_core::swf::{
     PlaceObjectAction, Point, PointDelta, Rectangle, Shape, ShapeFlag, ShapeRecord, ShapeStyles, StyleChangeData, Tag,
     Twips,
 };
-use std::borrow::Cow;
 
 fn smooth_fill_styles(styles: &mut [FillStyle]) -> bool {
     let mut changed = false;
@@ -231,7 +230,7 @@ pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_
         format: BitmapFormat::Rgb32,
         width: w,
         height: h,
-        data: Cow::Borrowed(&compressed),
+        data: compressed.as_slice(),
     };
     // SWF bitmap fill matrices map bitmap pixel coordinates into twips (20 twips per stage pixel).
     let scale_x = f64::from(stage_width) * 20.0 / f64::from(img.width);
@@ -434,7 +433,7 @@ mod tests {
             .expect("DefineBitsLossless2 present");
         assert_eq!((bitmap.width, bitmap.height), (320, 320));
         let mut argb = Vec::new();
-        flate2::read::ZlibDecoder::new(bitmap.data.as_ref())
+        flate2::read::ZlibDecoder::new(bitmap.data)
             .read_to_end(&mut argb)
             .unwrap();
         assert_eq!(argb, [128, 64, 64, 64].repeat(320 * 320));

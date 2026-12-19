@@ -606,3 +606,50 @@ fn a_gradient_with_an_external_image_draws_the_image() {
         "its right half"
     );
 }
+
+/// HTML `<img src="img://...">` inside a `TextField` resolves through `UiBackend::load_html_image` and renders pixels.
+#[test]
+fn html_img_tag_renders_scaleform_img_url_in_text_field() {
+    let (device, _drawing) = device();
+    let files: Files = Box::new(|url| {
+        (url == "img://coin.dds").then(|| {
+            crate::gfx::encode_png_uncompressed(&paragon_assets::atlas::Image {
+                width: 8,
+                height: 8,
+                rgba: [0xFF, 0, 0, 0xFF].repeat(64),
+            })
+        })
+    });
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "html_img",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.tick(0.0);
+    g.invoke(
+        "_root",
+        "createTextField",
+        &[
+            ExternalValue::String("tf".into()),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(120.0),
+            ExternalValue::Number(80.0),
+        ],
+    );
+    g.set_variable("_root.tf.html", ExternalValue::Bool(true));
+    g.set_variable(
+        "_root.tf.htmlText",
+        ExternalValue::String(r#"<img src="img://coin.dds" width="40" height="40">"#.into()),
+    );
+    g.tick(33.0);
+    // Inside the 40x40 red icon (after TextField's 2px gutter), pixels must be red, not the white background.
+    assert_eq!(drawn(&device, &mut g, (20, 20)), [0xFF, 0, 0, 0xFF]);
+}

@@ -177,64 +177,59 @@ fn real_floatylayer_stats_survive_high_refresh_rates() {
 /// frame-1 init script setting `_visible = false` (mirroring `FloatyStats`'s `Name_mc_init` / `HealthBar_mc_init`).
 /// `_root.spawnWidget()` attaches `"Widget"` as `_root.w`.
 fn attach_movie_child_init_swf() -> Vec<u8> {
-    use ruffle_core::swf::avm1::types::{Action, DefineFunction, Push, Value as AvmValue};
+    use ruffle_core::swf::avm1::types::{Action, DefineFunction, Value as AvmValue};
     use ruffle_core::swf::{
         ExportedAsset, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, SwfStr, Tag, Twips, write_swf,
     };
 
-    fn compile_actions(actions: &[Action<'_>]) -> Vec<u8> {
+    fn compile(f: impl FnOnce(&mut ruffle_core::swf::avm1::write::Writer<&mut Vec<u8>>)) -> Vec<u8> {
         let mut out = Vec::new();
-        let mut writer = ruffle_core::swf::avm1::write::Writer::new(&mut out, 8);
-        for action in actions {
-            writer.write_action(action).expect("write AVM1 action");
+        {
+            let mut writer = ruffle_core::swf::avm1::write::Writer::new(&mut out);
+            f(&mut writer);
         }
         out.push(0); // End action
         out
     }
 
     // Child sprite (id = 1): frame 1 DoAction sets `this._visible = false; this.initRan = true;`.
-    let child_init = compile_actions(&[
-        Action::Push(Push {
-            values: vec![AvmValue::Str(SwfStr::from_utf8_str("this"))],
-        }),
-        Action::GetVariable,
-        Action::Push(Push {
-            values: vec![AvmValue::Str(SwfStr::from_utf8_str("_visible")), AvmValue::Bool(false)],
-        }),
-        Action::SetMember,
-        Action::Push(Push {
-            values: vec![AvmValue::Str(SwfStr::from_utf8_str("this"))],
-        }),
-        Action::GetVariable,
-        Action::Push(Push {
-            values: vec![AvmValue::Str(SwfStr::from_utf8_str("initRan")), AvmValue::Bool(true)],
-        }),
-        Action::SetMember,
-    ]);
+    let child_init = compile(|w| {
+        w.write_push(&[AvmValue::Str(SwfStr::from_utf8_str("this"))]).unwrap();
+        w.write_action(&Action::GetVariable).unwrap();
+        w.write_push(&[AvmValue::Str(SwfStr::from_utf8_str("_visible")), AvmValue::Bool(false)])
+            .unwrap();
+        w.write_action(&Action::SetMember).unwrap();
+        w.write_push(&[AvmValue::Str(SwfStr::from_utf8_str("this"))]).unwrap();
+        w.write_action(&Action::GetVariable).unwrap();
+        w.write_push(&[AvmValue::Str(SwfStr::from_utf8_str("initRan")), AvmValue::Bool(true)])
+            .unwrap();
+        w.write_action(&Action::SetMember).unwrap();
+    });
 
     // Root frame 1 DoAction: defines `_root.spawnWidget = function() { _root.attachMovie("Widget", "w", 1); };`.
-    let spawn_body = compile_actions(&[
-        Action::Push(Push {
-            values: vec![
-                AvmValue::Int(1),
-                AvmValue::Str(SwfStr::from_utf8_str("w")),
-                AvmValue::Str(SwfStr::from_utf8_str("Widget")),
-                AvmValue::Int(3),
-                AvmValue::Str(SwfStr::from_utf8_str("_root")),
-            ],
-        }),
-        Action::GetVariable,
-        Action::Push(Push {
-            values: vec![AvmValue::Str(SwfStr::from_utf8_str("attachMovie"))],
-        }),
-        Action::CallMethod,
-        Action::Pop,
-    ]);
-    let root_init = compile_actions(&[Action::DefineFunction(DefineFunction {
-        name: SwfStr::from_utf8_str("spawnWidget"),
-        params: vec![],
-        actions: &spawn_body,
-    })]);
+    let spawn_body = compile(|w| {
+        w.write_push(&[
+            AvmValue::Int(1),
+            AvmValue::Str(SwfStr::from_utf8_str("w")),
+            AvmValue::Str(SwfStr::from_utf8_str("Widget")),
+            AvmValue::Int(3),
+            AvmValue::Str(SwfStr::from_utf8_str("_root")),
+        ])
+        .unwrap();
+        w.write_action(&Action::GetVariable).unwrap();
+        w.write_push(&[AvmValue::Str(SwfStr::from_utf8_str("attachMovie"))])
+            .unwrap();
+        w.write_action(&Action::CallMethod).unwrap();
+        w.write_action(&Action::Pop).unwrap();
+    });
+    let root_init = compile(|w| {
+        w.write_action(&Action::DefineFunction(DefineFunction {
+            name: SwfStr::from_utf8_str("spawnWidget"),
+            params: vec![],
+            actions: &spawn_body,
+        }))
+        .unwrap();
+    });
 
     let child_sprite = Sprite {
         id: 1,

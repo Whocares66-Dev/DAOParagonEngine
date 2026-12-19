@@ -98,15 +98,6 @@ impl CreateView<'_> {
             let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
             let movie_name_lower = movie.name.to_ascii_lowercase();
-            // Ruffle's `MovieClip.loadMovie` unloads synchronously and resolves asynchronously, so
-            // Scaleform's `LoadImageFixedSize(mc, img, mc._width, mc._height)` reads `0×0` on rapid
-            // reloads (e.g. a party action icon oscillating) and drops `?Width=&Height=`. Remember
-            // fixed icon stage sizes per movie so async reloads keep their authored stage bounds
-            // instead of ratcheting to native 64×64 DDS dimensions.
-            let fixed_sizes = std::cell::RefCell::new((
-                std::collections::HashMap::<String, (u32, u32)>::new(),
-                None::<(u32, u32)>,
-            ));
             let files = Box::new(move |url: &str| {
                 let rest = if url.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("img://")) {
                     Some(&url[6..])
@@ -136,33 +127,13 @@ impl CreateView<'_> {
                     {
                         return Some(gfx::encode_png_uncompressed(&img));
                     }
-                    let bare = trimmed.split('?').next().unwrap_or(trimmed).to_ascii_lowercase();
-                    let fallback_stage = if let Some((w, h)) = paragon_assets::atlas::query_size(trimmed) {
-                        if w > 0 && h > 0 {
-                            let mut sizes = fixed_sizes.borrow_mut();
-                            sizes.0.insert(bare, (w, h));
-                            // In `portraits.gfx`, portrait frames (e.g. 76x76) must not overwrite the small
-                            // status-effect icon fallback (23x23) used when an icon reloads at 0x0.
-                            if movie_name_lower != "portraits" || (w <= 32 && h <= 32) {
-                                sizes.1 = Some((w, h));
-                            }
-                        }
-                        None
-                    } else {
-                        let sizes = fixed_sizes.borrow();
-                        sizes
-                            .0
-                            .get(&bare)
-                            .copied()
-                            .or_else(|| (movie_name_lower == "portraits").then(|| sizes.1.unwrap_or((23, 23))))
-                    };
                     let portrait_stage = (
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
                     );
                     return pictures
                         .borrow_mut()
-                        .picture_for_stage_with_fallback(trimmed, Some(portrait_stage), fallback_stage)
+                        .picture_for_stage(trimmed, Some(portrait_stage))
                         .map(|(p, stage)| match stage {
                             Some((w, h)) => paragon_gui::smooth::image_as_swf(&p, w, h),
                             None => gfx::encode_png_uncompressed(&p),

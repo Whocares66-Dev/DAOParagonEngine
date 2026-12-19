@@ -325,16 +325,16 @@ fn scaleform_mouse_cursor_constants_and_cursor_type_updates() {
 /// 100 `Button_mc` at depth 1 (frame script: `this.mark = "lower"`) and a 50 by 50 `Button_mc` at depth 5 over it
 /// (`"upper"`), and `_root.pickMark = function() { return Mouse.getTopMostEntity(25, 25, true).mark; }`.
 fn same_named_children_swf() -> Vec<u8> {
-    use ruffle_core::swf::avm1::types::{Action, DefineFunction, Push, Value as AvmValue};
+    use ruffle_core::swf::avm1::types::{Action, DefineFunction, Value as AvmValue};
     use ruffle_core::swf::{
         Compression, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, SwfStr, Tag, Twips, write_swf,
     };
 
-    fn compile(actions: &[Action<'_>]) -> Vec<u8> {
+    fn compile(f: impl FnOnce(&mut ruffle_core::swf::avm1::write::Writer<&mut Vec<u8>>)) -> Vec<u8> {
         let mut out = Vec::new();
-        let mut writer = ruffle_core::swf::avm1::write::Writer::new(&mut out, 8);
-        for action in actions {
-            writer.write_action(action).expect("write AVM1 action");
+        {
+            let mut writer = ruffle_core::swf::avm1::write::Writer::new(&mut out);
+            f(&mut writer);
         }
         out.push(0); // End
         out
@@ -370,44 +370,38 @@ fn same_named_children_swf() -> Vec<u8> {
     }
     let str = |s: &'static str| AvmValue::Str(SwfStr::from_utf8_str(s));
     let mark = |m: &'static str| {
-        compile(&[
-            Action::Push(Push {
-                values: vec![str("this")],
-            }),
-            Action::GetVariable,
-            Action::Push(Push {
-                values: vec![str("mark"), str(m)],
-            }),
-            Action::SetMember,
-        ])
+        compile(|w| {
+            w.write_push(&[str("this")]).unwrap();
+            w.write_action(&Action::GetVariable).unwrap();
+            w.write_push(&[str("mark"), str(m)]).unwrap();
+            w.write_action(&Action::SetMember).unwrap();
+        })
     };
     let (lower_mark, upper_mark) = (mark("lower"), mark("upper"));
-    let pick_body = compile(&[
-        Action::Push(Push {
-            values: vec![
-                AvmValue::Bool(true),
-                AvmValue::Int(25),
-                AvmValue::Int(25),
-                AvmValue::Int(3),
-                str("Mouse"),
-            ],
-        }),
-        Action::GetVariable,
-        Action::Push(Push {
-            values: vec![str("getTopMostEntity")],
-        }),
-        Action::CallMethod,
-        Action::Push(Push {
-            values: vec![str("mark")],
-        }),
-        Action::GetMember,
-        Action::Return,
-    ]);
-    let root_script = compile(&[Action::DefineFunction(DefineFunction {
-        name: SwfStr::from_utf8_str("pickMark"),
-        params: vec![],
-        actions: &pick_body,
-    })]);
+    let pick_body = compile(|w| {
+        w.write_push(&[
+            AvmValue::Bool(true),
+            AvmValue::Int(25),
+            AvmValue::Int(25),
+            AvmValue::Int(3),
+            str("Mouse"),
+        ])
+        .unwrap();
+        w.write_action(&Action::GetVariable).unwrap();
+        w.write_push(&[str("getTopMostEntity")]).unwrap();
+        w.write_action(&Action::CallMethod).unwrap();
+        w.write_push(&[str("mark")]).unwrap();
+        w.write_action(&Action::GetMember).unwrap();
+        w.write_action(&Action::Return).unwrap();
+    });
+    let root_script = compile(|w| {
+        w.write_action(&Action::DefineFunction(DefineFunction {
+            name: SwfStr::from_utf8_str("pickMark"),
+            params: vec![],
+            actions: &pick_body,
+        }))
+        .unwrap();
+    });
     let place = |id: u16, depth: u16| {
         Tag::PlaceObject(Box::new(PlaceObject {
             version: 2,
@@ -1118,13 +1112,13 @@ fn mouse_constants_order_and_target_path_match_scaleform() {
 /// `HideMovie` and `StartDragging` (`advance_zero`) as the frame's step does.
 #[test]
 fn advance_frame_0x0051ccc0_counts_two_a_step_and_every_step_starts_the_count_again() {
-    use ruffle_core::external::ExternalInterfaceProvider;
+    use ruffle_core::external::FsCommandProvider;
     let mut movie = gui((80, 60), (80, 60));
     movie.tick(0.0);
-    let external = External(movie.shared.clone());
+    let fs = Fs(movie.shared.clone());
     let ask = |movie: &mut Gui| {
         movie.with_player(|p| {
-            p.mutate_with_update_context(|ctx| external.call_method(ctx, crate::bridge::ADVANCE_FRAME, &[]))
+            p.mutate_with_update_context(|ctx| fs.on_fs_command_with_context(ctx, "AdvanceFrame", ""))
         });
         movie.shared.advance_frame_count.get()
     };
@@ -1244,4 +1238,258 @@ fn the_pick_tests_a_buttons_shapes_not_a_rectangle_from_its_registration_point()
     assert_eq!(movie.top_entity(true), "/panel");
     assert!(movie.hit_test(90, 90));
     assert_eq!(movie.get_variable("_root.panel.btn._x"), Value::Number(50.0));
+}
+
+/// SWF 8 ExternalInterface calls (`set_variable`, `invoke`, `fsc_retval`, sticky vars) must deliver empty
+/// and whitespace-only strings verbatim without turning them into `"null"`.
+#[test]
+fn swf8_preserves_empty_and_whitespace_strings_natively() {
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    movie.set_variable("_root.blank", Value::String(String::new()));
+    movie.set_variable("_root.spaces", Value::String("   ".into()));
+    movie.set_variable(
+        "_root.arr",
+        Value::List(vec![Value::String(String::new()), Value::String("  ".into())]),
+    );
+    assert_eq!(movie.get_variable("_root.blank"), Value::String(String::new()));
+    assert_eq!(movie.get_variable("_root.spaces"), Value::String("   ".into()));
+    assert_eq!(
+        movie.get_variable("_root.arr"),
+        Value::List(vec![Value::String(String::new()), Value::String("  ".into())])
+    );
+
+    *movie.shared.retval.borrow_mut() = Some(Value::String(String::new()));
+    assert_eq!(movie.get_variable("_root.fsc_retval"), Value::String(String::new()));
+
+    // Sticky variable resolved onto a newly created clip also keeps empty string intact.
+    assert!(!movie.set_variable_typed(
+        "_root.late.label",
+        Value::String(String::new()),
+        crate::sticky::SetType::Pending
+    ));
+    movie.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[Value::String("late".into()), Value::Number(2.0)],
+    );
+    movie.tick(1.0);
+    assert_eq!(movie.get_variable("_root.late.label"), Value::String(String::new()));
+}
+
+/// Scaleform `hitTestDisable = true` makes a visible overlay clip transparent to both mouse button presses
+/// and `hit_test` / `Mouse.getTopMostEntity`, letting clicks pass through to an underlying button.
+#[test]
+fn hit_test_disable_passes_mouse_clicks_through_visible_overlay() {
+    use crate::patch::{Op, Value as V, do_op, function, join, push};
+    use ruffle_core::swf::{
+        Compression, Fixed8, Header, PlaceObject, PlaceObjectAction, Rectangle, Sprite, SwfStr, Tag, Twips, write_swf,
+    };
+
+    let root = join(&[push(&[V::text("_root")]), do_op(Op::GetVariable)]);
+    let script = join(&[
+        root.clone(),
+        push(&[V::text("clicks"), V::Integer(0)]),
+        do_op(Op::SetMember),
+        root.clone(),
+        push(&[V::text("btn")]),
+        do_op(Op::GetMember),
+        push(&[V::text("onPress")]),
+        function(&join(&[
+            root,
+            push(&[V::text("clicks"), V::Integer(1)]),
+            do_op(Op::SetMember),
+        ])),
+        do_op(Op::SetMember),
+    ]);
+    let sprite = |id: u16, shape_id: u16| {
+        Tag::DefineSprite(Sprite {
+            id,
+            num_frames: 1,
+            tags: vec![
+                Tag::PlaceObject(Box::new(PlaceObject {
+                    version: 2,
+                    action: PlaceObjectAction::Place(shape_id),
+                    depth: 1,
+                    matrix: None,
+                    color_transform: None,
+                    ratio: None,
+                    name: None,
+                    clip_depth: None,
+                    class_name: None,
+                    filters: None,
+                    background_color: None,
+                    blend_mode: None,
+                    clip_actions: None,
+                    has_image: false,
+                    is_bitmap_cached: None,
+                    is_visible: None,
+                    amf_data: None,
+                })),
+                Tag::ShowFrame,
+            ],
+        })
+    };
+    let place = |id: u16, depth: u16, name: &'static str| {
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(id),
+            depth,
+            matrix: None,
+            color_transform: None,
+            ratio: None,
+            name: Some(SwfStr::from_utf8_str(name)),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        }))
+    };
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(100),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(100),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let mut swf = Vec::new();
+    write_swf(
+        &header,
+        &[
+            rect_shape(1, 50, 50),
+            rect_shape(2, 80, 80),
+            sprite(10, 1),
+            sprite(11, 2),
+            place(10, 1, "btn"),
+            place(11, 2, "overlay"),
+            Tag::DoAction(&script),
+            Tag::ShowFrame,
+        ],
+        &mut swf,
+    )
+    .unwrap();
+
+    let view = (100, 100);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: 1.0,
+    });
+    let mut movie = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &swf,
+        "hit_disable_test",
+        view,
+        Box::new(|_| None),
+        None,
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .unwrap();
+    movie.tick(0.0);
+
+    // Initially `overlay` is on top; disable hit-testing on `overlay` and verify clicks reach `btn`.
+    movie.mouse_move(20.0, 20.0);
+    assert_eq!(movie.top_entity(true), "/overlay");
+    movie.set_variable("_root.overlay.hitTestDisable", Value::Bool(true));
+    assert_eq!(movie.top_entity(true), "/btn");
+    assert_eq!(movie.top_entity(false), "/btn");
+    assert!(!movie.hit_test(70, 70), "overlay-only region must not hit");
+    movie.mouse_button(20.0, 20.0, 0, true);
+    assert_eq!(movie.get_variable("_root.clicks"), Value::Number(1.0));
+}
+
+/// Scaleform `TextField.textAutoSize` and `verticalAlign` are exposed natively to AVM1.
+#[test]
+fn text_field_exposes_scaleform_text_auto_size_and_vertical_align() {
+    let mut movie = gui((200, 100), (200, 100));
+    movie.tick(0.0);
+    movie.invoke(
+        "_root",
+        "createTextField",
+        &[
+            Value::String("lbl".into()),
+            Value::Number(1.0),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            Value::Number(40.0),
+            Value::Number(24.0),
+        ],
+    );
+    assert_eq!(
+        movie.get_variable("_root.lbl.textAutoSize"),
+        Value::String("none".into())
+    );
+    movie.set_variable("_root.lbl.textAutoSize", Value::String("shrink".into()));
+    movie.set_variable("_root.lbl.verticalAlign", Value::String("center".into()));
+    assert_eq!(
+        movie.get_variable("_root.lbl.textAutoSize"),
+        Value::String("shrink".into())
+    );
+    assert_eq!(
+        movie.get_variable("_root.lbl.verticalAlign"),
+        Value::String("center".into())
+    );
+}
+
+/// Scaleform `loadMovie("img://...")` populates clip dimensions synchronously without waiting for an async tick.
+#[test]
+fn load_movie_img_populates_dimensions_synchronously() {
+    let files: Files = Box::new(|url| {
+        (url == "img://icon.dds?Width=23&Height=23").then(|| {
+            crate::smooth::image_as_swf(
+                &paragon_assets::atlas::Image {
+                    width: 4,
+                    height: 4,
+                    rgba: vec![0xFF; 64],
+                },
+                23,
+                23,
+            )
+        })
+    });
+    let view = (100, 100);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: 1.0,
+    });
+    let mut movie = Gui::new_with_scale_factor(
+        Box::new(renderer),
+        &empty_swf(100, 100, 1),
+        "sync_img",
+        view,
+        files,
+        None,
+        &[],
+        MovieScaleMode::NoScale,
+        1.0,
+    )
+    .unwrap();
+    movie.tick(0.0);
+    movie.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[Value::String("icon".into()), Value::Number(1.0)],
+    );
+    movie.invoke(
+        "_root.icon",
+        "loadMovie",
+        &[Value::String("img://icon.dds?Width=23&Height=23".into())],
+    );
+    // Immediately available before any subsequent tick!
+    assert_eq!(movie.get_variable("_root.icon._width"), Value::Number(23.0));
+    assert_eq!(movie.get_variable("_root.icon._height"), Value::Number(23.0));
 }

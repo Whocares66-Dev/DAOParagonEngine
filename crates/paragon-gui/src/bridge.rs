@@ -10,12 +10,11 @@
 //! - `daoSet`, `daoGet`, `daoInvoke`: the engine's calls in;
 //! - `daoMouse(kind, button)`: the engine's mouse events to the movies' `Mouse` listeners, with the engine's button
 //!   numbers (0 left, 1 right, 2 middle, +4 a double click);
-//! - `daoOver`: whether the mouse is over something that takes it; `daoTarget`: the path of the topmost entity there;
-//!   `daoHit(x, y)`: whether a visible shape is under a stage point (the view's `HitTest`);
+//! - `daoOver`: whether the mouse is over something that takes it;
 //!
 //! and defines the properties `_root.fsc_retval` and `fsc_retval2` (the answer to an `fscommand`, which the game's
 //! script reads right after the call and Ruffle's `fscommand` hook cannot set: the getter asks the embedder),
-//! `Mouse.LEFT`, `RIGHT` and `MIDDLE`, and `Mouse.getTopMostEntity`; and replaces `Key.isDown` and `Key.isToggled`
+//! `Mouse.LEFT`, `RIGHT` and `MIDDLE`; and replaces `Key.isDown` and `Key.isToggled`
 //! by questions to the embedder (`daoKeyDown`, `daoKeyToggled`): the movie root's keyboard state.
 //!
 //! The script is ActionScript 2 compiled to bytecode once, not by the build, so the build needs no JDK.
@@ -25,13 +24,10 @@ pub const GET: &str = "daoGet";
 pub const INVOKE: &str = "daoInvoke";
 pub const MOUSE: &str = "daoMouse";
 pub const OVER: &str = "daoOver";
-pub const TARGET: &str = "daoTarget";
-pub const HIT: &str = "daoHit";
 pub const RETVAL: &str = "daoRetval";
 pub const RETVAL2: &str = "daoRetval2";
 pub const KEY_DOWN: &str = "daoKeyDown";
 pub const KEY_TOGGLED: &str = "daoKeyToggled";
-pub const ADVANCE_FRAME: &str = "daoAdvanceFrame";
 
 /// The compiled `as/bridge.as`: a DoAction's actions, ending with the end action.
 const SCRIPT: &[u8] = include_bytes!("bridge.bin");
@@ -147,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_compiled_script_names_what_the_host_calls() {
-        for name in [SET, GET, INVOKE, MOUSE, OVER, TARGET, HIT, RETVAL, RETVAL2] {
+        for name in [SET, GET, INVOKE, MOUSE, OVER, RETVAL, RETVAL2] {
             assert!(
                 SCRIPT.split(|&byte| byte == 0).any(|entry| entry == name.as_bytes()),
                 "{name} is not in bridge.bin: rerun tools/bridge_as.py"

@@ -66,21 +66,81 @@ impl Default for Shared {
 }
 
 /// Ruffle UI backend that captures cursor type changes (`Arrow`/`Hand`/`IBeam`) so [`super::Gui`] can notify
-/// Scaleform's `Mouse.setCursorType` callback just like GFx does, and backs clipboard copy/paste for text fields.
+/// Scaleform's `Mouse.setCursorType` callback just like GFx does, backs clipboard copy/paste for text fields,
+/// and serves synchronous Scaleform `img://` / `imgps://` loads for both `MovieClip.loadMovie` and HTML `<img>`.
 pub(super) struct Ui {
     shared: Rc<Shared>,
+    files: Rc<Files>,
     inner: NullUiBackend,
     clipboard: String,
 }
 
 impl Ui {
-    pub(super) fn new(shared: Rc<Shared>) -> Self {
+    pub(super) fn new(shared: Rc<Shared>, files: Rc<Files>) -> Self {
         Self {
             shared,
+            files,
             inner: NullUiBackend::new(),
             clipboard: String::new(),
         }
     }
+}
+
+fn is_img_url(url: &str) -> bool {
+    url.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("img://"))
+        || url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("imgps://"))
+}
+
+fn decode_html_bitmap(bytes: &[u8]) -> Option<ruffle_render::bitmap::Bitmap<'static>> {
+    if bytes.starts_with(b"\x89PNG") {
+        let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .ok()?
+            .to_rgba8();
+        let (w, h) = img.dimensions();
+        return Some(ruffle_render::bitmap::Bitmap::new(
+            w,
+            h,
+            ruffle_render::bitmap::BitmapFormat::Rgba,
+            img.into_raw(),
+        ));
+    }
+    if bytes.starts_with(b"FWS")
+        && let Ok(buf) = ruffle_core::swf::decompress_swf(bytes)
+        && let Ok(parsed) = ruffle_core::swf::parse_swf(&buf)
+    {
+        for tag in parsed.tags {
+            if let ruffle_core::swf::Tag::DefineBitsLossless(b) = tag
+                && b.format == ruffle_core::swf::BitmapFormat::Rgb32
+            {
+                use std::io::Read as _;
+                let mut decoder = flate2::read::ZlibDecoder::new(b.data);
+                let mut argb = Vec::new();
+                decoder.read_to_end(&mut argb).ok()?;
+                let expected = usize::from(b.width) * usize::from(b.height) * 4;
+                if argb.len() == expected {
+                    let mut rgba = Vec::with_capacity(expected);
+                    for &[a, r, g, bl] in argb.as_chunks::<4>().0 {
+                        let (r, g, bl) = if a == 0 {
+                            (0, 0, 0)
+                        } else if a == 255 {
+                            (r, g, bl)
+                        } else {
+                            let un = |c: u8| ((u16::from(c) * 255 + u16::from(a) / 2) / u16::from(a)).min(255) as u8;
+                            (un(r), un(g), un(bl))
+                        };
+                        rgba.extend_from_slice(&[r, g, bl, a]);
+                    }
+                    return Some(ruffle_render::bitmap::Bitmap::new(
+                        u32::from(b.width),
+                        u32::from(b.height),
+                        ruffle_render::bitmap::BitmapFormat::Rgba,
+                        rgba,
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 impl UiBackend for Ui {
@@ -172,6 +232,35 @@ impl UiBackend for Ui {
     fn close_file_dialog(&mut self) {
         self.inner.close_file_dialog();
     }
+
+    fn load_html_image(&self, url: &str) -> Option<ruffle_render::bitmap::Bitmap<'static>> {
+        if !is_img_url(url) {
+            return None;
+        }
+        // Prefer the raw PNG (stripping `?Width=&Height=` if a host returns an SWF wrapper for stage sizing)
+        // since HTML `<img width=.. height=..>` scales during layout.
+        if let Some(bytes) = (self.files)(url) {
+            if bytes.starts_with(b"\x89PNG") {
+                return decode_html_bitmap(&bytes);
+            }
+            if let Some((base, _)) = url.split_once('?')
+                && let Some(raw) = (self.files)(base)
+                && let Some(bmp) = decode_html_bitmap(&raw)
+            {
+                return Some(bmp);
+            }
+            return decode_html_bitmap(&bytes);
+        }
+        None
+    }
+
+    fn load_sync_movie(&self, url: &str) -> Option<(String, Vec<u8>)> {
+        if !is_img_url(url) {
+            return None;
+        }
+        let data = (self.files)(url)?;
+        Some((url.to_owned(), data))
+    }
 }
 
 pub(super) struct Log(pub(super) Rc<Shared>);
@@ -189,6 +278,26 @@ impl LogBackend for Log {
 pub(super) struct Fs(pub(super) Rc<Shared>);
 
 impl FsCommandProvider for Fs {
+    fn on_fs_command_with_context(
+        &self,
+        context: &mut ruffle_core::context::UpdateContext<'_>,
+        command: &str,
+        args: &str,
+    ) -> bool {
+        if command == "AdvanceFrame" {
+            if self.0.record_commands.get() {
+                self.0.commands.borrow_mut().push(format!("{command}({args})"));
+            }
+            let mut count = self.0.advance_frame_count.get();
+            if paragon_core::gui::system::gui_fs_command_advance_frame(&mut count).is_some() {
+                self.0.advance_frame_count.set(count);
+                ruffle_core::Player::advance_zero_context(context);
+            }
+            return true;
+        }
+        self.on_fs_command(command, args)
+    }
+
     fn on_fs_command(&self, command: &str, args: &str) -> bool {
         if self.0.record_commands.get() {
             self.0.commands.borrow_mut().push(format!("{command}({args})"));
@@ -231,42 +340,19 @@ impl FsCommandProvider for Fs {
     }
 }
 
-/// An empty or blank string (scalar or nested inside a list or object), marked with a leading character 1
-/// (`bridge.as` `daoUnmark` strips it): Ruffle hands a movie of SWF 8 or below the string `"null"` for it, which is
-/// Flash Player's browser-plugin behavior, not Scaleform's.
-pub(super) fn marked(value: Value) -> Value {
-    match value {
-        Value::String(mut s) if s.trim().is_empty() => {
-            s.insert(0, char::from(1));
-            Value::String(s)
-        }
-        Value::List(items) => Value::List(items.into_iter().map(marked).collect()),
-        Value::Object(entries) => Value::Object(entries.into_iter().map(|(k, v)| (k, marked(v))).collect()),
-        other => other,
-    }
-}
-
 pub(super) struct External(pub(super) Rc<Shared>);
 
 impl ExternalInterfaceProvider for External {
-    fn call_method(&self, context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+    fn call_method(&self, _context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
         if !name.starts_with("dao") && debug_enabled() {
             eprintln!("gui external {name} {args:?}");
         }
-        if name == bridge::ADVANCE_FRAME {
-            let mut count = self.0.advance_frame_count.get();
-            if paragon_core::gui::system::gui_fs_command_advance_frame(&mut count).is_some() {
-                self.0.advance_frame_count.set(count);
-                ruffle_core::Player::run_actions(context);
-            }
-            return Value::Undefined;
-        }
         // The bridge's own question: the answer not yet moved into the movie's variable, undefined for none.
         if name == bridge::RETVAL {
-            return marked(self.0.retval.borrow_mut().take().unwrap_or(Value::Undefined));
+            return self.0.retval.borrow_mut().take().unwrap_or(Value::Undefined);
         }
         if name == bridge::RETVAL2 {
-            return marked(self.0.retval2.borrow_mut().take().unwrap_or(Value::Undefined));
+            return self.0.retval2.borrow_mut().take().unwrap_or(Value::Undefined);
         }
         // `Key.isDown` and `Key.isToggled`: the movie root's keyboard state, not Ruffle's.
         if let (bridge::KEY_DOWN | bridge::KEY_TOGGLED, Some(Value::Number(code))) = (name, args.first()) {
@@ -305,7 +391,7 @@ impl ExternalInterfaceProvider for External {
             return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {
-            Some(host) => marked(host.external(name, args)),
+            Some(host) => host.external(name, args),
             None => Value::Undefined,
         }
     }
@@ -369,7 +455,7 @@ impl SuccessResponse for Response {
 
 pub(super) struct Navigator {
     pub(super) spawner: NullSpawner,
-    pub(super) files: Files,
+    pub(super) files: Rc<Files>,
 }
 
 impl NavigatorBackend for Navigator {
@@ -429,12 +515,13 @@ mod tests {
     #[test]
     fn movie_import_keeps_the_resource_key_and_reports_an_absolute_url() {
         let executor = NullExecutor::new();
+        let files: Rc<Files> = Rc::new(Box::new(|key| match key {
+            "gfxfontlib.swf" | "img://icon.dds" => Some(vec![42]),
+            _ => None,
+        }));
         let navigator = Navigator {
             spawner: executor.spawner(),
-            files: Box::new(|key| match key {
-                "gfxfontlib.swf" | "img://icon.dds" => Some(vec![42]),
-                _ => None,
-            }),
+            files,
         };
         for (key, expected) in [
             ("gfxfontlib.swf", "game:///gfxfontlib.swf"),
@@ -448,38 +535,9 @@ mod tests {
     }
 
     #[test]
-    fn marked_recursively_marks_blank_strings_in_scalars_lists_and_objects() {
-        let mut obj = std::collections::BTreeMap::new();
-        obj.insert("empty".to_owned(), Value::String(String::new()));
-        obj.insert("spaces".to_owned(), Value::String("  ".to_owned()));
-        obj.insert("text".to_owned(), Value::String("ok".to_owned()));
-        let input = Value::List(vec![
-            Value::String(String::new()),
-            Value::String("\u{0001}".to_owned()),
-            Value::Object(obj),
-            Value::Number(7.0),
-        ]);
-        let Value::List(items) = marked(input) else {
-            panic!("expected list");
-        };
-        assert_eq!(items[0], Value::String("\u{0001}".to_owned()));
-        assert_eq!(
-            items[1],
-            Value::String("\u{0001}".to_owned()),
-            "already marked stays idempotent"
-        );
-        let Value::Object(ref out_obj) = items[2] else {
-            panic!("expected object");
-        };
-        assert_eq!(out_obj.get("empty"), Some(&Value::String("\u{0001}".to_owned())));
-        assert_eq!(out_obj.get("spaces"), Some(&Value::String("\u{0001}  ".to_owned())));
-        assert_eq!(out_obj.get("text"), Some(&Value::String("ok".to_owned())));
-        assert_eq!(items[3], Value::Number(7.0));
-    }
-
-    #[test]
     fn ui_backend_retains_clipboard_text_across_copy_and_paste() {
-        let mut ui = Ui::new(Rc::new(Shared::default()));
+        let files: Rc<Files> = Rc::new(Box::new(|_| None));
+        let mut ui = Ui::new(Rc::new(Shared::default()), files);
         assert_eq!(ui.clipboard_content(), "");
         ui.set_clipboard_content("Warden".to_owned());
         assert_eq!(ui.clipboard_content(), "Warden");

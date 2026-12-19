@@ -236,7 +236,7 @@ fn defined_character_id(tag: &Tag<'_>) -> Option<CharacterId> {
         | Tag::DefineBitsJpeg2 { id, .. }
         | Tag::DefineBitsJpeg3(swf::DefineBitsJpeg3 { id, .. })
         | Tag::DefineBitsLossless(swf::DefineBitsLossless { id, .. })
-        | Tag::DefineFont(swf::FontV1 { id, .. })
+        | Tag::DefineFont(swf::Font1 { id, .. })
         | Tag::DefineFont4(swf::Font4 { id, .. })
         | Tag::DefineSprite(swf::Sprite { id, .. }) => *id,
         Tag::DefineShape(s) => s.id,
@@ -293,7 +293,7 @@ fn collect_tag_deps(tag: &Tag<'_>, out: &mut Vec<CharacterId>) {
                 if let Tag::PlaceObject(place) = sub {
                     match place.action {
                         PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id) => out.push(id),
-                        PlaceObjectAction::Modify => {}
+                        PlaceObjectAction::Modify | PlaceObjectAction::None => {}
                     }
                 }
             }
@@ -390,7 +390,7 @@ fn remap_tag(
         | Tag::DefineBitsJpeg2 { id, .. }
         | Tag::DefineBitsJpeg3(swf::DefineBitsJpeg3 { id, .. })
         | Tag::DefineBitsLossless(swf::DefineBitsLossless { id, .. })
-        | Tag::DefineFont(swf::FontV1 { id, .. })
+        | Tag::DefineFont(swf::Font1 { id, .. })
         | Tag::DefineFont4(swf::Font4 { id, .. })
         | Tag::DefineFontAlignZones { id, .. }
         | Tag::DefineFontName { id, .. }
@@ -447,7 +447,7 @@ fn remap_tag(
                         PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id) => {
                             *id = lookup_or_alloc(*id, map, next_id);
                         }
-                        PlaceObjectAction::Modify => {}
+                        PlaceObjectAction::Modify | PlaceObjectAction::None => {}
                     }
                 }
             }
@@ -656,7 +656,7 @@ mod tests {
                 format: swf::BitmapFormat::Rgb32,
                 width: 1,
                 height: 1,
-                data: std::borrow::Cow::Borrowed(&[0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]),
+                data: &[0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01],
             }),
             Tag::DefineShape(Box::new(swf::Shape {
                 version: 4,

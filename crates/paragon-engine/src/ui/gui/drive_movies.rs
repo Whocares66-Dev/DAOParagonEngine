@@ -550,7 +550,7 @@ fn drive_movies(
                 !m.hid && open && m.gui.as_ref().is_some_and(Gui::is_ready)
             }));
         }
-        // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
+        // The view's HitTest (CALL at 0x00515621): Ruffle's native `hit_test_stage` is the visible-shapes kind.
         // Cache per movie when cursor `at` is unchanged and `!gui.needs_render()`.
         paragon_core::gui::system::movies_under_point(at, with_view, under, |i, (x, y), _kind| {
             let movie = &mut movies.list[i];

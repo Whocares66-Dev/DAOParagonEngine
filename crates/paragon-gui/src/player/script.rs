@@ -1,29 +1,17 @@
 //! Script variable access, sticky clip variables, method invocation, and per-frame token observer delivery for [`Gui`].
 
 use super::Gui;
-use super::backend::marked;
 use crate::bridge;
 use crate::sticky::{self, SetType};
 use paragon_core::gui::tokens::{self, Pending};
 use paragon_core::gui::tree::observer::Walk;
 use ruffle_core::external::Value;
 
-/// The token's value now: a missing path or blank string is the engine's empty string (as `ECString::Empty` in
-/// Scaleform's `BatchTokenReplacementValues`), which Ruffle SWF 8 would turn into the 4-character string `"null"` if
-/// passed unmarked (`bridge.as` `daoSet` strips a leading character 1 so ActionScript receives `""`). Leaving `None`
-/// unmarked delivered `"null"` to empty party picker slots (`PartyPicker.SelectedPartyMember.N.Portrait`), making
-/// `a_sPortrait.length > 0` true and showing the gray `PortraitBg_mc` over the black empty-slot frame.
+/// The token's value now: a missing path maps to the empty string (as `ECString::Empty` in Scaleform's
+/// `BatchTokenReplacementValues`); Ruffle preserves empty and whitespace-only strings natively via
+/// `with_preserve_empty_external_strings(true)`.
 fn token_text(told: Option<&str>) -> String {
-    match told {
-        Some(text) if text.trim().is_empty() => {
-            let mut out = String::with_capacity(1 + text.len());
-            out.push(char::from(1));
-            out.push_str(text);
-            out
-        }
-        Some(text) => text.to_owned(),
-        None => String::from(char::from(1)),
-    }
+    told.unwrap_or_default().to_owned()
 }
 
 fn value_list(value: Value) -> Vec<Value> {
@@ -63,7 +51,7 @@ impl Gui {
                 [
                     Value::String(path.into()),
                     Value::String("hasOwnProperty".into()),
-                    marked(Value::String(String::new())),
+                    Value::String(String::new()),
                 ],
             ),
             Value::Bool(_)
@@ -247,7 +235,7 @@ impl Gui {
                 self.shared.sticky.borrow_mut().keep(path, value.clone(), set_type);
             }
             self.dirty = true;
-            self.call_bridge(bridge::SET, [Value::String(path.to_owned()), marked(value)]);
+            self.call_bridge(bridge::SET, [Value::String(path.to_owned()), value]);
         } else {
             if set_type == SetType::Normal {
                 self.shared
@@ -275,7 +263,7 @@ impl Gui {
             bridge::INVOKE,
             [Value::String(object.into()), Value::String(method.into())]
                 .into_iter()
-                .chain(args.iter().cloned().map(marked)),
+                .chain(args.iter().cloned()),
         )
     }
 
@@ -301,10 +289,10 @@ mod tests {
     use super::token_text;
 
     #[test]
-    fn missing_and_blank_tokens_are_marked_so_ruffle_swf8_delivers_empty_string_not_null() {
-        assert_eq!(token_text(None), "\u{0001}");
-        assert_eq!(token_text(Some("")), "\u{0001}");
-        assert_eq!(token_text(Some("   ")), "\u{0001}   ");
+    fn missing_and_blank_tokens_deliver_plain_empty_and_whitespace_strings() {
+        assert_eq!(token_text(None), "");
+        assert_eq!(token_text(Some("")), "");
+        assert_eq!(token_text(Some("   ")), "   ");
         assert_eq!(token_text(Some("portrait_player")), "portrait_player");
     }
 }

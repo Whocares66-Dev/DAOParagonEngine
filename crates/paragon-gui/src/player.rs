@@ -232,9 +232,10 @@ impl Gui {
             MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, no_scale_factor.max(0.1)),
             MovieScaleMode::ShowAll => (StageScaleMode::ShowAll, false, 1.0),
         };
+        let files = Rc::new(files);
         let player = PlayerBuilder::new()
             .with_boxed_renderer(renderer)
-            .with_ui(Ui::new(shared.clone()))
+            .with_ui(Ui::new(shared.clone(), files.clone()))
             .with_log(Log(shared.clone()))
             .with_navigator(Navigator {
                 spawner: executor.spawner(),
@@ -242,6 +243,7 @@ impl Gui {
             })
             .with_fs_commands(Box::new(Fs(shared.clone())))
             .with_external_interface(Box::new(External(shared.clone())))
+            .with_preserve_empty_external_strings(true)
             .with_viewport_dimensions(size.0, size.1, scale_factor)
             // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at
             // `view_scale`; the movies lay themselves out against Stage.width and Stage.height.
@@ -414,12 +416,11 @@ impl Gui {
         }
         {
             let mut player = self.player.lock().unwrap();
-            player.update(|_| ());
-            player.tick(ruffle_core::FloatDuration::ZERO);
+            player.advance_zero();
             self.shared.advance_frame_count.set(0);
         }
         self.executor.run();
-        self.player.lock().unwrap().update(|_| ());
+        self.player.lock().unwrap().advance_zero();
         self.sync_mouse_cursor();
     }
 
