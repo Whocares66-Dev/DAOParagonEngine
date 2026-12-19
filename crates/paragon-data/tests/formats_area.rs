@@ -3,20 +3,14 @@
 //! Trigger sounds pass through the same load as area sounds (0x0079A000 and 0x007C2880).
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::area::{self, Area, Placed, Sound, Variable};
 use paragon_formats::template;
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
     index
@@ -246,7 +240,9 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
 /// its own fields the same.
 #[test]
 fn the_area_adapter_preserves_each_installed_areas_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut read = 0usize;
     let mut wrong = Vec::new();
     for name in names(&index, "are") {
@@ -279,7 +275,9 @@ fn the_area_adapter_preserves_each_installed_areas_fields() {
 /// CCObject::ReadFields (0x0069AAD0). arl300ar_fade.are includes amb_wierdamb_sgl.
 #[test]
 fn trigger_sound_tags_survive_loading_the_fade() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let bytes = index.read("arl300ar_fade.are").expect("the Fade");
     let area = paragon_assets::Area::parse(&bytes).expect("the Fade's area");
     // modules/single player/data/designerareas.erf, TriggerList[27].SoundList, in file order.

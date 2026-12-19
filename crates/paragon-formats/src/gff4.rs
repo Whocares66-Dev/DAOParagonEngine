@@ -42,6 +42,8 @@
 mod data;
 mod schema;
 #[cfg(test)]
+pub(crate) mod test_file;
+#[cfg(test)]
 mod tests;
 mod value;
 

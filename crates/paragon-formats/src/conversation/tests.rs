@@ -1,6 +1,6 @@
 use super::*;
+use crate::gff4::test_file::{At, GENERIC_REFS, Gff4, S32, STRING, STRUCT_REFS, TLK, U8, U32};
 use crate::gff4::{GENERIC, LIST, REFERENCE, STRUCT};
-use crate::plot::tests::{At, Builder, GENERIC_REFS, S32, STRING, STRUCT_REFS, TLK, U8, U32};
 
 /// The templates of the test conversations: the top, a plot check, a switch, a line with every field, a reply
 /// with only a text and children, a line with only a cut, a named cut and a cut of its own.
@@ -15,7 +15,7 @@ struct Shapes {
     own: u16,
 }
 
-fn shapes(b: &mut Builder) -> Shapes {
+fn shapes(b: &mut Gff4) -> Shapes {
     // The templates are numbered in the order they are added: the top's end names the check, 1.
     let top = b.template(
         *b"CONV",
@@ -78,7 +78,7 @@ fn shapes(b: &mut Builder) -> Shapes {
 }
 
 /// A plot check with every field set.
-fn check(b: &mut Builder, k: &Shapes, plot: &str, flag: i32, test: u8, script: &str, parameter: i32) -> At {
+fn check(b: &mut Gff4, k: &Shapes, plot: &str, flag: i32, test: u8, script: &str, parameter: i32) -> At {
     let at = b.add(k.check);
     b.string(at, PLOT_GUID, plot);
     b.u32(at, PLOT_FLAG, flag as u32);
@@ -91,15 +91,15 @@ fn check(b: &mut Builder, k: &Shapes, plot: &str, flag: i32, test: u8, script: &
 /// A conversation of four elements: an NPC's line with every field, a player's with only a text and children, an
 /// NPC's holding its own cut, and a plot check, which is no line; two starts, an end and a voice bank.
 fn four_elements() -> Vec<u8> {
-    let mut b = Builder::new(*b"CONV", *b"V0.1");
+    let mut b = Gff4::new(*b"CONV", *b"V0.1");
     let k = shapes(&mut b);
     let root = b.add(k.top);
     let first = b.add(k.full);
     let reply = b.add(k.bare_reply);
     let third = b.add(k.cut_only);
     let stray = check(&mut b, &k, "", 0, 1, "", 0);
-    b.generic_list(root, LINE_LIST, &[first, reply, third, stray]);
-    b.list(root, STARTING_LIST, &[0, 2]);
+    b.generic_structs(root, LINE_LIST, &[first, reply, third, stray]);
+    b.words(root, STARTING_LIST, &[0, 2]);
     let end = check(&mut b, &k, "ABCDEF", 9, 0, "", 0);
     b.u32(root, END, end.offset);
     b.string(root, VOICE_BANK, "bhm600_mouse");
@@ -125,17 +125,17 @@ fn four_elements() -> Vec<u8> {
     b.string(first, LINE_SLIDE_SHOW_TEXTURE, "ss_shield.dds");
     b.string(first, STAGE_NAME, "stage_a");
     b.u8(first, STAGE_AT_CURRENT_LOCATION, 1);
-    b.list(first, LINE_CHILDREN, &[1]);
+    b.words(first, LINE_CHILDREN, &[1]);
     let on = b.add(k.switch);
     b.string(on, SWITCH_TAG, "bhm600cr_mouse_human");
     b.u32(on, SWITCH_VALUE, 1);
     let left = b.add(k.switch);
     b.string(left, SWITCH_TAG, "");
     b.u32(left, SWITCH_VALUE, 0);
-    b.list(first, LINE_ACTIVE, &[on.offset, left.offset]);
+    b.words(first, LINE_ACTIVE, &[on.offset, left.offset]);
 
     b.tlk(reply, LINE_TEXT, gff4::NULL);
-    b.list(reply, LINE_CHILDREN, &[2]);
+    b.words(reply, LINE_CHILDREN, &[2]);
 
     let own = b.add(k.own);
     b.string(own, LINE_CUT_RES_REF, "");
@@ -266,14 +266,14 @@ fn a_generic_string_element_keeps_its_index_without_becoming_a_line() {
 /// 0x007EEF90).
 #[test]
 fn a_cut_is_its_fields_reference_and_a_null_string_is_empty() {
-    let mut b = Builder::new(*b"CONV", *b"V0.1");
+    let mut b = Gff4::new(*b"CONV", *b"V0.1");
     let k = shapes(&mut b);
     let root = b.add(k.top);
     let unnamed = b.add(k.full);
     let held = b.add(k.cut_only);
     let named = b.add(k.cut_only);
     let none = b.add(k.cut_only);
-    b.generic_list(root, LINE_LIST, &[unnamed, held, named, none]);
+    b.generic_structs(root, LINE_LIST, &[unnamed, held, named, none]);
     b.u32(root, END, gff4::NULL);
 
     let cut = b.add(k.named);
@@ -283,7 +283,7 @@ fn a_cut_is_its_fields_reference_and_a_null_string_is_empty() {
     let switch = b.add(k.switch);
     b.u32(switch, SWITCH_TAG, gff4::NULL);
     b.u32(switch, SWITCH_VALUE, u32::MAX);
-    b.list(unnamed, LINE_ACTIVE, &[switch.offset]);
+    b.words(unnamed, LINE_ACTIVE, &[switch.offset]);
 
     let own = b.add(k.own);
     b.generic(held, LINE_CUT, own);

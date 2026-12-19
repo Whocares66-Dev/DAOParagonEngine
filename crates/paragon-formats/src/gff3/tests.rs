@@ -1,59 +1,9 @@
-use super::file::{FIELD_SIZE, HEADER_SIZE, LABEL_SIZE, STRUCT_SIZE};
+use super::test_file::{FieldOf, raw_file};
 use super::*;
 
-/// A test file's field: its label, its type, and its word (the value, an index or an offset).
-type FieldOf = (&'static str, Type, u32);
-
 /// A V3.2 file: the header, then the six sections one after another. `structs` are (id, the fields' indices).
-fn file(structs: &[(u32, Vec<u32>)], fields: &[FieldOf], data: &[u8], lists: &[u8]) -> Vec<u8> {
-    let mut labels: Vec<&str> = Vec::new();
-    let mut field_bytes = Vec::new();
-    for (label, kind, word) in fields {
-        let index = labels.iter().position(|l| l == label).unwrap_or_else(|| {
-            labels.push(*label);
-            labels.len() - 1
-        });
-        field_bytes.extend_from_slice(&(*kind as u32).to_le_bytes());
-        field_bytes.extend_from_slice(&(index as u32).to_le_bytes());
-        field_bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    let mut label_bytes = Vec::new();
-    for label in &labels {
-        let mut padded = [0u8; LABEL_SIZE];
-        padded[..label.len()].copy_from_slice(label.as_bytes());
-        label_bytes.extend_from_slice(&padded);
-    }
-    let (mut struct_bytes, mut indices) = (Vec::new(), Vec::new());
-    for (id, of) in structs {
-        struct_bytes.extend_from_slice(&id.to_le_bytes());
-        let word = if of.len() == 1 { of[0] } else { indices.len() as u32 };
-        if of.len() != 1 {
-            for index in of {
-                indices.extend_from_slice(&index.to_le_bytes());
-            }
-        }
-        struct_bytes.extend_from_slice(&word.to_le_bytes());
-        struct_bytes.extend_from_slice(&(of.len() as u32).to_le_bytes());
-    }
-    let parts: [(&[u8], usize); 6] = [
-        (struct_bytes.as_slice(), STRUCT_SIZE),
-        (field_bytes.as_slice(), FIELD_SIZE),
-        (label_bytes.as_slice(), LABEL_SIZE),
-        (data, 1),
-        (indices.as_slice(), 1),
-        (lists, 1),
-    ];
-    let mut out = b"UTC V3.2".to_vec();
-    let mut at = HEADER_SIZE;
-    for (part, entry) in &parts {
-        out.extend_from_slice(&(at as u32).to_le_bytes());
-        out.extend_from_slice(&((part.len() / entry) as u32).to_le_bytes());
-        at += part.len();
-    }
-    for (part, _) in &parts {
-        out.extend_from_slice(part);
-    }
-    out
+fn file(structs: &[(u32, Vec<u32>)], fields: &[FieldOf<'_>], data: &[u8], lists: &[u8]) -> Vec<u8> {
+    raw_file(*b"UTC V3.2", structs, fields, data, lists)
 }
 
 /// The header shall give the file's type and version, and the top struct shall be the first, its fields named by

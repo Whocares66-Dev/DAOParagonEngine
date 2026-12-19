@@ -2,19 +2,13 @@
 //! The adapter uses paragon-formats and converts those fields for engine callers.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::wind::{self, Wind};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
     index
@@ -94,7 +88,9 @@ fn their_cloth(c: &paragon_assets::ClothWindBlock) -> Vec<f32> {
 /// each what the trees and the cloth take the same.
 #[test]
 fn installed_winds_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut read = 0usize;
     let mut wrong = Vec::new();
     for name in names(&index, "wnd") {

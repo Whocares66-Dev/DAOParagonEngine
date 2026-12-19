@@ -19,53 +19,7 @@ fn new_decoded_cache() -> DecodedAtlasCache {
     )))
 }
 
-/// A picture in 8-bit RGBA, not premultiplied.
-#[derive(Clone, Debug)]
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-impl Image {
-    /// The picture scaled to `width` by `height` (bilinear).
-    pub fn scaled(&self, width: u32, height: u32) -> Self {
-        let expected = (self.width as usize)
-            .checked_mul(self.height as usize)
-            .and_then(|px| px.checked_mul(4));
-        if self.width == 0
-            || self.height == 0
-            || width == 0
-            || height == 0
-            || expected.is_none_or(|n| self.rgba.len() < n)
-        {
-            return Self {
-                width,
-                height,
-                rgba: vec![0; (width as usize).saturating_mul(height as usize).saturating_mul(4)],
-            };
-        }
-        let mut rgba = Vec::with_capacity((width as usize).saturating_mul(height as usize).saturating_mul(4));
-        let (sw, sh) = (self.width as f32, self.height as f32);
-        let at = |x: u32, y: u32, c: usize| {
-            f32::from(self.rgba[((y.min(self.height - 1) * self.width + x.min(self.width - 1)) * 4) as usize + c])
-        };
-        for y in 0..height {
-            let fy = ((y as f32 + 0.5) * sh / height as f32 - 0.5).max(0.0);
-            let (y0, ty) = (fy as u32, fy.fract());
-            for x in 0..width {
-                let fx = ((x as f32 + 0.5) * sw / width as f32 - 0.5).max(0.0);
-                let (x0, tx) = (fx as u32, fx.fract());
-                for c in 0..4 {
-                    let top = at(x0, y0, c) * (1.0 - tx) + at(x0 + 1, y0, c) * tx;
-                    let bottom = at(x0, y0 + 1, c) * (1.0 - tx) + at(x0 + 1, y0 + 1, c) * tx;
-                    rgba.push((top * (1.0 - ty) + bottom * ty).round() as u8);
-                }
-            }
-        }
-        Self { width, height, rgba }
-    }
-}
+pub use paragon_formats::dds::Image;
 
 /// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height; `OffsetAndScale`,
 /// which the reader 0x00526E80 keeps with the sheet's index; it never reads `OriginalImageSize`).
@@ -420,12 +374,7 @@ pub fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
 
 /// A DDS's first level as RGBA: DXT1, DXT3 or DXT5, or uncompressed 16/24/32-bit formats.
 pub fn decode_dds(d: &[u8]) -> Option<Image> {
-    let img = paragon_formats::dds::decode(d, 0)?;
-    Some(Image {
-        width: img.width,
-        height: img.height,
-        rgba: img.rgba,
-    })
+    paragon_formats::dds::decode(d, 0)
 }
 
 /// The width and height a picture's name asks for, as `GUI::ScaleformManager::LoadImage` (0x00516A20) reads them. From

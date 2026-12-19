@@ -1,11 +1,11 @@
 use super::fields::*;
 use super::*;
 use crate::gff4::GENERIC;
-use crate::mesh::tests::{F32, GENERIC_REFS, Gff, STRING, U8, U32, VECTOR4};
+use crate::gff4::test_file::{F32, GENERIC_REFS, Gff4, STRING, U8, U32, VECTOR4};
 
 #[test]
 fn reads_emitter_light_remote_material_and_exports() {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let root_t = g.template(
         *b"mmh ",
         &[
@@ -56,18 +56,18 @@ fn reads_emitter_light_remote_material_and_exports() {
 
     g.string(root, MMH_NAME, "fxc_wisp_c");
     g.string(root, 6005, "");
-    g.f32s(root, PRESIMULATE_TIME, &[1.5]);
+    g.floats(root, PRESIMULATE_TIME, &[1.5]);
     g.u32(root, TOTAL_EXPORTS, 1);
     g.string(root, REMOTE_DECAL, "White.dds");
-    g.f32s(root, REMOTE_ALPHA, &[0.5]);
-    g.f32s(root, REMOTE_TINT, &[0.2, 0.4, 0.6, 1.0]);
-    g.generic_refs(root, CHILDREN, &[emit, light]);
+    g.floats(root, REMOTE_ALPHA, &[0.5]);
+    g.floats(root, REMOTE_TINT, &[0.2, 0.4, 0.6, 1.0]);
+    g.generic_structs(root, CHILDREN, &[emit, light]);
 
     g.string(emit, MMH_NAME, "Glow");
     g.string(emit, MATERIAL_OBJECT, "fx_glow");
-    g.f32s(emit, BIRTH_RATE, &[7.0]);
+    g.floats(emit, BIRTH_RATE, &[7.0]);
     g.put(emit, EMIT_TYPE, &[1]);
-    g.generic_refs(emit, CHILDREN, &[xprt, child_light]);
+    g.generic_structs(emit, CHILDREN, &[xprt, child_light]);
 
     g.string(xprt, 6052, "Glow_BirthRate");
     g.u32(xprt, 6053, 1);
@@ -75,13 +75,13 @@ fn reads_emitter_light_remote_material_and_exports() {
     g.u32(xprt, 6274, 0);
 
     g.string(child_light, MMH_NAME, "ChildLight");
-    g.f32s(child_light, LIGHT_RADIUS, &[3.0]);
-    g.generic_refs(child_light, CHILDREN, &[]);
+    g.floats(child_light, LIGHT_RADIUS, &[3.0]);
+    g.generic_structs(child_light, CHILDREN, &[]);
 
     g.string(light, MMH_NAME, "PointLight");
-    g.f32s(light, LIGHT_COLOUR, &[0.6, 1.4, 2.0, 1.0]);
-    g.f32s(light, LIGHT_RADIUS, &[5.0]);
-    g.generic_refs(light, CHILDREN, &[]);
+    g.floats(light, LIGHT_COLOUR, &[0.6, 1.4, 2.0, 1.0]);
+    g.floats(light, LIGHT_RADIUS, &[5.0]);
+    g.generic_structs(light, CHILDREN, &[]);
 
     let effect = read(&g.bytes()).expect("effect");
     assert_eq!(effect.name, "fxc_wisp_c");

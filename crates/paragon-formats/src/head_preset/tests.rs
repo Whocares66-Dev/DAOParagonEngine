@@ -1,26 +1,10 @@
 use super::*;
-use crate::gff4::{LIST, NULL};
-use crate::level::test_file::{F32, Gff4, S32, STRING, STRUCT_REFS, VECTOR4};
+use crate::gff4::LIST;
+use crate::gff4::test_file::{F32, Gff4, S32, STRING, STRUCT_REFS, VECTOR4};
 use crate::morph;
 
-fn string_list(b: &mut Gff4, at: crate::level::test_file::At, label: u32, items: &[&str]) {
-    let mut offsets = Vec::with_capacity(items.len() * 4);
-    for item in items {
-        if item.is_empty() {
-            offsets.extend_from_slice(&NULL.to_le_bytes());
-        } else {
-            let units: Vec<u16> = item.encode_utf16().collect();
-            let mut raw = (units.len() as u32).to_le_bytes().to_vec();
-            raw.extend(units.iter().flat_map(|u| u.to_le_bytes()));
-            let offset = b.append(&raw);
-            offsets.extend_from_slice(&offset.to_le_bytes());
-        }
-    }
-    b.list(at, label, items.len() as u32, &offsets);
-}
-
 fn build_preset(file_type: [u8; 4]) -> Vec<u8> {
-    let mut b = Gff4::new(file_type);
+    let mut b = Gff4::new(file_type, *b"V1.0");
     let t_mop = b.template(
         *b"MOP ",
         &[
@@ -61,10 +45,9 @@ fn build_preset(file_type: [u8; 4]) -> Vec<u8> {
         ],
     );
 
-    let root = b.add(t_mop);
+    let root = b.add_unset(t_mop);
     b.string(root, NAME, "hm_cps_p01");
-    string_list(
-        &mut b,
+    b.string_list(
         root,
         PARTS,
         &[
@@ -76,28 +59,28 @@ fn build_preset(file_type: [u8; 4]) -> Vec<u8> {
             "HM_ULM_BASa_0",
         ],
     );
-    string_list(&mut b, root, TINTS, &["t1_skn_001", "", "t1_eye_001"]);
+    b.string_list(root, TINTS, &["t1_skn_001", "", "t1_eye_001"]);
 
-    let m1 = b.add(t_mod);
+    let m1 = b.add_unset(t_mod);
     b.string(m1, MODEL_NAME, "UH_NOS_30a_0");
     b.f32(m1, MODEL_VALUE, 0.5);
     b.structs(root, MODELS, &[m1]);
 
-    let v1 = b.add(t_val);
+    let v1 = b.add_unset(t_val);
     b.string(v1, NODE_NAME, "FaceM1");
     b.string(v1, PARAM_NAME, "g_vFacialHairWeights");
     b.i32(v1, PARAM_INDEX, 5);
     b.f32(v1, PARAM_VALUE, 0.75);
     b.structs(root, VALUES, &[v1]);
 
-    let vec1 = b.add(t_vec);
+    let vec1 = b.add_unset(t_vec);
     b.string(vec1, NODE_NAME, "HairM1");
     b.string(vec1, PARAM_NAME, "mml_vTintMaskColours");
     b.i32(vec1, PARAM_INDEX, 1);
     b.floats(vec1, PARAM_VECTOR, &[0.1, 0.2, 0.3, 0.4]);
     b.structs(root, VECTORS, &[vec1]);
 
-    let tex1 = b.add(t_tex);
+    let tex1 = b.add_unset(t_tex);
     b.string(tex1, TEX_NODE_NAME, "FaceM1");
     b.string(tex1, TEX_PARAM_NAME, "mml_tDiffuse");
     b.string(tex1, TEX_NAME, "uh_hed_dwfa_0d");

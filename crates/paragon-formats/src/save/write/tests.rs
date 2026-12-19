@@ -768,7 +768,7 @@ fn own_texts_of_map_notes_and_journal_strings_are_written_beside_their_reference
         .structs_iter(l::AREA_LIST)
         .flat_map(|area| {
             area.structs_iter(l::AREA_WAYPOINTS)
-                .map(|w| w.string(l::WP_TEXT))
+                .map(|w| w.string(l::WAYPOINT_MAP_NOTE_TEXT))
                 .collect::<Vec<_>>()
         })
         .collect();

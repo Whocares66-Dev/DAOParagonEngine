@@ -88,7 +88,7 @@ impl SavedItem {
         let set_int = |label| fields::unset_aware(s, label, fields::int);
         Self {
             id: fields::dword(s, l::OBJECT_ID),
-            template: fields::text(s, l::TEMPLATE_RESREF),
+            template: fields::text(s, l::TEMPLATE_RES_REF),
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             cost: fields::int(s, l::ITEM_COST),
@@ -97,13 +97,14 @@ impl SavedItem {
             ability,
             has_property_lists: has_ability
                 && s.field(l::ITEM_PROPERTIES).is_some_and(crate::gff4::Field::is_list)
-                && s.field(l::ITEM_POWERS).is_some_and(crate::gff4::Field::is_list),
+                && s.field(l::ITEM_PROPERTY_POWERS)
+                    .is_some_and(crate::gff4::Field::is_list),
             properties: property_list(l::ITEM_PROPERTIES),
-            powers: property_list(l::ITEM_POWERS),
-            property_effects: property_list(l::ITEM_EFFECT_IDS),
-            property_vfx: property_list(l::ITEM_VFX_IDS),
-            subitems: s.strings(l::ITEM_SUBITEMS),
-            crafting_recipe: fields::int(s, l::ITEM_RECIPE),
+            powers: property_list(l::ITEM_PROPERTY_POWERS),
+            property_effects: property_list(l::ITEM_PROPERTY_EFFECT_ID),
+            property_vfx: property_list(l::ITEM_PROPERTY_VFXID),
+            subitems: s.strings(l::ITEM_SUBITEMS_RES_REFS),
+            crafting_recipe: fields::int(s, l::ITEM_CRAFTING_RECIPE_ID),
             droppable: fields::flag(s, l::ITEM_DROPPABLE),
             damaged: fields::byte(s, l::ITEM_DAMAGED),
             irremovable: fields::flag(s, l::ITEM_IRREMOVABLE),
@@ -111,12 +112,12 @@ impl SavedItem {
             stealable: fields::flag(s, l::ITEM_STEALABLE),
             infinite: fields::unset_aware(s, l::ITEM_INFINITE, fields::flag),
             plot: fields::flag(s, l::OBJECT_PLOT),
-            material: fields::int(s, l::ITEM_MATERIAL),
+            material: fields::int(s, l::ITEM_MATERIAL_TYPE),
             vars: variables::read(s),
             effects: effects(s),
-            current_vfx: set_int(l::ITEM_VFX_PROPERTY_ID),
-            current_vfx_power: set_int(l::ITEM_VFX_PROPERTY_POWER),
-            heraldry: fields::unset_aware(s, l::ITEM_HERALDRY, fields::byte).map(i32::from),
+            current_vfx: set_int(l::ITEM_CURRENT_VFX_PROPERTY_ID),
+            current_vfx_power: set_int(l::ITEM_CURRENT_VFX_PROPERTY_POWER),
+            heraldry: fields::unset_aware(s, l::LABEL_16237, fields::byte).map(i32::from),
         }
     }
 }

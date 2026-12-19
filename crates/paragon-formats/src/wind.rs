@@ -178,10 +178,10 @@ fn several<const N: usize>(s: &gff4::Struct<'_>, label: u32) -> [f32; N] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::test_file::{F32, Gff4, S8, VECTOR3, VECTOR4};
+    use crate::gff4::test_file::{F32, Gff4, S8, VECTOR3, VECTOR4};
 
     fn wind(file_type: [u8; 4]) -> Vec<u8> {
-        let mut b = Gff4::new(file_type);
+        let mut b = Gff4::new(file_type, *b"V1.0");
         let t = b.template(
             *b"WIND",
             &[
@@ -194,7 +194,7 @@ mod tests {
                 (CLOTH_STRENGTH, F32, 0),
             ],
         );
-        let w = b.add(t);
+        let w = b.add_unset(t);
         b.f32(w, STRENGTH, 0.25);
         b.floats(w, DIRECTION, &[0.0, 1.0, 0.0]);
         b.f32(w, GUST_FREQUENCY, 6.0);

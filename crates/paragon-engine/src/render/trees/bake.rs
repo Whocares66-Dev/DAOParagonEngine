@@ -122,13 +122,10 @@ const BAKE_REVISION: &[u8] = b"PTRE8";
 const LEGACY_BAKE_REVISION: &[u8] = b"PTRE7";
 
 fn hash_with_revision(revision: &[u8], bytes: impl IntoIterator<Item = u8>) -> u64 {
-    revision
-        .iter()
-        .copied()
-        .chain(bytes)
-        .fold(0xcbf2_9ce4_8422_2325, |hash, b| {
-            (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        })
+    let mut hasher = paragon_formats::hash::Fnv1a64::new();
+    hasher.update(revision);
+    hasher.update_iter(bytes);
+    hasher.finish()
 }
 
 fn key_for(revision: &[u8], name: &str, bytes: &[u8]) -> String {

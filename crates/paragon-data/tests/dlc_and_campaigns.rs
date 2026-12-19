@@ -4,6 +4,8 @@
 //! Skipped cleanly when no Dragon Age: Origins install is available (`PARAGON_GAME` selects the install).
 //! Never prints any key bytes, passwords, or digests.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use paragon_assets::Index;
@@ -13,8 +15,7 @@ use paragon_data::save::campaign::{module_cif_path, module_file_opens, world_of_
 use paragon_formats::{erf, gff3, gff4, ncs, tlk};
 
 fn game_dir() -> Option<PathBuf> {
-    let game = paragon_assets::game_install();
-    game.join("bin_ship").join("DAOrigins.exe").is_file().then_some(game)
+    common::open::<PathBuf>().filter(|game| game.join("bin_ship").join("DAOrigins.exe").is_file())
 }
 
 #[test]

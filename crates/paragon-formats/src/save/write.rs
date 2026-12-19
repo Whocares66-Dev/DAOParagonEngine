@@ -53,7 +53,7 @@ pub fn blank() -> Vec<u8> {
     let top = b.new_struct(0);
     if let Some(vers) = b.inline_child(top, l::VERSION) {
         b.put_i32(vers, l::BUILD_NUMBER, DEFAULT_BUILD_NUMBER);
-        b.put_i32(vers, l::SAVE_VERSION, DEFAULT_SAVE_VERSION);
+        b.put_i32(vers, l::SAVE_VERSION_INTERNAL, DEFAULT_SAVE_VERSION);
     }
     b.finish()
 }
@@ -92,17 +92,17 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
     b.write_generic_list(top, l::AREA_LIST, &save.areas, |_| TMPL_ARE1, write_area);
     if let Some(plyr) = b.inline_child(top, l::PLAYERCHAR) {
         if let Some(hero) = &save.hero
-            && let Some(h) = b.alloc_ref_child(plyr, l::PLAYER_CHAR)
+            && let Some(h) = b.alloc_ref_child(plyr, l::PLAYER_CHAR_CHAR)
         {
             write_creature(b, h, hero);
         }
         if let Some(zoom) = save.map_zoom {
-            b.put_f32(plyr, l::MAP_ZOOM, zoom);
+            b.put_f32(plyr, l::PLAYER_MAP_ZOOM, zoom);
         }
         if let Some(legend) = save.map_legend {
-            b.put_bool(plyr, l::MAP_LEGEND, legend);
+            b.put_bool(plyr, l::PLAYER_MAP_LEGEND, legend);
         }
-        b.put_i32(plyr, l::TIME_PLAYED, save.seconds_played);
+        b.put_i32(plyr, l::PLAYER_TIME_PLAYED, save.seconds_played);
     }
     if let Some(party) = &save.party
         && let Some(prty) = b.inline_child(top, l::PARTY_LIST)
@@ -112,7 +112,7 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
     if let Some(vers) = b.inline_child(top, l::VERSION) {
         b.put_bool(vers, l::CHEAT_USED, save.version.cheat_used);
         b.put_i32(vers, l::BUILD_NUMBER, save.version.build);
-        b.put_i32(vers, l::SAVE_VERSION, save.version.save_version);
+        b.put_i32(vers, l::SAVE_VERSION_INTERNAL, save.version.save_version);
     }
     if let Some(gmst) = b.inline_child(top, l::GAME_STATE) {
         b.put_opt_unset_i32(gmst, l::EFFECT_STARTING_ID, save.next_effect_id);
@@ -120,8 +120,8 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
             write_events(b, aims, &save.events);
         }
         if let Some(timer) = b.inline_child(gmst, l::WORLD_TIMER) {
-            b.put_i32(timer, l::WORLD_DAY, save.world_timer.0);
-            b.put_i32(timer, l::WORLD_TIME, save.world_timer.1);
+            b.put_i32(timer, l::WORLD_TIMER_DAY, save.world_timer.0);
+            b.put_i32(timer, l::WORLD_TIMER_TIME, save.world_timer.1);
         }
     }
     if let Some(add_ins) = &save.add_ins {
@@ -134,17 +134,17 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
     }
     let pool_nodes = b.alloc_struct_list(top, l::WORLD_DATABASE, save.id_pools.len());
     for (node, &(group, last_id)) in pool_nodes.zip(&save.id_pools) {
-        b.put_u32(node, l::WD_GROUP, group);
-        b.put_u32(node, l::WD_LAST_ID, last_id);
+        b.put_u32(node, l::WORLD_DBI_DGROUP, group);
+        b.put_u32(node, l::WORLD_DB_LAST_ID, last_id);
     }
 }
 
 fn write_add_ins(b: &mut Builder, top: Node, add_ins: &[SavedAddIn]) {
-    let nodes = b.alloc_struct_list(top, l::ADD_INS_LIST, add_ins.len());
+    let nodes = b.alloc_struct_list(top, l::ADDINS_LIST, add_ins.len());
     for (node, add_in) in nodes.zip(add_ins) {
-        b.put_str(node, l::ADD_IN_UID, &add_in.uid);
+        b.put_str(node, l::STRUCT_SAVEGAME_ADDIN_UID, &add_in.uid);
         for (i, name) in add_in.names.iter().take(ADD_IN_LANGUAGES).enumerate() {
-            b.put_str(node, l::ADD_IN_FIRST_NAME + i as u32, name);
+            b.put_str(node, l::STRUCT_SAVEGAME_ADDIN_ENUS + i as u32, name);
         }
     }
 }

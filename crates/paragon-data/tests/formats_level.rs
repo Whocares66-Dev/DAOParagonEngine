@@ -2,19 +2,13 @@
 //! The adapter uses paragon-formats and converts those fields for engine callers.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::level::{layout, lights, room};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 /// The resources whose names end in `suffix` (any case), each name once.
 fn ending(index: &Index, suffix: &str) -> BTreeSet<String> {
@@ -150,7 +144,9 @@ fn same_layout(theirs: &paragon_assets::LevelLayout, ours: &layout::LevelLayout)
 /// in each the sky, sun, effects, atmosphere, clouds, trees, rooms, chunking, cutoff and light subsets the same.
 #[test]
 fn installed_level_layouts_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let names = ending(&index, ".arl");
     over(&index, names, LAYOUTS_AT_LEAST, |bytes| {
         both(
@@ -233,7 +229,9 @@ fn same_room(theirs: &paragon_assets::Room, ours: &room::Room) -> Result<(), Str
 /// same.
 #[test]
 fn installed_rooms_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let names = ending(&index, ".rml");
     over(&index, names, ROOMS_AT_LEAST, |bytes| {
         both(paragon_assets::Room::parse(bytes), room::read(bytes), same_room)
@@ -282,7 +280,9 @@ fn same_lights(theirs: &paragon_assets::Layout, ours: &lights::Lights) -> Result
 /// refused, and in each every lamp, the ambient light and every probe the same, each at the same place.
 #[test]
 fn installed_room_lights_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut names = ending(&index, "_ll.mmh");
     names.extend(ending(&index, "_lc.mmh"));
     over(&index, names, LIGHTS_AT_LEAST, |bytes| {

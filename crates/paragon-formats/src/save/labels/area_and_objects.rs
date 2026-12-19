@@ -1,4 +1,5 @@
 //! Core object, item, campaign, area, placeable, trigger, store, and party save labels (IDs 1..=16299).
+//! Written by tools/save_labels.py from DAOLib daa5266c (124 labels); do not edit.
 
 /// Tag.
 pub const TAG: u32 = 1;

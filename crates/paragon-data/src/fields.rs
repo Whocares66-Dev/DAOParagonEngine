@@ -3,7 +3,7 @@
 //! paragon-formats' GFF4 reader ([`paragon_core::world::state::record::Source`]). Each reads what the file has at a
 //! label and knows nothing of what the field is for; a record's declaration or a class's handle says which label a
 //! field is and at what width. A save's placeable structs are kept with their records and shared GFF4 schema by the
-//! save's read (paragon-data's [`crate::savegame`]) and read in O(1) for the load ([`with_saved_struct`]).
+//! save's read (paragon-data's [`crate::savegame`]) and read in O(1) for the load ([`SavedFile::with_struct`]).
 
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::state::object::TlkString;
@@ -138,12 +138,6 @@ impl std::fmt::Debug for SavedFile {
 }
 
 impl SavedFile {
-    /// Parses `bytes` once and retains the header/templates schema alongside the shared buffer.
-    pub fn parse(bytes: std::sync::Arc<[u8]>) -> Result<Self, String> {
-        let schema = gff4::File::parse(&bytes).map_err(|e| e.to_string())?.over(&[]);
-        Ok(Self { bytes, schema })
-    }
-
     /// Resolves `source` in O(1) against this file's shared schema and passes its [`SaveFields`] to `then`.
     pub fn with_struct<R>(
         &self,
@@ -157,16 +151,6 @@ impl SavedFile {
         let at = file.struct_at(source.template, source.offset)?;
         Some(then(&SaveFields(at)))
     }
-}
-
-/// The struct a placeable's record was read from ([`paragon_formats::save::SavedPlaceable::source`]), its fields given
-/// to `then` in O(1) via the shared GFF4 schema: none where the source is unset or the file names no such template.
-pub fn with_saved_struct<R>(
-    file: &SavedFile,
-    source: paragon_formats::save::Source,
-    then: impl FnOnce(&SaveFields<'_>) -> R,
-) -> Option<R> {
-    file.with_struct(source, then)
 }
 
 #[cfg(test)]

@@ -18,8 +18,8 @@ pub(super) fn write_events(b: &mut Builder, aims: Node, events: &[SavedEvent]) {
 fn write_event(b: &mut Builder, node: Node, ev: &SavedEvent) {
     b.put_i32(node, l::EVENT_DAY, ev.day);
     b.put_i32(node, l::EVENT_TIME, ev.time);
-    b.put_u32(node, l::EVENT_CALLER, ev.caller);
-    b.put_u32(node, l::EVENT_TARGET, ev.target);
+    b.put_u32(node, l::EVENT_CALLER_ID, ev.caller);
+    b.put_u32(node, l::EVENT_TARGET_ID, ev.target);
     b.put_i32(node, l::EVENT_ID, ev.id);
     if let Some(se) = &ev.script
         && let Some(sc) = b.inline_child(node, l::EVENT_SCRIPT)
@@ -29,12 +29,12 @@ fn write_event(b: &mut Builder, node: Node, ev: &SavedEvent) {
 }
 
 fn write_script_event(b: &mut Builder, n: Node, se: &SavedScriptEvent) {
-    b.put_i32(n, l::SE_TYPE, se.kind);
-    b.put_u32(n, l::SE_CREATOR, se.creator);
-    b.put_u32(n, l::SE_TARGET, se.target);
-    if let Some(d) = b.inline_child(n, l::SE_DATA) {
+    b.put_i32(n, l::SCRIPT_EVENT_TYPE, se.kind);
+    b.put_u32(n, l::SCRIPT_EVENT_CREATOR, se.creator);
+    b.put_u32(n, l::SCRIPT_EVENT_TARGET, se.target);
+    if let Some(d) = b.inline_child(n, l::SCRIPT_EVENT_DATA) {
         write_data_arrays(b, d, &se.data.arrays);
     }
-    b.put_str(n, l::SE_SCRIPT_NAME, &se.script);
-    b.put_str_list(n, l::SE_RESOURCE_LIST, &se.data.resources);
+    b.put_str(n, l::SCRIPT_EVENT_SCRIPT_NAME, &se.script);
+    b.put_str_list(n, l::SCRIPT_EVENT_RESOURCE_LIST, &se.data.resources);
 }

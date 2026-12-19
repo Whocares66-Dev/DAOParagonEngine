@@ -63,7 +63,7 @@ impl Version {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         Self {
             build: fields::int(s, l::BUILD_NUMBER).unwrap_or(ABSENT_VERSION),
-            save_version: fields::int(s, l::SAVE_VERSION).unwrap_or(ABSENT_VERSION),
+            save_version: fields::int(s, l::SAVE_VERSION_INTERNAL).unwrap_or(ABSENT_VERSION),
             cheat_used: fields::flag(s, l::CHEAT_USED).unwrap_or(false),
         }
     }
@@ -81,17 +81,17 @@ pub struct SavedAddIn {
 /// The add-ins of the top struct, in the list's order; `None` when the top struct lacks field 16006
 /// (`SavegameAddinsList`), `Some(Vec::new())` when field 16006 is present and empty or null.
 pub(super) fn add_ins(top: &Struct<'_>) -> Option<Vec<SavedAddIn>> {
-    if !top.has(l::ADD_INS_LIST) {
+    if !top.has(l::ADDINS_LIST) {
         return None;
     }
-    let structs = top.structs(l::ADD_INS_LIST);
+    let structs = top.structs(l::ADDINS_LIST);
     if !structs.is_empty() {
         return Some(
             structs
                 .iter()
                 .map(|e| SavedAddIn {
-                    uid: fields::text(e, l::ADD_IN_UID).unwrap_or_default(),
-                    names: (l::ADD_IN_FIRST_NAME..)
+                    uid: fields::text(e, l::STRUCT_SAVEGAME_ADDIN_UID).unwrap_or_default(),
+                    names: (l::STRUCT_SAVEGAME_ADDIN_ENUS..)
                         .take(ADD_IN_LANGUAGES)
                         .map(|label| fields::text(e, label).unwrap_or_default())
                         .collect(),
@@ -100,7 +100,7 @@ pub(super) fn add_ins(top: &Struct<'_>) -> Option<Vec<SavedAddIn>> {
         );
     }
     Some(
-        top.strings(l::ADD_INS_LIST)
+        top.strings(l::ADDINS_LIST)
             .into_iter()
             .map(|uid| SavedAddIn {
                 names: vec![uid.clone(); ADD_IN_LANGUAGES],
@@ -119,8 +119,8 @@ pub(super) fn id_pools(top: &Struct<'_>) -> Vec<(u32, u32)> {
         .iter()
         .map(|e| {
             (
-                fields::dword(e, l::WD_GROUP).unwrap_or(NO_GROUP),
-                fields::dword(e, l::WD_LAST_ID).unwrap_or(0),
+                fields::dword(e, l::WORLD_DBI_DGROUP).unwrap_or(NO_GROUP),
+                fields::dword(e, l::WORLD_DB_LAST_ID).unwrap_or(0),
             )
         })
         .collect()

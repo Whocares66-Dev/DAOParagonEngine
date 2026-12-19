@@ -6,6 +6,8 @@
 //! early with the stack unbalanced fails here, not in a script's run. What cannot be tested is printed, by count and
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use paragon_assets::{Index, LdfFunction, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::machine::Host;
@@ -17,11 +19,6 @@ use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-
-fn game() -> Option<PathBuf> {
-    let path = paragon_assets::game_install();
-    path.join("bin_ship").exists().then_some(path)
-}
 
 /// What a declared type is on the stack: the cells it takes and the cell its handler must pop or push.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -241,7 +238,7 @@ fn run(f: &LdfFunction, params: &[Declared], ret: Option<Declared>, valid: bool,
 
 #[test]
 fn every_command_pops_and_pushes_script_ldfs_types() {
-    let Some(game) = game() else { return };
+    let Some(game) = common::open::<PathBuf>() else { return };
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build(&game, None, Some(&cache)).expect("index");
     let functions = ldf_functions(&index.read("script.ldf").expect("script.ldf")).expect("parse script.ldf");

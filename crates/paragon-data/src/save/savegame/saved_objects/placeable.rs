@@ -15,7 +15,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable, raw: 
     let queued = f.game.world.queue_len();
     let mut lists = PlaceableLists(p);
     let loaded = raw.and_then(|file| {
-        crate::fields::with_saved_struct(file, p.source, |fields| {
+        file.with_struct(p.source, |fields| {
             load_from_struct(&mut f.game, id, fields, &mut lists);
         })
     });

@@ -152,9 +152,7 @@ impl Collision {
 
     /// FNV-1a, 64 bits: a model's `.phy` as the key its cooked meshes are shared under.
     pub fn prop_mesh_key(bytes: &[u8]) -> u64 {
-        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &b| {
-            (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+        paragon_formats::hash::fnv1a64(bytes)
     }
 
     /// The shape's pose relative to its node, including the capsule adjustment from `local_pose_of`.

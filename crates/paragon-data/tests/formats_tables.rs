@@ -2,30 +2,14 @@
 //! and check lookup priority using the shipped strings in each .tlk file.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use paragon_assets::{Index, Strings};
 use paragon_formats::{gda, tlk};
-
-/// The install's folder; none where the game is not installed.
-fn game() -> Option<PathBuf> {
-    let game = paragon_assets::game_install();
-    game.join("bin_ship").exists().then_some(game)
-}
-
-/// The install's index, built once for the tests here; none where the game is not installed.
-fn install() -> Option<Arc<Index>> {
-    static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
-    INSTALL
-        .get_or_init(|| {
-            let game = game()?;
-            let cache = std::env::temp_dir().join("paragon-index");
-            Some(Arc::new(Index::build(&game, None, Some(&cache)).expect("index")))
-        })
-        .clone()
-}
 
 /// The GFF4 type of a column whose cell the exe's getters read, and which getter: an S32 by `int`, an F32 by
 /// `float`, a U8 by `bool`, a String by `string`.
@@ -93,7 +77,9 @@ fn table_reads(ours: &gda::Table, tally: &mut BTreeMap<&'static str, usize>) -> 
 /// field has, and the exe's getter for a field's type reads every cell as the field's own type does.
 #[test]
 fn every_table_file_reads_as_the_exes_getters_read_it() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
     for name in index.names().filter(|n| n.ends_with(".gda")) {
@@ -137,7 +123,7 @@ fn talk_files(folder: &Path, out: &mut Vec<PathBuf>) {
 /// file holds.
 #[test]
 fn every_talk_table_finds_each_id_it_holds() {
-    let Some(game) = game() else { return };
+    let Some(game) = common::open::<PathBuf>() else { return };
     let mut paths = Vec::new();
     talk_files(&game, &mut paths);
     let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -175,7 +161,9 @@ fn every_talk_table_finds_each_id_it_holds() {
 /// Build the expected answers from individual installed tables, independently of both lookup wrappers.
 #[test]
 fn the_talk_tables_follow_repeated_and_switched_set_gender_calls() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (talks, unread) = paragon_data::talk_tables::Talks::new(Arc::clone(&index));
     assert!(unread.is_none(), "{unread:?}");
     let order = Strings::load(&index).expect("talk tables").tables();
@@ -217,7 +205,7 @@ fn the_talk_tables_follow_repeated_and_switched_set_gender_calls() {
 #[test]
 fn a_table_is_found_by_its_worksheet_not_its_label() {
     const PARTY_PICKER: i32 = 158; // m2da_base.gda's row of the worksheet partypicker
-    let Some(install) = install() else {
+    let Some(install) = common::open::<Arc<Index>>() else {
         return;
     };
     let found = |name| paragon_data::install_data::worksheet_named(&install, name);

@@ -2,26 +2,13 @@
 //! file a script names, and a talk table's string. The texts are the English game's. Skipped where there is no install
 //! (PARAGON_GAME names another).
 
+mod common;
+
 use paragon_assets::Index;
 use paragon_core::world::game::Data;
 use paragon_data::install_data::InstallData;
 use paragon_data::talk_tables::Talks;
-use std::sync::{Arc, OnceLock};
-
-/// The install's index, built once for the tests here; none where the game is not installed.
-fn install() -> Option<Arc<Index>> {
-    static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
-    INSTALL
-        .get_or_init(|| {
-            let game = paragon_assets::game_install();
-            if !game.join("bin_ship").exists() {
-                return None;
-            }
-            let cache = std::env::temp_dir().join("paragon-index");
-            Some(Arc::new(Index::build(&game, None, Some(&cache)).expect("index")))
-        })
-        .clone()
-}
+use std::sync::Arc;
 
 /// The reply icons' table, toolset_dlgicons (m2da_base 202).
 const REPLY_ICONS: i32 = 202;
@@ -39,7 +26,9 @@ const CONTINUE_STRING: i32 = 181162;
 /// `LoadEnvironmentTables` 0x004E0EA0). A row or a column the table lacks is none.
 #[test]
 fn a_reply_icons_cell_is_read_by_the_tables_number_and_by_its_files_name() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let data = InstallData::new(&index, None);
     assert_eq!(
         data.m2da_string(REPLY_ICONS, "Name", PERSUADE_ICON, ""),
@@ -62,7 +51,9 @@ fn a_reply_icons_cell_is_read_by_the_tables_number_and_by_its_files_name() {
 /// is "Persuade". The data made with no talk tables has no strings.
 #[test]
 fn a_string_id_is_its_text_in_the_talk_tables() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (talks, unread) = Talks::new(Arc::clone(&index));
     assert!(unread.is_none(), "the talk tables are read: {unread:?}");
     let data = InstallData::new(&index, Some(&talks));
@@ -99,7 +90,9 @@ const DOG_DIALOGUE_TREE: &str = "c_doga_dlg.anb";
 fn is_animation_looping_0x00a5e940_takes_the_sets_node_before_the_table() {
     use paragon_core::animation::body_animation_loops;
     use paragon_core::animation::trees::{APPLY, AppearanceTrees, TreeSet, is_looping};
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let data = InstallData::new(&index, None);
     let has_resource = |name: &str| index.read(name).is_ok();
     let set_of = |appearance| TreeSet::for_appearance(&AppearanceTrees::of(&data, appearance), false, &has_resource);
@@ -171,7 +164,9 @@ fn an_area_transitions_state_table_is_its_controllers_with_no_blend_tree() {
     use paragon_core::animation::is_animation_looping;
     use paragon_core::world::objects::placeable::StateRow;
     use paragon_data::tables::Tables;
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let data = InstallData::new(&index, None);
     let types = index.table_rows("placeable_types.gda").expect("placeable_types");
     let (mut treeless, mut neither) = (0, 0);

@@ -37,21 +37,21 @@ pub struct Var {
 
 /// The struct's variables in the list's order.
 pub(super) fn read(s: &Struct<'_>) -> Vec<Var> {
-    s.structs(l::VARIABLES).iter().filter_map(var).collect()
+    s.structs(l::SCRIPT_VAR_TABLE).iter().filter_map(var).collect()
 }
 
 fn var(v: &Struct<'_>) -> Option<Var> {
     let value = match v.label() {
-        "SVI1" => VarValue::Int(fields::int(v, l::VAR_VALUE).unwrap_or(0)),
-        "SVF1" => VarValue::Float(fields::float(v, l::VAR_VALUE).unwrap_or(0.0)),
-        "SVS1" => VarValue::Text(fields::text(v, l::VAR_VALUE).unwrap_or_default()),
+        "SVI1" => VarValue::Int(fields::int(v, l::SCRIPT_VAR_TABLE_VALUE).unwrap_or(0)),
+        "SVF1" => VarValue::Float(fields::float(v, l::SCRIPT_VAR_TABLE_VALUE).unwrap_or(0.0)),
+        "SVS1" => VarValue::Text(fields::text(v, l::SCRIPT_VAR_TABLE_VALUE).unwrap_or_default()),
         // An object variable that names none holds -1, the engine's no-object id (DAOLib `ObjectId`'s default).
-        "SVO1" => VarValue::Object(fields::dword(v, l::VAR_VALUE).unwrap_or(super::NO_OBJECT)),
-        "SVR1" => VarValue::Resource(fields::text(v, l::VAR_VALUE).unwrap_or_default()),
+        "SVO1" => VarValue::Object(fields::dword(v, l::SCRIPT_VAR_TABLE_VALUE).unwrap_or(super::NO_OBJECT)),
+        "SVR1" => VarValue::Resource(fields::text(v, l::SCRIPT_VAR_TABLE_VALUE).unwrap_or_default()),
         _ => return None,
     };
     Some(Var {
-        name: fields::text(v, l::VAR_NAME).unwrap_or_default(),
+        name: fields::text(v, l::SCRIPT_VAR_TABLE_NAME).unwrap_or_default(),
         value,
     })
 }

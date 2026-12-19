@@ -210,8 +210,8 @@ fn variables(root: &gff4::Struct<'_>) -> Vec<(String, Variable)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gff4::test_file::{At, Gff4, S32, STRING, U8, U32};
     use crate::gff4::{GENERIC, REFERENCE, STRUCT};
-    use crate::plot::tests::{At, Builder, S32, STRING, U8, U32};
 
     /// A list of structs held in place: (the template, these flags).
     const STRUCTS: u16 = gff4::LIST | STRUCT;
@@ -220,7 +220,7 @@ mod tests {
 
     /// A node of the test tree: its tag, its area's resref ([`gff4::NULL`] where empty, a group's), and no children
     /// until a list is laid for them.
-    fn node(b: &mut Builder, at: At, tag: &str, area: &str) {
+    fn node(b: &mut Gff4, at: At, tag: &str, area: &str) {
         b.string(at, TAG, tag);
         if area.is_empty() {
             b.u32(at, AREA, gff4::NULL);
@@ -231,7 +231,7 @@ mod tests {
     }
 
     /// A variable of the test file: its name, its kind, and its value's type word and value word.
-    fn variable(b: &mut Builder, at: At, name: &str, kind: u8, value: (u32, u32)) {
+    fn variable(b: &mut Gff4, at: At, name: &str, kind: u8, value: (u32, u32)) {
         b.string(at, VARIABLE_NAME, name);
         b.u8(at, VARIABLE_KIND, kind);
         b.generic_value(at, VARIABLE_VALUE, value.0, value.1);
@@ -243,7 +243,7 @@ mod tests {
     /// [`gff4::NULL`] (`singleplayer.cif`'s; a 0 there is the data's first offset, the top struct). The tree is by
     /// reference where the install's is in place: the builder lays no struct in a struct.
     fn campaign() -> Vec<u8> {
-        let mut b = Builder::new(*b"CIF ", *b"V0.1");
+        let mut b = Gff4::new(*b"CIF ", *b"V0.1");
         let top_t = b.template(
             *b"CMPN",
             &[
@@ -268,7 +268,7 @@ mod tests {
         b.string(top, SCRIPT, "sp_module");
         b.string(top, ENTRY_AREA, "default_start_area");
         let package = b.text("pkg_a");
-        b.list(top, PACKAGES, &[package]);
+        b.words(top, PACKAGES, &[package]);
 
         let root = b.add(node_t);
         node(&mut b, root, "single player", "");
@@ -330,7 +330,7 @@ mod tests {
     /// 17100 nor 17105 shall give both empty (`ReadWStringById`'s defaults).
     #[test]
     fn load_campaign_cif_0x00604e30_reads_the_entry_area_list_and_the_client_script() {
-        let mut b = Builder::new(*b"CIF ", *b"V0.1");
+        let mut b = Gff4::new(*b"CIF ", *b"V0.1");
         let top_t = b.template(
             *b"CMPN",
             &[
@@ -409,7 +409,7 @@ mod tests {
     /// A GFF4 of another type than CIF shall not be read as a campaign.
     #[test]
     fn a_file_of_another_type_is_no_campaign() {
-        let mut b = Builder::new(*b"PLTS", *b"V0.1");
+        let mut b = Gff4::new(*b"PLTS", *b"V0.1");
         let top = b.template(*b"TOP ", &[(SCRIPT, STRING, 0)]);
         b.add(top);
         assert!(Campaign::parse(&b.bytes()).is_err());

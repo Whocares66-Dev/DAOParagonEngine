@@ -167,15 +167,10 @@ fn text(s: &gff4::Struct<'_>, label: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gff4::Type;
-    use crate::plot::tests::{At, Builder, STRING, STRUCT_REFS, U8};
-
-    const F32: u16 = Type::F32 as u16;
-    const VECTOR3: u16 = Type::Vector3 as u16;
-    const QUATERNION: u16 = Type::Quaternion as u16;
+    use crate::gff4::test_file::{At, F32, Gff4, QUATERNION, STRING, STRUCT_REFS, U8, VECTOR3};
 
     /// A place of the test stage.
-    fn place(b: &mut Builder, template: u16, tag: &str, x: f32) -> At {
+    fn place(b: &mut Gff4, template: u16, tag: &str, x: f32) -> At {
         let at = b.add(template);
         b.string(at, TAG, tag);
         b.floats(at, POSITION, &[x, 2.0, 3.0]);
@@ -186,7 +181,7 @@ mod tests {
 
     /// A stage of two places of one tag and a camera; the templates numbered in the order they are added.
     fn stage() -> Vec<u8> {
-        let mut b = Builder::new(*b"STG ", *b"V1.0");
+        let mut b = Gff4::new(*b"STG ", *b"V1.0");
         let top = b.template(*b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
         let place_t = b.template(
             *b"PLAC",
@@ -213,7 +208,7 @@ mod tests {
         let root = b.add(top);
         let first = place(&mut b, place_t, "duncan", 1.0);
         let second = place(&mut b, place_t, "duncan", 9.0);
-        b.list(root, PLACES, &[first.offset, second.offset]);
+        b.words(root, PLACES, &[first.offset, second.offset]);
         let camera = b.add(camera_t);
         b.string(camera, TAG, "group");
         b.floats(camera, POSITION, &[4.0, 5.0, 6.0]);
@@ -223,7 +218,7 @@ mod tests {
         b.string(camera, LOOKING_AT_PRIMARY, "duncan");
         b.string(camera, LOOKING_AT_SECONDARY, "alistair morrigan");
         b.u8(camera, LOOKING_AT_TYPE, 2);
-        b.list(root, CAMERAS, &[camera.offset]);
+        b.words(root, CAMERAS, &[camera.offset]);
         b.bytes()
     }
 
@@ -271,14 +266,14 @@ mod tests {
     /// identity's turn, a field of view and look type of 0 (`GetPlacePose` 0x007D1D40, `GetCameraPose` 0x007D1EA0).
     #[test]
     fn a_field_a_place_or_camera_lacks_is_the_exes_default() {
-        let mut b = Builder::new(*b"STG ", *b"V1.0");
+        let mut b = Gff4::new(*b"STG ", *b"V1.0");
         let top = b.template(*b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
         let place_t = b.template(*b"PLAC", &[]);
         let camera_t = b.template(*b"CAMR", &[]);
         let root = b.add(top);
         let (p, c) = (b.add(place_t), b.add(camera_t));
-        b.list(root, PLACES, &[p.offset]);
-        b.list(root, CAMERAS, &[c.offset]);
+        b.words(root, PLACES, &[p.offset]);
+        b.words(root, CAMERAS, &[c.offset]);
         let s = Stage::parse(&b.bytes()).expect("a stage");
         assert_eq!(
             s.places,

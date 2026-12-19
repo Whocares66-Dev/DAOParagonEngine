@@ -2,20 +2,14 @@
 //! Compare floating-point data by its bits and sample the root motion at every key.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_data::tables::Tables;
 use paragon_formats::{anb, clip, gad, mao, mesh, model};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 /// The resources of an extension, each name once.
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
@@ -106,7 +100,9 @@ const MESHES_AT_LEAST: usize = 10_000;
 /// blend indices; the same indices. A file one refuses the other shall refuse.
 #[test]
 fn installed_meshes_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     for name in names(&index, "msh") {
         let Ok(bytes) = index.read(&name) else {
@@ -275,7 +271,9 @@ fn same_cloth(asset: Option<&paragon_assets::Cloth>, file: Option<&model::Cloth>
 /// attachments; the same node for each bone. A file one refuses the other shall refuse.
 #[test]
 fn installed_models_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     let mut cloths = 0usize;
     for name in names(&index, "mmh") {
@@ -355,7 +353,9 @@ fn our_numbers(value: &mao::Value) -> Vec<u32> {
 /// order. A file one refuses the other shall refuse.
 #[test]
 fn installed_material_objects_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     for name in names(&index, "mao") {
         let Ok(bytes) = index.read(&name) else {
@@ -423,7 +423,9 @@ const EVENT_FILES_AT_LEAST: usize = 1_000;
 /// (node, what, whether a rotation) and the same keys: each time bit for bit, each value bit for bit. A file one refuses the other shall refuse.
 #[test]
 fn installed_clips_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     for name in names(&index, "ani") {
         let Ok(bytes) = index.read(&name) else {
@@ -484,7 +486,9 @@ fn installed_clips_retain_their_authored_fields() {
 /// each its time bit for bit, its id, target and text. A file one refuses the other shall refuse.
 #[test]
 fn installed_clip_events_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     for name in names(&index, "evt") {
         let Ok(bytes) = index.read(&name) else {
@@ -538,7 +542,9 @@ fn key_at(times: &[f32], time: f32) -> usize {
 /// [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
 #[test]
 fn installed_root_motions_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut t = Tally::default();
     for name in names(&index, "gad") {
         let Ok(bytes) = index.read(&name) else {
@@ -622,7 +628,9 @@ const GFF: &[u8] = b"GFF ";
 /// with the same clip, speed and NoLoop. A name no node has shall find none in either.
 #[test]
 fn installed_blend_trees_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut rows: HashMap<String, i32> = HashMap::new();
     for id in index.worksheet_rows(ANIMATIONS).expect("the animation tables") {
         if let Ok(paragon_data::tables::Cell::Text(name)) = index.worksheet_cell(ANIMATIONS, id, "AnimName") {

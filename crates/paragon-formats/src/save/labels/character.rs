@@ -1,4 +1,5 @@
 //! Character stats, abilities, quickbar, appearance, portrait, plot, addin, and creature save labels (IDs 16300..=16499).
+//! Written by tools/save_labels.py from DAOLib daa5266c (91 labels); do not edit.
 
 /// SavegameStatPropertyBase.
 pub const STAT_PROPERTY_BASE: u32 = 16300;

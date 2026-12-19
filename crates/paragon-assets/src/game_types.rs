@@ -155,6 +155,18 @@ impl From<gda::Cell> for Cell {
 pub struct Row(pub Vec<(u32, Cell)>);
 
 impl Row {
+    /// Reads all cells of row index `row` from a merged M2DA table in its first part's column order.
+    pub fn of_merged(merged: &m2da::Merged, row: usize) -> Self {
+        let columns = merged.parts().first().map_or(&[][..], |part| part.columns());
+        Self(
+            columns
+                .iter()
+                .enumerate()
+                .filter_map(|(col_idx, col)| Some((col.hash, Cell::from(merged.cell(row, col_idx)?))))
+                .collect(),
+        )
+    }
+
     /// The cell of a column by its name, in any case.
     pub fn get(&self, column: &str) -> Option<&Cell> {
         self.hashed(gda::hash(column))
@@ -177,12 +189,6 @@ impl Index {
         let row_idx = merged
             .find_row(id)
             .ok_or_else(|| Error(format!("no row {id} in worksheet {worksheet}")))?;
-        let columns = merged.parts().first().map_or(&[][..], |p| p.columns());
-        let cells = columns
-            .iter()
-            .enumerate()
-            .filter_map(|(col_idx, col)| Some((col.hash, Cell::from(merged.cell(row_idx, col_idx)?))))
-            .collect();
-        Ok(Row(cells))
+        Ok(Row::of_merged(merged, row_idx))
     }
 }

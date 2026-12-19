@@ -381,10 +381,10 @@ fn by_name(s: &gff4::Struct<'_>) -> Vec<NamedFloats> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gff4::{GENERIC, LIST};
-    use crate::level::test_file::{
+    use crate::gff4::test_file::{
         COLOR, F32, Gff4, QUATERNION, S8, S32, STRING, STRUCT_REF, STRUCT_REFS, U8, U32, VECTOR3, VECTOR4,
     };
+    use crate::gff4::{GENERIC, LIST};
 
     /// The templates' indices of a test layout.
     struct Shapes {
@@ -464,9 +464,9 @@ mod tests {
     /// A layout of one room, one effect with one parameter and one empty effect, a tree, a local wind, a light subset
     /// and an atmosphere of two fields, the sun given, the chunk switch `chunked`.
     fn layout(chunked: bool) -> Vec<u8> {
-        let mut b = Gff4::new(*b"ARL ");
+        let mut b = Gff4::new(*b"ARL ", *b"V1.0");
         let k = shapes(&mut b);
-        let top = b.add(k.top);
+        let top = b.add_unset(k.top);
         b.i32(top, AREA_ID, 54);
         b.string(top, AREA_NAME, "Circle Tower");
         b.string(top, SKY_DOME, "sb_day");
@@ -476,14 +476,14 @@ mod tests {
         b.u8(top, SUN_OCCLUDED_ON_CHARACTERS, 1);
         b.floats(top, SUN_DIRECTION, &[0.0, 0.6, -0.8]);
         b.floats(top, SUN_COLOUR, &[1.0, 0.9, 0.8, 1.0]);
-        let room = b.add(k.room);
+        let room = b.add_unset(k.room);
         b.i32(room, ROOM_ID, 1325);
         b.string(room, ROOM_FILE, "lak302d_1325");
         b.floats(room, ROOM_LOWER, &[-1.0, -2.0, -3.0]);
         b.structs(top, ROOMS, &[room]);
-        let bloom = b.add(k.effect);
+        let bloom = b.add_unset(k.effect);
         b.string(bloom, EFFECT_NAME, "da_bloom");
-        let brightness = b.add(k.parameter);
+        let brightness = b.add_unset(k.parameter);
         b.string(brightness, EFFECT_PARAMETER_NAME, "Brightness");
         // A generic value held in place: its type's word, then the float.
         b.put(
@@ -492,16 +492,16 @@ mod tests {
             &[u32::from(F32).to_le_bytes(), 1.5f32.to_le_bytes()].concat(),
         );
         b.structs(bloom, EFFECT_PARAMETERS, &[brightness]);
-        let empty = b.add(k.effect);
+        let empty = b.add_unset(k.effect);
         b.structs(top, EFFECTS, &[bloom, empty]);
-        let tree = b.add(k.tree);
+        let tree = b.add_unset(k.tree);
         b.string(tree, TREE_FILE, "tree_oak.spt");
         b.structs(top, TREES, &[tree]);
-        let wind = b.add(k.wind);
+        let wind = b.add_unset(k.wind);
         b.floats(wind, POSITION, &[4.0, 5.0, 6.0, 0.0]);
         b.f32(wind, WIND_RADIUS, 12.5);
         b.structs(top, LOCAL_WINDS, &[wind]);
-        let subset = b.add(k.subset);
+        let subset = b.add_unset(k.subset);
         b.list(
             subset,
             LIGHT_SUBSET_ENTRIES,
@@ -509,7 +509,7 @@ mod tests {
             &[7u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat(),
         );
         b.structs(top, LIGHT_SUBSETS, &[subset]);
-        let sky = b.add(k.sky);
+        let sky = b.add_unset(k.sky);
         b.f32(sky, 22520, 0.25);
         b.floats(sky, 22999, &[1.0, 2.0, 3.0, 4.0]);
         b.child(top, ATMOSPHERE, sky);
@@ -606,9 +606,9 @@ mod tests {
     /// A GFF4 with no room list shall be refused, and so shall bytes cut short.
     #[test]
     fn what_is_no_layout_is_refused() {
-        let mut b = Gff4::new(*b"ARL ");
+        let mut b = Gff4::new(*b"ARL ", *b"V1.0");
         let top = b.template(*b"ARL ", &[(AREA_ID, S32, 0)]);
-        b.add(top);
+        b.add_unset(top);
         assert!(read(&b.bytes()).is_err());
         let whole = layout(false);
         assert!(read(&whole[..20]).is_err());
@@ -619,22 +619,22 @@ mod tests {
     /// clouds present and the atmosphere absent.
     #[test]
     fn a_layout_says_which_of_the_atmosphere_and_the_clouds_it_has() {
-        let mut b = Gff4::new(*b"ARL ");
+        let mut b = Gff4::new(*b"ARL ", *b"V1.0");
         let top = b.template(*b"ARL ", &[(ROOMS, 1, STRUCT_REFS)]);
         b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
-        let root = b.add(top);
+        let root = b.add_unset(top);
         b.structs(root, ROOMS, &[]);
         let bare = read(&b.bytes()).expect("a layout with no atmosphere");
         assert!(!bare.has_atmo_data && !bare.has_cloud_data);
         assert!(bare.atmosphere.is_empty() && bare.clouds.is_empty());
 
-        let mut b = Gff4::new(*b"ARL ");
+        let mut b = Gff4::new(*b"ARL ", *b"V1.0");
         let top = b.template(*b"ARL ", &[(ROOMS, 1, STRUCT_REFS), (CLOUDS, 2, STRUCT_REF)]);
         b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
         let sky = b.template(*b"CLOU", &[(22621, F32, 0)]);
-        let root = b.add(top);
+        let root = b.add_unset(top);
         b.structs(root, ROOMS, &[]);
-        let clouds = b.add(sky);
+        let clouds = b.add_unset(sky);
         b.f32(clouds, 22621, 0.4);
         b.child(root, CLOUDS, clouds);
         let clouded = read(&b.bytes()).expect("a layout with clouds alone");
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn moon_cloud_alpha_is_named_and_exterior_env_fog_is_parsed() {
-        let mut b = Gff4::new(*b"ARL ");
+        let mut b = Gff4::new(*b"ARL ", *b"V1.0");
         let (room, sky) = (1, 2);
         let top = b.template(
             *b"ARL ",
@@ -672,7 +672,7 @@ mod tests {
         let _room = b.template(*b"ROOM", &[(ROOM_ID, S32, 0)]);
         let sky_t = b.template(*b"ATMO", &[(22702, F32, 0)]);
 
-        let root = b.add(top);
+        let root = b.add_unset(top);
         b.structs(root, ROOMS, &[]);
         b.u8(root, IS_CHUNKED, 1);
         b.i32(root, CHUNK_ROWS, 2);
@@ -684,7 +684,7 @@ mod tests {
         b.f32(root, 3167, 0.6);
         b.u8(root, 3168, 1);
         b.f32(root, 3169, 10.0);
-        let atmo = b.add(sky_t);
+        let atmo = b.add_unset(sky_t);
         b.f32(atmo, 22702, 0.75);
         b.child(root, ATMOSPHERE, atmo);
 

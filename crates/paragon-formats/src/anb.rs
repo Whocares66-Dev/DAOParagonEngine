@@ -198,11 +198,11 @@ pub fn female_tree(tree: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::tests::{F32, Gff, S32, STRING, STRUCT_REFS, U32};
+    use crate::gff4::test_file::{F32, Gff4, S32, STRING, STRUCT_REFS, U32};
 
     /// A tree of three nodes: a root holding two, "pause" looping and "Attk_V1" once, the latter of weight 0.
     fn tree_file() -> Vec<u8> {
-        let mut g = Gff::new(*b"ANBT");
+        let mut g = Gff4::new(*b"ANBT", *b"V0.1");
         let top = g.template(*b"anbt", &[(TREE_NAME, STRING, 0), (NODES, 1, STRUCT_REFS)]);
         let node = g.template(
             *b"node",
@@ -227,13 +227,13 @@ mod tests {
             let n = g.add(node);
             g.string(n, NAME, name);
             g.string(n, FILE, file);
-            g.f32s(n, WEIGHT, &[weight]);
+            g.floats(n, WEIGHT, &[weight]);
             g.u32(n, FLAGS, flags);
             g.u32(n, PARENT, parent);
             made.push(n);
         }
         g.u32(made[2], CHILDREN, 2);
-        g.refs(root, NODES, &made);
+        g.structs(root, NODES, &made);
         g.bytes()
     }
 

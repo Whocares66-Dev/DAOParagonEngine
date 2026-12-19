@@ -11,7 +11,7 @@ use crate::save::{NO_OBJECT, labels as l};
 
 fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
     if let Some(v) = &p.template {
-        b.put_str(n, l::TEMPLATE_RESREF, v);
+        b.put_str(n, l::TEMPLATE_RES_REF, v);
     }
     if let Some(v) = &p.tag {
         b.put_str(n, l::OBJECT_TAG, v);
@@ -26,10 +26,10 @@ fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
         b.put_u32(n, l::OBJECT_ID, v);
     }
     if let Some(v) = p.state {
-        b.put_u16(n, l::PLACEABLE_STATE, v as u16);
+        b.put_u16(n, l::AREA_PLACEABLE_STATE, v as u16);
     }
     if let Some(v) = p.useable {
-        b.put_bool(n, l::PLACEABLE_USEABLE, v);
+        b.put_bool(n, l::AREA_PLACEABLE_USEABLE, v);
     }
     if let Some(v) = p.active {
         b.put_bool(n, l::OBJECT_ACTIVE, v);
@@ -68,22 +68,22 @@ fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
         );
     }
     if let Some(v) = p.lootable_appearance {
-        b.put_u16(n, l::LOOTABLE_APPEARANCE, v);
+        b.put_u16(n, l::OBJECT_LOOTABLE_CREATURE_APPEARANCE_TYPE, v);
     }
     if let Some(v) = p.pick_lock {
         b.put_i32(n, l::OBJECT_PICK_LOCK, v);
     }
     if let Some(v) = p.trap_detected {
-        b.put_bool(n, l::TRAP_DETECTED, v);
+        b.put_bool(n, l::OBJECT_TRAP_DETECTED, v);
     }
     if let Some(v) = p.detect_check {
-        b.put_i32(n, l::DETECT_CHECK, v);
+        b.put_i32(n, l::OBJECT_DC_DETECT_CHECK, v);
     }
     if let Some(v) = p.disarm_check {
-        b.put_i32(n, l::DISARM_CHECK, v);
+        b.put_i32(n, l::OBJECT_DC_DISARM_CHECK, v);
     }
     if let Some(v) = p.interaction_radius {
-        b.put_f32(n, l::INTERACTION_RADIUS, v);
+        b.put_f32(n, l::OBJECT_INTERACTION_RADIUS, v);
     }
     if let Some(v) = p.team {
         b.put_i32(n, l::TEAM_ID, v);
@@ -94,7 +94,7 @@ fn write_placeable(b: &mut Builder, n: Node, p: &SavedPlaceable) {
     if let Some(v) = p.body_bag {
         b.put_bool(n, l::IS_BODYBAG, v);
     }
-    b.put_u32(n, l::LOOTABLE_OBJECT, p.lootable_object.unwrap_or(NO_OBJECT));
+    b.put_u32(n, l::LOOTABLE_OBJECT_ID, p.lootable_object.unwrap_or(NO_OBJECT));
     write_effects(b, n, &p.effects);
     write_commands(b, n, &p.commands);
     write_action_queue(b, n, p.current_command.as_ref(), p.current_subactions.as_deref());
@@ -108,19 +108,19 @@ fn write_sound(b: &mut Builder, n: Node, s: &SavedSound) {
     b.put_str(n, l::SOUND_TAG, &s.tag);
     b.put_i32(n, l::SOUND_ACTIVE, i32::from(s.active));
     b.put_str(n, l::SOUND_NAME, &s.event);
-    b.put_f32(n, l::SOUND_X, s.position[0]);
-    b.put_f32(n, l::SOUND_Y, s.position[1]);
-    b.put_f32(n, l::SOUND_Z, s.position[2]);
-    b.put_f32(n, l::SOUND_OX, s.orientation[0]);
-    b.put_f32(n, l::SOUND_OY, s.orientation[1]);
-    b.put_f32(n, l::SOUND_OZ, s.orientation[2]);
+    b.put_f32(n, l::SOUND_X_POSITION, s.position[0]);
+    b.put_f32(n, l::SOUND_Y_POSITION, s.position[1]);
+    b.put_f32(n, l::SOUND_Z_POSITION, s.position[2]);
+    b.put_f32(n, l::SOUND_X_ORIENTATION, s.orientation[0]);
+    b.put_f32(n, l::SOUND_Y_ORIENTATION, s.orientation[1]);
+    b.put_f32(n, l::SOUND_Z_ORIENTATION, s.orientation[2]);
     // 0x420D (`SOUND_OW`): `SaveToStruct` (0x007C2A32) always writes `1.0` (`fld1`) whatever the sound holds.
-    b.put_f32(n, l::SOUND_OW, 1.0);
+    b.put_f32(n, l::SOUND_W_ORIENTATION, 1.0);
     b.put_f32(n, l::SOUND_VOLUME, s.volume);
     b.put_f32(n, l::SOUND_PITCH, s.pitch);
     b.put_i32(n, l::SOUND_FADE_IN, s.fade_in_ms);
     b.put_i32(n, l::SOUND_FADE_OUT, s.fade_out_ms);
-    b.put_f32(n, l::SOUND_MAX_DISTANCE, s.max_distance_mult);
+    b.put_f32(n, l::SOUND_MAX_DISTANCE_MULT, s.max_distance_mult);
     b.put_f32(n, l::SOUND_CONE_INSIDE, s.cone_inside);
     b.put_f32(n, l::SOUND_CONE_OUTSIDE, s.cone_outside);
     b.put_f32(n, l::SOUND_CONE_VOLUME, s.cone_volume);
@@ -149,7 +149,7 @@ fn trigger_template(t: &SavedTrigger) -> usize {
 
 fn write_trigger(b: &mut Builder, n: Node, t: &SavedTrigger) {
     if let Some(v) = &t.template {
-        b.put_str(n, l::TEMPLATE_RESREF, v);
+        b.put_str(n, l::TEMPLATE_RES_REF, v);
     }
     if let Some(v) = &t.tag {
         b.put_str(n, l::OBJECT_TAG, v);
@@ -163,15 +163,15 @@ fn write_trigger(b: &mut Builder, n: Node, t: &SavedTrigger) {
     if let Some(v) = t.id {
         b.put_u32(n, l::OBJECT_ID, v);
     }
-    b.put_vec3_list(n, l::TRIG_GEOMETRY, &t.geometry);
+    b.put_vec3_list(n, l::AREA_TRIGGER_GEOMETRY, &t.geometry);
     if let Some(v) = t.trigger_type {
-        b.put_i32(n, l::TRIG_TYPE, v);
+        b.put_i32(n, l::AREA_TRIGGER_TYPE, v);
     }
     if let Some(v) = t.detect_check {
-        b.put_i32(n, l::TRIG_DETECT_CHECK, v);
+        b.put_i32(n, l::AREA_TRIGGER_DC_DETECT_CHECK, v);
     }
     if let Some(v) = t.disarm_check {
-        b.put_i32(n, l::TRIG_DISARM_CHECK, v);
+        b.put_i32(n, l::AREA_TRIGGER_DC_DISARM_CHECK, v);
     }
     if let Some(v) = t.active {
         b.put_bool(n, l::OBJECT_ACTIVE, v);
@@ -183,24 +183,24 @@ fn write_trigger(b: &mut Builder, n: Node, t: &SavedTrigger) {
     write_action_queue(b, n, t.current_command.as_ref(), t.current_subactions.as_deref());
     write_variables(b, n, &t.vars);
     if let Some(v) = &t.reverb {
-        b.put_str(n, l::TRIG_REVERB, v);
+        b.put_str(n, l::AREA_TRIGGER_REVERB_PRESET, v);
     }
-    let sound_nodes = b.alloc_struct_list(n, l::TRIG_SOUNDS, t.sounds.len());
+    let sound_nodes = b.alloc_struct_list(n, l::AREA_TRIGGER_SOUNDS, t.sounds.len());
     for (node, sound) in sound_nodes.zip(&t.sounds) {
         write_sound(b, node, sound);
     }
     if let Some(m) = &t.music {
         if let Some(v) = m.enter_state {
-            b.put_i32(n, l::TRIG_MUSIC_ENTER, v);
+            b.put_i32(n, l::AREA_TRIGGER_MUSIC_VOLUME_ENTER_STATE, v);
         }
         if let Some(v) = m.exit_state {
-            b.put_i32(n, l::TRIG_MUSIC_EXIT, v);
+            b.put_i32(n, l::AREA_TRIGGER_MUSIC_VOLUME_EXIT_STATE, v);
         }
         if let Some(v) = m.enter_delay_s {
-            b.put_f32(n, l::TRIG_MUSIC_ENTER_DELAY, v);
+            b.put_f32(n, l::AREA_TRIGGER_MUSIC_VOLUME_ENTER_STATE_DELAY, v);
         }
         if let Some(v) = m.exit_delay_s {
-            b.put_f32(n, l::TRIG_MUSIC_EXIT_DELAY, v);
+            b.put_f32(n, l::AREA_TRIGGER_MUSIC_VOLUME_EXIT_STATE_DELAY, v);
         }
     }
 }
@@ -222,7 +222,7 @@ fn write_aoe(b: &mut Builder, n: Node, a: &SavedAoe) {
         b.put_str(n, l::OBJECT_TAG, v);
     }
     if let Some(v) = a.row {
-        b.put_i32(n, l::AOE_ID, v);
+        b.put_i32(n, l::AOEID, v);
     }
     if let Some(v) = a.shape {
         b.put_u8(n, l::AOE_SHAPE, v);
@@ -247,7 +247,7 @@ fn write_aoe(b: &mut Builder, n: Node, a: &SavedAoe) {
         b.put_bool(n, l::AOE_LINKED, v);
     }
     if let Some(v) = a.ability {
-        b.put_i32(n, l::AOE_ABILITY, v);
+        b.put_i32(n, l::AOE_ABILITY_ID, v);
     }
     if let Some(v) = a.flags {
         b.put_i32(n, l::AOE_FLAGS, v);
@@ -274,32 +274,32 @@ fn write_waypoint(b: &mut Builder, n: Node, w: &SavedWaypoint) {
         b.put_str(n, l::OBJECT_TAG, v);
     }
     if let Some(note) = &w.map_note {
-        b.put_bool(n, l::WP_MAP_NOTE, true);
-        b.put_bool(n, l::WP_ENABLED, note.enabled);
+        b.put_bool(n, l::WAYPOINT_MAP_NOTE, true);
+        b.put_bool(n, l::WAYPOINT_MAP_NOTE_ENABLED, note.enabled);
         // `CCWayPoint::SaveToStruct` (0x007C3C30), the struct having 16714 as every waypoint written here has: 16712
         // empty, and the note's `LocString` whole in 16714, its own text beside its string reference. The fields go in
         // their labels' order, as the rest of the struct's do. The other branch, the note's text into 16712 of a struct
         // without 16714, is not reached. A note of neither a string reference nor a text of its own leaves 16714 unset.
-        b.put_str(n, l::WP_TEXT, "");
-        b.put_u32(n, l::WP_TYPE, note.kind);
+        b.put_str(n, l::WAYPOINT_MAP_NOTE_TEXT, "");
+        b.put_u32(n, l::WAYPOINT_MAP_NOTE_TYPE, note.kind);
         if note.text.is_none() && note.text_string.is_empty() {
-            b.unset(n, l::WP_LOC_TEXT);
+            b.unset(n, l::WAYPOINT_MAP_NOTE_LOC_TEXT);
         } else {
             b.put_tlk(
                 n,
-                l::WP_LOC_TEXT,
+                l::WAYPOINT_MAP_NOTE_LOC_TEXT,
                 note.text.unwrap_or(crate::save::NO_STRREF),
                 Some(&note.text_string),
             );
         }
     } else {
-        b.put_bool(n, l::WP_MAP_NOTE, false);
+        b.put_bool(n, l::WAYPOINT_MAP_NOTE, false);
     }
 }
 
 fn write_store(b: &mut Builder, n: Node, s: &SavedStore) {
     if let Some(v) = &s.template {
-        b.put_str(n, l::TEMPLATE_RESREF, v);
+        b.put_str(n, l::TEMPLATE_RES_REF, v);
     }
     if let Some(v) = s.position {
         b.put_vec3(n, l::POSITION, v);
@@ -317,7 +317,7 @@ fn write_store(b: &mut Builder, n: Node, s: &SavedStore) {
         b.put_i32(n, l::STORE_GOLD, v);
     }
     if let Some(v) = s.max_buy_price {
-        b.put_i32(n, l::STORE_MAX_BUY, v);
+        b.put_i32(n, l::STORE_MAX_BUY_PRICE, v);
     }
     b.put_u32_list(n, l::STORE_WILL_NOT_BUY, &s.will_not_buy);
     b.put_u32_list(n, l::STORE_WILL_ONLY_BUY, &s.will_only_buy);
@@ -345,7 +345,7 @@ pub(super) fn write_area(b: &mut Builder, n: Node, a: &SavedArea) {
         write_creature(b, node, cre);
     }
     b.write_generic_list(n, l::AREA_TRIGGERS, &a.triggers, trigger_template, write_trigger);
-    let aoe_nodes = b.alloc_struct_list(n, l::AREA_AOES, a.aoe_objects.len());
+    let aoe_nodes = b.alloc_struct_list(n, l::AREA_AO_ES, a.aoe_objects.len());
     for (node, aoe) in aoe_nodes.zip(&a.aoe_objects) {
         write_aoe(b, node, aoe);
     }
@@ -363,7 +363,7 @@ pub(super) fn write_area(b: &mut Builder, n: Node, a: &SavedArea) {
     for (node, sound) in sound_nodes.zip(&a.sound_objects) {
         write_sound(b, node, sound);
     }
-    b.put_opt_unset_i32(n, l::AREA_MIN_IMPORTANCE, a.min_creature_importance);
+    b.put_opt_unset_i32(n, l::AREA_MIN_CREATURE_IMPORTANCE, a.min_creature_importance);
     write_effects(b, n, &a.effects);
     write_variables(b, n, &a.vars);
 }

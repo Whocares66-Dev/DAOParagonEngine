@@ -195,27 +195,11 @@ fn node_of(from: &gff4::Struct<'_>) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gff4::{LIST, NULL};
-    use crate::level::test_file::{F32, Gff4, STRING, STRUCT_REFS, U32, VECTOR3, VECTOR4};
-
-    fn string_list(b: &mut Gff4, at: crate::level::test_file::At, label: u32, items: &[&str]) {
-        let mut offsets = Vec::with_capacity(items.len() * 4);
-        for item in items {
-            if item.is_empty() {
-                offsets.extend_from_slice(&NULL.to_le_bytes());
-            } else {
-                let units: Vec<u16> = item.encode_utf16().collect();
-                let mut raw = (units.len() as u32).to_le_bytes().to_vec();
-                raw.extend(units.iter().flat_map(|u| u.to_le_bytes()));
-                let offset = b.append(&raw);
-                offsets.extend_from_slice(&offset.to_le_bytes());
-            }
-        }
-        b.list(at, label, items.len() as u32, &offsets);
-    }
+    use crate::gff4::LIST;
+    use crate::gff4::test_file::{F32, Gff4, STRING, STRUCT_REFS, U32, VECTOR3, VECTOR4};
 
     fn build_morph(file_type: [u8; 4], short_vertex_data: bool) -> Vec<u8> {
-        let mut b = Gff4::new(file_type);
+        let mut b = Gff4::new(file_type, *b"V1.0");
         let t_morp = b.template(
             *b"morp",
             &[
@@ -241,16 +225,16 @@ mod tests {
             ],
         );
 
-        let root = b.add(t_morp);
+        let root = b.add_unset(t_morp);
         b.string(root, NAME, "hm_test");
-        string_list(&mut b, root, PARTS, &["hm_uhm_basa_0", "", "hm_har_blda_0"]);
-        string_list(&mut b, root, TINTS, &["t1_skn_001", "t3_har_wht"]);
+        b.string_list(root, PARTS, &["hm_uhm_basa_0", "", "hm_har_blda_0"]);
+        b.string_list(root, TINTS, &["t1_skn_001", "t3_har_wht"]);
 
-        let bone = b.add(t_node);
+        let bone = b.add_unset(t_node);
         b.string(bone, NAME, "Jaw");
         b.floats(bone, POSITION, &[0.1, -0.2, 0.3]);
 
-        let mesh = b.add(t_node);
+        let mesh = b.add_unset(t_node);
         b.string(mesh, NAME, "FaceM1");
         b.put(mesh, VERTEX_COUNT, &2u32.to_le_bytes());
         let verts: &[f32] = if short_vertex_data {
@@ -261,12 +245,12 @@ mod tests {
         let vert_bytes: Vec<u8> = verts.iter().flat_map(|v| v.to_le_bytes()).collect();
         b.list(mesh, VERTEX_DATA, verts.len() as u32, &vert_bytes);
 
-        let tex = b.add(t_tprm);
+        let tex = b.add_unset(t_tprm);
         b.string(tex, NAME, "mml_tDiffuse");
         b.string(tex, TEXTURE_NAME, "uh_hed_masa_0d");
         b.structs(mesh, TEXTURE_PARAMETERS, &[tex]);
 
-        let vec = b.add(t_vprm);
+        let vec = b.add_unset(t_vprm);
         b.string(vec, NAME, "mml_vTintMaskColours");
         let vec_bytes: Vec<u8> = [0.25f32, 0.5, 0.75, 1.0, 0.1, 0.2, 0.3, 0.4]
             .iter()
@@ -275,7 +259,7 @@ mod tests {
         b.list(vec, VECTORS, 2, &vec_bytes);
         b.structs(mesh, VECTOR_PARAMETERS, &[vec]);
 
-        let flt = b.add(t_fprm);
+        let flt = b.add_unset(t_fprm);
         b.string(flt, NAME, "mml_fAgeBlendWeight");
         b.f32(flt, FLOAT_VALUE, 0.45);
         b.structs(mesh, FLOAT_PARAMETERS, &[flt]);

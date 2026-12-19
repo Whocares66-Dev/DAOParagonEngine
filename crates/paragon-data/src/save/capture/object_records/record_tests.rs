@@ -1,6 +1,5 @@
-use super::{decay_total, script_variable_table_write_to_save};
+use super::script_variable_table_write_to_save;
 use crate::save::test_support::hero_save;
-use paragon_core::world::World;
 use paragon_core::world::state::script_variables::Locals;
 use paragon_formats::save::{SavedArea, SavedCreature, SavedPlaceable};
 
@@ -54,12 +53,6 @@ fn only_changed_variables_of_the_five_types_are_written() {
     assert_eq!(area.creatures[0].vars, vars);
     assert_eq!(area.placeables[0].vars, vars);
     assert_eq!(area.vars, vars);
-}
-
-/// The decay's total is written by every save, the default too (`CCModule::WriteToSave` 0x005FEC00).
-#[test]
-fn the_decay_total_is_written_by_every_save() {
-    assert_eq!(decay_total(&World::default()), 60_000);
 }
 
 /// A creature's looping animation is written into its struct, the hero's, a pool member's and an area creature's

@@ -277,15 +277,15 @@ fn placed(m: &gff4::Struct<'_>) -> Placed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gff4::{GENERIC, LIST};
-    use crate::level::test_file::{
+    use crate::gff4::test_file::{
         F32, GENERIC_REFS, Gff4, QUATERNION, S8, S32, STRING, STRUCT_REFS, U8, VECTOR3, VECTOR4,
     };
+    use crate::gff4::{GENERIC, LIST};
 
     /// A room of one model (two lightmapped parts, one without its offset and scale; one user parameter) and one tree,
     /// seeing two rooms and taking every room's lights.
     fn room() -> Vec<u8> {
-        let mut b = Gff4::new(*b"RML ");
+        let mut b = Gff4::new(*b"RML ", *b"V1.0");
         // Templates by index: the top 0, a model 1, a lightmap 2, a user parameter 3, a tree 4, a bare lightmap 5.
         let top = b.template(
             *b"ROOM",
@@ -332,30 +332,30 @@ mod tests {
         );
         // A lightmap without its offset and scale: of a template of its own, in the generic list.
         let bare = b.template(*b"LMP2", &[(LIGHTMAP_PART, STRING, 0), (LIGHTMAP_ATLAS, STRING, 0)]);
-        let top = b.add(top);
+        let top = b.add_unset(top);
         b.floats(top, POSITION, &[10.0, 20.0, 0.0]);
         b.floats(top, ORIENTATION, &[0.0, 0.0, 1.0, 0.0]);
         let words = |w: &[i32]| -> Vec<u8> { w.iter().flat_map(|n| n.to_le_bytes()).collect() };
         b.list(top, SEES, 2, &words(&[1103, 1325]));
         b.list(top, LIGHT_VIS, 1, &words(&[-1]));
-        let m = b.add(model);
+        let m = b.add_unset(model);
         b.floats(m, POSITION, &[1.0, 2.0, 3.0]);
         b.string(m, MODEL_FILE, "lak303d_pillar");
         b.u8(m, MODEL_CUT_AWAY_OVERRIDE, 2);
         b.string(m, MODEL_BLEND_TREE, "lak303d_0");
-        let lit = b.add(lightmap);
+        let lit = b.add_unset(lightmap);
         b.string(lit, LIGHTMAP_PART, "p1");
         b.string(lit, LIGHTMAP_ATLAS, "lak303d_Room1.dds");
         b.floats(lit, LIGHTMAP_OFFSET_SCALE, &[0.5, 0.25, 0.5, 0.5]);
-        let unplaced = b.add(bare);
+        let unplaced = b.add_unset(bare);
         b.string(unplaced, LIGHTMAP_PART, "p2");
         b.generic_structs(m, MODEL_LIGHTMAPS, &[lit, unplaced]);
-        let p = b.add(param);
+        let p = b.add_unset(param);
         b.string(p, USER_PARAM_NAME, "fire");
         b.floats(p, USER_PARAM_VALUE, &[1.0, 1.0, 1.0]);
         b.structs(m, MODEL_USER_PARAMS, &[p]);
         b.structs(top, MODELS, &[m]);
-        let t = b.add(tree);
+        let t = b.add_unset(tree);
         b.floats(t, POSITION, &[5.0, 6.0, 7.0]);
         b.f32(t, TREE_SCALE, 0.3);
         b.i32(t, TREE_MODEL, 4);
@@ -419,7 +419,7 @@ mod tests {
     /// (0x005D3750) defaults them where the file lacks them: no fog, shadows on, straight down.
     #[test]
     fn a_room_reads_its_fog_and_dynamic_shadows() {
-        let mut b = Gff4::new(*b"RML ");
+        let mut b = Gff4::new(*b"RML ", *b"V1.0");
         let top = b.template(
             *b"ROOM",
             &[
@@ -435,7 +435,7 @@ mod tests {
             ],
         );
         let _model = b.template(*b"MODL", &[(MODEL_FILE, STRING, 0)]);
-        let t = b.add(top);
+        let t = b.add_unset(top);
         b.structs(t, MODELS, &[]);
         b.floats(t, DYN_SHADOW_DIRECTION, &[0.1, 0.2, -0.3]);
         b.u8(t, DYN_SHADOW_ENABLED, 0);
@@ -469,9 +469,9 @@ mod tests {
     /// A GFF4 whose top struct has no model list shall be refused, and so shall bytes cut short.
     #[test]
     fn what_is_no_room_is_refused() {
-        let mut b = Gff4::new(*b"RML ");
+        let mut b = Gff4::new(*b"RML ", *b"V1.0");
         let top = b.template(*b"ROOM", &[(POSITION, VECTOR3, 0)]);
-        b.add(top);
+        b.add_unset(top);
         assert!(read(&b.bytes()).is_err());
         assert!(read(&room()[..30]).is_err());
     }

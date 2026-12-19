@@ -500,7 +500,7 @@ fn seed_achievements(ui: &mut Interface, install: &paragon_assets::Index, own: &
         );
         return;
     }
-    let Some(profile) = paragon_assets::Profile::read_player() else {
+    let Some(profile) = paragon_assets::player_profile::read_player() else {
         return;
     };
     ui.achievement_names.extend(profile.unlocked.iter().cloned());

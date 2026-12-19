@@ -12,6 +12,8 @@
 //! DAOLib does not (an archive's entry of no bytes is passed over, `ResourceSource::Find` 0x004E6880): counted, not
 //! failed.
 
+mod common;
+
 use paragon_assets::Index;
 use paragon_formats::erf::{Directory, HEADER_SIZE_V22, read_header};
 use paragon_formats::resources::{Index as Sources, Kind, Resource, Source};
@@ -19,12 +21,6 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-
-/// The install's folder; none where the game is not installed.
-fn game() -> Option<PathBuf> {
-    let game = paragon_assets::game_install();
-    game.join("bin_ship").exists().then_some(game)
-}
 
 /// Where a file's bytes are: a file of its own, or an entry's place in an archive.
 enum Place {
@@ -255,7 +251,7 @@ fn read(place: &Place) -> std::io::Result<Vec<u8>> {
 /// Compares the names `chosen` keeps of DAOLib's index: for each that the core or the campaign has, the bytes this
 /// crate's index and reader give against the bytes DAOLib reads.
 fn compare(sample: &str, chosen: impl Fn(usize, &str) -> bool) {
-    let Some(game) = game() else { return };
+    let Some(game) = common::open::<PathBuf>() else { return };
     if paragon_assets::campaign() != "Single Player" {
         return;
     }

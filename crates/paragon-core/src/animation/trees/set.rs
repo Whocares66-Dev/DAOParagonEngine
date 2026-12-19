@@ -107,18 +107,17 @@ impl TreeSet {
 
     fn restamp(&mut self) {
         // FNV-1a over each name's lower-cased bytes, override flag, and a separator.
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut hasher = paragon_formats::hash::Fnv1a64::new();
         for entry in self.entries.iter() {
-            for byte in entry
-                .name
-                .bytes()
-                .map(|b| b.to_ascii_lowercase())
-                .chain([u8::from(entry.is_override_tree), 0])
-            {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
+            hasher.update_iter(
+                entry
+                    .name
+                    .bytes()
+                    .map(|b| b.to_ascii_lowercase())
+                    .chain([u8::from(entry.is_override_tree), 0]),
+            );
         }
-        self.stamp = hash;
+        self.stamp = hasher.finish();
     }
 
     /// The entries to change, this copy's own.

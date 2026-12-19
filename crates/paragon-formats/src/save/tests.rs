@@ -265,7 +265,7 @@ fn area(mut fields: Vec<(u32, V)>) -> area::SavedArea {
 
 /// A save whose hero's struct has these fields.
 fn hero(fields: Vec<(u32, V)>) -> creature::SavedCreature {
-    let player = n(*b"PLYR", vec![(l::PLAYER_CHAR, V::Child(n(*b"CRP1", fields)))]);
+    let player = n(*b"PLYR", vec![(l::PLAYER_CHAR_CHAR, V::Child(n(*b"CRP1", fields)))]);
     save(vec![(l::PLAYERCHAR, V::Child(player))]).hero.expect("a hero")
 }
 
@@ -337,11 +337,11 @@ fn a_creatures_absent_field_is_none_and_a_present_zero_is_some() {
 #[test]
 fn a_creatures_unset_field_is_none_where_its_loader_asks() {
     let c = hero(vec![
-        (l::IMPORTANCE, V::Unset(Type::S32)),
-        (l::ROAM_RADIUS, V::Unset(Type::F32)),
-        (l::POOL_NAME, V::Unset(Type::String)),
-        (l::NO_PERM_DEATH, V::Unset(Type::U8)),
-        (l::TIME_SINCE_DEATH, V::S32(1500)),
+        (l::OBJECT_IMPORTANCE, V::Unset(Type::S32)),
+        (l::CREATURE_ROAM_RADIUS, V::Unset(Type::F32)),
+        (l::CREATURE_POOL_NAME, V::Unset(Type::String)),
+        (l::CREATURE_NO_PERM_DEATH, V::Unset(Type::U8)),
+        (l::CREATURE_TIME_SINCE_DEATH, V::S32(1500)),
         (l::BODYBAG_ID, V::Unset(Type::U32)),
     ]);
     assert_eq!(
@@ -366,7 +366,7 @@ fn the_looping_animation_is_read_for_the_hero_the_pool_and_an_area() {
     let looping = |row| vec![(l::OBJECT_LOOPING_ANIMATION, V::U32(row))];
     assert_eq!(hero(looping(SITTING)).looping_animation, Some(SITTING), "the hero");
     let pool = party(vec![(
-        l::POOL_MEMBERS,
+        l::PARTY_POOL_MEMBERS,
         V::Structs(vec![n(*b"CRL1", looping(PAUSE)), n(*b"CRL1", looping(SITTING))]),
     )]);
     assert_eq!(
@@ -407,17 +407,17 @@ fn the_stats_and_quick_bars_are_read_and_their_absence_kept() {
                 V::Structs(vec![n(
                     *b"DPLT",
                     vec![
-                        (l::STAT_INDEX, V::U16(1)),
-                        (l::STAT_BASE, V::F32(100.0)),
-                        (l::STAT_CURRENT, V::F32(40.0)),
+                        (l::STAT_PROPERTY_INDEX, V::U16(1)),
+                        (l::STAT_PROPERTY_BASE, V::F32(100.0)),
+                        (l::STAT_PROPERTY_CURRENT, V::F32(40.0)),
                     ],
                 )]),
             ),
             (
-                l::QUICKSLOTS_2,
+                l::QUICKSLOTS2,
                 V::Structs(vec![n(
                     *b"CQS1",
-                    vec![(l::QS_ABILITY, V::U32(200)), (l::QS_NUMBER, V::S8(3))],
+                    vec![(l::QUICKSLOT_ABILITY, V::U32(200)), (l::QUICKSLOT_NUMBER, V::S8(3))],
                 )]),
             ),
             (l::AUTO_LEVEL_UP, V::S8(2)),
@@ -454,7 +454,7 @@ fn tactics_are_read_only_where_the_creature_has_a_table() {
                 (l::TACTICS_ENABLED, V::U8(1)),
                 (
                     l::TACTICS_LIST,
-                    V::Structs(vec![n(*b"PTE1", vec![(l::TE_COMMAND, V::S32(5))])]),
+                    V::Structs(vec![n(*b"PTE1", vec![(l::TACTIC_ENTRY_COMMAND, V::S32(5))])]),
                 ),
             ],
         )
@@ -481,9 +481,17 @@ fn tactics_are_read_only_where_the_creature_has_a_table() {
 /// variable.
 #[test]
 fn variables_are_typed_by_their_template() {
-    let var = |label: &[u8; 4], name, value| n(*label, vec![(l::VAR_NAME, V::Str(name)), (l::VAR_VALUE, value)]);
+    let var = |label: &[u8; 4], name, value| {
+        n(
+            *label,
+            vec![
+                (l::SCRIPT_VAR_TABLE_NAME, V::Str(name)),
+                (l::SCRIPT_VAR_TABLE_VALUE, value),
+            ],
+        )
+    };
     let c = hero(vec![(
-        l::VARIABLES,
+        l::SCRIPT_VAR_TABLE,
         V::Structs(vec![
             var(b"SVI1", "i", V::S32(-4)),
             var(b"SVF1", "f", V::F32(0.5)),
@@ -514,9 +522,9 @@ fn an_items_lists_need_its_ability_and_its_stack_and_material_are_raw() {
         (l::ITEM_ABILITY_ID, V::S32(0)),
         (l::ITEM_PROPERTIES, V::U32s(vec![3, 4])),
         (l::ITEM_STACK_SIZE, V::S32(0)),
-        (l::ITEM_MATERIAL, V::S32(0)),
+        (l::ITEM_MATERIAL_TYPE, V::S32(0)),
         (l::ITEM_INFINITE, V::Unset(Type::U8)),
-        (l::ITEM_HERALDRY, V::U8(26)),
+        (l::LABEL_16237, V::U8(26)),
     ]);
     assert_eq!((with.ability, with.properties.as_slice()), (Some(0), &[3, 4][..]));
     assert_eq!(
@@ -527,7 +535,7 @@ fn an_items_lists_need_its_ability_and_its_stack_and_material_are_raw() {
     let empty = item(vec![
         (l::ITEM_ABILITY_ID, V::S32(0)),
         (l::ITEM_PROPERTIES, V::NullList),
-        (l::ITEM_POWERS, V::NullList),
+        (l::ITEM_PROPERTY_POWERS, V::NullList),
     ]);
     assert!(empty.has_property_lists && empty.properties.is_empty() && empty.powers.is_empty());
     let without = item(vec![(l::ITEM_PROPERTIES, V::U32s(vec![3, 4]))]);
@@ -540,11 +548,11 @@ fn an_items_lists_need_its_ability_and_its_stack_and_material_are_raw() {
 #[test]
 fn the_partys_flags_and_defaults_are_the_loaders() {
     let p = party(vec![
-        (l::HOLD_POSITIONS, V::U8(1)),
-        (l::QUICKBAR_LOCKED, V::U8(2)),
-        (l::RUN_IN_DRIVE_MODE, V::Unset(Type::U8)),
-        (l::BACKPACK_SORT, V::Unset(Type::U8)),
-        (l::QBAR_EXPANSION, V::F32(12.0)),
+        (l::PARTY_HOLD_POSITIONS, V::U8(1)),
+        (l::PARTY_QUICKBAR_LOCKED, V::U8(2)),
+        (l::PARTY_RUN_IN_DRIVE_MODE, V::Unset(Type::U8)),
+        (l::PARTY_BACKPACK_SORT, V::Unset(Type::U8)),
+        (l::QBAR_EXPANSION_VALUE, V::F32(12.0)),
     ]);
     assert_eq!(
         (p.hold_positions, p.quickbar_locked, p.auto_level_default),
@@ -565,12 +573,15 @@ fn the_partys_flags_and_defaults_are_the_loaders() {
 #[test]
 fn an_approvals_description_needs_a_set_field() {
     let approval = |id: i32, desc: Option<V>| {
-        let mut fields = vec![(l::APPROVAL_ID, V::S32(id)), (l::APPROVAL_LEVEL, V::S32(id * 10))];
-        fields.extend(desc.map(|d| (l::APPROVAL_DESC, d)));
+        let mut fields = vec![
+            (l::PARTY_APPROVAL_ID, V::S32(id)),
+            (l::PARTY_APPROVAL_LEVEL, V::S32(id * 10)),
+        ];
+        fields.extend(desc.map(|d| (l::PARTY_APPROVAL_DESC, d)));
         n(*b"APRV", fields)
     };
     let p = party(vec![(
-        l::APPROVALS,
+        l::PARTY_APPROVAL_LIST,
         V::Structs(vec![
             approval(1, Some(V::Tlk(555, None))),
             approval(2, Some(V::Unset(Type::TlkString))),
@@ -610,13 +621,19 @@ fn a_waypoints_map_note_needs_its_flag_and_falls_back_to_its_string() {
     let a = area(vec![(
         l::AREA_WAYPOINTS,
         V::Structs(vec![
-            waypoint(vec![(l::WP_MAP_NOTE, V::U8(0)), (l::WP_ENABLED, V::U8(1))]),
             waypoint(vec![
-                (l::WP_MAP_NOTE, V::U8(1)),
-                (l::WP_LOC_TEXT, V::Unset(Type::TlkString)),
-                (l::WP_TEXT, V::Str("camp")),
+                (l::WAYPOINT_MAP_NOTE, V::U8(0)),
+                (l::WAYPOINT_MAP_NOTE_ENABLED, V::U8(1)),
             ]),
-            waypoint(vec![(l::WP_MAP_NOTE, V::U8(1)), (l::WP_LOC_TEXT, V::Tlk(42, None))]),
+            waypoint(vec![
+                (l::WAYPOINT_MAP_NOTE, V::U8(1)),
+                (l::WAYPOINT_MAP_NOTE_LOC_TEXT, V::Unset(Type::TlkString)),
+                (l::WAYPOINT_MAP_NOTE_TEXT, V::Str("camp")),
+            ]),
+            waypoint(vec![
+                (l::WAYPOINT_MAP_NOTE, V::U8(1)),
+                (l::WAYPOINT_MAP_NOTE_LOC_TEXT, V::Tlk(42, None)),
+            ]),
         ]),
     )]);
     assert!(a.waypoints[0].map_note.is_none());
@@ -637,18 +654,18 @@ fn a_waypoints_map_note_keeps_the_text_of_its_fields_own() {
         l::AREA_WAYPOINTS,
         V::Structs(vec![
             waypoint(vec![
-                (l::WP_MAP_NOTE, V::U8(1)),
-                (l::WP_LOC_TEXT, V::Tlk(42, Some("Old Camp"))),
-                (l::WP_TEXT, V::Str("passed over")),
+                (l::WAYPOINT_MAP_NOTE, V::U8(1)),
+                (l::WAYPOINT_MAP_NOTE_LOC_TEXT, V::Tlk(42, Some("Old Camp"))),
+                (l::WAYPOINT_MAP_NOTE_TEXT, V::Str("passed over")),
             ]),
             waypoint(vec![
-                (l::WP_MAP_NOTE, V::U8(1)),
-                (l::WP_LOC_TEXT, V::Tlk(NO_STRREF, Some("Cave"))),
+                (l::WAYPOINT_MAP_NOTE, V::U8(1)),
+                (l::WAYPOINT_MAP_NOTE_LOC_TEXT, V::Tlk(NO_STRREF, Some("Cave"))),
             ]),
             waypoint(vec![
-                (l::WP_MAP_NOTE, V::U8(1)),
-                (l::WP_LOC_TEXT, V::Tlk(42, None)),
-                (l::WP_TEXT, V::Str("passed over")),
+                (l::WAYPOINT_MAP_NOTE, V::U8(1)),
+                (l::WAYPOINT_MAP_NOTE_LOC_TEXT, V::Tlk(42, None)),
+                (l::WAYPOINT_MAP_NOTE_TEXT, V::Str("passed over")),
             ]),
         ]),
     )]);
@@ -674,17 +691,20 @@ fn the_journal_keeps_the_text_of_its_strings_own() {
         *b"JRNL",
         vec![
             (
-                l::J_ACTIVE,
+                l::JOURNAL_ACTIVE_LIST,
                 V::Structs(vec![
                     quest(vec![
-                        (l::J_RESREF, V::Str("plot_a")),
-                        (l::Q_TITLE, V::Tlk(NO_STRREF, Some("plot_a"))),
-                        (l::Q_TEXT, V::Tlk(200, Some("Find the cave"))),
+                        (l::JOURNAL_RES_REF, V::Str("plot_a")),
+                        (l::JOURNAL_TITLE, V::Tlk(NO_STRREF, Some("plot_a"))),
+                        (l::JOURNAL_TEXT, V::Tlk(200, Some("Find the cave"))),
                     ]),
-                    quest(vec![(l::J_RESREF, V::Str("plot_b")), (l::Q_TITLE, V::Tlk(100, None))]),
+                    quest(vec![
+                        (l::JOURNAL_RES_REF, V::Str("plot_b")),
+                        (l::JOURNAL_TITLE, V::Tlk(100, None)),
+                    ]),
                 ]),
             ),
-            (l::J_STORY_TEXT, V::Tlk(300, Some("So it began"))),
+            (l::JOURNAL_STORY_TEXT, V::Tlk(300, Some("So it began"))),
         ],
     );
     let campaign = n(*b"CAMP", vec![(l::JOURNAL, V::Child(journal))]);
@@ -714,8 +734,8 @@ fn sound_position_and_activity_come_from_the_sound_fields() {
         *b"SND1",
         vec![
             (l::POSITION, V::Vec3([7.0, 8.0, 9.0])),
-            (l::SOUND_X, V::F32(3.0)),
-            (l::SOUND_OW, V::F32(0.8)),
+            (l::SOUND_X_POSITION, V::F32(3.0)),
+            (l::SOUND_W_ORIENTATION, V::F32(0.8)),
             (l::SOUND_ACTIVE, V::S32(1)),
         ],
     );
@@ -743,8 +763,8 @@ fn sound_tag_and_orientation_use_the_sound_fields_even_when_empty() {
 /// CCAreaOfEffectObject::ReadFields (0x007E5060) uses the loaded ability ID as the default flags.
 #[test]
 fn absent_area_of_effect_flags_take_the_ability() {
-    let aoe = n(*b"AOE1", vec![(l::AOE_ABILITY, V::S32(17))]);
-    let a = area(vec![(l::AREA_AOES, V::Structs(vec![aoe]))]);
+    let aoe = n(*b"AOE1", vec![(l::AOE_ABILITY_ID, V::S32(17))]);
+    let a = area(vec![(l::AREA_AO_ES, V::Structs(vec![aoe]))]);
     assert_eq!(
         (a.aoe_objects[0].flags, a.aoe_objects[0].flags_loaded()),
         (None, Some(17))
@@ -761,9 +781,12 @@ fn a_triggers_class_outline_and_music_are_read() {
             n(
                 *b"TRAM",
                 vec![
-                    (l::TRIG_TYPE, V::S32(5)),
-                    (l::TRIG_GEOMETRY, V::Vec3s(vec![[1.0, 2.0, 0.0], [3.0, 4.0, 0.0]])),
-                    (l::TRIG_MUSIC_ENTER, V::S32(2)),
+                    (l::AREA_TRIGGER_TYPE, V::S32(5)),
+                    (
+                        l::AREA_TRIGGER_GEOMETRY,
+                        V::Vec3s(vec![[1.0, 2.0, 0.0], [3.0, 4.0, 0.0]]),
+                    ),
+                    (l::AREA_TRIGGER_MUSIC_VOLUME_ENTER_STATE, V::S32(2)),
                 ],
             ),
             n(*b"TRGR", vec![]),
@@ -785,12 +808,15 @@ fn an_effects_priority_and_flags_follow_its_loader() {
     let c = hero(vec![(
         l::EFFECT_LIST,
         V::Structs(vec![
-            effect(vec![(l::EFF_PRIORITY, V::S32(5)), (l::EFF_DURATION_TYPE, V::S32(6))]),
             effect(vec![
-                (l::EFF_DURATION_TYPE, V::S32(6)),
-                (l::EFF_FLAGS, V::Unset(Type::S32)),
+                (l::EFFECT_PRIORITY, V::S32(5)),
+                (l::EFFECT_DURATION_TYPE, V::S32(6)),
             ]),
-            effect(vec![(l::EFF_FLAGS, V::S32(3))]),
+            effect(vec![
+                (l::EFFECT_DURATION_TYPE, V::S32(6)),
+                (l::EFFECT_FLAGS, V::Unset(Type::S32)),
+            ]),
+            effect(vec![(l::EFFECT_FLAGS, V::S32(3))]),
         ]),
     )]);
     let priorities: Vec<_> = c.effects.iter().map(effect::SavedEffect::priority).collect();
@@ -812,7 +838,10 @@ fn the_game_state_gives_the_clock_the_counter_and_the_queue() {
     };
     let script = n(
         *b"SCE1",
-        vec![(l::SE_SCRIPT_NAME, V::Str("gen00pt_x")), (l::SE_TYPE, V::S32(1001))],
+        vec![
+            (l::SCRIPT_EVENT_SCRIPT_NAME, V::Str("gen00pt_x")),
+            (l::SCRIPT_EVENT_TYPE, V::S32(1001)),
+        ],
     );
     let state = n(
         *b"GMST",
@@ -822,7 +851,7 @@ fn the_game_state_gives_the_clock_the_counter_and_the_queue() {
                 l::WORLD_TIMER,
                 V::Child(n(
                     *b"WTMR",
-                    vec![(l::WORLD_DAY, V::S32(3)), (l::WORLD_TIME, V::S32(5000))],
+                    vec![(l::WORLD_TIMER_DAY, V::S32(3)), (l::WORLD_TIMER_TIME, V::S32(5000))],
                 )),
             ),
             (
@@ -860,9 +889,18 @@ fn the_version_is_minus_one_where_absent_and_supported_from_build_8183() {
     let version = |fields| save(vec![(l::VERSION, V::Child(n(*b"VERS", fields)))]).version;
     let none = version(vec![]);
     assert_eq!((none.build, none.save_version, none.supported()), (-1, -1, false));
-    let good = version(vec![(l::BUILD_NUMBER, V::S32(8183)), (l::SAVE_VERSION, V::S32(0))]);
+    let good = version(vec![
+        (l::BUILD_NUMBER, V::S32(8183)),
+        (l::SAVE_VERSION_INTERNAL, V::S32(0)),
+    ]);
     assert!(good.supported());
-    assert!(!version(vec![(l::BUILD_NUMBER, V::S32(8182)), (l::SAVE_VERSION, V::S32(1))]).supported());
+    assert!(
+        !version(vec![
+            (l::BUILD_NUMBER, V::S32(8182)),
+            (l::SAVE_VERSION_INTERNAL, V::S32(1))
+        ])
+        .supported()
+    );
 }
 
 /// The add-ins shall be a list of structs, each a uid and ten names, or in an older save a list of strings, each
@@ -870,12 +908,12 @@ fn the_version_is_minus_one_where_absent_and_supported_from_build_8183() {
 #[test]
 fn add_ins_are_structs_or_an_older_list_of_strings() {
     let s = save(vec![(
-        l::ADD_INS_LIST,
+        l::ADDINS_LIST,
         V::Structs(vec![n(
             *b"ADIN",
             vec![
-                (l::ADD_IN_UID, V::Str("DAO_PRC_X")),
-                (l::ADD_IN_FIRST_NAME + 1, V::Str("French")),
+                (l::STRUCT_SAVEGAME_ADDIN_UID, V::Str("DAO_PRC_X")),
+                (l::STRUCT_SAVEGAME_ADDIN_ENUS + 1, V::Str("French")),
             ],
         )]),
     )]);
@@ -888,7 +926,7 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
         (s_add_ins[0].names[0].as_str(), s_add_ins[0].names[1].as_str()),
         ("", "French")
     );
-    let older = save(vec![(l::ADD_INS_LIST, V::Strs(vec!["DAO_PRC_Y"]))]);
+    let older = save(vec![(l::ADDINS_LIST, V::Strs(vec!["DAO_PRC_Y"]))]);
     let older_add_ins = older.add_ins.as_deref().expect("field 16006 present");
     assert_eq!(older_add_ins[0].uid, "DAO_PRC_Y");
     assert_eq!(older_add_ins[0].names, vec!["DAO_PRC_Y".to_owned(); 10]);
@@ -902,15 +940,18 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
 #[test]
 fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
     let player = |fields| save(vec![(l::PLAYERCHAR, V::Child(n(*b"PLYR", fields)))]);
-    let no_zoom = player(vec![(l::MAP_LEGEND, V::U8(1)), (l::TIME_PLAYED, V::Unset(Type::S32))]);
+    let no_zoom = player(vec![
+        (l::PLAYER_MAP_LEGEND, V::U8(1)),
+        (l::PLAYER_TIME_PLAYED, V::Unset(Type::S32)),
+    ]);
     assert_eq!(
         (no_zoom.map_zoom, no_zoom.map_legend, no_zoom.seconds_played),
         (None, None, 0)
     );
     let zoom = player(vec![
-        (l::MAP_ZOOM, V::F32(2.0)),
-        (l::MAP_LEGEND, V::U8(1)),
-        (l::TIME_PLAYED, V::S32(60)),
+        (l::PLAYER_MAP_ZOOM, V::F32(2.0)),
+        (l::PLAYER_MAP_LEGEND, V::U8(1)),
+        (l::PLAYER_TIME_PLAYED, V::S32(60)),
     ]);
     assert_eq!(
         (zoom.map_zoom, zoom.map_legend, zoom.seconds_played),
@@ -920,7 +961,10 @@ fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
     let pool = |group, last| {
         n(
             *b"WDBE",
-            vec![(l::WD_GROUP, V::U32(group)), (l::WD_LAST_ID, V::U32(last))],
+            vec![
+                (l::WORLD_DBI_DGROUP, V::U32(group)),
+                (l::WORLD_DB_LAST_ID, V::U32(last)),
+            ],
         )
     };
     let pools = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(0, 500), pool(1, 500)]))]);
@@ -950,26 +994,29 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
     let quest = n(
         *b"QEST",
         vec![
-            (l::J_RESREF, V::Str("plot_a")),
-            (l::Q_TITLE, V::Tlk(100, None)),
-            (l::Q_OFFER, V::Unset(Type::String)),
-            (l::Q_AREA_TAG, V::Str("")),
+            (l::JOURNAL_RES_REF, V::Str("plot_a")),
+            (l::JOURNAL_TITLE, V::Tlk(100, None)),
+            (l::JOURNAL_OFFER_ID, V::Unset(Type::String)),
+            (l::JOURNAL_AREA_TAG, V::Str("")),
         ],
     );
     let journal = n(
         *b"JRNL",
         vec![
-            (l::J_ACTIVE, V::Structs(vec![quest])),
-            (l::J_RESREF, V::Str("plot_a")),
+            (l::JOURNAL_ACTIVE_LIST, V::Structs(vec![quest])),
+            (l::JOURNAL_RES_REF, V::Str("plot_a")),
             (
-                l::J_CONVERSATIONS,
+                l::JOURNAL_CONVERSATION_LIST,
                 V::Structs(vec![n(
                     *b"CONV",
                     vec![(
-                        l::CONV_LINES,
+                        l::JOURNAL_CONVERSATION_LINE_LIST,
                         V::Structs(vec![n(
                             *b"CLIN",
-                            vec![(l::CL_TEXT, V::U32(9)), (l::CL_REPLY, V::U8(1))],
+                            vec![
+                                (l::JOURNAL_CONVERSATION_LINE_TEXT, V::U32(9)),
+                                (l::JOURNAL_CONVERSATION_LINE_REPLY, V::U8(1)),
+                            ],
                         )]),
                     )],
                 )]),
@@ -980,24 +1027,24 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
         n(
             *b"PIN ",
             vec![
-                (l::WM_PIN_TAG, V::Str(tag)),
-                (l::WM_PIN_STATE, V::S8(state)),
-                (l::WM_PIN_RECENT, V::S8(recent)),
+                (l::WORLDMAP_MAP_PIN_TAG, V::Str(tag)),
+                (l::WORLDMAP_MAP_PIN_STATE, V::S8(state)),
+                (l::WORLDMAP_MAP_PIN_RECENTLY_ACTIVATED, V::S8(recent)),
             ],
         )
     };
     let world = n(
         *b"WRLD",
         vec![
-            (l::WM_PRIMARY, V::Str("wm_fereldan")),
+            (l::WORLDMAP_PRIMARY_MAP, V::Str("wm_fereldan")),
             (
-                l::WM_MAPS,
+                l::WORLDMAP_MAP_LIST,
                 V::Structs(vec![n(
                     *b"MAPO",
                     vec![
-                        (l::WM_TAG, V::Str("wm_fereldan")),
+                        (l::WORLDMAP_MAP_TAG, V::Str("wm_fereldan")),
                         (
-                            l::WM_PINS,
+                            l::WORLDMAP_MAP_PIN_LIST,
                             V::Structs(vec![pin("lothering", 2, 1), pin("redcliffe", 1, 0)]),
                         ),
                     ],
@@ -1008,8 +1055,8 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
     let campaign = n(
         *b"MODU",
         vec![
-            (l::ENTRY_AREA, V::Str("lot100ar")),
-            (l::TIME_BEFORE_DECAY, V::Unset(Type::S32)),
+            (l::CAMPAIGN_CIF_ENTRY_AREA, V::Str("lot100ar")),
+            (l::CREATURE_TIME_BEFORE_DECAY, V::Unset(Type::S32)),
             (
                 l::GROUP_LIST,
                 V::Structs(vec![n(
@@ -1091,7 +1138,10 @@ fn a_list_or_child_past_the_end_reads_as_nothing() {
                     l::AREA_LIST,
                     V::Structs(vec![n(*b"ARE1", vec![(l::TAG, V::Str("ar"))])]),
                 ),
-                (l::CAMPAIGN, V::Child(n(*b"MODU", vec![(l::ENTRY_AREA, V::Str("ar"))]))),
+                (
+                    l::CAMPAIGN,
+                    V::Child(n(*b"MODU", vec![(l::CAMPAIGN_CIF_ENTRY_AREA, V::Str("ar"))])),
+                ),
             ],
         ),
     );
@@ -1112,7 +1162,7 @@ fn a_list_or_child_past_the_end_reads_as_nothing() {
 #[test]
 fn gme1_aoe_object_id_and_trtp_checks_read_from_save() {
     let gme = |extra: Vec<(u32, V)>| {
-        let mut fields = vec![(l::EFF_ID, V::U32(1)), (l::EFF_TYPE, V::S32(101))];
+        let mut fields = vec![(l::EFFECT_ID, V::U32(1)), (l::EFFECT_TYPE, V::S32(101))];
         fields.extend(extra);
         n(*b"GME1", fields)
     };
@@ -1130,28 +1180,28 @@ fn gme1_aoe_object_id_and_trtp_checks_read_from_save() {
                             l::EFFECT_LIST,
                             V::Structs(vec![
                                 gme(vec![]),
-                                gme(vec![(l::EFF_RESOURCE2, V::S32(-1))]),
-                                gme(vec![(l::EFF_RESOURCE2, V::S32(9001))]),
+                                gme(vec![(l::EFFECT_RESOURCE2, V::S32(-1))]),
+                                gme(vec![(l::EFFECT_RESOURCE2, V::S32(9001))]),
                             ]),
                         ),
                         (
                             l::AREA_TRIGGERS,
                             V::Structs(vec![
-                                n(*b"TRTP", vec![(l::TRIG_TYPE, V::S32(2))]),
+                                n(*b"TRTP", vec![(l::AREA_TRIGGER_TYPE, V::S32(2))]),
                                 n(
                                     *b"TRTP",
                                     vec![
-                                        (l::TRIG_TYPE, V::S32(2)),
-                                        (l::TRIG_DETECT_CHECK, V::S32(0)),
-                                        (l::TRIG_DISARM_CHECK, V::S32(0)),
+                                        (l::AREA_TRIGGER_TYPE, V::S32(2)),
+                                        (l::AREA_TRIGGER_DC_DETECT_CHECK, V::S32(0)),
+                                        (l::AREA_TRIGGER_DC_DISARM_CHECK, V::S32(0)),
                                     ],
                                 ),
                                 n(
                                     *b"TRTP",
                                     vec![
-                                        (l::TRIG_TYPE, V::S32(2)),
-                                        (l::TRIG_DETECT_CHECK, V::S32(35)),
-                                        (l::TRIG_DISARM_CHECK, V::S32(42)),
+                                        (l::AREA_TRIGGER_TYPE, V::S32(2)),
+                                        (l::AREA_TRIGGER_DC_DETECT_CHECK, V::S32(35)),
+                                        (l::AREA_TRIGGER_DC_DISARM_CHECK, V::S32(42)),
                                     ],
                                 ),
                             ]),
@@ -1183,21 +1233,24 @@ fn same_tag_pins_keep_their_own_history_when_rewritten() {
             *b"MAPL",
             vec![
                 (l::OBJECT_ID, V::U32(id)),
-                (l::WM_PIN_TAG, V::Str("camp")),
-                (l::WM_PIN_STATE, V::S8(2)),
-                (l::WM_PIN_LAST, V::S8(last)),
-                (l::WM_PIN_RECENT, V::S8(flash)),
-                (l::WM_PIN_PREVIOUS, V::S8(flash)),
-                (l::WM_PIN_NAME, V::Tlk(name, None)),
+                (l::WORLDMAP_MAP_PIN_TAG, V::Str("camp")),
+                (l::WORLDMAP_MAP_PIN_STATE, V::S8(2)),
+                (l::WORLDMAP_MAP_PIN_LAST_STATE, V::S8(last)),
+                (l::WORLDMAP_MAP_PIN_RECENTLY_ACTIVATED, V::S8(flash)),
+                (l::WORLDMAP_MAP_PIN_ACTIVATED_PREVIOUSLY, V::S8(flash)),
+                (l::WORLDMAP_MAP_PIN_NAME, V::Tlk(name, None)),
             ],
         )
     };
     let pins = vec![pin(101, 1, 1, 42), pin(102, 3, 0, 43)];
     let map = n(
         *b"MAPO",
-        vec![(l::WM_TAG, V::Str("map")), (l::WM_PINS, V::Structs(pins))],
+        vec![
+            (l::WORLDMAP_MAP_TAG, V::Str("map")),
+            (l::WORLDMAP_MAP_PIN_LIST, V::Structs(pins)),
+        ],
     );
-    let world = n(*b"WRLD", vec![(l::WM_MAPS, V::Structs(vec![map]))]);
+    let world = n(*b"WRLD", vec![(l::WORLDMAP_MAP_LIST, V::Structs(vec![map]))]);
     let original = save(vec![(
         l::CAMPAIGN,
         V::Child(n(*b"MODU", vec![(l::WORLDMAP, V::Child(world))])),
@@ -1211,16 +1264,16 @@ fn same_tag_pins_keep_their_own_history_when_rewritten() {
         .unwrap()
         .child(l::WORLDMAP)
         .unwrap();
-    let rows: Vec<_> = world.structs(l::WM_MAPS)[0]
-        .structs(l::WM_PINS)
+    let rows: Vec<_> = world.structs(l::WORLDMAP_MAP_LIST)[0]
+        .structs(l::WORLDMAP_MAP_PIN_LIST)
         .iter()
         .map(|p| {
             (
                 p.int(l::OBJECT_ID).unwrap(),
-                p.int(l::WM_PIN_LAST).unwrap(),
-                p.int(l::WM_PIN_RECENT).unwrap(),
-                p.int(l::WM_PIN_PREVIOUS).unwrap(),
-                p.tlk(l::WM_PIN_NAME).unwrap().strref,
+                p.int(l::WORLDMAP_MAP_PIN_LAST_STATE).unwrap(),
+                p.int(l::WORLDMAP_MAP_PIN_RECENTLY_ACTIVATED).unwrap(),
+                p.int(l::WORLDMAP_MAP_PIN_ACTIVATED_PREVIOUSLY).unwrap(),
+                p.tlk(l::WORLDMAP_MAP_PIN_NAME).unwrap().strref,
             )
         })
         .collect();

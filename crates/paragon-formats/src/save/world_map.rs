@@ -58,8 +58,8 @@ fn path(s: &Struct<'_>, label: u32) -> Vec<(f32, f32)> {
         .iter()
         .map(|p| {
             (
-                fields::float(p, l::WM_POS_X).unwrap_or(0.0),
-                fields::float(p, l::WM_POS_Y).unwrap_or(0.0),
+                fields::float(p, l::WORLDMAP_TRAVEL_POINT_POS_X).unwrap_or(0.0),
+                fields::float(p, l::WORLDMAP_TRAVEL_POINT_POS_Y).unwrap_or(0.0),
             )
         })
         .collect()
@@ -73,32 +73,32 @@ fn object_id(s: &Struct<'_>) -> Option<u32> {
 fn read_pin(p: &Struct<'_>) -> SavedPin {
     SavedPin {
         id: object_id(p),
-        tag: fields::text(p, l::WM_PIN_TAG).unwrap_or_default(),
-        status: fields::sbyte(p, l::WM_PIN_STATE).unwrap_or(0),
-        last_state: fields::sbyte(p, l::WM_PIN_LAST),
-        recently_activated: fields::sbyte(p, l::WM_PIN_RECENT) == Some(FLASH_ON),
-        activated_once: fields::sbyte(p, l::WM_PIN_PREVIOUS).map(|v| v != 0),
-        name: LocalisedString::of(p, l::WM_PIN_NAME)
+        tag: fields::text(p, l::WORLDMAP_MAP_PIN_TAG).unwrap_or_default(),
+        status: fields::sbyte(p, l::WORLDMAP_MAP_PIN_STATE).unwrap_or(0),
+        last_state: fields::sbyte(p, l::WORLDMAP_MAP_PIN_LAST_STATE),
+        recently_activated: fields::sbyte(p, l::WORLDMAP_MAP_PIN_RECENTLY_ACTIVATED) == Some(FLASH_ON),
+        activated_once: fields::sbyte(p, l::WORLDMAP_MAP_PIN_ACTIVATED_PREVIOUSLY).map(|v| v != 0),
+        name: LocalisedString::of(p, l::WORLDMAP_MAP_PIN_NAME)
             .filter(|name| name.strref != super::NO_STRREF || !name.text.is_empty()),
     }
 }
 
 pub(super) fn read(s: &Struct<'_>) -> SavedWorldMap {
     SavedWorldMap {
-        primary: fields::text(s, l::WM_PRIMARY).unwrap_or_default(),
-        secondary: fields::text(s, l::WM_SECONDARY).unwrap_or_default(),
-        gui_status: fields::int(s, l::WM_GUI).unwrap_or(0),
-        last_clicked_pin: fields::dword(s, l::WM_LAST_PIN).unwrap_or(0),
+        primary: fields::text(s, l::WORLDMAP_PRIMARY_MAP).unwrap_or_default(),
+        secondary: fields::text(s, l::WORLDMAP_SECONDARY_MAP).unwrap_or_default(),
+        gui_status: fields::int(s, l::WORLDMAP_GUI_STATUS).unwrap_or(0),
+        last_clicked_pin: fields::dword(s, l::WORLDMAP_LAST_PIN_CLICKED).unwrap_or(0),
         maps: s
-            .structs(l::WM_MAPS)
+            .structs(l::WORLDMAP_MAP_LIST)
             .iter()
             .map(|m| SavedMap {
                 id: object_id(m),
-                tag: fields::text(m, l::WM_TAG).unwrap_or_default(),
-                pins: m.structs(l::WM_PINS).iter().map(read_pin).collect(),
-                player_area: fields::text(m, l::WM_PLAYER_LOC).unwrap_or_default(),
-                before: path(m, l::WM_PATH_BEFORE),
-                after: path(m, l::WM_PATH_AFTER),
+                tag: fields::text(m, l::WORLDMAP_MAP_TAG).unwrap_or_default(),
+                pins: m.structs(l::WORLDMAP_MAP_PIN_LIST).iter().map(read_pin).collect(),
+                player_area: fields::text(m, l::WORLDMAP_MAP_PLAYER_LOC).unwrap_or_default(),
+                before: path(m, l::WORLDMAP_MAP_TRAVEL_PATH_BEFORE),
+                after: path(m, l::WORLDMAP_MAP_TRAVEL_PATH_AFTER),
             })
             .collect(),
     }

@@ -107,15 +107,7 @@ fn merged_rows(merged: &m2da::Merged) -> Vec<i32> {
 
 fn merged_row(merged: &m2da::Merged, table: impl std::fmt::Display, id: i32) -> Result<Row> {
     let at = merged_row_index(merged, &table, id)?;
-    let Some(first) = merged.parts().first() else {
-        return Ok(Row(Vec::new()));
-    };
-    Ok(Row(first
-        .columns()
-        .iter()
-        .enumerate()
-        .filter_map(|(c, column)| Some((column.hash, Cell::from(merged.cell(at, c)?))))
-        .collect()))
+    Ok(Row::of_merged(merged, at))
 }
 
 /// The install's data tables, read through paragon-formats and kept on the install. A cell is a [`Cell`]; a read that

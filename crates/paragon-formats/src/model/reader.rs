@@ -283,9 +283,9 @@ pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
 #[cfg(test)]
 mod reader_tests {
     use super::*;
+    use crate::gff4::test_file::{GENERIC_REFS, Gff4, STRING, U32};
     use crate::gff4::{GENERIC, LIST};
     use crate::gff4_writer::{FieldSpec, Writer};
-    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U32};
 
     #[test]
     fn multi_mesh_model_resolves_mesh_name_list_and_node_mesh_names() {
@@ -339,7 +339,7 @@ mod reader_tests {
     /// to go to, and every other export stays with its node (a `spla` child's with the emitter).
     #[test]
     fn exports_are_filed_by_variable_type() {
-        let mut g = Gff::new(*b"MMH ");
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
         let root_t = g.template(
             *b"mdlh",
             &[
@@ -373,7 +373,7 @@ mod reader_tests {
         g.u32(splat_xprt, EXPORT_CONTROLLER_INDEX, 1);
 
         let spla = g.add(spla_t);
-        g.generic_refs(spla, CHILDREN, &[splat_xprt]);
+        g.generic_structs(spla, CHILDREN, &[splat_xprt]);
 
         let mut typed = |name: &str, variable_type: u32| {
             let xprt = g.add(xprt_t);
@@ -391,7 +391,7 @@ mod reader_tests {
 
         let emit = g.add(nemt_t);
         g.string(emit, MMH_NAME, "s_po_deca_f");
-        g.generic_refs(
+        g.generic_structs(
             emit,
             CHILDREN,
             &[
@@ -404,7 +404,7 @@ mod reader_tests {
             ],
         );
 
-        g.generic_refs(root, CHILDREN, &[root_xprt, root_birth_rate, root_gob, emit]);
+        g.generic_structs(root, CHILDREN, &[root_xprt, root_birth_rate, root_gob, emit]);
 
         let h = read(&g.bytes()).expect("model with root and spla exports");
         let filed = |exports: &[Export]| -> Vec<(String, u32)> {

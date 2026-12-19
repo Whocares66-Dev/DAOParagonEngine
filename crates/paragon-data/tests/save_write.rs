@@ -33,7 +33,7 @@ fn check_player_appearance(file: &paragon_formats::gff4::File<'_>, hero: &parago
         .unwrap()
         .child(l::PLAYERCHAR)
         .unwrap()
-        .child(l::PLAYER_CHAR)
+        .child(l::PLAYER_CHAR_CHAR)
         .unwrap();
     let morph = raw.list_bytes(l::PLAYER_MORPH, Type::U8).unwrap_or_default();
     assert!(hero.morph == morph, "player morph differs from the embedded bytes");
@@ -43,13 +43,13 @@ fn check_player_appearance(file: &paragon_formats::gff4::File<'_>, hero: &parago
 
     let p = hero.portrait.unwrap_or_default();
     let fields = [
-        (l::PORTRAIT_PITCH, p.pitch),
-        (l::PORTRAIT_YAW, p.yaw),
-        (l::PORTRAIT_TINT, p.tint),
-        (l::PORTRAIT_EXPRESSION, p.expression),
-        (l::PORTRAIT_DISTANCE, p.distance),
-        (l::PORTRAIT_POSITION_H, p.position_h),
-        (l::PORTRAIT_POSITION_V, p.position_v),
+        (l::PLAYER_PORTRAIT_PITCH, p.pitch),
+        (l::PLAYER_PORTRAIT_YAW, p.yaw),
+        (l::PLAYER_PORTRAIT_TINT, p.tint),
+        (l::PLAYER_PORTRAIT_EXPRESSION, p.expression),
+        (l::PLAYER_PORTRAIT_DISTANCE, p.distance),
+        (l::PLAYER_PORTRAIT_POSITION_H, p.position_h),
+        (l::PLAYER_PORTRAIT_POSITION_V, p.position_v),
     ];
     assert_eq!(
         hero.portrait.is_some(),

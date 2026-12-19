@@ -461,12 +461,12 @@ impl<'f> List<'f> {
 
 #[cfg(test)]
 mod generic_list_tests {
+    use super::super::test_file::{Gff4, U32};
     use super::*;
-    use crate::mesh::tests::{Gff, U32};
 
     #[test]
     fn generic_field_holding_a_list_reads_via_list_value_and_typed_helpers() {
-        let mut g = Gff::new(*b"TEST");
+        let mut g = Gff4::new(*b"TEST", *b"V0.1");
         // The top struct is of the first template at the start of the data ([`File::root`]).
         let root_t = g.template(*b"TOP ", &[(1, GENERIC, REFERENCE), (2, GENERIC, REFERENCE)]);
         let item_t = g.template(*b"ITEM", &[(10, U32, 0)]);
@@ -483,7 +483,7 @@ mod generic_list_tests {
         let holder = g.add(list_holder_t);
         let nums: Vec<u8> = [11u32, 22].iter().flat_map(|n| n.to_le_bytes()).collect();
         g.list(holder, 100, 2, &nums);
-        g.refs(holder, 101, &[i0, i1]);
+        g.structs(holder, 101, &[i0, i1]);
 
         let raw = g.bytes();
         let tmp = File::parse(&raw).expect("parse temp");

@@ -60,17 +60,17 @@ impl SavedEvent {
             kind: s.label().to_owned(),
             day: fields::int(s, l::EVENT_DAY).unwrap_or(0),
             time: fields::int(s, l::EVENT_TIME).unwrap_or(0),
-            caller: object(s, l::EVENT_CALLER),
-            target: object(s, l::EVENT_TARGET),
+            caller: object(s, l::EVENT_CALLER_ID),
+            target: object(s, l::EVENT_TARGET_ID),
             id: fields::int(s, l::EVENT_ID).unwrap_or(0),
             script: s.child(l::EVENT_SCRIPT).map(|e| SavedScriptEvent {
-                kind: fields::int(&e, l::SE_TYPE).unwrap_or(0),
-                creator: object(&e, l::SE_CREATOR),
-                target: object(&e, l::SE_TARGET),
-                script: fields::text(&e, l::SE_SCRIPT_NAME).unwrap_or_default(),
+                kind: fields::int(&e, l::SCRIPT_EVENT_TYPE).unwrap_or(0),
+                creator: object(&e, l::SCRIPT_EVENT_CREATOR),
+                target: object(&e, l::SCRIPT_EVENT_TARGET),
+                script: fields::text(&e, l::SCRIPT_EVENT_SCRIPT_NAME).unwrap_or_default(),
                 data: ScriptEventData {
-                    arrays: DataArrays::of(&e, l::SE_DATA),
-                    resources: e.strings(l::SE_RESOURCE_LIST),
+                    arrays: DataArrays::of(&e, l::SCRIPT_EVENT_DATA),
+                    resources: e.strings(l::SCRIPT_EVENT_RESOURCE_LIST),
                 },
             }),
         }
@@ -89,7 +89,7 @@ pub(super) fn read(s: &Struct<'_>) -> GameState {
     let timer = s.child(l::WORLD_TIMER);
     let clock = |label| timer.as_ref().and_then(|t| fields::int(t, label)).unwrap_or(0);
     GameState {
-        world_timer: (clock(l::WORLD_DAY), clock(l::WORLD_TIME)),
+        world_timer: (clock(l::WORLD_TIMER_DAY), clock(l::WORLD_TIMER_TIME)),
         next_effect_id: fields::unset_aware(s, l::EFFECT_STARTING_ID, fields::int),
         events: s
             .child(l::AI_MASTER)

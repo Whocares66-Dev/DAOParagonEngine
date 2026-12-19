@@ -23,7 +23,7 @@ pub struct SavedPlot {
 impl SavedPlot {
     fn read(s: &Struct<'_>) -> Self {
         let mut words = [0; 4];
-        for (word, label) in words.iter_mut().zip(l::PLOT_FLAGS_1..) {
+        for (word, label) in words.iter_mut().zip(l::PLOT_FLAGS1..) {
             *word = fields::dword(s, label).unwrap_or(0);
         }
         Self {
@@ -37,7 +37,7 @@ impl SavedPlot {
 /// writes them, 0x0075CE00).
 pub(super) fn plot_manager(s: &Struct<'_>) -> (Vec<SavedPlot>, Vec<String>) {
     let plots = s.map_structs(l::PLOT_LIST, SavedPlot::read);
-    (plots, s.strings(l::UNREAD_CODEX))
+    (plots, s.strings(l::JOURNAL_UNREAD_CODEX_LIST))
 }
 
 /// A journal entry (`QEST`).
@@ -70,20 +70,20 @@ pub struct SavedQuest {
 impl SavedQuest {
     fn read(s: &Struct<'_>) -> Self {
         let nonempty = |t: Option<String>| t.filter(|t| !t.is_empty());
-        let (title, title_string) = loc_string(s, l::Q_TITLE);
-        let (text, text_string) = loc_string(s, l::Q_TEXT);
+        let (title, title_string) = loc_string(s, l::JOURNAL_TITLE);
+        let (text, text_string) = loc_string(s, l::JOURNAL_TEXT);
         Self {
-            resref: fields::text(s, l::J_RESREF).unwrap_or_default(),
-            parent: fields::text(s, l::Q_PARENT).unwrap_or_default(),
-            group: fields::text(s, l::Q_GROUP).unwrap_or_default(),
-            completed: fields::flag(s, l::Q_COMPLETED).unwrap_or(false),
+            resref: fields::text(s, l::JOURNAL_RES_REF).unwrap_or_default(),
+            parent: fields::text(s, l::JOURNAL_PARENT_PLOT).unwrap_or_default(),
+            group: fields::text(s, l::JOURNAL_QUEST_GROUP).unwrap_or_default(),
+            completed: fields::flag(s, l::JOURNAL_QUEST_COMPLETED).unwrap_or(false),
             title,
             text,
             title_string,
             text_string,
-            updated: fields::flag(s, l::Q_UPDATED).unwrap_or(false),
-            area: nonempty(fields::text(s, l::Q_AREA_TAG)),
-            offer_id: nonempty(fields::unset_aware(s, l::Q_OFFER, fields::text)),
+            updated: fields::flag(s, l::JOURNAL_QUEST_UPDATED).unwrap_or(false),
+            area: nonempty(fields::text(s, l::JOURNAL_AREA_TAG)),
+            offer_id: nonempty(fields::unset_aware(s, l::JOURNAL_OFFER_ID, fields::text)),
         }
     }
 
@@ -128,31 +128,34 @@ pub(super) struct Journal {
 }
 
 pub(super) fn read(s: &Struct<'_>) -> Journal {
-    let (story_text, story_text_string) = loc_string(s, l::J_STORY_TEXT);
+    let (story_text, story_text_string) = loc_string(s, l::JOURNAL_STORY_TEXT);
     Journal {
-        active: SavedQuest::list(s, l::J_ACTIVE),
-        completed: SavedQuest::list(s, l::J_COMPLETE),
-        orphans: SavedQuest::list(s, l::J_ORPHANS),
-        marked: fields::text(s, l::J_RESREF).unwrap_or_default(),
+        active: SavedQuest::list(s, l::JOURNAL_ACTIVE_LIST),
+        completed: SavedQuest::list(s, l::JOURNAL_COMPLETE_LIST),
+        orphans: SavedQuest::list(s, l::JOURNAL_ORPHAN_LIST),
+        marked: fields::text(s, l::JOURNAL_RES_REF).unwrap_or_default(),
         story_text,
         story_text_string,
-        destinations: s.map_structs(l::J_PLOT_DESTINATIONS, |d| {
-            (fields::text(d, l::PD_TAG).unwrap_or_default(), d.strings(l::PD_GUIDS))
+        destinations: s.map_structs(l::JOURNAL_PLOT_DESTINATION_LIST, |d| {
+            (
+                fields::text(d, l::JOURNAL_PLOT_DESTINATION_TAG).unwrap_or_default(),
+                d.strings(l::JOURNAL_PLOT_DESTINATION_GUID_LIST),
+            )
         }),
-        conversations: s.map_structs(l::J_CONVERSATIONS, |c| {
-            c.map_structs(l::CONV_LINES, |line| {
+        conversations: s.map_structs(l::JOURNAL_CONVERSATION_LIST, |c| {
+            c.map_structs(l::JOURNAL_CONVERSATION_LINE_LIST, |line| {
                 [
-                    fields::dword(line, l::CL_SPEAKER).unwrap_or(0),
-                    fields::dword(line, l::CL_TEXT).unwrap_or(0),
-                    u32::from(fields::byte(line, l::CL_REPLY).unwrap_or(0)),
+                    fields::dword(line, l::JOURNAL_CONVERSATION_LINE_SPEAKER).unwrap_or(0),
+                    fields::dword(line, l::JOURNAL_CONVERSATION_LINE_TEXT).unwrap_or(0),
+                    u32::from(fields::byte(line, l::JOURNAL_CONVERSATION_LINE_REPLY).unwrap_or(0)),
                 ]
             })
         }),
-        groups: s.map_structs(l::J_GROUPS, |g| SavedJournalGroup {
-            resref: fields::text(g, l::JG_RESREF).unwrap_or_default(),
-            priority: fields::word(g, l::JG_PRIORITY).unwrap_or(0),
-            open_in_current: fields::flag(g, l::JG_CURRENT).unwrap_or(false),
-            open_in_completed: fields::flag(g, l::JG_COMPLETED).unwrap_or(false),
+        groups: s.map_structs(l::JOURNAL_GROUP_LIST, |g| SavedJournalGroup {
+            resref: fields::text(g, l::JOURNAL_GROUP_RES_REF).unwrap_or_default(),
+            priority: fields::word(g, l::JOURNAL_GROUP_PRIORITY).unwrap_or(0),
+            open_in_current: fields::flag(g, l::JOURNAL_GROUP_OPEN_IN_CURRENT).unwrap_or(false),
+            open_in_completed: fields::flag(g, l::JOURNAL_GROUP_OPEN_IN_COMPLETED).unwrap_or(false),
         }),
     }
 }

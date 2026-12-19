@@ -59,14 +59,19 @@ impl SavedSound {
             // 0x007C2BE0 sets the tag from the sound's own field whatever it holds, "" where it is none.
             tag: fields::text(s, l::SOUND_TAG).unwrap_or_default(),
             event: fields::text(s, l::SOUND_NAME).unwrap_or_default(),
-            position: [f(l::SOUND_X), f(l::SOUND_Y), f(l::SOUND_Z)],
-            orientation: [f(l::SOUND_OX), f(l::SOUND_OY), f(l::SOUND_OZ), f(l::SOUND_OW)],
+            position: [f(l::SOUND_X_POSITION), f(l::SOUND_Y_POSITION), f(l::SOUND_Z_POSITION)],
+            orientation: [
+                f(l::SOUND_X_ORIENTATION),
+                f(l::SOUND_Y_ORIENTATION),
+                f(l::SOUND_Z_ORIENTATION),
+                f(l::SOUND_W_ORIENTATION),
+            ],
             active: int(l::SOUND_ACTIVE) != 0,
             volume: f(l::SOUND_VOLUME),
             pitch: f(l::SOUND_PITCH),
             fade_in_ms: int(l::SOUND_FADE_IN),
             fade_out_ms: int(l::SOUND_FADE_OUT),
-            max_distance_mult: f(l::SOUND_MAX_DISTANCE),
+            max_distance_mult: f(l::SOUND_MAX_DISTANCE_MULT),
             cone_inside: f(l::SOUND_CONE_INSIDE),
             cone_outside: f(l::SOUND_CONE_OUTSIDE),
             cone_volume: f(l::SOUND_CONE_VOLUME),
@@ -118,7 +123,7 @@ impl SavedAoe {
             orientation: fields::quat(s, l::ORIENTATION),
             event_script: fields::text(s, l::OBJECT_EVENT_SCRIPT),
             tag: fields::text(s, l::OBJECT_TAG),
-            row: fields::int(s, l::AOE_ID),
+            row: fields::int(s, l::AOEID),
             shape: fields::byte(s, l::AOE_SHAPE),
             radius: fields::float(s, l::AOE_RADIUS),
             width: fields::float(s, l::AOE_WIDTH),
@@ -127,7 +132,7 @@ impl SavedAoe {
             duration_ms: fields::dword(s, l::AOE_DURATION),
             duration_type: fields::byte(s, l::AOE_DURATION_TYPE).map(i32::from),
             linked: fields::flag(s, l::AOE_LINKED),
-            ability: fields::int(s, l::AOE_ABILITY),
+            ability: fields::int(s, l::AOE_ABILITY_ID),
             flags: fields::int(s, l::AOE_FLAGS),
             stationary: fields::flag(s, l::AOE_STATIONARY),
         }
@@ -167,16 +172,16 @@ pub struct SavedWaypoint {
 
 impl SavedWaypoint {
     fn read(s: &Struct<'_>) -> Self {
-        let map_note = (fields::byte(s, l::WP_MAP_NOTE).unwrap_or(0) != 0).then(|| {
+        let map_note = (fields::byte(s, l::WAYPOINT_MAP_NOTE).unwrap_or(0) != 0).then(|| {
             // `CCWayPoint::Load` (0x007C4520): 16714's `LocString` whole where the field is present and not unset, its
             // string reference and its own text; else 16712's string as the note's own text.
-            let (text, text_string) = match fields::unset_aware(s, l::WP_LOC_TEXT, LocalisedString::of) {
+            let (text, text_string) = match fields::unset_aware(s, l::WAYPOINT_MAP_NOTE_LOC_TEXT, LocalisedString::of) {
                 Some(note) => (Some(note.strref), note.text),
-                None => (None, fields::text(s, l::WP_TEXT).unwrap_or_default()),
+                None => (None, fields::text(s, l::WAYPOINT_MAP_NOTE_TEXT).unwrap_or_default()),
             };
             SavedMapNote {
-                enabled: fields::flag(s, l::WP_ENABLED).unwrap_or(false),
-                kind: fields::dword(s, l::WP_TYPE).unwrap_or(0),
+                enabled: fields::flag(s, l::WAYPOINT_MAP_NOTE_ENABLED).unwrap_or(false),
+                kind: fields::dword(s, l::WAYPOINT_MAP_NOTE_TYPE).unwrap_or(0),
                 text,
                 text_string,
             }
@@ -221,14 +226,14 @@ impl SavedStore {
     fn read(s: &Struct<'_>) -> Self {
         Self {
             id: fields::dword(s, l::OBJECT_ID),
-            template: fields::text(s, l::TEMPLATE_RESREF),
+            template: fields::text(s, l::TEMPLATE_RES_REF),
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             event_script: fields::text(s, l::OBJECT_EVENT_SCRIPT),
             markup: fields::int(s, l::STORE_MARK_UP),
             markdown: fields::int(s, l::STORE_MARK_DOWN),
             gold: fields::int(s, l::STORE_GOLD),
-            max_buy_price: fields::int(s, l::STORE_MAX_BUY),
+            max_buy_price: fields::int(s, l::STORE_MAX_BUY_PRICE),
             will_not_buy: s.numbers(l::STORE_WILL_NOT_BUY),
             will_only_buy: s.numbers(l::STORE_WILL_ONLY_BUY),
             items: items(s, l::STORE_ITEM_LIST),
@@ -290,11 +295,11 @@ impl SavedArea {
             rooms_viewed: s.numbers(l::AREA_ROOMS_VIEWED),
             effects: effects(s),
             vars: variables::read(s),
-            aoe_objects: s.map_structs(l::AREA_AOES, SavedAoe::read),
+            aoe_objects: s.map_structs(l::AREA_AO_ES, SavedAoe::read),
             sound_objects: s.map_structs(l::AREA_SOUNDS, SavedSound::read),
             stores: s.map_structs(l::AREA_STORES, SavedStore::read),
             explored: fields::bytes(s, l::AREA_MAP),
-            min_creature_importance: fields::unset_aware(s, l::AREA_MIN_IMPORTANCE, fields::int),
+            min_creature_importance: fields::unset_aware(s, l::AREA_MIN_CREATURE_IMPORTANCE, fields::int),
             whole: true,
         }
     }

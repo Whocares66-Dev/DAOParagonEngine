@@ -7,6 +7,8 @@
 //! is named by its path, and nothing is re-exported here.
 //!
 //! - [`bytes`]: little-endian reads over a byte slice, each bounds-checked, with the error every reader returns.
+//! - [`crt`]: MSVC 2005 CRT integer parsers (`wcstol`, `wcstoul`) shared by the text and XML readers.
+//! - [`hash`]: 64-bit FNV-1a hashing for cache keys and arrangement stamps.
 //! - [`erf`]: the resource archive (`.erf`, and `.rim`, the same file): its header, its directory, an entry's bytes.
 //! - [`resources`]: which copy of a resource the game takes: the resource manager's sources, their order and its walk.
 //! - [`fev`]: an FMOD Designer event project (`.fev`): categories, groups, events with their layers, parameters and
@@ -58,6 +60,7 @@ pub mod character;
 pub mod clip;
 pub mod collision;
 pub mod conversation;
+pub mod crt;
 pub mod ctab;
 pub mod cutscene;
 pub mod dds;
@@ -72,6 +75,7 @@ pub mod gda;
 pub mod gff3;
 pub mod gff4;
 pub mod gff4_writer;
+pub mod hash;
 pub mod head_preset;
 pub mod ldf;
 pub mod level;

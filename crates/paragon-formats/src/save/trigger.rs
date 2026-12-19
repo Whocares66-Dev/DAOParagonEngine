@@ -74,31 +74,31 @@ impl SavedTrigger {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let (current_command, current_subactions) = action_queue(s);
         let music = SavedMusic {
-            enter_state: fields::int(s, l::TRIG_MUSIC_ENTER),
-            exit_state: fields::int(s, l::TRIG_MUSIC_EXIT),
-            enter_delay_s: fields::float(s, l::TRIG_MUSIC_ENTER_DELAY),
-            exit_delay_s: fields::float(s, l::TRIG_MUSIC_EXIT_DELAY),
+            enter_state: fields::int(s, l::AREA_TRIGGER_MUSIC_VOLUME_ENTER_STATE),
+            exit_state: fields::int(s, l::AREA_TRIGGER_MUSIC_VOLUME_EXIT_STATE),
+            enter_delay_s: fields::float(s, l::AREA_TRIGGER_MUSIC_VOLUME_ENTER_STATE_DELAY),
+            exit_delay_s: fields::float(s, l::AREA_TRIGGER_MUSIC_VOLUME_EXIT_STATE_DELAY),
         };
         Self {
             id: fields::dword(s, l::OBJECT_ID),
             kind: s.label().to_owned(),
-            template: fields::text(s, l::TEMPLATE_RESREF),
+            template: fields::text(s, l::TEMPLATE_RES_REF),
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             orientation: fields::quat(s, l::ORIENTATION),
             active: fields::flag(s, l::OBJECT_ACTIVE),
             event_script: fields::text(s, l::OBJECT_EVENT_SCRIPT),
-            geometry: fields::vectors(s, l::TRIG_GEOMETRY),
+            geometry: fields::vectors(s, l::AREA_TRIGGER_GEOMETRY),
             vars: variables::read(s),
             commands: commands(s),
             current_command,
             current_subactions,
-            reverb: fields::text(s, l::TRIG_REVERB),
-            sounds: s.structs(l::TRIG_SOUNDS).iter().map(SavedSound::read).collect(),
+            reverb: fields::text(s, l::AREA_TRIGGER_REVERB_PRESET),
+            sounds: s.structs(l::AREA_TRIGGER_SOUNDS).iter().map(SavedSound::read).collect(),
             music: (music != SavedMusic::default()).then_some(music),
-            trigger_type: fields::int(s, l::TRIG_TYPE),
-            detect_check: fields::int(s, l::TRIG_DETECT_CHECK),
-            disarm_check: fields::int(s, l::TRIG_DISARM_CHECK),
+            trigger_type: fields::int(s, l::AREA_TRIGGER_TYPE),
+            detect_check: fields::int(s, l::AREA_TRIGGER_DC_DETECT_CHECK),
+            disarm_check: fields::int(s, l::AREA_TRIGGER_DC_DISARM_CHECK),
         }
     }
 }

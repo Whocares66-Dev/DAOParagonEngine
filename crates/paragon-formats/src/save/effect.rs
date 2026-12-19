@@ -37,13 +37,13 @@ pub struct DataArrays {
 impl DataArrays {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         Self {
-            ints: fields::ints(s, l::ARR_INT),
-            floats: s.float_list(l::ARR_FLOAT),
-            bools: fields::bytes(s, l::ARR_BOOL).into_iter().map(i32::from).collect(),
-            objects: s.numbers(l::ARR_OID),
-            strings: s.strings(l::ARR_STRING),
-            vectors: fields::vectors(s, l::ARR_VECTOR),
-            quaternions: fields::quaternions(s, l::ARR_QUATERNION),
+            ints: fields::ints(s, l::DATAARRAY_INT),
+            floats: s.float_list(l::DATAARRAY_FLOAT),
+            bools: fields::bytes(s, l::DATAARRAY_BOOL).into_iter().map(i32::from).collect(),
+            objects: s.numbers(l::DATAARRAY_OID),
+            strings: s.strings(l::DATAARRAY_STRING),
+            vectors: fields::vectors(s, l::DATAARRAY_VECTOR),
+            quaternions: fields::quaternions(s, l::DATAARRAY_QUATERNION),
         }
     }
 
@@ -112,19 +112,19 @@ impl SavedEffect {
     fn read(s: &Struct<'_>) -> Self {
         let int = |label| fields::int(s, label).unwrap_or(0);
         Self {
-            id: int(l::EFF_ID),
-            kind: int(l::EFF_TYPE),
-            duration_type: int(l::EFF_DURATION_TYPE),
-            duration_ms: int(l::EFF_DURATION),
-            elapsed_ms: int(l::EFF_TIME_INDEX),
-            animation: int(l::EFF_ANIMATION),
-            saved_priority: fields::int(s, l::EFF_PRIORITY),
-            creator: fields::dword(s, l::EFF_CREATOR).unwrap_or(super::NO_OBJECT),
-            ability: int(l::EFF_ABILITY),
-            aoe_object_id: fields::dword(s, l::EFF_RESOURCE2).filter(|&v| v != super::NO_OBJECT),
-            flags: fields::unset_aware(s, l::EFF_FLAGS, fields::int),
-            engine: DataArrays::of(s, l::EFF_ENGINE_DATA),
-            data: DataArrays::of(s, l::EFF_DATAARRAY),
+            id: int(l::EFFECT_ID),
+            kind: int(l::EFFECT_TYPE),
+            duration_type: int(l::EFFECT_DURATION_TYPE),
+            duration_ms: int(l::EFFECT_DURATION),
+            elapsed_ms: int(l::EFFECT_TIME_INDEX),
+            animation: int(l::EFFECT_ANIMATION),
+            saved_priority: fields::int(s, l::EFFECT_PRIORITY),
+            creator: fields::dword(s, l::EFFECT_CREATOR).unwrap_or(super::NO_OBJECT),
+            ability: int(l::EFFECT_ABILITY_ID),
+            aoe_object_id: fields::dword(s, l::EFFECT_RESOURCE2).filter(|&v| v != super::NO_OBJECT),
+            flags: fields::unset_aware(s, l::EFFECT_FLAGS, fields::int),
+            engine: DataArrays::of(s, l::EFFECT_ENGINE_DATA),
+            data: DataArrays::of(s, l::DATAARRAY),
         }
     }
 }
@@ -149,10 +149,10 @@ pub struct SavedCommand {
 impl SavedCommand {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            kind: fields::byte(s, l::CMD_COMMAND_ID).unwrap_or(0),
-            is_static: fields::flag(s, l::CMD_STATIC).unwrap_or(false),
-            player_issued: fields::flag(s, l::CMD_PLAYER_ISSUED).unwrap_or(false),
-            data: DataArrays::of(s, l::CMD_DATA),
+            kind: fields::byte(s, l::COMMAND_COMMANDID).unwrap_or(0),
+            is_static: fields::flag(s, l::COMMAND_STATIC).unwrap_or(false),
+            player_issued: fields::flag(s, l::COMMAND_PLAYER_ISSUED).unwrap_or(false),
+            data: DataArrays::of(s, l::COMMAND_DATA),
         }
     }
 }
@@ -179,14 +179,14 @@ impl SavedSubaction {
     fn read(s: &Struct<'_>) -> Self {
         let int = |label| fields::int(s, label).unwrap_or(0);
         Self {
-            kind: fields::dword(s, l::SUB_ID).unwrap_or(0),
-            flag: fields::flag(s, l::SUB_CORE).unwrap_or(false),
-            interruptable: fields::byte(s, l::SUB_INTERRUPTABLE).unwrap_or(0),
-            elapsed_ms: int(l::SUB_TIME_INDEX),
-            last_ms: int(l::SUB_LAST_TIME_INDEX),
-            length_ms: int(l::SUB_LENGTH),
-            delay_ms: int(l::SUB_START_TIME),
-            data: DataArrays::of(s, l::SUB_DATA),
+            kind: fields::dword(s, l::SUBACTION_ID).unwrap_or(0),
+            flag: fields::flag(s, l::SUBACTION_CORE_SUBACTION).unwrap_or(false),
+            interruptable: fields::byte(s, l::SUBACTION_CORE_INTERRUPTABLE).unwrap_or(0),
+            elapsed_ms: int(l::SUBACTION_TIME_INDEX),
+            last_ms: int(l::SUBACTION_LAST_TIME_INDEX),
+            length_ms: int(l::SUBACTION_LENGTH),
+            delay_ms: int(l::SAVE_NAME_SUBACTION_START_TIME),
+            data: DataArrays::of(s, l::SUBACTION_DATA),
         }
     }
 }

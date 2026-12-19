@@ -1,8 +1,7 @@
-use super::codes::strtol;
 use super::{
     DeviceEntry, SamplerEntry, State, parse_device_state, parse_device_value, parse_sampler_type, parse_sampler_value,
 };
-use crate::tags;
+use crate::{crt, tags};
 
 /// Returns an attribute's value with its name matched in any case: the engine compares attribute names with `__wcsicmp`
 /// (`ReadAttributes` `0x0050DDE0`), and 8 shipped files write `value=`.
@@ -25,7 +24,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 
 /// `wcstol(s, 0, 10)` (`0x008E642D`): the stage of a `SamplerState`, `-1` where it gives none.
 fn stage_of(text: Option<&str>) -> i32 {
-    text.map_or(-1, |s| strtol(s, 10) as i32)
+    text.map_or(-1, |s| crt::wcstol(s, 10))
 }
 #[derive(Default)]
 struct Reader {

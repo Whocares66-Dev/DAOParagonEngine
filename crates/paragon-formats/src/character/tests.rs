@@ -4,88 +4,14 @@ use std::sync::Arc;
 use super::*;
 use crate::gda::Table;
 use crate::gda::tests::{V, table_bytes};
-use crate::gff3::Type;
+use crate::gff3::test_file::Builder;
 use crate::{gff3, m2da};
-
-const HEADER_SIZE: usize = 56;
-const STRUCT_SIZE: usize = 12;
-const FIELD_SIZE: usize = 12;
-const LABEL_SIZE: usize = 16;
-
-type FieldOf = (&'static str, Type, u32);
-
-fn gff3_file(magic: [u8; 8], structs: &[(u32, Vec<u32>)], fields: &[FieldOf], data: &[u8], lists: &[u8]) -> Vec<u8> {
-    let mut labels: Vec<&str> = Vec::new();
-    let mut field_bytes = Vec::new();
-    for (label, kind, word) in fields {
-        let index = labels.iter().position(|l| l == label).unwrap_or_else(|| {
-            labels.push(*label);
-            labels.len() - 1
-        });
-        field_bytes.extend_from_slice(&(*kind as u32).to_le_bytes());
-        field_bytes.extend_from_slice(&(index as u32).to_le_bytes());
-        field_bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    let mut label_bytes = Vec::new();
-    for label in &labels {
-        let mut padded = [0u8; LABEL_SIZE];
-        padded[..label.len()].copy_from_slice(label.as_bytes());
-        label_bytes.extend_from_slice(&padded);
-    }
-    let (mut struct_bytes, mut indices) = (Vec::new(), Vec::new());
-    for (id, of) in structs {
-        struct_bytes.extend_from_slice(&id.to_le_bytes());
-        let word = if of.len() == 1 { of[0] } else { indices.len() as u32 };
-        if of.len() != 1 {
-            for index in of {
-                indices.extend_from_slice(&index.to_le_bytes());
-            }
-        }
-        struct_bytes.extend_from_slice(&word.to_le_bytes());
-        struct_bytes.extend_from_slice(&(of.len() as u32).to_le_bytes());
-    }
-    let parts: [(&[u8], usize); 6] = [
-        (struct_bytes.as_slice(), STRUCT_SIZE),
-        (field_bytes.as_slice(), FIELD_SIZE),
-        (label_bytes.as_slice(), LABEL_SIZE),
-        (data, 1),
-        (indices.as_slice(), 1),
-        (lists, 1),
-    ];
-    let mut out = magic.to_vec();
-    let mut at = HEADER_SIZE;
-    for (part, entry) in &parts {
-        out.extend_from_slice(&(at as u32).to_le_bytes());
-        out.extend_from_slice(&((part.len() / entry) as u32).to_le_bytes());
-        at += part.len();
-    }
-    for (part, _) in &parts {
-        out.extend_from_slice(part);
-    }
-    out
-}
 
 fn merged_table(columns: &[&str], rows: &[Vec<V>]) -> m2da::Merged {
     let table = Arc::new(Table::parse(table_bytes(columns, rows)).unwrap());
     let mut merged = m2da::Merged::new("test_");
     merged.add_part(table);
     merged
-}
-
-fn push_resref(data: &mut Vec<u8>, s: &str) -> u32 {
-    let offset = data.len() as u32;
-    data.push(s.len() as u8);
-    data.extend_from_slice(s.as_bytes());
-    offset
-}
-
-fn push_list(lists: &mut Vec<u8>, items: &[u32]) -> u32 {
-    let offset = lists.len() as u32;
-    lists.extend_from_slice(&(items.len() as u32).to_le_bytes());
-    for item in items {
-        lists.extend_from_slice(&item.to_le_bytes());
-    }
-    offset
 }
 
 #[test]
@@ -131,38 +57,25 @@ fn slot_mapping_and_model_kind_helpers() {
 
 #[test]
 fn template_appearance_uses_only_the_starting_weapon_set() {
-    let mut data = Vec::new();
-    let sword = push_resref(&mut data, "sword");
-    let bow = push_resref(&mut data, "bow");
-    let chest = push_resref(&mut data, "chest");
-    let mut lists = Vec::new();
+    let mut b = Builder::new(*b"UTC ");
+    let top = b.add_typed(0xFFFF_FFFF);
+    let look = b.add();
+    b.word(look, "Appearance_Type", 33);
+    b.child(top, "Appearance Data", look);
+    let chest = b.add_typed(INVENTORY_CHEST as u32);
+    b.resref(chest, "TemplateResRef", "chest");
     // Devera's two backup swords precede her equipped longbow in the same slot list.
-    let equipment = push_list(&mut lists, &[2, 3, 4, 5]);
-    let bytes = gff3_file(
-        *b"UTC V3.2",
-        &[
-            (0xFFFF_FFFF, vec![0, 1]),
-            (0, vec![2]),
-            (INVENTORY_CHEST as u32, vec![3]),
-            (INVENTORY_MAIN as u32, vec![4, 5]),
-            (INVENTORY_OFFHAND as u32, vec![6, 7]),
-            (INVENTORY_MAIN as u32, vec![8, 9]),
-        ],
-        &[
-            ("Appearance Data", Type::Struct, 1),
-            ("Equip_ItemList", Type::List, equipment),
-            ("Appearance_Type", Type::Word, 33),
-            ("TemplateResRef", Type::ResRef, chest),
-            ("TemplateResRef", Type::ResRef, sword),
-            ("SetNumber", Type::Int, 1),
-            ("TemplateResRef", Type::ResRef, sword),
-            ("SetNumber", Type::Int, 1),
-            ("TemplateResRef", Type::ResRef, bow),
-            ("SetNumber", Type::Int, 0),
-        ],
-        &data,
-        &lists,
-    );
+    let main_backup = b.add_typed(INVENTORY_MAIN as u32);
+    b.resref(main_backup, "TemplateResRef", "sword");
+    b.int(main_backup, "SetNumber", 1);
+    let off_backup = b.add_typed(INVENTORY_OFFHAND as u32);
+    b.resref(off_backup, "TemplateResRef", "sword");
+    b.int(off_backup, "SetNumber", 1);
+    let bow = b.add_typed(INVENTORY_MAIN as u32);
+    b.resref(bow, "TemplateResRef", "bow");
+    b.int(bow, "SetNumber", 0);
+    b.list(top, "Equip_ItemList", &[chest, main_backup, off_backup, bow]);
+    let bytes = b.bytes();
     let utc = gff3::File::parse(&bytes).unwrap();
     let template = template_of(&utc).unwrap();
     assert_eq!(
@@ -177,38 +90,24 @@ fn template_appearance_uses_only_the_starting_weapon_set() {
 
 #[test]
 fn reads_utc_template_and_uti_item() {
-    let mut data = Vec::new();
-    let morph_off = push_resref(&mut data, "hm_hero.mor");
-    let sword_off = push_resref(&mut data, "gen_im_wep_lsw");
-    let mut lists = Vec::new();
-    let part_list_off = push_list(&mut lists, &[2, 3]);
-    let equip_list_off = push_list(&mut lists, &[4]);
-
-    let utc_bytes = gff3_file(
-        *b"UTC V3.2",
-        &[
-            (0xFFFF_FFFF, vec![0, 1]),
-            (0, vec![2, 3, 4, 5, 6, 7]),
-            (0, vec![8]), // face row
-            (2, vec![9]), // hair row
-            (INVENTORY_MAIN as u32, vec![10]),
-        ],
-        &[
-            ("Appearance Data", Type::Struct, 1),
-            ("Equip_ItemList", Type::List, equip_list_off),
-            ("Appearance_Type", Type::Word, 33),
-            ("Gender", Type::Byte, 2),
-            ("HeadMorph", Type::ResRef, morph_off),
-            ("EyesColor", Type::Int, 3),
-            ("SkinTint", Type::Int, 1),
-            ("PartList", Type::List, part_list_off),
-            ("PartVariation", Type::Byte, 4),
-            ("PartVariation", Type::Byte, 7),
-            ("TemplateResRef", Type::ResRef, sword_off),
-        ],
-        &data,
-        &lists,
-    );
+    let mut b = Builder::new(*b"UTC ");
+    let top = b.add_typed(0xFFFF_FFFF);
+    let look = b.add();
+    b.word(look, "Appearance_Type", 33);
+    b.byte(look, "Gender", 2);
+    b.resref(look, "HeadMorph", "hm_hero.mor");
+    b.int(look, "EyesColor", 3);
+    b.int(look, "SkinTint", 1);
+    let face = b.add();
+    b.byte(face, "PartVariation", 4);
+    let hair = b.add_typed(2);
+    b.byte(hair, "PartVariation", 7);
+    b.list(look, "PartList", &[face, hair]);
+    b.child(top, "Appearance Data", look);
+    let sword = b.add_typed(INVENTORY_MAIN as u32);
+    b.resref(sword, "TemplateResRef", "gen_im_wep_lsw");
+    b.list(top, "Equip_ItemList", &[sword]);
+    let utc_bytes = b.bytes();
     let utc = gff3::File::parse(&utc_bytes).unwrap();
     let tmpl = template_of(&utc).expect("template");
     assert_eq!(tmpl.appearance, 33);
@@ -226,23 +125,17 @@ fn reads_utc_template_and_uti_item() {
     );
     assert!(item_of(&utc).is_none());
 
-    let mut uti_lists = Vec::new();
-    let props_off = push_list(&mut uti_lists, &[1]);
-    let uti_bytes = gff3_file(
-        *b"UTI V3.2",
-        &[(0xFFFF_FFFF, vec![0, 1, 2, 3, 4]), (0, vec![5, 6])],
-        &[
-            ("BaseItem", Type::Int, 10),
-            ("ModelVariation", Type::Byte, 5),
-            ("Material", Type::Int, 2),
-            ("TintOverride", Type::Int, 9),
-            ("PropertiesList", Type::List, props_off),
-            ("PropertyID", Type::Int, 1001),
-            ("PropertyPower", Type::Int, 3),
-        ],
-        &[],
-        &uti_lists,
-    );
+    let mut b = Builder::new(*b"UTI ");
+    let top = b.add_typed(0xFFFF_FFFF);
+    b.int(top, "BaseItem", 10);
+    b.byte(top, "ModelVariation", 5);
+    b.int(top, "Material", 2);
+    b.int(top, "TintOverride", 9);
+    let prop = b.add();
+    b.int(prop, "PropertyID", 1001);
+    b.int(prop, "PropertyPower", 3);
+    b.list(top, "PropertiesList", &[prop]);
+    let uti_bytes = b.bytes();
     let uti = gff3::File::parse(&uti_bytes).unwrap();
     let item = item_of(&uti).expect("item");
     assert_eq!(item.base_item, 10);

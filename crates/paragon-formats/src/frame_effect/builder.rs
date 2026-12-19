@@ -1,6 +1,7 @@
 use super::instruction::LineParser;
 use super::xml::XmlAttribute;
-use super::{Effect, Filter, Options, Requirement, Resource, ResourceKind, Stage, atoi, event_named, same};
+use super::{Effect, Filter, Options, Requirement, Resource, ResourceKind, Stage, event_named, same};
+use crate::crt::wcstol;
 
 /// The builder, `FBEffectBuilderXML2` (0x004698E0): a stack of states and the objects being built.
 /// States: 0 the document, 1 in an Effect, 3 Resources, 4 a resource element, 5 implementation,
@@ -178,16 +179,16 @@ impl Builder {
         let mut skip_cinematics = false;
         for attr in &attributes[1..] {
             if same(attr.name, "layer") {
-                effect.layer = atoi(&attr.value());
+                effect.layer = wcstol(&attr.value(), 10);
             } else if same(attr.name, "domain") {
                 if same(&attr.value(), "cinematics") && !self.options.cinematics_allowed {
                     effect.cinematics = true;
                     skip_cinematics = true;
                 }
             } else if same(attr.name, "minlod") {
-                effect.min_lod = atoi(&attr.value());
+                effect.min_lod = wcstol(&attr.value(), 10);
             } else if same(attr.name, "availability") {
-                effect.available = atoi(&attr.value()) > 0;
+                effect.available = wcstol(&attr.value(), 10) > 0;
             }
         }
         if skip_cinematics {
@@ -266,7 +267,7 @@ impl Builder {
         for attr in &attributes[1..] {
             let value = attr.value().into_owned();
             if resource.kind == ResourceKind::BackBuffer && same(attr.name, "index") {
-                resource.index = atoi(&value);
+                resource.index = wcstol(&value, 10);
             }
             resource.attributes.push((attr.name.to_owned(), value));
         }

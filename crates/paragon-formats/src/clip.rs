@@ -314,17 +314,19 @@ pub fn events(bytes: &[u8]) -> Result<Vec<Event>, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gff4::test_file::{
+        At, F32, F64, GENERIC_REFS, Gff4, QUATERNION, STRING, STRUCT_REFS, U8, U16, U32, U64,
+    };
     use crate::gff4::{GENERIC, REFERENCE};
-    use crate::mesh::tests::{At, F32, F64, GENERIC_REFS, Gff, QUATERNION, STRING, STRUCT_REFS, U8, U16, U32, U64};
 
     #[test]
     fn proof_animation_load_uses_the_image_and_fields() {
         // ModelAnimation::Load (0x00815FB0) checks ImageView::IsValid (GFF V4.0)
         // and reads AnimationAnimLength without comparing the file type at offset 12.
-        let mut g = Gff::new(*b"TEST");
+        let mut g = Gff4::new(*b"TEST", *b"V0.1");
         let top = g.template(*b"ani ", &[(LENGTH, F32, 0)]);
         let root = g.add(top);
-        g.f32s(root, LENGTH, &[1.25]);
+        g.floats(root, LENGTH, &[1.25]);
         assert_eq!(read(&g.bytes()).ok().map(|clip| clip.length), Some(1.25));
     }
 
@@ -366,7 +368,7 @@ mod tests {
     }
 
     /// The templates of a clip file: (top, channel, key list, key).
-    fn clip_templates(g: &mut Gff, key_fields: &[(u32, u16, u16)]) -> (u16, u16, u16, u16) {
+    fn clip_templates(g: &mut Gff4, key_fields: &[(u32, u16, u16)]) -> (u16, u16, u16, u16) {
         let top = g.template(
             *b"ani ",
             &[
@@ -388,12 +390,12 @@ mod tests {
     }
 
     /// A channel of a target whose keys are given.
-    fn channel(g: &mut Gff, t: (u16, u16, u16, u16), name: &str, target: u8, keys: &[At]) -> At {
+    fn channel(g: &mut Gff4, t: (u16, u16, u16, u16), name: &str, target: u8, keys: &[At]) -> At {
         let c = g.add(t.1);
         g.string(c, NODE_NAME, name);
         g.put(c, TARGET, &[target]);
         let list = g.add(t.2);
-        g.refs(list, NODE_DATA, keys);
+        g.structs(list, NODE_DATA, keys);
         g.generic(c, NODE_DATA, list);
         c
     }
@@ -402,7 +404,7 @@ mod tests {
     /// its 16-bit step over the length; a vector key its three floats and 0; and a target of no known kind no keys.
     #[test]
     fn a_clip_reads_its_channels_and_keys() {
-        let mut g = Gff::new(*b"ANI ");
+        let mut g = Gff4::new(*b"ANI ", *b"V0.1");
         let t = clip_templates(
             &mut g,
             &[
@@ -414,21 +416,21 @@ mod tests {
         );
         let top = g.add(t.0);
         g.string(top, NAME, "walk");
-        g.f32s(top, LENGTH, &[2.0]);
+        g.floats(top, LENGTH, &[2.0]);
         g.put(top, IGNORE_SCALE, &[1]);
-        let key = |g: &mut Gff, time: u16, v: [f32; 3]| {
+        let key = |g: &mut Gff4, time: u16, v: [f32; 3]| {
             let k = g.add(t.3);
             g.put(k, KEY_TIME, &time.to_le_bytes());
-            g.f32s(k, KEY_DATA, &v[..1]);
-            g.f32s(k, KEY_DATA + 1, &v[1..2]);
-            g.f32s(k, KEY_DATA + 2, &v[2..]);
+            g.floats(k, KEY_DATA, &v[..1]);
+            g.floats(k, KEY_DATA + 1, &v[1..2]);
+            g.floats(k, KEY_DATA + 2, &v[2..]);
             k
         };
         let first = key(&mut g, 0, [1.0, 2.0, 3.0]);
         let last = key(&mut g, 65535, [4.0, 5.0, 6.0]);
         let moving = channel(&mut g, t, "root_trans_translation", VECTOR, &[first, last]);
         let odd = channel(&mut g, t, "nounderscore", 99, &[first]);
-        g.generic_refs(top, NODE_LIST, &[moving, odd]);
+        g.generic_structs(top, NODE_LIST, &[moving, odd]);
         let clip = read(&g.bytes()).unwrap();
         assert_eq!((clip.name.as_str(), clip.length), ("walk", 2.0));
         assert_eq!(
@@ -465,7 +467,7 @@ mod tests {
     /// A rotation channel's keys shall be decoded by its target: a 64-bit key from its U64.
     #[test]
     fn a_rotation_channel_decodes_its_keys() {
-        let mut g = Gff::new(*b"ANI ");
+        let mut g = Gff4::new(*b"ANI ", *b"V0.1");
         let t = clip_templates(&mut g, &[(KEY_TIME, U16, 0), (KEY_DATA, U64, 0)]);
         let top = g.add(t.0);
         // DecodeRotation64 (0x00811660), different values in the two 21-bit and one 20-bit slots.
@@ -473,7 +475,7 @@ mod tests {
         let k = g.add(t.3);
         g.put(k, KEY_DATA, &packed.to_le_bytes());
         let c = channel(&mut g, t, "head_rotation", 4, &[k]);
-        g.generic_refs(top, NODE_LIST, &[c]);
+        g.generic_structs(top, NODE_LIST, &[c]);
         let clip = read(&g.bytes()).unwrap();
         assert!(clip.channels[0].is_rotation());
         let rotation = clip.channels[0].keys[0].value;
@@ -488,7 +490,7 @@ mod tests {
     /// short shall be refused.
     #[test]
     fn events_read_in_order_and_a_cut_file_is_refused() {
-        let mut h = Gff::new(*b"EVT ");
+        let mut h = Gff4::new(*b"EVT ", *b"V0.1");
         // The top struct is the first template's, and its list names the second, the events'.
         let top = h.template(*b"evt ", &[(EVENT_LIST, 1, STRUCT_REFS)]);
         let event = h.template(
@@ -509,7 +511,7 @@ mod tests {
         let early = h.add(event);
         h.put(early, EVENT_TIME, &0.25f64.to_le_bytes());
         h.string(early, EVENT_TEXT, "");
-        h.refs(root, EVENT_LIST, &[late, early]);
+        h.structs(root, EVENT_LIST, &[late, early]);
         let bytes = h.bytes();
         let read_events = events(&bytes).unwrap();
         assert_eq!(
@@ -527,7 +529,7 @@ mod tests {
     /// `Animation::g_keySizeByTarget` shall be decoded rather than dropped, with target 1 marked as rotation.
     #[test]
     fn uncompressed_rotation_vector4_and_scalar_targets_are_read() {
-        let mut g = Gff::new(*b"ANI ");
+        let mut g = Gff4::new(*b"ANI ", *b"V0.1");
         let top = g.template(*b"ani ", &[(LENGTH, F32, 0), (NODE_LIST, GENERIC, GENERIC_REFS)]);
         let chan = g.template(
             *b"node",
@@ -550,11 +552,11 @@ mod tests {
         let f1_keys = g.template(*b"f1ks", &[(NODE_DATA, f1_key, STRUCT_REFS)]);
 
         let root = g.add(top);
-        g.f32s(root, LENGTH, &[1.0]);
+        g.floats(root, LENGTH, &[1.0]);
 
         let qk = g.add(quat_key);
         g.put(qk, KEY_TIME, &0u16.to_le_bytes());
-        g.f32s(qk, KEY_DATA, &[0.0, 0.5, 0.0, 0.866_025_4]);
+        g.floats(qk, KEY_DATA, &[0.0, 0.5, 0.0, 0.866_025_4]);
         let rot = channel(
             &mut g,
             (top, chan, quat_keys, quat_key),
@@ -565,18 +567,18 @@ mod tests {
 
         let vk = g.add(f4_key);
         g.put(vk, KEY_TIME, &65535u16.to_le_bytes());
-        g.f32s(vk, KEY_DATA, &[0.25]);
-        g.f32s(vk, KEY_DATA + 1, &[0.5]);
-        g.f32s(vk, KEY_DATA + 2, &[0.75]);
-        g.f32s(vk, KEY_DATA + 3, &[1.0]);
+        g.floats(vk, KEY_DATA, &[0.25]);
+        g.floats(vk, KEY_DATA + 1, &[0.5]);
+        g.floats(vk, KEY_DATA + 2, &[0.75]);
+        g.floats(vk, KEY_DATA + 3, &[1.0]);
         let vec4 = channel(&mut g, (top, chan, f4_keys, f4_key), "fx_tint", VECTOR4, &[vk]);
 
         let sk = g.add(f1_key);
         g.put(sk, KEY_TIME, &65535u16.to_le_bytes());
-        g.f32s(sk, KEY_DATA, &[42.5]);
+        g.floats(sk, KEY_DATA, &[42.5]);
         let scalar = channel(&mut g, (top, chan, f1_keys, f1_key), "fx_rate", SCALAR, &[sk]);
 
-        g.generic_refs(root, NODE_LIST, &[rot, vec4, scalar]);
+        g.generic_structs(root, NODE_LIST, &[rot, vec4, scalar]);
         let clip = read(&g.bytes()).unwrap();
         let [rot, vec4, scalar] = clip.channels.as_slice() else {
             panic!("three channels")

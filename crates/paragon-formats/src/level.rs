@@ -20,9 +20,6 @@ pub mod layout;
 pub mod lights;
 pub mod room;
 
-#[cfg(test)]
-pub(crate) mod test_file;
-
 /// A place: x, y, z.
 pub type Point = [f32; 3];
 /// A turn: a quaternion of length 1, x, y, z, w.

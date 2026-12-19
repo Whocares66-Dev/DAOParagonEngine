@@ -4,17 +4,14 @@ use crate::conversation::dialogue::talks::Talks;
 use paragon_core::gui::{Interface, panels::profile::Achievement};
 use paragon_core::tables::achievements::ID;
 use paragon_data::tables::{Cell, Row, Tables};
-use paragon_formats::profile::{self, Account};
+use paragon_formats::profile::Account;
 
 use paragon_core::gui::script_commands::MAX_ACHIEVEMENTS as LIMIT;
 
 /// Campaign initialization seeds the same unlock set that scripts use, even on the title menu.
 pub(super) fn achievements(install: &paragon_assets::Index, talks: &Talks, ui: &Interface) -> Vec<Achievement> {
-    let original = paragon_assets::profile_folder()
-        .and_then(|root| std::fs::read(root.join("Settings").join("Profile.dap")).ok())
-        .and_then(|bytes| profile::read(&bytes).ok());
-    let account = original.as_ref().and_then(profile::Profile::current);
-    let mut entries = list(rows(install), talks, ui, account);
+    let account = paragon_assets::player_profile::read_player();
+    let mut entries = list(rows(install), talks, ui, account.as_ref());
     let locale = paragon_assets::language().to_ascii_lowercase();
     let (dates, pattern, _) = crate::ui::datetime::content_formats(install, talks, &locale);
     for entry in &mut entries {
@@ -105,6 +102,7 @@ fn list(
 mod tests {
     use super::*;
     use paragon_formats::gda::hash;
+    use paragon_formats::profile;
 
     fn row(id: i32, group: &str, target: i32, order: i32) -> (i32, Row) {
         (

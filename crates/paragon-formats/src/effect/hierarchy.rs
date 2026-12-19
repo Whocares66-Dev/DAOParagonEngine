@@ -250,11 +250,11 @@ fn item_of(node: model::Node, from: &gff4::Struct<'_>) -> Item {
 mod hierarchy_tests {
     use super::*;
     use crate::gff4::GENERIC;
-    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U32};
+    use crate::gff4::test_file::{GENERIC_REFS, Gff4, STRING, U32};
 
     #[test]
     fn drives_splat_exports_and_exposes_remote_material_exports() {
-        let mut g = Gff::new(*b"MMH ");
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
         let root_t = g.template(*b"mdlh", &[(6005, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let nemt_t = g.template(*b"nemt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let spla_t = g.template(*b"spla", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
@@ -274,13 +274,13 @@ mod hierarchy_tests {
         g.u32(node_xprt, 6238, 33);
 
         let spla = g.add(spla_t);
-        g.generic_refs(spla, CHILDREN, &[splat_xprt]);
+        g.generic_structs(spla, CHILDREN, &[splat_xprt]);
 
         let emit = g.add(nemt_t);
         g.string(emit, MMH_NAME, "pool");
-        g.generic_refs(emit, CHILDREN, &[spla, node_xprt]);
+        g.generic_structs(emit, CHILDREN, &[spla, node_xprt]);
 
-        g.generic_refs(root, CHILDREN, &[root_xprt, emit]);
+        g.generic_structs(root, CHILDREN, &[root_xprt, emit]);
 
         let effect = read(&g.bytes()).expect("effect");
         let driven = effect.drives("POOL_SPLATCOLOURMULTIPLIER").expect("splat export bound");

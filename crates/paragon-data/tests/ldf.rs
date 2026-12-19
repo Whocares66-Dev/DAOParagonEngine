@@ -3,6 +3,8 @@
 //! the file's fails here, not in a script's run. Skipped where there is no install
 //! (PARAGON_GAME names another).
 
+mod common;
+
 use paragon_assets::{Index, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::commands::names::{
@@ -12,11 +14,6 @@ use paragon_core::scripting::commands::names::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
-
-fn game() -> Option<PathBuf> {
-    let path = paragon_assets::game_install();
-    path.join("bin_ship").exists().then_some(path)
-}
 
 /// Registered by the exe, not declared in script.ldf (AddToParty and RemoveFromParty are there
 /// commented out): RemoveFromParty, AddToParty, GetAbilityList, IsPackageLoaded, and
@@ -47,7 +44,7 @@ const DECLARED_WITHOUT_HANDLER: &[u16] = &[GET_PLAYER_MAP_PATCH, GET_PLAYER_MAP_
 
 #[test]
 fn every_function_here_is_declared_and_every_declared_one_is_here() {
-    let Some(game) = game() else { return };
+    let Some(game) = common::open::<PathBuf>() else { return };
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build(&game, None, Some(&cache)).expect("index");
     let functions = ldf_functions(&index.read("script.ldf").expect("script.ldf")).expect("parse script.ldf");
@@ -107,7 +104,7 @@ fn every_shipped_calls_count_is_within_its_declaration_but_four() {
     use paragon_core::scripting::decode::{Fields, op_of};
     use paragon_core::scripting::machine::Op;
     use std::collections::BTreeSet;
-    let Some(game) = game() else { return };
+    let Some(game) = common::open::<PathBuf>() else { return };
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build(&game, None, Some(&cache)).expect("index");
     let functions = ldf_functions(&index.read("script.ldf").expect("script.ldf")).expect("parse script.ldf");

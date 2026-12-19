@@ -38,6 +38,8 @@
 mod file;
 mod structure;
 #[cfg(test)]
+pub(crate) mod test_file;
+#[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;

@@ -98,10 +98,10 @@ fn text(s: &Struct<'_>, label: u32) -> String {
 impl StoryEvent {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            id: dword(s, l::SSF_EVENT_ID),
-            play_time: dword(s, l::SSF_GAME_TIME),
-            logged_at: s.u64(l::SSF_UTC).unwrap_or(0),
-            screenshot: text(s, l::SSF_SCREENSHOT),
+            id: dword(s, l::STORY_SO_FAR_EVENT_ID),
+            play_time: dword(s, l::STORY_SO_FAR_GAME_TIME),
+            logged_at: s.u64(l::STORY_SO_FAR_UTC).unwrap_or(0),
+            screenshot: text(s, l::STORY_SO_FAR_SCREENSHOT),
         }
     }
 }
@@ -109,11 +109,14 @@ impl StoryEvent {
 impl StoryItem {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            slot: dword(s, l::SSF_EQUIPMENT_SLOT_ID),
-            resref: text(s, l::SSF_EQUIPMENT_RESREF),
-            stack: int(s, l::SSF_EQUIPMENT_STACK_SIZE),
-            properties: s.map_structs(l::SSF_ITEM_DATA, |p| {
-                (dword(p, l::SSF_ITEM_PROPERTY), dword(p, l::SSF_ITEM_POWER))
+            slot: dword(s, l::STORY_SO_FAR_EQUIPMENT_SLOT_ID),
+            resref: text(s, l::STORY_SO_FAR_EQUIPMENT_RES_REF),
+            stack: int(s, l::STORY_SO_FAR_EQUIPMENT_STACK_SIZE),
+            properties: s.map_structs(l::STORY_SO_FAR_ITEM_DATA, |p| {
+                (
+                    dword(p, l::STORY_SO_FAR_ITEM_PROPERTY),
+                    dword(p, l::STORY_SO_FAR_ITEM_POWER),
+                )
             }),
         }
     }
@@ -122,24 +125,27 @@ impl StoryItem {
 impl StoryLevelUp {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            id: dword(s, l::SSF_EVENT_ID),
-            play_time: dword(s, l::SSF_GAME_TIME),
-            logged_at: s.u64(l::SSF_UTC).unwrap_or(0),
-            area: text(s, l::SSF_AREA),
-            level: int(s, l::SSF_LEVEL),
-            money: int(s, l::SSF_MONEY),
-            current_health: int(s, l::SSF_CURRENT_HEALTH),
-            total_health: int(s, l::SSF_TOTAL_HEALTH),
-            current_stamina: int(s, l::SSF_CURRENT_STAMINA),
-            total_stamina: int(s, l::SSF_TOTAL_STAMINA),
-            current_xp: int(s, l::SSF_CURRENT_XP),
-            spells: s.numbers(l::SSF_SPELL_LIST),
-            talents: s.numbers(l::SSF_TALENT_LIST),
-            skills: s.numbers(l::SSF_SKILL_LIST),
-            attributes: s.map_structs(l::SSF_ATTRIBUTE_LIST, |a| {
-                (int(a, l::SSF_ATTRIBUTE_BASE), int(a, l::SSF_ATTRIBUTE_MODIFIER))
+            id: dword(s, l::STORY_SO_FAR_EVENT_ID),
+            play_time: dword(s, l::STORY_SO_FAR_GAME_TIME),
+            logged_at: s.u64(l::STORY_SO_FAR_UTC).unwrap_or(0),
+            area: text(s, l::STORY_SO_FAR_AREA),
+            level: int(s, l::STORY_SO_FAR_LEVEL),
+            money: int(s, l::STORY_SO_FAR_MONEY),
+            current_health: int(s, l::STORY_SO_FAR_CURRENT_HEALTH),
+            total_health: int(s, l::STORY_SO_FAR_TOTAL_HEALTH),
+            current_stamina: int(s, l::STORY_SO_FAR_CURRENT_STAMINA),
+            total_stamina: int(s, l::STORY_SO_FAR_TOTAL_STAMINA),
+            current_xp: int(s, l::STORY_SO_FAR_CURRENT_XP),
+            spells: s.numbers(l::STORY_SO_FAR_SPELL_LIST),
+            talents: s.numbers(l::STORY_SO_FAR_TALENT_LIST),
+            skills: s.numbers(l::STORY_SO_FAR_SKILL_LIST),
+            attributes: s.map_structs(l::STORY_SO_FAR_ATTRIBUTE_LIST, |a| {
+                (
+                    int(a, l::STORY_SO_FAR_ATTRIBUTE_BASE),
+                    int(a, l::STORY_SO_FAR_ATTRIBUTE_MODIFIER),
+                )
             }),
-            equipment: s.map_structs(l::SSF_EQUIPMENT_LIST, StoryItem::read),
+            equipment: s.map_structs(l::STORY_SO_FAR_EQUIPMENT_LIST, StoryItem::read),
         }
     }
 }
@@ -149,8 +155,8 @@ impl StorySoFar {
     /// answers no struct, and nothing is recorded into it).
     pub fn read(top: &Struct<'_>) -> Self {
         top.child(l::STORY_SO_FAR).map_or_else(Self::default, |s| Self {
-            events: s.map_structs(l::SSF_EVENT_LIST, StoryEvent::read),
-            level_ups: s.map_structs(l::SSF_LEVEL_UP_LIST, StoryLevelUp::read),
+            events: s.map_structs(l::STORY_SO_FAR_EVENT_LIST, StoryEvent::read),
+            level_ups: s.map_structs(l::STORY_SO_FAR_LEVEL_UP_LIST, StoryLevelUp::read),
         })
     }
 }
@@ -234,11 +240,14 @@ mod tests {
         let written = with_story();
         let file = File::parse(&written).unwrap();
         let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
-        let level_up = held.structs(l::SSF_LEVEL_UP_LIST)[0];
-        assert!(!level_up.has_list(l::SSF_SPELL_LIST), "no spells: a null list");
-        let dagger = level_up.structs(l::SSF_EQUIPMENT_LIST)[0];
-        assert!(!dagger.has_list(l::SSF_ITEM_DATA), "no properties: a null list");
-        let resref = dagger.field(l::SSF_EQUIPMENT_RESREF).unwrap().offset as usize;
+        let level_up = held.structs(l::STORY_SO_FAR_LEVEL_UP_LIST)[0];
+        assert!(!level_up.has_list(l::STORY_SO_FAR_SPELL_LIST), "no spells: a null list");
+        let dagger = level_up.structs(l::STORY_SO_FAR_EQUIPMENT_LIST)[0];
+        assert!(
+            !dagger.has_list(l::STORY_SO_FAR_ITEM_DATA),
+            "no properties: a null list"
+        );
+        let resref = dagger.field(l::STORY_SO_FAR_EQUIPMENT_RES_REF).unwrap().offset as usize;
         let word = |at: usize| u32::from_le_bytes(written[at..at + 4].try_into().unwrap());
         let text = file.data_offset() + word(dagger.offset() + resref) as usize;
         let count = word(text) as usize;
@@ -254,7 +263,7 @@ mod tests {
         let bytes = with_story();
         let file = File::parse(&bytes).unwrap();
         let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
-        let events = held.structs(l::SSF_EVENT_LIST);
+        let events = held.structs(l::STORY_SO_FAR_EVENT_LIST);
         assert_eq!(events.len(), 2);
         assert_eq!(events[1].offset() - events[0].offset(), 24);
         for event in events {
@@ -269,9 +278,9 @@ mod tests {
         let bytes = with_story();
         let file = File::parse(&bytes).unwrap();
         let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
-        let event = held.structs(l::SSF_EVENT_LIST)[0];
-        assert!(!event.is_unset(l::SSF_SCREENSHOT));
-        let slot = event.offset() + event.field(l::SSF_SCREENSHOT).unwrap().offset as usize;
+        let event = held.structs(l::STORY_SO_FAR_EVENT_LIST)[0];
+        assert!(!event.is_unset(l::STORY_SO_FAR_SCREENSHOT));
+        let slot = event.offset() + event.field(l::STORY_SO_FAR_SCREENSHOT).unwrap().offset as usize;
         let text = file.data_offset() + u32::from_le_bytes(bytes[slot..slot + 4].try_into().unwrap()) as usize;
         assert_eq!(&bytes[text..text + 6], &[1, 0, 0, 0, 0, 0]);
     }

@@ -18,7 +18,7 @@ mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod gad;
 pub use gad::{Gad, sample_rotation_keys, sample_vector_keys};
-pub use player_profile::{Profile, ProfileAchievement};
+pub use player_profile::Profile;
 mod frame_effect;
 pub use frame_effect::{
     BindSubject, Event as FrameEffectEvent, Filter as FrameEffectFilter, FrameEffectFile,

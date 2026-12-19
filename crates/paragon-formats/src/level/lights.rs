@@ -223,8 +223,8 @@ fn probe(node: &gff4::Struct<'_>, at: Point) -> Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gff4::test_file::{At, COLOR, F32, GENERIC_REFS, Gff4, QUATERNION, STRING, U8, VECTOR3};
     use crate::gff4::{GENERIC, Type};
-    use crate::level::test_file::{At, COLOR, F32, GENERIC_REFS, Gff4, QUATERNION, STRING, U8, VECTOR3};
 
     const MATRIX: u16 = Type::Matrix as u16;
     const CHILD_LIST: (u32, u16, u16) = (CHILDREN, GENERIC, GENERIC_REFS);
@@ -277,7 +277,7 @@ mod tests {
     }
 
     fn translation(b: &mut Gff4, k: &Kinds, at: [f32; 3]) -> At {
-        let t = b.add(k.trsl);
+        let t = b.add_unset(k.trsl);
         b.floats(t, TRANSLATION, &at);
         t
     }
@@ -285,10 +285,10 @@ mod tests {
     /// A layout: a `"GOB "` holding a lamp at (1, 2, 3), two ambient lights, a probe with its cube and its red and blue
     /// irradiance, and a group at (10, 0, 0) turned a half turn about z holding a second lamp at (1, 0, 0) of it.
     fn layout() -> Vec<u8> {
-        let mut b = Gff4::new(*b"MMH ");
+        let mut b = Gff4::new(*b"MMH ", *b"V1.0");
         let k = kinds(&mut b);
-        let gob = b.add(k.gob);
-        let lamp = b.add(k.lamp);
+        let gob = b.add_unset(k.gob);
+        let lamp = b.add_unset(k.lamp);
         b.string(lamp, NODE_NAME, "light0");
         b.floats(lamp, LAMP_COLOUR, &[2.0, 1.0, 0.5]);
         b.f32(lamp, LAMP_RADIUS, 8.0);
@@ -296,27 +296,27 @@ mod tests {
         b.u8(lamp, LAMP_DOMAIN, 2);
         let place = translation(&mut b, &k, [1.0, 2.0, 3.0]);
         b.generic_structs(lamp, CHILDREN, &[place]);
-        let first = b.add(k.ambient);
+        let first = b.add_unset(k.ambient);
         b.string(first, NODE_NAME, "ambient0");
         b.floats(first, AMBIENT_COLOUR, &[0.1, 0.2, 0.3, 1.0]);
-        let second = b.add(k.ambient);
+        let second = b.add_unset(k.ambient);
         b.string(second, NODE_NAME, "ambient1");
-        let probe = b.add(k.probe);
+        let probe = b.add_unset(k.probe);
         b.string(probe, NODE_NAME, "probe0");
-        let cube = b.add(k.cube);
+        let cube = b.add_unset(k.cube);
         b.string(cube, PROBE_CUBE, "lak303d_probe_2zz.dds");
-        let irradiance = b.add(k.irradiance);
+        let irradiance = b.add_unset(k.irradiance);
         b.string(irradiance, IRRADIANCE_FILE, "probe0.mtx");
         let red: Vec<f32> = (0u8..16).map(f32::from).collect();
         b.floats(irradiance, IRRADIANCE_RED, &red);
         b.floats(irradiance, IRRADIANCE_RED + 2, &[2.0; 16]);
         let place = translation(&mut b, &k, [5.0, 5.0, 5.0]);
         b.generic_structs(probe, CHILDREN, &[place, cube, irradiance]);
-        let group = b.add(k.group);
+        let group = b.add_unset(k.group);
         let place = translation(&mut b, &k, [10.0, 0.0, 0.0]);
-        let half_turn = b.add(k.rota);
+        let half_turn = b.add_unset(k.rota);
         b.floats(half_turn, ROTATION, &[0.0, 0.0, 1.0, 0.0]);
-        let inner = b.add(k.lamp);
+        let inner = b.add_unset(k.lamp);
         b.string(inner, NODE_NAME, "light1");
         let inner_place = translation(&mut b, &k, [1.0, 0.0, 0.0]);
         b.generic_structs(inner, CHILDREN, &[inner_place]);
@@ -388,11 +388,11 @@ mod tests {
     /// A node that holds itself shall be walked no deeper than [`NODES_DEEP`], one lamp a level.
     #[test]
     fn a_node_that_holds_itself_is_walked_to_a_bound() {
-        let mut b = Gff4::new(*b"MMH ");
+        let mut b = Gff4::new(*b"MMH ", *b"V1.0");
         let k = kinds(&mut b);
-        let gob = b.add(k.gob);
-        let group = b.add(k.group);
-        let lamp = b.add(k.lamp);
+        let gob = b.add_unset(k.gob);
+        let group = b.add_unset(k.group);
+        let lamp = b.add_unset(k.lamp);
         b.generic_structs(group, CHILDREN, &[lamp, group]);
         b.generic_structs(gob, CHILDREN, &[group]);
         let l = read(&b.bytes()).expect("lights");
@@ -403,9 +403,9 @@ mod tests {
     #[test]
     fn a_short_file_is_refused() {
         assert!(read(&layout()[..40]).is_err());
-        let mut b = Gff4::new(*b"MMH ");
+        let mut b = Gff4::new(*b"MMH ", *b"V1.0");
         let k = kinds(&mut b);
-        b.add(k.gob);
+        b.add_unset(k.gob);
         assert_eq!(read(&b.bytes()).expect("lights"), Lights::default());
     }
 }

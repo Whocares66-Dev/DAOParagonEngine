@@ -4,26 +4,14 @@
 //! listed where they lack a declared column or type it otherwise, and do not fail the test: a part may carry fewer
 //! columns, and the exe answers absent for its rows. Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use paragon_assets::Index;
 use paragon_core::tables::{ALL, Column, Kind, itemstatdefines, itemstats};
 use paragon_data::tables::Tables;
 use paragon_formats::gff4::Type;
-use std::sync::{Arc, OnceLock};
-
-/// The install's index, built once for the tests here; none where the game is not installed.
-fn install() -> Option<Arc<Index>> {
-    static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
-    INSTALL
-        .get_or_init(|| {
-            let game = paragon_assets::game_install();
-            if !game.join("bin_ship").exists() {
-                return None;
-            }
-            let cache = std::env::temp_dir().join("paragon-index");
-            Some(Arc::new(Index::build(&game, None, Some(&cache)).expect("index")))
-        })
-        .clone()
-}
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The GFF4 type of a column the exe's getter of `kind` reads.
 fn gff4_type(kind: Kind) -> u16 {
@@ -39,7 +27,9 @@ fn gff4_type(kind: Kind) -> u16 {
 /// would start decay before ExecuteEffect (0x007AB42A) delivers the death event.
 #[test]
 fn the_death_row_leaves_flag_three_for_the_end_of_the_animation() {
-    let Some(install) = install() else { return };
+    let Some(install) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let data = paragon_data::install_data::InstallData::new(&install, None);
     assert!(!paragon_core::tables::effects::camera_follow(&data, 7));
 }
@@ -68,7 +58,7 @@ fn found(install: &Index, file: &str, column: &Column) -> Option<Option<u16>> {
 /// shipped`); each other part that lacks it or types it otherwise listed.
 #[test]
 fn every_declared_column_is_in_its_base_file_with_its_type() {
-    let Some(install) = install() else {
+    let Some(install) = common::open::<Arc<Index>>() else {
         return;
     };
     let mut failed = Vec::new();
@@ -115,7 +105,7 @@ fn every_declared_column_is_in_its_base_file_with_its_type() {
 /// is of its declared type wherever a sheet has it, and some sheet has it.
 #[test]
 fn the_variation_worksheets_columns_are_of_their_type() {
-    let Some(install) = install() else {
+    let Some(install) = common::open::<Arc<Index>>() else {
         return;
     };
     let bitm_base = paragon_core::tables::bitm_base::ID;
@@ -156,7 +146,7 @@ fn the_variation_worksheets_columns_are_of_their_type() {
 /// (the shipped row 0, `Invalid`) may name no column: `GetItemStat` of it answers 0; such rows are listed.
 #[test]
 fn every_applied_item_stat_label_names_an_itemstats_float_column() {
-    let Some(install) = install() else {
+    let Some(install) = common::open::<Arc<Index>>() else {
         return;
     };
     let columns = install.worksheet_column_types("itemstats.gda").expect("itemstats.gda");
@@ -199,7 +189,9 @@ fn every_applied_item_stat_label_names_an_itemstats_float_column() {
 /// column there is not is none.
 #[test]
 fn a_merged_tables_rows_columns_and_hashed_cells() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let hash = paragon_formats::gda::hash;
 
     // ai_main_h_2's constants are the hashes of their names.
@@ -271,7 +263,9 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
 /// The mage origin's tower (AREA_ID 54) is graded by the curve cc_bhm100 at a saturation of 0.8.
 #[test]
 fn an_areas_colour_grade() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let grade = paragon_data::tables::area_grade(&index, 54).expect("row 54");
     assert_eq!(grade.curve.to_ascii_lowercase(), "cc_bhm100");
     assert!(grade.saturation.is_some_and(|s| (s - 0.8).abs() < 1e-3));
@@ -285,8 +279,12 @@ fn an_areas_colour_grade() {
 fn dlc_and_expansion_tables_merge_by_default_across_campaigns() {
     use paragon_core::world::game::Data;
 
-    let Some(base_install) = install() else { return };
-    let game = paragon_assets::game_install();
+    let Some(base_install) = common::open::<Arc<Index>>() else {
+        return;
+    };
+    let Some(game) = common::open::<PathBuf>() else {
+        return;
+    };
     let cache = std::env::temp_dir().join("paragon-index");
 
     // Witch Hunt (DAO_PRC_STR): str200ar_tower_1 (lak303d, AREA_ID 43200) -> cc_bhm100 matching base row 54.
@@ -474,7 +472,9 @@ fn table_reads_merge_m2da_parts_by_default_and_file_reads_stay_unmerged() {
 /// merged table's give the answers asked in turn.
 #[test]
 fn kept_tables_answer_alike_from_threads() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let asked = || {
         (1..40)
             .map(|row| {

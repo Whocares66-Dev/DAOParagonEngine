@@ -1,4 +1,5 @@
-use super::{BindSubject, Effect, Filter, Instruction, Resource, ResourceKind, ViewportMode, atoi, same};
+use super::{BindSubject, Effect, Filter, Instruction, Resource, ResourceKind, ViewportMode, same};
+use crate::crt::wcstol;
 
 fn starts_with_digit(text: &str) -> bool {
     text.as_bytes().first().is_some_and(u8::is_ascii_digit)
@@ -265,7 +266,7 @@ impl<'a> LineParser<'a> {
                 }
             }
             2 => {
-                *index = atoi(word);
+                *index = wcstol(word, 10);
                 *state = 3;
             }
             3 | 5 | 6 => {

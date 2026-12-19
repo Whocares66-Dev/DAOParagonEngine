@@ -208,6 +208,7 @@ fn only_valid_loose_names_can_shadow_an_archive() {
         "notes.json",
         "café.gda",
         "a+b.gda",
+        "bad!.gda",
     ];
     for name in invalid {
         write(&loose.join(name), b"loose");
@@ -956,38 +957,6 @@ fn missing_priority_does_not_mount_incomplete_addin() {
         assert!(!index.has("probe.gda"));
         assert!(!index.whole("dlc"));
     });
-}
-
-#[test]
-fn audit_save_empty_archive_entry_yields_to_core() {
-    // ResourceSource::Find 0x004E6880 rejects length zero. FindResource 0x004C5C80 keeps walking.
-    let game = temp_dir("empty_override");
-    write(
-        &game.join("packages/core/override/patch.erf"),
-        &make_erf(erf::Version::V20, 0, &[("rules.gda", b"")]),
-    );
-    write(&game.join("packages/core/data/rules.gda"), b"base");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
-    assert_eq!(index.read("rules.gda").unwrap(), b"base");
-}
-
-#[test]
-fn audit_save_invalid_loose_name_is_never_registered() {
-    // DirectorySource::Add 0x004D01E0 calls IsValidResourceName 0x004C55F0 before insertion.
-    let game = temp_dir("invalid_name");
-    write(&game.join("packages/core/override/bad!.gda"), b"mod");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
-    assert!(!index.has("bad!.gda"));
-}
-
-#[test]
-fn audit_save_equal_rank_sources_compare_original_case() {
-    // ComesBefore 0x004E6660 and ECString::operator< 0x00414600 order later source names first.
-    let game = temp_dir("source_case");
-    write(&game.join("packages/core/override/Zed/value.gda"), b"Z");
-    write(&game.join("packages/core/override/abc/value.gda"), b"a");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
-    assert_eq!(index.read("value.gda").unwrap(), b"a");
 }
 
 #[test]

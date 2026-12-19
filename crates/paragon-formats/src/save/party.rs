@@ -96,10 +96,10 @@ impl SavedParty {
         let mut approval = Vec::new();
         let mut approval_desc = Vec::new();
         let mut approval_desc_text = Vec::new();
-        for entry in s.structs_iter(l::APPROVALS) {
-            let id = fields::int(&entry, l::APPROVAL_ID).unwrap_or(0);
-            approval.push((id, fields::int(&entry, l::APPROVAL_LEVEL).unwrap_or(0)));
-            if let Some(desc) = fields::unset_aware(&entry, l::APPROVAL_DESC, LocalisedString::of) {
+        for entry in s.structs_iter(l::PARTY_APPROVAL_LIST) {
+            let id = fields::int(&entry, l::PARTY_APPROVAL_ID).unwrap_or(0);
+            approval.push((id, fields::int(&entry, l::PARTY_APPROVAL_LEVEL).unwrap_or(0)));
+            if let Some(desc) = fields::unset_aware(&entry, l::PARTY_APPROVAL_DESC, LocalisedString::of) {
                 approval_desc.push((id, desc.strref));
                 if !desc.text.is_empty() {
                     approval_desc_text.push((id, desc.text));
@@ -109,33 +109,37 @@ impl SavedParty {
         let (plots, unread_codex) = s.child(l::PLOT_MANAGER).map_or_default(|m| journal::plot_manager(&m));
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(0),
-            pool: s.map_structs(l::POOL_MEMBERS, SavedCreature::read),
+            pool: s.map_structs(l::PARTY_POOL_MEMBERS, SavedCreature::read),
             backpack: items_if_present(s, l::BACKPACK),
             plot_items: items_if_present(s, l::PLOT_ITEMS),
             money: fields::int(s, l::MONEY),
             max_items: fields::int(s, l::MAX_ITEMS),
-            recipes: s.has(l::CRAFTING_RECIPES).then(|| fields::ints(s, l::CRAFTING_RECIPES)),
-            selected: fields::dword(s, l::SELECTED).unwrap_or(super::NO_OBJECT),
-            leader: fields::dword(s, l::LEADER),
+            recipes: s
+                .has(l::CRAFTING_RECIPE_LIST)
+                .then(|| fields::ints(s, l::CRAFTING_RECIPE_LIST)),
+            selected: fields::dword(s, l::SELECTED_CHARACTER).unwrap_or(super::NO_OBJECT),
+            leader: fields::dword(s, l::PARTY_LEADER),
             approval,
             approval_desc,
             approval_desc_text,
-            picker_gui_status: fields::int(s, l::PICKER_GUI).unwrap_or(DEFAULT_PICKER_GUI_STATUS),
-            hold_positions: party_flag(l::HOLD_POSITIONS),
-            run_in_drive_mode: fields::unset_aware(s, l::RUN_IN_DRIVE_MODE, fields::byte).map(|b| b == FLAG_TRUE),
-            quickbar_locked: party_flag(l::QUICKBAR_LOCKED),
-            auto_level_default: party_flag(l::AUTO_LEVEL_DEFAULT),
-            backpack_sort: fields::unset_aware(s, l::BACKPACK_SORT, fields::byte).map(i32::from),
-            quickbar_expand: fields::unset_aware(s, l::QBAR_EXPANSION, fields::float),
-            stored_items: s.map_structs(l::ITEM_STORAGE, |i| SavedStoredItem {
-                item: fields::dword(i, l::ST_ITEM).unwrap_or(0),
-                owner: fields::dword(i, l::ST_OWNER).unwrap_or(0),
-                slot: fields::dword(i, l::ST_SLOT).unwrap_or(0),
-                weapon_set: fields::dword(i, l::ST_WEAPONSET).unwrap_or(0),
+            picker_gui_status: fields::int(s, l::PARTY_PICKER_GUI_STATUS).unwrap_or(DEFAULT_PICKER_GUI_STATUS),
+            hold_positions: party_flag(l::PARTY_HOLD_POSITIONS),
+            run_in_drive_mode: fields::unset_aware(s, l::PARTY_RUN_IN_DRIVE_MODE, fields::byte).map(|b| b == FLAG_TRUE),
+            quickbar_locked: party_flag(l::PARTY_QUICKBAR_LOCKED),
+            auto_level_default: party_flag(l::PARTY_AUTO_LEVEL_DEFAULT),
+            backpack_sort: fields::unset_aware(s, l::PARTY_BACKPACK_SORT, fields::byte).map(i32::from),
+            quickbar_expand: fields::unset_aware(s, l::QBAR_EXPANSION_VALUE, fields::float),
+            stored_items: s.map_structs(l::PARTY_ITEM_STORAGE_LIST, |i| SavedStoredItem {
+                item: fields::dword(i, l::PARTY_ITEM_STORAGE_ITEM).unwrap_or(0),
+                owner: fields::dword(i, l::PARTY_ITEM_STORAGE_OWNER).unwrap_or(0),
+                slot: fields::dword(i, l::PARTY_ITEM_STORAGE_SLOT).unwrap_or(0),
+                weapon_set: fields::dword(i, l::PARTY_ITEM_STORAGE_WEAPONSET).unwrap_or(0),
             }),
-            new_items: s.map_structs(l::NEW_ITEMS, |n| fields::dword(n, l::NEW_ITEM_ID).unwrap_or(0)),
+            new_items: s.map_structs(l::PARTY_NEW_ITEM_LIST, |n| {
+                fields::dword(n, l::PARTY_NEW_ITEM_ID).unwrap_or(0)
+            }),
             plots,
-            seen_lines: s.has(l::SEEN_LINES).then(|| s.numbers(l::SEEN_LINES)),
+            seen_lines: s.has(l::PARTY_SEEN_LINES).then(|| s.numbers(l::PARTY_SEEN_LINES)),
             unread_codex,
         }
     }
@@ -151,11 +155,11 @@ pub(super) struct Player {
 }
 
 pub(super) fn player(s: &Struct<'_>) -> Player {
-    let map_zoom = fields::float(s, l::MAP_ZOOM);
+    let map_zoom = fields::float(s, l::PLAYER_MAP_ZOOM);
     Player {
-        hero: s.child(l::PLAYER_CHAR).map(|h| SavedCreature::read(&h)),
+        hero: s.child(l::PLAYER_CHAR_CHAR).map(|h| SavedCreature::read(&h)),
         map_zoom,
-        map_legend: map_zoom.and(fields::flag(s, l::MAP_LEGEND)),
-        seconds_played: fields::unset_aware(s, l::TIME_PLAYED, fields::int).unwrap_or(0),
+        map_legend: map_zoom.and(fields::flag(s, l::PLAYER_MAP_LEGEND)),
+        seconds_played: fields::unset_aware(s, l::PLAYER_TIME_PLAYED, fields::int).unwrap_or(0),
     }
 }

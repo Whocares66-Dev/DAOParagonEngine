@@ -164,10 +164,10 @@ pub fn read(bytes: &[u8]) -> Result<Profile, ReadError> {
 mod tests {
     use super::*;
     use crate::gff4::LIST;
-    use crate::level::test_file::{Gff4, S32, STRING, STRUCT_REFS, U8};
+    use crate::gff4::test_file::{Gff4, S32, STRING, STRUCT_REFS, U8};
 
     fn make_profile(file_type: [u8; 4], last_used: &str) -> Vec<u8> {
-        let mut b = Gff4::new(file_type);
+        let mut b = Gff4::new(file_type, *b"V1.0");
         let root_t = b.template(
             *b"PSAV",
             &[
@@ -196,18 +196,18 @@ mod tests {
             ],
         );
 
-        let root = b.add(root_t);
+        let root = b.add_unset(root_t);
         b.i32(root, BUILD, 105);
         b.i32(root, FIRST_BUILD, 100);
         b.string(root, LAST_USED, last_used);
 
-        let a1 = b.add(acct_t);
+        let a1 = b.add_unset(acct_t);
         b.string(a1, ACCOUNT_NAME, "default");
         let mut blob = vec![0u8; RECORDS_AT];
         blob.extend_from_slice(b"ACH_ONE;base;1@ACH_ZERO;base;0@ACH_MANY;base;002@\0junk");
         b.list(a1, LOCAL_DATA, blob.len() as u32, &blob);
 
-        let ach = b.add(ach_t);
+        let ach = b.add_unset(ach_t);
         b.i32(ach, ACHIEVEMENT_INDEX, 7);
         b.u8(ach, ACHIEVEMENT_NEW, 1);
         b.i32(ach, ACHIEVEMENT_ONLINE, 1);
@@ -215,7 +215,7 @@ mod tests {
         b.string(ach, ACHIEVEMENT_DATE, "01/02/2026");
         b.structs(a1, ACHIEVEMENTS, &[ach]);
 
-        let a2 = b.add(acct_t);
+        let a2 = b.add_unset(acct_t);
         b.string(a2, ACCOUNT_NAME, "warden");
 
         b.structs(root, ACCOUNTS, &[a1, a2]);

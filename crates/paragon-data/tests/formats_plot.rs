@@ -4,19 +4,13 @@
 //! DAOLib's plot reader was its oracle until the plots' switch (#565), which found the two equal over every plot file
 //! of the install; what that comparison stated of the format is the reader's own tests now (`paragon_formats::plot`).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::plot::{self, FIRST_DEFINED, Flag};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 /// The resources of an extension, each name once.
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
@@ -42,7 +36,9 @@ const FIRST_DEFINED_USED: i32 = 256;
 /// and some plot shall have defined flags.
 #[test]
 fn the_installs_plots_read() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (mut files, mut unread, mut flags) = (0usize, 0usize, 0usize);
     let mut wrong = Vec::new();
     let mut with_defined = None;

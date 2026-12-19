@@ -123,8 +123,8 @@ pub fn read(bytes: &[u8]) -> Result<Gad, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gff4::test_file::{At, F32, GENERIC_REFS, Gff4, STRING, U8};
     use crate::gff4::{GENERIC, LIST};
-    use crate::mesh::tests::{At, F32, GENERIC_REFS, Gff, STRING, U8};
 
     fn floats(values: &[f32]) -> Vec<u8> {
         values.iter().flat_map(|f| f.to_le_bytes()).collect()
@@ -132,7 +132,7 @@ mod tests {
 
     /// A `.gad` with a byte for HasGobAnim (or none), and nodes each a name and its floats.
     fn gad_file(gob_anim: Option<u8>, nodes: &[(&str, &[f32])]) -> Vec<u8> {
-        let mut g = Gff::new(*b"GAD ");
+        let mut g = Gff4::new(*b"GAD ", *b"V0.1");
         let mut fields = vec![(NAME, STRING, 0), (LENGTH, F32, 0), (NODE_LIST, GENERIC, GENERIC_REFS)];
         if gob_anim.is_some() {
             fields.push((HAS_GOB_ANIM, U8, 0));
@@ -141,7 +141,7 @@ mod tests {
         let node = g.template(*b"node", &[(NODE_NAME, STRING, 0), (NODE_DATA, F32, LIST)]);
         let root = g.add(top);
         g.string(root, NAME, "mov_wf_p_lfoot");
-        g.f32s(root, LENGTH, &[1.0]);
+        g.floats(root, LENGTH, &[1.0]);
         if let Some(byte) = gob_anim {
             g.put(root, HAS_GOB_ANIM, &[byte]);
         }
@@ -154,7 +154,7 @@ mod tests {
                 n
             })
             .collect();
-        g.generic_refs(root, NODE_LIST, &made);
+        g.generic_structs(root, NODE_LIST, &made);
         g.bytes()
     }
 

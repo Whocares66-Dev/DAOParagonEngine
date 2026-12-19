@@ -244,27 +244,3 @@ pub fn event_named(name: &str) -> Event {
         .find(|(text, _)| same(name, text))
         .map_or(Event::Other, |(_, event)| *event)
 }
-
-/// `_wtoi`: leading blanks, a sign, digits; anything else is 0.
-fn atoi(text: &str) -> i32 {
-    let b = text.as_bytes();
-    let mut at = 0;
-    while at < b.len() && matches!(b[at], b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
-        at += 1;
-    }
-    let mut negative = false;
-    if at < b.len() && (b[at] == b'-' || b[at] == b'+') {
-        negative = b[at] == b'-';
-        at += 1;
-    }
-    let mut value: u32 = 0;
-    while at < b.len() && b[at].is_ascii_digit() {
-        value = value.wrapping_mul(10).wrapping_add(u32::from(b[at] - b'0'));
-        at += 1;
-    }
-    if negative {
-        (value as i32).wrapping_neg()
-    } else {
-        value as i32
-    }
-}

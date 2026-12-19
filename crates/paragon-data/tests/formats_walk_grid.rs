@@ -2,19 +2,13 @@
 //! The adapter uses paragon-formats and converts those fields for engine callers.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::walk_grid::{self, Grid};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 /// The resources of an extension, each name once.
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
@@ -110,7 +104,9 @@ fn same_grid(theirs: &paragon_assets::Grid, ours: &Grid) -> Result<(), String> {
 /// and in each grid its size, cells, heights, sounds, light subsets, collision and coarse levels the same.
 #[test]
 fn installed_walk_grids_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (mut read, mut without) = (0usize, 0usize);
     let mut wrong = Vec::new();
     for name in names(&index, "arl") {
@@ -145,7 +141,9 @@ fn installed_walk_grids_retain_their_authored_fields() {
 /// size, cell, base, padding and cells the same.
 #[test]
 fn installed_walk_patches_retain_their_authored_fields() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (mut files, mut states) = (0usize, 0usize);
     let mut wrong = Vec::new();
     for name in names(&index, "pwk") {

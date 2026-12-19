@@ -2,6 +2,8 @@
 //! The adapter uses paragon-formats and converts those fields for engine callers.
 //! Skipped where there is no install (PARAGON_GAME names another).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use paragon_assets::CampaignValue;
@@ -12,11 +14,6 @@ const FILES_AT_LEAST: usize = 40;
 
 /// The id of no object (`OBJECT_INVALID`).
 const OBJECT_INVALID: u32 = u32::MAX;
-
-fn game() -> Option<PathBuf> {
-    let game = paragon_assets::game_install();
-    game.join("bin_ship").exists().then_some(game)
-}
 
 /// Every `.cif` directly under a subfolder of `dir`, or of its `module` folder.
 fn cifs(dir: &Path, sub: Option<&str>) -> Vec<PathBuf> {
@@ -59,7 +56,7 @@ fn as_theirs((name, value): &(String, Variable)) -> (String, u8, CampaignValue) 
 
 #[test]
 fn campaign_assets_preserve_the_installed_cif_fields() {
-    let Some(game) = game() else {
+    let Some(game) = common::open::<PathBuf>() else {
         return;
     };
     let mut files = cifs(&game.join("modules"), None);

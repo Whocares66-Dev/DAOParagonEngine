@@ -42,12 +42,12 @@ pub struct Stat {
 impl Stat {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            property: i32::from(fields::word(s, l::STAT_INDEX).unwrap_or(0)),
-            base: fields::float(s, l::STAT_BASE),
-            modifier: fields::float(s, l::STAT_MODIFIER),
-            current: fields::float(s, l::STAT_CURRENT),
-            regen: fields::int(s, l::STAT_REGEN),
-            combat_regen: fields::int(s, l::STAT_COM_REGEN),
+            property: i32::from(fields::word(s, l::STAT_PROPERTY_INDEX).unwrap_or(0)),
+            base: fields::float(s, l::STAT_PROPERTY_BASE),
+            modifier: fields::float(s, l::STAT_PROPERTY_MODIFIER),
+            current: fields::float(s, l::STAT_PROPERTY_CURRENT),
+            regen: fields::int(s, l::STAT_PROPERTY_REGEN),
+            combat_regen: fields::int(s, l::STAT_PROPERTY_COM_REGEN),
         }
     }
 }
@@ -70,10 +70,10 @@ pub struct Quickslot {
 /// The quick bars' lists, by bar.
 const QUICKBARS: [u32; 5] = [
     l::QUICKSLOTS,
-    l::QUICKSLOTS_1,
-    l::QUICKSLOTS_2,
-    l::QUICKSLOTS_3,
-    l::QUICKSLOTS_4,
+    l::QUICKSLOTS1,
+    l::QUICKSLOTS2,
+    l::QUICKSLOTS3,
+    l::QUICKSLOTS4,
 ];
 
 /// A creature's appearance (`APP1` the hero's, `APL1` a pool member's, `APC1` an area's), read by 0x0074A890: whatever
@@ -96,15 +96,18 @@ pub struct SavedAppearance {
 impl SavedAppearance {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            kind: fields::word(s, l::APP_TYPE).map(i32::from),
-            gender: fields::byte(s, l::APP_GENDER).map(i32::from),
-            original: fields::word(s, l::APP_ORIGINAL_TYPE).map(i32::from),
-            gore: fields::float(s, l::APP_GORE),
-            decapitated: fields::flag(s, l::APP_DECAPITATED),
-            heraldry: s
-                .has(l::APP_HERALDRY)
-                .then(|| fields::bytes(s, l::APP_HERALDRY).into_iter().map(i32::from).collect()),
-            morph_name: fields::text(s, l::APP_MORPH_NAME),
+            kind: fields::word(s, l::APPEARANCE_TYPE).map(i32::from),
+            gender: fields::byte(s, l::APPEARANCE_GENDER).map(i32::from),
+            original: fields::word(s, l::APPEARANCE_ORIGINAL_TYPE).map(i32::from),
+            gore: fields::float(s, l::APPEARANCE_GORE),
+            decapitated: fields::flag(s, l::APPEARANCE_DECAPITATED),
+            heraldry: s.has(l::APPEARANCE_ITEM_HERALDRY_VARIATION).then(|| {
+                fields::bytes(s, l::APPEARANCE_ITEM_HERALDRY_VARIATION)
+                    .into_iter()
+                    .map(i32::from)
+                    .collect()
+            }),
+            morph_name: fields::text(s, l::APPEARANCE_MORPH_NAME),
         }
     }
 }
@@ -142,13 +145,13 @@ impl SavedPortrait {
     fn read(s: &Struct<'_>) -> Option<Self> {
         let f = |label| fields::unset_aware(s, label, fields::float);
         let portrait = Self {
-            pitch: f(l::PORTRAIT_PITCH),
-            yaw: f(l::PORTRAIT_YAW),
-            tint: f(l::PORTRAIT_TINT),
-            expression: f(l::PORTRAIT_EXPRESSION),
-            distance: f(l::PORTRAIT_DISTANCE),
-            position_h: f(l::PORTRAIT_POSITION_H),
-            position_v: f(l::PORTRAIT_POSITION_V),
+            pitch: f(l::PLAYER_PORTRAIT_PITCH),
+            yaw: f(l::PLAYER_PORTRAIT_YAW),
+            tint: f(l::PLAYER_PORTRAIT_TINT),
+            expression: f(l::PLAYER_PORTRAIT_EXPRESSION),
+            distance: f(l::PLAYER_PORTRAIT_DISTANCE),
+            position_h: f(l::PLAYER_PORTRAIT_POSITION_H),
+            position_v: f(l::PLAYER_PORTRAIT_POSITION_V),
         };
         (portrait != Self::default()).then_some(portrait)
     }
@@ -173,15 +176,15 @@ pub struct SavedTacticEntry {
 impl SavedTacticEntry {
     fn read(s: &Struct<'_>) -> Self {
         Self {
-            target_object: fields::dword(s, l::TE_TARGET_OBJECT).unwrap_or(super::NO_OBJECT),
-            condition_object: fields::dword(s, l::TE_CONDITION_OBJECT).unwrap_or(super::NO_OBJECT),
-            enabled: fields::flag(s, l::TE_ENABLED).unwrap_or(false),
-            target: fields::byte(s, l::TE_TARGET).unwrap_or(0),
-            condition: fields::word(s, l::TE_CONDITION).unwrap_or(0),
-            command: fields::int(s, l::TE_COMMAND).unwrap_or(0),
-            command_param: fields::int(s, l::TE_PARAM).unwrap_or(0),
-            item_tag: fields::text(s, l::TE_ITEM_TAG).unwrap_or_default(),
-            item_resref: fields::text(s, l::TE_ITEM_RESREF).unwrap_or_default(),
+            target_object: fields::dword(s, l::TACTIC_ENTRY_TARGET_OBJECT_ID).unwrap_or(super::NO_OBJECT),
+            condition_object: fields::dword(s, l::TACTIC_ENTRY_CONDITION_OBJECT_ID).unwrap_or(super::NO_OBJECT),
+            enabled: fields::flag(s, l::TACTIC_ENTRY_ENABLED).unwrap_or(false),
+            target: fields::byte(s, l::TACTIC_ENTRY_TARGET).unwrap_or(0),
+            condition: fields::word(s, l::TACTIC_ENTRY_CONDITION).unwrap_or(0),
+            command: fields::int(s, l::TACTIC_ENTRY_COMMAND).unwrap_or(0),
+            command_param: fields::int(s, l::TACTIC_ENTRY_COMMAND_PARAM).unwrap_or(0),
+            item_tag: fields::text(s, l::TACTIC_ENTRY_COMMAND_ITEM_TAG).unwrap_or_default(),
+            item_resref: fields::text(s, l::TACTIC_ENTRY_COMMAND_ITEM_RES_REF).unwrap_or_default(),
         }
     }
 
@@ -367,10 +370,10 @@ impl SavedCreature {
                 .zip(0..)
                 .flat_map(|(&label, bar)| {
                     t.structs_iter(label).map(move |q| Quickslot {
-                        ability: fields::int(&q, l::QS_ABILITY).unwrap_or(0),
-                        item_tag: fields::text(&q, l::QS_ITEM_TAG).unwrap_or_default(),
-                        template: fields::text(&q, l::QS_TEMPLATE).unwrap_or_default(),
-                        number: fields::sbyte(&q, l::QS_NUMBER),
+                        ability: fields::int(&q, l::QUICKSLOT_ABILITY).unwrap_or(0),
+                        item_tag: fields::text(&q, l::QUICKSLOT_ITEM_TAG).unwrap_or_default(),
+                        template: fields::text(&q, l::QUICKSLOT_TEMPLATE).unwrap_or_default(),
+                        number: fields::sbyte(&q, l::QUICKSLOT_NUMBER),
                         bar,
                     })
                 })
@@ -384,17 +387,20 @@ impl SavedCreature {
             .map(|t| SavedTactics::read(&t));
         let set_int = |label| fields::unset_aware(s, label, fields::int);
         let headers = |label| {
-            s.has(label)
-                .then(|| s.map_structs(label, |h| fields::word(h, l::ABILITY_HEADER_ID).unwrap_or(0) as i16))
+            s.has(label).then(|| {
+                s.map_structs(label, |h| {
+                    fields::word(h, l::CREATURE_ABILITY_HEADER_ID).unwrap_or(0) as i16
+                })
+            })
         };
         Self {
             plot_giver: fields::flag(s, l::IS_PLOT_GIVER),
             id: fields::dword(s, l::OBJECT_ID),
-            template: fields::text(s, l::TEMPLATE_RESREF),
+            template: fields::text(s, l::TEMPLATE_RES_REF),
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             orientation: fields::quat(s, l::ORIENTATION),
-            interaction_radius: fields::float(s, l::INTERACTION_RADIUS),
+            interaction_radius: fields::float(s, l::OBJECT_INTERACTION_RADIUS),
             looping_animation: fields::dword(s, l::OBJECT_LOOPING_ANIMATION),
             active: fields::flag(s, l::OBJECT_ACTIVE),
             follower_state: fields::sbyte(s, l::PARTY_MEMBERS),
@@ -405,49 +411,49 @@ impl SavedCreature {
             plot: fields::flag(s, l::OBJECT_PLOT),
             group: fields::int(s, l::GROUP_ID),
             team: fields::int(s, l::TEAM_ID),
-            race: fields::byte(s, l::RACE).map(i32::from),
+            race: fields::byte(s, l::CREATURE_RACE).map(i32::from),
             rank: fields::int(s, l::CREATURE_RANK),
-            importance: set_int(l::IMPORTANCE),
-            no_perm_death: fields::unset_aware(s, l::NO_PERM_DEATH, fields::flag),
-            time_since_death: set_int(l::TIME_SINCE_DEATH),
+            importance: set_int(l::OBJECT_IMPORTANCE),
+            no_perm_death: fields::unset_aware(s, l::CREATURE_NO_PERM_DEATH, fields::flag),
+            time_since_death: set_int(l::CREATURE_TIME_SINCE_DEATH),
             body_bag_id: fields::dword(s, l::BODYBAG_ID),
-            stealth: fields::byte(s, l::STEALTH).map(i32::from),
-            ghost: fields::byte(s, l::IS_GHOST),
-            is_statue: fields::flag(s, l::IS_STATUE),
+            stealth: fields::byte(s, l::CREATURE_STEALTH).map(i32::from),
+            ghost: fields::byte(s, l::CREATURE_IS_GHOST),
+            is_statue: fields::flag(s, l::CREATURE_IS_STATUE),
             treasure_category: fields::int(s, l::OBJECT_TREASURE_GROUP),
-            can_change_equipment: fields::flag(s, l::CAN_CHANGE_EQUIPMENT),
-            show_as_ally_on_map: fields::flag(s, l::SHOW_AS_ALLY_ON_MAP),
-            minimized_skill_headers: headers(l::MINIMIZED_SKILL_HEADERS),
-            minimized_talent_headers: headers(l::MINIMIZED_TALENT_HEADERS),
-            items_scaled: fields::flag(s, l::ITEMS_SCALED),
+            can_change_equipment: fields::flag(s, l::CREATURE_CAN_CHANGE_EQUIPMENT),
+            show_as_ally_on_map: fields::flag(s, l::CREATURE_SHOW_AS_ALLY_ON_MAP),
+            minimized_skill_headers: headers(l::CREATURE_MINIMIZED_SKILL_HEADER_LIST),
+            minimized_talent_headers: headers(l::CREATURE_MINIMIZED_TALENT_HEADER_LIST),
+            items_scaled: fields::flag(s, l::CREATURE_ITEMS_SCALED),
             can_level_up: fields::sbyte(s, l::CAN_LEVEL_UP),
-            controllable: fields::flag(s, l::CONTROLLABLE),
-            interactive: fields::flag(s, l::INTERACTIVE),
-            trackable: fields::flag(s, l::TRACKABLE),
+            controllable: fields::flag(s, l::CREATURE_CONTROLLABLE),
+            interactive: fields::flag(s, l::CREATURE_INTERACTIVE),
+            trackable: fields::flag(s, l::CREATURE_TRACKABLE),
             non_party: fields::sbyte(s, l::NON_PARTY_MEMBERS).map(|v| v != 0),
-            follower_substate: fields::int(s, l::PARTY_SUBSTATE),
-            follower_locked: fields::flag(s, l::PARTY_LOCKED),
-            follower_follow: fields::flag(s, l::PARTY_FOLLOW),
-            heartbeat_interval: fields::float(s, l::HEARTBEAT_INTERVAL),
-            roam_radius: fields::unset_aware(s, l::ROAM_RADIUS, fields::float),
-            roam_center: fields::unset_aware(s, l::ROAM_CENTER, fields::vec3),
-            pool_name: fields::unset_aware(s, l::POOL_NAME, fields::text),
-            pool_available: fields::flag(s, l::POOL_AVAILABLE),
+            follower_substate: fields::int(s, l::PARTY_MEMBER_SUBSTATE),
+            follower_locked: fields::flag(s, l::PARTY_MEMBER_LOCKED),
+            follower_follow: fields::flag(s, l::PARTY_MEMBER_FOLLOW),
+            heartbeat_interval: fields::float(s, l::CREATURE_HEARTBEAT_INTERVAL),
+            roam_radius: fields::unset_aware(s, l::CREATURE_ROAM_RADIUS, fields::float),
+            roam_center: fields::unset_aware(s, l::CREATURE_ROAM_CENTER, fields::vec3),
+            pool_name: fields::unset_aware(s, l::CREATURE_POOL_NAME, fields::text),
+            pool_available: fields::flag(s, l::CREATURE_POOL_AVAILABLE),
             has_stats: stats.is_some(),
             spells: numbers(l::SPELL_LIST),
             talents: numbers(l::TALENT_LIST),
             skills: numbers(l::SKILL_LIST),
-            modal_abilities: numbers(l::MODAL_ABILITIES),
+            modal_abilities: numbers(l::CREATURE_MODAL_ABILITY_LIST),
             stats: stat_list(l::STAT_LIST),
             heroic_stats: stat_list(l::HEROIC_STAT_LIST),
             heroic_party_stats: stat_list(l::HEROIC_PARTY_STAT_LIST),
             quickslots,
             has_quickbar: st.is_some_and(|t| t.label() == "CPS1"),
-            current_quickbar: st.and_then(|t| fields::int(t, l::CURRENT_QBAR)),
+            current_quickbar: st.and_then(|t| fields::int(t, l::CURENT_QBAR)),
             quickbar_locked: st.and_then(|t| fields::sbyte(t, l::LOCK_QBAR)).map(|v| v != 0),
             auto_level_up: st.and_then(|t| fields::sbyte(t, l::AUTO_LEVEL_UP)),
-            module_names: st.and_then(|t| fields::text(t, l::MODULE_NAMES)),
-            module_overrides: st.and_then(|t| fields::text(t, l::MODULE_OVERRIDES)),
+            module_names: st.and_then(|t| fields::text(t, l::LABEL_16339)),
+            module_overrides: st.and_then(|t| fields::text(t, l::LABEL_16340)),
             appearance: s.child(l::APPEARANCE).map_or_default(|a| SavedAppearance::read(&a)),
             equipment_set: fields::int(s, l::EQUIPMENT_ACTIVE_SET),
             equipment: items_if_present(s, l::EQUIPMENT_ITEMS),
@@ -455,17 +461,19 @@ impl SavedCreature {
             plot_items: items_if_present(s, l::PLOT_ITEMS),
             money: fields::int(s, l::MONEY),
             max_items: fields::int(s, l::MAX_ITEMS),
-            recipes: s.has(l::CRAFTING_RECIPES).then(|| fields::ints(s, l::CRAFTING_RECIPES)),
+            recipes: s
+                .has(l::CRAFTING_RECIPE_LIST)
+                .then(|| fields::ints(s, l::CRAFTING_RECIPE_LIST)),
             effects: effects(s),
             vars: variables::read(s),
             morph: fields::bytes(s, l::PLAYER_MORPH),
             sound_set: fields::text(s, l::PLAYER_SOUND_SET),
             default_sound_set: fields::text(s, l::DEFAULT_SOUND_SET),
-            class_ranks: s.has(l::CLASS_RANK_LIST).then(|| {
-                s.map_structs(l::CLASS_RANK_LIST, |r| {
+            class_ranks: s.has(l::CREATURE_CLASS_RANK_LIST).then(|| {
+                s.map_structs(l::CREATURE_CLASS_RANK_LIST, |r| {
                     (
-                        fields::int(r, l::CLASS_ID).unwrap_or(0),
-                        fields::int(r, l::CLASS_RANK).unwrap_or(0),
+                        fields::int(r, l::CREATURE_CLASS_ID).unwrap_or(0),
+                        fields::int(r, l::CREATURE_CLASS_RANK).unwrap_or(0),
                     )
                 })
             }),

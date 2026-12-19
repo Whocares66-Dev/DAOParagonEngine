@@ -1,6 +1,6 @@
 use super::*;
 use crate::gff4::LIST;
-use crate::level::test_file::{At, F32, Gff4, S8, S16, S32, STRUCT_REF, STRUCT_REFS, U8, U16, VECTOR3};
+use crate::gff4::test_file::{At, F32, Gff4, S8, S16, S32, STRUCT_REF, STRUCT_REFS, U8, U16, VECTOR3};
 
 /// The templates of a grid: the AreaGridArea, a sector and the static physics.
 struct Shapes {
@@ -41,7 +41,7 @@ fn add_sectors(b: &mut Gff4, k: &Shapes, g: At, sectors: &[(u16, u8)]) {
     let added: Vec<At> = sectors
         .iter()
         .map(|&(offset, count)| {
-            let s = b.add(k.sector);
+            let s = b.add_unset(k.sector);
             b.u16(s, SECTOR_OFFSET, offset);
             b.u8(s, SECTOR_ENTRANCES, count);
             s
@@ -55,7 +55,7 @@ fn add_sectors(b: &mut Gff4, k: &Shapes, g: At, sectors: &[(u16, u8)]) {
 /// whose parent is the second level's entrance 0; block 1 an entrance at its cell 0 with an edge back west and an
 /// edge north, off the level, left out; the second level's block an entrance at (8, 4) sixteenths.
 fn grid(b: &mut Gff4, k: &Shapes) -> At {
-    let g = b.add(k.navi);
+    let g = b.add_unset(k.navi);
     b.i32(g, COLUMNS, 4);
     b.i32(g, ROWS, 2);
     b.f32(g, CELL_SIZE, 0.5);
@@ -77,7 +77,7 @@ fn grid(b: &mut Gff4, k: &Shapes) -> At {
     let memory = [0, 3, 1, 0x20, 0xFF, 0, 2, 0x60, 0, 0x84, 0];
     b.list(g, MEMORY, memory.len() as u32, &memory);
     add_sectors(b, k, g, &[(1, 1), (5, 1), (9, 1)]);
-    let p = b.add(k.physics);
+    let p = b.add_unset(k.physics);
     b.list(p, COLLISION_DATA, 3, b"NXS");
     b.child(g, COLLISION, p);
     g
@@ -85,13 +85,13 @@ fn grid(b: &mut Gff4, k: &Shapes) -> At {
 
 /// A layout whose top struct holds the grid under EnvAreaPathfindExport.
 fn layout() -> Vec<u8> {
-    let mut b = Gff4::new(*b"ARL ");
+    let mut b = Gff4::new(*b"ARL ", *b"V1.0");
     // Templates by index: the top 0, the export 1, the grid's from 2.
     let top = b.template(*b"ARL ", &[(PATHFIND_EXPORT, 1, STRUCT_REF)]);
     let export = b.template(*b"PFEX", &[(GRID_AREA, 2, STRUCT_REF)]);
     let k = shapes(&mut b, 2);
-    let t = b.add(top);
-    let e = b.add(export);
+    let t = b.add_unset(top);
+    let e = b.add_unset(export);
     b.child(t, PATHFIND_EXPORT, e);
     let g = grid(&mut b, &k);
     b.child(e, GRID_AREA, g);
@@ -100,9 +100,9 @@ fn layout() -> Vec<u8> {
 
 /// A grid made alone, its AreaGridArea the top struct, by `fill`.
 fn alone(fill: impl FnOnce(&mut Gff4, &Shapes, At)) -> Vec<u8> {
-    let mut b = Gff4::new(*b"NAVI");
+    let mut b = Gff4::new(*b"NAVI", *b"V1.0");
     let k = shapes(&mut b, 0);
-    let g = b.add(k.navi);
+    let g = b.add_unset(k.navi);
     fill(&mut b, &k, g);
     b.bytes()
 }
@@ -187,7 +187,7 @@ fn the_load_floors_the_cell_and_keeps_a_normal() {
 /// [MapAbstraction::Load 0x00A4A9F0: 0x00A4AAA6]
 #[test]
 fn a_grid_without_its_sector_size_has_16() {
-    let mut b = Gff4::new(*b"NAVI");
+    let mut b = Gff4::new(*b"NAVI", *b"V1.0");
     let navi = b.template(
         *b"NAVI",
         &[
@@ -198,11 +198,11 @@ fn a_grid_without_its_sector_size_has_16() {
         ],
     );
     let sector = b.template(*b"SECT", &[(SECTOR_OFFSET, U16, 0), (SECTOR_ENTRANCES, U8, 0)]);
-    let g = b.add(navi);
+    let g = b.add_unset(navi);
     b.i32(g, COLUMNS, 4);
     b.i32(g, ROWS, 2);
     // Load only reads the sector size when both lists exist.
-    let block = b.add(sector);
+    let block = b.add_unset(sector);
     b.u16(block, SECTOR_OFFSET, 0);
     b.u8(block, SECTOR_ENTRANCES, 1);
     b.structs(g, SECTORS, &[block]);
@@ -236,14 +236,14 @@ fn a_sector_past_the_memory_has_no_entrances() {
 /// A placeable's patches shall be one a state in the file's order, a state without a grid a grid of nothing.
 #[test]
 fn patches_are_one_a_state() {
-    let mut b = Gff4::new(*b"PWK ");
+    let mut b = Gff4::new(*b"PWK ", *b"V1.0");
     // Templates by index: the top 0, a state 1, the grid's from 2.
     let top = b.template(*b"PWK ", &[(ROOM_LIST, 1, STRUCT_REFS)]);
     let state = b.template(*b"STAT", &[(GRID_AREA, 2, STRUCT_REF)]);
     let k = shapes(&mut b, 2);
-    let t = b.add(top);
-    let empty = b.add(state);
-    let full = b.add(state);
+    let t = b.add_unset(top);
+    let empty = b.add_unset(state);
+    let full = b.add_unset(state);
     let g = grid(&mut b, &k);
     b.child(full, GRID_AREA, g);
     b.structs(t, ROOM_LIST, &[empty, full]);
@@ -256,9 +256,9 @@ fn patches_are_one_a_state() {
 /// A layout without a grid, and bytes cut short, shall be refused.
 #[test]
 fn what_has_no_grid_is_refused() {
-    let mut b = Gff4::new(*b"ARL ");
+    let mut b = Gff4::new(*b"ARL ", *b"V1.0");
     let top = b.template(*b"ARL ", &[(PATHFIND_EXPORT, 0, STRUCT_REF)]);
-    b.add(top);
+    b.add_unset(top);
     assert!(read(&b.bytes()).is_err());
     assert!(read(&layout()[..24]).is_err());
     assert!(patches(&layout()[..24]).is_err());

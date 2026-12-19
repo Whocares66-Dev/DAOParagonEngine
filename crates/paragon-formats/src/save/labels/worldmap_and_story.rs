@@ -1,4 +1,5 @@
 //! Build version, worldmap, tactics, plot actions, sound, story-so-far, script var table, and campaign CIF save labels (IDs 16770..=17103).
+//! Written by tools/save_labels.py from DAOLib daa5266c (104 labels); do not edit.
 
 /// SavegameBuildNumber.
 pub const BUILD_NUMBER: u32 = 16770;

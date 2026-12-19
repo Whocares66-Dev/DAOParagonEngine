@@ -10,6 +10,8 @@
 //! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS), PARAGON_GAME the
 //! install; skipped where either is missing.
 
+mod common;
+
 use paragon_assets::Index;
 use paragon_core::game::Game;
 use paragon_core::save::labels;
@@ -24,6 +26,7 @@ use paragon_data::install_data::InstallData;
 use paragon_formats::gff4;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A save's struct read through paragon-data's source, each label asked noted.
 struct Asked<'a> {
@@ -118,14 +121,6 @@ fn same(saved: Option<&Value>, set: &Value, width: Width) -> bool {
     }
 }
 
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    Some(Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"))
-}
-
 /// What the walk found of one label, over every struct.
 #[derive(Default)]
 struct Tally {
@@ -143,7 +138,9 @@ fn every_placeable_struct_is_written_as_it_was_read() {
     let Some(name) = std::env::var("PARAGON_TEST_SAVE").ok() else {
         return;
     };
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let Some(name) = name.split(',').map(str::trim).find(|s| !s.is_empty()) else {
         return;
     };

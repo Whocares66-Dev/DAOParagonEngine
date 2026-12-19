@@ -5,7 +5,10 @@
 //! letters are `V3.2` or `V3.3` as GFF3. The counts are printed (`-- --nocapture`). Skipped where there is no install
 //! (`PARAGON_GAME` names another).
 
+mod common;
+
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::{gff3, gff4};
@@ -22,15 +25,6 @@ const EXTENSIONS: &[&str] = &[
     "mor", "mop", "chr", "tnt", "stg", "cam", "utc", "uti", "utp", "utt", "utm", "utw", "uts", "bic", "lst", "ifo",
     "fxa", "fxm", "vfx", "mao", "mat", "evt", "sav", "das", "gff", "erf",
 ];
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 /// The sampled names, by extension.
 fn sample(index: &Index) -> BTreeMap<String, Vec<String>> {
@@ -136,7 +130,9 @@ fn walk_gff3(s: &gff3::Struct<'_>, depth: u32, tally: &mut Tally) {
 /// walk of its every struct, field and list entry to the depth made without a panic.
 #[test]
 fn the_installs_gff4_files_read() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut tally = Tally::default();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
@@ -175,7 +171,9 @@ fn the_installs_gff4_files_read() {
 /// of its every struct, field and list entry to the depth made without a panic.
 #[test]
 fn the_installs_gff3_files_read() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let mut tally = Tally::default();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut wrong = Vec::new();

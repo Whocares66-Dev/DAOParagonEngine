@@ -7,6 +7,7 @@
 //! its texts up by in the add-in's own talk table, and its prerequisites; every item of the installs' AddIns.xml is of
 //! format 1 (the format the add-ins' installer writes, DAOLib's DaZip.cpp).
 
+use crate::crt::wcstol;
 use crate::xml::Element;
 
 /// The language codes of an item's ten titles, in the working entry's order (+0x17C to +0x278 of the record: the
@@ -92,24 +93,9 @@ pub fn read_manifest(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
     Some(list.child_elements("AddInItem").map(|e| item(e, &locale)).collect())
 }
 
-/// `atoi` of an attribute's value where it has a non-empty one.
+/// `atoi` (`wcstol(s, 0, 10)`) of an attribute's value where it has a non-empty one.
 pub fn number(e: &Element, name: &str) -> Option<i32> {
-    e.attribute(name).filter(|v| !v.is_empty()).map(atoi)
-}
-
-/// `atoi`: blanks, a sign, decimal digits as far as they go; 0 for none.
-fn atoi(s: &str) -> i32 {
-    let s = s.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
-    let (negative, digits) = match s.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let value = digits
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .fold(0i64, |v, d| (v * 10 + i64::from(d - b'0')).min(i64::from(i32::MAX) + 1));
-    let value = if negative { -value } else { value };
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    e.attribute(name).filter(|v| !v.is_empty()).map(|s| wcstol(s, 10))
 }
 
 /// The first nonempty module attribute, including the legacy names read by LoadAddIns.
@@ -123,7 +109,7 @@ pub fn extended_module(e: &Element) -> &str {
 
 /// One `AddInItem` (the loop body of 0x005FA760, after `ResetWorkingEntry` 0x005F1BC0).
 pub fn item(e: &Element, locale: &str) -> AddInItem {
-    let format = atoi_base0(e.attribute("Format").unwrap_or_default());
+    let format = wcstol(e.attribute("Format").unwrap_or_default(), 0);
     let mut it = AddInItem {
         uid: e.attribute("UID").unwrap_or_default().to_owned(),
         module: extended_module(e).to_owned(),
@@ -149,27 +135,6 @@ pub fn item(e: &Element, locale: &str) -> AddInItem {
     };
     parse_add_in_item(e, locale, &mut it);
     it
-}
-
-/// `wcstol(s, 0, 0)` (`ECString::WideToLongSigned` 0x004C0950) for the `Format` value: blanks, a sign, a `0x` or `0`
-/// prefix choosing the base; 0 for none.
-fn atoi_base0(s: &str) -> i32 {
-    let s = s.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
-    let (negative, s) = match s.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let (radix, digits) = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        (16, hex)
-    } else if s.starts_with('0') {
-        (8, s)
-    } else {
-        (10, s)
-    };
-    let len = digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len());
-    let value = i64::from_str_radix(&digits[..len], radix).unwrap_or(0);
-    let value = if negative { -value } else { value };
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// `ParseAddInItem` (0x005F65C0): the localized texts, the ten titles, the plain elements and the prerequisites. An
@@ -234,7 +199,7 @@ fn parse_prereq_item(e: &Element, locale: &str) -> Option<Prereq> {
     for (name, value) in &e.attributes {
         match name.as_str() {
             "ProductID" => {
-                p.product_id = atoi(value);
+                p.product_id = wcstol(value, 10);
                 flags |= PRODUCT_ID;
             }
             "microContentID" => {
@@ -325,7 +290,7 @@ pub struct AddInRecord {
 /// `WideToLongSigned`) and a priority other than -1.
 pub fn is_complete(uid: &str, kind: &str, priority: i32) -> bool {
     const UNSET: i32 = -1;
-    !uid.is_empty() && atoi_base0(kind) != UNSET && priority != UNSET
+    !uid.is_empty() && wcstol(kind, 0) != UNSET && priority != UNSET
 }
 
 /// The characters `ToAddInRecord` (0x005F3AB0) trims from both ends of a text (`Trim(L"\t\n ")`).
@@ -365,7 +330,7 @@ pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<
         version: item.version.clone(),
         game_version: item.game_version.clone(),
         publisher: item.publisher.clone(),
-        kind: atoi_base0(&item.kind),
+        kind: wcstol(&item.kind, 0),
         priority: item.priority,
         bioware: item.bioware,
         enabled: item.enabled,

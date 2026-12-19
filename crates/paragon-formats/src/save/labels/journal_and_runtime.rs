@@ -1,4 +1,5 @@
 //! World database, journal, ambient dialog, bodybag, AOE, effect, event, timer, waypoint, and command save labels (IDs 16500..=16752).
+//! Written by tools/save_labels.py from DAOLib daa5266c (114 labels); do not edit.
 
 /// SavegameWorldDatabase.
 pub const WORLD_DATABASE: u32 = 16500;

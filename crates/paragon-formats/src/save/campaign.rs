@@ -83,12 +83,12 @@ impl SavedCampaign {
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(super::NO_OBJECT),
             resource: fields::text(s, l::CAMPAIGN_RESOURCE).unwrap_or_default(),
-            creature_time_before_decay: fields::unset_aware(s, l::TIME_BEFORE_DECAY, fields::int),
+            creature_time_before_decay: fields::unset_aware(s, l::CREATURE_TIME_BEFORE_DECAY, fields::int),
             vars: variables::read(s),
-            entry_area: fields::text(s, l::ENTRY_AREA).unwrap_or_default(),
-            entry_area_list: fields::text(s, l::ENTRY_AREA_LIST).unwrap_or_default(),
-            entry_position: fields::vec3(s, l::ENTRY_POSITION).unwrap_or_default(),
-            entry_orientation: fields::vec3(s, l::ENTRY_ORIENTATION).unwrap_or(DEFAULT_ENTRY_ORIENTATION),
+            entry_area: fields::text(s, l::CAMPAIGN_CIF_ENTRY_AREA).unwrap_or_default(),
+            entry_area_list: fields::text(s, l::CAMPAIGN_CIF_ENTRY_AREA_LIST).unwrap_or_default(),
+            entry_position: fields::vec3(s, l::CAMPAIGN_CIF_ENTRY_POSITION).unwrap_or_default(),
+            entry_orientation: fields::vec3(s, l::CAMPAIGN_CIF_ENTRY_ORIENTATION).unwrap_or(DEFAULT_ENTRY_ORIENTATION),
             groups: s.has(l::GROUP_LIST).then(|| {
                 s.structs(l::GROUP_LIST)
                     .iter()
@@ -105,23 +105,23 @@ impl SavedCampaign {
             journal_bare: journal.orphans,
             plot_actions: actions
                 .iter()
-                .flat_map(|a| a.structs(l::PA_LIST))
+                .flat_map(|a| a.structs(l::PLOT_ACTIONS_LIST))
                 .map(|a| {
                     [
-                        i32::from(fields::word(&a, l::PA_ID).unwrap_or(0)),
-                        i32::from(fields::word(&a, l::PA_STATE).unwrap_or(0)),
-                        fields::int(&a, l::PA_COUNT).unwrap_or(0),
-                        fields::sbyte(&a, l::PA_UPDATED).unwrap_or(0),
+                        i32::from(fields::word(&a, l::PLOT_ACTION_ID).unwrap_or(0)),
+                        i32::from(fields::word(&a, l::PLOT_ACTION_STATE).unwrap_or(0)),
+                        fields::int(&a, l::PLOT_ACTION_COUNT).unwrap_or(0),
+                        fields::sbyte(&a, l::PLOT_ACTION_UPDATED).unwrap_or(0),
                     ]
                 })
                 .collect(),
             plot_actions_enabled: actions
                 .as_ref()
-                .and_then(|a| fields::word(a, l::PA_ENABLED))
+                .and_then(|a| fields::word(a, l::PLOT_ACTIONS_ENABLED))
                 .is_some_and(|e| e != 0),
             plot_actions_set: actions
                 .as_ref()
-                .and_then(|a| fields::word(a, l::PA_CURRENT_SET))
+                .and_then(|a| fields::word(a, l::PLOT_ACTIONS_CURRENT_SET))
                 .map_or(0, i32::from),
             world_map: map,
             plot_destinations: journal.destinations,
@@ -131,13 +131,13 @@ impl SavedCampaign {
             journal_story_text: journal.story_text,
             journal_story_text_string: journal.story_text_string,
             ambient_dialogs: s
-                .structs(l::AMBIENT_DIALOGS)
+                .structs(l::AMBIENT_DIALOG_LIST)
                 .iter()
                 .map(|a| SavedBark {
-                    owner: fields::dword(a, l::AMB_OWNER).unwrap_or(0),
-                    speaker: fields::dword(a, l::AMB_SPEAKER).unwrap_or(0),
-                    conversation: fields::text(a, l::AMB_RESREF).unwrap_or_default(),
-                    line: fields::dword(a, l::AMB_LINE).unwrap_or(0),
+                    owner: fields::dword(a, l::AMBIENT_DIALOG_OWNER).unwrap_or(0),
+                    speaker: fields::dword(a, l::AMBIENT_DIALOG_SPEAKER).unwrap_or(0),
+                    conversation: fields::text(a, l::AMBIENT_DIALOG_RES_REF).unwrap_or_default(),
+                    line: fields::dword(a, l::AMBIENT_DIALOG_LINE).unwrap_or(0),
                 })
                 .collect(),
         }

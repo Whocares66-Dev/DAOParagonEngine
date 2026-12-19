@@ -1,176 +1,7 @@
 use super::reader::*;
 use super::*;
-use crate::gff4::{self, GENERIC, LIST, REFERENCE, STRUCT, Type};
-
-/// A GFF4 V4.0 for the PC made in a test: templates whose fields are laid one after another, each its slot's size,
-/// and structs added to the data one after another, the first the top struct. Shared with the model's, clip's,
-/// root motion's and blend tree's tests.
-pub(crate) struct Gff {
-    file_type: [u8; 4],
-    templates: Vec<([u8; 4], Vec<(u32, u16, u16, u32)>, u32)>,
-    data: Vec<u8>,
-}
-
-/// A struct added to a [`Gff`]: its template and its data offset.
-#[derive(Clone, Copy)]
-pub(crate) struct At {
-    pub(crate) template: u16,
-    pub(crate) offset: u32,
-}
-
-pub(crate) const U8: u16 = Type::U8 as u16;
-pub(crate) const U16: u16 = Type::U16 as u16;
-pub(crate) const U32: u16 = Type::U32 as u16;
-pub(crate) const U64: u16 = Type::U64 as u16;
-pub(crate) const F64: u16 = Type::F64 as u16;
-pub(crate) const S32: u16 = Type::S32 as u16;
-pub(crate) const F32: u16 = Type::F32 as u16;
-pub(crate) const VECTOR3: u16 = Type::Vector3 as u16;
-pub(crate) const VECTOR4: u16 = Type::Vector4 as u16;
-pub(crate) const QUATERNION: u16 = Type::Quaternion as u16;
-pub(crate) const STRING: u16 = Type::String as u16;
-/// A list of structs of one template held by reference: (the template, these flags).
-pub(crate) const STRUCT_REFS: u16 = LIST | STRUCT | REFERENCE;
-/// A list whose elements name their own templates, each held by reference: (GENERIC, these flags).
-pub(crate) const GENERIC_REFS: u16 = LIST | REFERENCE;
-/// A field holding one struct by reference: (the template, these flags).
-pub(crate) const STRUCT_REF: u16 = STRUCT | REFERENCE;
-
-impl Gff {
-    pub(crate) fn new(file_type: [u8; 4]) -> Self {
-        Self {
-            file_type,
-            templates: Vec::new(),
-            data: Vec::new(),
-        }
-    }
-
-    /// Adds a template of fields (label, type or template, flags) and gives its index.
-    pub(crate) fn template(&mut self, label: [u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
-        let mut offset = 0;
-        let mut laid = Vec::new();
-        for &(field, kind, flags) in fields {
-            laid.push((field, kind, flags, offset));
-            offset += if kind == GENERIC && flags & LIST == 0 {
-                8
-            } else if flags & (LIST | REFERENCE) != 0 {
-                4
-            } else {
-                gff4::primitive_size(kind) as u32
-            };
-        }
-        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
-        laid.sort_by_key(|f| f.0);
-        self.templates.push((label, laid, offset));
-        (self.templates.len() - 1) as u16
-    }
-
-    /// Adds a struct of a template, every byte 0.
-    pub(crate) fn add(&mut self, template: u16) -> At {
-        let offset = self.data.len() as u32;
-        let size = self.templates[template as usize].2 as usize;
-        self.data.resize(self.data.len() + size, 0);
-        At { template, offset }
-    }
-
-    fn slot(&self, at: At, label: u32) -> usize {
-        let field = self.templates[at.template as usize]
-            .1
-            .iter()
-            .find(|f| f.0 == label)
-            .expect("a field");
-        (at.offset + field.3) as usize
-    }
-
-    /// Bytes put in a field's slot.
-    pub(crate) fn put(&mut self, at: At, label: u32, bytes: &[u8]) {
-        let slot = self.slot(at, label);
-        self.data[slot..slot + bytes.len()].copy_from_slice(bytes);
-    }
-
-    pub(crate) fn u32(&mut self, at: At, label: u32, value: u32) {
-        self.put(at, label, &value.to_le_bytes());
-    }
-
-    pub(crate) fn f32s(&mut self, at: At, label: u32, values: &[f32]) {
-        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        self.put(at, label, &bytes);
-    }
-
-    /// A string's units appended to the data and the slot pointed at them.
-    pub(crate) fn string(&mut self, at: At, label: u32, text: &str) {
-        let offset = self.data.len() as u32;
-        let units: Vec<u16> = text.encode_utf16().collect();
-        self.data.extend_from_slice(&(units.len() as u32).to_le_bytes());
-        for unit in units {
-            self.data.extend_from_slice(&unit.to_le_bytes());
-        }
-        self.u32(at, label, offset);
-    }
-
-    /// A list of `count` elements, their bytes given, appended to the data and the slot pointed at it.
-    pub(crate) fn list(&mut self, at: At, label: u32, count: u32, elements: &[u8]) {
-        let offset = self.data.len() as u32;
-        self.data.extend_from_slice(&count.to_le_bytes());
-        self.data.extend_from_slice(elements);
-        self.u32(at, label, offset);
-    }
-
-    /// A list of structs of one template by reference, each element its offset.
-    pub(crate) fn refs(&mut self, at: At, label: u32, elements: &[At]) {
-        let words: Vec<u8> = elements.iter().flat_map(|e| e.offset.to_le_bytes()).collect();
-        self.list(at, label, elements.len() as u32, &words);
-    }
-
-    /// A generic list of structs by reference, each element its template and its offset.
-    pub(crate) fn generic_refs(&mut self, at: At, label: u32, elements: &[At]) {
-        let words: Vec<u8> = elements
-            .iter()
-            .flat_map(|e| [u32::from(e.template) | (u32::from(STRUCT) << 16), e.offset])
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        self.list(at, label, elements.len() as u32, &words);
-    }
-
-    /// A generic field by reference holding a struct: its template and its offset.
-    pub(crate) fn generic(&mut self, at: At, label: u32, to: At) {
-        let word = u32::from(to.template) | (u32::from(STRUCT) << 16);
-        let mut bytes = word.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&to.offset.to_le_bytes());
-        self.put(at, label, &bytes);
-    }
-
-    pub(crate) fn bytes(&self) -> Vec<u8> {
-        const HEADER: usize = 28;
-        const TEMPLATE: usize = 16;
-        const FIELD: usize = 12;
-        let mut fields_at = HEADER + self.templates.len() * TEMPLATE;
-        let field_count: usize = self.templates.iter().map(|t| t.1.len()).sum();
-        let data_at = fields_at + field_count * FIELD;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"GFF V4.0PC  ");
-        out.extend_from_slice(&self.file_type);
-        out.extend_from_slice(b"V0.1");
-        out.extend_from_slice(&(self.templates.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data_at as u32).to_le_bytes());
-        for (label, fields, size) in &self.templates {
-            out.extend_from_slice(label);
-            out.extend_from_slice(&(fields.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(fields_at as u32).to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-            fields_at += fields.len() * FIELD;
-        }
-        for (_, fields, _) in &self.templates {
-            for (label, kind, flags, offset) in fields {
-                out.extend_from_slice(&label.to_le_bytes());
-                out.extend_from_slice(&(u32::from(*kind) | (u32::from(*flags) << 16)).to_le_bytes());
-                out.extend_from_slice(&offset.to_le_bytes());
-            }
-        }
-        out.extend_from_slice(&self.data);
-        out
-    }
-}
+use crate::gff4::test_file::{At, GENERIC_REFS, Gff4, S32, STRING, STRUCT_REF, STRUCT_REFS, U8, U32, VECTOR4};
+use crate::gff4::{self, GENERIC, LIST};
 
 /// The fields of a chunk's struct as the tests lay them: name, the ten counts and offsets as U32, the bounds, the
 /// declaration.
@@ -188,7 +19,7 @@ pub(crate) const CHUNK_COUNTS: [u32; 10] = [
 ];
 
 /// The templates of a mesh file's parts: (declarator, bounds, chunk).
-pub(crate) fn chunk_templates(g: &mut Gff, label: [u8; 4], extra: &[(u32, u16, u16)]) -> (u16, u16, u16) {
+pub(crate) fn chunk_templates(g: &mut Gff4, label: [u8; 4], extra: &[(u32, u16, u16)]) -> (u16, u16, u16) {
     let declarator = g.template(
         *b"decl",
         &[
@@ -218,7 +49,7 @@ pub(crate) fn chunk_templates(g: &mut Gff, label: [u8; 4], extra: &[(u32, u16, u
 }
 
 /// A declarator: (type, usage, usage index, offset).
-pub(crate) fn declarator(g: &mut Gff, template: u16, format: u32, usage: u32, usage_index: u32, offset: u32) -> At {
+pub(crate) fn declarator(g: &mut Gff4, template: u16, format: u32, usage: u32, usage_index: u32, offset: u32) -> At {
     let d = g.add(template);
     g.u32(d, DECLARATOR_TYPE, format);
     g.u32(d, DECLARATOR_USAGE, usage);
@@ -229,7 +60,7 @@ pub(crate) fn declarator(g: &mut Gff, template: u16, format: u32, usage: u32, us
 
 /// A chunk's struct with its counts and offsets: [vertex size, vertex count, index count, primitive, index
 /// format, base vertex, vertex offset, min index, vertices referenced, start index], its declaration and bounds.
-pub(crate) fn chunk(g: &mut Gff, templates: (u16, u16, u16), name: &str, counts: [u32; 10], decl: &[At]) -> At {
+pub(crate) fn chunk(g: &mut Gff4, templates: (u16, u16, u16), name: &str, counts: [u32; 10], decl: &[At]) -> At {
     let (_, bounds_template, chunk_template) = templates;
     let c = g.add(chunk_template);
     g.string(c, NAME, name);
@@ -237,18 +68,18 @@ pub(crate) fn chunk(g: &mut Gff, templates: (u16, u16, u16), name: &str, counts:
         g.u32(c, *label, value);
     }
     let bounds = g.add(bounds_template);
-    g.f32s(bounds, BOUNDS_BOX_MIN, &[-1.0, -2.0, -3.0, 1.0]);
-    g.f32s(bounds, BOUNDS_BOX_MAX, &[1.0, 2.0, 3.0, 1.0]);
-    g.f32s(bounds, BOUNDS_SPHERE, &[0.0, 0.0, 0.0, 4.0]);
+    g.floats(bounds, BOUNDS_BOX_MIN, &[-1.0, -2.0, -3.0, 1.0]);
+    g.floats(bounds, BOUNDS_BOX_MAX, &[1.0, 2.0, 3.0, 1.0]);
+    g.floats(bounds, BOUNDS_SPHERE, &[0.0, 0.0, 0.0, 4.0]);
     g.u32(c, CHUNK_BOUNDS, bounds.offset);
-    g.refs(c, CHUNK_DECLARATORS, decl);
+    g.structs(c, CHUNK_DECLARATORS, decl);
     c
 }
 
 /// A mesh of one chunk "body": two vertices of 20 bytes (a Float3 position, a Float16x4 normal), two 16-bit
 /// indices after one of another chunk's, a base vertex of 10; then an end marker in the declaration.
 fn one_chunk_mesh(vertex_bytes: &[u8], index_bytes: &[u8], vertex_count: u32) -> Vec<u8> {
-    let mut g = Gff::new(*b"MESH");
+    let mut g = Gff4::new(*b"MESH", *b"V0.1");
     let top = g.template(
         *b"mesh",
         &[
@@ -278,7 +109,7 @@ fn one_chunk_mesh(vertex_bytes: &[u8], index_bytes: &[u8], vertex_count: u32) ->
         [20, vertex_count, 2, 0, 0, 10, 0, 0, 2, 1],
         &[position, normal, end],
     );
-    g.generic_refs(root, MESH_CHUNKS, &[c]);
+    g.generic_structs(root, MESH_CHUNKS, &[c]);
     g.list(root, MESH_VERTICES, vertex_bytes.len() as u32, vertex_bytes);
     g.list(root, MESH_INDICES, index_bytes.len() as u32, index_bytes);
     g.bytes()
@@ -348,7 +179,7 @@ fn no_mesh_is_refused() {
     let whole = one_chunk_mesh(&vertices, &[0u8; 6], 2);
     assert!(read(&whole[..20]).is_err());
     assert!(read(b"not a mesh at all, not even close").is_err());
-    let mut g = Gff::new(*b"MESH");
+    let mut g = Gff4::new(*b"MESH", *b"V0.1");
     let top = g.template(*b"mesh", &[(NAME, STRING, 0)]);
     g.add(top);
     assert!(read(&g.bytes()).is_err());

@@ -2,10 +2,11 @@ use super::cloth::*;
 use super::reader::*;
 use super::*;
 use crate::gff4::GENERIC;
-use crate::mesh;
-use crate::mesh::tests::{
-    At, F32, GENERIC_REFS, Gff, QUATERNION, S32, STRING, U8, U32, VECTOR3, VECTOR4, chunk, chunk_templates, declarator,
+use crate::gff4::test_file::{
+    At, F32, GENERIC_REFS, Gff4, QUATERNION, S32, STRING, STRUCT_REFS, U8, U32, VECTOR3, VECTOR4,
 };
+use crate::mesh;
+use crate::mesh::tests::{chunk, chunk_templates, declarator};
 
 /// The templates of a model file the tests make.
 struct Templates {
@@ -18,7 +19,7 @@ struct Templates {
     xprt: u16,
 }
 
-fn templates(g: &mut Gff) -> Templates {
+fn templates(g: &mut Gff4) -> Templates {
     let root = g.template(
         *b"mmh ",
         &[
@@ -67,7 +68,7 @@ fn templates(g: &mut Gff) -> Templates {
 /// A model of a bone node "root" (bone 1 of 3, sound material 7) turned and moved and scaled, exporting
 /// "root_rotation", with a mesh node "body" under it and a child that is no node.
 fn model() -> Vec<u8> {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let root = g.add(t.root);
     g.string(root, MMH_NAME, "a_model");
@@ -78,11 +79,11 @@ fn model() -> Vec<u8> {
     g.u32(bone, BONE_INDEX, 1);
     g.put(bone, SOUND_MATERIAL, &[7]);
     let trsl = g.add(t.trsl);
-    g.f32s(trsl, TRANSLATION, &[1.0, 2.0, 3.0, 0.0]);
+    g.floats(trsl, TRANSLATION, &[1.0, 2.0, 3.0, 0.0]);
     let rota = g.add(t.rota);
-    g.f32s(rota, ROTATION, &[0.0, 0.0, 1.0, 0.0]);
+    g.floats(rota, ROTATION, &[0.0, 0.0, 1.0, 0.0]);
     let scal = g.add(t.scal);
-    g.f32s(scal, SCALE, &[2.0]);
+    g.floats(scal, SCALE, &[2.0]);
     let xprt = g.add(t.xprt);
     g.string(xprt, EXPORT_NAME, "root_rotation");
     g.u32(xprt, EXPORT_CONTROLLER_TYPE, 8);
@@ -98,9 +99,9 @@ fn model() -> Vec<u8> {
         &[1u32, 0].iter().flat_map(|b| b.to_le_bytes()).collect::<Vec<_>>(),
     );
     g.put(body, MESH_CUT_AWAY, &[1]);
-    g.generic_refs(body, CHILDREN, &[]);
-    g.generic_refs(bone, CHILDREN, &[trsl, rota, scal, xprt, body]);
-    g.generic_refs(root, CHILDREN, &[bone]);
+    g.generic_structs(body, CHILDREN, &[]);
+    g.generic_structs(bone, CHILDREN, &[trsl, rota, scal, xprt, body]);
+    g.generic_structs(root, CHILDREN, &[bone]);
     g.bytes()
 }
 
@@ -149,7 +150,7 @@ fn the_tree_reads_with_transforms_bones_and_meshes() {
 fn proof_mesh_cut_away_reads_only_the_first_byte() {
     // ModelHierarchyReader::ReadMeshBlueprint (0x00594D40) uses ReadByte on the field
     // offset. The first byte of little-endian 256 is zero.
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let mesh = g.template(
         *b"mshh",
@@ -167,8 +168,8 @@ fn proof_mesh_cut_away_reads_only_the_first_byte() {
     g.string(wall, MMH_NAME, "wall");
     g.string(wall, MESH_GROUP_NAME, "wall_chunk");
     g.u32(wall, MESH_CUT_AWAY, 256);
-    g.generic_refs(wall, CHILDREN, &[]);
-    g.generic_refs(root, CHILDREN, &[wall]);
+    g.generic_structs(wall, CHILDREN, &[]);
+    g.generic_structs(root, CHILDREN, &[wall]);
     let hierarchy = read(&g.bytes()).unwrap();
     assert!(!hierarchy.nodes[0].mesh.as_ref().unwrap().cut_away);
     g.u32(wall, MESH_CUT_AWAY, 257);
@@ -178,16 +179,16 @@ fn proof_mesh_cut_away_reads_only_the_first_byte() {
 /// A model whose top node holds a `bbox` of corners at -1 and 1 and a mesh node holding one at -2 and 2, and,
 /// where `last`, one at -3 and 3 after the mesh node; the model's box as read.
 fn boxed(last: bool) -> [[f32; 4]; 2] {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let bbox = g.template(
         *b"bbox",
         &[(BOUNDING_BOX_MIN, VECTOR4, 0), (BOUNDING_BOX_MAX, VECTOR4, 0)],
     );
-    let a_box = |g: &mut Gff, low: f32, high: f32| {
+    let a_box = |g: &mut Gff4, low: f32, high: f32| {
         let b = g.add(bbox);
-        g.f32s(b, BOUNDING_BOX_MIN, &[low, low, low, 1.0]);
-        g.f32s(b, BOUNDING_BOX_MAX, &[high, high, high, 1.0]);
+        g.floats(b, BOUNDING_BOX_MIN, &[low, low, low, 1.0]);
+        g.floats(b, BOUNDING_BOX_MAX, &[high, high, high, 1.0]);
         b
     };
     let root = g.add(t.root);
@@ -198,13 +199,13 @@ fn boxed(last: bool) -> [[f32; 4]; 2] {
     g.string(mesh, MMH_NAME, "mesh");
     let first = a_box(&mut g, -1.0, 1.0);
     let inner = a_box(&mut g, -2.0, 2.0);
-    g.generic_refs(mesh, CHILDREN, &[inner]);
+    g.generic_structs(mesh, CHILDREN, &[inner]);
     let mut children = vec![first, mesh];
     if last {
         children.push(a_box(&mut g, -3.0, 3.0));
     }
-    g.generic_refs(top, CHILDREN, &children);
-    g.generic_refs(root, CHILDREN, &[top]);
+    g.generic_structs(top, CHILDREN, &children);
+    g.generic_structs(root, CHILDREN, &[top]);
     read(&g.bytes()).unwrap().bounding_box
 }
 
@@ -220,7 +221,7 @@ fn the_box_is_the_last_bbox_met() {
 
 #[test]
 fn a_bbox_with_node_fields_keeps_its_nodes_but_its_descendants_do_not_set_the_box() {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let bbox = g.template(
         *b"bbox",
@@ -236,14 +237,14 @@ fn a_bbox_with_node_fields_keeps_its_nodes_but_its_descendants_do_not_set_the_bo
     let outer = g.add(bbox);
     let child = g.add(t.node);
     let inner = g.add(bbox);
-    g.f32s(outer, BOUNDING_BOX_MIN, &[-1.0, -1.0, -1.0, 1.0]);
-    g.f32s(outer, BOUNDING_BOX_MAX, &[1.0, 1.0, 1.0, 1.0]);
-    g.f32s(inner, BOUNDING_BOX_MIN, &[-2.0, -2.0, -2.0, 1.0]);
-    g.f32s(inner, BOUNDING_BOX_MAX, &[2.0, 2.0, 2.0, 1.0]);
-    g.generic_refs(root, CHILDREN, &[top]);
-    g.generic_refs(top, CHILDREN, &[outer]);
-    g.generic_refs(outer, CHILDREN, &[child]);
-    g.generic_refs(child, CHILDREN, &[inner]);
+    g.floats(outer, BOUNDING_BOX_MIN, &[-1.0, -1.0, -1.0, 1.0]);
+    g.floats(outer, BOUNDING_BOX_MAX, &[1.0, 1.0, 1.0, 1.0]);
+    g.floats(inner, BOUNDING_BOX_MIN, &[-2.0, -2.0, -2.0, 1.0]);
+    g.floats(inner, BOUNDING_BOX_MAX, &[2.0, 2.0, 2.0, 1.0]);
+    g.generic_structs(root, CHILDREN, &[top]);
+    g.generic_structs(top, CHILDREN, &[outer]);
+    g.generic_structs(outer, CHILDREN, &[child]);
+    g.generic_structs(child, CHILDREN, &[inner]);
     let hierarchy = read(&g.bytes()).unwrap();
     assert_eq!(hierarchy.nodes.len(), 4);
     assert_eq!(hierarchy.nodes[1].children, [2]);
@@ -255,19 +256,19 @@ fn a_bbox_with_node_fields_keeps_its_nodes_but_its_descendants_do_not_set_the_bo
 /// depth and no further.
 #[test]
 fn a_tree_too_deep_is_cut() {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let root = g.add(t.root);
     let chain: Vec<At> = (0..NODES_DEEP + 5).map(|_| g.add(t.node)).collect();
     for pair in chain.windows(2) {
         g.string(pair[0], MMH_NAME, "link");
-        g.generic_refs(pair[0], CHILDREN, &[pair[1]]);
+        g.generic_structs(pair[0], CHILDREN, &[pair[1]]);
     }
     let last = chain[chain.len() - 1];
     g.string(last, MMH_NAME, "link");
-    g.generic_refs(last, CHILDREN, &[]);
+    g.generic_structs(last, CHILDREN, &[]);
     g.string(root, MODEL_MESH_FILE, "deep.msh");
-    g.generic_refs(root, CHILDREN, &[chain[0]]);
+    g.generic_structs(root, CHILDREN, &[chain[0]]);
     assert_eq!(read(&g.bytes()).unwrap().nodes.len(), NODES_DEEP + 1);
 }
 
@@ -276,7 +277,7 @@ fn a_tree_too_deep_is_cut() {
 fn no_model_is_refused() {
     let whole = model();
     assert!(read(&whole[..24]).is_err());
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let top = g.template(*b"mmh ", &[(MMH_NAME, STRING, 0)]);
     g.add(top);
     assert!(read(&g.bytes()).is_err());
@@ -287,7 +288,7 @@ fn no_model_is_refused() {
 /// at rest from its `msgr` child, read as a mesh chunk is.
 #[test]
 fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
-    let mut g = Gff::new(*b"MMH ");
+    let mut g = Gff4::new(*b"MMH ", *b"V0.1");
     let t = templates(&mut g);
     let mut cloth_fields = vec![
         (MMH_NAME, STRING, 0),
@@ -318,7 +319,7 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
             (8000, U32, 0),
             (mesh::CHUNK_VERTEX_COUNT, U32, 0),
             (8002, U32, 0),
-            (8025, parts.0, mesh::tests::STRUCT_REFS),
+            (8025, parts.0, STRUCT_REFS),
             (mesh::MESH_VERTICES, U8, gff4::LIST),
             (mesh::MESH_INDICES, U8, gff4::LIST),
         ],
@@ -328,9 +329,9 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
     let cloth = g.add(cloth_template);
     g.string(cloth, MMH_NAME, "banner");
     g.string(cloth, MATERIAL_OBJECT, "Banners");
-    g.f32s(cloth, CLOTH_THICKNESS, &[0.5]);
+    g.floats(cloth, CLOTH_THICKNESS, &[0.5]);
     g.u32(cloth, CLOTH_THICKNESS + 1, 3);
-    g.f32s(cloth, CLOTH_EXTERNAL_ACCELERATION, &[0.0, 0.0, -9.8, 0.0]);
+    g.floats(cloth, CLOTH_EXTERNAL_ACCELERATION, &[0.0, 0.0, -9.8, 0.0]);
     g.put(cloth, CLOTH_FLAG_FIRST + 5, &[1]);
     g.put(cloth, CLOTH_FLAG_FIRST + 8, &[1]);
     let held = g.add(att);
@@ -339,7 +340,7 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
     g.string(held, CLOTH_ATTACHMENT_SHAPE, "pole");
     g.u32(held, CLOTH_ATTACHMENT_VERTEX, 2);
     let list = g.add(catl);
-    g.generic_refs(list, CHILDREN, &[held]);
+    g.generic_structs(list, CHILDREN, &[held]);
     let position = declarator(
         &mut g,
         parts.0,
@@ -352,12 +353,12 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
     g.u32(group, 8000, 12);
     g.u32(group, mesh::CHUNK_VERTEX_COUNT, 1);
     g.u32(group, 8002, 1);
-    g.refs(group, 8025, &[position]);
+    g.structs(group, 8025, &[position]);
     let vertex: Vec<u8> = [1.0f32, 2.0, 3.0].iter().flat_map(|f| f.to_le_bytes()).collect();
     g.list(group, mesh::MESH_VERTICES, vertex.len() as u32, &vertex);
     g.list(group, mesh::MESH_INDICES, 2, &[0, 0]);
-    g.generic_refs(cloth, CHILDREN, &[list, group]);
-    g.generic_refs(root, CHILDREN, &[cloth]);
+    g.generic_structs(cloth, CHILDREN, &[list, group]);
+    g.generic_structs(root, CHILDREN, &[cloth]);
     let h = read(&g.bytes()).unwrap();
     let c = h.nodes[0].cloth.as_ref().expect("a cloth");
     assert_eq!((c.material.as_str(), c.thickness, c.density), ("Banners", 0.5, 3.0));
@@ -391,7 +392,7 @@ fn cloth_rest_mesh_needs_a_mesh_group_with_vertices() {
         (*b"msgr", 4, 0, false),
         (*b"chnk", 4, 1, false),
     ] {
-        let mut g = Gff::new(*b"MMH ");
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
         let t = templates(&mut g);
         let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let parts = chunk_templates(
@@ -423,8 +424,8 @@ fn cloth_rest_mesh_needs_a_mesh_group_with_vertices() {
         );
         g.list(group, mesh::MESH_VERTICES, 4, &1.0f32.to_le_bytes());
         g.list(group, mesh::MESH_INDICES, 0, &[]);
-        g.generic_refs(cloth, CHILDREN, &[group]);
-        g.generic_refs(root, CHILDREN, &[cloth]);
+        g.generic_structs(cloth, CHILDREN, &[group]);
+        g.generic_structs(root, CHILDREN, &[cloth]);
         let h = read(&g.bytes()).unwrap();
         let cloth = h.nodes[0].cloth.as_ref().unwrap();
         assert_eq!(cloth.rest.is_some(), expected, "{label:?}, {vertices} vertices");

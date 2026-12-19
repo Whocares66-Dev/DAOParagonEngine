@@ -192,7 +192,7 @@ pub(super) fn cloth_of(s: &gff4::Struct<'_>) -> Cloth {
 mod cloth_tests {
     use super::*;
     use crate::gff4::GENERIC;
-    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U8};
+    use crate::gff4::test_file::{GENERIC_REFS, Gff4, STRING, U8};
     use crate::model::reader::{MMH_NAME, MODEL_MESH_FILE, read};
 
     #[test]
@@ -203,7 +203,7 @@ mod cloth_tests {
         assert_eq!(Cloth::HARDWARE, 0x2000);
         assert_eq!(Cloth::COM_DAMPING, 0x4000);
 
-        let mut g = Gff::new(*b"MMH ");
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
         let root_t = g.template(
             *b"mdlh",
             &[(MODEL_MESH_FILE, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)],
@@ -235,8 +235,8 @@ mod cloth_tests {
             g.put(nclt, field, &[1]);
         }
         g.put(nclt, MASK_WALKABLE, &[1]);
-        g.generic_refs(nclt, CHILDREN, &[]);
-        g.generic_refs(root, CHILDREN, &[nclt]);
+        g.generic_structs(nclt, CHILDREN, &[]);
+        g.generic_structs(root, CHILDREN, &[nclt]);
 
         let h = read(&g.bytes()).expect("cloth model");
         let cloth = h.nodes[0].cloth.as_ref().expect("cloth");

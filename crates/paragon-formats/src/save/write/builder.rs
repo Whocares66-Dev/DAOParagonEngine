@@ -13,18 +13,18 @@ fn is_object_id_field(label: u32) -> bool {
         label,
         l::OBJECT_ID
             | l::BODYBAG_ID
-            | l::LOOTABLE_OBJECT
+            | l::LOOTABLE_OBJECT_ID
             | l::AOE_CREATOR
-            | l::EFF_CREATOR
-            | l::EFF_RESOURCE2
-            | l::TE_TARGET_OBJECT
-            | l::TE_CONDITION_OBJECT
-            | l::EVENT_CALLER
-            | l::EVENT_TARGET
-            | l::SE_CREATOR
-            | l::SE_TARGET
-            | l::SELECTED
-            | l::LEADER
+            | l::EFFECT_CREATOR
+            | l::EFFECT_RESOURCE2
+            | l::TACTIC_ENTRY_TARGET_OBJECT_ID
+            | l::TACTIC_ENTRY_CONDITION_OBJECT_ID
+            | l::EVENT_CALLER_ID
+            | l::EVENT_TARGET_ID
+            | l::SCRIPT_EVENT_CREATOR
+            | l::SCRIPT_EVENT_TARGET
+            | l::SELECTED_CHARACTER
+            | l::PARTY_LEADER
     )
 }
 

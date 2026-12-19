@@ -2,14 +2,11 @@ use super::action::*;
 use super::curve::*;
 
 use super::*;
-use crate::gff4::{GENERIC, LIST, REFERENCE, STRUCT, Type};
+use crate::gff4::test_file::{
+    At, F32, GENERIC_REFS, Gff4, QUATERNION, S8, S32, STRING, STRUCT_REFS, TLK, U8, U32, VECTOR3,
+};
+use crate::gff4::{GENERIC, LIST, REFERENCE, STRUCT};
 use crate::plot::LocalisedString;
-use crate::plot::tests::{At, Builder, GENERIC_REFS, S32, STRING, STRUCT_REFS, TLK, U8, U32};
-
-const F32: u16 = Type::F32 as u16;
-const S8: u16 = Type::S8 as u16;
-const VECTOR3: u16 = Type::Vector3 as u16;
-const QUATERNION: u16 = Type::Quaternion as u16;
 
 // The templates of the full test file, numbered in the order they are added: the top's and the actor's fields
 // name the curve's and the actor's, the curve's the vertex's and the transition's.
@@ -23,7 +20,7 @@ const PARAMETER_T: u16 = 5;
 const UNKNOWN_TYPE: u8 = 99;
 
 /// An action's template: the base fields every action has (`Action::Action` 0x007DA530), then its own.
-fn action_template(b: &mut Builder, label: [u8; 4], own: &[(u32, u16, u16)]) -> u16 {
+fn action_template(b: &mut Gff4, label: [u8; 4], own: &[(u32, u16, u16)]) -> u16 {
     let mut fields = vec![
         (ACTION_TYPE, U8, 0),
         (ACTION_START, F32, 0),
@@ -36,18 +33,18 @@ fn action_template(b: &mut Builder, label: [u8; 4], own: &[(u32, u16, u16)]) -> 
 }
 
 /// An action of a template with its base fields set, no curves.
-fn action(b: &mut Builder, template: u16, kind: u8, start: f32, stop: f32) -> At {
+fn action(b: &mut Gff4, template: u16, kind: u8, start: f32, stop: f32) -> At {
     let at = b.add(template);
     b.u8(at, ACTION_TYPE, kind);
     b.floats(at, ACTION_START, &[start]);
     b.floats(at, ACTION_STOP, &[stop]);
-    b.list(at, ACTION_CURVES, &[]);
+    b.words(at, ACTION_CURVES, &[]);
     b.u8(at, ACTION_CATEGORY, 2);
     at
 }
 
 /// A vertex of the test file.
-fn vertex(b: &mut Builder, time: f32, value: f32) -> At {
+fn vertex(b: &mut Gff4, time: f32, value: f32) -> At {
     let at = b.add(VERTEX_T);
     b.floats(at, VERTEX_TIME, &[time]);
     b.floats(at, VERTEX_VALUE, &[value]);
@@ -58,7 +55,7 @@ fn vertex(b: &mut Builder, time: f32, value: f32) -> At {
 /// animation, a link, a frame effect, a fog, a look, a snap and an action of a type the exe makes nothing of; the
 /// second of id -1.
 fn full() -> Vec<u8> {
-    let mut b = Builder::new(*b"CUT ", *b"V1.0");
+    let mut b = Gff4::new(*b"CUT ", *b"V1.0");
     let top = b.template(
         *b"CUT ",
         &[
@@ -226,20 +223,20 @@ fn full() -> Vec<u8> {
     b.u8(root, LIGHT_OCCLUSION, 1);
     b.string(root, HENCHMAN_TAG, "gen00fl_alistair");
     let resources = [b.text("bhmcs_intro.cub"), b.text("da_dof.ffx.xml")];
-    b.list(root, RESOURCES, &resources);
+    b.words(root, RESOURCES, &resources);
 
     // A curve from (0, 0) to (1, 100), straight, with controls a Bezier would use.
     let weight = b.add(curve);
     b.floats(weight, CURVE_BASE, &[5.0]);
     let (v0, v1) = (vertex(&mut b, 0.0, 0.0), vertex(&mut b, 1.0, 100.0));
-    b.list(weight, CURVE_VERTICES, &[v0.offset, v1.offset]);
+    b.words(weight, CURVE_VERTICES, &[v0.offset, v1.offset]);
     let segment = b.add(transition);
     b.u8(segment, TRANSITION_KIND, LINEAR);
     let (c1, c2) = (vertex(&mut b, 0.25, 10.0), vertex(&mut b, 0.75, 90.0));
     b.u32(segment, TRANSITION_CONTROL1, c1.offset);
     b.u32(segment, TRANSITION_CONTROL2, c2.offset);
-    b.list(weight, CURVE_TRANSITIONS, &[segment.offset]);
-    b.list(root, LOD_CURVES, &[weight.offset]);
+    b.words(weight, CURVE_TRANSITIONS, &[segment.offset]);
+    b.words(root, LOD_CURVES, &[weight.offset]);
 
     let line = action(&mut b, line_t, SPEAK_LINE, 1.0, 4.0);
     b.tlk(line, TEXT, 390_762);
@@ -247,10 +244,10 @@ fn full() -> Vec<u8> {
     b.string(line, LINE_VO_BANK, "bhm100_jowan");
     b.u8(line, LINE_FACE_LEVEL, 1);
     b.u8(line, LINE_NO_VO_IN_GAME, 0);
-    b.generic_list(root, HENCHMAN_ACTIONS, &[line]);
+    b.generic_structs(root, HENCHMAN_ACTIONS, &[line]);
 
     let animation = action(&mut b, animation_t, PLAY_ANIMATION, 0.0, 2.0);
-    b.list(animation, ACTION_CURVES, &[weight.offset]);
+    b.words(animation, ACTION_CURVES, &[weight.offset]);
     b.string(animation, ANIMATION, "bhm_cs_jowan");
     b.floats(animation, ANIMATION_SPEED, &[1.0]);
     b.floats(animation, ANIMATION_START_OFFSET, &[0.25]);
@@ -258,12 +255,12 @@ fn full() -> Vec<u8> {
     b.floats(animation, ANIMATION_LINK_TO_MOVEMENT, &[0.5]);
     // Two whole position keys and one float of a third; two whole orientation keys.
     let positions = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0, 9.0].map(f32::to_bits);
-    b.list(animation, ANIMATION_GAD_KEYS_POS, &positions);
+    b.words(animation, ANIMATION_GAD_KEYS_POS, &positions);
     let orientations = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.6, 0.8].map(f32::to_bits);
-    b.list(animation, ANIMATION_GAD_KEYS_ORI, &orientations);
+    b.words(animation, ANIMATION_GAD_KEYS_ORI, &orientations);
     b.u8(animation, ANIMATION_BLEND_GAD, 0);
     b.u8(animation, ANIMATION_EXTEND_GAD, 1);
-    b.list(animation, ANIMATION_LINK_TO_MOVE_DIST, &[0.0f32, 0.1].map(f32::to_bits));
+    b.words(animation, ANIMATION_LINK_TO_MOVE_DIST, &[0.0f32, 0.1].map(f32::to_bits));
     b.u8(animation, ANIMATION_APPLY_FUTURE_GADS, 1);
 
     let link = action(&mut b, link_t, LINK_TO_ACTOR, 0.5, 1.5);
@@ -279,7 +276,7 @@ fn full() -> Vec<u8> {
     b.floats(focus, PARAMETER_VALUE, &[4.0]);
     b.u8(focus, PARAMETER_CURVE, 0);
     b.u8(focus, PARAMETER_ELEMENT, 0xFF);
-    b.list(effect, EFFECT_PARAMETERS, &[focus.offset]);
+    b.words(effect, EFFECT_PARAMETERS, &[focus.offset]);
 
     let fog = action(&mut b, fog_t, SET_FOG, 3.0, 3.0);
     b.u8(fog, FOG_ENABLED, 1);
@@ -301,7 +298,7 @@ fn full() -> Vec<u8> {
     b.string(camera, NAME, "Camera 4");
     b.u32(camera, ACTOR_ID, 7);
     b.string(camera, ACTOR_MODEL, "tools_null");
-    b.generic_list(
+    b.generic_structs(
         camera,
         ACTOR_ACTIONS,
         &[animation, link, effect, fog, look, snap, unknown],
@@ -331,7 +328,7 @@ fn full() -> Vec<u8> {
     for label in [NAME, ACTOR_MODEL, ACTOR_CREATURE, ACTOR_MAPPING_TAG, ACTOR_ACTIONS] {
         b.u32(nobody, label, gff4::NULL);
     }
-    b.list(root, ACTORS, &[camera.offset, nobody.offset]);
+    b.words(root, ACTORS, &[camera.offset, nobody.offset]);
     b.bytes()
 }
 
@@ -582,7 +579,7 @@ fn an_animation_keeps_whole_keys_and_no_link_under_its_travel() {
 #[test]
 fn the_clip_events_byte_fires_for_any_byte_but_0() {
     for (byte, fires) in [(0, false), (1, true), (2, true), (255, true)] {
-        let mut b = Builder::new(*b"CUT ", *b"V1.0");
+        let mut b = Gff4::new(*b"CUT ", *b"V1.0");
         let top = b.template(*b"CUT ", &[(CLIP_EVENTS, U8, 0)]);
         let root = b.add(top);
         b.u8(root, CLIP_EVENTS, byte);
@@ -597,7 +594,7 @@ fn the_clip_events_byte_fires_for_any_byte_but_0() {
 /// 0xFF (`Action::Action` 0x007DA530) and a look's speed 1 (`ActionHeadtracking` 0x007DA820).
 #[test]
 fn a_field_the_file_lacks_is_the_constructors_default() {
-    let mut b = Builder::new(*b"CUT ", *b"V1.0");
+    let mut b = Gff4::new(*b"CUT ", *b"V1.0");
     let top = b.template(*b"CUT ", &[(ACTORS, 1, STRUCT_REFS)]);
     let actor = b.template(*b"ACTR", &[(ACTOR_ID, U32, 0), (ACTOR_ACTIONS, GENERIC, GENERIC_REFS)]);
     let look = b.template(*b"ACHT", &[(ACTION_TYPE, U8, 0)]);
@@ -606,8 +603,8 @@ fn a_field_the_file_lacks_is_the_constructors_default() {
     b.u32(a, ACTOR_ID, 0);
     let l = b.add(look);
     b.u8(l, ACTION_TYPE, HEADTRACKING);
-    b.generic_list(a, ACTOR_ACTIONS, &[l]);
-    b.list(root, ACTORS, &[a.offset]);
+    b.generic_structs(a, ACTOR_ACTIONS, &[l]);
+    b.words(root, ACTORS, &[a.offset]);
     let c = read(&b.bytes());
 
     assert_eq!(
@@ -673,7 +670,7 @@ fn a_field_the_file_lacks_is_the_constructors_default() {
 /// takes).
 #[test]
 fn an_actor_with_no_id_and_an_action_with_no_type_are_left_out() {
-    let mut b = Builder::new(*b"CUT ", *b"V1.0");
+    let mut b = Gff4::new(*b"CUT ", *b"V1.0");
     let top = b.template(
         *b"CUT ",
         &[(ACTORS, 1, STRUCT_REFS), (HENCHMAN_ACTIONS, GENERIC, GENERIC_REFS)],
@@ -684,8 +681,8 @@ fn an_actor_with_no_id_and_an_action_with_no_type_are_left_out() {
     let a = b.add(actor);
     b.string(a, NAME, "nobody");
     let p = b.add(plain);
-    b.list(root, ACTORS, &[a.offset]);
-    b.generic_list(root, HENCHMAN_ACTIONS, &[p]);
+    b.words(root, ACTORS, &[a.offset]);
+    b.generic_structs(root, HENCHMAN_ACTIONS, &[p]);
     let c = read(&b.bytes());
     assert!(c.actors.is_empty() && c.henchman_actions.is_empty());
 }
@@ -697,7 +694,7 @@ fn a_lines_own_cut_reads_as_a_files() {
     /// ConversationLineList and ConversationLineCut ([`crate::conversation`]).
     const LINE_LIST: u32 = 12002;
     const LINE_CUT: u32 = 12211;
-    let mut b = Builder::new(*b"CONV", *b"V0.1");
+    let mut b = Gff4::new(*b"CONV", *b"V0.1");
     let top = b.template(*b"CONV", &[(LINE_LIST, GENERIC, GENERIC_REFS)]);
     let line = b.template(*b"NTRY", &[(LINE_CUT, GENERIC, REFERENCE)]);
     let cut = b.template(*b"CUT ", &[(RUN_TIME, F32, 0), (FPS, U32, 0)]);
@@ -711,7 +708,7 @@ fn a_lines_own_cut_reads_as_a_files() {
     let other = b.add(named);
     b.floats(other, RUN_TIME, &[1.0]);
     b.generic(second, LINE_CUT, other);
-    b.generic_list(root, LINE_LIST, &[first, second]);
+    b.generic_structs(root, LINE_LIST, &[first, second]);
     let bytes = b.bytes();
     let file = gff4::File::parse(&bytes).expect("a GFF4");
     let c = Cutscene::of_line(&file, 0).expect("line 0's cut");

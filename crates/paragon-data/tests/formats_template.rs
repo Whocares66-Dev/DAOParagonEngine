@@ -7,20 +7,14 @@
 //! string or resource, a Float alone for a float, `ScriptVariableTable::ReadFromGff3` 0x00704240); what that comparison
 //! stated of the format is the reader's own tests now (`paragon_formats::template`).
 
+mod common;
+
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use paragon_assets::Index;
 use paragon_formats::gff3::NO_STRREF;
 use paragon_formats::template::{Kind, Template};
-
-fn install() -> Option<Index> {
-    let game = paragon_assets::game_install();
-    if !game.join("bin_ship").exists() {
-        return None;
-    }
-    let cache = std::env::temp_dir().join("paragon-index");
-    Some(Index::build(&game, None, Some(&cache)).expect("index"))
-}
 
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
     index
@@ -35,7 +29,9 @@ fn names(index: &Index, extension: &str) -> BTreeSet<String> {
 /// Every template of the install shall read as a GFF3 of its kind's type, its kind's view reading its VarTable.
 #[test]
 fn the_installs_templates_read() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let (mut files, mut variables) = (0usize, 0usize);
     let mut wrong = Vec::new();
     for kind in [Kind::Creature, Kind::Item, Kind::Placeable, Kind::Store, Kind::Trigger] {
@@ -77,7 +73,9 @@ fn the_installs_templates_read() {
 /// default_player.utc, the hero's template, has none (its 1 is set in code, 0x0069D910).
 #[test]
 fn char_type_is_in_one_template() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let char_type = |name: &str| {
         let bytes = index.read(name).expect(name);
         Template::parse(&bytes).expect(name).creature().char_type()
@@ -90,7 +88,9 @@ fn char_type_is_in_one_template() {
 /// appearance.
 #[test]
 fn alistairs_template_has_its_known_values() {
-    let Some(index) = install() else { return };
+    let Some(index) = common::open::<Arc<Index>>() else {
+        return;
+    };
     let bytes = index.read("gen00fl_alistair.utc").expect("utc");
     let t = Template::parse(&bytes).expect("a template");
     let alistair = t.creature();

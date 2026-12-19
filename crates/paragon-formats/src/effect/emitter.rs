@@ -428,7 +428,7 @@ mod emitter_tests {
     use super::*;
     use crate::effect::read;
     use crate::gff4::GENERIC;
-    use crate::mesh::tests::{GENERIC_REFS, Gff, STRING, U8};
+    use crate::gff4::test_file::{GENERIC_REFS, Gff4, STRING, U8};
 
     #[test]
     fn omitted_emitter_spawn_volume_and_age_key_fields_use_vanilla_defaults() {
@@ -439,7 +439,7 @@ mod emitter_tests {
         assert_eq!(SpawnVolume::default().cylinder_length, 1.0);
         assert_eq!(Emitter::default().uv_distribution_size, 1);
 
-        let mut g = Gff::new(*b"MMH ");
+        let mut g = Gff4::new(*b"MMH ", *b"V0.1");
         let root_t = g.template(*b"mdlh", &[(6005, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let nemt_t = g.template(*b"nemt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let spnv_t = g.template(*b"spnv", &[(VOLUME_TYPE, U8, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
@@ -454,10 +454,10 @@ mod emitter_tests {
 
         g.string(emit, MMH_NAME, "bare_emitter");
         g.put(spnv, VOLUME_TYPE, &[2]);
-        g.generic_refs(spnv, CHILDREN, &[]);
-        g.generic_refs(amap, CHILDREN, &[agek]);
-        g.generic_refs(emit, CHILDREN, &[spnv, amap]);
-        g.generic_refs(root, CHILDREN, &[emit]);
+        g.generic_structs(spnv, CHILDREN, &[]);
+        g.generic_structs(amap, CHILDREN, &[agek]);
+        g.generic_structs(emit, CHILDREN, &[spnv, amap]);
+        g.generic_structs(root, CHILDREN, &[emit]);
 
         let effect = read(&g.bytes()).expect("effect");
         let e = effect.items[0].emitter.as_ref().expect("emitter");
