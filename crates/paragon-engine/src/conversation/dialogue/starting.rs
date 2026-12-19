@@ -1,9 +1,9 @@
-//! A conversation started: the entry's acts, the speakers arriving, the key that talks.
+//! A conversation started: the entry's acts and the speakers arriving.
 
 use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::{Draws, ScriptCache};
+use crate::scripting::ScriptCache;
 use bevy::prelude::*;
 use paragon_core::animation::play::RowPlay;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
@@ -12,7 +12,7 @@ use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveModule;
 use paragon_core::world::module::TagIndex;
 use paragon_core::world::state::object::Object;
-use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::object_table::Objects;
 
 /// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0,
 /// `paragon_core::game_modes::staging::entry_steps`): the creature's movement controller and its animation.
@@ -115,90 +115,40 @@ pub(super) fn pass_on_entry_acts(mut dialogue: ResMut<Dialogue>, mut entry: Mess
     }
 }
 
-/// T: the nearest creature with a conversation within 4 m of the camera. Paragon's own key for trying conversations,
-/// not the game's. The rules read for whom ([`ask_talk`] files the start).
-pub(super) fn talk_key(
-    keys: Res<ButtonInput<KeyCode>>,
-    dialogue: Res<Dialogue>,
-    cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
-    creatures: Query<(&Draws, &GlobalTransform), With<Name>>,
-    objects: Query<(&ObjectId, &Object)>,
-    module: Option<Res<ActiveModule>>,
-) -> Option<StartConversation> {
-    module?;
-    if dialogue.is_playing() || !keys.just_pressed(KeyCode::KeyT) {
-        return None;
-    }
-    let eye = cameras.iter().next().map(GlobalTransform::translation)?;
-    let nearest = creatures
-        .iter()
-        .filter_map(|(draws, at)| {
-            let (&ObjectId(id), object) = objects.get(draws.0).ok()?;
-            object
-                .dialog
-                .is_set()
-                .then(|| (id, at.translation().distance(eye), object))
-        })
-        .filter(|(_, d, _)| *d < 4.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((id, _, object)) = nearest {
-        Some(StartConversation {
-            owner: id,
-            other: OBJECT_INVALID,
-            tag: object.tag.clone(),
-            file: object.dialog.conversation.clone(),
-            forced: false,
-        })
-    } else {
-        info!("no one to talk to within 4 m");
-        None
-    }
-}
-
-/// PARAGON_TALK="tag": that creature's conversation, 3 s in, read from the rules ([`ask_talk`] files the start).
+/// PARAGON_TALK opens the named creature's conversation three seconds after startup.
 pub(super) fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
-    settings: Option<Res<crate::settings::Settings>>,
-    module: Option<Res<ActiveModule>>,
-    tags: Option<Res<TagIndex>>,
-    ids: Option<Res<Objects>>,
+    settings: Res<crate::settings::Settings>,
+    loaded: Option<(Res<ActiveModule>, Res<TagIndex>, Res<Objects>)>,
     objects: Query<&Object>,
-) -> Option<StartConversation> {
-    module?;
-    let tags = tags?;
-    let ids = ids?;
+    mut starts: MessageWriter<StartConversation>,
+) {
     if *done || time.elapsed_secs() < 3.0 {
-        return None;
+        return;
     }
+    let (Some((_, tags, ids)), Some(tag)) = (loaded, settings.startup.talk.as_deref()) else {
+        return;
+    };
     *done = true;
-    let tag = settings.as_ref()?.startup.talk.as_deref()?;
     let Some(object) = tags.nth(tag, 0) else {
         warn!("PARAGON_TALK: no object tagged {tag}");
-        return None;
+        return;
     };
     if let Some(o) = ids
         .entity(object)
         .and_then(|e| objects.get(e).ok())
         .filter(|o| o.dialog.is_set())
     {
-        Some(StartConversation {
+        starts.write(StartConversation {
             owner: object,
-            other: paragon_core::scripting::value::OBJECT_INVALID,
+            other: OBJECT_INVALID,
             tag: tag.to_owned(),
             file: o.dialog.conversation.clone(),
             forced: false,
-        })
+        });
     } else {
         warn!("PARAGON_TALK: {tag} has no conversation");
-        None
-    }
-}
-
-/// A conversation [`talk_key`] or [`test_talk`] found, filed for [`start`].
-pub(super) fn ask_talk(In(asked): In<Option<StartConversation>>, mut starts: MessageWriter<StartConversation>) {
-    if let Some(start) = asked {
-        starts.write(start);
     }
 }
 
@@ -208,6 +158,36 @@ mod tests {
     use super::*;
     #[cfg(feature = "gui")]
     use crate::conversation::dialogue::talks::Talks;
+
+    /// Typing "Temple" in New Save used to start the nearest companion's dialogue on the first letter.
+    #[test]
+    fn typing_t_near_a_companion_does_not_request_dialogue() {
+        use crate::conversation::dialogue::{DialoguePlugin, DialogueUpdate};
+        use crate::render::render_path::PathCamera;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = App::new();
+        app.add_plugins(DialoguePlugin)
+            .configure_sets(Update, DialogueUpdate.run_if(|| false));
+        let world = app.world_mut();
+        let rules = paragon_core::world::World::install(world);
+        let id = rules.add(
+            ObjectType::Creature,
+            "wynne",
+            "",
+            rules.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        rules.get_mut(id).unwrap().dialog.conversation = "wynne".into();
+        crate::scripting::objects::spawn_drawing(world, id, (Name::new("Wynne"), GlobalTransform::IDENTITY));
+        world.spawn((PathCamera, GlobalTransform::from_xyz(0.0, 1.0, 1.0)));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(KeyCode::KeyT);
+        world.insert_resource(keys);
+        world.run_schedule(Update);
+        assert!(world.resource::<Messages<StartConversation>>().is_empty());
+    }
 
     /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon
     /// 3, toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
