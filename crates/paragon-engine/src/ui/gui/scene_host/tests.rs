@@ -411,6 +411,10 @@ fn game_mode_gui_leave_0x007188c0_pops_the_screens_in_the_frame_it_is_left() {
     assert_eq!(mode(&app), GameMode::Fixed);
     assert!(!tree.lock().any_screen());
     assert!(tree.lock().store.is_none());
+    assert!(
+        rules::rules(app.world()).gui_finished(),
+        "CloseSceneCompletely stays true across GameModeGUI::Leave so deferred FinishSceneFromGame plays ST_CLOSE_BOOK"
+    );
     app.update();
     assert!(!tree.lock().any_screen());
     assert!(tree.lock().store.is_none());

@@ -3053,3 +3053,45 @@ fn raw_fmod_pitch_scales_four_octaves_per_unit_without_double_scaling_randomizat
         "raw -0.2 duck pitch must yield 2^(-0.8) = {expected}, got {speed}"
     );
 }
+
+/// A live non-looping sound with an attached `AudioSink` must not be despawned early when main-thread `live.age`
+/// exceeds `live.seconds` (e.g. during a frame hitch); it stays alive until `sink.empty()` becomes true, while an
+/// explicit `fade_out` still stops it immediately.
+#[test]
+fn non_looping_voice_with_live_audio_sink_waits_for_sink_empty() {
+    let mut mixer = test_mixer();
+    let id = mixer.play(test_spec());
+    let mut app = driven(mixer);
+    let (player, mut queue) = rodio::Player::new();
+    // Append a 1-second 48 kHz mono silence source so `sink.empty()` stays false until samples are drained.
+    player.append(rodio::source::Zero::new(
+        std::num::NonZero::new(1).unwrap(),
+        std::num::NonZero::new(48_000).unwrap(),
+    ));
+    let entity = app.world_mut().spawn(bevy::audio::AudioSink::new(player)).id();
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(entity, 0.01));
+
+    // Advance well past `live.seconds` (0.01 s): while `sink.empty()` is false the voice must remain live.
+    app.update();
+    app.update();
+    assert!(
+        app.world().resource::<Mixer>().voices.contains_key(&id),
+        "voice must not be cut off early while its AudioSink is still playing"
+    );
+    assert!(app.world().get_entity(entity).is_ok());
+
+    // Stop the underlying sink so `sink.empty()` turns true; the next drive ends and despawns it cleanly.
+    app.world().get::<bevy::audio::AudioSink>(entity).unwrap().stop();
+    let _ = queue.next();
+    app.update();
+    assert!(
+        !app.world().resource::<Mixer>().voices.contains_key(&id),
+        "voice must end once AudioSink reports empty"
+    );
+    assert!(app.world().get_entity(entity).is_err());
+}

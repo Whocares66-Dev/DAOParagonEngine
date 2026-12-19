@@ -88,7 +88,8 @@ pub(crate) fn register(app: &mut App) {
                 reverb_buses,
             )
                 .chain()
-                .after(TransformSystems::Propagate),
+                .after(TransformSystems::Propagate)
+                .before(crate::audio::audio_device::PlaySet),
         );
 }
 
@@ -174,6 +175,7 @@ pub(super) fn drive(
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
     output: Option<Res<crate::audio::audio_device::AudioOutput>>,
+    sinks: Query<&bevy::audio::AudioSink>,
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
@@ -249,7 +251,19 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        match entry.step_live(id, step_dt, occlusion(instances, entry), &listener, &volumes, &frame) {
+        let sink_empty = match &entry.state {
+            State::Live(live) => sinks.get(live.entity).ok().map(bevy::audio::AudioSink::empty),
+            State::Dormant | State::Loading(_) => None,
+        };
+        match entry.step_live(
+            id,
+            step_dt,
+            occlusion(instances, entry),
+            &listener,
+            &volumes,
+            &frame,
+            sink_empty,
+        ) {
             Step::Dormant => {}
             Step::Ended(entity) => {
                 commands.entity(entity).try_despawn();

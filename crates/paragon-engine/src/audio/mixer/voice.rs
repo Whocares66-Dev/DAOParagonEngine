@@ -291,6 +291,7 @@ impl Entry {
         listener: &Listener,
         volumes: &Volumes,
         c: &CategoryFrame,
+        sink_empty: Option<bool>,
     ) -> Step {
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
         let category = self.category_gain(volumes, c) * self.volume;
@@ -316,7 +317,11 @@ impl Entry {
         live.controls.set_modulation(modulation);
         let gain = spec.gain * self.random_gain * self.modulation.gain * live.fade * category;
         let length = live.lead + (live.seconds - live.start).max(0.0);
-        let done = !spec.looping && live.age >= length;
+        // When a live `AudioSink` is attached, trust rodio's actual playback completion (`sink.empty()`) instead of
+        // the uncapped main-thread wall clock `live.age` so frame hitches (e.g. opening/closing Inventory) and audio
+        // output buffer latency never truncate the tail of short one-shot sounds. Fall back to `live.age >= length`
+        // when no audio sink is attached (headless tests or lost output device).
+        let done = !spec.looping && sink_empty.unwrap_or(live.age >= length);
         if done || (live.stopping && live.fade <= 0.0) {
             return Step::Ended(live.entity);
         }

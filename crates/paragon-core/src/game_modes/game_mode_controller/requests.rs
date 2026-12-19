@@ -250,6 +250,14 @@ impl World {
         true
     }
 
+    /// `GameModeGUI`'s `CloseSceneCompletely` attribute (`GameModeGUI::IsFinished` 0x00718730): cleared by
+    /// `GameModeGUI::Enter` (0x007187D0), set by `GameModeGUI::SetFinished` (0x00717BA0), and preserved across
+    /// `GameModeGUI::Leave` (0x007188C0) so deferred `FinishSceneFromGame` delivery still sees `"1"` when the last
+    /// full-screen GUI panel closes completely and `"0"` on tab switches or mode interruptions.
+    pub fn gui_finished(&self) -> bool {
+        self.mode_states().gui.finished
+    }
+
     /// `GameMode::IsFinished` (slot +0x2C) of the current mode, each mode's own byte: the full-screen GUI's finished
     /// attribute (0x00718730), the dialogue's +0x2BC (0x00561A60), the cutscene's +0xCC (0x006922D0), the movie's
     /// playing byte +0x84 clear (0x006DC3A0), character creation's +0x86 (0x00719250), the party picker's +0x98

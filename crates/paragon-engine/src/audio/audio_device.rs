@@ -290,7 +290,7 @@ impl Plugin for AudioDevicePlugin {
 }
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct PlaySet;
+pub(crate) struct PlaySet;
 
 /// `App::add_audio_source` for [`AudioDevicePlugin`].
 pub trait AddDeviceAudio {
