@@ -18,19 +18,41 @@ pub fn game() -> Option<PathBuf> {
     game.join("bin_ship").exists().then_some(game)
 }
 
+/// A fresh empty install index for tests that register virtual files or override folders on it.
+pub(crate) fn fresh_empty_install() -> Arc<Index> {
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+    Arc::new(Index::build(&empty, None, None).expect("empty install index"))
+}
+
+/// An empty install index, built once per process for read-only tests that need an [`Index`] with no game files.
+pub(crate) fn empty_install() -> Arc<Index> {
+    static EMPTY: OnceLock<Arc<Index>> = OnceLock::new();
+    EMPTY.get_or_init(fresh_empty_install).clone()
+}
+
+/// The install's index for `campaign`, built once per `(process, campaign)` with the disk cache;
+/// none where the game is not installed (the test then has nothing to read and returns).
+pub fn install_for_campaign(campaign: &str) -> Option<Arc<Index>> {
+    static CAMPAIGNS: OnceLock<Mutex<HashMap<String, Arc<Index>>>> = OnceLock::new();
+    let game = game()?;
+    let key = campaign.to_ascii_lowercase();
+    let mut map = CAMPAIGNS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(index) = map.get(&key) {
+        return Some(index.clone());
+    }
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Arc::new(Index::build_for_campaign(&game, None, Some(&cache), campaign).expect("index"));
+    map.insert(key, index.clone());
+    Some(index)
+}
+
 /// The install's index, built once per process; none where the game is not installed (the test then has nothing to read
 /// and returns).
 pub fn install() -> Option<Arc<Index>> {
-    static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
-    INSTALL
-        .get_or_init(|| {
-            let game = game()?;
-            let cache = std::env::temp_dir().join("paragon-index");
-            Some(Arc::new(
-                Index::build_for_campaign(&game, None, Some(&cache), "Single Player").expect("index"),
-            ))
-        })
-        .clone()
+    install_for_campaign("Single Player")
 }
 
 /// A level's collision scene, read once per process, for tests that only query it. The scene builds its controller
