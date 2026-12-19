@@ -15,15 +15,13 @@ const CAMERA_TURN_COSINE: f32 = 0.95;
 /// `Renderer::ShadowMaps::SetCamera` (0x00452960): whether the view's camera, at `now` (its place and forward) after
 /// `last`, jumped: moved more than 5 m or turned past the cosine 0.95. Then both partitions are invalidated
 /// (`Partition::Invalidate` 0x004517F0), and the next fit takes the frame's bounds whole ([`fit_projection`] with no
-/// last bounds) instead of easing in from the old view's.
+/// last bounds) instead of easing in from the old view's. Both compares are ordered: an unordered distance sets C2 and
+/// C0 together, which the parity jump at 0x004529F1 (`JNP` after `TEST AH,5`) does not take, and an unordered turn
+/// sets C3 and C0, which skips the invalidation at 0x00452A2A. So a NaN place or facing keeps the smoothing.
 pub fn camera_jumped(last: (Vec3, Vec3), now: (Vec3, Vec3)) -> bool {
     let (was_at, was_facing) = last;
     let (at, facing) = now;
-    // 0x004529F1 (JNP after TEST AH,5) invalidates on unordered distance too.
-    matches!(
-        at.distance_squared(was_at).partial_cmp(&CAMERA_JUMP_SQUARED),
-        Some(std::cmp::Ordering::Greater) | None
-    ) || facing.dot(was_facing) < CAMERA_TURN_COSINE
+    at.distance_squared(was_at) > CAMERA_JUMP_SQUARED || facing.dot(was_facing) < CAMERA_TURN_COSINE
 }
 
 /// A map's bounds in the sun's frame as last kept (the partition's +0x640 and +0x650), and whether any figure was in

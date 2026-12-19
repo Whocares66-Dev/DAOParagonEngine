@@ -90,7 +90,7 @@ pub(in crate::render) fn flicker_statics(
     level: Option<Res<StaticLevelLamps>>,
     mut scene_lights: ResMut<GpuSceneLights>,
     mut stages: Query<&mut StageLampFlicker>,
-    time: Res<Time>,
+    animation: Res<Time<crate::frame::Animation>>,
 ) {
     if let (Some(lights), Some(level)) = (lights, level) {
         for index in 0..lights.lamp_count() {
@@ -104,7 +104,7 @@ pub(in crate::render) fn flicker_statics(
     }
     for mut stage in &mut stages {
         let StageLampFlicker { scene, first, lamps } = &mut *stage;
-        scene.manager.advance_flicker(time.delta_secs());
+        scene.manager.advance_flicker(animation.delta_secs());
         for &(index, color) in &*lamps {
             let at = *first + u32::try_from(index).expect("scene light index fits u32");
             scene_lights.set_color(at, flickered_color(scene, index, color));

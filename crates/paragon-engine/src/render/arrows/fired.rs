@@ -16,9 +16,9 @@ use paragon_core::world::state::object_table::{ObjectId, Objects};
 pub(super) struct Fired {
     pub(super) id: u32,
     pub(super) row: i32,
-    crust: i32,
-    crust_placed: bool,
-    landed: bool,
+    pub(super) crust: i32,
+    pub(super) crust_placed: bool,
+    pub(super) landed: bool,
 }
 /// The projectiles of the script world drawn each frame, after core has flown them ([`FiredFrame::draw`]).
 pub(super) fn draw_fired(mut commands: Commands, install: Res<Install>, shown: Res<ShownArea>, mut frame: FiredFrame) {

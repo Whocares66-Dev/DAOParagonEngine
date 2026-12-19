@@ -6,7 +6,7 @@ use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::playing::PartOf;
 use crate::vector::ToGlam;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
 use paragon_core::rendering::emitter::mesh::{object_node_emitter_mesh_render, object_node_emitter_mesh_shown};
@@ -18,6 +18,11 @@ use paragon_core::rendering::emitter::mesh::{object_node_emitter_mesh_render, ob
 /// is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read: 0x005AC9EE-0x005ACA09), as [`birth`] draws an
 /// angle; its own streams (0x00C32230, 0x00C323A4) are this one's here. The frame (ctx+0xE0) is left: no reader of it
 /// is read.
+///
+/// `layers` are the layers the emitter's own mesh is drawn on, where it has any (a paperdoll copy's,
+/// `ui::paperdoll::vfx`): each particle's chunks are drawn on the same, so the camera that draws the emitter draws its
+/// particles. A particle's slot is under the level's root and takes nothing from the emitter's entity, and Bevy hands
+/// no layers down a hierarchy.
 pub(crate) fn draw_mesh_particles(
     commands: &mut Commands,
     sim: &mut EmitterSim,
@@ -28,6 +33,7 @@ pub(crate) fn draw_mesh_particles(
     tint: Option<Vec4>,
     root: Entity,
     effect: Entity,
+    layers: Option<&RenderLayers>,
     materials: &mut Assets<DaoVfxMesh>,
     visibility: &mut Query<&mut Visibility>,
 ) {
@@ -73,13 +79,16 @@ pub(crate) fn draw_mesh_particles(
                 ))
                 .id();
             for chunk in chunks {
-                commands.spawn((
+                let mut drawn = commands.spawn((
                     Mesh3d(chunk.clone()),
                     MeshMaterial3d(material.clone()),
                     NoFrustumCulling,
                     Transform::IDENTITY,
                     ChildOf(slot),
                 ));
+                if let Some(layers) = layers {
+                    drawn.insert(layers.clone());
+                }
             }
             chunky.push((slot, material));
         }

@@ -95,16 +95,15 @@ pub fn emitter_cutoff_opacity(cut_away: bool, scene: f32) -> f32 {
 }
 
 /// The file of a remote material's decal: the model's `MMHRemoteMaterialDecalName`, which `ApplyRemoteMaterial`
-/// (0x00546350) sets as the figure's materials' `mml_tRMPDecal` (`SetTextureParameter`): White.dds for most models,
-/// rock_body for Rock Armor's fxa_crt_pet_c, whose figure Paragon drew white for a decal taken as white. A model that
-/// names none gives an empty name, taken as default_missing.dds. INFERRED (#169): that an empty name is looked up like
-/// any other; no model of the install is known to have the Tint field and no name.
-pub fn decal_file(name: &str) -> String {
+/// (0x00546350) sets as the figure's materials' `mml_tRMPDecal` (`SetTextureParameter` 0x004F5CE0 ->
+/// `TextureManager::Load` 0x00845D80). An empty name produces an unbound/blank texture (`None`), never
+/// `default_missing.dds` (`TextureManager.cpp:617-622`).
+pub fn decal_file(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_lowercase();
     match name.as_str() {
-        "" => "default_missing.dds".to_owned(),
-        n if n.ends_with(".dds") => name,
-        _ => format!("{name}.dds"),
+        "" => None,
+        n if n.ends_with(".dds") => Some(name),
+        _ => Some(format!("{name}.dds")),
     }
 }
 

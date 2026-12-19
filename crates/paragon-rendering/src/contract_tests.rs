@@ -242,8 +242,8 @@ fn partition_hull_rotates_before_bounding_and_extends_sun_side() {
     assert_eq!(margin, 9.0);
 }
 
-/// SetCamera 0x004529F1 invalidates above 25 squared metres, including
-/// unordered distance; 0x00452A2A keeps equality at cosine 0.95 and unordered turns.
+/// SetCamera 0x004529F1 invalidates above 25 squared metres, not on an unordered distance (C2 and C0 set leave the
+/// parity jump untaken); 0x00452A2A keeps equality at cosine 0.95 and unordered turns.
 #[test]
 fn partition_camera_jump_thresholds_and_unordered_distance() {
     let last = (Vec3::ZERO, Vec3::X);
@@ -257,7 +257,10 @@ fn partition_camera_jump_thresholds_and_unordered_distance() {
         last,
         (Vec3::ZERO, Vec3::new(f32::from_bits(0.95_f32.to_bits() - 1), 0.0, 0.0))
     ));
-    assert!(partition::camera_jumped(last, (Vec3::new(f32::NAN, 0.0, 0.0), Vec3::X)));
+    assert!(!partition::camera_jumped(
+        last,
+        (Vec3::new(f32::NAN, 0.0, 0.0), Vec3::X)
+    ));
     assert!(!partition::camera_jumped(
         last,
         (Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0))
@@ -476,7 +479,7 @@ fn camera_plane_substitutes_only_zero() {
 }
 
 /// SetAtmosphere jump table 0x00664CE4 stores directly to the block's
-/// scalar offsets; IDs 8,19..21,23 have no scalar store; 10 has no mapped layout field.
+/// scalar offsets; IDs 8,19..21,23 have no scalar store; 10 writes `phaseEccentricity` (`AtmoHG`).
 #[test]
 fn atmosphere_scalar_ids_and_rejected_boundaries() {
     let fields = [
@@ -486,6 +489,7 @@ fn atmosphere_scalar_ids_and_rejected_boundaries() {
         (6, "AtmoMieMultiplier"),
         (7, "AtmoRayleighMultiplier"),
         (9, "AtmoDistanceMultiplier"),
+        (10, "AtmoHG"),
         (14, "CloudDensity"),
         (15, "CloudSharpness"),
         (16, "CloudDepth"),
@@ -506,7 +510,7 @@ fn atmosphere_scalar_ids_and_rejected_boundaries() {
         assert_eq!(atmo::float_of(channel), Some(("AtmoSunColor", channel as usize)));
         assert_eq!(atmo::float_of(channel + 11), Some(("CloudColor", channel as usize)));
     }
-    for id in [i32::MIN, -1, 8, 10, 19, 20, 21, 23, 30, i32::MAX] {
+    for id in [i32::MIN, -1, 8, 19, 20, 21, 23, 30, i32::MAX] {
         assert_eq!(atmo::float_of(id), None);
     }
 }

@@ -251,10 +251,16 @@ pub(super) fn prepare_model_batch(
     let mut stage2_work = Vec::new();
     for (_, _, made) in &stage1 {
         let Ok(model) = made else { continue };
-        let mut has_mesh = false;
         for (index, node) in model.nodes().iter().enumerate() {
             if let Some(m) = &node.mesh {
-                has_mesh = true;
+                // Each mesh node's own file: a model of several meshes may name them in its list alone.
+                let mesh_file = model.mesh_file_for(index);
+                if !mesh_file.is_empty() {
+                    let mesh_key = msh_key(mesh_file);
+                    if seen_meshes.insert(mesh_key.clone()) {
+                        stage2_work.push(Stage2Work::Mesh(mesh_key));
+                    }
+                }
                 if definitions.is_some() {
                     let mao = object_key(&m.material);
                     if !mao.is_empty() && seen_maos.insert(mao.clone()) {
@@ -269,12 +275,6 @@ pub(super) fn prepare_model_batch(
                 if !mao.is_empty() && seen_maos.insert(mao.clone()) {
                     stage2_work.push(Stage2Work::Material(mao));
                 }
-            }
-        }
-        if has_mesh && !model.mesh_file.is_empty() {
-            let mesh_key = msh_key(&model.mesh_file);
-            if seen_meshes.insert(mesh_key.clone()) {
-                stage2_work.push(Stage2Work::Mesh(mesh_key));
             }
         }
     }
@@ -313,16 +313,13 @@ pub(super) fn prepare_model_batch(
     let mut chunk_jobs = Vec::new();
     for (_, flags, made) in &stage1 {
         let Ok(model) = made else { continue };
-        if model.mesh_file.is_empty() {
-            continue;
-        }
-        let mesh_key = msh_key(&model.mesh_file);
-        let Some(Ok(mesh)) = mesh_map.get(&mesh_key) else {
-            continue;
-        };
-        let file_lower = model.mesh_file.to_ascii_lowercase();
-        for node in model.nodes() {
+        for (index, node) in model.nodes().iter().enumerate() {
             let Some(m) = &node.mesh else { continue };
+            let mesh_file = model.mesh_file_for(index);
+            let Some(Ok(mesh)) = mesh_map.get(&msh_key(mesh_file)) else {
+                continue;
+            };
+            let file_lower = mesh_file.to_ascii_lowercase();
             let chunk_lower = m.chunk.to_ascii_lowercase();
             if flags.plain {
                 let chunk_key = (file_lower.clone(), chunk_lower.clone(), false);
@@ -332,7 +329,7 @@ pub(super) fn prepare_model_batch(
             }
             if flags.room_water {
                 let colours = water_maos.contains(&object_key(&m.material));
-                let chunk_key = (file_lower.clone(), chunk_lower, colours);
+                let chunk_key = (file_lower, chunk_lower, colours);
                 if seen_chunks.insert(chunk_key.clone()) {
                     chunk_jobs.push((chunk_key, Arc::clone(mesh), m.chunk.clone()));
                 }
@@ -562,6 +559,30 @@ mod tests {
         assert!(loader.cache.prepared.asked_creatures.contains(&second));
     }
 
+    /// A model whose meshes are named in its list alone (MMHModelMeshNameList, as the area reticle `fxg_aoe_p`'s are)
+    /// shall have the file of each of its mesh nodes read, and chunks built from them.
+    #[test]
+    fn a_model_of_several_meshes_prepares_each_mesh_nodes_own_file() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let Ok(model) = read_model(&install, "fxg_aoe_p") else {
+            return;
+        };
+        let requests = [("fxg_aoe_p".to_owned(), ModelChunkFlags::PLAIN)];
+        let mut prepared = Prepared::default();
+        prepared.ingest_batch(prepare_model_batch(&install, None, requests, true));
+        let nodes = model.nodes();
+        let files: Vec<&str> = (0..nodes.len())
+            .filter_map(|index| model.mesh_file_for(index))
+            .collect();
+        assert!(!files.is_empty(), "the reticle has mesh nodes");
+        for file in files {
+            assert!(prepared.meshes.contains_key(&msh_key(file)), "{file}");
+        }
+        assert!(prepared.chunks.values().any(Option::is_some));
+    }
+
     #[test]
     fn batch_preparation_populates_models_meshes_chunks_and_deduplicates_work() {
         let Some(install) = crate::test_support::install() else {
@@ -579,7 +600,7 @@ mod tests {
             .filter_map(|name| {
                 let stem = name.strip_suffix(".mmh")?;
                 let model = read_model(&install, stem).ok()?;
-                let has_mesh = !model.mesh_file().is_empty() && model.nodes().iter().any(|n| n.mesh.is_some());
+                let has_mesh = !model.mesh_files().is_empty() && model.nodes().iter().any(|n| n.mesh.is_some());
                 has_mesh.then(|| stem.to_owned())
             })
             .take(4)
@@ -613,8 +634,11 @@ mod tests {
                 .and_then(|made| made.as_ref().ok())
                 .expect("prepared model present");
             assert!(!model.nodes().is_empty());
-            let mesh_key = msh_key(&model.mesh_file);
-            assert!(prepared.meshes.contains_key(&mesh_key));
+            for (index, node) in model.nodes().iter().enumerate() {
+                if node.mesh.is_some() {
+                    assert!(prepared.meshes.contains_key(&msh_key(model.mesh_file_for(index))));
+                }
+            }
         }
         assert!(
             prepared

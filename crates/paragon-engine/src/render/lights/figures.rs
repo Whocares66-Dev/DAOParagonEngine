@@ -1,7 +1,8 @@
 //! Per-Object light selection and material bindings.
 
-use super::{FigureLit, figure_light_colour, light_colour};
+use super::{FigureLit, detail_ambient, figure_light_colour, light_colour};
 use crate::creature::figure::FigureOf;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
 use crate::render::material::static_mesh::{DaoStatic, SceneLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla, material_handles};
@@ -442,8 +443,12 @@ fn compute_figure_light(
         1.0
     };
     slot.state.update(scene, body, subset, target_canopy_sun, dt);
-    (slot.sun_colour, slot.sun_direction) = match scene.low_detail_figure_sun(body, subset) {
-        Some(fallback) => (
+    // The lowest detail's promoted lamp, reckoned once for the figure: its register is the sun here, and its id is
+    // left out of the points below.
+    let low_detail_sun = scene.low_detail_figure_sun(body, subset);
+    let promoted_sun = low_detail_sun.map(|(id, _)| id);
+    (slot.sun_colour, slot.sun_direction) = match low_detail_sun {
+        Some((_, fallback)) => (
             light_colour(Vec4::from_array(fallback.colour), 1.0),
             crate::coords::to_bevy(fallback.direction.glam())
                 .normalize_or_zero()
@@ -477,7 +482,8 @@ fn compute_figure_light(
     let points = &mut slot.points;
     points.clear();
     let mut static_count = 0;
-    points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
+    let ranked = scene.figure_points_ranked(body, subset, promoted_sun);
+    points.extend(ranked.filter_map(|(_, light, role)| {
         let point = light.point()?;
         static_count += u32::from(point.is_static);
         let shade = if point.is_static && point.radius >= FAR_FIELD_FILL_MIN_RADIUS {
@@ -509,7 +515,7 @@ pub(super) fn fill_figures(
     ),
     probe_grid: Option<Res<super::DynamicProbeGrid>>,
     mut character_lights: Option<ResMut<CharacterLights>>,
-    time: Res<Time>,
+    real: Res<Time<Real>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut states: Query<&mut FigureLit>,
     meshes: Query<(
@@ -543,7 +549,7 @@ pub(super) fn fill_figures(
         .and_then(crate::render::render_path::AreaLook::outdoor_sun)
         .map(|(dir, _)| (-dir).normalize_or_zero());
     let scene = &lights_ref.scene;
-    let dt = time.delta_secs();
+    let dt = real.delta_secs();
     let sun = scene.manager.sun();
     let sun_direction = crate::coords::to_bevy(sun.direction.glam())
         .normalize_or_zero()
@@ -597,6 +603,7 @@ pub(super) fn fill_figures(
         compute_chunk(&visible.bodies, slots);
     }
 
+    let figure_ambient = srgb_to_linear_rgb(detail_ambient(scene.manager.graphics_detail())).extend(AMBIENT_W);
     for (figure, slot) in visible.bodies.iter().zip(slots.iter()) {
         if slot.needs_state {
             commands.entity(figure.object).insert(slot.state);
@@ -622,10 +629,8 @@ pub(super) fn fill_figures(
                             &mut materials,
                             character_lights.as_deref_mut(),
                             handle,
-                            points,
-                            slot.sun_colour,
-                            slot.sun_direction,
-                            irradiance,
+                            slot,
+                            figure_ambient,
                             cube,
                         );
                     }
@@ -673,16 +678,16 @@ fn fill_figure(
     materials: &mut ResMut<Assets<DaoCharacter>>,
     mut character_lights: Option<&mut CharacterLights>,
     handle: &Handle<DaoCharacter>,
-    points: &[CharacterLightData],
-    sun_colour: Vec4,
-    sun_direction: Vec4,
-    irradiance: &[Vec4; 12],
+    slot: &ComputedFigureLight,
+    ambient: Vec4,
     cube: &Handle<Image>,
 ) {
     let Some(material) = materials.get(handle) else { return };
     let params = &material.params;
-    let mut ambient = params.ambient;
-    ambient.w = AMBIENT_W;
+    let points = &slot.points;
+    let sun_colour = slot.sun_colour;
+    let sun_direction = slot.sun_direction;
+    let irradiance = &slot.irradiance;
     let inline_count = points.len().min(params.light_position_reach.len());
     let points_changed = params.misc.z != points.len() as f32
         || !points[..inline_count]

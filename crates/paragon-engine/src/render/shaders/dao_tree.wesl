@@ -31,8 +31,8 @@
 // light manager), but none of the spt_* vertex or pixel shaders reads it (their constant tables, SM2 and SM3, hold no such
 // register), so trees take the sun and the level tint alone, as here.
 //
-// Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
-// (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
+// The hardware depth buffer supplies cutscene DoF depth instead of vanilla's oC1; `speedtreert.dll`
+// populates g_amBBNormals/Tangents/Binormals with the same flat camera-facing basis built here per quad.
 
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
@@ -119,8 +119,8 @@ struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    // A leaf card's corner about its centre: right and up of the eye, in the tree's units (the
-    // card's corners as the DLL gives them; spt_leafcards.vsh's v3 by its corner table c60..c63).
+    // A leaf card's planar corner offset `(right, up)` about its centre from `(width, height, pivot)`,
+    // matching spt_leafcards.vsh's v3 by its corner table c60..c63.
     // A billboard's corner about the tree's foot: right of the eye and up.
     @location(3) corner: vec2<f32>,
     @location(4) tangent: vec4<f32>,
@@ -657,7 +657,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(colour, a2c_alpha);
     }
     @else {
-        // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
+        // The branch writes max(smoothstep(5.0, 14.0, cam_z - world_z), g_fAlphaMultiplier) (spt_branch.vsh/psh);
+        // fronds and leaves write decal.a * g_fAlphaMultiplier.
         // In linear HDR blending, vanilla DX9's 0.12 tactical cutoff floor leaves cut-away trees nearly invisible
         // over bright terrain; remap faded alpha [0.12, 1.0] -> [0.38, 1.0] so tactical trees stay clearly translucent.
         let fade_mult = select(
@@ -665,7 +666,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             mix(0.38, 1.0, saturate((material.variant.w - 0.12) / 0.88)),
             material.variant.w < 0.999,
         );
-        let alpha = select(decal.a * fade_mult, fade_mult, part == 0u);
+        let cam_below = game_axes(view.world_position - in.world_position).z;
+        let branch_alpha = max(smoothstep(5.0, 14.0, cam_below), fade_mult);
+        let alpha = select(decal.a * fade_mult, branch_alpha, part == 0u);
         return vec4<f32>(colour, alpha);
     }
 }

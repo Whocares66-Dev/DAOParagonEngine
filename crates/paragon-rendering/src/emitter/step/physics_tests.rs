@@ -209,9 +209,10 @@ fn create_physics_actor_makes_a_sphere_of_a_tenth() {
     assert_ne!(radii[1], 0.1);
 }
 
-/// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (0x00554131-0x00554153): with CanParticlesSplat
-/// (blueprint +0x20C) the actor is in group 6, the one that reports a contact, so a touch lands the particle (aged
-/// -1, to go); without it the actor is in group 1 and the particle bounces on, alive, at the touch.
+/// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (0x00554131-0x00554153) and `UpdateParticles` 0x005523E0:
+/// with CanParticlesSplat (blueprint +0x20C) the actor is in group 6, the one that reports a contact, so a touch
+/// immediately swap-removes the particle on the same step (spawning its splat without keeping a dead particle alive
+/// for an extra frame); without it the actor is in group 1 and the particle bounces on, alive, at the touch.
 #[test]
 fn create_physics_actor_lands_only_a_splatting_emitters_particles() {
     let centre = Vec3::new(0.0, 0.0, 0.5);
@@ -219,17 +220,20 @@ fn create_physics_actor_lands_only_a_splatting_emitters_particles() {
         hit: Some((centre, Vec3::Z)),
         radii: Default::default(),
     };
-    let touched = |can_particles_splat: bool| {
+    let run = |can_particles_splat: bool| {
         let emitter = Emitter {
             can_particles_splat,
             ..physics_emitter()
         };
         let mut p = tagged(0.01, false);
         p.age = 1.0;
-        physics_step_against(&emitter, vec![p], STEP, &ground).particles[0]
+        physics_step_against(&emitter, vec![p], STEP, &ground)
     };
-    assert_eq!(touched(true).age, -1.0);
-    let bounced = touched(false);
+    assert!(
+        run(true).particles.is_empty(),
+        "splatting physics particle is swap-removed immediately on contact"
+    );
+    let bounced = run(false).particles[0];
     assert!(bounced.age > 0.0);
     assert_eq!(bounced.position, centre);
 }

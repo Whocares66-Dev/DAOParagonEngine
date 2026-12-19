@@ -143,7 +143,11 @@ pub(super) fn fit(
         if !light.shadow_maps_enabled || config.bounds.is_empty() {
             continue;
         }
-        let axes = light_frame(sun.going);
+        let axes = if light.affects_lightmapped_mesh_diffuse {
+            light_frame(sun.going)
+        } else {
+            paragon_core::rendering::shadow_partition::set_light_direction(sun.going.core()).map(ToGlam::glam)
+        };
         let overlap = config.overlap_proportion.clamp(0.0, 0.5);
         for (&view, map_cascades) in &mut cascades.cascades {
             let Ok((eye, projection)) = views.get(view) else {

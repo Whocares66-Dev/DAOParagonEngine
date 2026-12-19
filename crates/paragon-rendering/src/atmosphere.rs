@@ -17,8 +17,8 @@ use paragon_types::FOG_COLOUR;
 
 /// The layout value a `SetAtmosphere` id writes and which of its floats: the block's offset each case of 0x00664A10
 /// stores to (its jump table at 0x00664CE4), named by the layout field the area's load (0x005D00B0) reads into the same
-/// offset. None for an id the handler refuses (8, 19 to 21, 23, above 29) and for id 10, whose float (+0x50) no layout
-/// field fills (Left: what reads it is not known).
+/// offset (plus id 10, `phaseEccentricity` at +0x50, consumed by the sky shader as `AtmoHG`). None for an id the
+/// handler refuses (8, 19 to 21, 23, above 29).
 pub fn float_of(param: i32) -> Option<(&'static str, usize)> {
     Some(match param {
         // +0x28, +0x2C, +0x30: the sun's colour (field 22519), which SetAtmosphereRGB's 20 writes whole.
@@ -29,6 +29,7 @@ pub fn float_of(param: i32) -> Option<(&'static str, usize)> {
         6 => ("AtmoMieMultiplier", 0),      // +0x40, 22523
         7 => ("AtmoRayleighMultiplier", 0), // +0x44, 22524
         9 => ("AtmoDistanceMultiplier", 0), // +0x48, 22526
+        10 => ("AtmoHG", 0),                // +0x50, phaseEccentricity (0x00664A10 case 10)
         // +0x68, +0x6C, +0x70: the clouds' colour (22625), which SetAtmosphereRGB's 21 writes whole.
         11..=13 => ("CloudColor", (param - 11) as usize),
         14 => ("CloudDensity", 0),          // +0x54, 22620

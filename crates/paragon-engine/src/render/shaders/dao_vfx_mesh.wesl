@@ -24,7 +24,8 @@ struct DaoVfxMesh {
     fog_scene: vec4<u32>,
     // Unused x, opacity, and Fresnel start/end.
     misc: vec4<f32>,
-    // Fresnel inversion, family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha test, unused.
+    // Fresnel inversion, family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha test flag, the test's reference (ALPHAREF
+    // over 255).
     family: vec4<f32>,
 };
 
@@ -126,7 +127,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             tex.a * material.external_colour.a * material.misc.y * fade * depth_fade,
         );
     }
-    if (material.family.z > 0.5 && out.a <= 0.0) {
+    if (material.family.z > 0.5 && out.a <= material.family.w) {
         discard;
     }
     return vfx_output(out.rgb, out.a);

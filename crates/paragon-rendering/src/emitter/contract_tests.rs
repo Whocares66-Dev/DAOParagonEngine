@@ -438,6 +438,25 @@ fn particles_are_carried_with_their_frame_or_born_with_its_velocity() {
         running.particles()[0].position.x <= 2.0,
         "not carried by the frame's jump"
     );
+
+    // InheritVelocityInsteadOfPos divides by `g_graphics->frameSeconds` (`real_seconds`), not animation `step`.
+    let mut scaled = Running::new(Emitter {
+        particle_inheritance: 1,
+        inherit_velocity_instead_of_pos: true,
+        ..burst(1.0, 10.0)
+    });
+    scaled.update(at_x(0.5, 0.0));
+    scaled.sim.arm_burst();
+    scaled.update(Frame {
+        step: 0.5,
+        real_seconds: 0.25,
+        ..at_x(0.5, 1.0)
+    });
+    assert!(
+        near(scaled.particles()[0].velocity, Vec3::new(4.0, 0.0, 0.0)),
+        "{:?}",
+        scaled.particles()[0].velocity
+    );
 }
 
 /// Property 8 (0x00548320, 0x00552CF0): a model with a presimulate time has run `max(1, trunc(T / 0.0666))` steps of

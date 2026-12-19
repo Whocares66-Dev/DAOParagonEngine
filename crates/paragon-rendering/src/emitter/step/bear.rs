@@ -94,11 +94,13 @@ pub(super) fn bear(
         .filter(|_| emitter.spawn_volume.is_none() && !shapes.is_empty());
     let is_ribbon = kind == NodeKind::Ribbon;
     let most = if is_ribbon { MOST_LINKED } else { MOST_PARTICLES };
-    // The carrying frame's velocity over the step (0x0053FCB8-0x0053FD11). The exe divides by the frame's real
-    // time, which a paused step of no animation time still has: a step of 0 gives no velocity, the frame having not
-    // moved.
-    let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 && step.dt > 0.0 {
-        (step.frame.carrier.position - step.carrier_before.position).divide_scalar(step.dt)
+    // The carrying frame's velocity over `g_graphics->frameSeconds` (AgeMapKey.cpp:767-773): real render seconds
+    // rather than animation substep `step.dt`, guarded against a zero frame step.
+    let inherited = if emitter.inherit_velocity_instead_of_pos
+        && emitter.particle_inheritance != 0
+        && step.frame.real_seconds > 0.0
+    {
+        (step.frame.carrier.position - step.carrier_before.position).divide_scalar(step.frame.real_seconds)
     } else {
         Vec3::ZERO
     };

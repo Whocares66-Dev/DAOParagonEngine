@@ -100,7 +100,6 @@ pub(super) struct Cache {
 /// The parsed model and the drawing data the asset shim builds from it on demand.
 pub(super) struct DrawModel {
     pub(super) source: Arc<Model>,
-    pub(super) mesh_file: String,
     nodes: OnceLock<Vec<Node>>,
     bones: OnceLock<Vec<Option<usize>>>,
     owner_flags: OnceLock<u32>,
@@ -110,7 +109,6 @@ pub(super) struct DrawModel {
 impl DrawModel {
     pub(super) fn new(source: Arc<Model>) -> Arc<Self> {
         Arc::new(Self {
-            mesh_file: source.mesh_file(),
             source,
             nodes: OnceLock::new(),
             bones: OnceLock::new(),
@@ -121,7 +119,6 @@ impl DrawModel {
 
     pub(super) fn from_prepared(source: Arc<Model>, nodes: Vec<Node>) -> Arc<Self> {
         Arc::new(Self {
-            mesh_file: source.mesh_file(),
             source,
             nodes: OnceLock::from(nodes),
             bones: OnceLock::new(),
@@ -132,6 +129,21 @@ impl DrawModel {
 
     pub(super) fn nodes(&self) -> &[Node] {
         self.nodes.get_or_init(|| self.source.nodes())
+    }
+
+    /// The .msh the chunk of the mesh node at `node` (its place in [`Self::nodes`]) is in: the one of the model's
+    /// meshes the node names, the model's first for a node that names none (`Model::mesh_file_for`, where
+    /// `VisitMeshNode` 0x0058C850 looks the chunk up). A model may name its meshes in its list alone
+    /// (MMHModelMeshNameList), so the chunk is asked of the node's file and never of the model's own name. Empty for
+    /// a node with no mesh or a model that names no mesh at all.
+    pub(super) fn mesh_file_for(&self, node: usize) -> &str {
+        self.source.mesh_file_for(node).unwrap_or_default()
+    }
+
+    /// Whether the mesh node at `node` is made hidden (MMHMeshDefaultHidden: bit 0x400 of its node's flags,
+    /// `ObjectNodeMeshBlueprint::Instantiate` 0x0057D010).
+    pub(super) fn default_hidden(&self, node: usize) -> bool {
+        self.source.mesh_default_hidden(node)
     }
 
     pub(super) fn bones(&self) -> &[Option<usize>] {

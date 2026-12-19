@@ -12,6 +12,7 @@ use crate::scripting::Draws;
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Frustum, Sphere};
+use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 use paragon_core::game::{combat::CreatureData, party::PartyData};
@@ -67,10 +68,47 @@ pub(crate) fn silent_effects(
     silent
 }
 
+/// The cameras of the scenes apart from the world's: each active 3D camera that draws layers of its own (the
+/// paperdoll's figure camera, `ui::paperdoll::view`).
+type ApartCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GlobalTransform,
+        Option<&'static Frustum>,
+        &'static Camera,
+        &'static RenderLayers,
+    ),
+    (With<Camera3d>, Without<PathCamera>),
+>;
+
+/// The camera of the scene an effect stands in, where that is not the world's: the game keeps the paperdoll's figure
+/// in a scene of its own, whose emitters its own camera sees, fades and faces. Here such a figure's copies stand in
+/// the level, far from the world camera, on layers only their scene's camera draws (`ui::paperdoll::vfx` puts each
+/// emitter's mesh on them), so an effect whose first emitter's mesh is on layers the world camera does not draw is
+/// its scene's camera's: the first active one drawing those layers. None for an effect the world camera draws, and
+/// for one no camera does.
+fn apart_camera<'a>(
+    effect: &VisualEffect,
+    world_layers: &RenderLayers,
+    layers: &Query<&RenderLayers>,
+    cameras: &'a ApartCameras,
+) -> Option<(&'a GlobalTransform, Option<&'a Frustum>)> {
+    let on = layers.get(effect.emitters.first()?.mesh_entity).ok()?;
+    if world_layers.intersects(on) {
+        return None;
+    }
+    cameras
+        .iter()
+        .find(|(_, _, camera, drawn)| camera.is_active && drawn.intersects(on))
+        .map(|(at, frustum, _, _)| (at, frustum))
+}
+
 /// The scene's emitter manager (`EmitterManager::BeginUpdate` 0x0046E040 and the scene's distance fades,
 /// `EclipseUmbraScene::UpdateEmitters` 0x00467380), after the frame's transforms are propagated: for each emitter of
 /// each effect, its frame gathered, core's update and fill asked, and what they give drawn; an effect
-/// [`silent_effects`] found does not emit.
+/// [`silent_effects`] found does not emit. The eye and the frustum are the world camera's, but for an effect of
+/// another scene ([`apart_camera`]), whose camera's they are.
 pub(crate) fn simulate_emitters(
     In(mut silent): In<bevy::ecs::entity::EntityHashSet>,
     mut commands: Commands,
@@ -80,19 +118,21 @@ pub(crate) fn simulate_emitters(
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut draw: EmitterDraw,
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    cameras: Query<(&GlobalTransform, Option<&RenderLayers>), With<PathCamera>>,
     frusta: Query<&Frustum, With<PathCamera>>,
+    (apart_cameras, layers): (ApartCameras, Query<&RenderLayers>),
     (mut visibility, inherited): (Query<&mut Visibility>, Query<&InheritedVisibility>),
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     physics: Option<Res<crate::movement::ground::PhysicsStep>>,
     cutoff: Res<crate::camera::cutoff::RoofFade>,
 ) {
-    let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
+    let (Ok((root_entity, root)), Ok((camera, world_layers))) = (roots.single(), cameras.single()) else {
         silent.clear();
         SILENT_EFFECTS.set(Some(silent));
         return;
     };
+    let world_layers = world_layers.unwrap_or_default();
     let EmitterDraw {
         budget,
         gpu,
@@ -116,14 +156,17 @@ pub(crate) fn simulate_emitters(
     let gpu_ready = gpu.as_mut().is_some_and(|gpu| gpu.begin_frame(meshes));
     let walk = ground.as_deref();
     let to_level = root.affine().inverse();
-    let eye_affine = to_level * camera.affine();
-    let eye = Eye {
-        at: Vec3::from(eye_affine.translation).core(),
-        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero().core(),
-        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().core(),
-        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
+    let eye_of = |camera: &GlobalTransform| {
+        let eye_affine = to_level * camera.affine();
+        Eye {
+            at: Vec3::from(eye_affine.translation).core(),
+            forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero().core(),
+            up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().core(),
+            right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
+        }
     };
-    let frustum = frusta.single().ok();
+    let world_eye = eye_of(camera);
+    let world_frustum = frusta.single().ok();
     let real_seconds = real.delta_secs();
     let physics_seconds = physics.as_ref().map_or(0.0, |p| p.seconds());
     let cutoff_shown = cutoff.shown;
@@ -154,20 +197,20 @@ pub(crate) fn simulate_emitters(
                 return;
             }
             let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
+            let (eye, frustum) = apart_camera(effect, world_layers, &layers, &apart_cameras)
+                .map_or((world_eye, world_frustum), |(at, frustum)| (eye_of(at), frustum));
             let seen = effect_seen(effect, frustum, &globals);
             let asset = &*effect.asset;
             // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
             let emit = !silent_ref.contains(&effect_entity);
             let level_shape =
                 |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
-            world_shapes.clear();
             followed_shapes.clear();
             if effect.emitters.iter().any(|sim| {
                 asset
                     .emitter(sim.item())
                     .is_some_and(|e| e.attachment.is_some() && e.spawn_volume.is_none())
             }) {
-                world_shapes.extend(effect.shapes.iter().filter_map(level_shape));
                 followed_shapes.extend(effect.followed.iter().filter_map(level_shape));
             }
             // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with
@@ -200,6 +243,15 @@ pub(crate) fn simulate_emitters(
                             .filter(move |b| b.shape.node.eq_ignore_ascii_case(bone))
                             .filter_map(level_shape)
                     });
+                // The owner's shapes its own rules take (`BindEmittersToPhysics` 0x0054DD80), where they stand now.
+                world_shapes.clear();
+                if emitter.attachment.is_some()
+                    && emitter.spawn_volume.is_none()
+                    && let Some(item) = asset.effect.items.get(sim.item())
+                {
+                    world_shapes
+                        .extend(BoundShape::bind_emitters_to_physics(item, &effect.shapes).filter_map(level_shape));
+                }
                 sim.bind_attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes);
                 // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are
                 // hidden in the draw phase.
@@ -292,6 +344,7 @@ pub(crate) fn simulate_emitters(
             }
             let material = asset.materials.get(sim.item()).and_then(Option::as_ref);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
+                let drawn_on = layers.get(sim.mesh_entity).ok();
                 draw_mesh_particles(
                     &mut commands,
                     sim,
@@ -303,6 +356,7 @@ pub(crate) fn simulate_emitters(
                     asset.tint.filter(|_| emitter.use_variation_tint),
                     root_entity,
                     effect_entity,
+                    drawn_on,
                     mesh_materials,
                     &mut visibility,
                 );
@@ -310,10 +364,10 @@ pub(crate) fn simulate_emitters(
             }
             let written = if gpu_ready
                 && sim.kind() == NodeKind::Sprite
-                && matches!(material, Some(VfxMaterial::Sprite(_) | VfxMaterial::Distortion(_)))
+                && matches!(material, Some(VfxMaterial::Sprite { .. } | VfxMaterial::Distortion(_)))
                 && let Some(gpu) = gpu.as_mut()
             {
-                let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
+                let tangents = material.is_some_and(VfxMaterial::needs_tangents);
                 gpu.draw(sim, emitter, &frame, reach, tangents, (meshes, &mut budget.0))
             } else {
                 sim.sim

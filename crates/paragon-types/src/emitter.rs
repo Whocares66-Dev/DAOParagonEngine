@@ -1,7 +1,18 @@
 //! The normalized emitter blueprint shared by the asset reader and particle simulation.
 //! The model owns the age map, spawn geometry and splat data for all its instances.
+//!
+//! # The blank values
+//!
+//! Each type's `Default` is the blank value one is built up from, every number 0 and every flag off. It is not what a
+//! file's emitter holds where the file leaves a field out: those values are the reader's
+//! (`ModelHierarchyReader::ReadSpawnVolume` 0x00590740 gives a volume NormalsAsDirection on and a radius and a
+//! cylinder length of 1; `ReadEmitterBlueprint` 0x00592C60 gives a UvDistributionSize of 1), and they are applied where
+//! the file is read (`paragon_formats::effect`), which hands these types every field. The exe keeps the two apart the
+//! same way: the blueprint its constructor makes (0x00561B10) has a ribbon cycle of 0 and every option off, and only the
+//! reader's missing fields take 1.
 
-/// A key of an emitter's age map: a particle's scale and colour at a share of its life.
+/// A key of an emitter's age map: a particle's scale and colour at a share of its life. A key the file gives no scale
+/// or colour has 0 for it (`ReadAgeMapElement` 0x0058D0A0), as the blank key does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AgeKey {
     /// 0 at its birth, 1 at its death.
@@ -89,7 +100,8 @@ pub struct Emitter {
     pub age_map_scale_y_multiplier: f32,
     pub age_map: Vec<AgeKey>,
     pub spawn_volume: Option<SpawnVolume>,
-    /// A ribbon's v repeats every so many joints (UvDistributionSize); 0 runs once along it.
+    /// A ribbon's v repeats every so many joints (UvDistributionSize); 0 runs once along it. An emitter read from a
+    /// file that gives none has 1 (the reader's, see the module's "The blank values").
     pub uv_distribution_size: u32,
     /// MMHNodeEmitLod: its distance fade's class (0 to 2).
     pub lod: u32,
@@ -263,6 +275,23 @@ mod tests {
             ..Emitter::default()
         };
         emitter.made_splat().map(Splat::contact_sheet)
+    }
+
+    /// A blank emitter, volume and key shall hold 0 and off in every field a file's reader gives another value where
+    /// the file leaves it out: a ribbon cycle of 0 and NormalsAsDirection off as the blueprint's constructor leaves
+    /// them (0x00561B10: `ribbonCycleLength(0)`, the options zeroed), and no radius or length. The reader's 1, on, 1.0
+    /// and 1.0 (0x00592C60, 0x00590740) are `paragon_formats::effect`'s, not these.
+    #[test]
+    fn the_blank_values_are_zero_and_leave_the_missing_fields_to_the_reader() {
+        let emitter = Emitter::default();
+        assert_eq!(emitter.uv_distribution_size, 0);
+        assert_eq!(emitter.spawn_volume, None);
+        let volume = SpawnVolume::default();
+        assert!(!volume.normals_as_direction);
+        assert_eq!((volume.radius, volume.cylinder_length), (0.0, 0.0));
+        // A key with no scale or colour is 0 in both the blank and the read one (0x0058D0A0's defaults).
+        let key = AgeKey::default();
+        assert_eq!((key.scale_x, key.scale_y, key.colour), (0.0, 0.0, [0.0; 4]));
     }
 
     /// MMHNodeEmitType: 0 continuous, 1 a burst, any other never (0x0053EC80).

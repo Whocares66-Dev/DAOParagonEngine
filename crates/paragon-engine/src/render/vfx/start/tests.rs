@@ -1256,7 +1256,10 @@ fn suppressed_emitters_create_neither_particles_nor_splat_meshes() {
             }),
             ..default()
         });
-        asset.materials.push(Some(VfxMaterial::Sprite(default())));
+        asset.materials.push(Some(VfxMaterial::Sprite {
+            sprite: default(),
+            distortion: None,
+        }));
         asset.splat_materials.push(Some(default()));
     }
     let asset = Arc::new(asset);

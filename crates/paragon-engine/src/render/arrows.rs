@@ -27,8 +27,8 @@ use lifecycle::{arrow_trails, clear_drawings, fade_arrows, remove_projectiles, s
 #[cfg(test)]
 mod tests;
 
-/// m2da_base's Projectiles, prj_base.
-const PROJECTILES: i32 = 1006;
+/// m2da_base's Projectiles (`PRJ_`, worksheet 4, matching `ProjectileEntry::Load` 0x007E68C0).
+const PROJECTILES: i32 = paragon_core::tables::prj_base::ID;
 
 /// One frame of a creature's projectile, read from its world object each frame ([`draw_arrows`]) or told at its arrival
 /// (`abilities_frame`). `key` is the projectile's object id.

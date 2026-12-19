@@ -29,7 +29,8 @@ fn lamp(x: f32) -> LevelLamp {
 fn level() -> App {
     let mut app = App::new();
     app.add_plugins(TransformPlugin)
-        .init_resource::<Time>()
+        .init_resource::<Time<crate::frame::Animation>>()
+        .init_resource::<Time<Real>>()
         .init_resource::<Assets<DaoCharacter>>()
         .init_resource::<Assets<DaoStatic>>()
         .init_resource::<StaticInstances>()
@@ -118,9 +119,11 @@ fn object_under(app: &mut App, parent: Entity) -> Entity {
 }
 
 fn frame(app: &mut App, seconds: f32) {
+    let step = std::time::Duration::from_secs_f32(seconds);
     app.world_mut()
-        .resource_mut::<Time>()
-        .advance_by(std::time::Duration::from_secs_f32(seconds));
+        .resource_mut::<Time<crate::frame::Animation>>()
+        .advance_by(step);
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(step);
     app.update();
 }
 
@@ -613,7 +616,8 @@ fn level_dynamic_lights_collect_only_level_domain_without_mutating_materials() {
         },
         flicker: Flicker::default(),
     }]);
-    app.init_resource::<Time>()
+    app.init_resource::<Time<crate::frame::Animation>>()
+        .init_resource::<Time<Real>>()
         .init_resource::<Assets<DaoStatic>>()
         .init_resource::<DynamicLights>()
         .insert_resource(level_lights)
@@ -969,4 +973,115 @@ fn figure_light_role_flip_updates_material_and_marks_character_lights_dirty() {
     frame(&mut app, 0.0);
     let params = character_params(&app, entity);
     assert_eq!(params.light_color.map(|c| c.w), [1.0, 0.0, 0.0, 0.0]);
+}
+
+/// `prepare_lights` advances light flicker on `Time<Animation>` (`Object::GetFrameDelta` 0x005502D0) and
+/// `fill_figures` eases sun/probe fades on `Time<Real>` (`g_graphics->frameSeconds`), independent of `Time<Virtual>`.
+#[test]
+fn flicker_uses_animation_clock_and_figure_fades_use_real_clock() {
+    use paragon_core::rendering::lights::choice::FADE_SECONDS;
+    use paragon_core::rendering::lights::node::RoomLights;
+    use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+    let mut app = level();
+    app.init_resource::<Time>();
+    // A lamp of the level, which `lamp_id` finds by its index.
+    let mut lights = LevelLights::of_lamps(
+        vec![LevelLamp {
+            flicker: Flicker {
+                variation: 0.5,
+                period: 0.5,
+                period_delta: 0.0,
+            },
+            ..lamp(1.0)
+        }],
+        Vec::new(),
+        3,
+    );
+    lights.scene.manager.set_layout(
+        SceneLayout::Terrain(LayoutSun {
+            direction: Vec3::NEG_Z.core(),
+            level_colour: [1.0; 4],
+            figure_colour: [1.0; 4],
+            occludable: true,
+        }),
+        RoomLights::default(),
+        vec![Vec::new()],
+    );
+    app.insert_resource(lights);
+    let actor = figure(&mut app, ViewVisibility::VISIBLE);
+    frame(&mut app, 0.0);
+    let initial_flicker = app
+        .world()
+        .resource::<LevelLights>()
+        .scene
+        .manager
+        .light(app.world().resource::<LevelLights>().scene.lamp_id(0).expect("lamp"))
+        .and_then(|l| l.point())
+        .expect("point")
+        .flicker;
+    assert_eq!(app.world().get::<FigureLit>(actor).unwrap().sun_share, 1.0);
+
+    // Move actor into a shaded subset; keep `Time<Virtual>` at 0 while advancing Animation & Real clocks by half a
+    // fade's length, which leaves the sun's share part way.
+    app.world_mut().entity_mut(actor).insert(HeldSubset(0));
+    let step = std::time::Duration::from_secs_f32(FADE_SECONDS / 2.0);
+    app.world_mut()
+        .resource_mut::<Time<crate::frame::Animation>>()
+        .advance_by(step);
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(step);
+    app.update();
+
+    let next_flicker = app
+        .world()
+        .resource::<LevelLights>()
+        .scene
+        .manager
+        .light(app.world().resource::<LevelLights>().scene.lamp_id(0).expect("lamp"))
+        .and_then(|l| l.point())
+        .expect("point")
+        .flicker;
+    assert_ne!(next_flicker, initial_flicker, "flicker advances on Time<Animation>");
+    let share = app.world().get::<FigureLit>(actor).unwrap().sun_share;
+    assert!(
+        share < 1.0 && share > 0.1,
+        "sun fade eases on Time<Real> even with Time<Virtual> stopped: {share}"
+    );
+}
+
+#[test]
+fn low_detail_adds_ambient_floor_and_avoids_double_counting_promoted_sun() {
+    let mut app = level();
+    let fills = vec![
+        LevelLamp {
+            colour: Vec3::new(0.8, 0.2, 0.2),
+            ..lamp(1.0)
+        },
+        LevelLamp {
+            colour: Vec3::new(0.2, 0.8, 0.2),
+            ..lamp(3.0)
+        },
+    ];
+    app.insert_resource(LevelLights::of_fills(fills, 0));
+    let entity = figure(&mut app, ViewVisibility::VISIBLE);
+
+    frame(&mut app, 0.0);
+    let params = character_params(&app, entity);
+    let expected_ambient = srgb_to_linear_rgb(Vec3::splat(0.2)).extend(AMBIENT_W);
+    assert!(
+        params.ambient.abs_diff_eq(expected_ambient, 1e-5),
+        "Low detail must apply 0.2 authored ambient floor: {:?}",
+        params.ambient
+    );
+    assert_eq!(
+        params.misc.z, 1.0,
+        "2nd-ranked FigureStatic promoted to directional sun must not also appear in point lights"
+    );
+    assert!(
+        params
+            .sun_color
+            .truncate()
+            .abs_diff_eq(srgb_to_linear_rgb(Vec3::new(0.2, 0.8, 0.2)), 1e-5),
+        "2nd-ranked lamp must populate directional sun at detail 0"
+    );
 }

@@ -116,13 +116,25 @@ impl SceneLights {
     /// A placeable with two linked rooms supplies both to one choice. The lamps from
     /// both rooms compete for the same slots, and the closest eligible probe wins.
     pub(super) fn level_choice_with_second_room(&self, body: LevelBody, second_room: Option<i32>) -> LevelChoice {
+        self.level_choice_with_subset(body, second_room, None).0
+    }
+
+    /// Chooses level lights (`ChooseForLevel` 0x00464310) with an optional walk-grid light subset index for
+    /// prop/placeable sun shading and occludable-lamp filtering, returning the chosen lights/probe/ambient alongside
+    /// `state.sun_share()`.
+    pub(in crate::world::level) fn level_choice_with_subset(
+        &self,
+        body: LevelBody,
+        second_room: Option<i32>,
+        subset: Option<usize>,
+    ) -> (LevelChoice, f32) {
         let owner_flags = if body.owner_prop {
             paragon_core::rendering::lights::manager::OWNER_PROP
         } else {
             0
         };
         let Some(LightsChoice::Level { prop }) = choice_for(body.kind, 0, owner_flags) else {
-            return LevelChoice::default();
+            return (LevelChoice::default(), 1.0);
         };
         let mut state = LightState::default();
         let at = Body {
@@ -131,7 +143,7 @@ impl SceneLights {
             room: body.room,
             second_room,
         };
-        self.manager.choose_for_level(&mut state, &at, None, true, prop, 0.0);
+        self.manager.choose_for_level(&mut state, &at, subset, true, prop, 0.0);
         // The draw binds lamp indices. Only the ambient group needs its colours resolved here.
         let [_, statics, probe, ambient] = state.held();
         let mut lamps: Vec<usize> = statics
@@ -153,11 +165,14 @@ impl SceneLights {
                 let [r, g, b, _] = light.colour();
                 [sum[0] + r, sum[1] + g, sum[2] + b]
             });
-        LevelChoice {
-            lamps,
-            probe: probe.slots().first().and_then(|slot| self.probe_index(slot.light)),
-            ambient: Vec3::from_array(ambient),
-        }
+        (
+            LevelChoice {
+                lamps,
+                probe: probe.slots().first().and_then(|slot| self.probe_index(slot.light)),
+                ambient: Vec3::from_array(ambient),
+            },
+            state.sun_share(),
+        )
     }
 
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
@@ -165,10 +180,15 @@ impl SceneLights {
     /// visible `LevelDynamic` VFX lights not already represented by a nearby figure-domain twin)
     /// that reach the figure, tagged with whether each is in the vanilla top-3 `FigureStatic` set
     /// (`BaseAuthored`, ranked by `ranks_before`) or an extra / dynamic light (`LinearExtra`).
+    ///
+    /// `promoted_sun` is the light [`Self::low_detail_figure_sun`] made the figure's directional sun for the same body
+    /// and subset, which the caller reckons once a figure a frame: it is left out of the points, so it is not counted
+    /// twice (`LightManagerDefault::ApplyQuality` 0x00462210 leaves the lowest detail one point light).
     pub(crate) fn figure_points_ranked<'a>(
         &'a self,
         body: &'a Body,
         subset: Option<SubsetRef<'a>>,
+        promoted_sun: Option<LightId>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight, FigureLightRole)> + 'a {
         use crate::render::practical_lights::{MAX_LIGHT_REACH, MIN_LIGHT_REACH};
         const TWIN_DEDUP_DIST_SQ: f32 = 0.5 * 0.5;
@@ -208,6 +228,9 @@ impl SceneLights {
         let mut results = Vec::with_capacity(emitted_places.len() + 4);
         for (list, dynamic) in [(ListKind::FigureStatic, false), (ListKind::FigureDynamic, true)] {
             for &id in self.manager.list(list) {
+                if !dynamic && Some(id) == promoted_sun {
+                    continue;
+                }
                 let Some(light) = self.manager.light(id) else {
                     continue;
                 };
@@ -287,13 +310,19 @@ impl SceneLights {
         body: &'a Body,
         subset: Option<SubsetRef<'a>>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight)> + 'a {
-        self.figure_points_ranked(body, subset)
+        let promoted_sun = self.low_detail_figure_sun(body, subset).map(|(id, _)| id);
+        self.figure_points_ranked(body, subset, promoted_sun)
             .map(|(id, light, _)| (id, light))
     }
 
     /// At the lowest detail, DAO uses the second-ranked figure lamp as a directional fill
-    /// when the layout sun is black. Preserve that register independently of the point lights.
-    pub(crate) fn low_detail_figure_sun(&self, body: &Body, subset: Option<SubsetRef<'_>>) -> Option<SunRegister> {
+    /// when the layout sun is black. Returns both the promoted light's ID (so point-light emission
+    /// avoids double-counting it) and its directional register.
+    pub(crate) fn low_detail_figure_sun(
+        &self,
+        body: &Body,
+        subset: Option<SubsetRef<'_>>,
+    ) -> Option<(LightId, SunRegister)> {
         if self.manager.graphics_detail() != 0 || self.manager.sun().figure_colour[..3] != [0.0; 3] {
             return None;
         }
@@ -320,18 +349,21 @@ impl SceneLights {
                 second = Some((candidate, light));
             }
         }
-        let (_, light) = second?;
+        let (candidate, light) = second?;
         let way = body.centre - light.place;
         let apart = [way.x, way.y, way.z].iter().any(|axis| axis.abs() > 0.001);
         let [r, g, b, _] = light.colour();
-        Some(SunRegister {
-            direction: if apart {
-                way.normalized()
-            } else {
-                paragon_core::math::Vec3::Y
+        Some((
+            candidate.light,
+            SunRegister {
+                direction: if apart {
+                    way.normalized()
+                } else {
+                    paragon_core::math::Vec3::Y
+                },
+                colour: [r, g, b, 1.0],
             },
-            colour: [r, g, b, 1.0],
-        })
+        ))
     }
 
     pub(crate) fn figure_probe(&self, body: &Body) -> Option<LightId> {
@@ -363,7 +395,8 @@ impl SceneLights {
         };
         let mut lamps = Vec::new();
         let mut roles = Vec::new();
-        for (id, _, role) in self.figure_points_ranked(&body, None) {
+        let promoted_sun = self.low_detail_figure_sun(&body, None).map(|(id, _)| id);
+        for (id, _, role) in self.figure_points_ranked(&body, None, promoted_sun) {
             if let Ok(i) = self.fill_ids.binary_search(&id) {
                 lamps.push(fills_from + i);
                 roles.push(role);
@@ -421,5 +454,90 @@ mod tests {
         assert!(!is_practical_fire_color([0.50, 0.41, 0.34, 1.0]));
         assert!(!is_practical_fire_color([1.00, 0.83, 0.67, 1.0]));
         assert!(!is_practical_fire_color([0.65, 0.60, 0.55, 1.0]));
+    }
+
+    #[test]
+    fn low_detail_promoted_figure_sun_is_not_double_counted_as_point_light() {
+        use super::{LevelLamp, RoomsLights, SceneLights};
+        use bevy::prelude::*;
+        use paragon_core::rendering::lights::manager::Flicker;
+        use paragon_core::rendering::lights::node::Body;
+        use paragon_core::rendering::lights::sun::SceneLayout;
+
+        let lamp = |x, colour| LevelLamp {
+            at: Vec3::new(x, 0.0, 0.0),
+            colour,
+            radius: 15.0,
+            version: 0,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        };
+        let fills = [lamp(2.0, Vec3::new(1.0, 0.2, 0.2)), lamp(4.0, Vec3::new(0.2, 1.0, 0.2))];
+        let rooms = RoomsLights {
+            lamps: &[],
+            fills: &fills,
+            probes: &[],
+            ambients: &[],
+            light_vis: Default::default(),
+        };
+        let scene = SceneLights::new(0, SceneLayout::Rooms, Vec::new(), rooms);
+        let body = Body {
+            centre: paragon_core::math::Vec3::ZERO,
+            radius: 1.0,
+            room: None,
+            second_room: None,
+        };
+        let (promoted_id, sun) = scene
+            .low_detail_figure_sun(&body, None)
+            .expect("2nd-ranked lamp promoted at detail 0 indoors");
+        assert_eq!(sun.colour, [0.2, 1.0, 0.2, 1.0]);
+        let point_ids: Vec<_> = scene
+            .figure_points_ranked(&body, None, Some(promoted_id))
+            .map(|(id, _, _)| id)
+            .collect();
+        assert_eq!(point_ids.len(), 1);
+        assert!(
+            !point_ids.contains(&promoted_id),
+            "promoted low-detail directional lamp must not also be emitted as a point light"
+        );
+    }
+
+    #[test]
+    fn level_choice_with_subset_applies_prop_sun_shading_and_ambient_selection() {
+        use super::{LevelBody, RoomsLights, SceneLights};
+        use bevy::prelude::*;
+        use paragon_core::rendering::lights::manager::{RENDERABLE_MESH, SHADED_SUN};
+        use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+        let ambients = [(Vec3::new(0.2, 0.3, 0.4), None)];
+        let rooms = RoomsLights {
+            lamps: &[],
+            fills: &[],
+            probes: &[],
+            ambients: &ambients,
+            light_vis: Default::default(),
+        };
+        let layout = SceneLayout::Terrain(LayoutSun {
+            direction: paragon_core::math::Vec3::new(0.0, 0.0, -1.0),
+            level_colour: [1.0, 1.0, 1.0, 1.0],
+            figure_colour: [1.0, 1.0, 1.0, 1.0],
+            occludable: true,
+        });
+        // Subset 0 = shaded (does not start with -1); subset 1 = sunlit (starts with -1).
+        let scene = SceneLights::new(3, layout, vec![vec![], vec![-1]], rooms);
+        let prop_body = LevelBody {
+            centre: Vec3::ZERO,
+            radius: 1.0,
+            room: None,
+            kind: RENDERABLE_MESH,
+            owner_prop: true,
+        };
+        let (shaded_choice, shaded_share) = scene.level_choice_with_subset(prop_body, None, Some(0));
+        assert_eq!(shaded_share, SHADED_SUN);
+        assert_eq!(shaded_choice.ambient, Vec3::new(0.2, 0.3, 0.4));
+
+        let (_, sunlit_share) = scene.level_choice_with_subset(prop_body, None, Some(1));
+        assert_eq!(sunlit_share, 1.0);
     }
 }

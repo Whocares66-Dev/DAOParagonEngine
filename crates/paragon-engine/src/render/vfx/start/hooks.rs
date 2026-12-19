@@ -49,7 +49,7 @@ pub(super) fn hook_bones(
 
 /// Bind the root to the node selected by core's `attach_effect_object`, falling back to level space.
 /// Hook copies have already been paired by [`super::spawn_effect`].
-pub(super) fn bind_effect_root(
+pub(crate) fn bind_effect_root(
     commands: &mut Commands,
     effect: &VisualEffect,
     children: &Query<&Children>,

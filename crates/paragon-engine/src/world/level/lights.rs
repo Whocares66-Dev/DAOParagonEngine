@@ -72,6 +72,23 @@ impl LevelLights {
         probes: impl IntoIterator<Item = (Vec3, [f32; 48])>,
         detail: i32,
     ) -> Self {
+        Self::of_room_lights(lamps, fills, probes, &[], detail)
+    }
+
+    /// A test level lit by its rooms' layouts' ambient lights alone, each with the room that placed it.
+    #[cfg(test)]
+    pub(crate) fn of_ambients(ambients: &[(Vec3, Option<i32>)], detail: i32) -> Self {
+        Self::of_room_lights(Vec::new(), Vec::new(), [], ambients, detail)
+    }
+
+    #[cfg(test)]
+    fn of_room_lights(
+        lamps: Vec<LevelLamp>,
+        fills: Vec<LevelLamp>,
+        probes: impl IntoIterator<Item = (Vec3, [f32; 48])>,
+        ambients: &[(Vec3, Option<i32>)],
+        detail: i32,
+    ) -> Self {
         let probes: Vec<_> = probes
             .into_iter()
             .map(|(at, irradiance)| LevelProbe {
@@ -85,7 +102,7 @@ impl LevelLights {
             lamps: &lamps,
             fills: &fills,
             probes: &probes,
-            ambients: &[],
+            ambients,
             light_vis: Default::default(),
         };
         Self {
@@ -136,12 +153,28 @@ impl LevelLights {
     /// What lights an object of that centre and radius (the game's space): the lamps and the probe its first choice
     /// gives it in its room, and the ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of
     /// its place raised by its height; the callers give a metre above the place.
+    ///
+    /// `prop` is given for a model whose Object has the prop flag ([`ObjectLighting::owner_prop`]): `ChooseLightsOf`
+    /// (0x004654E0) then has `ChooseForLevel` (0x00464310) choose the ambient group too, and the object's ambient is
+    /// that group's light in place of `ambient`.
+    ///
+    /// Left: the model's light subset, which `ChooseForLevel` takes for such an Object alone (`LightSubsetOf`
+    /// 0x004622C0): `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model the light subset
+    /// of the walk grid's cell under the placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's
+    /// `WalkGrid::light_subset`; -1 with no area or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500)
+    /// writes into each mesh. The choice reads it for two things. One is the static group's lamps that can be
+    /// occluded, of which a level has none here ([`LevelLamp::node`]). The other is the state's share of the sun
+    /// (`SetSunOf` 0x00462470, a tenth where the subset does not let the sun in), which a static material cannot
+    /// take: it holds the whole sun for every object drawn with it (surface_materials/static_surface.rs). So no
+    /// subset is given to the choice ([`SceneLights::level_choice_with_subset`] answers the share for one), and a prop
+    /// under a roof is drawn in the full sun.
     pub(super) fn for_object(
         &self,
         centre: Vec3,
         radius: f32,
         ambient: Vec3,
         rooms: Option<(i32, i32)>,
+        prop: Option<PropLight>,
     ) -> ObjectLighting {
         let (room, second_room) = match rooms {
             Some((a, b)) if a >= 0 && b >= 0 && a != b => (Some(a), Some(b)),
@@ -150,22 +183,30 @@ impl LevelLights {
                 None,
             ),
         };
+        let owner_prop = prop.is_some();
         let body = LevelBody {
             centre,
             radius,
             room,
             kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
-            owner_prop: false,
+            owner_prop,
         };
-        let LevelChoice { lamps, probe, .. } = self.scene.level_choice_with_second_room(body, second_room);
+        let choice = self.scene.level_choice_with_second_room(body, second_room);
         ObjectLighting {
-            lamps,
+            lamps: choice.lamps,
             figure_roles: Vec::new(),
-            ambient,
-            probe,
-            owner_prop: false,
+            ambient: prop.map_or(ambient, |prop| prop.ambient.unwrap_or(choice.ambient)),
+            probe: choice.probe,
+            owner_prop,
         }
     }
+}
+
+/// What the light's choice takes of a model whose Object has the prop flag ([`ObjectLighting::owner_prop`]).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) struct PropLight {
+    /// PARAGON_AMBIENT's colour, which is drawn in place of the level's ambient light.
+    pub(super) ambient: Option<Vec3>,
 }
 
 /// A renderable's layout lamp indices, ambient colour and probe.
@@ -256,6 +297,33 @@ mod lamp_tests {
                 super::FigureLightRole::LinearExtra,
             )
         );
+    }
+
+    /// `ChooseLightsOf` (0x004654E0) has `ChooseForLevel` (0x00464310) choose the ambient group only for an Object
+    /// with the prop flag (0x00465533): such an object shall be drawn with the one ambient light the group holds, the
+    /// brightest of the level's whatever its room (`ObjectNodeAmbientLight::Score` 0x0053D040), and any other object
+    /// with the ambient it was given. PARAGON_AMBIENT's colour is drawn in place of the group's light.
+    #[test]
+    fn choose_lights_of_0x004654e0_gives_only_a_prop_the_ambient_groups_light() {
+        use super::{LevelLights, PropLight};
+
+        let (dim, bright) = (Vec3::new(0.1, 0.1, 0.1), Vec3::new(0.2, 0.3, 0.4));
+        let lights = LevelLights::of_ambients(&[(dim, Some(1)), (bright, Some(7))], 3);
+        let area = Vec3::splat(0.25);
+        // Its two rooms given, so no room is asked of the level's ground.
+        let lit = |prop| lights.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), prop);
+
+        let plain = lit(None);
+        assert_eq!((plain.ambient, plain.owner_prop), (area, false));
+        let prop = lit(Some(PropLight::default()));
+        assert_eq!((prop.ambient, prop.owner_prop), (bright, true));
+        let overridden = lit(Some(PropLight { ambient: Some(area) }));
+        assert_eq!((overridden.ambient, overridden.owner_prop), (area, true));
+
+        // A level with no ambient light leaves a prop's group empty: no ambient at all.
+        let dark = LevelLights::of_ambients(&[], 3);
+        let unlit = dark.for_object(Vec3::ZERO, 1.5, area, Some((1, 2)), Some(PropLight::default()));
+        assert_eq!((unlit.ambient, unlit.owner_prop), (Vec3::ZERO, true));
     }
 
     /// `Instantiate` (0x0055FAC0) gives the node the blueprint's colour (`SetColor`, 0x0055FB0C), radius (0x0055FB11),

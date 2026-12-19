@@ -154,7 +154,8 @@ pub(super) fn spawn_nodes(
             spawned.push((Entity::PLACEHOLDER, rest));
             continue;
         }
-        let visibility = if is_stump(&node.name) {
+        let stump = is_stump(&node.name);
+        let visibility = if stump {
             Visibility::Hidden
         } else {
             Visibility::default()
@@ -176,6 +177,9 @@ pub(super) fn spawn_nodes(
             (None, Some(anim)) => commands.spawn((base, anim)),
             (None, None) => commands.spawn(base),
         };
+        if stump {
+            entity.insert(crate::creature::model_lod::NodeHidden(true));
+        }
         // A weapon trail node's streak (trails.rs); lower LODs reuse the level-0 trail.
         if !assembly.lower_lod
             && let Some(trail) = &node.trail

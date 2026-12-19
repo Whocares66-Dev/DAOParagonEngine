@@ -48,8 +48,8 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, apply_scene_fog, mix_hdr_fog, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
-import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_to_light, point_light_shadow};
+import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -61,8 +61,8 @@ struct DaoStatic {
     sun_color: vec4<f32>,             // g_vLightParams[3]
     tint: vec4<f32>,                  // mml_vTintColor
     falloff: vec4<f32>,               // mml_vFalloffParams
-    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult,
-    // w g_vCameraPosition.w (how far the dynamic shadow darkens the lightmap)
+    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; z and w unused (g_vCameraPosition.w, how far the
+    // dynamic shadow darkens the lightmap, is the scene fog row's params.z)
     misc: vec4<f32>,
     // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
     // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect;
@@ -344,6 +344,25 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
 
 fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
     return sun_shadow_biased_fallback(p, geometric, to_light, fallback);
+}
+
+// The least a prop's near-partition shadow leaves of the light (Prop1.psh's c31.z, `max r3.y, r2.w, c31.z`).
+const PROP_NEAR_SHADOW_FLOOR: f32 = 0.35;
+
+// The floor of a prop's sun shadow at `p`: `PROP_NEAR_SHADOW_FLOOR` where `p` is shadowed from the sun's near
+// partition, the first cascade (its view depth short of that cascade's far bound, the test dao_shadow.wesl picks the
+// cascade by), and none beyond it. Prop1.psh floors the near partition's sample alone and then picks the near or the
+// far result (`cmp r0.w, -r0.w, r1.w, r3.y`): the far one is not floored.
+fn prop_shadow_floor(p: vec3<f32>) -> f32 {
+    if (lights.n_directional_lights == 0u || lights.directional_lights[0].num_cascades == 0u) {
+        return 0.0;
+    }
+    let view_depth = -dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        vec4<f32>(p, 1.0),
+    );
+    let in_near = view_depth > 0.0 && view_depth < lights.directional_lights[0].cascades[0].far_bound;
+    return select(0.0, PROP_NEAR_SHADOW_FLOOR, in_near);
 }
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
@@ -772,8 +791,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
         let cube_authored = iec_linear_to_srgb(sample_reflection_bias(slot, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y * 1.5;
-        let cube = srgb_to_linear_extended(cube_authored);
-        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2;
+        let cube = srgb_to_linear_extended(cube_authored * rim_sm2);
+        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
         return finish(slot, material, colour_sm2, to_eye, sm2_alpha, alpha_blended, inst_tint, a2c_cov, out_fw);
     }
@@ -868,16 +887,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let to_shadow_light = sun_shadow_to_light();
     let has_shadow_dir = dot(to_shadow_light, to_shadow_light) > 0.01;
     let back_face = select(0.0, 1.0 - saturate(dot(n, to_shadow_light) * 10.0), has_shadow_dir);
+    let replaces_baked = sun_shadow_replaces_baked();
     let outdoor_sun = material.sun_direction.w > 0.0;
-    let shadow_fallback = select(1.0, lm_raw.a, outdoor_sun);
+    let replace_outdoor = outdoor_sun && replaces_baked;
+    let shadow_fallback = select(1.0, lm_raw.a, replace_outdoor);
     var shadow = shadow_fallback;
-    if (has_shadow_dir) {
+    // In vanilla shadow mode (`!replaces_baked`), PropAlpha1 (variant 5) has no shadow-map samplers,
+    // and Prop1 / Prop1_Punch (variants 4 and 6) floor the near partition's shadow, and not the far one's
+    // (`prop_shadow_floor`).
+    let samples_shadow = has_shadow_dir && (replaces_baked || variant != 5u);
+    if (samples_shadow) {
         if (back_face < 1.0) {
             shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback);
-            if (!outdoor_sun) {
+            if (!replaces_baked && (variant == 4u || variant == 6u)) {
+                shadow = max(shadow, prop_shadow_floor(p));
+            }
+            if (!replace_outdoor) {
                 shadow = max(shadow, back_face);
             }
-        } else if (outdoor_sun) {
+        } else if (replace_outdoor) {
             shadow = 0.0;
         }
     }
@@ -889,13 +917,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
         }
     }
-    let darken = saturate(material.misc.w) * 0.35 + 0.15;
+    let split_blend = load_scene_fog(slot, material.fog_scene.x).params.z;
+    let darken = saturate(split_blend) * 0.35 + 0.15;
     var sun_diffuse_shadow = shadow * lm_raw.a;
     var sun_spec_shadow = shadow * max(lm_raw.a, 0.2);
     var lamp_diffuse_shadow = shadow * lm_raw.a;
     var lamp_spec_shadow = shadow * max(lm_raw.a, 0.2);
     var lightmap_kept = darken * (shadow - 1.0) + 1.0;
-    if (outdoor_sun) {
+    if (replace_outdoor) {
         let extra_darken = max(lm_raw.a - max(shadow, back_face), 0.0);
         sun_diffuse_shadow = shadow;
         sun_spec_shadow = select(max(shadow, 0.2), shadow, prop);
@@ -907,7 +936,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     sun_diffuse_shadow *= pom_shadow;
     sun_spec_shadow *= pom_shadow;
-    if (!outdoor_sun) {
+    if (!replace_outdoor) {
         lamp_diffuse_shadow *= pom_shadow;
         lamp_spec_shadow *= pom_shadow;
     }
@@ -950,16 +979,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection_authored = iec_linear_to_srgb(sample_reflection_level(slot, r_game, lod).rgb) * material.misc.y * dao_env_fresnel_boost(n, v, exponent);
+    let rim_linear = srgb_to_linear_extended(vec3<f32>(rim)).x;
     let total_specular = max(
         srgb_to_linear_extended(
-            (sun_specular * sun_spec_shadow + lamp_specular * lamp_spec_shadow + dynamic_specular) * 3.0
-                + reflection_authored,
+            ((sun_specular * sun_spec_shadow + lamp_specular * lamp_spec_shadow + dynamic_specular) * 3.0
+                + reflection_authored) * rim,
         )
-            + (lamp_specular_linear * lamp_spec_shadow + dynamic_specular_linear) * 1.5,
+            + (lamp_specular_linear * lamp_spec_shadow + dynamic_specular_linear) * (1.5 * rim_linear),
         vec3<f32>(0.0),
     );
 
-    var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
+    var colour = total_specular * mask.rgb + total_diffuse * decal.rgb;
     if (prop) {
         colour += iec_to_working_linear(sample_emissive(slot, in.uv).rgb);
     }

@@ -6,7 +6,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
-use paragon_core::rendering::emitter::{model_for_size, tag};
+use paragon_core::rendering::emitter::model_for_size;
 use paragon_core::rendering::visual_effect::phases::PLAYED;
 use std::sync::{Arc, OnceLock};
 
@@ -61,6 +61,19 @@ pub(crate) struct EffectMesh {
     pub(crate) material_colour: Option<[f32; 4]>,
 }
 
+/// Which mesh nodes (`mshh`) [`EffectLibrary::build`] loads into [`EffectAsset::meshes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum EffectMeshMode {
+    /// Room-placed models whose meshes were already spawned by the level loader.
+    None,
+    /// Projectiles (`ModelEffect`) and bare cutscene models (`CutsceneEffect` without `crust_target`) where
+    /// `spawn_meshes` ran with `skip_vfx_meshes = true` and skipped only `is_vfx_mesh` / `vfxchunky0.psh` meshes.
+    VfxOnly,
+    /// `vfx_base` rows (`effect_tinted`) and crust cutscene models (`CutsceneEffect` with `crust_target`) where
+    /// no level mesh pass ran, so every mesh node in the `.mmh` is drawn by the effect.
+    All,
+}
+
 /// Every effect and VFX material read, by row and by material object.
 #[derive(Resource, Default)]
 pub struct EffectLibrary {
@@ -70,8 +83,8 @@ pub struct EffectLibrary {
     /// Weapon trails' Pass 1 distortion materials (`Weapontrail.mat`), by material object and detail level.
     pub(crate) trail_distortions: HashMap<String, Option<Handle<DaoDistortion>>>,
     pub(crate) images: HashMap<String, Option<Handle<Image>>>,
-    /// The model effects, by model in lower case.
-    models: HashMap<String, Option<Arc<EffectAsset>>>,
+    /// The model effects, by `(model in lower case, mesh_mode)`.
+    models: HashMap<(String, EffectMeshMode), Option<Arc<EffectAsset>>>,
     /// Cutscene model effects, by `(model in lower case, crust)`.
     cutscene_models: HashMap<(String, bool), Option<Arc<EffectAsset>>>,
     /// The rows read, by ID.
@@ -148,7 +161,8 @@ impl EffectLibrary {
         }
         let model = model.to_ascii_lowercase();
         let row = row.clone();
-        let made = self.build(install, definitions, assets, row, &model, tint); // CALL 0x007EA817, CALL 0x007EA986
+        // CALL 0x007EA817, CALL 0x007EA986
+        let made = self.build(install, definitions, assets, row, &model, tint, EffectMeshMode::All);
         if let Err(e) = &made {
             warn!("visual effect {id}: {e}");
         }
@@ -182,22 +196,24 @@ impl EffectLibrary {
         definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         model: &str,
+        mesh_mode: EffectMeshMode,
     ) -> Option<Arc<EffectAsset>> {
-        let key = paragon_formats::ascii_lowercase(model.trim());
-        if let Some(found) = self.models.get(key.as_ref()) {
+        let key = paragon_formats::ascii_lowercase(model.trim()).into_owned();
+        if let Some(found) = self.models.get(&(key.clone(), mesh_mode)) {
             return found.clone();
         }
         let row = EffectRow {
-            label: key.as_ref().to_owned(),
+            label: key.clone(),
             kind: "D".into(),
             tree: if install.read(&format!("{key}.anb")).is_ok() {
-                key.as_ref().to_owned()
+                key.clone()
             } else {
                 String::new()
             },
             ..EffectRow::default()
         };
-        let made = self.build(install, definitions, assets, row, &key, None); // CALL 0x007EA817, CALL 0x007EA986
+        // CALL 0x007EA817, CALL 0x007EA986
+        let made = self.build(install, definitions, assets, row, &key, None, mesh_mode);
         if let Err(e) = &made {
             warn!("model effect {key}: {e}");
         }
@@ -214,7 +230,7 @@ impl EffectLibrary {
                     || asset.effect.remote_material.is_some()
             })
             .map(Arc::new);
-        self.models.insert(key.into_owned(), made.clone());
+        self.models.insert((key, mesh_mode), made.clone());
         made
     }
 
@@ -239,7 +255,12 @@ impl EffectLibrary {
             crust,
             ..EffectRow::default()
         };
-        let made = self.build(install, definitions, assets, row, &key, None);
+        let mesh_mode = if crust {
+            EffectMeshMode::All
+        } else {
+            EffectMeshMode::VfxOnly
+        };
+        let made = self.build(install, definitions, assets, row, &key, None, mesh_mode);
         if let Err(e) = &made {
             warn!("cutscene effect {key}: {e}");
         }
@@ -269,6 +290,7 @@ impl EffectLibrary {
         row: EffectRow,
         model: &str,
         tint_override: Option<Vec4>,
+        mesh_mode: EffectMeshMode,
     ) -> Result<EffectAsset, String> {
         let id = row.id;
         // Trimmed of spaces and tabs (0x007EA809); a model of only those is the empty name, which reads no file.
@@ -342,17 +364,15 @@ impl EffectLibrary {
                     .contact_sheet()
                     .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
                 match self.material_object(install, definitions, assets, &splat.material, sheet, None, false, true)? {
-                    VfxMaterial::Sprite(handle) => Some(handle),
+                    VfxMaterial::Sprite { sprite, .. } => Some(sprite),
                     _ => None,
                 }
             })
             .collect();
-        // A row's model only: a model played by its name (a room's placed model, whose meshes the level draws, or a
-        // projectile's) keeps its emitters alone.
-        let meshes = if id != 0 {
-            self.effect_meshes(install, definitions, assets, &effect, &file, tint)
-        } else {
+        let meshes = if mesh_mode == EffectMeshMode::None {
             Vec::new()
+        } else {
+            self.effect_meshes((install, definitions), assets, &effect, &file, tint, mesh_mode)
         };
         debug!(
             "visual effect {id} {}: {model}, {} emitters, {} meshes, phases {:?}",
@@ -374,8 +394,22 @@ impl EffectLibrary {
     }
 }
 
-/// A phase's clip, its channels bound by the exports they name (a channel naming none is
-/// ignored, as the engine ignores it), and its events (`<clip>.evt` beside it).
+/// What a clip's channel of `what` on `node` drives: the item exporting the name `<node>_<what>` (in any case) and
+/// the export's parameter; none for a channel naming no export, which the engine ignores. A splat's colour multiplier
+/// (tag 37) is such an export too: the model keeps its `xprt` under the emitter's `spla`, and the reader gives it to
+/// the emitter (`ReadEmitterSplatParams` 0x005902D0), so the blood pools' and ground rings' clips bind it by name.
+fn exported(effect: &Effect, node: &str, what: &str) -> Option<(usize, u32)> {
+    let name = format!("{node}_{what}");
+    effect.items.iter().enumerate().find_map(|(i, item)| {
+        item.exports
+            .iter()
+            .find(|e| e.name.eq_ignore_ascii_case(&name))
+            .map(|e| (i, e.parameter))
+    })
+}
+
+/// A phase's clip, its channels bound by the exports they name ([`exported`]), and its events (`<clip>.evt` beside
+/// it).
 pub(crate) fn phase_clip(install: &paragon_assets::Index, effect: &Effect, file: &str) -> Result<PhaseClip, String> {
     let clip = install
         .read(file)
@@ -383,28 +417,7 @@ pub(crate) fn phase_clip(install: &paragon_assets::Index, effect: &Effect, file:
         .map_err(|e| e.to_string())?;
     let mut channels = Vec::new();
     for channel in clip.channels {
-        let name = format!("{}_{}", channel.node, channel.what);
-        let bound = effect.items.iter().enumerate().find_map(|(i, item)| {
-            item.exports
-                .iter()
-                .find(|e| e.name.eq_ignore_ascii_case(&name))
-                .map(|e| (i, e.parameter))
-        });
-        // The splat's colour multiplier is keyed by the pools' clips with no export of tag 37 in their models; the
-        // blueprint's alpha (+0x26C) is 0 there (`FillSplats` 0x00540090 multiplies by it), so the channel is taken as
-        // bound by its name, by which 0x0055D770 knows it: inferred.
-        let bound = bound.or_else(|| {
-            (tag::get_export_value_id(&channel.what) == Some(tag::SPLAT_COLOUR_MULTIPLIER))
-                .then(|| {
-                    effect
-                        .items
-                        .iter()
-                        .position(|i| i.emitter.is_some() && i.name.eq_ignore_ascii_case(&channel.node))
-                })
-                .flatten()
-                .map(|i| (i, tag::SPLAT_COLOUR_MULTIPLIER))
-        });
-        if let Some((item, parameter)) = bound
+        if let Some((item, parameter)) = exported(effect, &channel.node, &channel.what)
             && !channel.keys.is_empty()
         {
             channels.push(Channel {
@@ -507,5 +520,48 @@ mod tests {
         // A name of only spaces and tabs is the empty one (`ECString::Trim` 0x004C3310), kept by its own slot.
         assert_eq!(sized_model(&[(" \t".to_owned(), 1.0)], 1.0), Some((0, "", 1.0)));
         assert_eq!(sized_model(&[], 1.0), None);
+    }
+
+    /// A clip's channel drives the export it names, in any case. A splat's colour multiplier is one (tag 37, the
+    /// `xprt` the model keeps under its emitter's `spla`: `ReadEmitterSplatParams` 0x005902D0); a channel naming no
+    /// export drives nothing, though an emitter of its node's name is there.
+    #[test]
+    fn a_channel_drives_only_the_export_it_names() {
+        use super::exported;
+        use paragon_assets::{Effect, EffectExport, EffectItem};
+        use paragon_core::rendering::emitter::tag::{BIRTH_RATE, SPLAT_COLOUR_MULTIPLIER};
+
+        let emitter_of = |name: &str, exports: &[(&str, u32)]| EffectItem {
+            name: name.to_owned(),
+            emitter: Some(paragon_assets::Emitter::default()),
+            exports: exports
+                .iter()
+                .map(|&(name, parameter)| EffectExport {
+                    name: name.to_owned(),
+                    parameter,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let effect = Effect {
+            items: vec![
+                EffectItem::default(),
+                emitter_of(
+                    "pool",
+                    &[
+                        ("pool_Birthrate", BIRTH_RATE),
+                        ("pool_SplatColourMultiplier", SPLAT_COLOUR_MULTIPLIER),
+                    ],
+                ),
+                emitter_of("bare", &[]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            exported(&effect, "POOL", "splatcolourmultiplier"),
+            Some((1, SPLAT_COLOUR_MULTIPLIER))
+        );
+        assert_eq!(exported(&effect, "pool", "Birthrate"), Some((1, BIRTH_RATE)));
+        assert_eq!(exported(&effect, "bare", "SplatColourMultiplier"), None);
     }
 }

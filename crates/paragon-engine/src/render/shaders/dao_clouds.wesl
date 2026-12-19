@@ -31,11 +31,12 @@
 // the dome's own place (TEXCOORD1) is reckoned from the world's; the vertex shader's clip z of
 // 0.99999988 w (just inside the far plane) is not reproduced, the dome standing at its depth in
 // Bevy's infinite reverse-Z. The fog's angle is atan as such, not the listing's polynomial of it.
-// Not ported: FadeClouds (the other semantic: a tilt in its vertex shader and a different
-// thickness), and the second target (c19, the far depth).
+// Supports both Clouds (`clouds.vsh`/`clouds.psh`) and FadeClouds (`fadeclouds.vsh`/`fadeclouds.psh`,
+// selected when `opacity.y > 0.5`). Not ported: the second target (c19, the far depth).
 
 import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, srgb_to_linear_extended};
-import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
+import bevy_pbr::render::mesh_functions::get_world_from_local;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
 struct Sky {
@@ -50,8 +51,8 @@ struct Sky {
 
 struct DaoClouds {
     sky: Sky,
-    cloud: array<vec4<f32>, 2>,  // c7, c8: mml_vCloudParams[0..2]
-    opacity: vec4<f32>,          // c11.x, mml_fOpacityMultiplier
+    cloud: array<vec4<f32>, 3>,  // c7..c9 (vsh c4..c6): mml_vCloudParams[0..3]; [2] = atmosphere->v160 tilt axis
+    opacity: vec4<f32>,          // x mml_fOpacityMultiplier, y > 0.5 selects FadeClouds
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoClouds;
@@ -61,6 +62,53 @@ struct DaoClouds {
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var sampler_b: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var perlin: texture_2d<f32>;    // s2, smpPerlinNoise
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var sampler_perlin: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) dome_pos: vec4<f32>, // xyz: (tilted) dome position in game axes; w: untilted v0.z / |v0|
+    @location(1) uv: vec4<f32>,       // xy: mesh uv; zw: FadeClouds upper-hemisphere +0.5 offset
+};
+
+@vertex
+fn vertex(input: Vertex) -> VertexOutput {
+    let v = decompress_vertex(input, input.instance_index);
+    let world = get_world_from_local(input.instance_index);
+    let world_pos = (world * vec4<f32>(v.position, 1.0)).xyz;
+    let rel = (world_pos - view.world_position) / material.sky.fog.w;
+    let v0 = game_axes(rel);
+    let up = v0.z / max(length(v0), 1e-6);
+
+    var out: VertexOutput;
+    if (material.opacity.y > 0.5) {
+        // FadeClouds.vsh: rotate the dome so +Z aligns with mml_vCloudParams[2] (atmosphere->v160),
+        // keeping untilted v0.z / |v0| in o2.w and +0.5 UV offset on the untilted upper hemisphere.
+        let c6 = material.cloud[2].xyz;
+        let tilt_xy_len = length(c6.xy);
+        var tilted = v0;
+        if (tilt_xy_len > 1e-6) {
+            let cos_t = clamp(c6.z, -1.0, 1.0);
+            let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+            let omc = 1.0 - cos_t;
+            let ax = c6.y / tilt_xy_len;
+            let ay = -c6.x / tilt_xy_len;
+            let r0 = vec3<f32>(omc * ax * ax + cos_t, omc * ax * ay, -sin_t * ay);
+            let r1 = vec3<f32>(omc * ax * ay, omc * ay * ay + cos_t, sin_t * ax);
+            let r2 = vec3<f32>(sin_t * ay, -sin_t * ax, cos_t);
+            tilted = vec3<f32>(dot(r0, v0), dot(r1, v0), dot(r2, v0));
+        } else if (c6.z < 0.0) {
+            tilted = vec3<f32>(v0.x, -v0.y, -v0.z);
+        }
+        let tilted_world = view.world_position + vec3<f32>(tilted.x, tilted.z, -tilted.y) * material.sky.fog.w;
+        out.position = view.clip_from_world * vec4<f32>(tilted_world, 1.0);
+        out.dome_pos = vec4<f32>(tilted, up);
+        out.uv = vec4<f32>(v.uv, select(vec2<f32>(0.0), vec2<f32>(0.5), v0.z >= 0.0));
+    } else {
+        out.position = view.clip_from_world * vec4<f32>(world_pos, 1.0);
+        out.dome_pos = vec4<f32>(v0, up);
+        out.uv = vec4<f32>(v.uv, 0.0, 0.0);
+    }
+    return out;
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -72,21 +120,26 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let c8 = material.cloud[1];
     let time = globals.time; // c12.x, m_fElapsedTime (ApplicationTime)
 
-    // v1.xyz, the dome's own place (Clouds.vsh's o2.xyz = v0), in the game's axes: Bevy's
-    // (x, y, z) is the game's (x, -z, y). v1.w = v0.z / |v0|.
-    let rel = (in.world_position.xyz - view.world_position) / material.sky.fog.w;
-    let p = game_axes(rel);
-    let up = p.z / length(p);
+    let p = in.dome_pos.xyz;
+    let up = in.dome_pos.w;
+    let fade_clouds = material.opacity.y > 0.5;
 
-    // The thickness: the two cloud textures and the noise, scrolling.
-    let uv_a = in.uv * c7.w + 0.0025 * time;           // r0.xw
-    let uv_b = in.uv * c8.w + 0.004 * time;            // r1.xy
-    let uv_p = in.uv + 0.001 * time;                   // r0.yz
+    // The thickness: the two cloud textures and the noise, scrolling (plus v0.zw offset in FadeClouds).
+    let uv_a = in.uv.xy * c7.w + 0.0025 * time + in.uv.zw; // r0.xw
+    let uv_b = in.uv.xy * c8.w + 0.004 * time + in.uv.zw;  // r1.xy
+    let uv_p = in.uv.xy + 0.001 * time;                    // r0.yz
     let a = textureSample(texture_a, sampler_a, uv_a).x;
     let b = textureSample(texture_b, sampler_b, uv_b).x;
     let n = textureSample(perlin, sampler_perlin, uv_p).x;
-    let h = saturate((up - 0.3) * -3.33333325);        // r0.y: 1 at and under the horizon, 0 above 0.3
-    let thickness = max(a + b + n - c7.x - 0.5 * h, 0.0); // r1.x
+    var h: f32;
+    var thickness: f32;
+    if (fade_clouds) {
+        h = 1.0 - sin(abs(up));
+        thickness = max(a + b + n - c7.x - 0.2 * h, 0.0);
+    } else {
+        h = saturate((up - 0.3) * -3.33333325);            // r0.y: 1 at and under the horizon, 0 above 0.3
+        thickness = max(a + b + n - c7.x - 0.5 * h, 0.0);  // r1.x
+    }
     let base = max(c7.y + h * (1.2 - c7.y), 0.0);      // r0.x
     let alpha = (1.0 - pow(base, thickness)) * material.opacity.x; // oC0.w
 
@@ -112,7 +165,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let colour = mix_hdr_fog(srgb_to_linear_extended(lit * c8.xyz), fog, f);
     var vis = 1.0 - saturate(material.sky.params[4].y);
     if (material.sky.fog.y > 0.5) {
-        vis *= smoothstep(0.0, 0.02, up);
+        let world_up = p.z / max(length(p), 1e-6);
+        vis *= smoothstep(0.0, 0.02, world_up);
     }
     return vec4<f32>(frame_colour(colour), saturate(alpha) * vis);
 }

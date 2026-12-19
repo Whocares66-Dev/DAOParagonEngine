@@ -73,7 +73,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_3d, bindless_textures_cube};
 @if(BINDLESS)
@@ -352,9 +352,13 @@ fn character_light_slice() -> vec2<u32> {
     }
 }
 
-// Characters, armor, faces, eyes, and hair always receive real-time sun shadows on direct sunlight
-// while probe ambient and point/fill lights remain untouched.
+// Characters, armor, faces, eyes, and hair receive real-time sun shadows on direct sunlight
+// in Paragon real-time shadow mode (`sun_shadow_replaces_baked()`); in vanilla shadow mode
+// (`PARAGON_SHADOWS=0`), character shaders do not sample shadow maps.
 fn character_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    if (!sun_shadow_replaces_baked()) {
+        return 1.0;
+    }
     return sun_shadow_biased(p, geometric, to_light);
 }
 
@@ -625,7 +629,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let specular = srgb_to_linear_extended(vec3<f32>(packed.a, hair_p.x, 0.0));
     var colour = irradiance * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
     colour = tint_divide(colour, mat_tint());
-    colour = remote(colour, n, v, in.uv);
+    colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
     return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
@@ -761,7 +765,8 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    return vec4<f32>(remote(iec_to_working_linear(decal.rgb) * probe_ambient(geometric), geometric, v, in.uv), out_alpha);
+    // Eyelash0.psh applies the remote material lerp to unlit decal.rgb before multiplying by probe ambient.
+    return vec4<f32>(remote(iec_to_working_linear(decal.rgb), geometric, v, in.uv) * probe_ambient(geometric), out_alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -809,7 +814,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let irradiance = max(srgb_to_linear_extended(lit_authored + probe_ambient_authored(n)) + lit_linear, vec3<f32>(0.0));
     var colour = colour_of * irradiance;
     colour = tint_divide(colour, mat_tint());
-    colour = remote(colour, n, v, in.uv);
+    colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
 }
@@ -942,7 +947,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let char_relief_raw = dao_relief_factor(n, geometric, vec3<f32>(0.0), false);
     let char_relief = select(char_relief_raw, mix(1.0, char_relief_raw, 0.5), face);
     let fo = mat_falloff();
-    let raise = rim(edge, fo.x) * fo.y * misc.w;
+    let split_blend = load_scene_fog(mat_fog_scene().x).params.z;
+    let raise = rim(edge, fo.x) * fo.y * split_blend;
     let ambient_authored = probe * (1.0 + raise) * authored_relief(char_relief) + linear_to_authored_signed(mat_ambient().rgb);
     let falloff = rim(edge, fo.z) * fo.w;
 
@@ -1045,7 +1051,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let colour_of = srgb_to_linear_extended(albedo_authored);
     var colour = srgb_to_linear_extended(authored_diffuse + authored_specular);
     colour += diffuse_linear * colour_of;
-    colour += specular_linear * 1.5 * srgb_to_linear_extended(highlight_authored) * falloff;
+    let falloff_linear = srgb_to_linear_extended(vec3<f32>(falloff)).x;
+    colour += specular_linear * 1.5 * srgb_to_linear_extended(highlight_authored) * falloff_linear;
     let irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
     var active_irradiance = irradiance;
     if (face) {
@@ -1053,13 +1060,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
         // region's g_vSpecularExponents, and what none covers the last: sat(e0 . m0 + e1 . m1 + red e2.x +
         // (1 - sat(red + m0 . 1 + m1 . 1)) e2.y).
-        let red = sample_tint(in.uv).r;
+        // Face0.psh / Face2.psh multiply face specular by `lerp(1, mml_vTintMaskColours[9], tintMask.a)`.
+        let tint_sample = sample_tint(in.uv);
+        let red = tint_sample.r;
+        let skin_spec = mix(vec3<f32>(1.0), mat_tint_mask()[9].rgb, tint_sample.a);
         let se = mat_specular_exponents();
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
         let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness);
         let face_irradiance = max(srgb_to_linear_extended(ambient_authored + f.diffuse_authored) + f.diffuse_linear, vec3<f32>(0.0));
-        let face_specular = max(srgb_to_linear_extended(f.specular_authored) + f.specular_linear, vec3<f32>(0.0));
+        let face_specular = max(
+            srgb_to_linear_extended(f.specular_authored * skin_spec)
+                + f.specular_linear * srgb_to_linear_extended(skin_spec),
+            vec3<f32>(0.0),
+        );
         active_irradiance = face_irradiance;
         colour = face_irradiance * colour_of + face_specular;
     }
@@ -1076,8 +1090,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour += dao_gore_wet_sheen(gore.w, n, v, reflection_authored, active_irradiance);
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
-    // ch1.asm lines 245-262), the rim for an inversion of 0.
-    colour = remote(colour, n, v, in.uv);
+    // ch1.asm lines 245-262): Cloth1.psh has no remote material block; Face0.psh / Face2.psh sample at 0.5 * uv.
+    if (!cloth) {
+        let rmp_uv = select(in.uv, in.uv * 0.5, face);
+        colour = remote(colour, n, v, rmp_uv);
+    }
 
     colour = tint_divide(colour, mat_tint());
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));

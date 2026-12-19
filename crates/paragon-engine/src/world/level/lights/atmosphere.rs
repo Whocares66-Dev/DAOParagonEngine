@@ -35,8 +35,24 @@ pub(in crate::world::level) fn area_look(layout: &LevelLayout) -> AreaLook {
 /// layout's sunlight fields, which no script id writes; the water's own fog intensity and cap are floats the fog's do
 /// not reach after the load.
 pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
+    // `IAreaLayout::ReadAtmosphere` (0x005D00B0) starts from `AtmosphereSky::SetDefaults(0)` (0x0055C910):
+    // missing `AtmoSunColor` falls back to `EnvAreaSunlightColor` when its luminance exceeds 0.1 else (1, 1, 1),
+    // and missing `AtmoFogColor` defaults to (1, 1, 1).
+    const DEFAULT_FOG_COLOUR: [f32; 3] = [1.0, 1.0, 1.0];
+    let fallback_sun_colour = {
+        let [r, g, b, _] = layout.sun_colour;
+        if r.abs() * 0.299 + g.abs() * 0.587 + b.abs() * 0.114 > 0.1 {
+            [r, g, b]
+        } else {
+            [1.0, 1.0, 1.0]
+        }
+    };
     let live = |name: &str| {
-        let authored = layout.atmosphere(name);
+        let authored = layout.atmosphere(name).or_else(|| match name {
+            "AtmoSunColor" => Some(fallback_sun_colour.as_slice()),
+            "AtmoFogColor" => Some(DEFAULT_FOG_COLOUR.as_slice()),
+            _ => None,
+        });
         if sets.is_empty() {
             authored.map(Cow::Borrowed)
         } else {
@@ -79,7 +95,14 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         .unwrap_or(0.0);
     let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
     let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
-    let fog_tactical_multiplier = first("AtmoFogTacticalMultiplier").filter(|m| m.is_finite() && *m >= 0.0);
+    // `AtmosphereSky::SetDefaults` (0x0055C910) initializes `fogTacticalMultiplier` to 0.2f.
+    let fog_tactical_multiplier = Some(
+        live("AtmoFogTacticalMultiplier")
+            .as_deref()
+            .and_then(|v| v.first().copied())
+            .filter(|m| m.is_finite() && *m >= 0.0)
+            .unwrap_or(0.2),
+    );
     let (water_sky, clouds) = crate::render::sky::atmosphere_uniforms(
         &|name| live(name).map(Cow::into_owned),
         Vec3::from_array(layout.sun_direction),
@@ -237,10 +260,53 @@ mod live_atmosphere_tests {
         };
         let look = area_look_live(&layout, &[]);
         let none = crate::render::render_path::FogOverride::default();
-        let (_, close_i, close_cap) = look.fog_for_blend(&none, 0.0).unwrap();
-        let (_, tac_i, tac_cap) = look.fog_for_blend(&none, 1.0).unwrap();
+        // `fog_blend` is `SceneCutoff` (`camera->GetFloat13C()`): 1.0 in normal/close view, 0.0 in tactical view.
+        let (_, close_i, close_cap) = look.fog_for_blend(&none, 1.0).unwrap();
+        let (_, tac_i, tac_cap) = look.fog_for_blend(&none, 0.0).unwrap();
         assert!((close_i - 0.02).abs() < 1e-6);
         assert!((tac_i - 0.02 * 0.78).abs() < 1e-6);
         assert_eq!(close_cap, tac_cap);
+
+        // Omitted `AtmoFogTacticalMultiplier` defaults to 0.2 (`AtmosphereSky::SetDefaults` 0x0055C910).
+        let default_layout = LevelLayout {
+            atmosphere: vec![("AtmoFogIntensity".to_owned(), vec![0.05])],
+            ..Default::default()
+        };
+        let default_look = area_look_live(&default_layout, &[]);
+        let (fog_colour, tac_default, _) = default_look.fog_for_blend(&none, 0.0).unwrap();
+        assert!(
+            fog_colour.abs_diff_eq(Vec3::ONE, 1e-6),
+            "omitted AtmoFogColor defaults to white"
+        );
+        assert!((tac_default - 0.05 * 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn missing_atmo_sun_color_uses_luminance_gated_sunlight_fallback() {
+        let bright = LevelLayout {
+            sun_colour: [0.8, 0.4, 0.2, 1.0],
+            atmosphere: vec![("AtmoSunIntensity".to_owned(), vec![1.0])],
+            ..Default::default()
+        };
+        let look = area_look_live(&bright, &[]);
+        let sun = Vec3::new(
+            look.water_sky.params[1].w,
+            look.water_sky.params[2].w,
+            look.water_sky.params[3].w,
+        );
+        assert!(sun.abs_diff_eq(Vec3::new(0.8, 0.4, 0.2), 1e-6));
+
+        let dim = LevelLayout {
+            sun_colour: [0.05, 0.05, 0.05, 1.0],
+            atmosphere: vec![("AtmoSunIntensity".to_owned(), vec![1.0])],
+            ..Default::default()
+        };
+        let dim_look = area_look_live(&dim, &[]);
+        let dim_sun = Vec3::new(
+            dim_look.water_sky.params[1].w,
+            dim_look.water_sky.params[2].w,
+            dim_look.water_sky.params[3].w,
+        );
+        assert!(dim_sun.abs_diff_eq(Vec3::ONE, 1e-6));
     }
 }

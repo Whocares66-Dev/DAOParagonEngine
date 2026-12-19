@@ -244,8 +244,13 @@ mod tests {
                    fn mesh_tangent_local_to_world(m: mat4x4<f32>, t: vec4<f32>, instance: u32) -> vec4<f32> { return t; }"#,
             ),
             (
+                crate::render::shader_validation::MESH_VIEW_TYPES_PATH,
+                crate::render::shader_validation::MESH_VIEW_TYPES,
+            ),
+            (
                 "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
-                r#"struct View {
+                r#"import bevy_pbr::render::mesh_view_types::Lights;
+                   struct View {
                        world_position: vec3<f32>,
                        view_from_world: mat4x4<f32>,
                        world_from_view: mat4x4<f32>,
@@ -253,7 +258,7 @@ mod tests {
                    };
                    struct Globals { time: f32 };
                    @group(0) @binding(0) var<uniform> view: View;
-                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;
+                   @group(0) @binding(1) var<uniform> lights: Lights;
                    @group(0) @binding(2) var<uniform> globals: Globals;"#,
             ),
             (

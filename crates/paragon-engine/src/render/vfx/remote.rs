@@ -26,12 +26,19 @@ pub(crate) struct RemoteOn {
 /// for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's light gave the hero's
 /// meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red). The
 /// holders' choices are read over the rules by [`remote_choices`].
+/// `Object::ApplyRemoteMaterial` (0x00546350) skips materials that do not declare `mml_tRMPDecal`. Every character
+/// material family declares `mml_tRMPDecal` except `Cloth.mat` (`CLOTH_VARIANT`).
+fn accepts_remote_material(material: &crate::render::material::character::DaoCharacter) -> bool {
+    material.params.variant.x != f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT)
+}
+
 pub(crate) fn remote_materials(
     In(choices): In<RemoteChoices>,
     mut commands: Commands,
     mut state: Local<RemoteState>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     children: Query<&Children>,
+    weapon_holders: Query<(), With<crate::creature::model_parts::WeaponHolder>>,
     handles: Query<&MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
     mut marked: Query<(Entity, &mut RemoteOn)>,
@@ -44,13 +51,19 @@ pub(crate) fn remote_materials(
 ) {
     let RemoteState { winners, descendants } = &mut *state;
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
-    // material does, as `set` below lays it on each.
+    // material except `Cloth.mat` does, excluding equipped weapons (`WeaponHolder`, separate `Object`s in vanilla).
     let mut lay = |owner: Entity, effect: Entity| {
-        let takes_decal = owner_nodes(&children, descendants, owner).any(|e| {
-            handles.contains(e)
-                || paths
-                    .get(e)
-                    .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
+        let takes_decal = owner_nodes(&children, &weapon_holders, descendants, owner).any(|e| {
+            let bound_ok = handles
+                .get(e)
+                .is_ok_and(|h| materials.get(&h.0).is_none_or(accepts_remote_material));
+            let path_ok = paths.get(e).is_ok_and(|p| match &p.vanilla {
+                crate::render::render_path::Vanilla::Character(h) => {
+                    materials.get(h).is_none_or(accepts_remote_material)
+                }
+                _ => false,
+            });
+            bound_ok || path_ok
         });
         let mut slot = winners.get(&owner).copied();
         if paragon_core::rendering::remote_material::apply_remote_material(&mut slot, Some(effect), takes_decal) {
@@ -90,7 +103,11 @@ pub(crate) fn remote_materials(
         let remote = visual.remote?;
         let asset = visual.asset.as_ref();
         let decal = asset.remote_decal.get_or_init(|| {
-            let file = paragon_core::rendering::emitter::decal_file(&asset.effect.remote_decal);
+            let Some(file) = paragon_core::rendering::emitter::decal_file(&asset.effect.remote_decal) else {
+                // Empty `MMHRemoteMaterialDecalName` binds a blank/unbound texture (`TextureManager::Load`
+                // TextureManager.cpp:617-622), not `default_missing.dds`.
+                return defaults.black.clone();
+            };
             match picture_stats.load_image(
                 &install.0,
                 &mut images,
@@ -114,7 +131,7 @@ pub(crate) fn remote_materials(
         })
     };
     let mut set = |owner: Entity, rmp: [Vec4; 2], decal: &Handle<Image>| {
-        for e in owner_nodes(&children, descendants, owner) {
+        for e in owner_nodes(&children, &weapon_holders, descendants, owner) {
             let bound = handles.get(e).ok().map(|h| &h.0);
             let path = paths.get(e).ok().and_then(|p| match &p.vanilla {
                 crate::render::render_path::Vanilla::Character(h) => Some(h),
@@ -125,6 +142,9 @@ pub(crate) fn remote_materials(
                 let Some(existing) = materials.get(handle) else {
                     continue;
                 };
+                if !accepts_remote_material(existing) {
+                    continue;
+                }
                 let rmp_changed = existing.params.rmp != rmp;
                 let decal_changed = existing.remote_decal != *decal;
                 if !rmp_changed && !decal_changed {
@@ -183,6 +203,7 @@ pub(crate) struct RemoteState {
 
 fn owner_nodes<'a>(
     children: &'a Query<&Children>,
+    weapon_holders: &'a Query<(), With<crate::creature::model_parts::WeaponHolder>>,
     queue: &'a mut VecDeque<Entity>,
     owner: Entity,
 ) -> impl Iterator<Item = Entity> + 'a {
@@ -191,7 +212,10 @@ fn owner_nodes<'a>(
     std::iter::from_fn(move || {
         let entity = queue.pop_front()?;
         if let Ok(below) = children.get(entity) {
-            queue.extend(below.iter());
+            // Equipped weapons/shields are distinct `GraphicsStructures::Object` instances in vanilla (`Object::ApplyRemoteMaterial`
+            // 0x00546350), so stop at strict-descendant `WeaponHolder` boundaries while still traversing when `owner`
+            // itself is a `WeaponHolder` (weapon enchant VFX).
+            queue.extend(below.iter().filter(|&child| !weapon_holders.contains(child)));
         }
         Some(entity)
     })
@@ -267,20 +291,18 @@ pub(crate) fn remote_choices(
     RemoteChoices { updates }
 }
 
-/// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect
-/// +0x440). Asked only of an effect made or about to be made on an owner drawn, so the owner, its model and the
-/// effect's object are there (the starts skip an owner not drawn before they ask), and the model itself is the caller's
-/// entity.
+/// Whether an effect's attach is crust-bound (`VfxManager::AttachToOwnerModel` 0x0079D690: `entry->crustEffect != 0`
+/// and `effectModel->IsCrustEffect()` slot 0x80 / `Object+0x278`, set by `ObjectBlueprint::InstantiateAsCrust`
+/// 0x00567F80 for every `CrustEffect=1` row regardless of whether the `.mmh` contains `crst` nodes). Both are the row's
+/// flag here; that the owner has a model to attach to is the start's test (`start/scene.rs`).
 pub(crate) fn crust_attached(asset: &EffectAsset) -> bool {
-    let crust_map = asset.row.crust && asset.effect.items.iter().any(|i| i.crust_hook.is_some());
-    paragon_core::rendering::visual_effect::placement::attach_to_owner_model(
-        Some(Some(())),
-        None,
-        true,
-        asset.row.crust,
-        crust_map,
-    )
-    .is_some_and(|a| a.crust_bound())
+    asset.row.crust
+}
+
+/// Whether a crust effect's model carries a `CrustHookMap` (`model->GetCrustMap() != 0`, checked separately by
+/// `VfxManager::DuplicateAttachedEffects` 0x0079EF50, VfxManager.cpp:794-795).
+pub(crate) fn has_crust_map(asset: &EffectAsset) -> bool {
+    asset.row.crust && asset.effect.items.iter().any(|i| i.crust_hook.is_some())
 }
 
 /// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its
@@ -300,12 +322,13 @@ mod tests {
     use super::*;
     use paragon_core::rendering::emitter::decal_file;
 
-    /// A remote material lays the decal its model names, not white: Rock Armor's is rock_body.
+    /// A remote material lays the decal its model names, and leaves an empty name blank (`None`, not
+    /// `default_missing.dds`, matching `TextureManager::Load` TextureManager.cpp:617-622).
     #[test]
     fn a_remote_material_lays_its_models_decal() {
-        assert_eq!(decal_file("White.dds"), "white.dds");
-        assert_eq!(decal_file("rock_body"), "rock_body.dds");
-        assert_eq!(decal_file(""), "default_missing.dds");
+        assert_eq!(decal_file("White.dds").as_deref(), Some("white.dds"));
+        assert_eq!(decal_file("rock_body").as_deref(), Some("rock_body.dds"));
+        assert_eq!(decal_file(""), None);
     }
 
     /// An effect asset of a row whose CrustEffect is `crust`, its model with one node of crust hook `hook`.
@@ -326,13 +349,19 @@ mod tests {
         }
     }
 
-    /// 0x0079ECB8: an effect not crust-attached (a row without CrustEffect, or a crust row whose model has no crust
-    /// node) lays nothing, whatever remote material it has.
+    /// 0x0079D690 & 0x00567F80: every `CrustEffect=1` row sets `Object::isCrustEffect` regardless of whether its `.mmh`
+    /// has `crst` hook nodes (e.g. Level-Up VFX `30020..30023` and Shapeshift Conjure), whereas non-crust rows never
+    /// attach as crusts. `has_crust_map` separately tracks `crst` hook presence for `DuplicateAttachedEffects`
+    /// (0x0079EF50).
     #[test]
-    fn an_effect_not_crust_attached_lays_nothing() {
+    fn crust_attached_matches_is_crust_effect_independently_of_crust_hooks() {
         assert!(!crust_attached(&asset(false, Some(1))));
-        assert!(!crust_attached(&asset(true, None)));
+        assert!(crust_attached(&asset(true, None)));
+        assert!(crust_attached(&asset(true, Some(1))));
         assert!(!crust_attached(&asset(false, None)));
+        assert!(!has_crust_map(&asset(true, None)));
+        assert!(has_crust_map(&asset(true, Some(1))));
+        assert!(!has_crust_map(&asset(false, Some(1))));
     }
 
     fn remote_world() -> World {
@@ -693,6 +722,132 @@ mod tests {
                 .rmp[1]
                 .x,
             0.0
+        );
+    }
+
+    /// `Object::ApplyRemoteMaterial` (0x00546350): creature remote materials stop at `WeaponHolder` boundaries so
+    /// held/sheathed weapon enchants are never overwritten or cleared, and `Cloth.mat` meshes (which omit
+    /// `mml_tRMPDecal`) are skipped.
+    #[test]
+    fn creature_remote_material_excludes_weapon_holders_and_cloth() {
+        use crate::creature::model_parts::WeaponHolder;
+        use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
+        use crate::render::state::Draw;
+        use std::sync::Arc;
+
+        let make_char = |variant: f32| DaoCharacter {
+            origin: None,
+            params: DaoCharacterParams {
+                variant: Vec4::new(variant, 0.0, 0.0, 0.0),
+                ..DaoCharacterParams::default()
+            },
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+            after_opaque: false,
+        };
+
+        let mut world = remote_world();
+        let body_mat = world.resource_mut::<Assets<DaoCharacter>>().add(make_char(0.0));
+        let cloth_mat = world.resource_mut::<Assets<DaoCharacter>>().add(make_char(f32::from(
+            paragon_core::rendering::material_instance::CLOTH_VARIANT,
+        )));
+        let weapon_mat = world.resource_mut::<Assets<DaoCharacter>>().add(make_char(0.0));
+
+        let creature = world.spawn_empty().id();
+        world.spawn((ChildOf(creature), MeshMaterial3d(body_mat.clone())));
+        world.spawn((ChildOf(creature), MeshMaterial3d(cloth_mat.clone())));
+        let weapon_holder = world.spawn((ChildOf(creature), WeaponHolder)).id();
+        world.spawn((ChildOf(weapon_holder), MeshMaterial3d(weapon_mat.clone())));
+
+        let mut creature_fx = asset(true, None);
+        creature_fx.effect.remote_material = Some(paragon_assets::RemoteMaterial {
+            tint: [0.0, 1.0, 0.0, 1.0],
+            falloff: 0.5,
+            invert: false,
+            alpha: 1.0,
+        });
+        let life = crate::render::vfx::playing::life_of(&creature_fx, false);
+        let creature_effect = world
+            .spawn(VisualEffect::new(Arc::new(creature_fx), life, creature, creature))
+            .id();
+
+        let mut weapon_fx = asset(true, Some(1));
+        weapon_fx.effect.remote_material = Some(paragon_assets::RemoteMaterial {
+            tint: [1.0, 0.0, 0.0, 1.0],
+            falloff: 0.5,
+            invert: false,
+            alpha: 1.0,
+        });
+        let life = crate::render::vfx::playing::life_of(&weapon_fx, false);
+        let weapon_effect = world
+            .spawn(VisualEffect::new(
+                Arc::new(weapon_fx),
+                life,
+                weapon_holder,
+                weapon_holder,
+            ))
+            .id();
+
+        let sys = world.register_system(remote_materials);
+        world
+            .run_system_with(
+                sys,
+                RemoteChoices {
+                    updates: vec![
+                        RemoteUpdate {
+                            attached: Some(weapon_effect),
+                            sort: (0, 0),
+                            chosen: None,
+                        },
+                        RemoteUpdate {
+                            attached: Some(creature_effect),
+                            sort: (1, 1),
+                            chosen: None,
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let chars = world.resource::<Assets<DaoCharacter>>();
+        assert_eq!(
+            chars.get(&body_mat).unwrap().params.rmp[0],
+            Vec4::new(0.0, 1.0, 0.0, 1.0)
+        );
+        assert_eq!(chars.get(&cloth_mat).unwrap().params.rmp[1].x, 0.0, "Cloth skipped");
+        assert_eq!(
+            chars.get(&weapon_mat).unwrap().params.rmp[0],
+            Vec4::new(1.0, 0.0, 0.0, 1.0),
+            "Weapon keeps its own enchant tint"
+        );
+
+        // Removing the creature effect clears the body without wiping the weapon enchant.
+        world.despawn(creature_effect);
+        world
+            .run_system_with(sys, RemoteChoices { updates: Vec::new() })
+            .unwrap();
+        let chars = world.resource::<Assets<DaoCharacter>>();
+        assert_eq!(chars.get(&body_mat).unwrap().params.rmp[1].x, 0.0);
+        assert_eq!(
+            chars.get(&weapon_mat).unwrap().params.rmp[0],
+            Vec4::new(1.0, 0.0, 0.0, 1.0),
+            "Weapon enchant survives creature remote removal"
         );
     }
 }

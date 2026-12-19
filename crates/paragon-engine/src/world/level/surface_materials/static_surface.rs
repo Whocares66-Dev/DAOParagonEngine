@@ -59,11 +59,13 @@ impl Loader<'_> {
         // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
         // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
         // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
-        let ambient = if lighting.owner_prop {
-            lighting.ambient
-        } else {
-            Vec3::ZERO
-        };
+        let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
+        let ambient = detail_base
+            + if lighting.owner_prop {
+                lighting.ambient
+            } else {
+                Vec3::ZERO
+            };
         // What the part has of its own (`StaticInstance`): its lightmap's place, its lamps (the shader works in Bevy's
         // space: the game's (x, y, z) is (x, z, -y)) and its probe's irradiance.
         let mut row = StaticInstance {

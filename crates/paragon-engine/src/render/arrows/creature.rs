@@ -47,11 +47,13 @@ impl Drawn {
     }
 }
 
-/// The model turned along `heading`: its +y, the way it points (the arrow's tip, as a spell projectile's way,
-/// scripting/abilities.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is
-/// taken.
-fn along(heading: Vec3) -> Quat {
-    Quat::from_rotation_arc(Vec3::Y, heading.try_normalize().unwrap_or(Vec3::Y))
+/// The model turned along `heading` with zero roll, matching `CProjectile::UpdateFlying` (0x007E9170):
+/// `Quaternion::FromYawPitchRoll(Vector3::ToAngle(dir), Vector3::Elevation(dir), 0.0)`.
+pub(super) fn along(heading: Vec3) -> Quat {
+    heading.try_normalize().map_or(Quat::IDENTITY, |u| {
+        let dir = u.core();
+        paragon_core::math::Quat::from_yaw_pitch_roll(dir.to_angle(), dir.elevation(), 0.0).glam()
+    })
 }
 
 /// Each creature's projectile's frame, as its world object stands: made in the hand, moved in flight, and at its
@@ -165,6 +167,9 @@ pub(super) fn draw_arrows(
                                 crate::render::vfx::ModelEffect(model().unwrap_or_default()),
                             ));
                         }
+                        if matches!(ev.phase, ArrowPhase::Flying { .. }) && !d.crust_placed {
+                            place_crust(&mut commands, entity, ev.crust, &mut d.crust_placed);
+                        }
                         if let Ok(mut t) = places.p0().get_mut(entity) {
                             t.set_if_neq(place);
                         }
@@ -210,10 +215,12 @@ pub(super) fn draw_arrows(
                 let Some(hook) = target
                     .and_then(|t| objects.entity(t))
                     .and_then(|e| {
+                        let mut target_hooks = Vec::new();
+                        collect_owner_hooks(&mut target_hooks, e, &children, &hooks, &weapons);
                         let of = |id: u32| {
-                            children
-                                .iter_descendants(e)
-                                .find(|n| hooks.get(*n).is_ok_and(|h| u32::from(h.0) == id))
+                            target_hooks
+                                .iter()
+                                .find_map(|&(h, node)| (u32::from(h) == id).then_some(node))
                         };
                         of(hook).or_else(|| of(1))
                     })

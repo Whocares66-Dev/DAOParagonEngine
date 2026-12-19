@@ -303,29 +303,29 @@ pub(super) fn tree_levels(
 pub(super) fn tree_billboard_light(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     mut materials: ResMut<Assets<DaoTree>>,
-    mut last_forward: Local<Option<Vec2>>,
+    mut last_back: Local<Option<Vec2>>,
     mut stale: Local<Vec<(AssetId<DaoTree>, f32)>>,
 ) {
     let Some(camera) = cameras.iter().next() else {
         return;
     };
     // Bevy's (x, y, z) is the game's (x, -z, y), the game being Z up; the material's sun_direction is the way the
-    // light travels, the game's L toward the sun.
+    // light travels, the game's L toward the sun, and SetCameraAndLodFactor (0x0052E8F0) passes view.row2 = -forward.
     let to_game = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
-    let forward = *camera.forward();
+    let back = -*camera.forward();
     // Only the horizontal components enter billboard_weight. A material can change even with a still camera.
-    let horizontal = forward.xz();
-    if *last_forward == Some(horizontal) && !materials.is_changed() {
+    let horizontal = back.xz();
+    if *last_back == Some(horizontal) && !materials.is_changed() {
         return;
     }
-    *last_forward = Some(horizontal);
-    let forward = to_game(forward).core();
+    *last_back = Some(horizontal);
+    let back = to_game(back).core();
     stale.extend(
         materials
             .iter()
             .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
             .filter_map(|(id, m)| {
-                let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), forward);
+                let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), back);
                 ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
             }),
     );

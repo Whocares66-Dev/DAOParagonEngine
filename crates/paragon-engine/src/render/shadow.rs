@@ -276,16 +276,20 @@ struct WorldCasterChecked;
 #[component(storage = "SparseSet")]
 pub(crate) struct FadeoutObject;
 
-/// Each room's dynamic shadow (`EnvRoomDynShadowEnabled`, `DynamicShadowVectorGame`), read from its `.rml`.
+/// A room's dynamic shadow as its definition holds it: [`paragon_assets::Room::dynamic_shadow_enabled`] and
+/// [`paragon_assets::Room::dynamic_shadow_direction`], which carry the defaults of the exe's room reader (`CRoom::
+/// LoadRml` 0x005D3750, 0x005D3931 to 0x005D3A18): on where the file has no `EnvRoomDynShadowEnabled`, and
+/// `EnvRoomDynShadowDirection` (straight down where that is absent too) where it has no `DynamicShadowVectorGame`.
+pub fn dyn_shadow(room: &paragon_assets::Room) -> paragon_core::rendering::lights::sun::DynShadow {
+    paragon_core::rendering::lights::sun::DynShadow {
+        enabled: room.dynamic_shadow_enabled(),
+        vector: room.dynamic_shadow_direction(),
+    }
+}
+
+/// [`dyn_shadow`] of a room's `.rml`; none for bytes that are no room's definition.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
-    let gff = paragon_formats::gff4::File::parse(rml).ok()?;
-    let root = gff.root()?;
-    let enabled = root.int(3055)? != 0;
-    let v = root.floats(3107)?;
-    Some(paragon_core::rendering::lights::sun::DynShadow {
-        enabled,
-        vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],
-    })
+    paragon_assets::Room::parse(rml).ok().map(|room| dyn_shadow(&room))
 }
 
 /// Returns `true` when Paragon's enhanced real-time shadows are enabled (both vanilla shadows
@@ -867,7 +871,11 @@ fn apply(
             }
         }
     }
-    let size = if enabled && realtime { SHADOW_MAP_SIZE } else { SIDE };
+    let size = if enabled && realtime {
+        SHADOW_MAP_SIZE
+    } else {
+        quality.0.maps().map_or(SIDE, |m| m.size)
+    };
     if map.size != size {
         map.size = size;
     }

@@ -426,7 +426,10 @@ pub(crate) fn tick(
     clock: Res<paragon_core::world::state::timer::WorldClock>,
     mut effects: ResMut<FrameEffects>,
 ) {
-    let paused = clock.paused();
+    // `CClientExoApp::SetWorldClocksStopped` (0x005D5540) pauses application time, while
+    // `GameModeCutscene::Enter` (0x00692980) clears `applicationTimePaused` so shaders and frame effects run in
+    // cutscenes even if entered while paused.
+    let paused = clock.world_clocks_stopped() && !clock.world_held();
     effects.begin_frame(real.delta_secs(), paused);
 }
 

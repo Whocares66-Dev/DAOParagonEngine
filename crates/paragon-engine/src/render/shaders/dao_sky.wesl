@@ -16,7 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, iec_linear_to_srgb, linear_to_srgb_extended, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -24,7 +24,7 @@ struct DaoSky {
     params: array<vec4<f32>, 5>, // c0..c4: mml_vSkyParams[0..4]; c4.y = room-level tactical fade-out (0..1)
     disc_right: vec4<f32>,       // the disc's projection: its right (xyz) over the moon's scale (w)
     disc_up: vec4<f32>,          // and its up
-    disc_toward: vec4<f32>,      // the way to the sun (L)
+    disc_toward: vec4<f32>,      // xyz = the way to the sun (L); w > 0.5 selects FadeSky (`fadesky.psh`)
     sun_direction: vec4<f32>,    // c7, g_vLightParams[2]: the way the sun's light travels, the game's axes
     fog_colour: vec4<f32>,       // c8, mml_vFogParams[0]
     fog: vec4<f32>,              // c9: x one less the cap, y > 0.5 clips below-horizon skirt on room levels, z the zenith (radians), w the dome's scale
@@ -47,12 +47,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // reduces phi for sincos as frac(phi / pi + 0.5) 2 pi - pi (c18 = 1/pi, 0.5, 2 pi, -pi), which
     // is 2 phi on [0, pi/2]. So the path is shortest at the zenith (0.30 against 0.48 at the
     // horizon) and the sky there darker and bluer (#25; read as cos(phi) before, which left it beige).
+    let fade_sky = material.disc_toward.w > 0.5;
     let flat = max(p.x * p.x + p.y * p.y, 1e-6);
     let phi = atan(p.z * p.z / flat);
     let to_sun = -material.sun_direction.xyz;
     let cos_sun = dot(d, to_sun);
     let gamma = acos(clamp(cos_sun, -1.0, 1.0));
-    let path = 170000.0 * (0.39 + 0.09 * cos(2.0 * phi) + 1.0 / (1.0 + 25.0 * gamma * gamma));
+    var path_scale = 170000.0;
+    var theta = saturate(cos_sun);
+    if (fade_sky) {
+        // FadeSky.psh: attenuate path length on the anti-sun hemisphere and reflect/floor phase cosine at 0.35.
+        let neg_cos = min(cos_sun, 0.0);
+        path_scale = 170000.0 * (1.0 + neg_cos);
+        theta = max(mix(theta, -cos_sun, -neg_cos), 0.35);
+    }
+    let path = path_scale * (0.39 + 0.09 * cos(2.0 * phi) + 1.0 / (1.0 + 25.0 * gamma * gamma));
 
     let c0 = material.params[0];
     let c1 = material.params[1];
@@ -60,20 +69,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let c3 = material.params[3];
     let beta = c1.xyz;                                   // the air's and the haze's together
     let extinction = exp(-(beta * path) * (beta * path));
-    let theta = saturate(cos_sun);
     let hg = pow(max(c0.x - c0.y * theta, 1e-6), 1.5);  // Henyey-Greenstein's denominator
     let scatter = (c3.xyz * (2.0 + 0.5 * theta * theta) + c2.xyz / hg) / max(beta, vec3<f32>(1e-12));
     let sun = vec3<f32>(c1.w, c2.w, c3.w);              // the sun's authored colour times its intensity
-    // Rayleigh/Mie scattering and extinction were authored in DX9 gamma space; decode once to working linear HDR.
-    let lin = srgb_to_linear_extended(scatter * sun * (1.0 - extinction));
+    let inscatter_authored = scatter * sun * (1.0 - extinction);
 
-    // The fog, toward the horizon: f = exp(-z^3 / (0.063662 zenith)); none with no zenith.
-    var colour = lin;
+    // Horizon fog and celestial disc addition run in authored DX9 gamma space before decoding once to linear HDR.
+    let fog_authored = linear_to_srgb_extended(material.fog_colour.rgb);
+    var colour_authored = inscatter_authored;
     let zenith = material.fog.z;
-    if (zenith > 0.0015708) {
+    if (fade_sky) {
+        let u = saturate(phi / max(zenith, 1e-6));
+        let f = max(u * u * (3.0 - 2.0 * u), material.fog.x);
+        colour_authored = mix(fog_authored, inscatter_authored, f);
+    } else if (zenith > 0.0015708) {
         let f = saturate(exp(-(d.z * d.z * d.z) / (0.0636620 * zenith)));
         let cap = 1.0 - material.fog.x;
-        colour = mix_hdr_fog(lin, material.fog_colour.rgb, 1.0 - f * cap);
+        colour_authored = mix(inscatter_authored, fog_authored, f * cap);
     }
 
     // The disc, along the way to the sun (Sky.vsh's TEXCOORD2 from mml_vSkyParams[5..8]).
@@ -84,8 +96,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         / max(material.disc_right.w, 1e-3) + 0.5;
     let disc = textureSample(disc_texture, disc_sampler, uv);
     if (toward > 0.0 && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
-        colour += iec_to_working_linear(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
+        colour_authored += iec_linear_to_srgb(disc.rgb) * disc.a * material.params[4].x;  // c4.x, the moon's alpha
     }
+    let colour = srgb_to_linear_extended(colour_authored);
     var vis = 1.0 - saturate(material.params[4].y);
     if (material.fog.y > 0.5) {
         vis *= smoothstep(0.0, 0.02, d.z);

@@ -112,6 +112,13 @@ fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
     srgb_to_linear_rgb(rgba.truncate() * factor).extend(rgba.w)
 }
 
+/// Low-detail (`GraphicsDetailLevel == 0`) authored ambient floor (`0.2` RGB) added to every lit surface's
+/// `g_vLightParams[4]` ambient register (matching `SetGraphicsDetailLevel` 0x00458EB0 and `LightState::Fill`
+/// 0x0046B260).
+pub(crate) fn detail_ambient(detail: i32) -> Vec3 {
+    if detail == 0 { Vec3::splat(0.2) } else { Vec3::ZERO }
+}
+
 pub struct SceneLightsPlugin;
 
 /// Ordering set for scene light selection and GPU light buffer updates in `PostUpdate`.
@@ -156,7 +163,7 @@ pub(crate) fn prepare_lights(
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<&Transform>,
     objects: crate::scripting::ObjectDrawings,
-    time: Res<Time>,
+    animation: Res<Time<crate::frame::Animation>>,
 ) {
     let Some(mut lights) = lights else { return };
     let controlled = party
@@ -180,5 +187,5 @@ pub(crate) fn prepare_lights(
         manager.set_player_position(at.core());
     }
     manager.prepare_frame(focus);
-    manager.advance_flicker(time.delta_secs());
+    manager.advance_flicker(animation.delta_secs());
 }

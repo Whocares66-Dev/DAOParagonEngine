@@ -1,6 +1,7 @@
 //! Baked SpeedTree wind tables and the instance wind counter.
 use super::bake::{
-    baker, baker_command, baker_path_arg, cache_dir, cache_hash, publish_file, speedtree_dll, staging_path,
+    baker, baker_command, baker_path_arg, cache_dir, cache_hash, legacy_cache_hash, publish_file, speedtree_dll,
+    staging_path,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -71,8 +72,13 @@ pub(super) fn bake_wind_values(dir: &Path, game: &Path, values: &[f32; 9], baker
         warn!("wind cache {} invalid; rebuilding", path.display());
         let _ = std::fs::remove_file(&path);
     }
+    let Some(baker) = baker else {
+        // Offline pre-baked fallback: reuse previous revision's `.pwnd` if present when no baker is available.
+        let legacy_hash = legacy_cache_hash(values.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+        let legacy_path = dir.join(format!("wind-{legacy_hash:016x}.pwnd"));
+        return std::fs::read(&legacy_path).ok().and_then(wind_image);
+    };
     let _phase = paragon_assets::profile::phase("trees: wind baker process");
-    let baker = baker?;
     std::fs::create_dir_all(dir).ok()?;
     let staged = staging_path(dir, &format!("wind-{hash:016x}"), "pwnd");
     let dll = speedtree_dll(game);

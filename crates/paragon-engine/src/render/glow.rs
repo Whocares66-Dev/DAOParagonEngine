@@ -251,16 +251,19 @@ impl Plugin for GlowPlugin {
                     && under.is_some_and(|u| u.object().is_some())
                     && !over.is_some_and(|o| o.over))
         };
-        let draw_active = |glow: Res<ObjectGlow>,
-                           drag: Option<Res<crate::input::controls::DragBox>>,
-                           aimed: Option<Res<crate::input::aim::AimArea>>,
-                           glowing: Query<(), With<Glowing>>| {
-            glow.key
-                || glow.hover.is_some()
-                || drag.is_some_and(|d| !d.inside().is_empty())
-                || aimed.is_some_and(|a| !a.inside.is_empty())
-                || !glowing.is_empty()
-        };
+        let draw_active =
+            |glow: Res<ObjectGlow>,
+             drag: Option<Res<crate::input::controls::DragBox>>,
+             aimed: Option<Res<crate::input::aim::AimArea>>,
+             glowing: Query<(), With<Glowing>>,
+             placeables: Query<&paragon_core::world::objects::placeable::Placeable>| {
+                glow.key
+                    || glow.hover.is_some()
+                    || drag.is_some_and(|d| !d.inside().is_empty())
+                    || aimed.is_some_and(|a| !a.inside.is_empty())
+                    || !glowing.is_empty()
+                    || placeables.iter().any(|p| p.trap_detected() != 0)
+            };
         app.init_resource::<ObjectGlow>()
             .add_systems(
                 Update,
@@ -364,6 +367,7 @@ fn draw(
     install: Res<crate::world::level::Install>,
     objects: Query<(Entity, &Draws, Option<&Glowing>)>,
     glowing: Query<(), With<Glowing>>,
+    placeables: Query<&paragon_core::world::objects::placeable::Placeable>,
     mut commands: Commands,
     children: Query<&Children>,
     mut access: ParamSet<(
@@ -382,7 +386,13 @@ fn draw(
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     let drag = drag.inside();
     let aimed = aimed.inside.as_slice();
-    if !glow.key && glow.hover.is_none() && drag.is_empty() && aimed.is_empty() && glowing.is_empty() {
+    if !glow.key
+        && glow.hover.is_none()
+        && drag.is_empty()
+        && aimed.is_empty()
+        && glowing.is_empty()
+        && !placeables.iter().any(|p| p.trap_detected() != 0)
+    {
         return;
     }
     let has_added_meshes = !access.p1().is_empty();
@@ -671,5 +681,75 @@ mod tests {
         let off = update_glow(o, true, true, GlowMarks::default());
         assert_eq!(off, GlowLevel::None);
         assert_eq!(set_glow(off, false), Some([0.0; 3]));
+    }
+
+    /// `CCPlaceable::ForScript_SetTrapDetected` (0x0074FBD0) -> `CCObject::UpdateGlow` (0x006965E0): a newly detected
+    /// trap lights red via `GlowPlugin` even while Tab is up and nothing is hovered, dragged, aimed, or already glowing.
+    #[test]
+    fn glow_plugin_lights_detected_trap_without_tab_or_hover() {
+        use crate::render::material::static_mesh::DaoStaticParams;
+        use crate::render::state::Draw;
+        use std::sync::Arc;
+
+        let mut world = paragon_core::world::World::default();
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        let trap_id = world.add(ObjectType::Placeable, "trap", "trap", 1, paragon_core::math::Vec3::ZERO);
+        world.model_state_mut(trap_id).unwrap().shown_in_room = true;
+        world.placeable_mut(trap_id).unwrap().load_trap_detected(1);
+
+        let game = std::env::temp_dir().join(format!("paragon-glow-trap-{}", std::process::id()));
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+
+        let mut app = App::new();
+        world.move_into(app.world_mut());
+        app.add_plugins((crate::modes::ModesPlugin, GlowPlugin))
+            .init_resource::<crate::input::Inputs>()
+            .init_resource::<InputState>()
+            .init_resource::<UnderCursor>()
+            .init_resource::<crate::ui::hud::PointerOverGui>()
+            .init_resource::<crate::input::controls::DragBox>()
+            .init_resource::<crate::input::aim::AimArea>()
+            .init_resource::<StaticInstances>()
+            .init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .insert_resource(crate::world::level::Install(Arc::new(index)))
+            .add_message::<crate::input::KeyMessage>();
+
+        let mat = app.world_mut().resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+            origin: None,
+            params: DaoStaticParams::default(),
+            instances: Handle::default(),
+            decal: Handle::default(),
+            lightmap: Handle::default(),
+            normal_map: Handle::default(),
+            specular_mask: Handle::default(),
+            emissive_mask: Handle::default(),
+            reflection: Handle::default(),
+            relief_map: Handle::default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+        });
+        // The move puts the trap on an entity of the app's world: its drawing is made by its id there.
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), trap_id, ());
+        let mesh = app
+            .world_mut()
+            .spawn((PathMaterials::new(Vanilla::Static(mat), None), ChildOf(drawing)))
+            .id();
+
+        app.update();
+
+        let glowing = app.world().get::<Glowing>(drawing).expect("detected trap must glow");
+        assert_eq!(glowing.0, Vec3::from_array(PLACEABLE_GLOW_TRAPPED));
+        let updated = match &app.world().get::<PathMaterials>(mesh).unwrap().vanilla {
+            Vanilla::Static(h) => app.world().resource::<Assets<DaoStatic>>().get(h).unwrap().params.tint,
+            _ => panic!("expected static material"),
+        };
+        assert!(
+            updated
+                .truncate()
+                .abs_diff_eq(Vec3::from_array(PLACEABLE_GLOW_TRAPPED), 1e-5),
+            "trap mesh tint should equal PLACEABLE_GLOW_TRAPPED, got {updated:?}"
+        );
     }
 }

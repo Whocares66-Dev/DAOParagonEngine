@@ -144,7 +144,7 @@ fn update_trails(
     mut assets: VfxAssets,
     mut writes: ResMut<VertexWrites>,
     mut positions_scratch: Local<Vec<[f32; 3]>>,
-    mut trails: Query<(Entity, &mut WeaponTrail, &GlobalTransform)>,
+    mut trails: Query<(Entity, &mut WeaponTrail, &GlobalTransform, &InheritedVisibility)>,
     globals: Query<&GlobalTransform>,
     mut ribbons_query: Query<(&mut Visibility, &mut bevy::camera::primitives::Aabb), With<TrailRibbon>>,
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
@@ -155,7 +155,7 @@ fn update_trails(
     let to_level = root_at.affine().inverse();
     // The animation manager's game clock (0x005B1082, 0x00810340; the owner's flag 0x2000 and double +0x2E8 unset).
     let dt = crate::render::vfx::object_delta(&animation, false);
-    for (entity, mut trail, at) in &mut trails {
+    for (entity, mut trail, at, inherited) in &mut trails {
         if !trail.drawn_now() {
             if let Some((ribbon, _)) = trail.drawn
                 && let Ok((mut v, _)) = ribbons_query.get_mut(ribbon)
@@ -173,6 +173,14 @@ fn update_trails(
             (to_level * g.affine()).to_scale_rotation_translation().1
         });
         trail.update(a.core(), b.core(), turn.core(), dt);
+        if !inherited.get() {
+            if let Some((ribbon, _)) = trail.drawn
+                && let Ok((mut v, _)) = ribbons_query.get_mut(ribbon)
+            {
+                v.set_if_neq(Visibility::Hidden);
+            }
+            continue;
+        }
         if trail.entries().len() < 2 {
             continue;
         }
@@ -456,5 +464,66 @@ mod tests {
             ])
             .expect("ribbon mesh satisfies DistortionWpnTrl.vsh vertex attributes");
         assert_eq!(buffer.attributes.len(), 3);
+    }
+
+    #[test]
+    fn hidden_weapon_trail_hides_existing_ribbon() {
+        use crate::render::material::{
+            distortion::DaoDistortion,
+            effects::{DaoVfx, DaoVfxMesh},
+        };
+
+        // The system takes the install and its material definitions, which only the game's own files give.
+        let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+            return;
+        };
+        let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+        let mut app = App::new();
+        app.insert_resource(Time::<crate::frame::Animation>::default())
+            .insert_resource(Install(install))
+            .insert_resource(MaterialDefinitions(std::sync::Arc::new(definitions)))
+            .init_resource::<EffectLibrary>()
+            .init_resource::<VertexWrites>()
+            .init_resource::<Assets<DaoVfx>>()
+            .init_resource::<Assets<DaoVfxMesh>>()
+            .init_resource::<Assets<DaoDistortion>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .add_systems(Update, update_trails);
+
+        let root = app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY)).id();
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(ribbon_mesh(2));
+        let mut state = paragon_core::rendering::weapon_trail::WeaponTrail::new(0.5, 0.05);
+        state.switch(true, false);
+        let trail_entity = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                InheritedVisibility::HIDDEN,
+                WeaponTrail {
+                    state,
+                    material: String::new(),
+                    model: root,
+                    drawn: None,
+                },
+            ))
+            .id();
+        let ribbon = app
+            .world_mut()
+            .spawn((
+                TrailRibbon(trail_entity),
+                Visibility::Inherited,
+                bevy::camera::primitives::Aabb::default(),
+                ChildOf(root),
+            ))
+            .id();
+        app.world_mut().get_mut::<WeaponTrail>(trail_entity).unwrap().drawn = Some((ribbon, mesh));
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(ribbon),
+            Some(&Visibility::Hidden),
+            "hiding the weapon trail node must hide its LevelRoot ribbon"
+        );
     }
 }

@@ -205,6 +205,55 @@ mod tests {
         assert_eq!(hdr_clouds.unwrap().cloud[1], authored.extend(0.5));
     }
 
+    /// While a layout has neither AtmoData nor CloudData, `IAreaLayout::ReadAtmosphere` (0x005D00B0) reads none of
+    /// their fields and the sky's and the clouds' constants shall be those of `AtmosphereSky::SetDefaults(0)`
+    /// (0x0055C910). While it has both and they lack a float the load reads without testing for it, that float shall
+    /// be 0, and a field the load tests for first shall keep its default.
+    #[test]
+    fn absent_sky_structs_keep_set_defaults_and_present_ones_read_missing_floats_as_zero() {
+        use paragon_assets::LevelLayout;
+
+        let uniforms = |layout: &LevelLayout| {
+            let (sky, clouds) =
+                atmosphere_uniforms(&|name| layout.atmosphere(name).map(<[f32]>::to_vec), Vec3::NEG_X, true);
+            (sky, clouds.unwrap())
+        };
+        let (sky, clouds) = uniforms(&LevelLayout::default());
+        assert_eq!(
+            (sky.params[0].z, sky.params[0].w),
+            (1.0, 1.0),
+            "earth reflectance, distance multiplier"
+        );
+        assert_eq!(sky.params[1].w, 2.0, "AtmoSunIntensity defaults to 2.0");
+        assert_eq!(sky.disc_right.w, 10.0, "MoonScale defaults to 10.0");
+        assert!(sky.fog_colour.truncate().abs_diff_eq(Vec3::ONE, 1e-6));
+        assert_eq!(clouds.cloud[0], Vec4::new(1.0, 0.2, -120.0, 2.0));
+        assert_eq!(clouds.cloud[1], Vec4::new(1.0, 1.0, 1.0, 2.0));
+
+        let (sky, clouds) = uniforms(&LevelLayout {
+            has_atmo_data: true,
+            has_cloud_data: true,
+            ..LevelLayout::default()
+        });
+        assert_eq!((sky.params[0].z, sky.params[0].w), (0.0, 0.0), "both read as 0");
+        assert_eq!(sky.params[1], Vec4::ZERO, "no scattering and a sun of intensity 0");
+        assert_eq!(sky.disc_right.w, 10.0, "MoonScale is tested for, and keeps its default");
+        assert!(sky.fog_colour.truncate().abs_diff_eq(Vec3::ONE, 1e-6));
+        assert_eq!(clouds.cloud[0], Vec4::ZERO);
+        assert_eq!(clouds.cloud[1], Vec4::ZERO);
+    }
+
+    #[test]
+    fn moon_rotation_turns_the_disc_about_the_way_to_the_sun() {
+        // dir = -sun = (1, 0, 0), side = Z x dir = (0, 1, 0), up = dir x side = (0, 0, 1).
+        // At MoonRotation = +PI/2, `m * FromAxisAngle(dir, +PI/2)` gives row0 = -up = (0, 0, -1), row1 = +side = (0, 1, 0).
+        let quarter_turn = |name: &str| (name == "MoonRotation").then(|| vec![std::f32::consts::FRAC_PI_2]);
+        let (rot_sky, rot_clouds) = atmosphere_uniforms(&quarter_turn, Vec3::NEG_X, true);
+        assert!(rot_sky.disc_right.truncate().abs_diff_eq(Vec3::NEG_Z, 1e-5));
+        assert!(rot_sky.disc_up.truncate().abs_diff_eq(Vec3::Y, 1e-5));
+        assert!(rot_clouds.unwrap().cloud[2].truncate().abs_diff_eq(Vec3::Y, 1e-5));
+    }
+
     #[test]
     fn room_sky_fade_preserves_ots_and_outdoor_while_fading_tactical_rooms() {
         assert_eq!(room_sky_fade_out(false, 0.0), 0.0);

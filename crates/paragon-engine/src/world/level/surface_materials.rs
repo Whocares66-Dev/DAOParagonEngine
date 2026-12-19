@@ -74,7 +74,9 @@ impl Loader<'_> {
             {
                 Vanilla::Terrain(self.terrain_material(key, object, part, lighting))
             }
-            Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(key, object)),
+            Some(object) if matches!(object.pixel_shader.as_str(), "sky.psh" | "fadesky.psh") => {
+                Vanilla::Sky(self.sky_material(key, object))
+            }
             Some(object) if matches!(object.pixel_shader.as_str(), "water0.psh" | "water0nospec.psh") => {
                 Vanilla::Water(self.water_material(key, object, lighting))
             }
@@ -82,7 +84,9 @@ impl Loader<'_> {
                 Vanilla::FlowingWater(self.flowing_water_material(key, object, lighting))
             }
             Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(key, object)),
-            Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(key, object)),
+            Some(object) if matches!(object.pixel_shader.as_str(), "clouds.psh" | "fadeclouds.psh") => {
+                Vanilla::Clouds(self.clouds_material(key, object))
+            }
             Some(object)
                 if object.pixel_shader == "distortiongeom.psh" && object.vertex_shader == "distortiongeom.vsh" =>
             {
@@ -91,9 +95,6 @@ impl Loader<'_> {
             Some(object) if object.pixel_shader == "vista3.psh" => {
                 Vanilla::Vista(self.vista_material(key, object, part))
             }
-            // FadeClouds (Clouds.mat's other semantic, which tilts the layer in its vertex shader)
-            // is not ported: not drawn.
-            Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material(key)),
             _ => Vanilla::Standard(self.standard_material(key, object.as_deref())),
         };
         PathMaterials::new(vanilla, instance)

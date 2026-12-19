@@ -7,8 +7,9 @@
 //!    fails (0x007EA853).
 //! 2. The scene it enters ([`add_effect_to_scene`], 0x0079D410): its crust target's, else its owner object's, else the
 //!    scene shown; none, and the effect is removed.
-//! 3. Its join to its owner's model ([`attach_to_owner_model`], 0x0079D690): a crust row whose model has crust hooks is
-//!    attached hook to hook at the owner's `GOB` node ([`attach_effect_object`], 0x00543BD0;
+//! 3. Its join to its owner's model ([`attach_to_owner_model`], 0x0079D690): a crust row whose model was instantiated
+//!    as a crust effect (`Object::isCrustEffect` +0x278, slot 0x80) is attached at the owner's `GOB` node
+//!    ([`attach_effect_object`], 0x00543BD0; and if it carries `crst` hooks, paired hook to hook via
 //!    [`has_same_node_counts`], 0x00562E50); any other stays a scene object of its own, its emitters bound to the
 //!    owner's physics shapes. No owner model, and the effect is removed.
 //! 4. Its place ([`follow_owner`], 0x0079D580): on an object, the owner's position and, unless the row's
@@ -84,21 +85,23 @@ impl<M> OwnerAttach<M> {
 ///
 /// `owner` is the owner's own model (slot 0x10C) where the owner is a game object the client finds, none where it is
 /// not; `given` (the crust target's model) replaces it (0x0079D6C4); with neither there is no model. `has_object` is
-/// whether the effect has its model (0x0079D6E8). A crust row (0x0079D6FB) whose effect model holds crust hooks (its
-/// slot 0x80, the model's byte +0x270, 0x0079D70C) is attached at the model's GOB; any other is bound.
+/// whether the effect has its model (0x0079D6E8). A crust row (0x0079D6FB) whose effect model was instantiated as a
+/// crust effect (`IBaseObject::IsCrustEffect`, slot 0x80 / `Object+0x278`, set by `ObjectBlueprint::InstantiateAsCrust`
+/// 0x00567F80 regardless of whether the `.mmh` contains `crst` nodes) is attached at the model's GOB; any other is
+/// bound.
 pub fn attach_to_owner_model<M>(
     owner: Option<Option<M>>,
     given: Option<M>,
     has_object: bool,
     crust_row: bool,
-    crust_hooks: bool,
+    is_crust_effect: bool,
 ) -> Option<OwnerAttach<M>> {
     let own = owner?;
     let model = given.or(own)?;
     if !has_object {
         return None;
     }
-    Some(if crust_row && crust_hooks {
+    Some(if crust_row && is_crust_effect {
         OwnerAttach::Crust(model)
     } else {
         OwnerAttach::Bound(model)

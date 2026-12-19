@@ -100,8 +100,9 @@ impl EmitterSim {
 
 /// An object placed with its emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940: the place,
 /// then `UpdateMotionFrames(1)` on every emitter, so an emitter's previous frame is the new one and no particle is born
-/// along the move; plain `SetPlace` leaves them). Sent for the object a script placed, which the level loader's placed
-/// models do at their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.
+/// along the move; plain `SetPlace` leaves them). Vanilla invokes `SetPlaceTeleport` from
+/// `AnimBase::SetPosition(const Vector4f&)` (0x00A5CDF0), `ISceneInstance::PlaceModelObject` (0x0053A510), and
+/// `VfxManager::SyncEffectToOwner` (0x0079D580), whereas script `SetPosition` uses `SetPlace` (0x00A5CD50).
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlaceTeleport(pub Entity);
 

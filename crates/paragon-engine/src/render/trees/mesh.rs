@@ -188,16 +188,20 @@ pub(super) fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     let mut corners = Vec::with_capacity(n * 4);
     let mut indices = Vec::with_capacity(n * 6);
     for i in 0..n {
-        let Some(card) = baked.cards.get(leaves.cards[i] as usize).filter(|c| c.mesh.is_none()) else {
+        let Some(card) = leaves
+            .card_table
+            .get(leaves.cards[i] as usize)
+            .filter(|c| c.mesh.is_none())
+        else {
             continue;
         };
         let centre = Vec3::from_array(leaves.centres[i]);
-        // The card's own corner-0 normal places the stand-in; each corner is lit by its own (0x0052C5B0).
+        // The card's own corner-0 normal orients the local quad; each corner is lit by its own (0x0052C5B0).
         let placed = Vec3::from_array(leaves.normals[i * 4]).normalize_or(Vec3::Z);
         let right = card_right(placed);
         let first = vertices.positions.len() as u32;
         for k in 0..4 {
-            let [_, r, u] = card.corners[k];
+            let [r, u] = card.corners[k];
             vertices.positions.push((centre + right * r + Vec3::Z * u).to_array());
             vertices.normals.push(leaves.normals[i * 4 + k]);
             vertices.uv.push(card.uv[k]);
@@ -229,7 +233,7 @@ pub(super) fn leaf_solid_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     let (mut binormals, mut frame_normals, mut centres) = (Vec::new(), Vec::new(), Vec::new());
     let mut indices = Vec::new();
     for (i, card) in leaves.cards.iter().enumerate() {
-        let Some(mesh) = baked.cards.get(*card as usize).and_then(|c| c.mesh.as_ref()) else {
+        let Some(mesh) = leaves.card_table.get(*card as usize).and_then(|c| c.mesh.as_ref()) else {
             continue;
         };
         let centre = Vec3::from_array(leaves.centres[i]);
@@ -266,30 +270,27 @@ pub(super) fn leaf_solid_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     )
 }
 
-/// The billboard as a mesh: a quad from the tree's foot, its corners' right and up in UV_1 for the
-/// shader to turn about Z to the eye.
+/// The billboard as a single camera-facing quad (4 vertices, 6 indices): its corners' `(right, up)`
+/// offsets in `UV_1` drive `dao_tree.wesl`'s view-aligned projection, while `POSITION` spans the
+/// 360-degree rotation-invariant bounding volume `[-w, w] x [-w, w] x [0, h]` for Bevy frustum culling.
 pub(super) fn billboard_mesh(billboard: &Billboard) -> Mesh {
     let (w, h) = (billboard.width * 0.5, billboard.height);
     let image = billboard.images[0];
-    // Right top, left top, left bottom, right bottom: the table's order.
+    // Right top, left top, left bottom, right bottom: the table's order (`spt_billboards0.vsh` c143..c146).
     let corners = [[w, h], [-w, h], [-w, 0.0], [w, 0.0]];
-    let mut vertices = TreeVertices::with_capacity(8);
-    let mut corner = Vec::with_capacity(8);
-    let mut indices = Vec::with_capacity(12);
-    for (right, toward) in [(Vec3::X, Vec3::NEG_Y), (Vec3::Y, Vec3::X)] {
-        let first = vertices.positions.len() as u32;
-        for (k, [x, z]) in corners.iter().enumerate() {
-            vertices.positions.push((right * *x + Vec3::Z * *z).to_array());
-            vertices.uv.push([image[k * 2], image[k * 2 + 1]]);
-            corner.push([*x, *z]);
-            vertices.normals.push(toward.to_array());
-            vertices.tangents.push(right.extend(1.0).to_array());
-        }
-        indices.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+    let bounds = [[w, w, h], [-w, w, h], [-w, -w, 0.0], [w, -w, 0.0]];
+    let mut vertices = TreeVertices::with_capacity(4);
+    let mut corner = Vec::with_capacity(4);
+    for (k, ([x, z], pos)) in corners.into_iter().zip(bounds).enumerate() {
+        vertices.positions.push(pos);
+        vertices.uv.push([image[k * 2], image[k * 2 + 1]]);
+        corner.push([x, z]);
+        vertices.normals.push(Vec3::NEG_Y.to_array());
+        vertices.tangents.push(Vec3::X.extend(1.0).to_array());
     }
-    vertices.winds.resize(8, [0.0; 4]);
-    vertices.turns.resize(8, [0.0; 4]);
+    vertices.winds.resize(4, [0.0; 4]);
+    vertices.turns.resize(4, [0.0; 4]);
     vertices
-        .mesh(indices)
+        .mesh(vec![0, 1, 2, 0, 2, 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, corner)
 }

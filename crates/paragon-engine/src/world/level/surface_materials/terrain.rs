@@ -58,14 +58,11 @@ impl Loader<'_> {
         let [tint_add] = parameter_vectors(object, "mml_vtintaddvalue");
         let [palette_dimensions] = parameter_vectors(object, "mml_vpalette_dimensions");
         let [palette_parameters] = parameter_vectors(object, "mml_vpalette_parameters");
+        let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
         let mut params = crate::render::material::terrain::DaoTerrainParams {
             lightmap_offset_scale: Vec4::from_array(place),
-            // No ambient light: the ambient (g_vLightParams[4], Terrain1.vsh's c4 added to mml_vTintAddValue) is chosen
-            // only for an object whose owner's flags hold 0x10000 (ChooseLightsOf 0x004654E0 passes it to
-            // ChooseForLevel 0x00464310, which chooses the ambient group only then), and every terrain draw of the
-            // unmodified game has it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29,
-            // 0.18) on its props alone).
-            ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
+            // Terrain1.vsh's COLOR is g_vLightParams[4] (`detail_ambient` at Low detail) + mml_vTintAddValue.
+            ambient: srgb_to_linear_rgb(tint_add.truncate() + detail_base).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             // Keep `mml_vSpecularColor` in sanitized authored space (blended and applied before
             // `srgb_to_linear_extended` in `dao_terrain.wesl`, matching DX9 Terrain1.psh).
@@ -148,12 +145,10 @@ impl Loader<'_> {
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let tint_add = parameter("mml_vtintaddvalue").and_then(vector).unwrap_or(Vec4::ZERO);
+        let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
         let mut params = crate::render::material::terrain::DaoVistaParams {
-            // g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw: the ambient group is chosen only for an
-            // object whose owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which
-            // `CreateMaterialInstance` sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat:
-            // RenderClass "Opaque, Vista"); not captured for a vista.
-            ambient: srgb_to_linear_rgb(tint_add.truncate()).extend(1.0),
+            // Vista3.vsh's COLOR is g_vLightParams[4] (`detail_ambient` at Low detail) + mml_vTintAddValue.
+            ambient: srgb_to_linear_rgb(tint_add.truncate() + detail_base).extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
                     .and_then(|v| v.trim().parse().ok())

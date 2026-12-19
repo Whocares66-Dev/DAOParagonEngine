@@ -64,7 +64,7 @@ pub(super) fn spawn_meshes(
         {
             continue;
         }
-        let Some((mut handle, _, _)) = loader.chunk_retained(&model.mesh_file, &mesh.chunk, false) else {
+        let Some((mut handle, _, _)) = loader.chunk_retained(model.mesh_file_for(i), &mesh.chunk, false) else {
             continue;
         };
         // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure
@@ -156,6 +156,13 @@ pub(super) fn spawn_meshes(
         source.attach(&mut entity, mesh_handle);
         if mesh.cut_away {
             entity.insert(crate::camera::cutoff::CutAway);
+        }
+        // A mesh its model makes hidden has its node's flag 0x400 set as it is made (0x0057D010): the flag the
+        // HideNode and ShowNode clip events set and clear, so it is held the same way and a level-of-detail switch
+        // leaves it hidden. Bevy's visibility is inherited, so the nodes under it are hidden with it, where the exe's
+        // flag is the one node's.
+        if model.default_hidden(i) {
+            entity.insert((Visibility::Hidden, crate::creature::model_lod::NodeHidden(true)));
         }
         if let Some(face_head) = face_head {
             entity.insert(face_head);

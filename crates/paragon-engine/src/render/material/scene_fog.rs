@@ -47,8 +47,9 @@ impl FogScene {
     }
 }
 
-/// A scene's fog as the level's shaders take it (mml_vFogParams): the colour with its intensity squared in w, then x
-/// one less the cap and y 1 where the scene has fog.
+/// A scene's fog as the level's shaders take it (mml_vFogParams): `colour` is RGB plus air fog intensity squared in w;
+/// `params` is x one less the cap, y 1 where air fog is active, z the live camera `SplitBlend` (`g_vCameraPosition.w`,
+/// `Renderer::ApplyCamera` 0x004597D0), and w unused.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneFogRow {
     pub colour: Vec4,
@@ -67,6 +68,18 @@ impl SceneFogRow {
             colour: colour.extend(intensity * intensity),
             params: Vec4::new(1.0 - cap, 1.0, 0.0, 0.0),
         }
+    }
+
+    /// A level scene's row: air fog as in [`Self::of`], preserving `fallback_colour` in `colour.rgb` when air fog is
+    /// off (so water fog can still read the area's `AtmoFogColor`), and carrying the live `split_blend`
+    /// (`g_vCameraPosition.w`) in `params.z`.
+    pub fn for_level(fog: Option<(Vec3, f32, f32)>, fallback_colour: Vec3, split_blend: f32) -> Self {
+        let mut row = Self::of(fog);
+        if fog.is_none() {
+            row.colour = fallback_colour.extend(0.0);
+        }
+        row.params.z = split_blend;
+        row
     }
 
     fn to_bytes(self) -> [u8; Self::BYTES] {
@@ -94,8 +107,12 @@ pub struct SceneFogs {
 impl SceneFogs {
     /// Gives `scene` its fog, and says whether its row changed: writing the fog it has already changes nothing.
     pub fn set(&mut self, scene: FogScene, fog: Option<(Vec3, f32, f32)>) -> bool {
+        self.set_row(scene, SceneFogRow::of(fog))
+    }
+
+    /// Writes a prebuilt [`SceneFogRow`] for `scene` and reports whether the row changed.
+    pub fn set_row(&mut self, scene: FogScene, row: SceneFogRow) -> bool {
         debug_assert_ne!(scene, FogScene::None, "the no-fog row is never written");
-        let row = SceneFogRow::of(fog);
         let slot = &mut self.rows[scene as usize];
         if *slot == row {
             return false;

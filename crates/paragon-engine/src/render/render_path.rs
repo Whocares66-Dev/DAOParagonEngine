@@ -87,7 +87,7 @@ pub struct AreaLook {
     pub sun_char: Option<(Vec3, Vec3)>,
     /// Colour, intensity (per metre) and cap.
     pub fog: Option<(Vec3, f32, f32)>,
-    /// `AtmoFogTacticalMultiplier`: scales fog intensity in tactical view (`SplitBlend` 0..1).
+    /// `AtmoFogTacticalMultiplier`: scales fog intensity in tactical view (`SceneCutoff` / `RoofFade`, `1.0` normal to `0.0` tactical; defaults to `0.2` per `AtmosphereSky::SetDefaults`).
     pub fog_tactical_multiplier: Option<f32>,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<DaoSkyParams>,
@@ -120,6 +120,10 @@ pub struct SetFogOverride(pub Option<FogRecord>);
 #[derive(Resource, Default, Debug)]
 pub struct FogOverride(pub Option<FogRecord>);
 
+/// The fog's tactical multiplier where the area's look gives none: what `AtmosphereSky::SetDefaults` (0x0055C910)
+/// leaves in `fogTacticalMultiplier`.
+const DEFAULT_FOG_TACTICAL_MULTIPLIER: f32 = 0.2;
+
 impl AreaLook {
     /// A sky and a usable environmental sun. Enclosed terrain can light figures independently.
     pub(crate) fn outdoor_sun(&self) -> Option<(Vec3, Vec3)> {
@@ -144,24 +148,23 @@ impl AreaLook {
         over.0.map(|f| (f.colour, f.intensity, f.cap)).or(self.fog)
     }
 
-    /// The fog in force scaled by `AtmoFogTacticalMultiplier` for the camera's tactical blend (`0` close to `1` tactical).
-    pub fn fog_for_blend(&self, over: &FogOverride, split_blend: f32) -> Option<(Vec3, f32, f32)> {
+    /// The fog in force scaled by `AtmoFogTacticalMultiplier` for the camera's roof-fade cutoff
+    /// (`SceneCutoff`, `camera->GetFloat13C()`: `1.0` below cutoff to `0.0` in overhead tactical view),
+    /// matching `AtmosphereSky::Recompute` (0x0055BFA0): `min_fog = mult * intensity; fog = blend * (intensity - min_fog) + min_fog`.
+    ///
+    /// An override's intensity is the multiplier's share alone, whatever the camera's blend: `ISceneInstance::UpdateSky`
+    /// (0x00538FA0) writes the record's colour, intensity, cap and zenith over the block and recomputes it with a blend
+    /// of 0 (`atmosphere->Recompute(owner, 0.0f, ..)`), so the fog is `min_fog`; the record gives no multiplier, and
+    /// the block's own stands.
+    pub fn fog_for_blend(&self, over: &FogOverride, fog_blend: f32) -> Option<(Vec3, f32, f32)> {
+        let mult = self.fog_tactical_multiplier.unwrap_or(DEFAULT_FOG_TACTICAL_MULTIPLIER);
         if let Some(f) = over.0 {
-            return Some((f.colour, f.intensity, f.cap));
+            return Some((f.colour, mult * f.intensity, f.cap));
         }
         let (colour, intensity, cap) = self.fog?;
-        let scale = self.tactical_fog_scale(split_blend);
-        Some((colour, intensity * scale, cap))
-    }
-
-    fn tactical_fog_scale(&self, split_blend: f32) -> f32 {
-        let Some(mult) = self.fog_tactical_multiplier else {
-            return 1.0;
-        };
-        if (mult - 1.0).abs() <= f32::EPSILON {
-            return 1.0;
-        }
-        1.0 + (mult - 1.0) * split_blend.clamp(0.0, 1.0)
+        let min_fog = mult * intensity;
+        let scaled = fog_blend.clamp(0.0, 1.0) * (intensity - min_fog) + min_fog;
+        Some((colour, scaled, cap))
     }
 }
 
@@ -203,13 +206,23 @@ fn script_atmosphere(
     *look = crate::world::level::lights::area_look_live(level, sets);
     if let Some(sky) = look.sky {
         for (_, m) in skies.iter_mut() {
+            let fade_sky = m.params.disc_toward.w;
+            let room_fade = m.params.params[4].y;
+            let horizon_clip = m.params.fog.y;
             m.params = sky;
+            m.params.disc_toward.w = fade_sky;
+            m.params.params[4].y = room_fade;
+            m.params.fog.y = horizon_clip;
         }
     }
     if let Some(made) = look.clouds {
         for (_, m) in clouds.iter_mut() {
-            // The material's own opacity multiplier (its object's mml_fOpacityMultiplier) stays.
+            // The material's own opacity multiplier (x) and FadeClouds flag (y) stay.
+            let room_fade = m.params.sky.params[4].y;
+            let horizon_clip = m.params.sky.fog.y;
             m.params.sky = made.sky;
+            m.params.sky.params[4].y = room_fade;
+            m.params.sky.fog.y = horizon_clip;
             m.params.cloud = made.cloud;
         }
     }
@@ -253,13 +266,15 @@ fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
     look: Res<AreaLook>,
+    cutoff: Option<Res<crate::camera::cutoff::SceneCutoff>>,
     split_blend: Option<Res<crate::camera::projection::SplitBlend>>,
     mut redraw: ResMut<SkyRedraw>,
     mut fogs: ResMut<crate::render::material::scene_fog::SceneFogs>,
     mut skies: ResMut<Assets<DaoSky>>,
     mut clouds: ResMut<Assets<DaoClouds>>,
 ) {
-    let blend = split_blend.map_or(0.0, |b| b.0);
+    let fog_blend = cutoff.map_or(1.0, |c| c.0);
+    let split = split_blend.map_or(0.0, |b| b.0);
     // A new area's look matters only while an override stands (the sky dome is made with the area's own otherwise).
     let mut changed = look.is_changed() && over.0.is_some();
     // A script changed the area's live atmosphere: the fog in force is written whether or not an override stands.
@@ -273,12 +288,14 @@ fn update_sky(
             changed = true;
         }
     }
-    let fog = look.fog_for_blend(&over, blend);
+    let fog = look.fog_for_blend(&over, fog_blend);
+    let fallback_colour = over.0.map_or(look.water_sky.fog_colour.truncate(), |f| f.colour);
+    let row = crate::render::material::scene_fog::SceneFogRow::for_level(fog, fallback_colour, split);
     // The scene's row, marked changed only where it changes: no work in a still atmosphere, and no material handles
     // are dirtied on animated skies or tactical camera zoom.
     if fogs
         .bypass_change_detection()
-        .set(crate::render::material::scene_fog::FogScene::Level, fog)
+        .set_row(crate::render::material::scene_fog::FogScene::Level, row)
     {
         fogs.set_changed();
     }
@@ -663,6 +680,43 @@ mod tests {
         assert_eq!(look.fog_now(&FogOverride(None)), area);
     }
 
+    /// While a fog override stands, the fog drawn shall be the record's colour and cap with its intensity times the
+    /// area's `fogTacticalMultiplier`, whatever the camera's cutoff blend: `ISceneInstance::UpdateSky` (0x00538FA0)
+    /// recomputes the overridden block with a blend of 0, and `AtmosphereSky::Recompute` (0x0055BFA0) then gives
+    /// `fogTacticalMultiplier * fogIntensity`. An area that gives no multiplier takes `SetDefaults`' 0.2.
+    #[test]
+    fn a_fog_override_is_drawn_at_the_tactical_multipliers_share_at_every_blend() {
+        let over = FogOverride(Some(record()));
+        let look = AreaLook {
+            fog: Some((Vec3::X, AREA_INTENSITY, AREA_CAP)),
+            fog_tactical_multiplier: Some(0.5),
+            ..Default::default()
+        };
+        for blend in [0.0, 0.4, 1.0] {
+            assert_eq!(
+                look.fog_for_blend(&over, blend),
+                Some((Vec3::Y, 0.5 * RECORD_INTENSITY, RECORD_CAP)),
+                "blend {blend}"
+            );
+        }
+        // The area's own fog still follows the blend: the multiplier's share at 0, whole at 1.
+        let none = FogOverride(None);
+        assert_eq!(
+            look.fog_for_blend(&none, 0.0),
+            Some((Vec3::X, 0.5 * AREA_INTENSITY, AREA_CAP))
+        );
+        assert_eq!(
+            look.fog_for_blend(&none, 1.0),
+            Some((Vec3::X, AREA_INTENSITY, AREA_CAP))
+        );
+        // An area with no fog of its own and no multiplier: the override alone, at the default multiplier.
+        let bare = AreaLook::default();
+        assert_eq!(
+            bare.fog_for_blend(&over, 1.0),
+            Some((Vec3::Y, DEFAULT_FOG_TACTICAL_MULTIPLIER * RECORD_INTENSITY, RECORD_CAP))
+        );
+    }
+
     /// An app with the area's fog and the atmosphere's override as the render path keeps them, no device: the scenes'
     /// fog and the sky domes `update_sky` writes to are plain resources.
     fn atmosphere() -> App {
@@ -817,6 +871,7 @@ mod tests {
     /// [`UpdateSky` 0x00538FA0 applies the live atmosphere every frame; `Graphics::SetFogOverride` 0x005389B0]
     #[test]
     fn the_fog_in_force_is_the_level_scenes_row_written_only_on_a_change() {
+        use crate::camera::cutoff::SceneCutoff;
         use crate::camera::projection::SplitBlend;
         use crate::render::material::scene_fog::{SceneFogRow, SceneFogs};
         #[derive(Resource, Default)]
@@ -830,6 +885,7 @@ mod tests {
                 }
             });
         app.world_mut().resource_mut::<AreaLook>().fog_tactical_multiplier = Some(0.5);
+        app.insert_resource(SceneCutoff(1.0));
         app.insert_resource(SplitBlend(0.0));
         app.update();
         assert_eq!(level_row(&app), SceneFogRow::of(fog_in_force(&app)));
@@ -841,13 +897,14 @@ mod tests {
             1,
             "a still atmosphere leaves the row as it is"
         );
-        // Tactical zoom scales fog intensity directly into the shared scene row.
-        app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
+        // Tactical roof-cutoff (`SceneCutoff` 1.0 -> 0.0) scales fog intensity; `SplitBlend` writes `params.z`.
+        app.world_mut().resource_mut::<SceneCutoff>().0 = 0.0;
+        app.world_mut().resource_mut::<SplitBlend>().0 = 0.75;
         app.update();
         assert_eq!(app.world().resource::<Changes>().0, 2);
         assert_eq!(
             level_row(&app),
-            SceneFogRow::of(Some((Vec3::X, AREA_INTENSITY * 0.5, AREA_CAP)))
+            SceneFogRow::for_level(Some((Vec3::X, AREA_INTENSITY * 0.5, AREA_CAP)), Vec3::ZERO, 0.75)
         );
         app.update();
         assert_eq!(
@@ -855,6 +912,7 @@ mod tests {
             2,
             "holding tactical zoom leaves the row unchanged"
         );
+        app.world_mut().resource_mut::<SceneCutoff>().0 = 1.0;
         app.world_mut().resource_mut::<SplitBlend>().0 = 0.0;
         app.update();
         assert_eq!(app.world().resource::<Changes>().0, 3);
@@ -864,9 +922,10 @@ mod tests {
         );
         ask(&mut app, Some(record()));
         assert_eq!(app.world().resource::<Changes>().0, 4);
+        // The override is recomputed with a blend of 0: its intensity by the area's multiplier (0.5 here).
         assert_eq!(
             level_row(&app),
-            SceneFogRow::of(Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)))
+            SceneFogRow::of(Some((Vec3::Y, RECORD_INTENSITY * 0.5, RECORD_CAP)))
         );
         ask(&mut app, None);
         assert_eq!(app.world().resource::<Changes>().0, 5);
@@ -889,6 +948,7 @@ mod tests {
     /// row and emit zero `AssetEvent::Modified` events across every world and VFX material store (#597).
     #[test]
     fn animated_fog_and_tactical_zoom_dirty_no_level_materials() {
+        use crate::camera::cutoff::SceneCutoff;
         use crate::camera::projection::SplitBlend;
         use crate::render::material::effects::{DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams};
         use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
@@ -914,6 +974,7 @@ mod tests {
                 fog_tactical_multiplier: Some(0.5),
                 ..Default::default()
             })
+            .insert_resource(SceneCutoff(1.0))
             .insert_resource(SplitBlend(0.0))
             .init_resource::<FogOverride>()
             .init_resource::<SkyRedraw>()
@@ -1066,12 +1127,13 @@ mod tests {
         // Simulate an animated lightning tick + tactical zoom shift.
         app.world_mut().resource_mut::<AreaLook>().fog = Some((Vec3::Z, AREA_INTENSITY * 1.5, AREA_CAP));
         app.world_mut().resource_mut::<SkyRedraw>().0 = true;
+        app.world_mut().resource_mut::<SceneCutoff>().0 = 0.0;
         app.world_mut().resource_mut::<SplitBlend>().0 = 1.0;
         app.update();
 
         assert_eq!(
             level_row(&app),
-            SceneFogRow::of(Some((Vec3::Z, AREA_INTENSITY * 1.5 * 0.5, AREA_CAP)))
+            SceneFogRow::for_level(Some((Vec3::Z, AREA_INTENSITY * 1.5 * 0.5, AREA_CAP)), Vec3::ZERO, 1.0)
         );
         macro_rules! assert_no_modified {
             ($($ty:ty),+) => {

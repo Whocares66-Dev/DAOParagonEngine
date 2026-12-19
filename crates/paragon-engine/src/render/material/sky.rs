@@ -34,6 +34,12 @@ pub const SKY_SCALE: f32 = 2000.0;
 /// olive nearly to the top. Corrected 2026-10-20: the engine hands the shader radians (0.6946 in
 /// elgara-agent's captures of the Fade's sky and clouds draws; dev/SKY.md; the shader's own
 /// threshold, 0.0015708, is in radians), and the olive was the missing clouds.
+///
+/// `value` gives a field as the area's live block holds it after the load
+/// ([`LevelLayout::atmosphere`](paragon_assets::LevelLayout::atmosphere): the file's floats, or the 0 the load reads
+/// for a float a present AtmoData lacks, `IAreaLayout::ReadAtmosphere` 0x005D00B0) with a script's sets over it, and
+/// none for a field the load did not write: an absent AtmoData's, or one the load tests for first. Each default here
+/// is what the block holds then, `AtmosphereSky::SetDefaults(0)`'s (0x0055C910).
 pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSkyParams {
     let one = |name: &str, default: f32| value(name).and_then(|v| v.first().copied()).unwrap_or(default);
     let three = |name: &str, default: Vec3| {
@@ -41,10 +47,11 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
             .filter(|v| v.len() >= 3)
             .map_or(default, |v| Vec3::new(v[0], v[1], v[2]))
     };
-    let sun_colour = three("AtmoSunColor", Vec3::ONE) * one("AtmoSunIntensity", 1.0);
+    let sun_colour = three("AtmoSunColor", Vec3::ONE) * one("AtmoSunIntensity", 2.0);
     let turbidity = one("AtmoTurbidity", 1.0);
-    // The file lacks AtmoHG in the Fade: elgara-agent's captures of its sky and clouds draws read
-    // c0 = (1.25, -1, ...), a g of -0.5, which is the default taken where it is missing.
+    // No layout gives AtmoHG: `ReadAtmosphere` reads no such field, so `phaseEccentricity` stays `SetDefaults`'s -0.5
+    // (elgara-agent's captures of the Fade's sky and clouds draws read c0 = (1.25, -1, ...), a g of -0.5) until a
+    // script's `SetAtmosphere` id 10 writes it.
     let g = one("AtmoHG", -0.5);
     let rayleigh = Vec3::new(6.95e-6, 1.18e-5, 2.44e-5) * one("AtmoRayleighMultiplier", 1.0);
     let inverse_wavelength = Vec3::new(1_538_461.5, 1_754_386.0, 2_105_263.2);
@@ -73,9 +80,9 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
     let up = toward.cross(right);
     let angle = one("MoonRotation", 0.0);
     let (s, co) = angle.sin_cos();
-    let (right, up) = (right * co + up * s, up * co - right * s);
-    let scale = one("MoonScale", 1.0).max(1e-3);
-    let fog_colour = three("AtmoFogColor", Vec3::ZERO);
+    let (right, up) = (right * co - up * s, up * co + right * s);
+    let scale = one("MoonScale", 10.0).max(1e-3);
+    let fog_colour = three("AtmoFogColor", Vec3::ONE);
     DaoSkyParams {
         params,
         disc_right: right.extend(scale),
@@ -135,31 +142,35 @@ impl Material for DaoSky {
 pub struct DaoCloudsParams {
     /// The area's sky as the sky dome has it (the scattering, the sun's way, the fog).
     pub sky: DaoSkyParams,
-    /// mml_vCloudParams[0..2]: (density, sharpness, depth, range 1) and (colour, range 2).
-    pub cloud: [Vec4; 2],
-    /// x mml_fOpacityMultiplier.
+    /// mml_vCloudParams[0..3]: (density, sharpness, depth, range 1), (colour, range 2), and
+    /// `atmosphere->v160` (rotated celestial disc up axis used by `FadeClouds.vsh`).
+    pub cloud: [Vec4; 3],
+    /// x mml_fOpacityMultiplier, y 1.0 for `FadeClouds` / 0.0 for `Clouds`.
     pub opacity: Vec4,
 }
 
 /// The clouds' constants from a level's clouds (its .arl's CloudData, as dao/core/Sky.h names the
-/// values), as the engine hands them to the shader (DAOLib dev/SKY.md: cloud[0] = (density,
-/// sharpness, depth, range multiplier 1), cloud[1] = (colour, range multiplier 2); checked
-/// against a capture of the Fade's draw, 2026-10-19). A field the file lacks is 0.
+/// values), with `AtmosphereSky::Recompute` (0x0055BFA0) for `cloud[2]` (`v160`). `value` is [`sky_params`]'s: none
+/// for every cloud value only where the layout has no CloudData, and the defaults here are then
+/// `AtmosphereSky::SetDefaults(0)`'s (0x0055C910); a present CloudData's missing value comes as the 0 the load reads
+/// (`IAreaLayout::ReadAtmosphere` 0x005D00B0).
 pub fn clouds_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sky: DaoSkyParams) -> DaoCloudsParams {
-    let one = |name: &str| value(name).and_then(|v| v.first().copied()).unwrap_or(0.0);
+    let one = |name: &str, default: f32| value(name).and_then(|v| v.first().copied()).unwrap_or(default);
     let colour = value("CloudColor")
         .filter(|v| v.len() >= 3)
-        .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2]));
+        .map_or(Vec3::ONE, |v| Vec3::new(v[0], v[1], v[2]));
+    let tilt_axis = sky.disc_up.truncate().normalize_or(Vec3::Y).extend(1.0);
     DaoCloudsParams {
         sky,
         cloud: [
             Vec4::new(
-                one("CloudDensity"),
-                one("CloudSharpness"),
-                one("CloudDepth"),
-                one("CloudRangeMultiplier1"),
+                one("CloudDensity", 1.0),
+                one("CloudSharpness", 0.2),
+                one("CloudDepth", -120.0),
+                one("CloudRangeMultiplier1", 2.0),
             ),
-            colour.extend(one("CloudRangeMultiplier2")),
+            colour.extend(one("CloudRangeMultiplier2", 2.0)),
+            tilt_axis,
         ],
         opacity: Vec4::new(1.0, 0.0, 0.0, 0.0),
     }
@@ -193,6 +204,10 @@ pub struct DaoClouds {
 draw_state!(DaoClouds);
 
 impl Material for DaoClouds {
+    fn vertex_shader() -> ShaderRef {
+        Self::fragment_shader()
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon_engine/render/shaders/dao_clouds.wesl".into()
     }

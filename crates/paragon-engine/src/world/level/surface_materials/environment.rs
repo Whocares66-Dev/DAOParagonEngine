@@ -24,7 +24,7 @@ impl Loader<'_> {
         let normal = object
             .texture("mml_tdistortion")
             .and_then(|name| self.object_image(object, "mml_tdistortion", name))
-            .unwrap_or_else(|| self.defaults.missing.clone());
+            .unwrap_or_else(|| self.defaults.gray50.clone());
         let modifiers = object
             .texture("mml_tdistortionmodifiers")
             .and_then(|name| self.object_image(object, "mml_tdistortionmodifiers", name))
@@ -67,7 +67,8 @@ impl Loader<'_> {
             // Sky.mat's CelestialBody default is DefaultMoon (defaultmoon.dds, textures.erf).
             .or_else(|| self.object_image(object, "celestialbody", "defaultmoon"))
             .unwrap_or_else(|| self.defaults.black.clone());
-        let params = self.look.sky.unwrap_or_default();
+        let mut params = self.look.sky.unwrap_or_default();
+        params.disc_toward.w = f32::from(object.pixel_shader == "fadesky.psh");
         // Both Sky.mat and Clouds.mat live in `SkyDome` at the camera's origin; step the sky 1m earlier so the opaque
         // sky pass always draws beneath the alpha-blended clouds (and before every other transparent object).
         let order = object.orders.base - 1.0;
@@ -107,6 +108,7 @@ impl Loader<'_> {
             .unwrap_or(1.0);
         let mut params = self.look.clouds.unwrap_or_default();
         params.opacity.x = opacity;
+        params.opacity.y = f32::from(object.pixel_shader == "fadeclouds.psh");
         let order = object.orders.base;
         let state = object.draw;
         let handle = self.clouds.add(crate::render::material::sky::DaoClouds {

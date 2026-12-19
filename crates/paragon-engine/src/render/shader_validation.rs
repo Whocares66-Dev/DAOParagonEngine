@@ -25,6 +25,43 @@ struct VertexOutput {
     @location(6) @interpolate(flat) instance_index: u32,
 };"#;
 
+/// The fields Paragon's shaders read of Bevy's `mesh_view_types.wesl` (the types of `mesh_view_bindings`' `lights`
+/// and `clustered_lights`), under Bevy's own names; every linking test registers it at `MESH_VIEW_TYPES_PATH`.
+pub(super) const MESH_VIEW_TYPES: &str = r#"struct DirectionalCascade {
+    clip_from_world: mat4x4<f32>,
+    texel_size: f32,
+    far_bound: f32,
+};
+struct DirectionalLight {
+    cascades: array<DirectionalCascade, 4>,
+    direction_to_light: vec3<f32>,
+    flags: u32,
+    num_cascades: u32,
+    cascades_overlap_proportion: f32,
+    depth_texture_base_index: u32,
+};
+struct ClusteredLight {
+    light_custom_data: vec4<f32>,
+    color_inverse_square_range: vec4<f32>,
+    position_radius: vec4<f32>,
+    flags: u32,
+    shadow_depth_bias: f32,
+    shadow_normal_bias: f32,
+    spot_light_tan_angle: f32,
+    soft_shadow_size: f32,
+    shadow_map_near_z: f32,
+    decal_index: u32,
+    range: f32,
+};
+struct ClusteredLights {
+    data: array<ClusteredLight>,
+};
+struct Lights {
+    directional_lights: array<DirectionalLight, 1>,
+    n_directional_lights: u32,
+};"#;
+pub(super) const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.wesl";
+
 fn files_with_extensions(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
@@ -174,42 +211,11 @@ impl LinkedShaderCache {
 };
 @group(2) @binding(0) var<storage> mesh: array<Mesh>;"#,
             ),
+            (MESH_VIEW_TYPES_PATH, MESH_VIEW_TYPES),
             (
                 "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
                 r#"import bevy_render::{view::View, globals::Globals};
-struct DirectionalCascade {
-    clip_from_world: mat4x4<f32>,
-    texel_size: f32,
-    far_bound: f32,
-};
-struct DirectionalLight {
-    cascades: array<DirectionalCascade, 4>,
-    direction_to_light: vec3<f32>,
-    flags: u32,
-    num_cascades: u32,
-    cascades_overlap_proportion: f32,
-    depth_texture_base_index: u32,
-};
-struct ClusteredLight {
-    light_custom_data: vec4<f32>,
-    color_inverse_square_range: vec4<f32>,
-    position_radius: vec4<f32>,
-    flags: u32,
-    shadow_depth_bias: f32,
-    shadow_normal_bias: f32,
-    spot_light_tan_angle: f32,
-    soft_shadow_size: f32,
-    shadow_map_near_z: f32,
-    decal_index: u32,
-    range: f32,
-};
-struct ClusteredLights {
-    data: array<ClusteredLight>,
-};
-struct Lights {
-    directional_lights: array<DirectionalLight, 1>,
-    n_directional_lights: u32,
-};
+import bevy_pbr::render::mesh_view_types::{ClusteredLights, Lights};
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(2) var point_shadow_textures: texture_depth_cube_array;
@@ -604,7 +610,7 @@ fn environment_sky_and_water_shaders_link_and_validate() {
             let mut defs = vec![mat_group.clone()];
             defs.extend(extra);
             let wgsl = harness.link(id, &defs, name);
-            validate_and_lower(name, &wgsl);
+            validate_and_lower_with_msl(name, &wgsl, msl_2_1_options());
         }
     }
 
@@ -1168,4 +1174,45 @@ fn water_refraction_stays_inside_viewport() {
             .replace("view.viewport", "viewport"),
         );
     }
+}
+
+#[test]
+fn vanilla_shader_parity_contracts_hold() {
+    let character = include_str!("shaders/dao_character.wesl");
+    assert!(character.contains("let skin_spec = mix(vec3<f32>(1.0), mat_tint_mask()[9].rgb, tint_sample.a);"));
+    assert!(character.contains("if (!sun_shadow_replaces_baked())"));
+    assert!(character.contains("let split_blend = load_scene_fog(mat_fog_scene().x).params.z;"));
+    assert!(character.contains("if (!cloth)"));
+    assert!(character.contains("select(in.uv, in.uv * 0.5, face)"));
+    assert!(character.contains("remote(colour, n, v, in.uv * 0.5)"));
+    assert!(
+        character.contains("remote(iec_to_working_linear(decal.rgb), geometric, v, in.uv) * probe_ambient(geometric)")
+    );
+
+    let static_s = include_str!("shaders/dao_static.wesl");
+    assert!(static_s.contains("let replace_outdoor = outdoor_sun && replaces_baked;"));
+    assert!(static_s.contains("let samples_shadow = has_shadow_dir && (replaces_baked || variant != 5u);"));
+    assert!(static_s.contains("if (!replaces_baked && (variant == 4u || variant == 6u))"));
+    assert!(static_s.contains("let split_blend = load_scene_fog(slot, material.fog_scene.x).params.z;"));
+    assert!(static_s.contains("let rim_linear = srgb_to_linear_extended(vec3<f32>(rim)).x;"));
+
+    let terrain = include_str!("shaders/dao_terrain.wesl");
+    assert!(terrain.contains("let replaces_baked = sun_shadow_replaces_baked();"));
+    assert!(terrain.contains("let split_blend = scene_fog[material.fog_scene.x].params.z;"));
+    assert!(terrain.contains("sun_diffuse_shadow = char_shadow * lightmap_raw.a * lightmap_raw.a;"));
+
+    for water in [
+        include_str!("shaders/dao_water.wesl"),
+        include_str!("shaders/dao_flowing_water.wesl"),
+    ] {
+        assert!(water.contains("material.sun_direction.w > 0.0 && sun_shadow_replaces_baked()"));
+        assert!(water.contains("material.water_fog.x > 0.0 && material.fog_scene.x != 0u"));
+    }
+
+    let sky = include_str!("shaders/dao_sky.wesl");
+    assert!(sky.contains("let fade_sky = material.disc_toward.w > 0.5;"));
+
+    let clouds = include_str!("shaders/dao_clouds.wesl");
+    assert!(clouds.contains("let fade_clouds = material.opacity.y > 0.5;"));
+    assert!(clouds.contains("fn vertex(input: Vertex) -> VertexOutput"));
 }

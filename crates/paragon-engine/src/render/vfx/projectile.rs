@@ -62,25 +62,30 @@ impl Landed {
     }
 }
 
-/// m2da_base's Projectiles, prj_base.
-const PROJECTILES: i32 = 1006;
+/// m2da_base's Projectiles (`PRJ_`, worksheet 4, matching `ProjectileEntry::Load` 0x007E68C0).
+const PROJECTILES: i32 = paragon_core::tables::prj_base::ID;
 
 /// The fade a projectile's removal ends with (AlphaFade's 0.75 s, 0x00B23A50).
 const ALPHA_FADE: f32 = 0.75;
-
-/// The longest frame the world timer steps (`EC::WorldTimer::Update` 0x00A358F0), which the projectiles' update is
-/// given.
-const WORLD_STEP_MAX: f32 = crate::frame::WORLD_FRAME_MAX_SECONDS as f32;
 
 /// Each arrived projectile's stay, removal and fade; deleted at the end, its effect with it.
 pub(crate) fn land_projectiles(
     mut commands: Commands,
     time: Res<Time>,
+    clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     mut landed: Query<(Entity, &mut Landed)>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     mut owned: Local<Vec<(Entity, usize, Entity)>>,
 ) {
-    let step = time.delta_secs().min(WORLD_STEP_MAX);
+    if mode.as_deref().is_some_and(|m| !m.runs_world())
+        || clock
+            .as_deref()
+            .is_some_and(paragon_core::world::state::timer::WorldClock::world_clocks_stopped)
+    {
+        return;
+    }
+    let step = time.delta_secs();
     owned.clear();
     if landed.iter().any(|(_, l)| l.updates_effects_at(l.t + step)) {
         // Scan effects once, then visit each projectile's effects in their original query order.
@@ -152,7 +157,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use std::time::Duration;
 
-    /// A frame's step that adds up exactly in binary, under [`WORLD_STEP_MAX`].
+    /// A frame's step that adds up exactly in binary.
     const STEP: f32 = 1.0 / 16.0;
 
     /// `count` frames of `seconds` of the world's clock through [`land_projectiles`]; a paused world's frame is 0.
@@ -375,5 +380,42 @@ mod tests {
         run(&mut ecs, STEP, 1);
         assert!(ecs.get_entity(arrow).is_err());
         assert_eq!(opacity(&ecs, effect), 0.0);
+    }
+
+    /// `ClientAIMaster::Update` (0x0064A2D0) skips `CProjectileManager::Update` when `worldClocksStopped` is set or
+    /// the current game mode does not run the world, and steps by the full scaled `WorldTimer` delta without re-clamping
+    /// to 0.1 s after `timeScale`.
+    #[test]
+    fn land_projectiles_respects_runs_world_world_clocks_stopped_and_scaled_steps() {
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::GameMode;
+        use paragon_core::world::state::timer::WorldClock;
+
+        let mut ecs = world();
+        let mut clock = WorldClock::default();
+        clock.set_held(true);
+        let mut controller = GameModeController::default();
+        controller.set_mode_for_test(GameMode::Explore);
+        ecs.insert_resource(clock);
+        ecs.insert_resource(controller);
+
+        let arrow = arrived(&mut ecs, 0.5);
+        // Cutscene hold (`world_clocks_stopped() == true`) freezes landed timers even when `Time` advances.
+        run(&mut ecs, 0.25, 4);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 0.0);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().ceasing, None);
+
+        // Non-world mode (`PartyPicker`) also freezes landed timers even when clocks are running.
+        ecs.resource_mut::<WorldClock>().set_held(false);
+        ecs.resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::PartyPicker);
+        run(&mut ecs, 0.25, 4);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 0.0);
+
+        // Running world applies scaled steps > 0.1 s without truncating back down to 0.1 s.
+        ecs.resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        run(&mut ecs, 0.25, 1);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 0.25);
     }
 }

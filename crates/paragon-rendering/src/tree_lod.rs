@@ -135,9 +135,10 @@ pub fn wind_offset(seconds: u32) -> u32 {
 
 /// The billboards' light-versus-camera weight, g_vLightDiffuse.w (`UpdateShaderConstants` 0x00530DB0,
 /// 0x00530FE1..0x00531077): (1 - (L.x D.x + L.y D.y)) / 2, L the trees' light direction toward the sun and D the
-/// camera's direction, both in the game's axes, only x and y used and neither normalised. 0 looking along the
-/// horizontal pull toward the sun, 1 looking away. INFERRED (#169): that D is the camera's forward direction (the
-/// library's `GetCamera(position, direction)`). The game's L follows the shadow light while the shadow maps update
+/// camera's backward direction (`view.row2 == -camera.forward`, passed by `SetCameraAndLodFactor` 0x0052E8F0 into
+/// `CSpeedTreeRT::SetCamera` and read back by `CSpeedTreeRT::GetCamera`), both in the game's axes, only x and y used
+/// and neither normalised. 0 when `camera_back` aligns with `toward_sun` (looking away from the sun, frontlit), 1 when
+/// looking toward the sun (backlit). The game's L follows the shadow light while the shadow maps update
 /// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets. Rounded as the
 /// exe rounds it: each product and sum to 24 bits, the renderer's x87 precision since `CreateDevice` (0x00865D67, no
 /// FPU_PRESERVE): L.y D.y + L.x D.x + 0 (0x00531053), plus 1, times [`BILLBOARD_WEIGHT_HALF`], taken from 1
@@ -147,14 +148,14 @@ pub fn wind_offset(seconds: u32) -> u32 {
 /// `leaf_scalars`; `UpdateAlphaMultiplier` (0x00531231) is [`cut_alpha`]; the light's direction and colour (0x00530DC1)
 /// are set once per material from the area's sun. Left: the eye's azimuth (0x00530F8D..0x00530FDB), which
 /// dao_tree.wesl's `eye_angles` works out and uses only by its sine and cosine, so the wrap into [0, 2 pi) changes
-/// nothing; the irradiance constants (`GetShaderMatrices` 0x00530DE8), there being no light probe for trees; and the
-/// constants made of SpeedTreeRT.DLL's data that the baker does not write and dao_tree.wesl's material has no field
-/// for: each part's diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and
-/// diffuse colours (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), the leaf lighting adjustment (0x00531238) and the
-/// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
-/// takes.
-pub fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
-    1.0 - (toward_sun.y * forward.y + toward_sun.x * forward.x + 1.0) * BILLBOARD_WEIGHT_HALF
+/// nothing; the irradiance constants (`GetShaderMatrices` 0x00530DE8), there being no light probe for trees; the
+/// billboards' normals, binormals and tangents (0x00531087..0x0053122B), which `speedtreert.dll` sets identically on
+/// all four corners to the flat camera-facing basis `dao_tree.wesl` builds directly; and the constants made of
+/// SpeedTreeRT.DLL's data that the baker does not write and dao_tree.wesl's material has no field for: each part's
+/// diffuse scale (0x00530DF9..0x00530F4B, 0x00531307..0x00531364), the material ambient and diffuse colours
+/// (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), and the leaf lighting adjustment (0x00531238).
+pub fn billboard_weight(toward_sun: Vec3, camera_back: Vec3) -> f32 {
+    1.0 - (toward_sun.y * camera_back.y + toward_sun.x * camera_back.x + 1.0) * BILLBOARD_WEIGHT_HALF
 }
 
 /// The double 0.5 at 0x00AE70F8 `UpdateShaderConstants` (0x00531069) halves the billboards' 1 + L.D by.
@@ -467,7 +468,7 @@ mod tests {
             (Vec3::new(0.6, 0.0, 0.8), x(1.0), 1.0 - 0.8),
             // Both long: 2 x 2 = 4, 1 - 2.5.
             (x(2.0), x(2.0), -1.5),
-            // Looking along the light's horizontal pull: 0, against it: 1, across: a half.
+            // Camera back aligned with toward_sun (looking away from sun, frontlit): 0; opposite (backlit): 1; across: 0.5.
             (x(1.0), x(1.0), 0.0),
             (x(1.0), x(-1.0), 1.0),
             (x(1.0), Vec3::Y, 0.5),

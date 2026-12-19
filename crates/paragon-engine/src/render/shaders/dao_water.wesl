@@ -18,8 +18,8 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_to_working_linear, srgb_to_linear_extended};
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, SceneFog, iec_linear_to_srgb, linear_to_srgb_extended, linear_to_authored_signed, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
 import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
@@ -89,17 +89,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let scatter = (c15.xyz * (0.5 * theta * theta + 2.0) + c14.xyz / hg) / max(beta, vec3<f32>(1e-12));
     let body = (vec3<f32>(1.0) - extinction) * scatter * vec3<f32>(c13.w, c14.w, c15.w);
     // COLOR0: the mesh's own (rgb the water's tint, w a per-vertex shore and depth value).
+    // Keep body & reflection lighting in authored DX9 gamma space before decoding once to working linear HDR.
     var vertex_colour = material.vertex_colour;
     @if(VERTEX_COLORS)
     vertex_colour = in.color;
-    let v1 = vec4<f32>(srgb_to_linear_extended(body * vertex_colour.rgb), vertex_colour.w);
+    let body_authored = body * vertex_colour.rgb;
 
     // The normal: the three copies weighted about (0, 0, 3), normalised, and flattened by sqrt(alpha).
     var sum = material.psh[0].x * unpack(uv0) + vec3<f32>(0.0, 0.0, 1.0);
     sum += material.psh[0].y * unpack(uv1);
     sum += material.psh[0].z * unpack(uv2);
     let flat_mix = normalize(sum + vec3<f32>(0.0, 0.0, 2.0)) - vec3<f32>(0.0, 0.0, 1.0);
-    let alpha_in = max(v1.w, 0.0);
+    let alpha_in = max(vertex_colour.w, 0.0);
     let n = normalize(sqrt(alpha_in) * flat_mix + vec3<f32>(0.0, 0.0, 1.0));
     let floor_alpha = pow(alpha_in, material.psh[1].w);         // r1.y
 
@@ -113,29 +114,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The probe's cube along the eye reflected about the normal (the game's axes both), blended
     // with real-time screen-space reflections where the depth march hits opaque geometry.
     let reflected = normalize(2.0 * n_dot_v * n - v);
-    let cube = iec_to_working_linear(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
+    let cube_authored = iec_linear_to_srgb(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
     let ssr = water_ssr_reflection(wp, bevy_axes(reflected), in.position, ssr_scene_texture, ssr_scene_sampler);
-    let env_reflection = mix(cube, ssr.rgb, ssr.a);
+    let env_authored = mix(cube_authored, linear_to_srgb_extended(ssr.rgb), ssr.a);
 
     var water_sh = 1.0;
-    if (material.sun_direction.w > 0.0) {
+    if (material.sun_direction.w > 0.0 && sun_shadow_replaces_baked()) {
         water_sh = sun_shadow_taps(wp + vec3<f32>(0.0, 0.04, 0.0), false);
     }
 
+    let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
     let n_dot_l = dot(n, sun);
-    let diffuse = n_dot_l * v1.rgb * mix(0.45, 1.0, water_sh);
-    var mirrored = env_reflection * material.psh[1].y;
+    let diffuse_authored = n_dot_l * body_authored * mix(0.45, 1.0, water_sh);
+    var mirrored_authored = env_authored * material.psh[1].y;
     if (material.variant.x > 0.5) {
         let h = normalize(v + sun);
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb * water_sh + env_reflection) * material.psh[1].y;
+        mirrored_authored = (pow(highlight, material.psh[1].z) * sun_authored * water_sh + env_authored) * material.psh[1].y;
     }
     // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
-    var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
+    var colour = srgb_to_linear_extended(frame_colour(fresnel * (mirrored_authored - diffuse_authored) + diffuse_authored));
 
-    let fog = scene_fog[material.fog_scene.x];
-    if (fog.params.y > 0.0) {
+    if (material.water_fog.x > 0.0 && material.fog_scene.x != 0u) {
+        let fog = scene_fog[material.fog_scene.x];
         let kept = max(fog_kept, material.water_fog.y);
         colour = mix_hdr_fog(colour, fog.colour.rgb, kept);
     }

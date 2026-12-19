@@ -110,29 +110,49 @@ pub(super) fn baker_path_arg(baker: &Path, path: &Path) -> OsString {
     }
 }
 
+/// Current baked tree binary format version (`tools/spt_bake/spt_bake.cpp`).
+const PTRE_VERSION: u32 = 8;
+/// Previous baked tree binary format version accepted as a read-only offline fallback when no baker is available.
+const PTRE_LEGACY_VERSION: u32 = 7;
+
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE7";
+const BAKE_REVISION: &[u8] = b"PTRE8";
+/// Previous cache revision used only as a read-only offline fallback when no baker binary is available.
+const LEGACY_BAKE_REVISION: &[u8] = b"PTRE7";
 
-/// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
-/// file or baker makes a new entry.
-fn key(name: &str, bytes: &[u8]) -> String {
-    format!(
-        "{}-{:016x}",
-        name.trim_end_matches(".spt"),
-        cache_hash(bytes.iter().copied())
-    )
-}
-
-/// Both cache formats include the baker revision in their FNV-1a hash.
-pub(super) fn cache_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    BAKE_REVISION
+fn hash_with_revision(revision: &[u8], bytes: impl IntoIterator<Item = u8>) -> u64 {
+    revision
         .iter()
         .copied()
         .chain(bytes)
         .fold(0xcbf2_9ce4_8422_2325, |hash, b| {
             (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         })
+}
+
+fn key_for(revision: &[u8], name: &str, bytes: &[u8]) -> String {
+    format!(
+        "{}-{:016x}",
+        name.trim_end_matches(".spt"),
+        hash_with_revision(revision, bytes.iter().copied())
+    )
+}
+
+/// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
+/// file or baker makes a new entry.
+fn key(name: &str, bytes: &[u8]) -> String {
+    key_for(BAKE_REVISION, name, bytes)
+}
+
+/// Both cache formats include the baker revision in their FNV-1a hash.
+pub(super) fn cache_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    hash_with_revision(BAKE_REVISION, bytes)
+}
+
+/// Previous revision's FNV-1a cache hash, used only as a read-only fallback when no baker binary is available.
+pub(super) fn legacy_cache_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    hash_with_revision(LEGACY_BAKE_REVISION, bytes)
 }
 
 /// Summary of an offline [`bake_all`] pass over a Dragon Age: Origins install.
@@ -314,6 +334,7 @@ pub(super) fn baked_trees_in(
     let mut missing: Vec<(String, Vec<u8>)> = Vec::new();
     let mut pending_names: Vec<(&str, String)> = Vec::new();
     let mut queued_keys = bevy::platform::collections::HashSet::new();
+    let mut legacy_loaded = 0usize;
 
     for ((name, key, spt_bytes), slot) in entries.into_iter().zip(cached) {
         match slot {
@@ -333,12 +354,29 @@ pub(super) fn baked_trees_in(
                 pending_names.push((name, key));
             }
             None => {
+                if baker.is_none() {
+                    let legacy_key = key_for(LEGACY_BAKE_REVISION, name, &spt_bytes);
+                    let legacy_path = dir.join(format!("{legacy_key}.ptree"));
+                    if let Ok(legacy_bytes) = std::fs::read(&legacy_path)
+                        && let Ok(baked) = Baked::read_legacy_v7(&legacy_bytes)
+                    {
+                        out.insert(name.to_owned(), baked);
+                        legacy_loaded += 1;
+                        continue;
+                    }
+                }
                 if queued_keys.insert(key.clone()) {
                     missing.push((key.clone(), spt_bytes));
                 }
                 pending_names.push((name, key));
             }
         }
+    }
+    if legacy_loaded > 0 {
+        warn!(
+            "loaded {legacy_loaded} legacy PTRE v7 trees from {} because no tree baker is available; run `make speedtree` to refresh to PTRE v8",
+            dir.display()
+        );
     }
 
     if !missing.is_empty() {
@@ -452,7 +490,7 @@ pub(super) struct Indexed {
     pub(super) lods: Vec<Vec<u32>>,
 }
 
-/// A level of detail's leaves.
+/// A level of detail's leaves and its own per-LOD card table (`SLeaf[lod].m_pCards`, `0x0052C5B0`).
 #[derive(Default)]
 pub(super) struct Leaves {
     pub(super) centres: Vec<[f32; 3]>,
@@ -463,9 +501,12 @@ pub(super) struct Leaves {
     /// Each leaf's frame at corner 0 (the mesh leaves' tangent, binormal and normal: 0x0052C8E0).
     pub(super) tangents: Vec<[f32; 3]>,
     pub(super) binormals: Vec<[f32; 3]>,
+    /// Per-LOD `SCard` definitions (`SLeaf[lod].m_pCards`), preserving coarser-LOD leaf card scaling.
+    pub(super) card_table: Vec<Card>,
 }
 
 /// A leaf mesh of a card (SMesh, DAOLib dev/TREES.md 2), in its own space.
+#[derive(Clone)]
 pub(super) struct CardMesh {
     pub(super) positions: Vec<[f32; 3]>,
     pub(super) normals: Vec<[f32; 3]>,
@@ -473,15 +514,25 @@ pub(super) struct CardMesh {
     pub(super) indices: Vec<u32>,
 }
 
-/// A leaf card: its texture coordinates and its corners about the leaf's centre (x toward the
-/// eye, y right, z up), four of each.
+/// A leaf card: its texture coordinates and planar corners `(right, up)` about the leaf's centre
+/// built from `(width, height, pivot)` as `spt_leafcards.vsh` does (`0x0052C5B0`).
+#[derive(Clone)]
 pub(super) struct Card {
     pub(super) uv: [[f32; 2]; 4],
-    pub(super) corners: [[f32; 3]; 4],
+    pub(super) corners: [[f32; 2]; 4],
     /// The offsets of the card's turn to the eye, in radians (TEXCOORD2.xy, 0x0052C79A..0x0052C819).
     pub(super) angles: [f32; 2],
     /// Where the card is a mesh (more than 2 indices, 0x0052C98B), the leaf is drawn as that and not as a card.
     pub(super) mesh: Option<CardMesh>,
+}
+
+/// Planar leaf-card corner offsets `(right, up)` about the leaf's centre from `(width, height, pivot)`,
+/// matching `SpeedTreeModel::FillLeafCardVertices` (`0x0052C5B0`) and `spt_leafcards.vsh` (`c60..c63`).
+pub(super) fn leaf_card_corners(width: f32, height: f32, pivot_x: f32, pivot_y: f32) -> [[f32; 2]; 4] {
+    const OFFSETS: [[f32; 2]; 4] = [[0.5, 0.5], [-0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]];
+    let px = pivot_x - 0.5;
+    let py = pivot_y - 0.5;
+    std::array::from_fn(|k| [(OFFSETS[k][0] + px) * width, (OFFSETS[k][1] + py) * height])
 }
 
 /// A tree as tools/spt_bake made it.
@@ -500,7 +551,6 @@ pub(super) struct Baked {
     pub(super) leaves: Vec<Leaves>,
     /// SLeaf[0]'s rock and rustle scalars (g_vLeafAngleScalars, 0x00531316).
     pub(super) leaf_scalars: [f32; 2],
-    pub(super) cards: Vec<Card>,
     pub(super) billboard: Option<Billboard>,
     /// What GetLodValues gives at L = (i + 1)/n, i < n.
     pub(super) lods: Vec<LodValues>,
@@ -617,6 +667,47 @@ impl Reader<'_> {
             lods,
         })
     }
+
+    fn card(&mut self, legacy_v7: bool) -> Result<Card, String> {
+        let [width, height, pivot_x, pivot_y, a0, a1] = self.floats::<6>(1)?[0];
+        let uv = self.floats::<2>(4)?;
+        if legacy_v7 {
+            // Legacy v7 stored CPU pre-rotated SCard::m_pCoords (12 floats); skip and rebuild planar corners below.
+            self.take(12 * 4)?;
+        }
+        let count = self.count()?;
+        let mesh = if count > 0 {
+            let positions = self.floats::<3>(count)?;
+            let normals = self.floats::<3>(count)?;
+            let uv = self.floats::<2>(count)?;
+            let n = self.count()?;
+            let indices: Vec<u32> = self
+                .take(n * 4)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            if indices.iter().any(|&i| i as usize >= count) {
+                return Err("a leaf mesh index past its vertices".into());
+            }
+            Some(CardMesh {
+                positions,
+                normals,
+                uv,
+                indices,
+            })
+        } else {
+            None
+        };
+        Ok(Card {
+            uv: [uv[0], uv[1], uv[2], uv[3]],
+            corners: leaf_card_corners(width, height, pivot_x, pivot_y),
+            // degrees to radians by the double at 0x00AF14C0, rounded to a float (0x0052C7D5..0x0052C7EF)
+            angles: [degrees_to_radians(a0), degrees_to_radians(a1)],
+            mesh,
+        })
+    }
 }
 
 /// The wind's float4 a vertex carries: (matrix index, weight, matrix index, weight).
@@ -630,10 +721,23 @@ pub(super) fn wind_vertices(weights: &[[f32; 2]], matrices: &[u8]) -> Vec<[f32; 
 
 impl Baked {
     pub(super) fn read(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_version(bytes, PTRE_VERSION)
+    }
+
+    pub(super) fn read_legacy_v7(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_version(bytes, PTRE_LEGACY_VERSION)
+    }
+
+    fn read_version(bytes: &[u8], expected_version: u32) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 7 {
-            return Err("not a baked tree of this version".into());
+        if r.take(4)? != b"PTRE" {
+            return Err("not a baked tree".into());
         }
+        let version = r.u32()?;
+        if version != expected_version {
+            return Err(format!("baked tree version {version} (expected {expected_version})"));
+        }
+        let legacy_v7 = version == PTRE_LEGACY_VERSION;
         let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
         let half_extent = (Vec3::from_array(max) - Vec3::from_array(min)) * 0.5;
         r.f32()?; // the size (GetTreeSize): not what the levels of detail go by
@@ -652,13 +756,19 @@ impl Baked {
             let normals = r.floats::<3>(n * 4)?;
             let binormals = r.floats::<3>(n)?; // corner 0
             let tangents = r.floats::<3>(n)?; // corner 0
-            r.take(n * 4)?; // dimming: spt_leafcards.psh does not read it (v1.w)
+            r.take(n * 4)?; // dimming: spt_leafcards.psh ignores v1.w
             let weights = r.floats::<2>(n)?;
             r.take(n * 4)?; // colours
             r.take(n)?; // maps
             let cards = r.take(n)?.to_vec();
             let wind = wind_vertices(&weights, r.take(n * 2)?);
             r.pad();
+            let card_table = if legacy_v7 {
+                Vec::new()
+            } else {
+                let card_count = r.count()?;
+                (0..card_count).map(|_| r.card(false)).collect::<Result<Vec<_>, _>>()?
+            };
             leaves.push(Leaves {
                 centres,
                 normals,
@@ -666,46 +776,16 @@ impl Baked {
                 wind,
                 tangents,
                 binormals,
+                card_table,
             });
         }
         let leaf_scalars = [r.f32()?, r.f32()?];
-        let mut cards = Vec::new();
-        for _ in 0..r.count()? {
-            let [.., a0, a1] = r.floats::<6>(1)?[0];
-            let uv = r.floats::<2>(4)?;
-            let corners = r.floats::<3>(4)?;
-            let count = r.count()?;
-            let mesh = if count > 0 {
-                let positions = r.floats::<3>(count)?;
-                let normals = r.floats::<3>(count)?;
-                let uv = r.floats::<2>(count)?;
-                let n = r.count()?;
-                let indices: Vec<u32> = r
-                    .take(n * 4)?
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| u32::from_le_bytes(*b))
-                    .collect();
-                if indices.iter().any(|&i| i as usize >= count) {
-                    return Err("a leaf mesh index past its vertices".into());
-                }
-                Some(CardMesh {
-                    positions,
-                    normals,
-                    uv,
-                    indices,
-                })
-            } else {
-                None
-            };
-            cards.push(Card {
-                uv: [uv[0], uv[1], uv[2], uv[3]],
-                corners: [corners[0], corners[1], corners[2], corners[3]],
-                // degrees to radians by the double at 0x00AF14C0, rounded to a float (0x0052C7D5..0x0052C7EF)
-                angles: [degrees_to_radians(a0), degrees_to_radians(a1)],
-                mesh,
-            });
+        if legacy_v7 {
+            let card_count = r.count()?;
+            let shared_cards = (0..card_count).map(|_| r.card(true)).collect::<Result<Vec<_>, _>>()?;
+            for lod in &mut leaves {
+                lod.card_table.clone_from(&shared_cards);
+            }
         }
         let (width, height) = (r.f32()?, r.f32()?);
         let images = r.count()?;
@@ -763,7 +843,6 @@ impl Baked {
             fronds,
             leaves,
             leaf_scalars,
-            cards,
             billboard,
             lods,
             collision,

@@ -1206,9 +1206,17 @@ fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
     assert!(dir_light.shadow_maps_enabled);
     assert!(!dir_light.affects_lightmapped_mesh_diffuse);
     assert_eq!(app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.len(), 2);
-    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, SIDE);
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 1024);
     assert!(app.world().get::<NotShadowCaster>(hill).is_some());
     assert!(app.world().get::<NotShadowCaster>(grass).is_some());
+
+    // Lower vanilla shadow detail levels (1 and 2) use 512x512 (`ShadowMaps::ComputeQualityMaps` 0x00455580).
+    app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(2);
+    app.update();
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, SIDE);
+    app.world_mut().resource_mut::<Quality>().0.set_graphics_detail_level(3);
+    app.update();
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 1024);
 
     // Re-enabling restores full Paragon 3x2048 real-time shadows live.
     app.world_mut()
@@ -1225,4 +1233,131 @@ fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
     );
     assert!(app.world().get::<NotShadowCaster>(hill).is_none());
     assert!(app.world().get::<NotShadowCaster>(grass).is_none());
+}
+
+/// Vanilla shadow mode (`!affects_lightmapped_mesh_diffuse`) clamps shallow suns via
+/// `Renderer::ShadowMaps::SetLightDirection` (0x00452A90, `STEEPEST = 0.6 rad`), while real-time mode
+/// keeps the lifted 12-degree clamp.
+#[test]
+fn vanilla_shadow_fit_applies_steepest_sun_clamp() {
+    use paragon_core::rendering::shadow_partition::STEEPEST;
+
+    let mut app = App::new();
+    app.add_plugins(TransformPlugin)
+        .insert_resource(DirectionalLightShadowMap { size: 1024 })
+        .add_systems(PostUpdate, super::fitting::fit.after(TransformSystems::Propagate));
+
+    let shallow_going = Vec3::new(0.95, 0.0, -0.3122499).normalize();
+    app.world_mut().spawn((LevelRoot, Transform::IDENTITY));
+    let camera = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(0.0, 2.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+            Projection::Perspective(PerspectiveProjection::default()),
+        ))
+        .id();
+    let mut cascades = Cascades::default();
+    cascades.cascades.insert(camera, Vec::new());
+    let sun = app
+        .world_mut()
+        .spawn((
+            VanillaSun { going: shallow_going },
+            DirectionalLight {
+                shadow_maps_enabled: true,
+                affects_lightmapped_mesh_diffuse: false,
+                ..default()
+            },
+            CascadeShadowConfig {
+                bounds: vec![10.0, 30.0],
+                overlap_proportion: 0.0,
+                minimum_distance: 0.1,
+            },
+            cascades,
+        ))
+        .id();
+
+    app.update();
+    let vanilla_dir = app.world().get::<Cascades>(sun).unwrap().cascades[&camera][0]
+        .world_from_cascade
+        .z_axis
+        .truncate();
+    let expected_z = paragon_core::rendering::shadow_partition::set_light_direction(shallow_going.core())[2].z;
+    assert!(
+        (vanilla_dir.z - expected_z).abs() < 1e-4 && vanilla_dir.z > STEEPEST.sin(),
+        "vanilla shadow fit must steepen shallow sun with STEEPEST=0.6 rad: {vanilla_dir:?} (expected z={expected_z})"
+    );
+
+    // Switching to real-time mode lifts the clamp back to the true ~18-degree shallow sun.
+    app.world_mut()
+        .get_mut::<DirectionalLight>(sun)
+        .unwrap()
+        .affects_lightmapped_mesh_diffuse = true;
+    app.update();
+    let realtime_dir = app.world().get::<Cascades>(sun).unwrap().cascades[&camera][0]
+        .world_from_cascade
+        .z_axis
+        .truncate();
+    assert!(
+        (realtime_dir.z - (-shallow_going.z)).abs() < 1e-4,
+        "real-time shadow fit preserves shallow sun elevation: {realtime_dir:?}"
+    );
+}
+
+/// A room's `.rml` holding its model list (3050) and whichever of `EnvRoomDynShadowDirection` (3054),
+/// `EnvRoomDynShadowEnabled` (3055) and `DynamicShadowVectorGame` (3107) are given.
+fn room_rml(direction: Option<[f32; 3]>, enabled: Option<u8>, vector_game: Option<[f32; 4]>) -> Vec<u8> {
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+    let mut rml = Writer::new("RML ", "V4.0");
+    let model = rml.add_template("MODL", &[FieldSpec::scalar(3059, Type::F32)]);
+    let mut fields = vec![FieldSpec::of_struct(3050, model, LIST)];
+    fields.extend(direction.map(|_| FieldSpec::scalar(3054, Type::Vector3)));
+    fields.extend(enabled.map(|_| FieldSpec::scalar(3055, Type::S8)));
+    fields.extend(vector_game.map(|_| FieldSpec::scalar(3107, Type::Vector4)));
+    let root = rml.root("ROOM", &fields);
+    if let Some(direction) = direction {
+        rml.vector3(root, 3054, direction);
+    }
+    if let Some(enabled) = enabled {
+        rml.u8(root, 3055, enabled);
+    }
+    if let Some(vector_game) = vector_game {
+        rml.vector4(root, 3107, vector_game);
+    }
+    rml.save()
+}
+
+/// `CRoom::LoadRml` (0x005D3750, 0x005D3931): a room whose file has no `EnvRoomDynShadowEnabled` takes the dynamic
+/// shadow (the read's default is 1), and with no direction field its shadow falls straight down with a w of 0.
+#[test]
+fn a_room_without_shadow_fields_takes_the_dynamic_shadow_straight_down() {
+    let shadow = dyn_shadow_of(&room_rml(None, None, None)).expect("a room's definition");
+    assert!(shadow.enabled);
+    assert_eq!(shadow.vector, [0.0, 0.0, -1.0, 0.0]);
+}
+
+/// 0x005D3931: the enabled byte is read signed and is on only above 0, so 0 and 0x80 turn the room's shadow off.
+#[test]
+fn a_rooms_dynamic_shadow_is_on_only_for_a_signed_byte_above_zero() {
+    for (byte, on) in [(1, true), (0x7F, true), (0, false), (0x80, false), (0xFF, false)] {
+        let shadow = dyn_shadow_of(&room_rml(None, Some(byte), None)).expect("a room's definition");
+        assert_eq!(shadow.enabled, on, "byte {byte:#04X}");
+    }
+}
+
+/// 0x005D3961 and 0x005D39E9: `DynamicShadowVectorGame` is taken whole (its w tells a place from a way) where the
+/// file has it, over `EnvRoomDynShadowDirection`; a file with only the latter gives its three floats and a w of 0.
+#[test]
+fn a_rooms_shadow_way_falls_back_from_the_game_vector_to_the_direction() {
+    let only_direction = dyn_shadow_of(&room_rml(Some([0.25, 0.5, -0.75]), Some(1), None)).expect("a room");
+    assert_eq!(only_direction.vector, [0.25, 0.5, -0.75, 0.0]);
+    let both = dyn_shadow_of(&room_rml(Some([0.25, 0.5, -0.75]), Some(1), Some([1.0, 2.0, 3.0, 1.0]))).expect("a room");
+    assert_eq!(both.vector, [1.0, 2.0, 3.0, 1.0]);
+}
+
+/// Bytes that are no room's definition give no dynamic shadow.
+#[test]
+fn bytes_that_are_no_room_give_no_dynamic_shadow() {
+    assert_eq!(dyn_shadow_of(b"not a gff4"), None);
 }

@@ -5,7 +5,7 @@ use super::hooks::{bind_effect_root, collect_owner_hooks};
 use super::spawn::{EmitterFilter, spawn_effect};
 use super::{EffectPlan, PictureStart};
 use crate::creature::model_parts::CrustHook;
-use crate::render::vfx::asset::EffectLibrary;
+use crate::render::vfx::asset::{EffectLibrary, EffectMeshMode};
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, kept_life_of, spawn_visual, stop};
 use crate::scripting::Draws;
@@ -271,7 +271,12 @@ pub(crate) fn start_effects(
         .map(|(owner, room)| (owner, room.model.as_str(), Some(room)))
         .chain(models.iter().map(|(owner, model)| (owner, model.0.as_str(), None)));
     for (owner, model, room) in model_effects {
-        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, model) else {
+        let mesh_mode = if room.is_some() {
+            EffectMeshMode::None
+        } else {
+            EffectMeshMode::VfxOnly
+        };
+        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, model, mesh_mode) else {
             continue;
         };
         if room.is_some() && !asset.effect.items.iter().any(|i| i.emitter.is_some()) {
@@ -292,7 +297,7 @@ pub(crate) fn start_effects(
             effect.scale = room.scale;
             effect.cut_away = room.cut_away;
             for sim in &effect.emitters {
-                let (Some(emitter), Some(Some(material @ VfxMaterial::Sprite(base)))) = (
+                let (Some(emitter), Some(Some(material @ VfxMaterial::Sprite { sprite: base, .. }))) = (
                     effect.asset.effect.items[sim.item()].emitter.as_ref(),
                     effect.asset.materials.get(sim.item()),
                 ) else {
@@ -305,7 +310,7 @@ pub(crate) fn start_effects(
                 ) else {
                     continue;
                 };
-                if let VfxMaterial::Sprite(handle) =
+                if let VfxMaterial::Sprite { sprite: handle, .. } =
                     library.with_user_colour(&mut assets, material, Vec4::from_array(*value))
                     && handle != *base
                 {

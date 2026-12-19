@@ -1,11 +1,13 @@
 //! Duplicate attached effects onto character creation and party picker figures.
 use super::OwnerParts;
-use super::hooks::{bind_effect_root, collect_owner_hooks, hook_bones};
+use super::bindings::bind_emitter_attachments;
+use super::hooks::{bind_effect_root, collect_owner_hooks};
 use super::spawn::{EmitterFilter, spawn_effect};
 use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{kept_life_of, spawn_visual};
+use crate::scripting::Draws;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
 
@@ -39,6 +41,7 @@ pub(crate) fn start_paperdoll_effects(
         ),
         (Without<super::PaperEffectsStarted>, With<Children>),
     >,
+    objects: Query<(), With<Draws>>,
     children: Query<&Children>,
     hooks: Query<&CrustHook>,
     physics: OwnerParts,
@@ -62,11 +65,10 @@ pub(crate) fn start_paperdoll_effects(
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
                 continue;
             };
-            // `DuplicateAttachedEffects` (0x0079EF50, the call at 0x007B8B3F) copies only the hero's effects with
-            // +0x440 == 1 (the compare at 0x0079F00A..): the crust-attached ones (`AttachToOwnerModel` 0x0079D690 sets
-            // it), and whose node is the hero's (+0x14 of the node's owner is the hero, `fromObject`), as every effect
-            // held in the hero's list is.
-            if !crate::render::vfx::remote::crust_attached(&asset) {
+            // `DuplicateAttachedEffects` (0x0079EF50, VfxManager.cpp:785-795) copies only crust-bound effects
+            // (`+0x440 == 1`) whose model also carries a `CrustHookMap` (`model->GetCrustMap() != 0`).
+            if !crate::render::vfx::remote::crust_attached(&asset) || !crate::render::vfx::remote::has_crust_map(&asset)
+            {
                 continue;
             }
             if asset.row.crust && owner_hooks.is_empty() {
@@ -84,7 +86,17 @@ pub(crate) fn start_paperdoll_effects(
                 assets.settings.as_deref(),
             );
             bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
-            effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
+            // `AttachToObjectNode` (0x0054D860) calls `BindEmittersToPhysics` (0x0054DD80 -> 0x0054B760), binding
+            // both crust-hook bones (`effect.bones`) and owner physics shapes (`effect.shapes`).
+            bind_emitter_attachments(
+                &mut effect,
+                &install.0,
+                &owner_hooks,
+                false,
+                &children,
+                &objects,
+                &physics,
+            );
             effect.life = kept_life_of(&effect.asset);
             // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on
             // the real clock whatever its row says.

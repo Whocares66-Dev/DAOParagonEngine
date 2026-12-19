@@ -355,7 +355,7 @@ fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
                 let mut assets = state.get_mut(app.world_mut()).unwrap();
                 library.material_object(&install, &definitions, &mut assets, object, None, None, false, false)
             };
-            let Some(VfxMaterial::Sprite(handle)) = resolved else {
+            let Some(VfxMaterial::Sprite { sprite: handle, .. }) = resolved else {
                 panic!("{object}.mao did not resolve to a DaoVfx sprite at detail {detail}");
             };
             let material = app.world().resource::<Assets<DaoVfx>>().get(&handle).unwrap();
@@ -429,10 +429,13 @@ fn attached_weapon_emitters_suppress_universal_soft_particles() {
         );
         (a, u)
     };
-    let Some(VfxMaterial::Sprite(attached_h)) = attached_mat else {
+    let Some(VfxMaterial::Sprite { sprite: attached_h, .. }) = attached_mat else {
         panic!("attached emitter did not resolve to sprite");
     };
-    let Some(VfxMaterial::Sprite(unattached_h)) = unattached_mat else {
+    let Some(VfxMaterial::Sprite {
+        sprite: unattached_h, ..
+    }) = unattached_mat
+    else {
         panic!("unattached emitter did not resolve to sprite");
     };
     let vfx_assets = app.world().resource::<Assets<DaoVfx>>();
@@ -508,7 +511,7 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
     let (shield, _) = library.effect(&install, &definitions, &mut assets, 90292, 1.).unwrap();
     let mut sprites = 0;
     for draw in shield.materials.iter().flatten() {
-        if let VfxMaterial::Sprite(handle) = draw {
+        if let VfxMaterial::Sprite { sprite: handle, .. } = draw {
             let mat = assets.materials.get(handle).unwrap();
             let blend = mat.state.blend.unwrap().color;
             assert_eq!(blend.src_factor, BlendFactor::SrcAlpha);
@@ -517,4 +520,70 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
         }
     }
     assert_eq!(sprites, 2);
+}
+
+/// `DistortionMaskDiffuse.mat` two-pass emitters resolve Pass 0 (`DaoVfx`) AND Pass 1 (`DaoDistortion`),
+/// requesting tangent vertices (`needs_tangents() == true`, `InitializeDrawBatch` 0x00553C90).
+#[test]
+fn installed_two_pass_distortion_diffuse_emitter_loads_both_passes() {
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+        return;
+    };
+    let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+    let mut app = vfx_app();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let mut library = EffectLibrary::default();
+    let resolved = library
+        .material_object(
+            &install,
+            &definitions,
+            &mut assets,
+            "fx_dd_swipe",
+            None,
+            None,
+            false,
+            false,
+        )
+        .expect("fx_dd_swipe.mao");
+    assert!(
+        resolved.needs_tangents(),
+        "two-pass DistortionMaskDiffuse needs tangents"
+    );
+    match resolved {
+        VfxMaterial::Sprite { sprite, distortion } => {
+            assert!(assets.materials.get(&sprite).is_some());
+            let d = distortion.expect("Pass 1 distortion material must be built");
+            assert!(assets.distortions.get(&d).is_some());
+        }
+        other => panic!("expected two-pass Sprite, got {other:?}"),
+    }
+}
+
+/// `ModelEffect` (`VfxOnly`) does not duplicate a plain arrow's non-VFX `Weapon.mat` mesh.
+#[test]
+fn installed_projectile_and_row_effect_surface_meshes_load() {
+    use crate::render::vfx::asset::EffectMeshMode;
+
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+        return;
+    };
+    let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+    let mut app = vfx_app();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let mut library = EffectLibrary::default();
+
+    // Plain arrow (`w_arr_la01a_0`, non-VFX Weapon.mat) must not be duplicated by ModelEffect VfxOnly.
+    let arrow = library.model_effect(
+        &install,
+        &definitions,
+        &mut assets,
+        "w_arr_la01a_0",
+        EffectMeshMode::VfxOnly,
+    );
+    assert!(
+        arrow.is_none_or(|a| a.meshes.is_empty()),
+        "plain arrow mesh is drawn by DrawModel and must not be duplicated"
+    );
 }

@@ -76,8 +76,8 @@ character_params! {
     sun_color: Vec4,
     tint: Vec4,
     falloff: Vec4,
-    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, w g_vCameraPosition.w.
-    /// CPU callers also use z for the number of directly assigned light rows.
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; w is unused (g_vCameraPosition.w, the split blend, is
+    /// read from the scene's fog row). CPU callers also use z for the number of directly assigned light rows.
     misc: Vec4,
     /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
     /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to

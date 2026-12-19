@@ -27,23 +27,42 @@ impl DrawnAs {
 #[derive(Component)]
 pub(crate) struct MoveAfterRedraw;
 
-/// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
-/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). Skip the scan
-/// when no object or model changed and no move requested a redraw.
+/// A creature whose appearance or gender the scripts changed (`SetAppearanceType` 0x00674C80, `SetCreatureGender`
+/// 0x0065A470 -> `CCCreature::SetAppearance` 0x006C1400) let go, for `draw_made` to draw again from its appearance;
+/// the hero is redrawn in place (`redraw_hero`). Skip the scan when no object, model, or creature changed and no move
+/// requested a redraw.
 pub fn redraw_changed(
     mut commands: Commands,
-    objects: Query<(&Object, &ModelState)>,
-    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>, Changed<MoveAfterRedraw>)>>,
-    creatures: Query<(Entity, &Draws, &DrawnAs), Without<Player>>,
+    objects: Query<(&Object, &ModelState, Option<&CreatureData>)>,
+    changed: Query<
+        (),
+        Or<(
+            Changed<Object>,
+            Changed<ModelState>,
+            Changed<CreatureData>,
+            Changed<MoveAfterRedraw>,
+        )>,
+    >,
+    creatures: Query<(Entity, &Draws, &DrawnAs, Option<&ClipTree>), Without<Player>>,
 ) {
     if changed.is_empty() {
         return;
     }
-    for (entity, object, drawn) in &creatures {
-        if let Ok((o, m)) = objects.get(object.0)
-            && drawn.needs_redraw(m.appearance)
-        {
-            info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, m.appearance);
+    for (entity, object, drawn, tree) in &creatures {
+        let Ok((o, m, creature)) = objects.get(object.0) else {
+            continue;
+        };
+        let gender = paragon_core::world::creature::appearance::gender(creature);
+        let gender_changed = tree.is_some_and(|t| gender > 0 && t.gender > 0 && gender != t.gender);
+        if drawn.needs_redraw(m.appearance) || gender_changed {
+            info!(
+                "{} changes shape: appearance {} to {} (gender {:?} to {})",
+                o.tag,
+                drawn.0,
+                m.appearance,
+                tree.map(|t| t.gender),
+                gender,
+            );
             commands.entity(entity).despawn();
         }
     }
@@ -138,14 +157,22 @@ fn resume_clip(
     let Ok((mut performer, mut set, mut player, graph, rest, tree)) = figures.get_mut(entity) else {
         return;
     };
-    let node = if row == PAUSE_ROW {
-        performer.pause
-    } else if let Some((node, _)) = assets.load_row(&install.0, graph, rest, *tree, &mut performer, row) {
-        node
-    } else {
+    let found = assets
+        .load_row(&install.0, graph, rest, *tree, &mut performer, row)
+        .map(|(node, _)| node);
+    let Some(node) = resumed_node(found, row, performer.pause) else {
         return; // The movement tree has no row clip. The walker supplies its cycles.
     };
     *set.show(&mut player, row, node, std::time::Duration::ZERO, true) = active;
+}
+
+/// The node a rebuilt figure takes its playing row up on: `found`, the row's clip over the figure's trees as they are
+/// now, the pause's like any other row's (`AnimBase::PlayAnimationById` 0x00A5E670 finds every row's tree by
+/// `FindTreeNameForClip` 0x00A5E730, so a tree put before the appearance's that has a `pause` node, as a mode's
+/// `ShieldWall.anb`, gives the pause its clip); where no tree has the row, the figure's own pause node for the pause
+/// and none for any other row.
+fn resumed_node(found: Option<AnimationNodeIndex>, row: i32, pause: AnimationNodeIndex) -> Option<AnimationNodeIndex> {
+    found.or_else(|| (row == PAUSE_ROW).then_some(pause))
 }
 
 /// A creature other than the hero whose cut or equipment changed what it wears, drawn again in place where that
@@ -199,42 +226,42 @@ pub fn redraw_worn(
                     .equipped
                     .values()
                     .any(|&id| table.entity(id).is_some_and(|e| changed_items.contains(e))));
-        let cut_changed = creature.as_ref().is_some_and(DetectChanges::is_changed);
-        if !needs_snapshot && !holdings_changed && !cut_changed {
+        let creature_changed = creature.as_ref().is_some_and(DetectChanges::is_changed);
+        if !needs_snapshot && !holdings_changed && !creature_changed {
             continue;
         }
+        let slot_looks = creature.as_deref().map(|c| &c.slot_looks);
         let now = creature.as_deref().and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
-        let mut preserve = false;
-        let equipment_changed = if needs_snapshot || holdings_changed {
-            let equipped_now: Vec<_> = worn
-                .equipped
-                .iter()
-                .map(|(&slot, &id)| {
-                    let colours = table
-                        .entity(id)
-                        .and_then(|entity| items.get(entity).ok())
-                        .map(|(_, item)| (item.material, item.heraldry as u8));
-                    (slot, id, colours)
-                })
-                .collect();
-            let snapshot = DrawnEquipped(equipped_now);
-            let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
-            preserve = now == was
-                && prev_equipped.is_some_and(|prev| preserves_animation(&prev.0, &snapshot.0, |item| item.0));
-            if needs_snapshot || diff {
-                commands.entity(entity).insert(snapshot);
-            }
-            diff
-        } else {
-            false
-        };
+        let equipped_now: Vec<_> = worn
+            .equipped
+            .iter()
+            .map(|(&slot, &id)| {
+                let colours = table
+                    .entity(id)
+                    .and_then(|entity| items.get(entity).ok())
+                    .map(|(_, item)| {
+                        (
+                            item.material,
+                            crate::creature::character::slot_heraldry(slot_looks, slot, item.heraldry) as u8,
+                        )
+                    });
+                (slot, id, colours)
+            })
+            .collect();
+        let snapshot = DrawnEquipped(equipped_now);
+        let equipment_changed = prev_equipped.is_some_and(|prev| *prev != snapshot);
+        let preserve =
+            now == was && prev_equipped.is_some_and(|prev| preserves_animation(&prev.0, &snapshot.0, |item| item.0));
+        if needs_snapshot || equipment_changed {
+            commands.entity(entity).insert(snapshot);
+        }
         // Its first snapshot: the figure is in its template's clothes, the creature in what the scripts left it.
         let outgrown = needs_snapshot
             && drawn_in.is_some_and(|drawn_in| {
                 commands.entity(entity).remove::<DrawnIn>();
                 drawn_in.0
-                    != crate::creature::character::worn_items_from_parts(Some(&worn), |id| {
+                    != crate::creature::character::worn_items_with_looks(Some(&worn), slot_looks, |id| {
                         items.get(table.entity(id)?).ok()
                     })
             });
@@ -249,15 +276,21 @@ pub fn redraw_worn(
             continue;
         }
         commands.entity(entity).insert(DrawnWorn(now));
-        // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not
-        // touched.
-        let equipment =
-            crate::creature::character::worn_items_from_parts(Some(&worn), |id| items.get(table.entity(id)?).ok());
+        // Its template in what it has equipped, keeping any overridden appearance and live gender
+        // (`CAppearance::CopyFrom` 0x0074A610 -> `SetAppearance` 0x006C1400).
+        let equipment = crate::creature::character::worn_items_with_looks(Some(&worn), slot_looks, |id| {
+            items.get(table.entity(id)?).ok()
+        });
         let Some(mut look) = template_look(&install.0, &o.resref, Some(equipment)) else {
             continue;
         };
         if model.appearance > 0 && model.appearance != look.appearance {
-            continue;
+            look.appearance = model.appearance;
+            look.head_morph.clear();
+        }
+        let gender = paragon_core::world::creature::appearance::gender(creature.as_deref());
+        if gender > 0 {
+            look.gender = gender;
         }
         if !equipment_changed && !wears_otherwise(look.equipment.iter().map(|item| item.slot), now, was) {
             continue;
@@ -394,9 +427,10 @@ pub fn redraw_hero(
         .and_then(|(_, creature, model, holdings)| {
             let creature = creature?;
             let appearance = model?.appearance;
-            let equipment = crate::creature::character::worn_items_from_parts(holdings, |id| {
-                items.get(table.as_deref()?.entity(id)?).ok()
-            });
+            let equipment =
+                crate::creature::character::worn_items_with_looks(holdings, Some(&creature.slot_looks), |id| {
+                    items.get(table.as_deref()?.entity(id)?).ok()
+                });
             crate::creature::character::hero_look_from_parts(creature, appearance, equipment, hero_morphs.as_deref())
         });
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
@@ -440,6 +474,32 @@ pub struct HeroDrawnFrom(pub Option<paragon_assets::Look>);
 /// item changed). Never for no looks (a level shown without scripts keeps its figure).
 fn hero_needs_redraw(drawn: Option<&paragon_assets::Look>, now: Option<&paragon_assets::Look>) -> bool {
     now.is_some() && drawn != now
+}
+
+#[cfg(test)]
+mod resumed_node_tests {
+    use super::resumed_node;
+    use crate::creature::clipset::PAUSE_ROW;
+    use bevy::prelude::*;
+
+    /// Fixture: the figure's own pause node, the node of a clip its trees have for the asked row, and a row that is
+    /// not the pause.
+    const OWN_PAUSE: usize = 1;
+    const FOUND: usize = 7;
+    const OTHER_ROW: i32 = 152;
+
+    /// When a rebuilt figure takes up its playing row, it shall play the row's clip from its trees as they are now,
+    /// the pause's too; if no tree has the row, then it shall play its own pause node for the pause and nothing for
+    /// any other row. [AnimBase::PlayAnimationById 0x00A5E670 -> FindTreeNameForClip 0x00A5E730, row 1 as any row]
+    #[test]
+    fn a_rebuilt_figure_resumes_the_pause_from_its_trees_like_any_row() {
+        let (own, found) = (AnimationNodeIndex::new(OWN_PAUSE), AnimationNodeIndex::new(FOUND));
+        // A mode's tree before the appearance's gives the pause its clip (ShieldWall.anb's `pause` node).
+        assert_eq!(resumed_node(Some(found), PAUSE_ROW, own), Some(found));
+        assert_eq!(resumed_node(Some(found), OTHER_ROW, own), Some(found));
+        assert_eq!(resumed_node(None, PAUSE_ROW, own), Some(own));
+        assert_eq!(resumed_node(None, OTHER_ROW, own), None);
+    }
 }
 
 #[cfg(test)]
@@ -536,6 +596,46 @@ mod redraw_changed_tests {
         assert!(
             app.world().get_entity(entity).is_err(),
             "let go in the frame its appearance changed"
+        );
+    }
+
+    /// `SetCreatureGender` (0x0065A470 -> `CCCreature::SetAppearance` 0x006C1400) changes `CreatureData::identity`
+    /// without altering `ModelState::appearance`: `redraw_changed` must despawn the stale figure when `ClipTree.gender`
+    /// disagrees with the creature's live gender.
+    #[test]
+    fn changing_a_creatures_gender_triggers_redraw_changed() {
+        let mut app = App::new();
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let object = rules.add(ObjectType::Creature, "npc", "", here, Default::default());
+        rules.model_state_mut(object).unwrap().appearance = DRAWN;
+        rules.creature_mut(object).unwrap().identity.gender = 1;
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_changed);
+        let entity = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            object,
+            (
+                DrawnAs(DRAWN),
+                crate::world::level::ClipTree {
+                    appearance: DRAWN,
+                    gender: 1,
+                },
+            ),
+        );
+        app.update();
+        assert!(app.world().get_entity(entity).is_ok(), "matching gender kept");
+
+        let held = app.world().resource::<Objects>().entity(object).unwrap();
+        app.world_mut()
+            .get_mut::<paragon_core::game::combat::CreatureData>(held)
+            .unwrap()
+            .identity
+            .gender = 2;
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_err(),
+            "gender change must despawn stale figure"
         );
     }
 }
@@ -780,6 +880,71 @@ mod redraw_worn_tests {
         app.update();
         assert_eq!(equipped(&app, entity), Some([(SLOT_MAIN, sword, None)].as_slice()));
         assert!(app.world().get::<Redress>(entity).is_some());
+    }
+
+    /// `SetItemHeraldry` (0x0065D7D0) writes `CreatureData::slot_looks.heraldry[slot]` even when called on a
+    /// non-equipped item: `redraw_worn` must detect the `slot_looks` change and redress with the updated heraldry,
+    /// live gender, and overridden appearance (`CAppearance::CopyFrom` 0x0074A610).
+    #[test]
+    fn slot_looks_heraldry_and_overridden_appearance_redress_npc() {
+        use crate::test_support::fixture::{F, gff3};
+        use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_OFFHAND};
+        let dir = std::env::temp_dir().join(format!("paragon-redraw-slot-looks-{}", std::process::id()));
+        let install = std::sync::Arc::new(paragon_assets::Index::build(&dir, None, None).unwrap());
+        let utc = gff3(
+            *b"UTC ",
+            vec![(
+                "Appearance Data",
+                F::Struct(vec![
+                    ("Appearance_Type", F::Int(1)),
+                    ("Gender", F::Byte(1)),
+                    ("HeadMorph", F::Str("hm_orig")),
+                ]),
+            )],
+        );
+        install.add_virtual_file("fixture", "guard.utc", utc);
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install));
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let npc = rules.add(ObjectType::Creature, "guard", "guard", here, default());
+        rules.model_state_mut(npc).unwrap().appearance = 2;
+        rules.creature_mut(npc).unwrap().identity.gender = 2;
+        let shield = rules.add(ObjectType::Item, "shield", "", here, default());
+        let mut item = ItemData::of(&ItemTemplate {
+            base_item: 6,
+            variation: 2,
+            material: 50,
+            heraldry: 1,
+            ..default()
+        });
+        item.owner = npc;
+        rules.insert_part(shield, item);
+        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_OFFHAND, shield);
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_worn);
+        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), npc, DrawnAs(2));
+        app.update();
+        assert!(app.world().get::<Redress>(entity).is_none());
+
+        // Mutate only `CreatureData::slot_looks.heraldry[4]` (without touching `Holdings` or `ItemData`).
+        let npc_entity = app.world().resource::<super::Objects>().entity(npc).unwrap();
+        let offhand_slot = usize::from(paragon_core::animation::character::slot_of_inventory_slot(SLOT_OFFHAND));
+        app.world_mut()
+            .get_mut::<super::CreatureData>(npc_entity)
+            .unwrap()
+            .slot_looks
+            .heraldry[offhand_slot] = Some(9);
+        app.update();
+        let look = &app
+            .world()
+            .get::<Redress>(entity)
+            .expect("slot_looks heraldry change must redress creature even when appearance != template")
+            .0;
+        assert_eq!(look.appearance, 2);
+        assert_eq!(look.gender, 2);
+        assert!(look.head_morph.is_empty());
+        assert_eq!(look.equipment[0].heraldry, 9);
     }
 }
 

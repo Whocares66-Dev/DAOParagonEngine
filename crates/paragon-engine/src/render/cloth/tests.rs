@@ -3,18 +3,21 @@ use crate::world::level::LevelRoot;
 
 #[test]
 fn gpu_cloth_updates_bevy_slab_across_frames() {
-    use crate::movement::ground::PhysicsStep;
+    use crate::movement::ground::{PhysicsClockSet, PhysicsStep};
     #[derive(Resource, Default)]
     struct Steps(u32);
 
     let Some(mut app) = crate::render::test_gpu::app() else {
         return;
     };
+    // The frame's substeps are the test's and not the machine's clock's: written over the physics clock's step, which
+    // runs in the same schedule.
     app.add_plugins(ClothPlugin).init_resource::<Steps>().add_systems(
         Update,
-        |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
+        (|steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
             physics.substeps = steps.0;
-        },
+        })
+        .after(PhysicsClockSet),
     );
     assert!(app.world().contains_resource::<compute::ClothComputeFrames>());
     app.finish();
@@ -242,7 +245,8 @@ fn the_files_external_acceleration_gives_way_to_the_wind() {
 fn world_with(wind: Option<ClothWindBlock>) -> App {
     let mut app = App::new();
     app.add_plugins(ClothPlugin)
-        .init_resource::<Time>()
+        .init_resource::<Time<Real>>()
+        .init_resource::<Time<Virtual>>()
         .init_resource::<Assets<Mesh>>()
         .insert_resource(LevelClothWind(wind));
     app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
@@ -318,10 +322,10 @@ fn banner_at(app: &mut App, at: Vec3) -> Entity {
     place_cloth(app, &cloth_of(&places, indices), at, InheritedVisibility::VISIBLE)
 }
 
-/// One frame of `seconds`.
+/// One frame of `seconds` on the real clock, which the wind runs on.
 fn frame(app: &mut App, seconds: f32) {
     app.world_mut()
-        .resource_mut::<Time>()
+        .resource_mut::<Time<Real>>()
         .advance_by(std::time::Duration::from_secs_f32(seconds));
     app.update();
 }
@@ -532,6 +536,32 @@ fn the_wind_runs_once_a_frame_on_the_frames_time() {
     let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
     stepped.update(MAX_TIMESTEP, &mut random);
     assert_ne!(stepped.get_wind_vector(), once.get_wind_vector());
+}
+
+/// 0x00563BD8: the wind's step is the render timer's, so a paused world (the virtual clock stopped, no time passing
+/// on it) leaves the gusts running at the real frame's pace, and time on the virtual clock alone moves nothing.
+#[test]
+fn the_wind_runs_on_the_real_clock_through_a_pause() {
+    let mut app = world_with(Some(block()));
+    let cloth = banner_at(&mut app, Vec3::ZERO);
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    frame(&mut app, 0.05);
+    let mut real = GustTrain::new(block());
+    let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
+    real.update(0.05, &mut random);
+    assert_eq!(wind(&app, cloth).get_wind_vector(), real.get_wind_vector());
+
+    let mut app = world_with(Some(block()));
+    let cloth = banner_at(&mut app, Vec3::ZERO);
+    app.world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .advance_by(std::time::Duration::from_secs_f32(0.05));
+    app.update();
+    let mut still = GustTrain::new(block());
+    let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
+    still.update(0.0, &mut random);
+    assert_eq!(wind(&app, cloth).get_wind_vector(), still.get_wind_vector());
+    assert_ne!(still.get_wind_vector(), real.get_wind_vector());
 }
 
 /// At 0x00563C54 a culled sheet neither advances the wind nor consumes random draws.

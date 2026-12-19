@@ -121,16 +121,19 @@ impl EmitterBox {
     }
 
     /// The squared distance from `p` to the box's nearest point, 0 inside it (`Math::AABB::DistanceSquared`
-    /// 0x004D2D30).
+    /// 0x004D2D30). Each axis adds a square only when it is past the far face (0x004D2DC1) or, failing that, past the
+    /// near one (0x004D2DE6); both compares are ordered, so an axis that is NaN adds nothing.
     pub fn distance_squared(&self, p: Vec3) -> f32 {
         let centre = (self.min + self.max).divide_scalar(2.0);
         let half = (self.max - self.min).divide_scalar(2.0);
         let d = p - centre;
         let past = |d: f32, h: f32| {
-            if d <= h {
-                if d < -h { (h + d) * (h + d) } else { 0.0 }
-            } else {
+            if d > h {
                 (d - h) * (d - h)
+            } else if d < -h {
+                (h + d) * (h + d)
+            } else {
+                0.0
             }
         };
         past(d.x, half.x) + past(d.y, half.y) + past(d.z, half.z)
@@ -178,7 +181,7 @@ impl EmitterBounds {
     }
 
     /// The fade turned for the frame (0x00467425-0x004674A1): with no box yet, left as it is; past `reach` of `eye`
-    /// (a NaN distance is past it) and with a sized box, out; otherwise in, and a box whose corners differ has a size.
+    /// (a NaN reach is past it) and with a sized box, out; otherwise in, and a box whose corners differ has a size.
     pub fn turn_fade(&mut self, fade: &mut DistanceFade, eye: Vec3, reach: f32) {
         if !self.boxed {
             self.sizeless = true;
@@ -248,6 +251,19 @@ mod tests {
         assert_eq!(b.distance_squared(Vec3::new(5.0, 1.0, 1.0)), 9.0);
         assert_eq!(b.distance_squared(Vec3::new(1.0, -4.0, 1.0)), 16.0);
         assert_eq!(b.distance_squared(Vec3::new(-1.0, -1.0, 3.0)), 3.0);
+    }
+
+    /// `Math::AABB::DistanceSquared` 0x004D2D30, 0x004D2DC5-0x004D2DC8 and 0x004D2DEA-0x004D2DED: an unordered compare
+    /// takes neither the far-face nor the near-face branch, so a NaN axis of the point adds 0 and the other axes still
+    /// count; a box with a NaN corner on an axis adds 0 for that axis too.
+    #[test]
+    fn a_nan_axis_adds_nothing_to_the_distance_to_a_box() {
+        let b = box_of([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        assert_eq!(b.distance_squared(Vec3::new(f32::NAN, 1.0, 1.0)), 0.0);
+        assert_eq!(b.distance_squared(Vec3::new(f32::NAN, 5.0, 1.0)), 9.0);
+        assert_eq!(b.distance_squared(Vec3::new(1.0, f32::NAN, -4.0)), 16.0);
+        let open = box_of([0.0, 0.0, 0.0], [f32::NAN, 2.0, 2.0]);
+        assert_eq!(open.distance_squared(Vec3::new(50.0, 1.0, 5.0)), 9.0);
     }
 
     /// The constructor's seed (0x0054203D-0x00542090, +/- `s_infinity`): the first point grown in is the whole box, and
@@ -355,12 +371,13 @@ mod tests {
     }
 
     /// UpdateEmitters 0x00467380 compares squared distances strictly (0x00467466-0x00467486).
-    /// A NaN on either side turns a sized emitter out.
+    /// A NaN reach turns a sized emitter out; a NaN axis of the eye adds nothing to the distance (0x004D2D30), so an
+    /// eye inside the box on its other axes is within reach.
     #[test]
     fn only_an_eye_within_reach_turns_a_sized_emitter_in() {
         for (eye_x, reach, before, after) in [
             (50.0, 10.0, FADING_IN, FADING_OUT),
-            (f32::NAN, 10.0, FADING_IN, FADING_OUT),
+            (f32::NAN, 10.0, FADING_OUT, FADING_IN),
             (0.5, f32::NAN, FADING_IN, FADING_OUT),
             (3.5, 3.0, FADING_OUT, FADING_IN),
         ] {

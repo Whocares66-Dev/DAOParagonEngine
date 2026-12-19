@@ -262,6 +262,8 @@ impl Loader<'_> {
         // character-creation stage, 2026-10-19): a figure's ambient comes only from its probe, not
         // from the area's flat ambient colour.
         let mut params = DaoCharacterParams::default();
+        let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
+        params.ambient = crate::render::frame_space::srgb_to_linear_rgb(detail_base).extend(1.0);
         set_character_lamps(&mut params, &self.lamps, lighting);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
@@ -291,11 +293,10 @@ impl Loader<'_> {
         if let Some((direction, colour)) = sun_uniforms(self.look.sun_char) {
             (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        // A figure takes the level's fog only where it was made in fog (as update_sky had it: a portrait's scene has
-        // none, and a material made in a level without fog is not told from it); the fog itself is the scene's row.
-        if self.look.fog.is_some() {
-            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
-        }
+        // Level figures always sample the level's fog row so dynamic `SetAtmosphere` and cutscene `SetFogOverride`
+        // reach characters even in areas that loaded without fog; portraits/paperdolls override this to `FogScene::None`
+        // (`ui/portrait/rig.rs::light`), and the party picker rewrites `Level` to `PickerStage`.
+        params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
             for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
                 *row = Vec4::from_array(*v);
@@ -433,6 +434,8 @@ impl Loader<'_> {
             }
             params.facial_hair = look.facial_hair_weights;
             params.age_normal = [look.age[3], look.age[4], look.age[5]];
+            // Face0.psh / Face2.psh multiply face specular by `lerp(1, mml_vTintMaskColours[9], tintMask.a)`.
+            params.tint_mask = look.tint;
             if let Some(exponents) = object
                 .parameters
                 .get("g_vspecularexponents")
@@ -465,17 +468,14 @@ impl Loader<'_> {
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
                 params.hair = hair;
             }
-            // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing, flat grey (an L3 hair names
-            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); the engine falls back to the material's default for a
-            // texture the .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter`
-            // 0x00502955, then `SetTextureParameterByName` 0x0050297C with the declared default's name; run by
-            // `ApplyMaterialDefaults` 0x00502BB0).
+            // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing as linear neutral 0.5 (no sRGB
+            // decoding on DX9; an L3 hair names neither; `MaterialObject::ApplyParamDefaults` 0x005028C0).
             decal = texture_name("mml_tpackedtexture")
                 .and_then(|t| self.object_image(object, "mml_tpackedtexture", t))
-                .unwrap_or_else(|| self.defaults.missing.clone());
+                .unwrap_or_else(|| self.defaults.gray50.clone());
             noise = texture_name("mml_ttintnoise")
                 .and_then(|t| self.object_image(object, "mml_ttintnoise", t))
-                .unwrap_or_else(|| self.defaults.missing.clone());
+                .unwrap_or_else(|| self.defaults.gray50.clone());
         }
         Some(self.add_character(
             object,

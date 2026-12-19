@@ -3,7 +3,7 @@
 
 use super::super::blueprint::{Emitter, NodeKind};
 use super::super::orientation::{spread_axes, sprite_particle_update_orientation};
-use super::super::particle::{DEAD, Particle, Pull, apply_movement_spread, mesh_spread_axes};
+use super::super::particle::{Particle, Pull, apply_movement_spread, mesh_spread_axes};
 use super::super::physics::{actor_radius_scale, step_body};
 use super::super::sim::{Lcg, Live, ParticleScene};
 use super::Step;
@@ -125,10 +125,13 @@ pub(super) fn step_living(
             continue;
         }
         p.frame += motion.flipbook;
-        if let Some(at) = move_particle(p, emitter, live, motion, step, scene, random)
-            && let Some(out) = landed.as_deref_mut()
-        {
-            out.push(at);
+        if let Some(at) = move_particle(p, emitter, live, motion, step, scene, random) {
+            if let Some(out) = landed.as_deref_mut() {
+                out.push(at);
+            }
+            particles.swap_remove(i);
+            limit -= 1;
+            continue;
         }
         i += 1;
     }
@@ -192,10 +195,10 @@ fn move_particle(
             step.physics,
         );
         if landed.is_some() {
-            p.age = DEAD;
+            return landed;
         }
         turn_sprite(p, emitter, live, step, random);
-        return landed;
+        return None;
     }
     if motion.carries {
         p.carry(step.carrier_before, step.frame.carrier);

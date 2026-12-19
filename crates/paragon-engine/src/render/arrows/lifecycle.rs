@@ -2,12 +2,14 @@
 
 use super::creature::Drawn;
 use super::fired::Fired;
+use crate::render::material_fade::{FadeAssets, FadeMode, same_vanilla};
 use crate::render::render_path::Vanilla;
 use crate::world::level::Install;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::game::combat::projectile_manager::{ProjectilesCleared, StuckRemoval};
 use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity};
 use paragon_core::world::state::object_table::Objects;
 use std::collections::VecDeque;
 
@@ -93,17 +95,23 @@ pub(super) fn clear_drawings(
     }
 }
 
-/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs), as core's `weapon_trails_on` says: off in the hand,
-/// on in flight, off at the arrival to fade out, and never with a crust effect. Each frame, as the model's nodes are
-/// made after the arrow.
+/// A projectile's weapon trails (the arrow's `Cylinder01`; trails.rs), as core's `weapon_trails_on` says: off in the
+/// hand, on in flight, off at the arrival to fade out, and never with a crust effect. Applies to both creature arrows
+/// (`Drawn`) and script/placeable projectiles (`Fired`). Each frame, as the model's nodes are made after the arrow.
 pub(super) fn arrow_trails(
-    arrows: Query<(Entity, &Drawn)>,
+    arrows: Query<(Entity, Option<&Drawn>, Option<&Fired>), Or<(With<Drawn>, With<Fired>)>>,
     children: Query<&Children>,
     mut trails: Query<&mut crate::render::trails::WeaponTrail>,
     mut pending: Local<VecDeque<Entity>>,
 ) {
-    for (entity, d) in &arrows {
-        let on = paragon_core::game::effects::projectiles::weapon_trails_on(d.flying, d.landed, d.crust);
+    for (entity, drawn, fired) in &arrows {
+        let on = if let Some(d) = drawn {
+            paragon_core::game::effects::projectiles::weapon_trails_on(d.flying, d.landed, d.crust)
+        } else if let Some(f) = fired {
+            paragon_core::game::effects::projectiles::weapon_trails_on(true, f.landed, f.crust)
+        } else {
+            continue;
+        };
         for node in descendants(entity, &children, &mut pending) {
             if let Ok(mut trail) = trails.get_mut(node) {
                 trail.switch(on, false);
@@ -130,37 +138,37 @@ pub(super) fn stop_attached_effect(
     }
 }
 
-/// An arrow's or a script projectile's removal fading it (AlphaFade, `Landed::alpha`): over its model's meshes.
+/// An arrow's or a script projectile's removal fading it (AlphaFade, `Landed::alpha`): over every mesh in its model
+/// (`DaoCharacter` and `DaoStatic`, covering `Prop.mat` ballista bolts as well as `Weapon.mat` arrows).
 pub(super) fn fade_arrows(
     mut commands: Commands,
     arrows: Query<(Entity, &crate::render::vfx::Landed), Or<(With<Drawn>, With<Fired>)>>,
     children: Query<&Children>,
-    mut meshes: Query<(
-        &mut crate::render::render_path::PathMaterials,
-        Option<&crate::scripting::death::Fading>,
-    )>,
-    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    mut meshes: Query<&mut crate::render::render_path::PathMaterials>,
+    mut fade: FadeAssets,
     mut pending: Local<VecDeque<Entity>>,
 ) {
     for (entity, landed) in &arrows {
         let Some(alpha) = landed.alpha() else { continue };
+        let fading_step = matches!(apply_model_opacity(alpha), ModelOpacity::Faded(_));
         for part in descendants(entity, &children, &mut pending) {
-            let Ok((mut materials, fading)) = meshes.get_mut(part) else {
+            let Ok(mut materials) = meshes.get_mut(part) else {
                 continue;
             };
-            let Vanilla::Character(handle) = &materials.vanilla else {
-                continue;
-            };
-            if !characters.contains(handle) {
+            if !matches!(materials.vanilla, Vanilla::Character(_) | Vanilla::Static(_)) {
                 continue;
             }
-            let materials = if fading.is_some() {
-                // Subsequent fade steps change the asset in place.
+            let already_faded = materials
+                .override_state
+                .as_deref()
+                .is_some_and(|ov| ov.fade.is_some() && same_vanilla(&materials.vanilla, &ov.own));
+            let materials = if already_faded && fading_step {
+                // Subsequent fade steps update the private material asset in place.
                 materials.bypass_change_detection()
             } else {
                 &mut *materials
             };
-            crate::scripting::death::fade_part(&mut commands, part, materials, fading, alpha, &mut characters);
+            fade.set(&mut commands, part, materials, alpha, FadeMode::Model);
         }
     }
 }

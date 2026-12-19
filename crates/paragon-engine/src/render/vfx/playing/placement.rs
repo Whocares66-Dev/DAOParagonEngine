@@ -96,8 +96,11 @@ pub(crate) fn follow_owners(
             let place = follow_owner(model, item_facing, fixed_orientation);
             let rotation = if place.orientation == model_facing {
                 turn
+            } else if let Some(u) = place.orientation.glam().try_normalize() {
+                let u = u.core();
+                paragon_core::math::Quat::from_yaw_pitch_roll(u.to_angle(), u.elevation(), 0.0).glam()
             } else {
-                Quat::from_rotation_arc(Vec3::Y, place.orientation.glam().normalize())
+                Quat::IDENTITY
             };
             let in_level = bevy::math::Affine3A::from_scale_rotation_translation(
                 Vec3::splat(effect.scale),

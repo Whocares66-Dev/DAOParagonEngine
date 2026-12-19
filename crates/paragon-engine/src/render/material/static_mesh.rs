@@ -32,6 +32,8 @@ pub struct DaoStaticParams {
     pub sun_color: Vec4,
     pub tint: Vec4,
     pub falloff: Vec4,
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; z and w are unused (g_vCameraPosition.w, the split
+    /// blend, is read from the scene's fog row).
     pub misc: Vec4,
     /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief); z: [`StaticModel`].
     pub variant: Vec4,
@@ -858,7 +860,7 @@ impl DaoStatic {
     pub(crate) fn effective_alpha_mode(&self) -> AlphaMode {
         if self.state.blend.is_some() || !self.state.depth_write || self.state.color_write_mask == 0 {
             AlphaMode::Blend
-        } else if self.state.alpha_test.is_some() || matches!(self.params.variant.x as u8, 1 | 2 | 5 | 6 | 9) {
+        } else if self.state.alpha_test.is_some() || matches!(self.params.variant.x as u8, 2 | 6) {
             AlphaMode::Mask(0.3)
         } else {
             AlphaMode::Opaque
@@ -1176,6 +1178,13 @@ mod static_instance_tests {
             let mut punch = base();
             punch.params.variant.x = variant;
             assert_eq!(punch.effective_alpha_mode(), AlphaMode::Mask(0.3));
+        }
+
+        // Unblended *_Alpha variants (1, 5, 9) without alpha_test have no shader discard and stay Opaque.
+        for variant in [1.0, 5.0, 9.0] {
+            let mut alpha_variant = base();
+            alpha_variant.params.variant.x = variant;
+            assert_eq!(alpha_variant.effective_alpha_mode(), AlphaMode::Opaque);
         }
 
         // Explicit .sta ALPHATESTENABLE without blending uses Mask so DepthPrepass discards.

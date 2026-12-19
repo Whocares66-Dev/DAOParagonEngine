@@ -277,8 +277,9 @@ pub(crate) fn ring_creatures(
         .entity(controlled)
         .and_then(|entity| read.abilities.get(entity).ok())
         .is_some_and(|c| c.holds(selection_ring::ABILITY));
-    // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
-    let paused_pass = read.clock.paused() || read.clock.world_held();
+    // The pass of a world whose clocks are stopped (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A, which
+    // `ClientAIMaster::Update` 0x0064A2D0 runs on the app's byte +0x100 alone, 0x0064A2FC) chooses for every creature.
+    let paused_pass = read.clock.world_clocks_stopped();
     let mut creatures = RING_CREATURES.take().unwrap_or_default();
     for draws in &objects {
         let Ok((o, c, model, properties, standing)) = read.creatures.get(draws.0) else {
@@ -413,5 +414,34 @@ mod tests {
         assert_eq!(world.get::<Ring>(creature).map(|r| r.0), Some(effect));
         world.entity_mut(effect).despawn();
         assert!(world.get::<Ring>(creature).is_none());
+    }
+
+    /// The pass that chooses a ring for every creature is `UpdateObjectsPaused` (0x0064A100), the branch
+    /// `ClientAIMaster::Update` (0x0064A2D0) takes on the stopped byte (app +0x100, the test at 0x0064A2FC): taken while
+    /// the pause stops the clocks, and not once a cut's leave has let them go (`GameModeCutscene::Leave` 0x00692450 at
+    /// 0x006925F5) with the pause flag still set.
+    #[test]
+    fn the_paused_pass_is_taken_by_the_stopped_byte_and_not_by_the_pause_flag() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn paused_pass(world: &mut World) -> bool {
+            world.run_system_once(ring_creatures).unwrap().paused_pass
+        }
+
+        let mut world = World::new();
+        paragon_core::world::World::install(&mut world);
+        world.init_resource::<crate::input::Inputs>();
+        assert!(!paused_pass(&mut world), "the clocks running");
+
+        assert!(paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false));
+        assert!(paused_pass(&mut world), "paused: the clocks stopped");
+
+        // A cut entered and left under the pause: its leave starts the clocks, the pause flag standing.
+        let mut clock = world.resource_mut::<WorldClock>();
+        clock.set_held(true);
+        assert!(clock.world_clocks_stopped());
+        clock.set_held(false);
+        assert!(clock.paused() && !clock.world_clocks_stopped());
+        assert!(!paused_pass(&mut world), "the clocks run under the pause flag");
     }
 }

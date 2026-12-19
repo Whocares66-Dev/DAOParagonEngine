@@ -29,16 +29,12 @@ impl Loader<'_> {
             psh: parameter_vectors(object, "mat_vpshwaterparams"),
             vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
             variant: Vec4::new(f32::from(object.pixel_shader == "water0.psh"), 0.0, 0.0, 0.0),
-            // mml_vWaterFogParams, the area's (area_look): none where the level has no fog.
-            water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            fog_scene: crate::render::material::scene_fog::FogScene::Level.uniform(),
+            water_fog: self.look.water_fog,
             ..default()
         };
         if let Some(sun) = self.look.sun {
             (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
-        }
-        if self.look.fog.is_some() {
-            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
-            params.water_fog = self.look.water_fog;
         }
         let normal_map = object
             .texture("mat_tnormalmap")
@@ -81,15 +77,12 @@ impl Loader<'_> {
             diffuse: [diffuse[0], diffuse[1]],
             mask: mask[0],
             vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
-            water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            fog_scene: crate::render::material::scene_fog::FogScene::Level.uniform(),
+            water_fog: self.look.water_fog,
             ..default()
         };
         if let Some(sun) = self.look.sun {
             (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
-        }
-        if self.look.fog.is_some() {
-            params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();
-            params.water_fog = self.look.water_fog;
         }
         let normal_map = object
             .texture("mat_tnormalmap")
@@ -157,7 +150,7 @@ impl Loader<'_> {
         let noise = object
             .texture("mml_tnoise")
             .and_then(|name| self.object_image(object, "mml_tnoise", name))
-            .unwrap_or_else(|| self.defaults.missing.clone());
+            .unwrap_or_else(|| self.defaults.gray50.clone());
         let handle = self.lavas.add(crate::render::material::water::DaoLava {
             params,
             decal,

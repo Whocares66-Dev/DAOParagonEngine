@@ -1320,6 +1320,46 @@ fn renderer_cache_frame_parameters_0x00455d50_steps_the_effects_by_the_frame_tim
     assert_eq!(time(&app), 0.75);
 }
 
+/// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) pauses application time, whereas `GameModeCutscene::Enter`
+/// (0x00692980) clears `applicationTimePaused` so the application time continues advancing during a cutscene even if
+/// the game was paused when the cutscene began. An effect's own time is not the application time: it adds the frame's
+/// seconds each frame, paused or not (`FBEclipseResource::OnEvent` 0x0045EEE0 reads `frameSeconds`, which
+/// `AdvanceApplicationTime` 0x0052AE80 sets ahead of its pause test).
+#[test]
+fn tick_pauses_application_time_on_world_pause_but_runs_during_cutscene_hold() {
+    let application_time = |app: &App| effects(app).application_time();
+    let mut app = frame_app(0.25);
+    app.update();
+    assert_eq!(application_time(&app), 0.25);
+    assert_eq!(time(&app), 0.25);
+
+    // Pausing outside a cutscene stops application time (`world_clocks_stopped() && !world_held()`).
+    app.world_mut()
+        .resource_mut::<paragon_core::world::state::timer::WorldClock>()
+        .set_world_clocks_stopped(true);
+    app.update();
+    assert_eq!(application_time(&app), 0.25, "paused world freezes application time");
+    assert_eq!(time(&app), 0.5, "an effect's own time runs through the pause");
+
+    // Entering a cutscene while paused sets `world_held()` and clears `applicationTimePaused`.
+    app.world_mut()
+        .resource_mut::<paragon_core::world::state::timer::WorldClock>()
+        .set_held(true);
+    app.update();
+    assert_eq!(
+        application_time(&app),
+        0.5,
+        "cutscene hold keeps application time running even while paused"
+    );
+
+    // Leaving the cutscene clears `world_clocks_stopped()` too (matching `SetWorldClocksStopped(false)`).
+    app.world_mut()
+        .resource_mut::<paragon_core::world::state::timer::WorldClock>()
+        .set_held(false);
+    app.update();
+    assert_eq!(application_time(&app), 0.75);
+}
+
 #[test]
 fn curve_white_follows_each_channels_filtered_white_point() {
     let picture = paragon_assets::Picture {

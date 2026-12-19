@@ -191,23 +191,32 @@ pub(crate) fn spawn_effect(
         if skip_emitters.iter().any(|name| name.eq_ignore_ascii_case(&item.name)) {
             continue;
         }
-        // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
-        let tangents = matches!(material, VfxMaterial::Distortion(_));
+        // Any pass requesting vertex stream 6 (Pass 0 distortion or Pass 1 of DistortionMaskDiffuse) needs tangents
+        // (`ObjectNodeEmitterSprite::InitializeDrawBatch` 0x00553C90).
+        let tangents = material.needs_tangents();
         let target = crate::render::vfx::emitter::resolve_target(&asset.effect, &emitter.target_name);
         for copy in 0..copies(i) {
             let name = format!("particles {}", item.name);
             let (mesh_entity, mesh) = match material {
-                VfxMaterial::Sprite(m) => spawn_hidden_mesh(
-                    commands,
-                    meshes,
-                    name,
-                    Some(emitter_mesh()),
-                    level_root,
-                    (
-                        crate::render::draw_order::SortSubOrder(i as u32),
-                        MeshMaterial3d(m.clone()),
-                    ),
-                ),
+                VfxMaterial::Sprite { sprite, distortion } => {
+                    let (entity, mesh) = spawn_hidden_mesh(
+                        commands,
+                        meshes,
+                        name,
+                        Some(emitter_mesh()),
+                        level_root,
+                        (
+                            crate::render::draw_order::SortSubOrder(i as u32),
+                            MeshMaterial3d(sprite.clone()),
+                        ),
+                    );
+                    if let Some(distortion) = distortion {
+                        commands
+                            .entity(entity)
+                            .insert(crate::render::distortion_mask::DistortionDraw(distortion.clone()));
+                    }
+                    (entity, mesh)
+                }
                 VfxMaterial::Distortion(m) => spawn_hidden_mesh(
                     commands,
                     meshes,

@@ -10,7 +10,10 @@ mod plan;
 mod scene;
 mod spawn;
 
-pub(crate) use bindings::{BoundShape, FOLLOWED_ACTOR_ATTACHMENT, OwnerParts, bind_emitters_to_followed_actor_shapes};
+pub(crate) use bindings::{
+    BoundShape, FOLLOWED_ACTOR_ATTACHMENT, OwnerParts, bind_emitter_attachments, bind_emitters_to_followed_actor_shapes,
+};
+pub(crate) use hooks::bind_effect_root;
 pub(crate) use markers::{MoveMarkers, update_move_markers};
 pub use paperdoll::PaperEffects;
 pub(crate) use paperdoll::{PaperEffectsStarted, start_paperdoll_effects};

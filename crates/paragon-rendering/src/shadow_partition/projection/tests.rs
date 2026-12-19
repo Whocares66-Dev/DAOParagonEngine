@@ -46,3 +46,37 @@ fn the_next_frame_eases_only_after_a_frame_with_casters() {
     let fourth = fit_projection(Some(&third), b);
     assert_eq!((fourth.min, fourth.max), (b.min, b.max));
 }
+
+/// `SetCamera` (0x00452960, 0x004529EA to 0x004529F1): the partitions are invalidated only past 25 squared metres, so
+/// 5 m exactly keeps the smoothing and the next float up starts it again.
+#[test]
+fn the_camera_jumps_only_past_five_metres() {
+    let last = (Vec3::ZERO, Vec3::X);
+    assert!(!camera_jumped(last, (Vec3::new(5.0, 0.0, 0.0), Vec3::X)));
+    assert!(camera_jumped(last, (Vec3::new(5.0_f32.next_up(), 0.0, 0.0), Vec3::X)));
+}
+
+/// 0x00452A23 to 0x00452A2A: a turn whose cosine is 0.95 exactly keeps the smoothing, and one under it starts it again.
+#[test]
+fn the_camera_jumps_only_under_the_turn_cosine() {
+    let last = (Vec3::ZERO, Vec3::X);
+    assert!(!camera_jumped(last, (Vec3::ZERO, Vec3::new(0.95, 0.0, 0.0))));
+    assert!(camera_jumped(
+        last,
+        (Vec3::ZERO, Vec3::new(0.95_f32.next_down(), 0.0, 0.0))
+    ));
+}
+
+/// 0x004529EE to 0x004529F1 and 0x00452A27 to 0x00452A2A: an unordered distance (C2 and C0 set, even parity) does not
+/// take the jump to `Invalidate`, and an unordered turn (C3 and C0 set) skips it, so a NaN place or facing never
+/// invalidates the partitions.
+#[test]
+fn an_unordered_camera_move_or_turn_keeps_the_smoothing() {
+    let last = (Vec3::ZERO, Vec3::X);
+    assert!(!camera_jumped(last, (Vec3::new(f32::NAN, 0.0, 0.0), Vec3::X)));
+    assert!(!camera_jumped(last, (Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0))));
+    assert!(!camera_jumped(
+        (Vec3::new(f32::NAN, 0.0, 0.0), Vec3::X),
+        (Vec3::ZERO, Vec3::X)
+    ));
+}

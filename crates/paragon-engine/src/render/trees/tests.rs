@@ -75,8 +75,11 @@ fn triangle() -> TestMesh {
     }
 }
 
-/// A leaf card as a test gives it: its two angles in degrees, its four uvs, and its leaf mesh if it is one.
+/// A leaf card as a test gives it: its dimensions, pivot, two angles in degrees, four uvs, and its leaf mesh if any.
 struct TestCard {
+    width: f32,
+    height: f32,
+    pivot: [f32; 2],
     degrees: [f32; 2],
     uv: [[f32; 2]; 4],
     mesh: Option<TestMesh>,
@@ -84,6 +87,9 @@ struct TestCard {
 
 fn card(mesh: bool) -> TestCard {
     TestCard {
+        width: 0.0,
+        height: 0.0,
+        pivot: [0.5, 0.5],
         degrees: [0.0, 0.0],
         uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         mesh: mesh.then(triangle),
@@ -116,17 +122,68 @@ impl Bytes {
     }
 }
 
-/// A baked tree of the given leaf levels, leaf scalars and cards (corners all at the leaf's centre), and nothing
-/// else, in the baker's file form, read back.
+fn write_test_card(b: &mut Bytes, c: &TestCard, legacy_v7: bool) {
+    b.f32s(&[c.width, c.height, c.pivot[0], c.pivot[1], c.degrees[0], c.degrees[1]]);
+    b.f32s(c.uv.as_flattened());
+    if legacy_v7 {
+        // Non-zero sentinel legacy SCard::m_pCoords to ensure read_legacy_v7 ignores them.
+        b.f32s(&[99.0; 12]);
+    }
+    if let Some(m) = &c.mesh {
+        b.u32(m.positions.len() as u32);
+        b.f32s(m.positions.as_flattened());
+        b.f32s(m.normals.as_flattened());
+        b.f32s(m.uv.as_flattened());
+        b.u32(m.indices.len() as u32);
+        for &i in &m.indices {
+            b.u32(i);
+        }
+    } else {
+        b.u32(0);
+    }
+}
+
+fn write_test_leaves(b: &mut Bytes, leaves: &[TestLeaf]) {
+    b.u32(leaves.len() as u32);
+    for l in leaves {
+        b.f32s(&l.centre);
+    }
+    for l in leaves {
+        b.f32s(l.normals.as_flattened());
+    }
+    for l in leaves {
+        b.f32s(&l.binormal);
+    }
+    for l in leaves {
+        b.f32s(&l.tangent);
+    }
+    b.f32s(&vec![0.0; leaves.len()]); // dimming
+    for l in leaves {
+        b.f32s(&l.weights);
+    }
+    b.0.extend(vec![0; leaves.len() * 5]); // colours, maps
+    b.0.extend(leaves.iter().map(|l| l.card));
+    b.0.extend(leaves.iter().flat_map(|l| l.matrices));
+    b.pad();
+}
+
+/// A baked tree of the given leaf levels, leaf scalars and shared cards, in the baker's PTRE v8 form, read back.
 fn baked(levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Baked {
     baked_in([0.0; 3], [0.0; 3], levels, scalars, cards)
 }
 
 /// [`baked`] with its bounding box from `min` to `max`.
 fn baked_in(min: [f32; 3], max: [f32; 3], levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Baked {
+    let per_lod: Vec<(&[TestLeaf], &[TestCard])> = levels.iter().map(|l| (l.as_slice(), cards)).collect();
+    let bytes = ptree_v8_bytes(min, max, &per_lod, scalars);
+    Baked::read(&bytes).expect("the test tree reads")
+}
+
+/// Encodes PTRE v8 bytes with distinct per-LOD card tables (`SLeaf[lod].m_pCards`).
+fn ptree_v8_bytes(min: [f32; 3], max: [f32; 3], levels: &[(&[TestLeaf], &[TestCard])], scalars: [f32; 2]) -> Vec<u8> {
     let mut b = Bytes::default();
     b.0.extend(b"PTRE");
-    b.u32(7);
+    b.u32(8);
     b.f32s(&min);
     b.f32s(&max);
     b.f32s(&[0.0; 2]); // the size and its variance
@@ -139,54 +196,59 @@ fn baked_in(min: [f32; 3], max: [f32; 3], levels: &[Vec<TestLeaf>], scalars: [f3
         b.u32(0);
     }
     b.u32(levels.len() as u32);
-    for leaves in levels {
-        b.u32(leaves.len() as u32);
-        for l in leaves {
-            b.f32s(&l.centre);
+    for &(leaves, cards) in levels {
+        write_test_leaves(&mut b, leaves);
+        b.u32(cards.len() as u32);
+        for c in cards {
+            write_test_card(&mut b, c, false);
         }
-        for l in leaves {
-            b.f32s(l.normals.as_flattened());
-        }
-        for l in leaves {
-            b.f32s(&l.binormal);
-        }
-        for l in leaves {
-            b.f32s(&l.tangent);
-        }
-        b.f32s(&vec![0.0; leaves.len()]); // dimming
-        for l in leaves {
-            b.f32s(&l.weights);
-        }
-        b.0.extend(vec![0; leaves.len() * 5]); // colours, maps
-        b.0.extend(leaves.iter().map(|l| l.card));
-        b.0.extend(leaves.iter().flat_map(|l| l.matrices));
-        b.pad();
     }
     b.f32s(&scalars);
-    b.u32(cards.len() as u32);
-    for c in cards {
-        b.f32s(&[1.0, 1.0, 0.5, 0.5, c.degrees[0], c.degrees[1]]);
-        b.f32s(c.uv.as_flattened());
-        b.f32s(&[0.0; 12]);
-        if let Some(m) = &c.mesh {
-            b.u32(m.positions.len() as u32);
-            b.f32s(m.positions.as_flattened());
-            b.f32s(m.normals.as_flattened());
-            b.f32s(m.uv.as_flattened());
-            b.u32(m.indices.len() as u32);
-            for &i in &m.indices {
-                b.u32(i);
-            }
-        } else {
-            b.u32(0);
-        }
-    }
     b.f32s(&[0.0, 0.0]); // the billboard: none
     b.u32(0);
     b.f32s(&[0.0; 3]);
     b.u32(0); // no level samples
     b.u32(0); // no collision objects
-    Baked::read(&b.0).expect("the test tree reads")
+    b.0
+}
+
+/// Encodes legacy PTRE v7 bytes (single shared card table + legacy 12-float `m_pCoords`).
+fn ptree_v7_bytes(
+    min: [f32; 3],
+    max: [f32; 3],
+    levels: &[Vec<TestLeaf>],
+    scalars: [f32; 2],
+    cards: &[TestCard],
+) -> Vec<u8> {
+    let mut b = Bytes::default();
+    b.0.extend(b"PTRE");
+    b.u32(7);
+    b.f32s(&min);
+    b.f32s(&max);
+    b.f32s(&[0.0; 2]);
+    for _ in 0..6 {
+        b.u32(0);
+    }
+    for _ in 0..2 {
+        b.f32s(&[0.0]);
+        b.u32(0);
+        b.u32(0);
+    }
+    b.u32(levels.len() as u32);
+    for leaves in levels {
+        write_test_leaves(&mut b, leaves);
+    }
+    b.f32s(&scalars);
+    b.u32(cards.len() as u32);
+    for c in cards {
+        write_test_card(&mut b, c, true);
+    }
+    b.f32s(&[0.0, 0.0]);
+    b.u32(0);
+    b.f32s(&[0.0; 3]);
+    b.u32(0);
+    b.u32(0);
+    b.0
 }
 
 fn f32x4(mesh: &Mesh, attribute: MeshVertexAttribute) -> Vec<[f32; 4]> {
@@ -739,20 +801,24 @@ fn billboard_light_refreshes_changed_and_new_materials_with_a_still_camera() {
     assert_eq!(weight(&app, &first), 0.5);
     app.update();
 
+    // Camera at IDENTITY looks along -Z (`camera_back = +Z`, game `-Y`).
+    // `first` sun travels along +Z (`toward_sun` = -Z, game `+Y`): camera looks toward the sun (backlit -> 1.0).
+    // `second` sun travels along -Z (`toward_sun` = +Z, game `-Y`): sun is behind the camera (frontlit -> 0.0).
     let second = {
         let mut materials = app.world_mut().resource_mut::<Assets<DaoTree>>();
         materials.get_mut(&first).unwrap().params.sun_direction = Vec3::Z.extend(0.0);
         materials.add(billboard(Vec3::NEG_Z))
     };
     app.update();
-    assert_eq!(weight(&app, &first), 0.0);
-    assert_eq!(weight(&app, &second), 1.0);
+    assert_eq!(weight(&app, &first), 1.0);
+    assert_eq!(weight(&app, &second), 0.0);
 
+    // Turn camera to look along +Z (`camera_back = -Z`): frontlit/backlit weights swap.
     *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
         GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y));
     app.update();
-    assert_eq!(weight(&app, &first), 1.0);
-    assert_eq!(weight(&app, &second), 0.0);
+    assert_eq!(weight(&app, &first), 0.0);
+    assert_eq!(weight(&app, &second), 1.0);
 }
 
 /// 0x0053136A..0x00531387: g_vLeafAngleScalars is (rock, rustle, 0, 0).
@@ -1417,12 +1483,19 @@ fn indexed_levels_preserve_buffers_handedness_and_empty_slots() {
 
 #[test]
 fn cache_hashes_keep_existing_geometry_and_wind_keys() {
-    use super::bake::cache_hash;
-    assert_eq!(cache_hash([]), 0xcee8_226d_ea24_dba9);
-    assert_eq!(cache_hash(b"tree bytes".iter().copied()), 0x901c_1a7c_af14_2d86);
+    use super::bake::{cache_hash, legacy_cache_hash};
+    assert_eq!(cache_hash([]), 0xcee8_2b6d_ea24_eaf4);
+    assert_eq!(cache_hash(b"tree bytes".iter().copied()), 0x0ffd_8f15_cc38_168f);
     let wind = [1.0f32, -0.0, f32::INFINITY];
     assert_eq!(
         cache_hash(wind.iter().flat_map(|v| v.to_bits().to_le_bytes())),
+        0xd2b2_4eb2_b7ad_c7d4
+    );
+    // Legacy PTRE7 revision hashes remain pinned for offline fallback lookup when no baker is built.
+    assert_eq!(legacy_cache_hash([]), 0xcee8_226d_ea24_dba9);
+    assert_eq!(legacy_cache_hash(b"tree bytes".iter().copied()), 0x901c_1a7c_af14_2d86);
+    assert_eq!(
+        legacy_cache_hash(wind.iter().flat_map(|v| v.to_bits().to_le_bytes())),
         0x4043_852a_6081_a6f9
     );
 }
@@ -1659,32 +1732,6 @@ fn tree_shadow_kind_classifies_tree_bush_near_grass_and_skips_billboards() {
     );
 }
 
-/// Minimal valid `PTRE` v7 bytes (matching `Baked::read`).
-fn minimal_ptree_bytes() -> Vec<u8> {
-    let mut b = Bytes::default();
-    b.0.extend(b"PTRE");
-    b.u32(7);
-    b.f32s(&[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]); // bounding box
-    b.f32s(&[1.0, 0.0]); // size, variance
-    for _ in 0..6 {
-        b.u32(0); // maps
-    }
-    for _ in 0..2 {
-        b.f32s(&[0.0]); // branches, fronds
-        b.u32(0);
-        b.u32(0);
-    }
-    b.u32(0); // leaf lods
-    b.f32s(&[0.0, 0.0]); // leaf scalars
-    b.u32(0); // cards
-    b.f32s(&[0.0, 0.0]); // billboard
-    b.u32(0);
-    b.f32s(&[0.0; 3]);
-    b.u32(0); // lod samples
-    b.u32(0); // collision objects
-    b.0
-}
-
 /// Minimal valid `PWND` v1 bytes (5 winds, 2 samples, 28 texels).
 fn minimal_pwnd_bytes(samples: u32) -> Vec<u8> {
     let mut b = Bytes::default();
@@ -1891,4 +1938,207 @@ fn merged_indexed_meshes_packs_per_tuft_transform_foot_height_and_instance_row()
         panic!("expected U32 indices");
     };
     assert_eq!(indices, &[0, 1, 2, 3, 4, 5]);
+}
+
+/// `SpeedTreeModel::FillLeafCardVertices` (`0x0052C5B0`) and `spt_leafcards.vsh` (`c60..c63`):
+/// leaf cards build an unrotated planar rectangle from `(width, height, pivot - 0.5)` so angle offsets
+/// are applied once on the GPU with zero foreshortening or pivot-Y inversion.
+#[test]
+fn leaf_card_corners_match_spt_leafcards_vsh_width_height_and_pivot() {
+    use super::bake::leaf_card_corners;
+
+    // Centered pivot (0.5, 0.5): symmetric rectangle (+-w/2, +-h/2).
+    assert_eq!(
+        leaf_card_corners(4.0, 6.0, 0.5, 0.5),
+        [[2.0, 3.0], [-2.0, 3.0], [-2.0, -3.0], [2.0, -3.0]]
+    );
+
+    // Asymmetric pivot matching `spt_leafcards.vsh`: (c[k] + (pivot - 0.5)) * (width, height).
+    let card_def = TestCard {
+        width: 2.28,
+        height: 2.5811,
+        pivot: [0.5179, 0.5845],
+        degrees: [6.0, 15.0],
+        ..card(false)
+    };
+    let tree = baked(&[vec![leaf([1.0, 2.0, 3.0], 0)]], [0.0, 0.0], &[card_def]);
+    let mesh = leaf_mesh(&tree, 0).expect("leaf card mesh");
+    let uv1 = f32x2(&mesh, Mesh::ATTRIBUTE_UV_1);
+    let px = 0.5179_f32 - 0.5;
+    let py = 0.5845_f32 - 0.5;
+    let expected = [
+        [(0.5 + px) * 2.28, (0.5 + py) * 2.5811],
+        [(-0.5 + px) * 2.28, (0.5 + py) * 2.5811],
+        [(-0.5 + px) * 2.28, (-0.5 + py) * 2.5811],
+        [(0.5 + px) * 2.28, (-0.5 + py) * 2.5811],
+    ];
+    for (got, want) in uv1.iter().zip(expected) {
+        assert!((got[0] - want[0]).abs() < 1e-6, "got {got:?}, want {want:?}");
+        assert!((got[1] - want[1]).abs() < 1e-6, "got {got:?}, want {want:?}");
+    }
+    // Rectangle width and height are preserved exactly (no angle-offset foreshortening).
+    assert!(((uv1[0][0] - uv1[1][0]) - 2.28).abs() < 1e-5);
+    assert!(((uv1[0][1] - uv1[3][1]) - 2.5811).abs() < 1e-5);
+    // Angle offsets are carried in ATTRIBUTE_TREE_LEAF.xy (applied once in dao_tree.wesl).
+    let turns = f32x4(&mesh, ATTRIBUTE_TREE_LEAF);
+    assert_eq!(turns[0][0].to_bits(), (6.0 * RADIANS_PER_DEGREE).to_bits());
+    assert_eq!(turns[0][1].to_bits(), (15.0 * RADIANS_PER_DEGREE).to_bits());
+}
+
+/// `SpeedTreeModel::FillLeafCardVertices` (`0x0052C5B0`) reads `SLeaf[lod].m_pCards` per LOD,
+/// preserving coarser-LOD leaf card and leaf mesh upscaling (`1 + lod * LeafSizeIncreaseFactor`).
+#[test]
+fn each_leaf_lod_uses_its_own_card_table_and_mesh_scaling() {
+    let lod0_card = TestCard {
+        width: 2.0,
+        height: 3.0,
+        pivot: [0.5, 0.5],
+        ..card(false)
+    };
+    let lod1_card = TestCard {
+        width: 2.8,
+        height: 4.2,
+        pivot: [0.5, 0.5],
+        ..card(false)
+    };
+    let scaled_mesh = |scale: f32| {
+        mesh_card(TestMesh {
+            positions: vec![[scale, 0.0, 0.0], [0.0, scale, 0.0], [0.0, 0.0, scale]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            uv: vec![[0.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+        })
+    };
+    let mut l0_mesh = leaf([0.0; 3], 1);
+    l0_mesh.tangent = [1.0, 0.0, 0.0];
+    l0_mesh.binormal = [0.0, 1.0, 0.0];
+    let mut l1_mesh = leaf([0.0; 3], 1);
+    l1_mesh.tangent = [1.0, 0.0, 0.0];
+    l1_mesh.binormal = [0.0, 1.0, 0.0];
+
+    let lod0_leaves = vec![leaf([0.0; 3], 0), l0_mesh];
+    let lod1_leaves = vec![leaf([0.0; 3], 0), l1_mesh];
+    let lod0_cards = vec![lod0_card, scaled_mesh(1.0)];
+    let lod1_cards = vec![lod1_card, scaled_mesh(1.4)];
+    let bytes = ptree_v8_bytes(
+        [0.0; 3],
+        [0.0; 3],
+        &[(&lod0_leaves, &lod0_cards), (&lod1_leaves, &lod1_cards)],
+        [0.0, 0.0],
+    );
+    let tree = Baked::read(&bytes).expect("PTRE v8 reads");
+
+    let cards0 = f32x2(&leaf_mesh(&tree, 0).expect("LOD 0 cards"), Mesh::ATTRIBUTE_UV_1);
+    let cards1 = f32x2(&leaf_mesh(&tree, 1).expect("LOD 1 cards"), Mesh::ATTRIBUTE_UV_1);
+    assert_eq!(cards0[0], [1.0, 1.5]);
+    assert!((cards1[0][0] - 1.4).abs() < 1e-6);
+    assert!((cards1[0][1] - 2.1).abs() < 1e-6);
+
+    let solid0 = f32x3(
+        &leaf_solid_mesh(&tree, 0).expect("LOD 0 solid"),
+        Mesh::ATTRIBUTE_POSITION,
+    );
+    let solid1 = f32x3(
+        &leaf_solid_mesh(&tree, 1).expect("LOD 1 solid"),
+        Mesh::ATTRIBUTE_POSITION,
+    );
+    assert_eq!(solid0[0], [1.0, 0.0, 0.0]);
+    assert!((solid1[0][0] - 1.4).abs() < 1e-6);
+}
+
+/// PTRE v7 files are rejected by `Baked::read` (forcing auto-rebake when a baker is present),
+/// while offline runs with `baker = None` fall back cleanly to legacy PTRE v7 / PWND caches on disk.
+#[test]
+fn legacy_v7_ptree_is_rejected_by_v8_reader_and_loads_as_offline_fallback() {
+    let card_def = TestCard {
+        width: 4.0,
+        height: 2.0,
+        pivot: [0.5, 0.5],
+        ..card(false)
+    };
+    let v7_bytes = ptree_v7_bytes([-1.0; 3], [1.0; 3], &[vec![leaf([0.0; 3], 0)]], [0.2, 0.4], &[card_def]);
+    assert!(Baked::read(&v7_bytes).is_err(), "v8 reader must reject legacy v7");
+    let legacy = Baked::read_legacy_v7(&v7_bytes).expect("legacy v7 fallback decodes");
+    let legacy_corners = f32x2(&leaf_mesh(&legacy, 0).expect("legacy card mesh"), Mesh::ATTRIBUTE_UV_1);
+    assert_eq!(legacy_corners, vec![[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]]);
+
+    let root = std::env::temp_dir().join(format!("paragon_tree_legacy_v7_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("game");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(game.join("packages/core/override")).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let spt_bytes = b"legacy_oak_spt";
+    std::fs::write(game.join("packages/core/override/oak.spt"), spt_bytes).unwrap();
+    let mut wnd = Vec::new();
+    wnd.extend_from_slice(b"GFF V4.0PC  WND V0.1");
+    wnd.extend_from_slice(&1u32.to_le_bytes());
+    wnd.extend_from_slice(&(28u32 + 16).to_le_bytes());
+    wnd.extend_from_slice(b"WIND");
+    wnd.extend_from_slice(&0u32.to_le_bytes());
+    wnd.extend_from_slice(&u32::MAX.to_le_bytes());
+    wnd.extend_from_slice(&0u32.to_le_bytes());
+    std::fs::write(game.join("packages/core/override/breeze.wnd"), &wnd).unwrap();
+
+    let legacy_tree_file = format!(
+        "oak-{:016x}.ptree",
+        super::bake::legacy_cache_hash(spt_bytes.iter().copied())
+    );
+    std::fs::write(cache.join(&legacy_tree_file), &v7_bytes).unwrap();
+
+    let wind_values = paragon_assets::wind_read(&wnd).expect("wind_read");
+    let legacy_wind_file = format!(
+        "wind-{:016x}.pwnd",
+        super::bake::legacy_cache_hash(wind_values.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+    );
+    std::fs::write(cache.join(&legacy_wind_file), minimal_pwnd_bytes(3)).unwrap();
+
+    let install = paragon_assets::Index::build(&game, None, None).unwrap();
+    let loaded = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], None);
+    assert!(
+        loaded.contains_key("oak.spt"),
+        "offline run falls back to legacy v7 cache"
+    );
+
+    let layout = paragon_assets::LevelLayout {
+        wind: "breeze.wnd".into(),
+        ..Default::default()
+    };
+    let wind_img = super::wind::wind_table_in(&cache, &install, &game, &layout, None);
+    assert_eq!(wind_img.texture_descriptor.size.height, 3);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `billboard_mesh` emits a single 4-vertex, 6-index camera-facing quad (no duplicate coplanar overdraw)
+/// whose local positions span the 360-degree rotation-invariant bounding volume `[-w, w] x [-w, w] x [0, h]`.
+#[test]
+fn billboard_mesh_emits_single_quad_with_rotation_invariant_bounds() {
+    use super::bake::Billboard;
+    use super::mesh::billboard_mesh;
+
+    let bb = Billboard {
+        width: 6.0,
+        height: 10.0,
+        images: vec![[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
+        transition: 0.15,
+        light: [1.0, 0.5],
+    };
+    let mesh = billboard_mesh(&bb);
+    let positions = f32x3(&mesh, Mesh::ATTRIBUTE_POSITION);
+    let corners = f32x2(&mesh, Mesh::ATTRIBUTE_UV_1);
+    assert_eq!(positions.len(), 4);
+    assert_eq!(indices(&mesh), vec![0, 1, 2, 0, 2, 3]);
+    assert_eq!(corners, vec![[3.0, 10.0], [-3.0, 10.0], [-3.0, 0.0], [3.0, 0.0]]);
+
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for p in positions {
+        let v = Vec3::from_array(p);
+        min = min.min(v);
+        max = max.max(v);
+    }
+    assert_eq!(min, Vec3::new(-3.0, -3.0, 0.0));
+    assert_eq!(max, Vec3::new(3.0, 3.0, 10.0));
 }

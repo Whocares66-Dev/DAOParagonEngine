@@ -330,3 +330,279 @@ fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
     app.update();
     assert!(app.world().get_entity(later_in_seven).is_ok());
 }
+
+/// `CProjectile::UpdateFlying` (0x007E9170): `FromYawPitchRoll(ToAngle(dir), Elevation(dir), 0)` keeps zero roll
+/// even when flying toward `-Y` and returns identity for a zero heading.
+#[test]
+fn along_uses_zero_roll_yaw_pitch_roll_and_handles_zero_heading() {
+    assert_eq!(super::creature::along(Vec3::ZERO), Quat::IDENTITY);
+    for heading in [
+        Vec3::new(0.0, -0.8, 0.6),
+        Vec3::new(-0.5, -0.7, -0.5),
+        Vec3::new(1.0, 0.0, 0.2),
+    ] {
+        let rot = super::creature::along(heading);
+        let dir = heading.normalize();
+        assert!(
+            (rot * Vec3::Y).distance(dir) < 1e-4,
+            "local +Y must align with {heading:?}"
+        );
+        assert!(
+            (rot * Vec3::Z).z > 0.0,
+            "local +Z must remain upright without roll flip for {heading:?}"
+        );
+    }
+}
+
+/// A creature projectile that enters flight without a prior `Held` frame still places its crust effect once its
+/// model entity exists (matching `FiredFrame::draw` and `AttachToHoldNode` 0x007E7062).
+#[test]
+fn flying_arrow_places_crust_without_a_prior_held_frame() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut app = App::new();
+    app.insert_resource(crate::world::level::Install(install))
+        .add_message::<super::ArrowSeen>()
+        .add_systems(Update, super::draw_arrows);
+    paragon_core::world::World::install(app.world_mut());
+    app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
+
+    let flying = super::ArrowSeen {
+        shooter: 10,
+        key: 20,
+        row: 1,
+        crust: CRUST,
+        phase: super::ArrowPhase::Flying {
+            at: Vec3::new(1.0, 2.0, 3.0),
+            heading: Vec3::X,
+        },
+    };
+    app.world_mut().write_message(flying);
+    app.update();
+    let entity = app
+        .world_mut()
+        .query_filtered::<Entity, With<Drawn>>()
+        .single(app.world())
+        .unwrap();
+    assert!(app.world().get::<crate::render::vfx::PlacedEffect>(entity).is_none());
+
+    app.world_mut().write_message(flying);
+    app.update();
+    assert_eq!(
+        app.world().get::<crate::render::vfx::PlacedEffect>(entity).map(|p| p.0),
+        Some(i64::from(CRUST))
+    );
+}
+
+/// `arrow_trails` switches weapon trails on `Fired` projectiles (arrow traps / scripts) as well as creature arrows.
+#[test]
+fn arrow_trails_switches_trails_on_fired_projectiles() {
+    use crate::render::trails::WeaponTrail;
+
+    let mut app = App::new();
+    app.add_systems(Update, super::lifecycle::arrow_trails);
+    let make_trail = |world: &mut World, parent: Entity| {
+        let node = paragon_assets::WeaponTrail {
+            material: String::new(),
+            duration: 0.3,
+            segment_length: 0.5,
+            use_variation_tint: false,
+        };
+        world.spawn((WeaponTrail::new(&node, parent), ChildOf(parent))).id()
+    };
+    let flying_fired = app
+        .world_mut()
+        .spawn(Fired {
+            id: 1,
+            row: 1,
+            crust: 0,
+            crust_placed: false,
+            landed: false,
+        })
+        .id();
+    let flying_trail = make_trail(app.world_mut(), flying_fired);
+
+    let crusted_fired = app
+        .world_mut()
+        .spawn(Fired {
+            id: 2,
+            row: 1,
+            crust: CRUST,
+            crust_placed: true,
+            landed: false,
+        })
+        .id();
+    let crusted_trail = make_trail(app.world_mut(), crusted_fired);
+
+    app.update();
+    assert!(app.world().get::<WeaponTrail>(flying_trail).unwrap().drawn_now());
+    assert!(!app.world().get::<WeaponTrail>(crusted_trail).unwrap().drawn_now());
+
+    app.world_mut().get_mut::<Fired>(flying_fired).unwrap().landed = true;
+    app.update();
+    // Landing switches the trail off into its 1.0 s fade-out; advancing by 1.0 s completes the fade.
+    app.world_mut().get_mut::<WeaponTrail>(flying_trail).unwrap().update(
+        paragon_core::math::Vec3::ZERO,
+        paragon_core::math::Vec3::Z,
+        paragon_core::math::Quat::IDENTITY,
+        1.0,
+    );
+    assert!(!app.world().get::<WeaponTrail>(flying_trail).unwrap().drawn_now());
+}
+
+/// `fade_arrows` fades `Vanilla::Static` (`Prop.mat` ballista bolts) as well as `Vanilla::Character`.
+#[test]
+fn fade_arrows_fades_static_ballista_bolts() {
+    use crate::render::material::character::DaoCharacter;
+    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams};
+    use crate::render::render_path::{PathMaterials, Vanilla};
+    use crate::render::state::{Draw, GroupOrders};
+
+    let mut app = App::new();
+    app.init_resource::<Assets<DaoStatic>>()
+        .init_resource::<Assets<DaoCharacter>>()
+        .add_systems(Update, super::lifecycle::fade_arrows);
+    let original = app.world_mut().resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+        origin: None,
+        params: DaoStaticParams {
+            misc: Vec4::new(1.0, 0.0, 0.0, 0.0),
+            ..default()
+        },
+        instances: default(),
+        decal: default(),
+        lightmap: default(),
+        normal_map: default(),
+        specular_mask: default(),
+        emissive_mask: default(),
+        reflection: default(),
+        relief_map: default(),
+        state: Draw::opaque(),
+        order: -26_000.0,
+        orders: GroupOrders {
+            base: -26_000.0,
+            cutoff: -19_000.0,
+            fadeout: -12_000.0,
+            pre_emitter: -13_000.0,
+            lod_fade: -8_000.0,
+        },
+    });
+    let bolt = app
+        .world_mut()
+        .spawn((
+            Fired {
+                id: 7,
+                row: 7,
+                crust: 0,
+                crust_placed: false,
+                landed: true,
+            },
+            crate::render::vfx::Landed {
+                timeout: 0.0,
+                alpha_fade: true,
+                t: 0.5,
+                ceasing: Some(1.0),
+            },
+        ))
+        .id();
+    let mesh = app
+        .world_mut()
+        .spawn((
+            PathMaterials::new(Vanilla::Static(original.clone()), None),
+            ChildOf(bolt),
+        ))
+        .id();
+
+    app.update();
+    let Vanilla::Static(faded) = &app.world().get::<PathMaterials>(mesh).unwrap().vanilla else {
+        panic!("expected static material");
+    };
+    assert_ne!(faded, &original);
+    let mat = app.world().resource::<Assets<DaoStatic>>().get(faded).unwrap();
+    assert!((mat.params.misc.x - 0.5).abs() < 1e-5);
+    assert!(mat.state.blend.is_some());
+    assert_eq!(
+        app.world()
+            .resource::<Assets<DaoStatic>>()
+            .get(&original)
+            .unwrap()
+            .params
+            .misc
+            .x,
+        1.0
+    );
+}
+
+/// `CProjectile::GetTargetHookNode` (0x007E6F00) searches the target creature's own hooks, skipping `WeaponHolder`.
+#[test]
+fn stuck_arrow_ignores_target_weapon_holder_hooks() {
+    use crate::creature::model_parts::{CrustHook, WeaponHolder};
+    use crate::scripting::objects::spawn_drawing;
+    use paragon_core::world::state::object::ObjectType;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut app = App::new();
+    app.insert_resource(crate::world::level::Install(install))
+        .add_message::<super::ArrowSeen>()
+        .add_systems(Update, super::draw_arrows);
+
+    // The target is an object of the rules' world: `GetTargetHookNode` finds it by its id (`GetObjectById`), and a
+    // drawing of an id with no object draws nothing.
+    let ecs = app.world_mut();
+    let world = paragon_core::world::World::install(ecs);
+    let area = world.add(ObjectType::Area, "", "", world.module(), default());
+    let target_id = world.add(ObjectType::Creature, "target", "", area, default());
+    let root = ecs
+        .spawn((LevelRoot, Transform::IDENTITY, GlobalTransform::IDENTITY))
+        .id();
+    let target = spawn_drawing(
+        ecs,
+        target_id,
+        (Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)),
+    );
+    let weapon = ecs
+        .spawn((
+            WeaponHolder,
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            ChildOf(target),
+        ))
+        .id();
+    ecs.spawn((
+        CrustHook(5),
+        Transform::IDENTITY,
+        GlobalTransform::IDENTITY,
+        ChildOf(weapon),
+    ));
+    let body_hook = ecs
+        .spawn((
+            CrustHook(5),
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            ChildOf(target),
+        ))
+        .id();
+
+    ecs.write_message(super::ArrowSeen {
+        shooter: 1,
+        key: 99,
+        row: 1,
+        crust: 0,
+        phase: super::ArrowPhase::Arrived {
+            at: Vec3::ZERO,
+            heading: Vec3::Y,
+            target: Some(target_id),
+            kept: true,
+            hook: 5,
+        },
+    });
+    app.update();
+    let (_, parent) = app
+        .world_mut()
+        .query::<(&Drawn, &ChildOf)>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(parent.parent(), body_hook);
+}

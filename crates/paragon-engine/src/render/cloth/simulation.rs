@@ -50,11 +50,13 @@ struct ClothScratch {
 /// update goes on either way. The view gate is the culler's (0x00A24930): the sheet's bounding sphere against the
 /// camera's frustum, kept likewise where there is none.
 ///
-/// A cloth that runs advances its wind once a frame on the frame's time, and only when its
+/// A cloth that runs advances its wind once a frame on the frame's real time, and only when its
 /// sheet has vertices (0x00563BF8), and that one wind is the wind of every step the sheet takes in the frame
-/// (0x00563C54-0x00563CF2).
+/// (0x00563C54-0x00563CF2). The wind's clock is the render timer's (`g_graphics->sceneTime` at 0x00563BD8, set from
+/// `renderTimer` by `EclipseGame::UpdateRenderTimer` 0x00402690), not the world's: a pause does not stop the gusts and
+/// a slowed world does not stretch them.
 fn simulate_cloth(
-    time: Res<Time>,
+    real: Res<Time<Real>>,
     physics: Res<crate::movement::ground::PhysicsStep>,
     wind: Res<LevelClothWind>,
     mut random: ResMut<ClothRandom>,
@@ -74,7 +76,7 @@ fn simulate_cloth(
     let Ok(root) = roots.single() else {
         return;
     };
-    let dt = time.delta_secs();
+    let dt = real.delta_secs();
     let to_game = root.affine().inverse();
     let eye = cameras
         .iter()

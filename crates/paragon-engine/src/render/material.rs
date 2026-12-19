@@ -832,10 +832,15 @@ fn fragment() -> @location(0) vec4<f32> {
                 "struct Globals { time: f32, delta_time: f32, frame_count: u32 };",
             ),
             (
+                crate::render::shader_validation::MESH_VIEW_TYPES_PATH,
+                crate::render::shader_validation::MESH_VIEW_TYPES,
+            ),
+            (
                 "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
                 r#"import bevy_render::{view::View, globals::Globals};
+                   import bevy_pbr::render::mesh_view_types::Lights;
                    @group(0) @binding(0) var<uniform> view: View;
-                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;
+                   @group(0) @binding(1) var<uniform> lights: Lights;
                    @group(0) @binding(11) var<uniform> globals: Globals;"#,
             ),
             (

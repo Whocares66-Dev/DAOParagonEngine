@@ -424,18 +424,36 @@ pub(crate) fn advance_effects(
             effect.step = step;
         }
         if let Some(actor) = effect.cutscene_actor {
-            // A crust cutscene actor's root hangs under its target creature rather than `actor`, so mirror `actor`'s
-            // `ChangeVisibility` state onto `effect.root` (hiding VFX meshes and lights alongside emitters).
+            // A crust cutscene actor's root and paired crust hook subtrees hang under its target creature rather than
+            // `actor`, so mirror `actor`'s `ChangeVisibility` state onto `effect.root` AND every paired crust-hook
+            // subtree (hiding VFX meshes, plain meshes, and lights under hooks alongside emitters).
             if effect.owner != actor
                 && let Ok(shown) = actor_visibility.get(actor)
-                && let Ok(mut vis) = node_visibility.get_mut(effect.root)
             {
                 let wanted = if shown.get() {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
                 };
-                vis.set_if_neq(wanted);
+                if let Ok(mut vis) = node_visibility.get_mut(effect.root) {
+                    vis.set_if_neq(wanted);
+                }
+                if effect.asset.row.crust {
+                    for (item, &node) in effect.nodes.iter().enumerate() {
+                        if effect.asset.effect.items[item].crust_hook.is_some()
+                            && let Ok(mut vis) = node_visibility.get_mut(node)
+                        {
+                            vis.set_if_neq(wanted);
+                        }
+                    }
+                    for &(item, _, node) in &effect.extra_nodes {
+                        if effect.asset.effect.items[item].crust_hook.is_some()
+                            && let Ok(mut vis) = node_visibility.get_mut(node)
+                        {
+                            vis.set_if_neq(wanted);
+                        }
+                    }
+                }
             }
             let mut drive = cutscene_drives.get_mut(actor).ok();
             if let Some(drive) = &mut drive

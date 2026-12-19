@@ -16,13 +16,32 @@ use crate::render::material::{
 };
 use bevy::prelude::*;
 
-/// An emitter's material: a sprite family's, or the distortion's.
+/// An emitter's material: a sprite family's (optionally carrying a Pass 1 screen-distortion pass for
+/// `DistortionMaskDiffuse.mat`), a standalone distortion pass, or a mesh emitter's model chunks.
 #[derive(Clone, Debug)]
 pub(crate) enum VfxMaterial {
-    Sprite(Handle<DaoVfx>),
+    Sprite {
+        sprite: Handle<DaoVfx>,
+        distortion: Option<Handle<DaoDistortion>>,
+    },
     Distortion(Handle<DaoDistortion>),
     /// A mesh emitter's model chunks, drawn with the emitter's material.
     Mesh(Vec<Handle<Mesh>>, Handle<DaoVfxMesh>),
+}
+
+impl VfxMaterial {
+    /// Whether any pass of this emitter's material requests the tangent particle vertex stream (`HasVertexStream(6)`,
+    /// `ObjectNodeEmitterSprite::InitializeDrawBatch` 0x00553C90).
+    pub(crate) const fn needs_tangents(&self) -> bool {
+        matches!(
+            self,
+            Self::Distortion(_)
+                | Self::Sprite {
+                    distortion: Some(_),
+                    ..
+                }
+        )
+    }
 }
 
 /// `GraphicsStructures::Object::SetVariationTint` (0x00546700) for one node of the object: what its material's
