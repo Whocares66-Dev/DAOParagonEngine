@@ -33,10 +33,9 @@ elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 $priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'BelowNormal' }
 try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "build priority $priority not set: $_" }
 
-# Four compile jobs a build. cargo and Ninja each default to one per logical core, and several builds run at once;
-# priority alone doesn't keep the machine usable when the compilers hold every core.
-if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
-if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '4' }
+# Sixteen compile jobs a build by default (override via CARGO_BUILD_JOBS / CMAKE_BUILD_PARALLEL_LEVEL).
+if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '16' }
+if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '16' }
 
 # sccache and incremental compilation together (#503). sccache shares every dependency's compile across all the target
 # directories, so a dependency is compiled once per machine; cargo compiles the workspace's own crates incrementally

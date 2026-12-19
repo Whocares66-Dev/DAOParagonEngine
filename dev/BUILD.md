@@ -165,7 +165,7 @@ Trees are baked on demand as levels load. To bake them all up front:
 ### How the Windows Build Is Kept Fast
 
 - The linker is `rust-lld.exe` (`.cargo/config.toml`).
-- `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with four compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
+- `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with sixteen compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
 - With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
 - `CARGO_TARGET_DIR` gives a build its own target directory, so concurrent builds do not wait on one lock; `build.ps1` passes it to cargo as `--target-dir`, which keeps `sccache`'s keys shared.
 - The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).
