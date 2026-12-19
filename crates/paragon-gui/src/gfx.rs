@@ -73,8 +73,14 @@ fn encode_png_with_level(image: &Image, compression: flate2::Compression) -> Vec
         out.extend_from_slice(data);
         out.extend_from_slice(&crc.sum().to_be_bytes());
     }
+    if image.width == 0 || image.height == 0 {
+        return Vec::new();
+    }
+    let Some(stride) = (image.width as usize).checked_mul(4) else {
+        return Vec::new();
+    };
     let mut raw = Vec::with_capacity(image.rgba.len() + image.height as usize);
-    for row in image.rgba.chunks((image.width * 4) as usize) {
+    for row in image.rgba.chunks(stride) {
         raw.push(0);
         raw.extend_from_slice(row);
     }
@@ -496,5 +502,18 @@ mod tests {
         // Zero-bit RECT (empty 0x0 stage) does not panic or underflow.
         let empty_rect = b"FWS\x08\x0d\0\0\0\0\0\x1e\x01\0";
         assert_eq!(stage_size(empty_rect), Some((0, 0)));
+    }
+
+    #[test]
+    fn encode_png_handles_zero_dimensions_without_panicking() {
+        for (width, height) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Image {
+                width,
+                height,
+                rgba: Vec::new(),
+            };
+            assert!(encode_png(&empty).is_empty(), "{width}x{height}");
+            assert!(encode_png_uncompressed(&empty).is_empty(), "{width}x{height}");
+        }
     }
 }

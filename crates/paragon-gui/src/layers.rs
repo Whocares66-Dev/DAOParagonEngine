@@ -67,8 +67,6 @@ struct Inner {
     extracted: Option<Extracted>,
     /// The blend that lays a kept picture over the picture.
     blend: Option<Arc<Blend>>,
-    /// Movies are all replayed (PARAGON_GUI_REPLAY), as before the pictures were kept.
-    replay_all: bool,
     /// The players' frames handed on, extracted, not yet submitted or dropped.
     in_flight: Vec<u64>,
     /// By player: frames handed on that have since been submitted or dropped, for its staging belts.
@@ -118,7 +116,6 @@ impl Layers {
     pub fn set(&self, on: bool, blank: bool, device: &wgpu::Device, size: (u32, u32), origin: u32) {
         let mut inner = self.0.lock().unwrap();
         inner.on = on;
-        inner.replay_all = replay_all();
         inner.blank = blank;
         inner.hide_movies = false;
         inner.origin = origin;
@@ -630,7 +627,7 @@ impl RenderTarget for MovieTarget {
         self.keeping = false;
         if over.is_some() {
             let needs_scene = self.needs_backdrop && !self.keep_own_blends.load(Ordering::Relaxed);
-            if needs_scene || self.layers.0.lock().unwrap().replay_all {
+            if needs_scene || replay_all() {
                 self.over = over;
             } else {
                 self.keeping = true;

@@ -127,10 +127,10 @@ fn set_variable_0x0095a3b0_takes_on_the_root_clip() {
     let mut g = gui((1024, 768), (1280, 1024));
     g.tick(0.0);
     assert!(g.resolves("_root"));
-    assert!(g.set_variable_took("_root.Filename", ExternalValue::String("navbar".into())));
+    assert!(g.set_variable("_root.Filename", ExternalValue::String("navbar".into())));
     assert_eq!(g.get_variable("_root.Filename"), ExternalValue::String("navbar".into()));
     assert!(!g.resolves("_root.NoSuchClip"));
-    assert!(!g.set_variable_took("_root.NoSuchClip._visible", ExternalValue::Bool(false)));
+    assert!(!g.set_variable("_root.NoSuchClip._visible", ExternalValue::Bool(false)));
 }
 
 /// A white rectangle shape `id`, `w` by `h` pixels from the origin.

@@ -198,13 +198,9 @@ impl Gui {
         })
     }
 
-    /// The engine setting a variable in the movie (`GFxMovieView::SetVariable`), by its path (`_root.a.b`).
-    pub fn set_variable(&mut self, path: &str, value: Value) {
-        self.set_variable_typed(path, value, SetType::Normal);
-    }
-
-    /// [`Self::set_variable`], answering whether the set took (its clip resolved).
-    pub fn set_variable_took(&mut self, path: &str, value: Value) -> bool {
+    /// The engine setting a variable in the movie (`GFxMovieView::SetVariable`), by its path (`_root.a.b`),
+    /// answering whether the set took (its clip resolved).
+    pub fn set_variable(&mut self, path: &str, value: Value) -> bool {
         self.set_variable_typed(path, value, SetType::Normal)
     }
 
@@ -228,6 +224,10 @@ impl Gui {
     /// path"), and kept for the clip's making when `setType` is pending or permanent; a permanent set is kept whether
     /// it took or not (0x0095A4AE, 0x0095A4B3).
     pub fn set_variable_typed(&mut self, path: &str, value: Value, set_type: SetType) -> bool {
+        // `bridge::SET` (`daoSet`) runs AS2 `set(p, v)` and returns `undefined` with no resolution status;
+        // pre-checking `resolves(target)` via `sticky::split_path` (`FUN_00933870`) avoids dirtying the movie or
+        // invoking `daoSet` (and draining `action_queue`) on unresolved paths, and ensures `SetType::Permanent`
+        // entries are stored before `daoSet` runs.
         let took = sticky::split_path(path).is_none_or(|(target, _)| self.resolves(target));
         let kept = sticky::keeps(took, set_type);
         if took {

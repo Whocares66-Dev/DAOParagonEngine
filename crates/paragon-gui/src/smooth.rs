@@ -208,10 +208,17 @@ fn rewrite_shapes(swf: &[u8], mut change: impl FnMut(&mut Shape) -> bool) -> Vec
 /// This lets `MovieClip.loadMovie("img://...")` preserve native display resolution on HiDPI / 1440p / 4K screens
 /// without changing the clip's ActionScript `_width`/`_height` or breaking masks and layouts.
 pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_height: u32) -> Vec<u8> {
+    if img.width == 0 || img.height == 0 {
+        return Vec::new();
+    }
     let (Ok(w), Ok(h)) = (u16::try_from(img.width), u16::try_from(img.height)) else {
-        return gfx::encode_png(&img.scaled(stage_width, stage_height));
+        return if stage_width == 0 || stage_height == 0 {
+            Vec::new()
+        } else {
+            gfx::encode_png(&img.scaled(stage_width, stage_height))
+        };
     };
-    if w == 0 || h == 0 || stage_width == 0 || stage_height == 0 {
+    if stage_width == 0 || stage_height == 0 {
         return gfx::encode_png(img);
     }
     let compressed = gfx::compressed_argb(img, flate2::Compression::none());
@@ -460,5 +467,25 @@ mod tests {
             }
             other => panic!("unexpected fill styles: {other:?}"),
         }
+    }
+
+    #[test]
+    fn image_as_swf_handles_zero_dimensions_without_panicking() {
+        for (width, height) in [(0, 0), (0, 16), (16, 0)] {
+            let empty = paragon_assets::atlas::Image {
+                width,
+                height,
+                rgba: Vec::new(),
+            };
+            assert!(image_as_swf(&empty, 16, 16).is_empty(), "{width}x{height}");
+            assert!(image_as_swf(&empty, 0, 0).is_empty(), "{width}x{height} zero stage");
+        }
+        let img = paragon_assets::atlas::Image {
+            width: 2,
+            height: 2,
+            rgba: vec![0xFF; 2 * 2 * 4],
+        };
+        assert!(!image_as_swf(&img, 0, 16).is_empty());
+        assert!(!image_as_swf(&img, 16, 0).is_empty());
     }
 }
