@@ -2,8 +2,7 @@
 
 use crate::conversation::cutscene::binding::{Drawings, bind, release, take_drawing};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
-use crate::conversation::cutscene::sounds::with_sounds;
-use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
+use crate::conversation::cutscene::{ANIMATION, Acted, Clip, Cutscenes, Figure, Playing, kind_number};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
@@ -489,12 +488,17 @@ pub(super) fn prepare(
         let Some(graph) = graphs.get_mut_untracked(handle.id()) else {
             continue;
         };
-        let mut made: HashMap<String, Option<Clip>> = HashMap::default();
+        let mut entries = HashMap::<_, Option<Clip>>::default();
         let mut layers: Option<Layers> = None;
         let mut additive_bones: Vec<String> = Vec::new();
-        let mut node_of = |file: String| {
-            *made.entry(file.clone()).or_insert_with(|| {
-                let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
+        // ModelAnimationTree::SetWeight (0x00813740) addresses a named tree entry.
+        // An action and the idle pose can reference the same .ani at different times
+        // and weights. Share the animation asset, but keep their playback independent.
+        let mut node_of = |acted: &mut Acted, name: &str, file: String| {
+            // A follower's substituted idle can resolve the same name in its own tree.
+            let key = (name.to_ascii_lowercase(), file);
+            *entries.entry(key).or_insert_with_key(|(_, file)| {
+                let clip = paragon_data::animation_clips::read_clip(&install.0, file);
                 match clip {
                     Ok(clip) => {
                         if clip.additive {
@@ -511,7 +515,7 @@ pub(super) fn prepare(
                         let handle = crate::creature::anim::figure_clip(
                             &mut clip_assets,
                             &install.0,
-                            &file,
+                            file,
                             &clip,
                             translations,
                             scale,
@@ -524,11 +528,17 @@ pub(super) fn prepare(
                         // The rest is blended in the normal layer, as it was under the root.
                         let sampling = Sampling::of(clip.additive, clip.is_override);
                         let parent = layers.get_or_insert_with(|| Layers::new(graph)).parent(sampling);
-                        Some(Clip {
+                        let clip = Clip {
                             node: graph.add_clip(handle, 1.0, parent),
                             length: clip.length,
                             sampling,
-                        })
+                        };
+                        acted.stop_names.insert(clip.node, name.to_owned());
+                        if acted.object.is_some() {
+                            let sounds = crate::audio::creature_sound::ClipSounds::read(&install.0, file);
+                            acted.sounds.insert(clip.node, sounds);
+                        }
+                        Some(clip)
                     }
                     Err(e) => {
                         warn!("cutscene clip {file}: {e}");
@@ -552,10 +562,8 @@ pub(super) fn prepare(
                 continue;
             }
             if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
-                let clip = node_of(file.clone());
-                if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
-                    acted.clips.insert(n, node);
-                    acted.stop_names.insert(node.node, animation.animation.clone());
+                if let Some(clip) = node_of(acted, &animation.animation, file) {
+                    acted.clips.insert(n, clip);
                 }
             } else {
                 warn!("cutscene {}: {tree_name} has no {}", playing.name, animation.animation);
@@ -564,23 +572,13 @@ pub(super) fn prepare(
         if let Some(applied) = &applied {
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
             let idle = applied.idle.as_str();
-            if let Some(file) = tree.and_then(|t| idle_clip(&install.0, *t, idle)) {
-                let clip = node_of(file.clone());
-                acted.pose = with_sounds(acted, &install.0, clip, &file);
-                if let Some(pose) = acted.pose {
-                    acted.stop_names.insert(pose.node, idle.to_owned());
-                }
-            } else {
-                acted.pose = None;
-            }
+            acted.pose = tree
+                .and_then(|t| idle_clip(&install.0, *t, idle))
+                .and_then(|file| node_of(acted, idle, file));
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");
             if let Some(file) = install.0.tree_node_clip(tree_name, &name) {
-                let clip = node_of(file.clone());
-                acted.pose = with_sounds(acted, &install.0, clip, &file);
-                if let Some(pose) = acted.pose {
-                    acted.stop_names.insert(pose.node, name);
-                }
+                acted.pose = node_of(acted, &name, file);
             } else {
                 debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name);
             }
@@ -596,11 +594,7 @@ pub(super) fn prepare(
                 debug!("cutscene {}: {tree_name} has no {name}", playing.name);
                 continue;
             };
-            let clip = node_of(file.clone());
-            let clip = with_sounds(acted, &install.0, clip, &file);
-            if let Some(c) = clip {
-                acted.stop_names.insert(c.node, name);
-            }
+            let clip = node_of(acted, &name, file);
             if n == 0 {
                 acted.entering = clip;
             } else {
