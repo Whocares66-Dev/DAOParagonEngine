@@ -597,15 +597,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;
     if (part == 3u) {
         // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the sun (c4) times the
-        // lighting scalars lerped by c4.w (trees.rs's tree_billboard_light), times the tint's w term
-        // ((v5.w - 1) 0.6 + 1), over the colour (v5).
+        // lighting scalars lerped by UpdateShaderConstants' (0x00530DB0) horizontal sun-vs-camera-back weight,
+        // times the tint's w term ((v5.w - 1) 0.6 + 1), over the colour (v5).
         let t = normalize(in.world_tangent.xyz);
         let b = cross(geometric, t);
         let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         let w = color_multiplier.w;
-        let scalar = mix(material.billboard_light.x, material.billboard_light.y, material.sun_color.w);
+        let toward_sun = game_axes(l);
+        let camera_back = game_axes(view.world_from_view[2].xyz);
+        let weight = 1.0 - (toward_sun.y * camera_back.y + toward_sun.x * camera_back.x + 1.0) * 0.5;
+        let scalar = mix(material.billboard_light.x, material.billboard_light.y, weight);
         lit = ambient + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
         kept = 1.0;
     } else if (part == 0u) {

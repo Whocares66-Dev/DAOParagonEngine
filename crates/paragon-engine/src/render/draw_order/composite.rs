@@ -2,6 +2,7 @@
 //! and per-sample colour through world -> rings -> figures and every transparent run.
 use super::opaque::{CharacterOpaque3d, GuiOpaque3d};
 use crate::render::material::effects::{AUTHORED_FORMAT, VFX_AUTHORED};
+use crate::render::pre_render::CachedBindGroup;
 use bevy::camera::{MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::{
@@ -59,9 +60,23 @@ impl Plugin for CompositePlugin {
     }
 }
 
-struct Transfer {
-    pipeline: CachedRenderPipelineId,
-    groups: [BindGroup; 2],
+struct Pipelines {
+    encode: CachedRenderPipelineId,
+    regional: CachedRenderPipelineId,
+    decode: CachedRenderPipelineId,
+}
+
+#[derive(Default)]
+struct TransferGroups {
+    encode: CachedBindGroup<(bool, TextureViewId)>,
+    decode: CachedBindGroup<(bool, TextureViewId, TextureViewId)>,
+}
+
+impl TransferGroups {
+    fn clear(&mut self) {
+        self.encode.clear();
+        self.decode.clear();
+    }
 }
 
 struct Attachments {
@@ -71,15 +86,14 @@ struct Attachments {
     multisampled: Option<[TextureView; 2]>,
     active: AtomicUsize,
     colour: TextureView,
-    encode: Transfer,
-    regional: Option<Transfer>,
-    decode: Transfer,
+    pipelines: Pipelines,
 }
 
 #[derive(Default)]
 struct Plan {
     runs: Vec<(bool, Range<usize>)>,
     attachments: Option<Attachments>,
+    groups: TransferGroups,
 }
 
 #[derive(Resource, Default)]
@@ -148,7 +162,7 @@ fn prepare(
         HashMap<(TextureFormat, u32, &'static str), (CachedRenderPipelineId, BindGroupLayoutDescriptor)>,
     >,
 ) {
-    views.0.clear();
+    views.0.retain(|&entity, _| targets.contains(entity));
     for (entity, view, target) in &targets {
         let key = &view.retained_view_entity;
         // Classify the pipeline actually queued for this draw. A retained transparent item
@@ -169,10 +183,13 @@ fn prepare(
         let plan = views.0.entry(entity).or_default();
         plan.runs = groups;
         if !needed {
+            plan.attachments = None;
+            plan.groups.clear();
             continue;
         }
         let format = target.main_texture_format();
         let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
+        let msaa = samples > 1;
         let mut texture = |format| {
             textures
                 .get(
@@ -190,86 +207,92 @@ fn prepare(
                 )
                 .default_view
         };
-        let multisampled = (samples > 1).then(|| [texture(format), texture(format)]);
+        let multisampled = msaa.then(|| [texture(format), texture(format)]);
         let colour = texture(AUTHORED_FORMAT);
         let scene_views: [&TextureView; 2] = match multisampled.as_ref() {
             Some([a, b]) => [a, b],
             None => [target.main_texture_view(), target.main_texture_other_view()],
         };
-        let mut transfer = |label: &'static str| {
+        let mut queue_pipeline = |label: &'static str| -> CachedRenderPipelineId {
             let decode = label == "decode";
-            let (pipeline, layout) = pipelines.entry((format, samples, label)).or_insert_with(|| {
-                let binding = || {
-                    let ty = TextureSampleType::Float { filterable: false };
-                    if samples > 1 {
-                        texture_2d_multisampled(ty)
+            pipelines
+                .entry((format, samples, label))
+                .or_insert_with(|| {
+                    let binding = || {
+                        let ty = TextureSampleType::Float { filterable: false };
+                        if msaa {
+                            texture_2d_multisampled(ty)
+                        } else {
+                            texture_2d(ty)
+                        }
+                    };
+                    let layout = if decode {
+                        BindGroupLayoutDescriptor::new(
+                            "decode",
+                            &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (binding(), binding())),
+                        )
                     } else {
-                        texture_2d(ty)
-                    }
-                };
-                let layout = if decode {
-                    BindGroupLayoutDescriptor::new(
-                        label,
-                        &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (binding(), binding())),
-                    )
-                } else {
-                    BindGroupLayoutDescriptor::new(
-                        label,
-                        &BindGroupLayoutEntries::single(ShaderStages::FRAGMENT, binding()),
-                    )
-                };
-                let targets = match label {
-                    "decode" => vec![Some(format.into())],
-                    "encode_region" => vec![Some(AUTHORED_FORMAT.into()), Some(format.into())],
-                    _ => vec![Some(AUTHORED_FORMAT.into())],
-                };
-                let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
-                    label: Some(label.into()),
-                    layout: vec![layout.clone()],
-                    vertex: fullscreen.to_vertex_state(),
-                    fragment: Some(FragmentState {
-                        shader: assets.load("embedded://paragon_engine/render/shaders/dao_vfx_composite.wesl"),
-                        entry_point: Some(label.into()),
-                        targets,
-                        shader_defs: vec![ShaderDefVal::Bool("VFX_MSAA".into(), samples > 1)],
+                        BindGroupLayoutDescriptor::new(
+                            "encode",
+                            &BindGroupLayoutEntries::single(ShaderStages::FRAGMENT, binding()),
+                        )
+                    };
+                    let targets = match label {
+                        "decode" => vec![Some(format.into())],
+                        "encode_region" => vec![Some(AUTHORED_FORMAT.into()), Some(format.into())],
+                        _ => vec![Some(AUTHORED_FORMAT.into())],
+                    };
+                    let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+                        label: Some(label.into()),
+                        layout: vec![layout.clone()],
+                        vertex: fullscreen.to_vertex_state(),
+                        fragment: Some(FragmentState {
+                            shader: assets.load("embedded://paragon_engine/render/shaders/dao_vfx_composite.wesl"),
+                            entry_point: Some(label.into()),
+                            targets,
+                            shader_defs: vec![ShaderDefVal::Bool("VFX_MSAA".into(), msaa)],
+                            ..default()
+                        }),
+                        multisample: MultisampleState {
+                            count: samples,
+                            ..default()
+                        },
                         ..default()
-                    }),
-                    multisample: MultisampleState {
-                        count: samples,
-                        ..default()
-                    },
-                    ..default()
-                });
-                (id, layout)
+                    });
+                    (id, layout)
+                })
+                .0
+        };
+        let encode = queue_pipeline("encode");
+        let regional = queue_pipeline("encode_region");
+        let decode = queue_pipeline("decode");
+        let encode_layout = &pipelines[&(format, samples, "encode")].1;
+        let decode_layout = &pipelines[&(format, samples, "decode")].1;
+        for scene_view in scene_views {
+            plan.groups.encode.get_or_create((msaa, scene_view.id()), || {
+                let layout = cache.get_bind_group_layout(encode_layout);
+                device.create_bind_group("DAO VFX encode", &layout, &BindGroupEntries::single(scene_view))
             });
-            let layout = cache.get_bind_group_layout(layout);
-            let groups = std::array::from_fn(|i| {
-                if decode {
+            plan.groups
+                .decode
+                .get_or_create((msaa, colour.id(), scene_view.id()), || {
+                    let layout = cache.get_bind_group_layout(decode_layout);
                     device.create_bind_group(
                         "DAO VFX decode",
                         &layout,
-                        &BindGroupEntries::sequential((&colour, scene_views[i])),
+                        &BindGroupEntries::sequential((&colour, scene_view)),
                     )
-                } else {
-                    device.create_bind_group("DAO VFX encode", &layout, &BindGroupEntries::single(scene_views[i]))
-                }
-            });
-            Transfer {
-                pipeline: *pipeline,
-                groups,
-            }
-        };
-        let encode = transfer("encode");
-        // Without MSAA the extra attachment and load cost more than a full transfer.
-        let regional = (samples > 1).then(|| transfer("encode_region"));
-        let decode = transfer("decode");
+                });
+        }
         plan.attachments = Some(Attachments {
             multisampled,
             active: AtomicUsize::new(0),
             colour,
-            encode,
-            regional,
-            decode,
+            pipelines: Pipelines {
+                encode,
+                regional,
+                decode,
+            },
         });
     }
 }
@@ -356,6 +379,26 @@ fn add_region(rects: &mut Vec<URect>, mut rect: URect) {
     rects.push(rect);
 }
 
+/// Returns whether scissored regional encode/decode transfers fewer pixels than a full-frame swap.
+/// At 1x MSAA, regional transfer adds a second color target in `encode_region` and a `LoadOp::Load`
+/// in `decode`, so require strictly less than half the render target; under MSAA any sub-fullscreen
+/// union saves multisampled bandwidth.
+fn use_regional_transfer(covered_pixels: u64, target_size: UVec2, samples: u32) -> bool {
+    let total = u64::from(target_size.x) * u64::from(target_size.y);
+    if samples > 1 {
+        covered_pixels < total
+    } else {
+        covered_pixels.saturating_mul(2) < total
+    }
+}
+
+/// Returns whether an authored batch with no on-screen transfer rectangles can be skipped entirely.
+/// At 1x MSAA no resolve is needed; under MSAA only non-resolving passes may skip, because the
+/// final pass in a phase must still resolve earlier multisampled draws into `ViewTarget`.
+fn skip_empty_regional(empty: bool, resolve: bool, multisampled: bool) -> bool {
+    empty && (!resolve || !multisampled)
+}
+
 impl Scene<'_> {
     fn transfer_rects(&self, batch: &Batch) -> Option<Vec<URect>> {
         let key = &self.view.retained_view_entity;
@@ -408,8 +451,9 @@ impl Scene<'_> {
         for entity in entities {
             add_region(&mut rects, transfer_rect(clip * *boxes.get(&entity)?, viewport)?);
         }
+        let samples = self.target.sampled_main_texture().map_or(1, |t| t.sample_count());
         let pixels: u64 = rects.iter().map(|&r| u64::from(area(r))).sum();
-        (pixels < u64::from(size.x * size.y)).then_some(rects)
+        use_regional_transfer(pixels, size, samples).then_some(rects)
     }
 
     fn submit<'w>(
@@ -479,25 +523,22 @@ impl Scene<'_> {
             return;
         }
 
-        let buffers = views.0[&self.entity]
-            .attachments
-            .as_ref()
-            .expect("prepared authored draw");
+        let plan = &views.0[&self.entity];
+        let buffers = plan.attachments.as_ref().expect("prepared authored draw");
+        let msaa = buffers.multisampled.is_some();
         let cache = self.world.resource::<PipelineCache>();
-        let (encoder, rects) = if let Some(regional) = &buffers.regional
-            && let Some(rects) = self.transfer_rects(batch)
-        {
-            // Even with no visible rectangles the final pass must resolve earlier draws.
-            if rects.is_empty() && !resolve {
+        let (encoder_pipeline, rects) = if let Some(rects) = self.transfer_rects(batch) {
+            // Even with no visible rectangles the final MSAA pass must resolve earlier draws.
+            if skip_empty_regional(rects.is_empty(), resolve, msaa) {
                 return;
             }
-            (regional, Some(rects))
+            (buffers.pipelines.regional, Some(rects))
         } else {
-            (&buffers.encode, None)
+            (buffers.pipelines.encode, None)
         };
         let (Some(encode), Some(decode)) = (
-            cache.get_render_pipeline(encoder.pipeline),
-            cache.get_render_pipeline(buffers.decode.pipeline),
+            cache.get_render_pipeline(encoder_pipeline),
+            cache.get_render_pipeline(buffers.pipelines.decode),
         ) else {
             return;
         };
@@ -518,6 +559,25 @@ impl Scene<'_> {
         };
         let idx = buffers.active.load(Ordering::Relaxed);
         let next = 1 - idx;
+        let (source_view, spare_view) = match buffers.multisampled.as_ref() {
+            Some(views) => (&views[idx], &views[next]),
+            None => (self.target.main_texture_view(), self.target.main_texture_other_view()),
+        };
+        let encode_group = plan
+            .groups
+            .encode
+            .get(&(msaa, source_view.id()))
+            .expect("prepared encode bind group");
+        let original_id = if rects.is_some() {
+            spare_view.id()
+        } else {
+            source_view.id()
+        };
+        let decode_group = plan
+            .groups
+            .decode
+            .get(&(msaa, buffers.colour.id(), original_id))
+            .expect("prepared decode bind group");
         // Overlap is harmless: both transfers overwrite with identical samples, and all
         // effects still blend exactly once in their original order between the transfers.
         let transfer = |pass: &mut TrackedRenderPass| {
@@ -532,11 +592,7 @@ impl Scene<'_> {
         };
         {
             let clear = LoadOp::Clear(default());
-            let spare = buffers
-                .multisampled
-                .as_ref()
-                .and_then(|views| attachment(&views[next], clear));
-            let targets = [attachment(&buffers.colour, clear), spare];
+            let targets = [attachment(&buffers.colour, clear), attachment(spare_view, clear)];
             let slot = timer.and_then(|t| t.allocate(enc_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO encode scene"),
@@ -545,7 +601,7 @@ impl Scene<'_> {
                 ..default()
             });
             pass.set_render_pipeline(encode);
-            pass.set_bind_group(0, &encoder.groups[idx], &[]);
+            pass.set_bind_group(0, encode_group, &[]);
             transfer(&mut pass);
         }
         {
@@ -580,7 +636,6 @@ impl Scene<'_> {
             }
         } else {
             let post = self.target.post_process_write();
-            buffers.active.store(next, Ordering::Relaxed);
             RenderPassColorAttachment {
                 view: post.destination,
                 depth_slice: None,
@@ -599,8 +654,7 @@ impl Scene<'_> {
             ..default()
         });
         pass.set_render_pipeline(decode);
-        let original = if rects.is_some() { next } else { idx };
-        pass.set_bind_group(0, &buffers.decode.groups[original], &[]);
+        pass.set_bind_group(0, decode_group, &[]);
         transfer(&mut pass);
     }
 }
@@ -760,4 +814,45 @@ fn retained_draws_follow_their_pipeline_even_without_a_material_instance() {
         runs([&hdr, &effect, &hdr].into_iter().map(uses_authored_target)),
         [(false, 0..1), (true, 1..2), (false, 2..3)]
     );
+}
+
+#[test]
+fn regional_transfer_threshold_requires_under_half_at_1x_and_under_full_with_msaa() {
+    let size = UVec2::new(2560, 1440);
+    let total = u64::from(size.x) * u64::from(size.y);
+    let half = total / 2;
+
+    // At 1x MSAA, regional encode/decode runs only below 50% coverage (and at 0 for off-screen skip).
+    assert!(use_regional_transfer(0, size, 1));
+    assert!(use_regional_transfer(half - 1, size, 1));
+    assert!(!use_regional_transfer(half, size, 1));
+    assert!(!use_regional_transfer(total - 1, size, 1));
+    assert!(!use_regional_transfer(total, size, 1));
+
+    // With MSAA, any strictly sub-fullscreen union qualifies.
+    assert!(use_regional_transfer(0, size, 4));
+    assert!(use_regional_transfer(half, size, 4));
+    assert!(use_regional_transfer(total - 1, size, 4));
+    assert!(!use_regional_transfer(total, size, 4));
+
+    // Degenerate zero-sized target never selects regional.
+    assert!(!use_regional_transfer(0, UVec2::ZERO, 1));
+    assert!(!use_regional_transfer(0, UVec2::ZERO, 4));
+}
+
+#[test]
+fn empty_regional_batch_skips_always_at_1x_and_only_non_resolving_under_msaa() {
+    // Non-empty batches never skip.
+    assert!(!skip_empty_regional(false, false, false));
+    assert!(!skip_empty_regional(false, true, false));
+    assert!(!skip_empty_regional(false, false, true));
+    assert!(!skip_empty_regional(false, true, true));
+
+    // At 1x MSAA there is no resolve, so empty off-screen batches skip even on the final pass.
+    assert!(skip_empty_regional(true, false, false));
+    assert!(skip_empty_regional(true, true, false));
+
+    // Under MSAA, the final resolving pass must still run to resolve earlier draws.
+    assert!(skip_empty_regional(true, false, true));
+    assert!(!skip_empty_regional(true, true, true));
 }

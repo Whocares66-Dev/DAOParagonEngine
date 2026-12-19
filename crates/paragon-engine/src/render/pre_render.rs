@@ -388,12 +388,21 @@ impl<K, const N: usize> Default for CachedBindGroup<K, N> {
 }
 
 impl<K: PartialEq, const N: usize> CachedBindGroup<K, N> {
+    pub(crate) fn get(&self, key: &K) -> Option<&BindGroup> {
+        self.slots
+            .iter()
+            .find_map(|slot| slot.as_ref().filter(|(k, _)| k == key).map(|(_, group)| group))
+    }
+
     pub(crate) fn get_or_create(&mut self, key: K, create: impl FnOnce() -> BindGroup) -> &BindGroup {
         if let Some(index) = self
             .slots
             .iter()
             .position(|slot| slot.as_ref().is_some_and(|(k, _)| *k == key))
         {
+            if self.next == index {
+                self.next = (index + 1) % N;
+            }
             return &self.slots[index].as_ref().unwrap().1;
         }
         let slot = self.next % N;
@@ -487,4 +496,41 @@ fn gpu_pass_sum_counts_overlap_once_and_excludes_gaps() {
         stats.summary(),
         "PARAGON_GPU passes (2 frames, sum=14.50ms, span=17.00ms) b=10.00ms (1.0x) a=4.50ms (1.0x)"
     );
+}
+
+#[test]
+fn cached_bind_group_keeps_just_hit_slot_on_subsequent_miss_and_supports_lookup() {
+    let Some(gpu) = crate::render::test_gpu::resources() else {
+        return;
+    };
+    let device = gpu.0;
+    let layout = device.create_bind_group_layout("empty", &[]);
+    let mut cache: CachedBindGroup<u32, 2> = CachedBindGroup::default();
+    let mut created = 0usize;
+    let fetch = |cache: &mut CachedBindGroup<u32, 2>, created: &mut usize, key: u32| {
+        cache
+            .get_or_create(key, || {
+                *created += 1;
+                device.create_bind_group("cached", &layout, &[])
+            })
+            .id()
+    };
+
+    let id_a = fetch(&mut cache, &mut created, 1);
+    let id_b = fetch(&mut cache, &mut created, 2);
+    assert_eq!(created, 2);
+    assert_eq!(cache.get(&1).map(BindGroup::id), Some(id_a));
+    assert_eq!(cache.get(&2).map(BindGroup::id), Some(id_b));
+
+    // Hitting slot 0 (`1`) then missing with `3` evicts slot 1 (`2`), keeping both `1` and `3` resident.
+    assert_eq!(fetch(&mut cache, &mut created, 1), id_a);
+    let id_c = fetch(&mut cache, &mut created, 3);
+    assert_eq!(created, 3);
+    assert_eq!(cache.get(&1).map(BindGroup::id), Some(id_a));
+    assert_eq!(cache.get(&3).map(BindGroup::id), Some(id_c));
+    assert!(cache.get(&2).is_none());
+
+    cache.clear();
+    assert!(cache.get(&1).is_none());
+    assert!(cache.get(&3).is_none());
 }

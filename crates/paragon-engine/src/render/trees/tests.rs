@@ -769,110 +769,55 @@ fn create_materials_0x0052d870_a_part_without_a_material_gets_no_override() {
 }
 
 #[test]
-fn billboard_light_refreshes_changed_and_new_materials_with_a_still_camera() {
-    use crate::render::material::tree::{DaoTree, TreePart};
-    use crate::render::render_path::PathCamera;
+fn billboard_weight_bevy_shader_formula_matches_core_across_camera_and_sun_angles() {
+    use crate::coords::to_game;
+    use crate::vector::ToCore;
+    use paragon_core::rendering::tree_lod::billboard_weight;
 
-    let mut app = App::new();
-    app.init_resource::<Assets<DaoTree>>()
-        .add_systems(Update, super::lod::tree_billboard_light);
-    let camera = app.world_mut().spawn((GlobalTransform::IDENTITY, PathCamera)).id();
-    let billboard = |sun_direction: Vec3| {
-        let mut material = DaoTree::default();
-        material.params.variant.x = TreePart::Billboard as u8 as f32;
-        material.params.sun_direction = sun_direction.extend(0.0);
-        material.params.sun_color.w = -1.0;
-        material
+    // Matches `dao_tree.wesl`'s billboard fragment path:
+    //   let toward_sun = game_axes(l);
+    //   let camera_back = game_axes(view.world_from_view[2].xyz);
+    //   let weight = 1.0 - (toward_sun.y * camera_back.y + toward_sun.x * camera_back.x + 1.0) * 0.5;
+    let shader_weight = |sun_direction: Vec3, world_from_view: Mat4| -> f32 {
+        let l = -sun_direction;
+        let toward_sun = to_game(l);
+        let camera_back = to_game(world_from_view.z_axis.truncate());
+        1.0 - (toward_sun.y * camera_back.y + toward_sun.x * camera_back.x + 1.0) * 0.5
     };
-    let weight = |app: &App, handle: &Handle<DaoTree>| {
-        app.world()
-            .resource::<Assets<DaoTree>>()
-            .get(handle)
-            .unwrap()
-            .params
-            .sun_color
-            .w
-    };
-    let first = app
-        .world_mut()
-        .resource_mut::<Assets<DaoTree>>()
-        .add(billboard(Vec3::X));
-    app.update();
-    assert_eq!(weight(&app, &first), 0.5);
-    app.update();
 
-    // Camera at IDENTITY looks along -Z (`camera_back = +Z`, game `-Y`).
-    // `first` sun travels along +Z (`toward_sun` = -Z, game `+Y`): camera looks toward the sun (backlit -> 1.0).
-    // `second` sun travels along -Z (`toward_sun` = +Z, game `-Y`): sun is behind the camera (frontlit -> 0.0).
-    let second = {
-        let mut materials = app.world_mut().resource_mut::<Assets<DaoTree>>();
-        materials.get_mut(&first).unwrap().params.sun_direction = Vec3::Z.extend(0.0);
-        materials.add(billboard(Vec3::NEG_Z))
-    };
-    app.update();
-    assert_eq!(weight(&app, &first), 1.0);
-    assert_eq!(weight(&app, &second), 0.0);
+    // Canonical orientations with camera looking along -Z (`world_from_view = Mat4::IDENTITY`):
+    // side-lit -> 0.5, backlit (`sun_direction = +Z`, toward_sun = -Z) -> 1.0, frontlit (`-Z`) -> 0.0.
+    assert_eq!(shader_weight(Vec3::X, Mat4::IDENTITY), 0.5);
+    assert_eq!(shader_weight(Vec3::Z, Mat4::IDENTITY), 1.0);
+    assert_eq!(shader_weight(Vec3::NEG_Z, Mat4::IDENTITY), 0.0);
 
-    // Turn camera to look along +Z (`camera_back = -Z`): frontlit/backlit weights swap.
-    *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
-        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y));
-    app.update();
-    assert_eq!(weight(&app, &first), 0.0);
-    assert_eq!(weight(&app, &second), 1.0);
-}
+    let cameras = [
+        GlobalTransform::IDENTITY,
+        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y)),
+        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::X, Vec3::Y)),
+        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::new(-0.6, -0.4, 0.7).normalize(), Vec3::Y)),
+        GlobalTransform::from(Transform::IDENTITY.looking_to(Vec3::new(0.8, 0.3, -0.5).normalize(), Vec3::Y)),
+    ];
+    let suns = [
+        Vec3::X,
+        Vec3::Z,
+        Vec3::NEG_Z,
+        Vec3::new(0.5, -0.7, 0.5).normalize(),
+        Vec3::new(-0.3, -0.8, -0.5).normalize(),
+    ];
 
-#[test]
-fn billboard_light_gates_on_asset_added_and_skips_self_modified_rescan() {
-    use crate::render::material::tree::{DaoTree, TreePart};
-    use crate::render::render_path::PathCamera;
-
-    let mut app = App::new();
-    app.init_resource::<Assets<DaoTree>>()
-        .add_message::<AssetEvent<DaoTree>>()
-        .add_systems(Update, super::lod::tree_billboard_light);
-    app.world_mut().spawn((GlobalTransform::IDENTITY, PathCamera));
-    let billboard = |sun_direction: Vec3| {
-        let mut material = DaoTree::default();
-        material.params.variant.x = TreePart::Billboard as u8 as f32;
-        material.params.sun_direction = sun_direction.extend(0.0);
-        material.params.sun_color.w = -1.0;
-        material
-    };
-    let weight = |app: &App, handle: &Handle<DaoTree>| {
-        app.world()
-            .resource::<Assets<DaoTree>>()
-            .get(handle)
-            .unwrap()
-            .params
-            .sun_color
-            .w
-    };
-    let first = app
-        .world_mut()
-        .resource_mut::<Assets<DaoTree>>()
-        .add(billboard(Vec3::X));
-    app.update();
-    assert_eq!(weight(&app, &first), 0.5);
-
-    // Self-emitted AssetEvent::Modified with a still camera must not trigger a rescan.
-    app.world_mut()
-        .resource_mut::<Assets<DaoTree>>()
-        .get_mut(&first)
-        .unwrap()
-        .params
-        .sun_direction = Vec3::Z.extend(0.0);
-    app.world_mut().write_message(AssetEvent::Modified { id: first.id() });
-    app.update();
-    assert_eq!(weight(&app, &first), 0.5);
-
-    // AssetEvent::Added with a still camera triggers the scan and updates the new material.
-    let second = app
-        .world_mut()
-        .resource_mut::<Assets<DaoTree>>()
-        .add(billboard(Vec3::NEG_Z));
-    app.world_mut().write_message(AssetEvent::Added { id: second.id() });
-    app.update();
-    assert_eq!(weight(&app, &second), 0.0);
+    for camera in cameras {
+        let world_from_view = camera.to_matrix();
+        let expected_back = to_game(-*camera.forward()).core();
+        for sun_direction in suns {
+            let expected = billboard_weight((-to_game(sun_direction)).core(), expected_back);
+            let actual = shader_weight(sun_direction, world_from_view);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "sun={sun_direction:?} camera={camera:?}: actual={actual} expected={expected}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -117,11 +117,18 @@ pub(crate) fn collect_practical_lights(
 }
 
 fn extract_practical_lights(
+    enhancements: Extract<Option<Res<crate::render::enhancements::GraphicsEnhancements>>>,
     lights: Extract<Option<Res<LevelLights>>>,
     roots: Extract<Query<&GlobalTransform, With<LevelRoot>>>,
     mut out: ResMut<ExtractedPracticalLights>,
 ) {
     out.lights.clear();
+    if enhancements
+        .as_deref()
+        .is_some_and(|e| e.ao == crate::render::enhancements::AoMode::Off)
+    {
+        return;
+    }
     let (Some(lights), Ok(root)) = (lights.as_ref(), roots.single()) else {
         return;
     };
@@ -197,5 +204,59 @@ mod tests {
         assert_eq!(collected.len(), 3);
         let xs: Vec<f32> = collected.iter().map(|l| l.position.x).collect();
         assert_eq!(xs, [0.0, 3.0, 6.0]);
+    }
+
+    #[test]
+    fn extract_practical_lights_populates_when_ao_enabled_and_clears_when_off() {
+        use crate::render::enhancements::{AoMode, GraphicsEnhancements};
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::rendering::lights::manager::{Flicker, NewLight};
+        use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight};
+
+        let mut level_lights = LevelLights::of_lamps(Vec::new(), Vec::new(), 3);
+        level_lights.scene.manager.add_model([NewLight {
+            light: SceneLight::new(
+                LightKind::Point(PointLight::new([2.4, 0.9, 0.3, 1.0], 8.0, false, 0)),
+                paragon_core::math::Vec3::new(1.0, 2.0, 3.0),
+                Domain::Level,
+                None,
+            ),
+            flicker: Flicker {
+                variation: 0.0,
+                period: 0.1,
+                period_delta: 0.0,
+            },
+        }]);
+
+        let mut main = bevy::render::MainWorld::default();
+        main.insert_resource(level_lights);
+        main.insert_resource(GraphicsEnhancements {
+            ao: AoMode::Medium,
+            ..default()
+        });
+        main.spawn((LevelRoot, GlobalTransform::IDENTITY));
+
+        let mut render = World::new();
+        render.init_resource::<ExtractedPracticalLights>();
+        render.insert_resource(main);
+
+        // AO enabled -> extracts active practical lights.
+        render.run_system_once(extract_practical_lights).unwrap();
+        assert_eq!(render.resource::<ExtractedPracticalLights>().lights.len(), 1);
+
+        // Switching AO off -> skips extraction and clears stale lights from previous frames.
+        render
+            .resource_mut::<bevy::render::MainWorld>()
+            .resource_mut::<GraphicsEnhancements>()
+            .ao = AoMode::Off;
+        render.run_system_once(extract_practical_lights).unwrap();
+        assert!(render.resource::<ExtractedPracticalLights>().lights.is_empty());
+
+        // Without GraphicsEnhancements resource -> falls back to extracting.
+        render
+            .resource_mut::<bevy::render::MainWorld>()
+            .remove_resource::<GraphicsEnhancements>();
+        render.run_system_once(extract_practical_lights).unwrap();
+        assert_eq!(render.resource::<ExtractedPracticalLights>().lights.len(), 1);
     }
 }
