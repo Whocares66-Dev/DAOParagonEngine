@@ -90,11 +90,27 @@ impl Plugin for TransitionPlugin {
                     .in_set(WorldLoadSet)
                     .in_set(crate::frame::LastPhase::WorldLoad),
             )
+            // `run_world_load` spawns `LevelRoot` (with -90° X rotation) and area entities in `Last`,
+            // after `PostUpdate`'s transform propagation has already run. Propagate transforms right
+            // after `LastPhase::WorldLoad` on swap frames so the next `Update` sees live `GlobalTransform`s.
+            .add_systems(
+                Last,
+                (
+                    bevy::transform::systems::mark_dirty_trees,
+                    bevy::transform::systems::propagate_parent_transforms,
+                    bevy::transform::systems::sync_simple_transforms,
+                )
+                    .chain()
+                    .run_if(should_propagate_swapped_transforms)
+                    .after(crate::frame::LastPhase::WorldLoad)
+                    .before(crate::frame::LastPhase::PresentGate),
+            )
             .add_systems(
                 Update,
                 (
                     crate::world::level::redraw::redraw_changed,
                     crate::world::level::drawing::draw_made,
+                    freeze_drawn_statues,
                     crate::world::level::figures::draw_sitters,
                 )
                     .chain()
@@ -111,6 +127,7 @@ impl Plugin for TransitionPlugin {
                     crate::world::level::redraw::redraw_worn,
                     crate::world::level::figures::draw_figures,
                     crate::world::level::redraw::redraw_hero,
+                    freeze_redressed_statues,
                 )
                     .chain()
                     .run_if(resource_exists::<Install>)
@@ -151,6 +168,60 @@ fn finish_interrupted_switch(
 fn clear_world_swapped(mut swapped: ResMut<WorldSwappedThisFrame>) {
     if swapped.0 {
         swapped.0 = false;
+    }
+}
+
+/// Run condition for immediate post-swap transform propagation in `Last`: triggers only on frames where
+/// [`despawn_level`] marked [`WorldSwappedThisFrame`] and Bevy's transform plugin initialized
+/// [`StaticTransformOptimizations`](bevy::transform::systems::StaticTransformOptimizations).
+fn should_propagate_swapped_transforms(
+    swapped: Option<Res<WorldSwappedThisFrame>>,
+    static_optimizations: Option<Res<bevy::transform::systems::StaticTransformOptimizations>>,
+) -> bool {
+    swapped.is_some_and(|s| s.0) && static_optimizations.is_some()
+}
+
+/// Pauses any animation clip started during `draw_made`'s `start_drawn_bodies` on creatures marked
+/// [`Statue`](crate::scripting::performer::play_rows::Statue) before `PostUpdate` advances animations.
+fn freeze_drawn_statues(
+    statues: Query<
+        &mut AnimationPlayer,
+        (
+            With<crate::scripting::performer::play_rows::Statue>,
+            Without<crate::conversation::cutscene::Acting>,
+        ),
+    >,
+) {
+    pause_statue_players(statues);
+}
+
+/// Pauses any animation clip restarted during figure redress or hero redraw on creatures marked
+/// [`Statue`](crate::scripting::performer::play_rows::Statue) before `PostUpdate` advances animations.
+fn freeze_redressed_statues(
+    statues: Query<
+        &mut AnimationPlayer,
+        (
+            With<crate::scripting::performer::play_rows::Statue>,
+            Without<crate::conversation::cutscene::Acting>,
+        ),
+    >,
+) {
+    pause_statue_players(statues);
+}
+
+fn pause_statue_players(
+    mut statues: Query<
+        &mut AnimationPlayer,
+        (
+            With<crate::scripting::performer::play_rows::Statue>,
+            Without<crate::conversation::cutscene::Acting>,
+        ),
+    >,
+) {
+    for mut player in &mut statues {
+        if player.as_ref().playing_animations().any(|(_, anim)| !anim.is_paused()) {
+            player.pause_all();
+        }
     }
 }
 
@@ -1017,5 +1088,139 @@ mod entry_start_tests {
 
         assert!(campaign_entry_start(&w, "drk100ar_gates", "some_wp").is_none());
         assert!(campaign_entry_start(&w, "other_area", "").is_none());
+    }
+}
+
+#[cfg(test)]
+mod swap_transform_propagation_tests {
+    use super::*;
+    use std::f32::consts::FRAC_PI_2;
+
+    #[derive(Resource, Default)]
+    struct SwapFixture {
+        trigger: bool,
+        root: Option<Entity>,
+        child: Option<Entity>,
+    }
+
+    #[derive(Resource, Default)]
+    struct SeenInUpdate {
+        root_rot: Option<Quat>,
+        child_pos: Option<Vec3>,
+    }
+
+    /// Regression (INV46-02): after a `Last`-schedule level swap (`WorldSwappedThisFrame(true)`),
+    /// `LevelRoot` (with -90° X rotation) and its descendants must already have propagated
+    /// `GlobalTransform`s before the next frame's `Update` runs.
+    #[test]
+    fn swapped_level_root_and_child_have_propagated_global_transforms_before_next_update() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            bevy::transform::TransformPlugin,
+            crate::frame::FrameOrderPlugin,
+            TransitionPlugin,
+        ))
+        .init_state::<GameMode>()
+        .init_resource::<SwapFixture>()
+        .init_resource::<SeenInUpdate>();
+
+        let simulate_world_load =
+            |mut commands: Commands, mut swapped: ResMut<WorldSwappedThisFrame>, mut fixture: ResMut<SwapFixture>| {
+                if !fixture.trigger {
+                    return;
+                }
+                fixture.trigger = false;
+                swapped.0 = true;
+                let root = commands
+                    .spawn((LevelRoot, Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))))
+                    .id();
+                let child = commands
+                    .spawn((Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)), ChildOf(root)))
+                    .id();
+                fixture.root = Some(root);
+                fixture.child = Some(child);
+            };
+        let observe_in_update =
+            |fixture: Res<SwapFixture>, globals: Query<&GlobalTransform>, mut seen: ResMut<SeenInUpdate>| {
+                if let Some(root) = fixture.root
+                    && let Ok(g) = globals.get(root)
+                {
+                    seen.root_rot = Some(g.to_scale_rotation_translation().1);
+                }
+                if let Some(child) = fixture.child
+                    && let Ok(g) = globals.get(child)
+                {
+                    seen.child_pos = Some(g.translation());
+                }
+            };
+        app.add_systems(Last, simulate_world_load.in_set(crate::frame::LastPhase::WorldLoad))
+            .add_systems(Update, observe_in_update.in_set(crate::frame::WorldPassSet));
+
+        let expected_rot = Quat::from_rotation_x(-FRAC_PI_2);
+        // Rotating (1, 2, 3) by -90° around X maps (x, y, z) -> (x, z, -y) = (1, 3, -2).
+        let expected_pos = Vec3::new(1.0, 3.0, -2.0);
+
+        // Frame 1: swap happens in `LastPhase::WorldLoad`; transforms must be propagated before Frame 1 ends.
+        app.world_mut().resource_mut::<SwapFixture>().trigger = true;
+        app.update();
+
+        let (root, child) = {
+            let fixture = app.world().resource::<SwapFixture>();
+            (fixture.root.unwrap(), fixture.child.unwrap())
+        };
+        let root_rot = app
+            .world()
+            .get::<GlobalTransform>(root)
+            .unwrap()
+            .to_scale_rotation_translation()
+            .1;
+        let child_pos = app.world().get::<GlobalTransform>(child).unwrap().translation();
+        assert!(
+            root_rot.dot(expected_rot).abs() > 0.9999,
+            "LevelRoot GlobalTransform must carry -90° X rotation right after Last swap: got {root_rot:?}"
+        );
+        assert!(
+            child_pos.distance(expected_pos) < 1e-4,
+            "child GlobalTransform must be propagated right after Last swap: got {child_pos:?}, expected {expected_pos:?}"
+        );
+
+        // Frame 2: `Update` sees the already-propagated `GlobalTransform`s before `PostUpdate` runs.
+        app.update();
+        let seen = app.world().resource::<SeenInUpdate>();
+        assert!(
+            seen.root_rot.unwrap().dot(expected_rot).abs() > 0.9999,
+            "Update must observe propagated LevelRoot rotation: {:?}",
+            seen.root_rot
+        );
+        assert!(
+            seen.child_pos.unwrap().distance(expected_pos) < 1e-4,
+            "Update must observe propagated child translation: {:?}",
+            seen.child_pos
+        );
+        assert!(
+            !app.world().resource::<WorldSwappedThisFrame>().0,
+            "First::clear_world_swapped resets the swap flag on the following frame"
+        );
+    }
+
+    /// Headless test apps that omit `TransformPlugin` or `WorldSwappedThisFrame` must not panic on `Last`.
+    #[test]
+    fn headless_app_without_transform_plugin_or_swap_resource_does_not_panic() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .add_plugins((
+                bevy::state::app::StatesPlugin,
+                crate::frame::FrameOrderPlugin,
+                TransitionPlugin,
+            ))
+            .init_state::<GameMode>();
+
+        app.world_mut().resource_mut::<WorldSwappedThisFrame>().0 = true;
+        app.update();
+
+        app.world_mut().remove_resource::<WorldSwappedThisFrame>();
+        app.world_mut().run_schedule(Last);
     }
 }

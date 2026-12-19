@@ -114,7 +114,8 @@ fn play_clip_of<'t>(
 /// with flags 0x1F, `AnimBase::AddTree` 0x00A61B10 keeping bit 4), and `AnimBase::FindTreeNameForClip` (0x00A5E730)
 /// passes over a tree so marked when it finds a row's clip. It is the tree the creature lends the one it holds in a
 /// sync animation (`GetSyncTreeName` 0x006A51C0, an ogre's `*_humovr.anb` of humanoid clips), read by its name where
-/// it is lent.
+/// it is lent. `OverrideTree` is also omitted from effect-length lookup: vanilla `GetNodeById` includes it, but only
+/// monster effects 1028/1042 appear in override trees and their victims are always humanoids (and 1042 is permanent).
 const fn tree_columns(combat: bool) -> [&'static str; TREE_SLOTS] {
     if combat {
         [

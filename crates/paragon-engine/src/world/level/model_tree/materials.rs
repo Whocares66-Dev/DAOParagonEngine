@@ -88,6 +88,15 @@ impl<'a> ModelMaterials<'a> {
         node: &str,
         node_key: &str,
     ) -> Option<Box<FigureOverrides>> {
+        self.for_mesh_with(node, node_key, || loader.object_tint(material))
+    }
+
+    fn for_mesh_with(
+        &self,
+        node: &str,
+        node_key: &str,
+        object_tint: impl FnOnce() -> Option<[Vec4; 10]>,
+    ) -> Option<Box<FigureOverrides>> {
         let has_node = |name: &str| self.nodes.iter().any(|x| x.name.eq_ignore_ascii_case(name));
         let mut own = self.parameters.get(node_key).map_or_else(Cow::default, Cow::Borrowed);
         let setup_mask = self
@@ -103,15 +112,19 @@ impl<'a> ModelMaterials<'a> {
             );
         }
         if let Some(block) = setup_colours {
-            own.to_mut().insert(
+            let own = own.to_mut();
+            // `AnimBase::AddModelByName` (0x00A5D070) -> `AnimBase::SetTintMaskColors` (0x00A604A0) writes all ten
+            // vectors of `mml_vTintMaskColours`, overwriting any baked morph array (including 8-element hair/lash/beard
+            // arrays) or 1-element `Vector4` entry so baked morph values cannot beat `SetupHeadParts` (0x006BFCD0) or
+            // `ApplyHeadMorph` (0x006BD700).
+            own.remove(&(ParameterKind::Vector4, "mml_vtintmaskcolours".to_owned()));
+            own.insert(
                 (ParameterKind::Vector4Array, "mml_vtintmaskcolours".to_owned()),
                 MorphValue::Vectors(block.to_vec()),
             );
         }
-        // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
-        // for the stand-in material both paths draw them with, until those families are ported.
-        // The morph's own parameters for the mesh node (`own`, above) come first (its tint array is the toolset's
-        // baking of the tint files, alpha's pair the skin's), the part's tint file after.
+        // `mml_vTintMaskColours` in `own` (with `setup_colours` already applied over any baked morph entry) comes
+        // first, followed by `part_tint` and `morphless_parts` for meshes without an `own` tint array.
         // The map visits Vector4Array before Vector4, so the array wins when both have this name.
         let vector = |name: &str| {
             own.iter().find_map(|((kind, key), value)| match value {
@@ -129,9 +142,7 @@ impl<'a> ModelMaterials<'a> {
             .or_else(|| {
                 // A morph-less head's part the setup wrote no colours on (a kind H's face with no tattoo): its
                 // material's own.
-                (self.morphless_parts.contains(node_key))
-                    .then(|| loader.object_tint(material))
-                    .flatten()
+                (self.morphless_parts.contains(node_key)).then(object_tint).flatten()
             });
         let face = tint.map(|tint| convert::FaceLook {
             tint,
@@ -170,10 +181,12 @@ impl<'a> ModelMaterials<'a> {
             .item_tint
             .filter(|_| tint_block_names(self.item_slot, self.nodes, node))
             .or(self.weapon_tint);
+        // `ApplySkinTintToParts` (0x007494D0) applies `self.skin` to equipment parts alone, never to head nodes
+        // overwritten by `AddModelByName` -> `SetTintMaskColors` (0x00A604A0, `setup_colours`).
         let skin = self
             .morph_skin
             .filter(|_| takes_morph_skin(node, has_node))
-            .or(self.skin)
+            .or_else(|| self.skin.filter(|_| setup_colours.is_none()))
             .map(|skin| {
                 TINT_MASK_SKIN_LABELS
                     .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
@@ -333,5 +346,119 @@ mod tint_block_tests {
     #[test]
     fn an_item_with_no_slot_tints_the_whole_part() {
         assert!(tint_block_names(None, &[node("Any")], "Any"));
+    }
+
+    /// `CCCreature::ApplyHeadMorph` (0x006BD700) -> `AnimBase::AddModelByName` (0x00A5D070) -> `SetTintMaskColors`
+    /// (0x00A604A0): head morph tint blocks in `assembly.head_setup.colours` overwrite baked morph `mml_vTintMaskColours`
+    /// (10-element arrays on `FaceM1`, 8-element arrays on `HairM1`/`HairM2`, and 1-element `Vector4` entries on
+    /// `BeardM1`), and `assembly.skin` does not overwrite `NeckM1`'s morph skin block.
+    #[test]
+    fn head_setup_colours_override_baked_morph_arrays_and_vector4_entries() {
+        use super::super::{Assembly, MorphValue, morph_node_parameters};
+        use super::ModelMaterials;
+        use paragon_assets::MorphParameters;
+        use paragon_core::animation::character::{TINT_BLOCK_DEFAULT, apply_head_morph};
+        use paragon_core::rendering::material_instance::ParameterKind;
+
+        let new_skin = [0.24, 0.36, 0.48, 1.0];
+        let mut slot0 = TINT_BLOCK_DEFAULT;
+        slot0[0][3] = 0.88;
+        slot0[8] = new_skin;
+        let mut slot3 = TINT_BLOCK_DEFAULT;
+        slot3[2] = [0.6, 0.2, 0.1, 1.0];
+        let mut files = [None; 12];
+        files[0] = Some(slot0);
+        files[3] = Some(slot3);
+
+        let mut assembly = Assembly {
+            skin: Some([Vec4::splat(0.99); 10]),
+            ..Assembly::default()
+        };
+        assembly
+            .head_setup
+            .colours
+            .extend(apply_head_morph(files, Some([0.3, 0.4, 0.31])));
+        assembly.parameters.insert(
+            "facem1".to_owned(),
+            morph_node_parameters(MorphParameters {
+                textures: Vec::new(),
+                vectors: vec![("mml_vTintMaskColours".to_owned(), vec![[0.95; 4]; 10])],
+                floats: Vec::new(),
+            }),
+        );
+        assembly.parameters.insert(
+            "hairm1".to_owned(),
+            morph_node_parameters(MorphParameters {
+                textures: Vec::new(),
+                vectors: vec![("mml_vTintMaskColours".to_owned(), vec![[0.5; 4]; 8])],
+                floats: Vec::new(),
+            }),
+        );
+        assembly.parameters.insert(
+            "beardm1".to_owned(),
+            morph_node_parameters(MorphParameters {
+                textures: Vec::new(),
+                vectors: vec![("mml_vTintMaskColours".to_owned(), vec![[0.1; 4]])],
+                floats: Vec::new(),
+            }),
+        );
+
+        let nodes = [
+            node("FaceM1"),
+            node("HairM1"),
+            node("HairM2"),
+            node("BeardM1"),
+            node("NeckM1"),
+        ];
+        let materials = ModelMaterials::new(&assembly, "hero_head", &nodes);
+
+        let face = materials
+            .for_mesh_with("FaceM1", "facem1", || None)
+            .expect("FaceM1 overrides");
+        assert_eq!(face.face.as_ref().unwrap().tint[0], Vec4::new(0.3, 0.4, 0.31, 0.88));
+        assert_eq!(face.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
+
+        for (mesh_node, key) in [("HairM1", "hairm1"), ("HairM2", "hairm2")] {
+            let hair = materials
+                .for_mesh_with(mesh_node, key, || None)
+                .expect("Hair overrides");
+            assert_eq!(hair.face.as_ref().unwrap().tint[2], Vec4::new(0.6, 0.2, 0.1, 1.0));
+            assert_eq!(hair.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
+        }
+
+        let beard = materials
+            .for_mesh_with("BeardM1", "beardm1", || None)
+            .expect("BeardM1 overrides");
+        assert!(
+            !beard
+                .own
+                .contains_key(&(ParameterKind::Vector4, "mml_vtintmaskcolours".to_owned())),
+            "stale 1-element Vector4 entry must be removed so MaterialObject::with_own cannot overwrite Vector4Array"
+        );
+        assert_eq!(
+            beard
+                .own
+                .get(&(ParameterKind::Vector4Array, "mml_vtintmaskcolours".to_owned())),
+            Some(&MorphValue::Vectors(
+                assembly
+                    .head_setup
+                    .colours
+                    .iter()
+                    .find(|(n, _)| *n == "BeardM1")
+                    .unwrap()
+                    .1
+                    .to_vec()
+            ))
+        );
+        assert_eq!(beard.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
+
+        let neck = materials
+            .for_mesh_with("NeckM1", "neckm1", || None)
+            .expect("NeckM1 overrides");
+        assert_eq!(neck.tint.unwrap()[8], Vec4::from_array(new_skin));
+        assert_eq!(
+            neck.skin, None,
+            "assembly.skin must not clobber ApplyHeadMorph's NeckM1 block"
+        );
     }
 }

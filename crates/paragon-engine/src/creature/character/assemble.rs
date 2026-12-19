@@ -1,11 +1,15 @@
 use std::borrow::Cow;
 
-use paragon_assets::{Index, Look, Morph, Resolved};
+use paragon_assets::{Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, get_model_kind, load_slot_tints,
 };
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
+use paragon_core::tables::{apr_base, bitm_base};
 use paragon_data::tables::Tables;
+use paragon_formats::character::{
+    INVENTORY_CHEST, INVENTORY_MAIN, INVENTORY_OFFHAND, WEAPON_PUSH_TOLERANCE, weapon_offset,
+};
 
 use super::morph::{EMBEDDED_MORPH_NAME, HeroMorphs};
 use super::{CharacterParts, WeaponPart};
@@ -43,6 +47,109 @@ pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize
     model_file_for_level(undrawn, at_lod0, lod, |file| install.has(file))
 }
 
+/// `CCItem::LoadModel` (`0x007539B0`): resolves an item's model from its variation `name`, falling back to
+/// `bitm_base.DefaultModel` (`0xE7779C8C`) when `name` is empty or does not resolve in `install`.
+pub(super) fn resolve_item_model(
+    install: &Index,
+    data: &dyn paragon_core::world::game::Data,
+    name: &str,
+    base_item: Option<i32>,
+) -> Option<String> {
+    if let Some(found) = model_file(install, name) {
+        return Some(found);
+    }
+    if !name.is_empty() {
+        bevy::log::info!("no model {name}");
+    }
+    let base_item = base_item.filter(|&id| id > 0)?;
+    let fallback = bitm_base::default_model(data, base_item);
+    if fallback.is_empty() {
+        return None;
+    }
+    let fallback = fallback.to_ascii_lowercase();
+    model_file(install, &fallback)
+}
+
+/// Appearance slot 3 is the main hand (`hand_bases[0]`), slot 4 is the off hand (`hand_bases[1]`, or the main-hand
+/// launcher's `bitm_base.Ammo` when a quiver occupies slot 4 with no off-hand item).
+fn weapon_base_item(
+    data: &dyn paragon_core::world::game::Data,
+    hand_bases: [Option<i32>; 2],
+    slot: i32,
+) -> Option<i32> {
+    match slot {
+        3 => hand_bases[0],
+        4 => hand_bases[1].or_else(|| {
+            hand_bases[0]
+                .map(|main| bitm_base::ammo(data, main))
+                .filter(|&ammo| ammo > 0)
+        }),
+        _ => None,
+    }
+}
+
+/// A numeric cell of a merged table as `f32`, none where missing or non-numeric.
+fn number_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<f32> {
+    install
+        .worksheet_cell(table, row, column)
+        .ok()?
+        .number()
+        .map(|n| n as f32)
+}
+
+/// `weaponparts.gda` (m2da_base 91): attachment bone name and offset flag for `bitm_base`'s `Wear*`/`Wield*` column.
+fn weapon_attach_node(install: &Index, base_item: i32, column: &str) -> (String, bool) {
+    const WEAPON_PARTS: i32 = 91;
+    let id = number_cell(install, bitm_base::ID, base_item, column).map_or(0, |n| n as i32);
+    let node = text_cell(install, WEAPON_PARTS, id, "AttachNode")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let uses_offset = number_cell(install, WEAPON_PARTS, id, "WeaponOffset").is_some_and(|v| v != 0.0);
+    (node, uses_offset)
+}
+
+/// Builds a [`WeaponPart`] from `bitm_base.DefaultModel` (`CCItem::LoadModel` `0x007539B0`) when an equipped hand
+/// item had no variation model name in its variation worksheet.
+fn fallback_weapon_part(
+    install: &Index,
+    data: &dyn paragon_core::world::game::Data,
+    appearance: i32,
+    gender: i32,
+    chest_base: Option<i32>,
+    slot: i32,
+    base_item: i32,
+    item: Option<&LookItem>,
+) -> Option<WeaponPart> {
+    let model = resolve_item_model(install, data, "", Some(base_item))?;
+    let right = slot == 3;
+    let (sheathed, sheathed_offset) = weapon_attach_node(install, base_item, if right { "WearR" } else { "WearL" });
+    let (drawn, drawn_offset) = weapon_attach_node(install, base_item, if right { "WieldR" } else { "WieldL" });
+    let mut push = weapon_offset(
+        Some(sheathed_offset || drawn_offset),
+        gender,
+        number_cell(install, apr_base::ID, appearance, "WeaponOffset"),
+        chest_base.and_then(|chest| number_cell(install, bitm_base::ID, chest, "WeaponOffset")),
+        number_cell(install, bitm_base::ID, base_item, "WeaponOffset"),
+    );
+    if push.abs() <= WEAPON_PUSH_TOLERANCE {
+        push = 0.0;
+    }
+    let material = item.map_or(0, |i| i.material);
+    let heraldry = item.map_or(0, |i| i.heraldry.max(0));
+    Some(WeaponPart {
+        model,
+        sheathed,
+        drawn,
+        sheathed_offset: if sheathed_offset { push } else { 0.0 },
+        drawn_offset: if drawn_offset { push } else { 0.0 },
+        slot,
+        tint: load_slot_tints(material, 0, |table, row| text_cell(install, table, row, "TintFile")),
+        heraldry: apply_heraldry(heraldry as u8, |table, row| {
+            text_cell(install, table, row, "HeraldryFile")
+        }),
+    })
+}
+
 /// The models a creature's template is drawn with.
 pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     let file = paragon_core::world::area::creature_file(utc);
@@ -54,7 +161,7 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
         message
     })?;
     let resolved = Resolved::resolve(install, &bytes).map_err(|e| resolution_error(format!("{file}: {e}")))?;
-    Ok(parts_of(install, resolved, None))
+    Ok(parts_of(install, resolved, None, None))
 }
 
 /// Whether a creature's template is in the install, for a caller that assembles it if so. A template that is there
@@ -83,7 +190,12 @@ fn resolution_error(message: String) -> String {
 pub fn assemble_look(install: &Index, look: &Look, morphs: Option<&HeroMorphs>) -> Result<CharacterParts, String> {
     let resolved = Resolved::resolve_look(install, look)
         .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
-    Ok(parts_of(install, resolved, morphs.filter(|_| look.player_form)))
+    Ok(parts_of(
+        install,
+        resolved,
+        Some(&look.equipment),
+        morphs.filter(|_| look.player_form),
+    ))
 }
 
 /// A text cell of a merged table, none where it is empty.
@@ -99,7 +211,13 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
 /// model kind builds them: a body of parts or one model, the neck, the weapons, and a head of parts for kinds h and p
 /// alone (core's `build_appearance_model_takes_head`), its morph the saved one where the hero is in its own appearance
 /// (core's `build_appearance_model_takes_player_morph`, read where the look is made, look.rs).
-fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>) -> CharacterParts {
+fn parts_of(
+    install: &Index,
+    mut resolved: Resolved,
+    equipment: Option<&[LookItem]>,
+    morphs: Option<&HeroMorphs>,
+) -> CharacterParts {
+    let data = InstallData::new(install, None);
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
@@ -160,8 +278,15 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
     if let Some(found) = model(&resolved.neck) {
         parts.pieces.push(found);
     }
+    let mut weapon_slots_seen = [false; 2];
     for mut weapon in std::mem::take(&mut resolved.weapons) {
-        if let Some(found) = model(&weapon.model) {
+        if weapon.slot == 3 {
+            weapon_slots_seen[0] = true;
+        } else if weapon.slot == 4 {
+            weapon_slots_seen[1] = true;
+        }
+        let base_item = weapon_base_item(&data, resolved.hand_bases, weapon.slot);
+        if let Some(found) = resolve_item_model(install, &data, &weapon.model, base_item) {
             weapon.sheathed.make_ascii_lowercase();
             weapon.drawn.make_ascii_lowercase();
             parts.weapons.push(WeaponPart {
@@ -179,12 +304,37 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
             });
         }
     }
+    let chest_base = equipment
+        .and_then(|items| items.iter().find(|i| i.slot == INVENTORY_CHEST))
+        .map(|i| i.base_item)
+        .filter(|&id| id > 0);
+    for (idx, (slot, inv_slot)) in [(3, INVENTORY_MAIN), (4, INVENTORY_OFFHAND)].into_iter().enumerate() {
+        if weapon_slots_seen[idx] {
+            continue;
+        }
+        let Some(base_item) = resolved.hand_bases[idx] else {
+            continue;
+        };
+        let item = equipment.and_then(|items| items.iter().find(|i| i.slot == inv_slot));
+        if let Some(fallback) = fallback_weapon_part(
+            install,
+            &data,
+            resolved.appearance,
+            resolved.gender,
+            chest_base,
+            slot,
+            base_item,
+            item,
+        ) {
+            parts.weapons.push(fallback);
+        }
+    }
     if parts.skeleton.is_none() && resolved.parts {
         bevy::log::info!("no chest part");
     }
     // A head of parts for a hybrid (h) and a humanoid of parts (p) alone; a creature of one model (s, w) is that model
     // and nothing over it (core's `build_appearance_model_takes_head`, 0x006C0DE0).
-    let kind = get_model_kind(&InstallData::new(install, None), resolved.appearance);
+    let kind = get_model_kind(&data, resolved.appearance);
     if !build_appearance_model_takes_head(kind) {
         return parts;
     }

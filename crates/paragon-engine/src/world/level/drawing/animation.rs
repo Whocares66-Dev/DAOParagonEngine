@@ -305,6 +305,16 @@ impl Drawing<'_, '_, '_, '_> {
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         *rows.trees_mut() = base.clone();
+        let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
+        performer.clips.follow(base, |_, _| None);
+        if let Some((_, _, tree_name)) = crate::scripting::performer::clips::row_file_with_tree(
+            install,
+            ctree,
+            &performer,
+            crate::creature::clipset::PAUSE_ROW,
+        ) {
+            transitions.set_node_tree(pause_node, tree_name);
+        }
         if let Some(row) = start {
             // ChooseAmbientIdle (0x006A26D0) sets next before BuildModel plays it. A saved
             // animation can still take its place before the first world pass.
@@ -337,8 +347,6 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_speed = moves.anim_walk_speed;
         let run_speed = moves.run_speed;
         let run_clip_speed = moves.anim_run_speed;
-        let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
-        performer.clips.follow(base, |_, _| None);
         if let (Some(file), Some(length)) = (&pause_file_name, pause_length) {
             performer.clips.insert_file(file, (pause_node, length));
         }
@@ -443,8 +451,520 @@ impl Drawing<'_, '_, '_, '_> {
         if let Some(face) = built.face.clone() {
             self.commands.entity(built.figure).insert(face);
         }
+        // Replay stored statue state when a creature's drawing is created or rebuilt (matching the
+        // exe's replay at 0x006C062B): `statues` drains `StatueChange` in `WorldPassSet` before
+        // `draw_made` runs, and `redraw_changed` despawns/rebuilds without emitting a new message.
+        let expect_draws = start.is_some();
+        self.commands.queue(move |world: &mut World| {
+            sync_statue_on_spawn(world, entity, expect_draws);
+        });
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips of those are fetched as they are asked
         // for (scripting/performer.rs's `fetch_clips`).
+    }
+}
+
+/// Replays `CreatureData::statue.is_statue` onto a newly animated drawing, or installs a one-shot
+/// observer when `Draws` will be attached later in the same command batch (`draw_made`).
+fn sync_statue_on_spawn(world: &mut World, entity: Entity, expect_draws: bool) {
+    if let Some(&crate::scripting::Draws(object)) = world.get::<crate::scripting::Draws>(entity) {
+        apply_stored_statue(world, entity, object);
+    } else if expect_draws && let Ok(mut e) = world.get_entity_mut(entity) {
+        e.observe(replay_statue_on_draws_insert);
+    }
+}
+
+fn apply_stored_statue(world: &mut World, entity: Entity, object: Entity) {
+    let is_statue = world
+        .get::<paragon_core::game::combat::CreatureData>(object)
+        .is_some_and(|c| c.statue.is_statue);
+    if !is_statue {
+        return;
+    }
+    if let Ok(mut e) = world.get_entity_mut(entity) {
+        e.insert(crate::scripting::performer::play_rows::Statue);
+        if let Some(mut player) = e.get_mut::<AnimationPlayer>() {
+            player.pause_all();
+        }
+    }
+}
+
+fn replay_statue_on_draws_insert(
+    insert: On<Insert<crate::scripting::Draws>>,
+    mut commands: Commands,
+    mut drawings: Query<(&crate::scripting::Draws, Option<&mut AnimationPlayer>)>,
+    creatures: Query<&paragon_core::game::combat::CreatureData>,
+) {
+    let entity = insert.entity;
+    commands.entity(insert.observer()).despawn();
+    let Ok((draws, player)) = drawings.get_mut(entity) else {
+        return;
+    };
+    if creatures.get(draws.0).is_ok_and(|c| c.statue.is_statue) {
+        commands
+            .entity(entity)
+            .insert(crate::scripting::performer::play_rows::Statue);
+        if let Some(mut player) = player {
+            player.pause_all();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::creature_sound::ClipNames;
+    use crate::creature::anim::ClipCache;
+    use crate::creature::clipset::{ClipSet, ClipSetPlugin, PAUSE_ROW};
+    use crate::render::material::DefaultTextures;
+    use crate::render::material::character::DaoCharacter;
+    use crate::render::material::distortion::DaoDistortion;
+    use crate::render::material::sky::{DaoClouds, DaoSky};
+    use crate::render::material::static_mesh::{DaoStatic, SceneLights, StaticInstances};
+    use crate::render::material::terrain::{DaoTerrain, DaoVista};
+    use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
+    use crate::render::render_path::{AreaLight, AreaLook};
+    use crate::scripting::objects::drawing_in;
+    use crate::scripting::performer::Performer;
+    use crate::scripting::performer::play_rows::Statue;
+    use crate::scripting::{ScriptPlugin, rules};
+    use crate::world::area::Area;
+    use crate::world::level::drawing::DrawBatch;
+    use crate::world::level::loader::AreaRenderCache;
+    use crate::world::level::pictures::PictureStats;
+    use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea};
+    use bevy::ecs::system::SystemState;
+    use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+    use paragon_core::animation::trees::TreeSet;
+    use paragon_core::world::creature::setters::set_is_statue;
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object::model_state::ModelState;
+    use paragon_core::world::state::object_table::Objects;
+    use std::time::Duration;
+
+    fn empty_erf_v20() -> Vec<u8> {
+        let mut bytes = vec![0u8; 32];
+        for (i, &b) in b"ERF V2.0".iter().enumerate() {
+            bytes[i * 2] = b;
+        }
+        bytes
+    }
+
+    fn synthetic_materials(tag: &str) -> Arc<paragon_assets::Materials> {
+        let root = std::env::temp_dir().join(format!("paragon-anim-test-{tag}-{}", std::process::id()));
+        let data = root.join("packages").join("core").join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("materials.erf"), empty_erf_v20()).unwrap();
+        let mats = paragon_assets::Materials::open(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        Arc::new(mats)
+    }
+
+    fn synthetic_install(tag: &str) -> Arc<paragon_assets::Index> {
+        use crate::scripting::install_data::test_table;
+        use paragon_formats::gda::Cell::{Float, Int, Text};
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let root = std::env::temp_dir().join(format!("paragon-anim-idx-{tag}-{}", std::process::id()));
+        let index = paragon_assets::Index::build(&root, None, None).unwrap();
+        index.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(
+                &["ID", "Worksheet"],
+                &[&[Int(0), Text("anim_base".into())], &[Int(2), Text("apr_base".into())]],
+            ),
+        );
+        index.add_virtual_file(
+            "test",
+            "anim_base.gda",
+            test_table(
+                &["ID", "AnimName", "Type", "TransitionTo", "State", "Replacement"],
+                &[
+                    &[Int(1), Text("pause".into()), Int(1), Int(0), Int(0), Int(0)],
+                    &[Int(107), Text("swing".into()), Int(0), Int(0), Int(0), Int(0)],
+                ],
+            ),
+        );
+        index.add_virtual_file(
+            "test",
+            "apr_base.gda",
+            test_table(
+                &[
+                    "ID",
+                    "ModelType",
+                    "ModelName",
+                    "ModelTree",
+                    "CombatModelTree",
+                    "MovementTree",
+                    "CombatMoveTree",
+                    "Game_WalkSpeed",
+                    "Anim_WalkSpeed",
+                    "Game_RunSpeed",
+                    "Anim_RunSpeed",
+                    "Game_CbtSpeed",
+                    "Anim_CbtSpeed",
+                ],
+                &[
+                    &[
+                        Int(1),
+                        Text("c".into()),
+                        Text("statue_body".into()),
+                        Text("hm_base".into()),
+                        Text("mh_o_cbt".into()),
+                        Text(String::new()),
+                        Text(String::new()),
+                        Float(1.5),
+                        Float(1.5),
+                        Float(5.0),
+                        Float(5.0),
+                        Float(4.0),
+                        Float(4.0),
+                    ],
+                    &[
+                        Int(2),
+                        Text("c".into()),
+                        Text("statue_body".into()),
+                        Text("hm_base".into()),
+                        Text("mh_o_cbt".into()),
+                        Text(String::new()),
+                        Text(String::new()),
+                        Float(1.5),
+                        Float(1.5),
+                        Float(5.0),
+                        Float(5.0),
+                        Float(4.0),
+                        Float(4.0),
+                    ],
+                ],
+            ),
+        );
+        let anb = |nodes: &[(&str, &str)]| {
+            let mut tree = Writer::new("ANBT", "V1.0");
+            let node = tree.add_template(
+                "NODE",
+                &[
+                    FieldSpec::scalar(4024, Type::String),
+                    FieldSpec::scalar(4025, Type::String),
+                    FieldSpec::scalar(4027, Type::U32),
+                ],
+            );
+            let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+            for (at, &(name, file)) in tree.structs(root, 4021, nodes.len()).into_iter().zip(nodes) {
+                tree.string(at, 4024, name);
+                tree.string(at, 4025, file);
+                tree.u32(at, 4027, 1);
+            }
+            tree.save()
+        };
+        index.add_virtual_file("test", "hm_base.anb", anb(&[("pause", "pause.ani")]));
+        index.add_virtual_file("test", "mh_o_cbt.anb", anb(&[("swing", "swing.ani")]));
+        for name in ["pause", "swing"] {
+            let mut clip = Writer::new("ANI", "V1.0");
+            let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
+            clip.f32(root, 4009, 1.0);
+            index.add_virtual_file("test", &format!("{name}.ani"), clip.save());
+        }
+        index.add_virtual_file("test", "statue_body.mmh", Vec::new());
+        Arc::new(index)
+    }
+
+    fn init_draw_resources(
+        app: &mut App,
+        install: Arc<paragon_assets::Index>,
+        materials: Arc<paragon_assets::Materials>,
+    ) {
+        macro_rules! assets {
+            ($($asset:ty),+) => { $(app.init_resource::<Assets<$asset>>();)+ };
+        }
+        assets!(
+            DaoStatic,
+            DaoTerrain,
+            DaoCharacter,
+            DaoWater,
+            DaoFlowingWater,
+            DaoLava,
+            DaoSky,
+            DaoClouds,
+            DaoDistortion,
+            DaoVista,
+            StandardMaterial,
+            Image,
+            Mesh,
+            SkinnedMeshInverseBindposes,
+            AnimationClip,
+            AnimationGraph
+        );
+        app.init_resource::<StaticInstances>()
+            .init_resource::<SceneLights>()
+            .init_resource::<PictureStats>()
+            .init_resource::<AreaRenderCache>()
+            .init_resource::<AreaLight>()
+            .init_resource::<AreaLook>()
+            .init_resource::<ClipNames>()
+            .init_resource::<ClipCache>()
+            .insert_resource(Install(install))
+            .insert_resource(MaterialDefinitions(materials))
+            .insert_resource(DefaultTextures {
+                black: default(),
+                black_zero: default(),
+                gray50: default(),
+                white: default(),
+                flat_normal: default(),
+                specular_mask: default(),
+                black_cube: default(),
+                missing: default(),
+                gore: default(),
+            });
+    }
+
+    /// Normal figure spawn in `Drawing::animate_body` must register `pause_node`'s root animation tree on
+    /// `ClipSet`, so a subsequent `pause -> combat` cross-tree transition fades the base tree root as well
+    /// as the leaf (`(1 - t)^2` rather than `1 - t`).
+    #[test]
+    fn pause_node_registers_its_root_animation_tree_on_normal_spawn() {
+        let install = synthetic_install("pause_tree");
+        let materials = synthetic_materials("pause_tree");
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(ClipSetPlugin);
+        init_draw_resources(&mut app, install.clone(), materials);
+
+        let root = app.world_mut().spawn(LevelRoot).id();
+        let entity = app.world_mut().spawn_empty().id();
+        let figure = app.world_mut().spawn_empty().id();
+        let mut base = TreeSet::default();
+        base.add("hm_base");
+        let mut fighting = TreeSet::default();
+        fighting.add("mh_o_cbt");
+        fighting.add("hm_base");
+        let built = Creature {
+            figure,
+            models: vec!["statue_body".into()],
+            appearance: Some(1),
+            gender: 1,
+            drawn: 0,
+            rest: default(),
+            rest_rotations: default(),
+            animation_scale: Vec3::ONE,
+            bind: default(),
+            arrangements: [base.clone(), fighting, base.clone(), base.clone(), base],
+            look_bones: default(),
+            face: None,
+        };
+
+        {
+            let mut state = SystemState::<DrawBatch>::new(app.world_mut());
+            {
+                let mut batch = state.get_mut(app.world_mut()).unwrap();
+                let (mut loader, fills_from) =
+                    batch
+                        .assets
+                        .loader(&install, &batch.definitions.0, &batch.defaults, *batch.look, None);
+                let mut d = batch
+                    .figures
+                    .drawing(&mut loader, &mut batch.commands, root, fills_from);
+                d.animate_figure(entity, Vec3::ZERO, Quat::IDENTITY, &built);
+            }
+            state.apply(app.world_mut());
+        }
+
+        let pause_node = app.world().get::<Performer>(entity).unwrap().pause;
+        assert_eq!(app.world().get::<ClipSet>(entity).unwrap().main(), Some(pause_node));
+
+        // Add a combat swing clip belonging to a different root tree (`mh_o_cbt`) and crossfade over 1.0 s.
+        let combat_node = {
+            let graph_handle = app.world().get::<AnimationGraphHandle>(entity).unwrap().0.clone();
+            let clip = app
+                .world_mut()
+                .resource_mut::<Assets<AnimationClip>>()
+                .add(AnimationClip::default());
+            app.world_mut()
+                .resource_mut::<Assets<AnimationGraph>>()
+                .get_mut(&graph_handle)
+                .unwrap()
+                .add_clip(clip, 1.0, AnimationNodeIndex::new(0))
+        };
+        {
+            let mut rows = app
+                .world()
+                .get::<paragon_core::animation::playing::PlayingRows>(entity)
+                .unwrap()
+                .clone();
+            let mut set = app.world().get::<ClipSet>(entity).unwrap().clone();
+            let mut player = app.world().get::<AnimationPlayer>(entity).unwrap().clone();
+            set.set_node_tree(combat_node, "mh_o_cbt");
+            set.play(&mut rows, &mut player, 107, combat_node, Duration::from_secs(1));
+            app.world_mut().entity_mut(entity).insert((set, rows, player));
+        }
+
+        // Advance ClipSet by 0.5 s: with `pause_node`'s base tree (`hm_base`) registered, both the leaf
+        // weight (0.5) and the `hm_base` tree root weight (0.5) fade, giving 0.25 instead of 0.50.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(500));
+        app.world_mut().run_schedule(PostUpdate);
+
+        let weight = app
+            .world()
+            .get::<AnimationPlayer>(entity)
+            .unwrap()
+            .animation(pause_node)
+            .expect("outgoing pause clip still fading at t = 0.5")
+            .weight();
+        assert!(
+            (weight - 0.25).abs() < 1e-4,
+            "expected cross-tree faded pause weight 0.25 ((1 - 0.5)^2), got {weight}"
+        );
+    }
+
+    /// Regression (INV46-01):
+    /// (a) A creature created and made a statue in the same `world_frame` has its `StatueChange` drained
+    ///     before `draw_made` spawns the drawing; `draw_made` must replay stored `is_statue` onto the new
+    ///     drawing and leave its `AnimationPlayer` paused.
+    /// (b) Redrawing that statue (`redraw_changed` on `SetAppearanceType`) must preserve `Statue` and
+    ///     paused playback on the replacement drawing.
+    #[test]
+    fn created_and_redrawn_statue_preserves_statue_component_and_paused_playback() {
+        #[derive(Resource, Default)]
+        struct SpawnInWorldPass {
+            area: u32,
+            created: Option<u32>,
+        }
+
+        let install = synthetic_install("statue_draw_made");
+        let materials = synthetic_materials("statue_draw_made");
+        let mut app = App::new();
+        app.init_schedule(crate::scripting::world_pass::FrameSwitched)
+            .init_resource::<crate::world::rooms::RoomVisibility>()
+            .add_plugins((
+                MinimalPlugins,
+                bevy::state::app::StatesPlugin,
+                crate::frame::FrameOrderPlugin,
+                ScriptPlugin,
+                crate::world::transition::TransitionPlugin,
+            ))
+            .insert_state(paragon_core::gui::GameMode::Explore);
+        init_draw_resources(&mut app, install, materials);
+
+        let area = {
+            let mut rules_world = paragon_core::world::World::default();
+            rules_world
+                .game_mode_controller_mut()
+                .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+            let area = rules_world.add(
+                ObjectType::Area,
+                "yard",
+                "yard",
+                rules_world.module(),
+                Default::default(),
+            );
+            rules::rules_into(app.world_mut(), rules_world);
+            area
+        };
+        app.insert_resource(AreaToShow(Some(Area {
+            tag: "yard".into(),
+            ..Default::default()
+        })))
+        .insert_resource(ShownArea(Some(area)))
+        .insert_resource(SpawnInWorldPass { area, created: None });
+        app.world_mut().spawn(LevelRoot);
+
+        // Create a creature and call `SetCreatureIsStatue(c, TRUE)` inside `WorldPassSet` before
+        // `ScriptPlugin`'s `statues` system drains `StatueChange` (finding no drawing yet).
+        let spawn_statue_in_world_frame = |world: &mut World| {
+            let task = world.resource::<SpawnInWorldPass>();
+            if task.created.is_some() {
+                return;
+            }
+            let area = task.area;
+            let w = rules::rules_mut(world);
+            let id = w.add(
+                ObjectType::Creature,
+                "golem_statue",
+                "golem_statue",
+                area,
+                Default::default(),
+            );
+            w.model_state_mut(id).unwrap().appearance = 1;
+            w.creature_mut(id).unwrap().identity.gender = 1;
+            set_is_statue(w, &paragon_core::game::NoTables, id, true);
+            world.resource_mut::<SpawnInWorldPass>().created = Some(id);
+        };
+        app.add_systems(
+            Update,
+            spawn_statue_in_world_frame
+                .in_set(crate::frame::WorldPassSet)
+                .before(crate::scripting::world_pass::world_frame),
+        );
+
+        // Frame 1: created + made statue in `WorldPassSet` (`statues` drains `StatueChange` with no
+        // drawing yet), then `draw_made` builds the drawing and `start_drawn_bodies` starts its clip.
+        app.update();
+        let creature_id = app
+            .world()
+            .resource::<SpawnInWorldPass>()
+            .created
+            .expect("creature spawned");
+        let drawing_1 = drawing_in(app.world(), creature_id).expect("draw_made spawned drawing");
+        assert!(
+            app.world().get::<Statue>(drawing_1).is_some(),
+            "statue created in world_frame must receive Statue component after draw_made"
+        );
+        {
+            let player = app.world().get::<AnimationPlayer>(drawing_1).unwrap();
+            let playing: Vec<_> = player.playing_animations().collect();
+            assert!(!playing.is_empty(), "start_drawn_bodies must have started the clip");
+            assert!(
+                playing.iter().all(|(_, anim)| anim.is_paused()),
+                "statue AnimationPlayer must be paused immediately after draw_made"
+            );
+        }
+
+        // Frame 2: `SetAppearanceType` (1 -> 2) triggers `redraw_changed` -> despawn -> `draw_made`
+        // without emitting any new `StatueChange`.
+        let obj_entity = app.world().resource::<Objects>().entity(creature_id).unwrap();
+        app.world_mut().get_mut::<ModelState>(obj_entity).unwrap().appearance = 2;
+        app.update();
+
+        let drawing_2 = drawing_in(app.world(), creature_id).expect("draw_made rebuilt drawing");
+        assert_ne!(drawing_2, drawing_1, "redraw_changed must have replaced the drawing");
+        assert!(
+            app.world().get::<Statue>(drawing_2).is_some(),
+            "redrawing a statue must preserve the Statue component"
+        );
+        {
+            let player = app.world().get::<AnimationPlayer>(drawing_2).unwrap();
+            let playing: Vec<_> = player.playing_animations().collect();
+            assert!(!playing.is_empty(), "rebuilt drawing must have started its clip");
+            assert!(
+                playing.iter().all(|(_, anim)| anim.is_paused()),
+                "rebuilt statue AnimationPlayer must stay paused"
+            );
+        }
+
+        // Frame 3: awakening the redrawn statue (`SetCreatureIsStatue(FALSE)`) removes `Statue` and
+        // resumes playback cleanly.
+        set_is_statue(
+            rules::rules_mut(app.world_mut()),
+            &paragon_core::game::NoTables,
+            creature_id,
+            false,
+        );
+        app.update();
+        assert!(
+            app.world().get::<Statue>(drawing_2).is_none(),
+            "awakening statue must remove Statue"
+        );
+        let player = app.world().get::<AnimationPlayer>(drawing_2).unwrap();
+        assert!(
+            player.playing_animations().all(|(_, anim)| !anim.is_paused()),
+            "awakened statue AnimationPlayer must resume"
+        );
+        assert_eq!(
+            rules::rules(app.world()).playing(creature_id),
+            Some(PAUSE_ROW),
+            "statue played its start pause row"
+        );
     }
 }

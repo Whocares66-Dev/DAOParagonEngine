@@ -1,6 +1,6 @@
 //! Draws objects and standalone models that enter a level after load.
 
-use super::{DrawAssets, DrawBatch, ambient_override, object_lighting, prop_light};
+use super::{DrawAssets, DrawBatch, ambient_override, object_lighting, prop_light, walk_grid_light_subset};
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
 use crate::scripting::objects::Drawings;
@@ -13,6 +13,7 @@ use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, S
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::on_model_ready;
@@ -109,6 +110,7 @@ pub fn draw_made(
     gone.clear();
     made.clear();
     let hero = hero.0;
+    let walk_grid = crate::movement::walk::grid_for_area_opt(world.get_resource::<AreaGrids>(), Some(&shown_area));
     let mut consider = |id: u32, entity: Entity, lost_drawing: bool| {
         if id == hero {
             return;
@@ -167,6 +169,9 @@ pub fn draw_made(
         }
         tried.insert(name.to_owned());
         let rotation = made_rotation(creature, o, place, w.placeable(id));
+        let light_subset = (!creature)
+            .then(|| walk_grid.and_then(|g| g.light_subset(place.position.xy())))
+            .flatten();
         made.push(MadeObject {
             id,
             template: o.resref.clone(),
@@ -176,6 +181,7 @@ pub fn draw_made(
             model: model.map(str::to_owned),
             model_ready_due: !creature && model_ready_due(w.placeable(id)),
             rooms: w.placeable(id).map(|p| (p.rooms.room_1, p.rooms.room_2)),
+            light_subset,
             look: creature.then(|| creature_look(install, w, id)).flatten(),
         });
     };
@@ -240,6 +246,7 @@ pub fn draw_made(
             model,
             model_ready_due,
             rooms,
+            light_subset,
             look,
         } in made.drain(..)
         {
@@ -254,7 +261,7 @@ pub fn draw_made(
                     Some(crate::creature::clipset::PAUSE_ROW),
                 );
             } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
-                d.draw_placeable_into(entity, &template, transform, &model, rooms);
+                d.draw_placeable_into(entity, &template, transform, &model, rooms, light_subset);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
                 if model_ready_due {
                     modelled.push(id);
@@ -322,6 +329,7 @@ struct MadeObject {
     /// Whether drawing its model makes the model ready ([`model_ready_due`]).
     model_ready_due: bool,
     rooms: Option<(i32, i32)>,
+    light_subset: Option<usize>,
     look: Option<paragon_assets::Look>,
 }
 
@@ -358,6 +366,8 @@ pub fn draw_models(
     light: Res<AreaLight>,
     look: Res<AreaLook>,
     level_lights: Option<Res<LevelLights>>,
+    area_grids: Option<Res<AreaGrids>>,
+    shown_area: Option<Res<ShownArea>>,
     settings: Option<Res<crate::settings::Settings>>,
     mut assets: DrawAssets,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
@@ -371,9 +381,11 @@ pub fn draw_models(
     let (lamps, probes) = lighting.take();
     let mut loader = assets.loader_with_lights(&install.0, &definitions.0, &defaults, *look, lamps, probes);
     let overridden = ambient_override(settings.as_deref(), &light);
+    let grid = crate::movement::walk::grid_for_area_opt(area_grids.as_deref(), shown_area.as_deref());
     for (entity, drawn) in &added {
         let prop = prop_light(&mut loader, &drawn.model, overridden);
-        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None, prop);
+        let subset = walk_grid_light_subset(grid, drawn.at);
+        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient, None, prop, subset);
         let mut own = Assembly {
             skip_vfx_meshes: true,
             ..Assembly::default()

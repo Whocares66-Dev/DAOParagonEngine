@@ -25,6 +25,34 @@ pub(super) struct MovementShare {
 }
 
 impl ClipSet {
+    /// Records the non-movement root animation tree that owns `node` (`AnimBase::FindTreeNameForClip` 0x00A5E730).
+    pub(crate) fn set_node_tree(&mut self, node: AnimationNodeIndex, tree: impl Into<String>) {
+        let tree = tree.into();
+        if !tree.is_empty() {
+            self.node_trees.insert(node, tree);
+        }
+    }
+
+    /// `AnimBase::FadeInTreeIfSilent` (0x00A5F250, `AnimBase.cpp:1330-1337`): if `node`'s non-movement tree root is
+    /// silent (`<= 0.0`), fade it back to `1.0` over `blend`.
+    pub(crate) fn fade_in_tree_if_silent(&mut self, node: AnimationNodeIndex, blend: Duration) {
+        if let Some(tree) = self.node_trees.get(&node)
+            && let Some(tween) = self.tree_tweens.get_mut(tree)
+            && tween.weight() <= 0.0
+        {
+            tween.set_linear(1.0, blend);
+        }
+    }
+
+    /// Root weight of `node`'s non-movement tree (`1.0` when `node` has no registered non-movement tree or its tree
+    /// root has not yet been faded out: `AnimationTree::CreateInstance` 0x00813510, `AnimationTree.cpp:315-319`).
+    pub(super) fn node_tree_weight(&self, node: AnimationNodeIndex) -> f32 {
+        self.node_trees
+            .get(&node)
+            .and_then(|tree| self.tree_tweens.get(tree))
+            .map_or(1.0, WeightTween::weight)
+    }
+
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`,
     /// 0x00A5F9C0), the sounds released where `AnimBase::SetWeight` (0x00A605E0, core's
     /// [`set_weight`](paragon_core::animation::clip_set::set_weight)) lets them go.
@@ -162,9 +190,10 @@ impl ClipSet {
         }
     }
 
-    /// Whether the movement tree root is fading out toward `DeactivateWhenFaded` (0x00A69DF0).
+    /// Whether the movement tree root or its `Motion` group is fading out toward `DeactivateWhenFaded` (0x00A69DF0)
+    /// or `UpdateNoMotion` `StopMode` (`MovementAnimController.cpp:1104-1110`, 0x00A6BCC0).
     pub(crate) fn is_movement_deactivating(&self) -> bool {
-        self.movement.enabled && self.movement.deactivating
+        self.movement.enabled && (self.movement.deactivating || self.movement.motion_deactivating)
     }
 
     /// Updates hierarchical movement group weights `(walk, run, walk_forward, walk_backward)` and active leaf weights.
@@ -289,13 +318,27 @@ impl ClipSet {
     }
 }
 
-fn tween_target_weight(kinds: &ClipKinds, node: AnimationNodeIndex, weight: f32, has_override_mix: bool) -> f32 {
+/// Played weight of `node` given its own tween `weight` and its non-movement tree root's `tree_weight`
+/// (`ModelAnimationTree::CollectActiveClips` 0x008149D0, `ModelAnimationTree.cpp:582-621`).
+fn tween_target_weight(
+    kinds: &ClipKinds,
+    node: AnimationNodeIndex,
+    weight: f32,
+    tree_weight: f32,
+    has_override_mix: bool,
+) -> f32 {
     match kinds.of(node) {
+        // `CollectActiveClips` (ModelAnimationTree.cpp:582): when a tree's root weight is `<= 0.0`, the entire tree
+        // is skipped so override and additive entries in that tree contribute nothing. When active (`> 0.0`),
+        // `AppendContribution` (:552-558) uses the entry's own weight directly.
+        Sampling::Override if tree_weight <= 0.0 => 0.0,
         Sampling::Override if has_override_mix => weight.max(0.0),
+        Sampling::Additive if tree_weight <= 0.0 => 0.0,
         // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
         sampling @ (Sampling::Override | Sampling::Additive) => layer_weight(sampling, weight),
-        // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
-        Sampling::Normal => normal_weight(weight),
+        // A normal clip's path weight multiplies its own weight by its tree root's weight (:615-621), and a normal
+        // clip of no weight plays at `SILENT_WEIGHT` so its marks are not raised (0x00811D10).
+        Sampling::Normal => normal_weight(path_weight(weight, &[tree_weight])),
     }
 }
 
@@ -468,6 +511,7 @@ pub(super) fn sync_movement_graph(
         if !playing.is_empty() {
             set.stop_clip_group(player, &playing);
         }
+        set.movement_leaves.clear();
         set.movement.leaf_weights.clear();
         set.movement.motion_deactivating = false;
     }
@@ -536,6 +580,11 @@ where
         }
     }
     // The tweens are stepped only while one of them moves, so a set at rest is read and not marked changed.
+    if set.tree_tweens.values().any(|t| *t != WeightTween::at(t.weight())) {
+        for tween in set.tree_tweens.values_mut() {
+            tween.update(dt);
+        }
+    }
     if set.tweens.values().any(|t| *t != WeightTween::at(t.weight())) {
         for tween in set.tweens.values_mut() {
             tween.update(dt);
@@ -553,10 +602,11 @@ where
         if Some(node) == shared_main {
             tree_weight = weight;
         } else {
+            let root_weight = set.node_tree_weight(node);
             set_weight_if_changed(
                 &mut player,
                 node,
-                tween_target_weight(kinds, node, weight, has_override_mix),
+                tween_target_weight(kinds, node, weight, root_weight, has_override_mix),
             );
         }
     }
@@ -686,5 +736,105 @@ mod tests {
         assert_eq!(path_weight(0.0, &[2.0]), 0.0);
         assert_eq!(path_weight(1.0, &[0.0, 4.0]), 0.0);
         assert_eq!(path_weight(1.0, &[-1.0, -1.0]), -1.0);
+    }
+
+    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0, `AnimBase.cpp:1565-1589`) tweens both the clip leaves and the
+    /// old/new non-movement tree roots when switching trees, and `ModelAnimationTree::CollectActiveClips` (0x008149D0,
+    /// `ModelAnimationTree.cpp:582-670`) + `Object::BuildClipLists` (0x0054D4B0, `Object.cpp:4048-4075`) weigh each
+    /// normal clip by `leaf_weight * root_weight`.
+    /// - First play in a tree keeps its root at `1.0` (`AnimationTree::CreateInstance` 0x00813510, `:315-319`).
+    /// - Cross-tree crossfade between previously used trees yields `(1 - t)^2 : t^2` shares.
+    /// - Same-tree crossfade keeps the shared tree root at `1.0`, yielding `(1 - t) : t` shares.
+    /// - Additive and override clips in a tree whose root weight is `0.0` contribute `0.0` (`:582`), and
+    ///   `fade_in_tree_if_silent` (`AnimBase::FadeInTreeIfSilent` 0x00A5F250) fades a silent tree's root back up.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_cross_tree_crossfade_squares_shares_while_same_tree_stays_linear() {
+        use paragon_core::animation::playing::PlayingRows;
+
+        const BLEND: Duration = Duration::from_secs(1);
+        let pause_a = AnimationNodeIndex::new(1);
+        let idle_a = AnimationNodeIndex::new(2);
+        let swing_b = AnimationNodeIndex::new(3);
+        let additive_a = AnimationNodeIndex::new(4);
+        let override_a = AnimationNodeIndex::new(5);
+
+        let mut kinds = ClipKinds::default();
+        kinds.insert(additive_a, Sampling::Additive);
+        kinds.insert(override_a, Sampling::Override);
+
+        let mut set = ClipSet::new();
+        set.set_node_tree(pause_a, "hm_base");
+        set.set_node_tree(idle_a, "hm_base");
+        set.set_node_tree(swing_b, "mh_o_cbt");
+        set.set_node_tree(additive_a, "hm_base");
+        set.set_node_tree(override_a, "hm_base");
+
+        let mut rows = PlayingRows::default();
+        let mut player = AnimationPlayer::default();
+
+        // 1. First play in "hm_base" over a non-zero blend does not fade the tree root from 0.
+        set.play(&mut rows, &mut player, 1, pause_a, BLEND).repeat();
+        advance_weights(&mut set, &mut player, &kinds, 0.25);
+        assert!(
+            (player.animation(pause_a).unwrap().weight() - 0.25).abs() < 1e-5,
+            "first play leaf weight is t * 1.0, not t^2: {}",
+            player.animation(pause_a).unwrap().weight()
+        );
+        advance_weights(&mut set, &mut player, &kinds, 0.75);
+        assert!((player.animation(pause_a).unwrap().weight() - 1.0).abs() < 1e-5);
+
+        // 2. Same-tree crossfade (pause_a -> idle_a, both in "hm_base") stays linear: (1 - t) : t.
+        set.play(&mut rows, &mut player, 2, idle_a, BLEND);
+        advance_weights(&mut set, &mut player, &kinds, 0.25);
+        let w_pause = player.animation(pause_a).unwrap().weight();
+        let w_idle = player.animation(idle_a).unwrap().weight();
+        assert!((w_pause - 0.75).abs() < 1e-5, "same-tree outgoing: {w_pause}");
+        assert!((w_idle - 0.25).abs() < 1e-5, "same-tree incoming: {w_idle}");
+        advance_weights(&mut set, &mut player, &kinds, 0.75);
+
+        // 3. Switch to "mh_o_cbt" and complete the fade so "hm_base" root reaches 0.0 (and "mh_o_cbt" is at 1.0).
+        set.play(&mut rows, &mut player, 107, swing_b, BLEND);
+        advance_weights(&mut set, &mut player, &kinds, 1.0);
+        assert_eq!(set.node_tree_weight(pause_a), 0.0);
+        assert_eq!(set.node_tree_weight(swing_b), 1.0);
+
+        // Additive and override clips in the silent "hm_base" tree contribute 0 while its root weight is 0.
+        set.play_beside(&mut player, additive_a, Duration::ZERO);
+        set.play_beside(&mut player, override_a, Duration::ZERO);
+        advance_weights(&mut set, &mut player, &kinds, 0.0);
+        assert_eq!(player.animation(additive_a).unwrap().weight(), 0.0);
+        assert_eq!(player.animation(override_a).unwrap().weight(), 0.0);
+
+        // 4. Cross-tree crossfade ("mh_o_cbt" -> "hm_base"): both roots and leaves tween, yielding (1 - t)^2 : t^2.
+        set.play(&mut rows, &mut player, 1, pause_a, BLEND).repeat();
+        advance_weights(&mut set, &mut player, &kinds, 0.25);
+        let w_swing = player.animation(swing_b).unwrap().weight();
+        let w_pause = player.animation(pause_a).unwrap().weight();
+        let expected_out = 0.75 * 0.75; // (1 - t)^2 = 0.5625
+        let expected_in = 0.25 * 0.25; // t^2 = 0.0625
+        assert!(
+            (w_swing - expected_out).abs() < 1e-5,
+            "cross-tree outgoing weight must be (1-t)^2={expected_out}, got {w_swing}"
+        );
+        assert!(
+            (w_pause - expected_in).abs() < 1e-5,
+            "cross-tree incoming weight must be t^2={expected_in}, got {w_pause}"
+        );
+        let share_swing = w_swing / (w_swing + w_pause);
+        let share_pause = w_pause / (w_swing + w_pause);
+        assert!((share_swing - 0.9).abs() < 1e-5, "share_swing={share_swing}");
+        assert!((share_pause - 0.1).abs() < 1e-5, "share_pause={share_pause}");
+
+        // Finish fade back to "hm_base", then verify FadeInTreeIfSilent restores a silent tree for an override clip.
+        advance_weights(&mut set, &mut player, &kinds, 0.75);
+        assert_eq!(set.node_tree_weight(swing_b), 0.0);
+        let override_b = AnimationNodeIndex::new(6);
+        kinds.insert(override_b, Sampling::Override);
+        set.set_node_tree(override_b, "mh_o_cbt");
+        set.fade_in_tree_if_silent(override_b, BLEND);
+        set.play_beside(&mut player, override_b, BLEND);
+        advance_weights(&mut set, &mut player, &kinds, 0.5);
+        assert!(set.node_tree_weight(override_b) > 0.0);
+        assert!(player.animation(override_b).unwrap().weight() > 0.0);
     }
 }

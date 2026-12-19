@@ -155,11 +155,21 @@ pub(in crate::scripting) fn saved_animations(
         commands.entity(entity).remove::<SavedAnimation>();
         let row = saved.0;
         let node = if row == crate::creature::clipset::PAUSE_ROW {
+            if let Some((_, _, tree_name)) =
+                crate::scripting::performer::clips::row_file_with_tree(&install.0, *tree, &performer, row)
+            {
+                set.set_node_tree(performer.pause, tree_name);
+            }
             Some(performer.pause)
         } else {
             assets
-                .load_row(&install.0, graph, rest, *tree, &mut performer, row)
-                .map(|(node, _)| node)
+                .load_row_with_tree(&install.0, graph, rest, *tree, &mut performer, row)
+                .map(|(node, _, tree_name)| {
+                    if let Some(tree_name) = tree_name {
+                        set.set_node_tree(node, tree_name);
+                    }
+                    node
+                })
         };
         let Some(node) = node else {
             continue;

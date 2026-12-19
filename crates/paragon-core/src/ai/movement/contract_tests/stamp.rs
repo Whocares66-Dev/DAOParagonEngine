@@ -424,11 +424,13 @@ fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
     assert_eq!(ringed(&g), 0, "lifted in steps to a floor at 0");
 }
 
-/// `Pathfinding::World::StampCreature` (0x00A469C0): when a cell's 2-bit ring counter is already saturated at `3`
-/// (`CellRingCounter < 3` at 0x00A46BF3..0x00A46BFB), a 4th+ overlapping stamp neither modifies the counter nor
-/// records the cell, so lifting it leaves the first 3 creatures' crowd-avoidance rings intact.
+/// `Pathfinding::World::StampCreature` (0x00A469C0, `MapAbstractionSearchEnvironment.cpp:275-286`): its
+/// `CellRingCounter < 3u` guard (0x00A46BF3..0x00A46BFB) calls `Pathfinding::Grid::CellRingCounter` (0x00A49240,
+/// `Grid.cpp:186-196`), which only ever returns `0` or `1`, so every overlapping ring stamp records the cell and calls
+/// `AddRingCounter` (0x00A491A0, saturating at `3`). Lifting 5 overlapping stamps therefore calls `RemoveRingCounter`
+/// (0x00A491F0) for each, stepping `3 -> 2 -> 1 -> 0 -> 0 -> 0`.
 #[test]
-fn lifting_a_fourth_overlapping_stamp_keeps_saturated_ring_counters_intact() {
+fn lifting_saturated_overlapping_ring_stamps_decrements_each_recorded_stamp() {
     for (name, stamp) in [
         ("hard ring", at(5.25, 5.25, 0.0)),
         ("soft footprint", soft(at(5.25, 5.25, 0.0))),
@@ -438,21 +440,10 @@ fn lifting_a_fourth_overlapping_stamp_keeps_saturated_ring_counters_intact() {
             g.place_creature(id, stamp);
         }
         assert_eq!(g.ring_of(10, 11), RING_MOST, "{name}: saturated at 3");
-        // Lifting the 4th and 5th creatures (which never incremented the saturated cell) must leave counter at 3.
-        g.lift_creature(5);
-        g.lift_creature(4);
-        assert_eq!(
-            g.ring_of(10, 11),
-            RING_MOST,
-            "{name}: lifting saturated stamps must not wipe overlapping rings"
-        );
-        // Lifting creatures 3, 2, 1 steps down 2 -> 1 -> 0.
-        g.lift_creature(3);
-        assert_eq!(g.ring_of(10, 11), 2, "{name}");
-        g.lift_creature(2);
-        assert_eq!(g.ring_of(10, 11), 1, "{name}");
-        g.lift_creature(1);
-        assert_eq!(g.ring_of(10, 11), 0, "{name}");
+        for (id, expected) in [(5, 2), (4, 1), (3, 0), (2, 0), (1, 0)] {
+            g.lift_creature(id);
+            assert_eq!(g.ring_of(10, 11), expected, "{name}: after lifting {id}");
+        }
     }
 }
 

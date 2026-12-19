@@ -51,11 +51,18 @@ pub(crate) fn show_played(
         let Ok((mut performer, mut player, mut set, graph, rest, tree)) = b.creatures.get_mut(entity) else {
             continue;
         };
-        let node = b
+        let node = match b
             .assets
-            .load_row(install, graph, rest, *tree, &mut performer, played.row)
-            .map(|c| c.0)
-            .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause));
+            .load_row_with_tree(install, graph, rest, *tree, &mut performer, played.row)
+        {
+            Some((node, _, tree_name)) => {
+                if let Some(tree_name) = tree_name {
+                    set.set_node_tree(node, tree_name);
+                }
+                Some(node)
+            }
+            None => (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause),
+        };
         let (Some(node), Some(rows)) = (node, b.rows.of(entity)) else {
             continue;
         };

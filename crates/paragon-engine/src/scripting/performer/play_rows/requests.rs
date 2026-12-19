@@ -55,14 +55,24 @@ pub(in crate::scripting) fn animation_requests(
         for step in steps {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
-                    let Some((node, _)) = b.assets.load_row(install, graph, rest, *tree, &mut performer, row) else {
+                    let Some((node, _, tree_name)) =
+                        b.assets
+                            .load_row_with_tree(install, graph, rest, *tree, &mut performer, row)
+                    else {
                         continue;
                     };
                     let Some(set) = set.as_deref_mut() else {
                         continue;
                     };
-                    // The blend rate 1: one weight a second.
-                    let playing = set.play_beside(&mut player, node, std::time::Duration::from_secs(1));
+                    if let Some(tree_name) = tree_name {
+                        set.set_node_tree(node, tree_name);
+                    }
+                    // The blend rate 1: one weight a second (`AnimBase::PlayAnimationByName` 0x00A5F860).
+                    let blend = std::time::Duration::from_secs(1);
+                    if performer.kinds.of(node) != paragon_core::animation::clip_set::Sampling::Additive {
+                        set.fade_in_tree_if_silent(node, blend);
+                    }
+                    let playing = set.play_beside(&mut player, node, blend);
                     playing.set_speed(speed);
                     let trees = b.rows.of(entity).map(PlayingRows::trees);
                     let looping = body_animation_loops(&data, trees, row);

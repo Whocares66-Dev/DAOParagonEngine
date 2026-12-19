@@ -254,8 +254,10 @@ pub(crate) fn update_look_at(
         }
         let shots = owner.and_then(|e| objects.shots.get(e).ok());
         hear_look_at(look, &heard, shots, written);
-        let Some(gated_dt) = gated_dt else { continue };
-        let dt = gated_dt.min(0.1);
+        // Pass the full gathered time from `UpdateGate::dt` (`ThrottleUpdate` 0x006A5200 ->
+        // `UpdateLookAt` 0x0069EAF0 applies no 0.1 s clamp, so throttled LOD-2 creatures step
+        // their turn angles and glance countdown by the full >= 0.2 s interval).
+        let Some(dt) = gated_dt else { continue };
         let dead = owner.is_some_and(|e| {
             objects
                 .objects
@@ -419,4 +421,234 @@ pub(crate) struct LookFrame<'w, 's> {
     controlled: Query<'w, 's, Option<&'static Draws>, With<crate::movement::follow::Controlled>>,
     places: Query<'w, 's, &'static Transform, Without<LookAt>>,
     hierarchy: FigureHierarchy<'w, 's>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creature::figure::FigureOf;
+    use crate::creature::model_lod::ModelLods;
+    use crate::creature::update_gate::{ClientAiMaster, gate};
+    use crate::scripting::rules;
+    use crate::scripting::world_pass::{ClientPass, schedule};
+    use paragon_core::animation::look_at::{Globals, Which};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::timer::WorldClock;
+
+    /// Regression (INV48-01): a throttled off-screen LOD-2 creature accumulates `>= 0.2 s` between
+    /// passing updates in `UpdateGate` (`ThrottleUpdate` 0x006A5200 -> `UpdateLookAt` 0x0069EAF0).
+    /// `update_look_at` must advance by the full gathered `dt` without clamping to 0.1 s, both for
+    /// part turn angles (`speed * dt`) and for glance countdown (`(dt * 1000) as i32`).
+    #[test]
+    fn throttled_lod2_look_at_advances_by_full_gathered_dt_without_clamping() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ClientAiMaster>()
+            .add_schedule(schedule(ClientPass))
+            .add_systems(ClientPass, (gate, update_look_at).chain());
+        crate::creature::model_lod::register(&mut app);
+
+        let (npc, hero) = {
+            let mut rules_world = paragon_core::world::World::default();
+            let area = rules_world.add(ObjectType::Area, "a", "a", rules_world.module(), Default::default());
+            let hero = rules_world.hero();
+            rules_world.place_mut(hero).unwrap().area = area;
+            // Place hero at 45° to the right within 5 m glance range.
+            rules_world.place_mut(hero).unwrap().position = paragon_core::math::Vec3::new(2.0, 2.0, 0.0);
+            let npc = rules_world.add(
+                ObjectType::Creature,
+                "guard",
+                "guard",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            );
+            rules_world.model_state_mut(npc).unwrap().shown_automatic = false;
+            rules_world.creature_mut(npc).unwrap().model_levels.level = Some(2);
+            rules_world.look_at(npc).unwrap().set_conversation_target(Some(hero));
+            rules::rules_into(app.world_mut(), rules_world);
+            (npc, hero)
+        };
+
+        // Spawn NPC drawing + off-screen LOD-2 figure (`ViewVisibility::HIDDEN` -> throttled at 0.2 s gap).
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), npc, Transform::IDENTITY);
+        let bone = app.world_mut().spawn((Name::new("head"), Transform::IDENTITY)).id();
+        let mesh = app.world_mut().spawn(ViewVisibility::HIDDEN).id();
+        let figure = app
+            .world_mut()
+            .spawn((
+                FigureOf(drawing),
+                ChildOf(drawing),
+                Transform::IDENTITY,
+                ModelLods::new(vec![(mesh, paragon_core::rendering::model_node::level_bit(2))]),
+                LookAt::for_test(&[bone]),
+            ))
+            .id();
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(
+            app.world().get::<ModelLods>(figure).unwrap().level(),
+            2,
+            "fixture must be at logical LOD 2 (0.2 s throttle gap)"
+        );
+
+        let mut elapsed_ms = 0u64;
+        let mut step_ms = |app: &mut App, ms: u64| {
+            elapsed_ms += ms;
+            app.world_mut()
+                .resource_mut::<WorldClock>()
+                .advance(elapsed_ms as f64 / 1000.0);
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(ms));
+            app.world_mut().run_schedule(ClientPass);
+        };
+
+        // Frame 1: initial listing wake-up frame (16 ms) hears the conversation target and rolls the
+        // initial glance countdown in [1500, 3999] ms.
+        step_ms(&mut app, 16);
+
+        // Snapshot core look-at + RNG state right after the wake-up turn so we can compare exact full-dt
+        // (0.24 s) vs clamped-dt (0.10 s) stepping.
+        let look_before_throttle = app.world().get::<LookAt>(figure).unwrap().look.clone();
+        let rng_after_wake = *app.world().resource::<Randoms>();
+        let yaw_before = look_before_throttle.part(Which::Head).angles().0;
+
+        // Frames 2..4 (3 × 60 ms = 180 ms < 200 ms LOD-2 gap): all three must be throttled.
+        for _ in 0..3 {
+            step_ms(&mut app, 60);
+            assert!(
+                app.world()
+                    .get::<crate::creature::update_gate::UpdateGate>(drawing)
+                    .is_some_and(|g| crate::creature::update_gate::UpdateGate::dt(Some(g), 0.06).is_none()),
+                "LOD-2 creature must remain throttled below 0.2 s"
+            );
+            assert_eq!(
+                app.world()
+                    .get::<LookAt>(figure)
+                    .unwrap()
+                    .look
+                    .part(Which::Head)
+                    .angles()
+                    .0,
+                yaw_before,
+                "throttled frames must not step head angle"
+            );
+        }
+
+        // Frame 5 (4 × 60 ms = 240 ms >= 200 ms): throttle releases with gathered dt = 0.24 s.
+        step_ms(&mut app, 60);
+        let gathered_dt = crate::creature::update_gate::UpdateGate::dt(
+            app.world().get::<crate::creature::update_gate::UpdateGate>(drawing),
+            0.0,
+        )
+        .expect("LOD-2 creature must pass throttle at 0.24 s");
+        assert!(
+            (gathered_dt - 0.24).abs() < 1e-5,
+            "expected gathered dt 0.24 s, got {gathered_dt}"
+        );
+
+        let actual_yaw = app
+            .world()
+            .get::<LookAt>(figure)
+            .unwrap()
+            .look
+            .part(Which::Head)
+            .angles()
+            .0;
+
+        let step_reference = |mut look: paragon_core::animation::looking::LookAt, mut rng: Randoms, dt: f32| {
+            let placement = object_eye_placement(
+                None,
+                paragon_core::math::Vec3::ZERO,
+                paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
+                Some(look.parts()),
+                None,
+            );
+            let forward = look.place_eyes(&placement, false, false);
+            let step = Look {
+                object: Some(npc),
+                dt,
+                eye: placement.position,
+                forward,
+                dead: false,
+                far: false,
+                player: hero,
+                track: None,
+                cut_steps: &[],
+            };
+            let hero_eyes = paragon_core::math::Vec3::new(2.0, 2.0, 0.0);
+            update_look_at_frame(&mut look, &step, &mut rng, |slots| {
+                [None, slots[0].map(|_| hero_eyes), None, slots[2].map(|_| hero_eyes)]
+            });
+            (look, rng)
+        };
+
+        let (ref_full, ref_rng_after_one) = step_reference(look_before_throttle.clone(), rng_after_wake, gathered_dt);
+        let (ref_clamped, _) = step_reference(look_before_throttle, rng_after_wake, 0.1);
+        let full_yaw = ref_full.part(Which::Head).angles().0;
+        let clamped_yaw = ref_clamped.part(Which::Head).angles().0;
+
+        // 1. Part angle step: matches full `speed * 0.24`, strictly larger than clamped `speed * 0.10`.
+        assert!(
+            (actual_yaw - full_yaw).abs() < 1e-5,
+            "head yaw must match unclamped 0.24 s step: got {actual_yaw}, expected {full_yaw} (clamped={clamped_yaw})"
+        );
+        assert!(
+            actual_yaw.abs() > clamped_yaw.abs() * 1.5,
+            "head yaw must advance by full >= 0.2 s step instead of 0.1 s clamp: actual={actual_yaw}, clamped={clamped_yaw}"
+        );
+
+        // 2. Glance countdown: replay the exact initial countdown drawn on Frame 1 (`Globals::shipped()`),
+        //    then run throttled 0.24 s cycles until `glance.next` expires and rolls the next glance RNG.
+        //    With the old 0.1 s clamp (100 ms per passing frame instead of 240 ms), the roll would not fire
+        //    on this cycle.
+        let mut initial_rng = Randoms::default();
+        let globals = Globals::shipped();
+        let _first_roll = initial_rng.random_below(100);
+        let (least, most) = (globals.min_time as i32, globals.max_time as i32);
+        let initial_countdown = initial_rng.random_below((most - least).max(0) as u32) as i32 + least;
+        // Frame 5 already subtracted `step_countdown_ms` once; compute how many additional passing cycles reach <= 0,
+        // plus one more passing cycle to trigger the roll (`if self.next >= 1 { self.next -= ms; return; }`).
+        let step_countdown_ms = paragon_core::ai::ai_slice::ms_of(gathered_dt) as i32;
+        assert_eq!(step_countdown_ms, 240);
+        let mut remaining = initial_countdown - step_countdown_ms;
+        let mut extra_passing_cycles = 0usize;
+        while remaining >= 1 {
+            remaining -= step_countdown_ms;
+            extra_passing_cycles += 1;
+        }
+        // Verify that under a 0.1 s clamp (`100 ms` per passing cycle), `initial_countdown` would STILL be
+        // strictly positive after `(1 + extra_passing_cycles)` passing cycles, so the test unambiguously
+        // discriminates unclamped vs clamped glance cadence.
+        assert!(
+            initial_countdown - ((1 + extra_passing_cycles) as i32) * 100 >= 1,
+            "initial countdown {initial_countdown} ms must exceed clamped budget over {} cycles",
+            1 + extra_passing_cycles
+        );
+        assert_eq!(
+            *app.world().resource::<Randoms>(),
+            ref_rng_after_one,
+            "no glance RNG roll yet after first 240 ms countdown decrement"
+        );
+
+        // Run the countdown cycles up to expiration (no RNG roll yet), then one more passing cycle that rolls.
+        for _ in 0..extra_passing_cycles {
+            for _ in 0..4 {
+                step_ms(&mut app, 60);
+            }
+        }
+        let rng_before_roll = *app.world().resource::<Randoms>();
+        assert_eq!(
+            rng_before_roll, ref_rng_after_one,
+            "glance countdown reaches <= 0 on the final decrement cycle without rolling early"
+        );
+
+        for _ in 0..4 {
+            step_ms(&mut app, 60);
+        }
+        let rng_after_roll = *app.world().resource::<Randoms>();
+        assert_ne!(
+            rng_after_roll, rng_before_roll,
+            "next passing cycle after full 240 ms decrements must trigger the glance RNG roll"
+        );
+    }
 }

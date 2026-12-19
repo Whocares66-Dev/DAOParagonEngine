@@ -120,12 +120,12 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
         }
     }
 
-    /// Its flight sound stopped and its impact heard on what it ended on (`Arrive` 0x007E90B0 at 0x007E9147); a
-    /// creature's projectile is left where it stopped, or stuck in what it ended on, for its drawing
-    /// (render/arrows.rs).
+    /// Its flight sound stopped and its impact heard on what it ended on (`CProjectile::Arrive` 0x007E90B0 at
+    /// 0x007E9147); every projectile (creature, placeable, or script) is left where it stopped or stuck in what it
+    /// ended on (`CProjectile::StickInTarget` 0x007E79D0), for its drawing (`render/arrows`).
     fn ended(
         &mut self,
-        world: &World,
+        _world: &World,
         id: u32,
         p: &paragon_core::game::effects::projectiles::Projectile,
         arrival: Option<paragon_core::game::effects::projectiles::Arrived>,
@@ -138,12 +138,6 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
             }
             hit.stick.then_some(object)
         });
-        if !world
-            .get(p.owner)
-            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-        {
-            return;
-        }
         let heading = Some(p.flying.heading().glam())
             .filter(|h| *h != Vec3::ZERO)
             .unwrap_or(Vec3::Y);
@@ -161,5 +155,77 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
                 hook: if p.hook == 0 { 1 } else { p.hook },
             },
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::arrows::ArrowPhase;
+    use paragon_core::game::effects::projectiles::{Arrived, Projectile, ProjectileArrival, ProjectileHost};
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// `CProjectile::Arrive` (0x007E90B0) calls `StickInTarget` (0x007E79D0) regardless of whether the caster is a
+    /// creature, a placeable, or invalid (script shot), so `ProjectileFrame::ended` emits `ArrowPhase::Arrived` for
+    /// every projectile.
+    #[test]
+    fn ended_emits_arrived_for_placeable_and_ownerless_projectiles() {
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-ended-projectiles"), None, None).unwrap();
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "", "", world.module(), CoreVec3::ZERO);
+        let ballista = world.add(ObjectType::Placeable, "ballista", "", area, CoreVec3::ZERO);
+        let victim = world.add(ObjectType::Creature, "victim", "", area, CoreVec3::ZERO);
+        let mut output = ProjectileOutput::default();
+        let mut ecs = bevy::ecs::world::World::new();
+        let mut state = bevy::ecs::system::SystemState::<crate::input::controls::CreatureShapes>::new(&mut ecs);
+        let shapes = state.get(&ecs).expect("CreatureShapes").held();
+        let mut frame = ProjectileFrame {
+            ground: None,
+            shapes: &shapes,
+            install: &install,
+            output: &mut output,
+        };
+        for (id, owner) in [(101, ballista), (102, OBJECT_INVALID)] {
+            let p = Projectile {
+                owner,
+                kind: 7,
+                hook: 3,
+                ..Projectile::default()
+            };
+            frame.ended(
+                &world,
+                id,
+                &p,
+                Some(Arrived {
+                    on: Some((
+                        victim,
+                        ProjectileArrival {
+                            stick: true,
+                            impact_sound: None,
+                        },
+                    )),
+                    at: CoreVec3::new(1.0, 2.0, 3.0),
+                }),
+            );
+        }
+        assert_eq!(output.arrived.len(), 2);
+        assert_eq!((output.arrived[0].shooter, output.arrived[0].key), (ballista, 101));
+        assert_eq!(
+            (output.arrived[1].shooter, output.arrived[1].key),
+            (OBJECT_INVALID, 102)
+        );
+        for ev in &output.arrived {
+            assert!(matches!(
+                ev.phase,
+                ArrowPhase::Arrived {
+                    target: Some(t),
+                    hook: 3,
+                    ..
+                } if t == victim
+            ));
+        }
     }
 }

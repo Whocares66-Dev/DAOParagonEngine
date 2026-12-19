@@ -86,8 +86,11 @@ fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, 
     } else {
         (ANIM_MODAL_EXIT, TREE_KIND_OFF, 0)
     };
-    // Blend in: the block's int 7 is 0 (0x0071DC74), which the constructor reads as TRUE.
-    let ints = animation::command_ints(row, kind);
+    // `Engine_SetModalAbilityGUI` (0x0071DA90, `CCCreatureStats.cpp:1731,1748`) and `SwitchModalAbilityOff`
+    // (0x006B9970, `CCCreature.cpp:10481`) set `CommandParameterBlock::playFlag = 1`, which `QueuePlayAnimation`
+    // (0x0073D150, `CCObjectCommandQueue.cpp:411`) stores in data int 7 (`BLOCK_BLEND_FOLLOW_ON`, 3.0 fade at
+    // `CSSubActionHandler::PlayAnimation` 0x007A456B).
+    let ints = animation::block_ints(row, kind, animation::BLOCK_BLEND_FOLLOW_ON);
     let command = crate::game::commands::CommandData {
         kind: crate::game::commands::PLAY_ANIMATION,
         ints,

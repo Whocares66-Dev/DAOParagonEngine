@@ -5,7 +5,7 @@ use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 
-use super::assemble::morph_file;
+use super::assemble::{morph_file, resolve_item_model};
 use super::morph::{COMPOSED_MORPH_STEM, compose_morph_name};
 use super::*;
 
@@ -552,4 +552,182 @@ fn a_creature_with_nothing_equipped_is_drawn_in_nothing() {
         saved_look(&install, ALISTAIR, &saved(None)).is_none(),
         "a save with no equipment list leaves him to his template"
     );
+}
+
+/// Builds a synthetic `G2DA` `V0.2` table from column specs `(name, type_code)` (`0` = string, `1` = int) and rows.
+fn synthetic_gda(columns: &[(&str, u8)], rows: &[Vec<(&str, i32)>]) -> Vec<u8> {
+    use paragon_formats::gda;
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec as Field, Writer};
+
+    let mut w = Writer::new("G2DA", "V0.2");
+    let col = w.add_template(
+        "colm",
+        &[Field::scalar(10001, Type::U32), Field::scalar(10999, Type::U8)],
+    );
+    let row_fields: Vec<Field> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, kind))| {
+            let label = 10005 + u32::try_from(i).expect("col index");
+            Field::scalar(label, if kind == 0 { Type::String } else { Type::S32 })
+        })
+        .collect();
+    let row = w.add_template("rows", &row_fields);
+    let root = w.root(
+        "gtop",
+        &[Field::of_struct(10002, col, LIST), Field::of_struct(10003, row, LIST)],
+    );
+    for (at, &(name, kind)) in w.structs(root, 10002, columns.len()).into_iter().zip(columns) {
+        w.u32(at, 10001, gda::hash(name));
+        w.u8(at, 10999, kind);
+    }
+    for (at, cells) in w.structs(root, 10003, rows.len()).into_iter().zip(rows) {
+        for (i, (&(_, kind), &(text, int))) in columns.iter().zip(cells).enumerate() {
+            let label = 10005 + u32::try_from(i).expect("col index");
+            if kind == 0 {
+                w.string(at, label, text);
+            } else {
+                w.i32(at, label, int);
+            }
+        }
+    }
+    w.save()
+}
+
+/// `CCItem::LoadModel` (`0x007539B0`): when an equipped item's variation model is missing or fails to resolve in the
+/// install index, character assembly falls back to `bitm_base.DefaultModel` (`0xE7779C8C`).
+#[test]
+fn item_model_falls_back_to_bitm_base_default_model_when_missing() {
+    let root = std::env::temp_dir().join(format!("paragon-default-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let install = Index::build(&root, None, None).unwrap();
+    install.add_virtual_file("test", "w_lsw_real_0.mmh", Vec::new());
+    install.add_virtual_file("test", "w_lsw_fallback_0.mmh", Vec::new());
+
+    install.add_virtual_file(
+        "test",
+        "m2da_base.gda",
+        synthetic_gda(
+            &[("ID", 1), ("Worksheet", 0)],
+            &[
+                vec![("", 2), ("apr_base", 0)],
+                vec![("", 6), ("bitm_base", 0)],
+                vec![("", 30), ("weapon_longsword_variation", 0)],
+                vec![("", 91), ("weaponparts", 0)],
+                vec![("", 92), ("gender", 0)],
+            ],
+        ),
+    );
+    install.add_virtual_file(
+        "test",
+        "apr_base.gda",
+        synthetic_gda(
+            &[("ID", 1), ("ModelType", 0), ("ModelName", 0)],
+            &[vec![("", 1), ("S", 0), ("c_dummy", 0)]],
+        ),
+    );
+    install.add_virtual_file(
+        "test",
+        "gender.gda",
+        synthetic_gda(&[("ID", 1), ("Gender", 0)], &[vec![("", 1), ("m", 0)]]),
+    );
+    install.add_virtual_file(
+        "test",
+        "weaponparts.gda",
+        synthetic_gda(
+            &[("ID", 1), ("AttachNode", 0), ("WeaponOffset", 1)],
+            &[
+                vec![("", 1), ("Prop10", 0), ("", 0)],
+                vec![("", 2), ("Prop01", 0), ("", 0)],
+            ],
+        ),
+    );
+    install.add_virtual_file(
+        "test",
+        "bitm_base.gda",
+        synthetic_gda(
+            &[
+                ("ID", 1),
+                ("Variation_Worksheet", 1),
+                ("WearR", 1),
+                ("WieldR", 1),
+                ("DefaultModel", 0),
+            ],
+            &[
+                vec![("", 2), ("", 30), ("", 1), ("", 2), ("w_lsw_fallback", 0)],
+                vec![("", 3), ("", 30), ("", 1), ("", 2), ("", 0)],
+            ],
+        ),
+    );
+    install.add_virtual_file(
+        "test",
+        "weapon_longsword_variation.gda",
+        synthetic_gda(
+            &[("ID", 1), ("ModelType", 0), ("ModelSubType", 0), ("ModelVariation", 0)],
+            &[
+                vec![("", 1), ("lsw", 0), ("real", 0), ("", 0)],
+                vec![("", 2), ("lsw", 0), ("missing", 0), ("", 0)],
+            ],
+        ),
+    );
+
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    // Direct helper checks.
+    assert_eq!(
+        resolve_item_model(&install, &data, "w_lsw_real", Some(2)).as_deref(),
+        Some("w_lsw_real_0")
+    );
+    assert_eq!(
+        resolve_item_model(&install, &data, "w_lsw_missing", Some(2)).as_deref(),
+        Some("w_lsw_fallback_0")
+    );
+    assert_eq!(
+        resolve_item_model(&install, &data, "", Some(2)).as_deref(),
+        Some("w_lsw_fallback_0")
+    );
+    assert_eq!(resolve_item_model(&install, &data, "w_lsw_missing", Some(3)), None);
+
+    let make_look = |base_item, variation| paragon_assets::Look {
+        appearance: 1,
+        gender: 1,
+        head_morph: String::new(),
+        player_form: false,
+        hair_color: 0,
+        skin_tint: 0,
+        eyes_color: 0,
+        body_tint: 0,
+        body_tint_mask: 0,
+        tattoo_tint: 0,
+        tattoo: 0,
+        head_rows: [0xFF; 6],
+        equipment: vec![LookItem {
+            base_item,
+            variation,
+            ..LookItem::of_template(0, "")
+        }],
+    };
+
+    // Case 1: variation model resolves -> keeps variation model, ignores DefaultModel.
+    let real = assemble_look(&install, &make_look(2, 1), None).expect("real weapon");
+    assert_eq!(real.weapons.len(), 1);
+    assert_eq!(real.weapons[0].model, "w_lsw_real_0");
+
+    // Case 2: variation model names a missing .mmh -> falls back to bitm_base.DefaultModel.
+    let missing_mmh = assemble_look(&install, &make_look(2, 2), None).expect("missing mmh fallback");
+    assert_eq!(missing_mmh.weapons.len(), 1);
+    assert_eq!(missing_mmh.weapons[0].model, "w_lsw_fallback_0");
+    assert_eq!(missing_mmh.weapons[0].sheathed, "prop10");
+    assert_eq!(missing_mmh.weapons[0].drawn, "prop01");
+
+    // Case 3: variation row absent (empty variation model name) -> falls back to bitm_base.DefaultModel.
+    let missing_var = assemble_look(&install, &make_look(2, 99), None).expect("missing variation fallback");
+    assert_eq!(missing_var.weapons.len(), 1);
+    assert_eq!(missing_var.weapons[0].model, "w_lsw_fallback_0");
+    assert_eq!(missing_var.weapons[0].sheathed, "prop10");
+    assert_eq!(missing_var.weapons[0].drawn, "prop01");
+
+    // Case 4: base item with empty DefaultModel -> no weapon model emitted.
+    let no_default = assemble_look(&install, &make_look(3, 2), None).expect("no default");
+    assert!(no_default.weapons.is_empty());
 }

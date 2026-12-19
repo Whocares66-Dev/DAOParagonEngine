@@ -154,11 +154,8 @@ pub fn spawn_character(
         let lighting = match &level_lights {
             Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
             None => ObjectLighting {
-                lamps: Vec::new(),
-                figure_roles: Vec::new(),
                 ambient: area.ambient,
-                probe: None,
-                owner_prop: false,
+                ..default()
             },
         };
         let built = spawn_creature(

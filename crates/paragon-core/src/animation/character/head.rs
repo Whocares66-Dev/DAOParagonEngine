@@ -1,3 +1,6 @@
+use super::tint::{
+    TINT_BLUE_DIFFUSE, TINT_BLUE_SPECULAR, TINT_DIFFUSE_OPACITY, TINT_GREEN_DIFFUSE, TINT_GREEN_SPECULAR,
+};
 use super::{MODEL_KIND_H, MODEL_KIND_P, MODEL_KIND_S, MODEL_KIND_W};
 use super::{TINT_BLOCK_DEFAULT, TintColours, copy_other_colors, copy_skin_color};
 
@@ -149,6 +152,55 @@ pub fn setup_head_parts(
     setup
 }
 
+/// `CCCreature::ApplyHeadMorph` (0x006BD700): the tint blocks a head morph writes onto the head parts' mesh nodes
+/// (`AnimBase::AddModelByName` 0x00A5D070 -> `AnimBase::SetTintMaskColors` 0x00A604A0), in call order.
+///
+/// Twelve blocks start from `TintBlock::TintBlock` (0x00748280, [`TINT_BLOCK_DEFAULT`]: zero opacities, white colours)
+/// and each slot whose morph entry names a readable `.tnt` file (`CAppearance::LoadTint` 0x00749600) loads `files[i]`:
+/// - `CAppearance::CopySkinColor` (0x007488F0, [`copy_skin_color`]) copies block 0's skin (opacity alphas and alpha
+///   channel diffuse/specular) into blocks 1, 2 and 3;
+/// - block 1 takes block 4's green channel (`diffuseG`, `specularG`, `diffuseOpacity.y`, eye shadow) and block 5's
+///   blue channel (`diffuseB`, `specularB`, `diffuseOpacity.z`, blush);
+/// - if the morph's `FaceM1` node holds a `Vector4Array` `mml_vTintMaskColours` (`Morph::NodeInfo::FindVector4ArrayParameter`
+///   0x00569090), `face_opacity` (`values[0].xyz`) overwrites `blocks[1].diffuseOpacity.xyz` while keeping the copied
+///   skin opacity in `w`;
+/// - the six `AddModelByName` calls run in vanilla's order: `FaceM1` (block 1), `EyesM1` (block 2), `HairM1`, `BeardM1`,
+///   and `LashesM1` (block 3), then `NeckM1` (block 0).
+///
+/// The other calls inside 0x006BD700 are carried by their own helpers: tattoo channels 6..=9 (`ApplyTattooTintParameters`
+/// 0x006AB170, [`super::apply_tattoo_tint_parameters`]), facial hair slots 10..=11 (`ApplyFacialHairColor` 0x006A0FA0,
+/// [`super::apply_facial_hair_color`]), and neck-to-body skin propagation (`CCCreature::CopyNeckTintToBody` 0x006B7400,
+/// [`super::takes_morph_skin`]).
+pub fn apply_head_morph(
+    files: [Option<TintColours>; 12],
+    face_opacity: Option<[f32; 3]>,
+) -> Vec<(&'static str, TintColours)> {
+    let mut blocks = files.map(|file| file.unwrap_or(TINT_BLOCK_DEFAULT));
+    let skin = blocks[0];
+    for slot in [1, 2, 3] {
+        copy_skin_color(&mut blocks[slot], &skin);
+    }
+    blocks[1][TINT_GREEN_DIFFUSE] = blocks[4][TINT_GREEN_DIFFUSE];
+    blocks[1][TINT_GREEN_SPECULAR] = blocks[4][TINT_GREEN_SPECULAR];
+    blocks[1][TINT_DIFFUSE_OPACITY][1] = blocks[4][TINT_DIFFUSE_OPACITY][1];
+    blocks[1][TINT_BLUE_DIFFUSE] = blocks[5][TINT_BLUE_DIFFUSE];
+    blocks[1][TINT_BLUE_SPECULAR] = blocks[5][TINT_BLUE_SPECULAR];
+    blocks[1][TINT_DIFFUSE_OPACITY][2] = blocks[5][TINT_DIFFUSE_OPACITY][2];
+    if let Some([r, g, b]) = face_opacity {
+        blocks[1][TINT_DIFFUSE_OPACITY][0] = r;
+        blocks[1][TINT_DIFFUSE_OPACITY][1] = g;
+        blocks[1][TINT_DIFFUSE_OPACITY][2] = b;
+    }
+    vec![
+        (HEAD_PART_NAMES[HEAD_PART_FACE], blocks[1]),
+        (HEAD_PART_NAMES[HEAD_PART_EYES], blocks[2]),
+        (HEAD_PART_NAMES[HEAD_PARTS_OF_HAIR[0]], blocks[3]),
+        (HEAD_PART_NAMES[HEAD_PARTS_OF_HAIR[1]], blocks[3]),
+        (HEAD_PART_NAMES[HEAD_PARTS_OF_HAIR[2]], blocks[3]),
+        (HEAD_PART_NAMES[NECK_PART], blocks[0]),
+    ]
+}
+
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation stump, its texture a gore
 /// cap and a bloodied band) is loaded with every humanoid head, and the engine hides its NeckM1..NeckM9 nodes after
 /// each head build (0x006A6B90: flag 0x400 on each head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D
@@ -218,4 +270,101 @@ pub fn on_decapitate_event(
     c.decapitated = true;
     update_head_part_visibility(c.decapitated, set);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::character::TINT_BLOCK_DEFAULT_COLOUR;
+
+    fn distinct_block(base: f32) -> TintColours {
+        std::array::from_fn(|i| {
+            let v = base + i as f32;
+            [v, v + 0.25, v + 0.5, v + 0.75]
+        })
+    }
+
+    /// `CCCreature::ApplyHeadMorph` (0x006BD700): an empty blush slot (slot 5) keeps `TintBlock::TintBlock`'s
+    /// (0x00748280) default white `(1, 1, 1, 1)` on the blue channel while `FaceM1`'s `mml_vTintMaskColours[0].xyz`
+    /// supplies the blue opacity (e.g. Rica Brosca `df_bdc210cr_rica`: empty blush slot + blue opacity 0.31),
+    /// preserving block 0's skin opacity in `diffuseOpacity.w`.
+    #[test]
+    fn apply_head_morph_empty_blush_slot_keeps_white_with_face_opacity() {
+        let mut files = [None; 12];
+        let mut skin = TINT_BLOCK_DEFAULT;
+        skin[0] = [0.0, 0.0, 0.0, 0.95];
+        skin[1] = [0.0, 0.0, 0.0, 0.85];
+        skin[8] = [0.82, 0.68, 0.58, 1.0];
+        skin[9] = [0.30, 0.24, 0.20, 1.0];
+        files[0] = Some(skin);
+
+        let result = apply_head_morph(files, Some([0.4, 0.2, 0.31]));
+        let (node, face) = result[0];
+        assert_eq!(node, "FaceM1");
+        assert_eq!(face[0], [0.4, 0.2, 0.31, 0.95]);
+        assert_eq!(face[1][3], 0.85);
+        assert_eq!(face[6], TINT_BLOCK_DEFAULT_COLOUR);
+        assert_eq!(face[7], TINT_BLOCK_DEFAULT_COLOUR);
+        assert_eq!(face[8], skin[8]);
+        assert_eq!(face[9], skin[9]);
+    }
+
+    /// `CCCreature::ApplyHeadMorph` (0x006BD700): copies skin from block 0 into blocks 1, 2 and 3, copies eye shadow
+    /// (slot 4 green) and blush (slot 5 blue) into block 1, preserves slot opacities when `face_opacity` is `None`,
+    /// and emits the six head parts in vanilla's `AddModelByName` (0x00A5D070) call order.
+    #[test]
+    fn apply_head_morph_copies_skin_and_makeup_channels_in_vanilla_order() {
+        let mut files = [None; 12];
+        for (i, slot) in files.iter_mut().enumerate().take(6) {
+            *slot = Some(distinct_block((i as f32 + 1.0) * 100.0));
+        }
+
+        let without_face_opacity = apply_head_morph(files, None);
+        let names: Vec<&str> = without_face_opacity.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["FaceM1", "EyesM1", "HairM1", "BeardM1", "LashesM1", "NeckM1"]);
+
+        let skin = files[0].unwrap();
+        let lip = files[1].unwrap();
+        let eyes = files[2].unwrap();
+        let hair = files[3].unwrap();
+        let shadow = files[4].unwrap();
+        let blush = files[5].unwrap();
+
+        let face = without_face_opacity[0].1;
+        // Red (lip) stays from slot 1; green from slot 4; blue from slot 5; alpha (skin) from slot 0.
+        assert_eq!(face[0], [lip[0][0], shadow[0][1], blush[0][2], skin[0][3]]);
+        assert_eq!(face[1], [lip[1][0], lip[1][1], lip[1][2], skin[1][3]]);
+        assert_eq!(face[2], lip[2]);
+        assert_eq!(face[3], lip[3]);
+        assert_eq!(face[4], shadow[4]);
+        assert_eq!(face[5], shadow[5]);
+        assert_eq!(face[6], blush[6]);
+        assert_eq!(face[7], blush[7]);
+        assert_eq!(face[8], skin[8]);
+        assert_eq!(face[9], skin[9]);
+
+        // Eyes (block 2) and Hair/Beard/Lashes (block 3) receive skin from block 0 without mutating other channels.
+        let eyes_out = without_face_opacity[1].1;
+        assert_eq!(eyes_out[0], [eyes[0][0], eyes[0][1], eyes[0][2], skin[0][3]]);
+        assert_eq!(eyes_out[1], [eyes[1][0], eyes[1][1], eyes[1][2], skin[1][3]]);
+        assert_eq!(eyes_out[2..8], eyes[2..8]);
+        assert_eq!(eyes_out[8], skin[8]);
+        assert_eq!(eyes_out[9], skin[9]);
+
+        let hair_out = without_face_opacity[2].1;
+        assert_eq!(hair_out[0], [hair[0][0], hair[0][1], hair[0][2], skin[0][3]]);
+        assert_eq!(hair_out[1], [hair[1][0], hair[1][1], hair[1][2], skin[1][3]]);
+        assert_eq!(hair_out[2..8], hair[2..8]);
+        assert_eq!(hair_out[8], skin[8]);
+        assert_eq!(hair_out[9], skin[9]);
+        assert_eq!(without_face_opacity[3].1, hair_out);
+        assert_eq!(without_face_opacity[4].1, hair_out);
+        assert_eq!(without_face_opacity[5].1, skin);
+
+        // When `face_opacity` is present, it overrides `diffuseOpacity.xyz` on FaceM1 only, preserving `w`.
+        let with_face_opacity = apply_head_morph(files, Some([0.11, 0.22, 0.33]));
+        assert_eq!(with_face_opacity[0].1[0], [0.11, 0.22, 0.33, skin[0][3]]);
+        assert_eq!(with_face_opacity[0].1[1..], face[1..]);
+        assert_eq!(with_face_opacity[1..], without_face_opacity[1..]);
+    }
 }

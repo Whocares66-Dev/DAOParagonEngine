@@ -52,6 +52,9 @@ fn play_overlay(
     if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), force, weighted) {
         return false;
     }
+    if performer.kinds.of(node) != paragon_core::animation::clip_set::Sampling::Additive {
+        set.fade_in_tree_if_silent(node, std::time::Duration::from_secs_f32(1.0 / blend));
+    }
     set.play_overlay(player, node, row, blend);
     true
 }
@@ -127,8 +130,10 @@ pub(in crate::scripting) fn additive_animations(
         };
         if !performer.clips.contains_key(&row)
             && let (Some(graph), Some(rest), Some(tree)) = (graph, rest, tree)
+            && let Some((node, _, Some(tree_name))) =
+                assets.load_row_with_tree(install, graph, rest, *tree, &mut performer, row)
         {
-            assets.load_row(install, graph, rest, *tree, &mut performer, row);
+            set.set_node_tree(node, tree_name);
         }
         if play_overlay(
             &performer,

@@ -815,9 +815,9 @@ pub(crate) fn placeable_shapes(
 ///
 /// Only the shapes of a prop the scene has are written, as the exe's call writes the mask of a physics object that is
 /// there: a placeable new to the area, one gone from it and a placeable's place are [`placeable_shapes`]'s, after the
-/// pass. Left: a state changed inside the world pass reaches the scene after it, so a creature whose turn comes later
-/// in that same pass still meets the scene of before, where the exe's meets the new mask at once.
-pub(super) fn placeable_blocking(
+/// pass. Also scheduled ahead of `carry_out` in `CreatureStep` so a door state changed earlier in the same world pass
+/// updates its PhysX blocking mask before subsequent creatures step.
+pub(crate) fn placeable_blocking(
     changed: Query<PlaceableRow<'static>, PlaceableChangeFilter>,
     install: Option<Res<crate::world::level::Install>>,
     ground: Option<Res<Ground>>,

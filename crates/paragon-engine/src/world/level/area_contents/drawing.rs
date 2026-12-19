@@ -1,14 +1,17 @@
 //! Draw the shown area and attach its rules objects after they are created.
 
+use crate::movement::walk::LevelGrid;
 use crate::save::savegame::SavedObject;
 use crate::world::area::Area;
+use crate::world::level::ShownArea;
 use crate::world::level::creature_spawn::Creature;
-use crate::world::level::drawing::{DrawBatch, Drawing};
+use crate::world::level::drawing::{DrawBatch, Drawing, walk_grid_light_subset};
 use crate::world::level::prepared::ModelChunkFlags;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
@@ -150,11 +153,18 @@ pub(super) fn draw(
     ),
     install: Res<super::Install>,
     params: AreaDraw,
+    level_grid: Option<Res<LevelGrid>>,
+    area_grids: Option<Res<AreaGrids>>,
+    shown_area: Option<Res<ShownArea>>,
     table: Res<Objects>,
     objects: Query<&Object>,
 ) -> AreaDrawn {
+    let grid = level_grid
+        .as_deref()
+        .and_then(|g| g.0.as_ref())
+        .or_else(|| crate::movement::walk::grid_for_area_opt(area_grids.as_deref(), shown_area.as_deref()));
     pen.turn(params, &install.0, false, |d| {
-        draw_area(d, area, models, looks, |id| {
+        draw_area(d, area, models, looks, grid, |id| {
             table.entity(id).is_some_and(|entity| objects.get(entity).is_ok())
         })
     })
@@ -176,6 +186,7 @@ fn draw_area(
     area: &Area,
     models: &[Option<String>],
     creature_looks: &[Option<paragon_assets::Look>],
+    walk_grid: Option<&WalkGrid>,
     object_exists: impl Fn(u32) -> bool,
 ) -> AreaDrawn {
     d.loader.wait_prepared_models();
@@ -184,7 +195,8 @@ fn draw_area(
     for (placed, model) in area.placeables.iter().zip(models) {
         placeables.push(match model {
             Some(model) => {
-                let (entity, count) = d.draw_placeable_as(placed, model);
+                let subset = walk_grid_light_subset(walk_grid, placed.at);
+                let (entity, count) = d.draw_placeable_as(placed, model, subset);
                 drawn += count;
                 Some(entity)
             }

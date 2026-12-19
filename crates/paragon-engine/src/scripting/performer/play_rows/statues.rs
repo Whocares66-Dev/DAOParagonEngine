@@ -52,9 +52,16 @@ pub(in crate::scripting) fn statues(
     }
 }
 
-/// A statue's clips, its replay among them, paused (slot 0x4C at 0x0069F4C9), after the replay's play. Uses `Changed<Statue>` so a repeated `SetIsStatue(true)` also re-freezes its replay.
-pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlayer, Changed<Statue>>) {
+/// A statue's clips, its replay or newly started rows among them, paused (slot 0x4C at 0x0069F4C9), after playback.
+/// Inspects every `Statue` outside cutscenes and only mutates players with an unpaused clip so already-frozen statues
+/// incur no spurious change detection while freshly started rows (`saved_animations`, `start_rows`, `show_played`, or
+/// repeated `SetIsStatue(true)`) are always paused.
+pub(in crate::scripting) fn freeze_statues(
+    mut statues: Query<&mut AnimationPlayer, (With<Statue>, Without<crate::conversation::cutscene::Acting>)>,
+) {
     for mut player in &mut statues {
-        player.pause_all();
+        if player.as_ref().playing_animations().any(|(_, anim)| !anim.is_paused()) {
+            player.pause_all();
+        }
     }
 }

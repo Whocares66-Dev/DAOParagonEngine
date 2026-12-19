@@ -76,11 +76,11 @@ pub(super) fn region_event(world: &World, region: u32, enter: bool, creature: u3
     ))
 }
 
-/// The event queued through `AIMaster::AddEventDeltaTime(0, 0, creature, region, 10, event)` (bNow 0, the scan's and
-/// the creature side's).
+/// The event queued through `AIMaster::AddEventDeltaTime(0, 0, creature, region, 10, event)`
+/// (`CCObject::RaiseEnterOrExitEvent` 0x00698850, `CCObject.cpp:2282`; bNow 0, the scan's and the creature side's).
 pub(super) fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32) {
     if let Some(event) = region_event(world, region, enter, creature) {
-        world.add_event_now(region, event);
+        world.add_event_now_by(creature, region, event);
     }
 }
 
@@ -373,6 +373,47 @@ fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
         });
         if !same {
             update_regions(world, creature, &mut scratch.membership);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AoeData, ENTER, EXIT, queue_region_event};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::world::state::object::ObjectType;
+
+    /// `CCObject::RaiseEnterOrExitEvent` (0x00698850, `CCObject.cpp:2282`) queues `EVENT_TYPE_ENTER` and
+    /// `EVENT_TYPE_EXIT` with `AddEventDeltaTime(0, 0, targetId, obj, 10, ev)`, so the queue entry's caller is the
+    /// entering/exiting creature and its target is the region even when an AOE's `ev->creator` is another creature.
+    #[test]
+    fn queue_region_event_0x00698850_sets_creature_as_queue_caller() {
+        let (mut w, area) = world();
+        let caster = creature(&mut w, area, 0, Vec3::ZERO);
+        let entrant = creature(&mut w, area, 0, Vec3::X);
+        let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
+        w.insert_part(
+            aoe,
+            AoeData {
+                creator: caster,
+                ability: 42,
+                ..Default::default()
+            },
+        );
+
+        queue_region_event(&mut w, aoe, true, entrant);
+        queue_region_event(&mut w, aoe, false, entrant);
+
+        let written = w.write_event_queue();
+        assert_eq!(written.len(), 2);
+        for (entry, expected_kind) in written.iter().zip([ENTER, EXIT]) {
+            assert_eq!((entry.caller, entry.target), (entrant, aoe));
+            let event = &entry.data.expect("script event payload").event;
+            assert_eq!(
+                (event.kind, event.creator, event.target),
+                (expected_kind, caster, entrant)
+            );
         }
     }
 }

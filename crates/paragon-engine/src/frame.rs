@@ -273,8 +273,14 @@ fn freeze_world_step(
 /// The world's clock as the app starts it (`EC::WorldTimer::Update` 0x00A358F0): at speed 1, a frame of at most
 /// [`world_frame_max()`], so below 10 fps the world runs slow rather than leaping. Bevy's own cap is 0.25 s;
 /// `TimePlugin` keeps a `Time<Virtual>` already there.
+///
+/// The wrap period is set to [`std::time::Duration::MAX`] because vanilla's `ApplicationTime` (`g_graphics+0x40`,
+/// slot 25 `0x0052AE80`) never wraps, whereas Bevy's default 3600 s wrap resets `globals.time`
+/// (`elapsed_secs_wrapped()`) every hour and snaps water, clouds, lava, and tree sway.
 pub fn world_clock() -> Time<Virtual> {
-    Time::<Virtual>::from_max_delta(world_frame_max())
+    let mut clock = Time::<Virtual>::from_max_delta(world_frame_max());
+    clock.set_wrap_period(std::time::Duration::MAX);
+    clock
 }
 
 /// `FrameStep`'s update of the frame clock (0x004025C0) at the machine's clock now, or at the instant a test gave.

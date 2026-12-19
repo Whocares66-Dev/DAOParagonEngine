@@ -152,10 +152,12 @@ impl WalkGrid {
         }
     }
 
-    /// Stamps a footprint (0x00A469C0, remove clear) over its visited cells. A cell of kind 7 and up, or already 6, is
-    /// skipped and not recorded; a ring write onto a cell whose 2-bit ring counter is already saturated at [`RING_MAX`]
-    /// (`3`, `CellRingCounter < 3` at 0x00A46BF3..0x00A46BFB) is likewise skipped and not recorded so lifting never
-    /// decrements overlapping creatures' rings.
+    /// Stamps a footprint (`Pathfinding::World::StampCreature` 0x00A469C0, remove clear) over its visited cells. A cell
+    /// of kind 7 and up, or already 6, is skipped and not recorded. Ring writes are always recorded and increment the
+    /// 2-bit counter saturating at [`RING_MAX`] (`3`, `Pathfinding::Grid::AddRingCounter` 0x00A491A0): vanilla's
+    /// `CellRingCounter < 3u` guard (0x00A46BF3..0x00A46BFB, `MapAbstractionSearchEnvironment.cpp:275`) calls
+    /// `Pathfinding::Grid::CellRingCounter` (0x00A49240, `Grid.cpp:186-196`), which clamps `(value & 0xC0) > 0x40` to
+    /// `1` and only ever returns `0` or `1`, so `< 3u` never fires.
     fn stamp_footprint(&mut self, stamp: CreatureStamp) -> Footprint {
         let mut cells = std::mem::take(&mut self.creatures.spare_cells);
         self.visit_stamp_cells(stamp, |grid, i, write| {
@@ -168,11 +170,8 @@ impl WalkGrid {
                     grid.bytes[i] = (grid.bytes[i] & !KIND_MASK) | if stamp.ghost { KIND_GHOST } else { KIND_STANDING };
                 }
                 Write::Ring => {
-                    let current = grid.bytes[i] >> RING_SHIFT;
-                    if current >= RING_MAX {
-                        return;
-                    }
-                    grid.set_ring(i, current + 1);
+                    let counter = (grid.bytes[i] >> RING_SHIFT).saturating_add(1).min(RING_MAX);
+                    grid.set_ring(i, counter);
                 }
             }
             cells.push((i as u32, write));

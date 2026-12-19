@@ -1,10 +1,10 @@
 use crate::convert;
 use crate::creature::character::WeaponPart;
 use crate::world::level::loader::Loader;
-use crate::world::level::model_tree::{Assembly, ItemTint, morph_node_parameters};
+use crate::world::level::model_tree::{Assembly, ItemTint, MorphValue, morph_node_parameters};
 use bevy::prelude::*;
 use paragon_assets::Index;
-use paragon_core::animation::character::tint_slot;
+use paragon_core::rendering::material_instance::ParameterKind;
 use paragon_core::rendering::model_node::LodUndrawn;
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::{Cell, Tables};
@@ -258,81 +258,7 @@ pub(super) fn load_appearance(
                     assembly.head_setup = setup;
                 }
                 if let Some(head) = parts.head {
-                    // The morph's tints by the part they colour: by the part's name, as lib-agent read
-                    // the slots (0 skin for the head, 2 eyes, 3 hair). The neck piece (apr_base's
-                    // Neck_Model) is loaded and tinted as the head's, but its meshes are spawned
-                    // hidden (`is_stump`).
-                    let necks = parts_models
-                        .iter()
-                        .filter(|m| m.as_bytes().windows(5).any(|part| part.eq_ignore_ascii_case(b"_hed_")));
-                    let mut file = String::new();
-                    let mut slot_tints = [None; 12];
-                    if head.tints.first().is_some_and(|name| !name.contains('.')) {
-                        slot_tints[0] = Some(assembly.morph_skin);
-                    }
-                    let mut slot_tint = |slot: usize| {
-                        *slot_tints[slot].get_or_insert_with(|| {
-                            let name = head.tints.get(slot).filter(|t| !t.is_empty())?;
-                            name.as_str().clone_into(&mut file);
-                            file.push_str(".tnt");
-                            read_tint(&file)
-                        })
-                    };
-                    let mut lower = String::new();
-                    for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
-                        part.as_str().clone_into(&mut lower);
-                        lower.make_ascii_lowercase();
-                        if let Some(tint) = tint_slot(&lower).and_then(&mut slot_tint) {
-                            assembly.tints.entry_ref(lower.as_str()).insert(tint);
-                        }
-                    }
-                    // A tint slot with no file leaves the tattoo's four colours at the tint block's default white.
-                    // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06,
-                    // DAOLib dev/CHARACTERS.md, "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the file's
-                    // labels 14000, 14001, 14002 and 14006 (`TintFile::Load` 0x00749600), go into elements 1 to 4 of
-                    // `mml_vTattooParameters`.
-                    let white = paragon_core::animation::character::TINT_BLOCK_DEFAULT_COLOUR;
-                    assembly.tattoo_colours = Some(slot_tint(6).map_or([white; 4], |t| {
-                        paragon_core::animation::character::TATTOO_TINT_LABELS
-                            .map(|label| convert::tint_label(&t, label).map_or(white, |v| v.to_array()))
-                    }));
-                    // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's
-                    // label 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's
-                    // own.
-                    for (node, slot) in paragon_core::animation::character::FACIAL_HAIR_SLOTS {
-                        let colour = paragon_core::animation::character::apply_facial_hair_color(
-                            slot_tint(slot).map(|t| t[2].to_array()),
-                        );
-                        assembly
-                            .facial_hair
-                            .insert(node.to_owned(), Vec4::from_array(colour).truncate());
-                    }
-                    assembly.offsets = head
-                        .bones
-                        .into_iter()
-                        .map(|(mut name, at)| {
-                            name.make_ascii_lowercase();
-                            (name, Vec3::from_array(at))
-                        })
-                        .collect();
-                    assembly.parameters = head
-                        .parameters
-                        .into_iter()
-                        .map(|(mut name, p)| {
-                            name.make_ascii_lowercase();
-                            (name, morph_node_parameters(p))
-                        })
-                        .collect();
-                    body = parts_models.len();
-                    parts_models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
-                    assembly.places = head
-                        .meshes
-                        .into_iter()
-                        .map(|(mut name, places)| {
-                            name.make_ascii_lowercase();
-                            (name, places)
-                        })
-                        .collect();
+                    body = apply_morph_head(head, assembly, &mut parts_models, read_tint);
                 }
                 models = Some(parts_models);
             }
@@ -373,14 +299,107 @@ pub(super) fn load_appearance(
     }
 }
 
+/// Applies a head morph's tint blocks, tattoo channels, facial hair colours, parameters, bone offsets, parts and
+/// morphed vertex places onto `assembly` (`CCCreature::ApplyHeadMorph` 0x006BD700). Returns the index in
+/// `parts_models` where the head's parts start.
+fn apply_morph_head(
+    head: paragon_assets::Morph,
+    assembly: &mut Assembly,
+    parts_models: &mut Vec<String>,
+    read_tint: impl Fn(&str) -> Option<[Vec4; 10]>,
+) -> usize {
+    let mut file = String::new();
+    let mut slot_tints = [None; 12];
+    if head.tints.first().is_some_and(|name| !name.contains('.')) {
+        slot_tints[0] = Some(assembly.morph_skin);
+    }
+    let mut slot_tint = |slot: usize| {
+        *slot_tints[slot].get_or_insert_with(|| {
+            let name = head.tints.get(slot).filter(|t| !t.is_empty())?;
+            name.as_str().clone_into(&mut file);
+            file.push_str(".tnt");
+            read_tint(&file)
+        })
+    };
+    let morph_tints = std::array::from_fn(|slot| slot_tint(slot).map(|t| t.map(|v| v.to_array())));
+    // `CCCreature::ApplyHeadMorph` (0x006BD700): combines slots 6..=9 into block 6's diffuse R, G, B and A channels
+    // (`blocks[6].diffuseG = blocks[7].diffuseG`, `diffuseB = blocks[8].diffuseB`, `diffuseA = blocks[9].diffuseA`)
+    // before `ApplyTattooTintParameters` (0x006AB170) writes them into `mml_vTattooParameters` elements 1..=4.
+    let white = paragon_core::animation::character::TINT_BLOCK_DEFAULT_COLOUR;
+    assembly.tattoo_colours = Some(std::array::from_fn(|i| {
+        slot_tint(6 + i)
+            .and_then(|t| convert::tint_label(&t, paragon_core::animation::character::TATTOO_TINT_LABELS[i]))
+            .map_or(white, |v| v.to_array())
+    }));
+    // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's
+    // label 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's own.
+    for (node, slot) in paragon_core::animation::character::FACIAL_HAIR_SLOTS {
+        let colour =
+            paragon_core::animation::character::apply_facial_hair_color(slot_tint(slot).map(|t| t[2].to_array()));
+        assembly
+            .facial_hair
+            .insert(node.to_owned(), Vec4::from_array(colour).truncate());
+    }
+    assembly.offsets = head
+        .bones
+        .into_iter()
+        .map(|(mut name, at)| {
+            name.make_ascii_lowercase();
+            (name, Vec3::from_array(at))
+        })
+        .collect();
+    assembly.parameters = head
+        .parameters
+        .into_iter()
+        .map(|(mut name, p)| {
+            name.make_ascii_lowercase();
+            (name, morph_node_parameters(p))
+        })
+        .collect();
+    // `CCCreature::ApplyHeadMorph` (0x006BD700): copies `FaceM1`'s `Vector4Array` `mml_vTintMaskColours[0].xyz`
+    // (`Morph::NodeInfo::FindVector4ArrayParameter` 0x00569090) into block 1's diffuse opacity before `AddModelByName`
+    // (0x00A5D070 -> `AnimBase::SetTintMaskColors` 0x00A604A0) writes all six head part blocks.
+    let face_opacity = assembly
+        .parameters
+        .get("facem1")
+        .and_then(|params| params.get(&(ParameterKind::Vector4Array, "mml_vtintmaskcolours".to_owned())))
+        .and_then(|value| match value {
+            MorphValue::Vectors(v) => v.first().map(|c| [c[0], c[1], c[2]]),
+            _ => None,
+        });
+    assembly
+        .head_setup
+        .colours
+        .extend(paragon_core::animation::character::apply_head_morph(
+            morph_tints,
+            face_opacity,
+        ));
+    let body = parts_models.len();
+    parts_models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
+    assembly.places = head
+        .meshes
+        .into_iter()
+        .map(|(mut name, places)| {
+            name.make_ascii_lowercase();
+            (name, places)
+        })
+        .collect();
+    body
+}
+
 #[cfg(test)]
 mod tests {
-    use super::creature_look_from_parts;
+    use super::{apply_morph_head, creature_look_from_parts};
+    use crate::convert;
     use crate::test_support::fixture::{F, gff3};
-    use paragon_assets::{Index, LookItem};
+    use crate::world::level::model_tree::Assembly;
+    use bevy::prelude::*;
+    use paragon_assets::{Index, LookItem, Morph, MorphParameters};
     use paragon_core::game::combat::CreatureData;
     use paragon_core::game::items::list_item_location::Holdings;
     use paragon_core::world::state::object::{Object, ObjectType};
+    use paragon_formats::gff4::Type;
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
 
     /// `SetAppearanceType` (0x00674C80 -> `CAppearance::CopyFrom` 0x0074A610) preserves template tints, head part
     /// variations, and live equipment while updating appearance, overriding gender from `CreatureData::identity`, and
@@ -439,5 +458,120 @@ mod tests {
         assert!(changed.head_morph.is_empty());
         assert_eq!((changed.hair_color, changed.skin_tint, changed.eyes_color), (5, 3, 4));
         assert_eq!(changed.equipment, [armour]);
+    }
+
+    fn tnt_bytes(fields: &[(u32, [f32; 4])]) -> Vec<u8> {
+        let mut w = Writer::new("TINT", "V0.1");
+        let specs: Vec<FieldSpec> = fields
+            .iter()
+            .map(|&(label, _)| FieldSpec::scalar(label, Type::Vector4))
+            .collect();
+        let root = w.root("TINT", &specs);
+        for &(label, value) in fields {
+            w.vector4(root, label, value);
+        }
+        w.save()
+    }
+
+    /// `CCCreature::ApplyHeadMorph` (0x006BD700): a hero head morph with a renamed tint slot 0 propagates the new
+    /// `.tnt` file's skin colour into `FaceM1` element 8 and `HairM1` element 8 (while keeping `FaceM1`'s morph
+    /// `[0].xyz` makeup opacity and pulling tattoo channels from slots 6..=9).
+    #[test]
+    fn apply_morph_head_propagates_renamed_slot_0_skin_to_face_and_hair() {
+        let dir = std::env::temp_dir().join(format!("paragon-head-morph-tints-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let install = Index::build(&dir, None, None).unwrap();
+
+        let new_skin = [0.21, 0.42, 0.63, 1.0];
+        let new_skin_spec = [0.11, 0.22, 0.33, 1.0];
+        let hair_diffuse = [0.75, 0.15, 0.05, 1.0];
+        install.add_virtual_file(
+            "fixture",
+            "t1_skn_new.tnt",
+            tnt_bytes(&[
+                (14008, [0.0, 0.0, 0.0, 0.92]),
+                (14009, [0.0, 0.0, 0.0, 0.84]),
+                (14006, new_skin),
+                (14007, new_skin_spec),
+            ]),
+        );
+        install.add_virtual_file(
+            "fixture",
+            "t3_har_red.tnt",
+            tnt_bytes(&[(14008, [1.0, 0.0, 0.0, 0.0]), (14000, hair_diffuse)]),
+        );
+        install.add_virtual_file("fixture", "t1_tat_a.tnt", tnt_bytes(&[(14006, [0.1, 0.2, 0.8, 1.0])]));
+
+        let mut baked_face = [[0.9, 0.8, 0.7, 1.0]; 10];
+        baked_face[0] = [0.25, 0.5, 0.31, 0.1];
+        baked_face[8] = [0.99, 0.99, 0.99, 1.0];
+        let mut tints = vec![String::new(); 12];
+        tints[0] = "t1_skn_new".to_owned();
+        tints[3] = "t3_har_red".to_owned();
+        tints[9] = "t1_tat_a".to_owned();
+
+        let morph = Morph {
+            parts: vec!["hf_uhm_basa_0".to_owned(), "hf_har_ha1a_0".to_owned()],
+            tints,
+            meshes: Vec::new(),
+            bones: Vec::new(),
+            parameters: vec![
+                (
+                    "FaceM1".to_owned(),
+                    MorphParameters {
+                        textures: Vec::new(),
+                        vectors: vec![("mml_vTintMaskColours".to_owned(), baked_face.to_vec())],
+                        floats: Vec::new(),
+                    },
+                ),
+                (
+                    "HairM1".to_owned(),
+                    MorphParameters {
+                        textures: Vec::new(),
+                        vectors: vec![("mml_vTintMaskColours".to_owned(), vec![[0.5; 4]; 8])],
+                        floats: Vec::new(),
+                    },
+                ),
+            ],
+        };
+
+        let read_tint = |file: &str| install.read(file).and_then(|b| convert::tint(&b)).ok();
+        let mut assembly = Assembly {
+            morph_skin: read_tint("t1_skn_new.tnt"),
+            ..Assembly::default()
+        };
+        let mut models = vec!["hf_skel".to_owned()];
+        let body = apply_morph_head(morph, &mut assembly, &mut models, read_tint);
+
+        assert_eq!(body, 1);
+        assert_eq!(models, ["hf_skel", "hf_uhm_basa_0", "hf_har_ha1a_0"]);
+        let face_block = assembly
+            .head_setup
+            .colours
+            .iter()
+            .find(|(name, _)| *name == "FaceM1")
+            .expect("FaceM1 tint block")
+            .1;
+        let hair_block = assembly
+            .head_setup
+            .colours
+            .iter()
+            .find(|(name, _)| *name == "HairM1")
+            .expect("HairM1 tint block")
+            .1;
+        assert_eq!(face_block[0], [0.25, 0.5, 0.31, 0.92]);
+        assert_eq!(face_block[8], new_skin);
+        assert_eq!(face_block[9], new_skin_spec);
+        assert_eq!(hair_block[2], hair_diffuse);
+        assert_eq!(hair_block[8], new_skin);
+        assert_eq!(hair_block[9], new_skin_spec);
+        // Slots 6..8 empty -> white; slot 9 sets tattoo alpha channel (element 4 -> index 3).
+        assert_eq!(
+            assembly.tattoo_colours,
+            Some([[1.0; 4], [1.0; 4], [1.0; 4], [0.1, 0.2, 0.8, 1.0]])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

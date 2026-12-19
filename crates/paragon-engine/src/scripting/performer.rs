@@ -248,14 +248,11 @@ impl Performer {
     }
 
     /// Transition clip node and `.ani` file for `row` in the creature's active movement tree (`CombatMoveTree` in
-    /// combat, `MovementTree` while exploring).
+    /// combat when present, falling back to `MovementTree` when absent: `MovementAnimController::SetCombat`
+    /// 0x00A6BE40 returns early without switching `currentTreeName` when `combatTreeName` is empty).
     pub(crate) fn active_transition(&self, row: i32) -> Option<(AnimationNodeIndex, &str)> {
         let movement = self.movement.as_ref()?;
-        let tree = if self.in_combat() {
-            movement.combat.as_ref()?
-        } else {
-            &movement.exploring
-        };
+        let tree = movement.active(self.in_combat());
         tree.transitions.get(&row).map(|(node, file)| (*node, file.as_str()))
     }
 
@@ -433,6 +430,71 @@ mod stance_tests {
         assert_eq!(
             (fighting.run_speed, fighting.run_clip_speed),
             (exploring.speed, exploring.clip_speed)
+        );
+    }
+
+    /// `MovementAnimController::SetCombat` (0x00A6BE40, `MovementAnimController.cpp:1170-1184`) returns early without
+    /// changing `currentTreeName` when `combatTreeName` is empty. In combat without a `CombatMoveTree`,
+    /// `active_transition` shall fall back to the exploring movement tree; when `CombatMoveTree` is present, it shall
+    /// query only `CombatMoveTree`.
+    #[test]
+    fn active_transition_falls_back_to_exploring_tree_in_combat_when_combat_tree_is_absent() {
+        use crate::creature::anim::{Layers, MovementGraph, MovementTreeGroups, MovementTreeNodes};
+
+        const START_ROW: i32 = 56;
+        const COMBAT_START_ROW: i32 = 57;
+
+        let mut graph = AnimationGraph::new();
+        let layers = Layers::new_for_creature(&mut graph);
+        let exp_groups = MovementTreeGroups::new(&mut graph, layers.base);
+        let exp_node = graph.add_clip(Handle::default(), 1.0, exp_groups.transition);
+        let mut exploring_tree = MovementTreeNodes::new(exp_groups);
+        exploring_tree
+            .transitions
+            .insert(START_ROW, (exp_node, "mov.start_f.ani".to_owned()));
+
+        let mut performer = Performer::new(AnimationNodeIndex::new(1), HashMap::default());
+        performer.movement = Some(MovementGraph {
+            exploring: exploring_tree.clone(),
+            combat: None,
+            strafe_speed: None,
+            strafe_clip_speed: 1.0,
+        });
+        performer.clips.set_combat_flag(true);
+        assert!(performer.in_combat());
+        assert_eq!(
+            performer.active_transition(START_ROW),
+            Some((exp_node, "mov.start_f.ani")),
+            "combat without CombatMoveTree keeps MovementTree transitions"
+        );
+
+        let cbt_groups = MovementTreeGroups::new(&mut graph, layers.base);
+        let cbt_node = graph.add_clip(Handle::default(), 1.0, cbt_groups.transition);
+        let mut combat_tree = MovementTreeNodes::new(cbt_groups);
+        combat_tree
+            .transitions
+            .insert(COMBAT_START_ROW, (cbt_node, "cbt.start_f.ani".to_owned()));
+        performer.movement = Some(MovementGraph {
+            exploring: exploring_tree,
+            combat: Some(combat_tree),
+            strafe_speed: None,
+            strafe_clip_speed: 1.0,
+        });
+        assert_eq!(
+            performer.active_transition(COMBAT_START_ROW),
+            Some((cbt_node, "cbt.start_f.ani")),
+            "combat with CombatMoveTree resolves CombatMoveTree transitions"
+        );
+        assert_eq!(
+            performer.active_transition(START_ROW),
+            None,
+            "combat with CombatMoveTree does not fall back to exploring transitions"
+        );
+        performer.clips.set_combat_flag(false);
+        assert_eq!(
+            performer.active_transition(START_ROW),
+            Some((exp_node, "mov.start_f.ani")),
+            "exploring resolves MovementTree transitions"
         );
     }
 }

@@ -513,6 +513,16 @@ fn the_worlds_steps_add_up_to_its_total() {
     );
 }
 
+/// Vanilla's `ApplicationTime` (`g_graphics+0x40`, slot 25 `0x0052AE80`) never wraps; Bevy's default 3600 s
+/// wrap period on `Time<Virtual>` must not reset `elapsed_secs_wrapped()` (`globals.time`) after an hour.
+#[test]
+fn world_clock_does_not_wrap_elapsed_secs_after_one_hour() {
+    let mut clock = world_clock();
+    clock.advance_by(Duration::from_secs(4000));
+    assert_eq!(clock.elapsed_secs_wrapped(), 4000.0);
+    assert_eq!(clock.as_generic().elapsed_secs_wrapped(), 4000.0);
+}
+
 /// The animation's cap is 0.1 s (0xAE7D70) and the world's is too (0xAE7BD8): a long frame steps both by 0.1 s.
 #[test]
 fn a_long_frame_steps_the_animation_by_the_cap() {

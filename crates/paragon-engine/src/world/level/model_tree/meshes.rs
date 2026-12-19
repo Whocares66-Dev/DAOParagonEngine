@@ -24,11 +24,8 @@ pub(super) fn spawn_meshes(
     let owner_prop = owner_flags & OBJECT_PROP != 0;
     let shared_lighting = assembly.owner_flags.is_some() && owner_flags & OBJECT_CHARACTER != 0;
     let flagged = (lighting.owner_prop != owner_prop).then(|| ObjectLighting {
-        lamps: lighting.lamps.clone(),
-        figure_roles: lighting.figure_roles.clone(),
-        ambient: lighting.ambient,
-        probe: lighting.probe,
         owner_prop,
+        ..lighting.clone()
     });
     let lighting = flagged.as_ref().unwrap_or(lighting);
 
@@ -53,15 +50,19 @@ pub(super) fn spawn_meshes(
             continue;
         }
         let Some(mesh) = &node.mesh else { continue };
-        if assembly.skip_vfx_meshes
-            && (mesh.is_vfx_mesh || {
-                let lower = mesh.material.to_ascii_lowercase();
-                let key = lower.strip_suffix(".mao").unwrap_or(&lower);
-                loader
-                    .object(key)
-                    .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
-            })
-        {
+        // `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) instantiates `ObjectNodeVFXMesh` only to copy
+        // `vfxColor` into `context->externalColor` (`ObjectNodeVFXMesh::RenderPasses` 0x0055AAD0); the shader
+        // itself is always chosen from the `.mao` (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050). When
+        // `skip_vfx_meshes` is set (projectiles and bare cutscene models that also run `ModelEffect`), skip only
+        // meshes whose pixel shader the VFX mesh pass (`DaoVfxMesh`) draws so `is_vfx_mesh` nodes with lit surface
+        // materials (`Static.mat`, `Prop.mat`, `Weapon.mat`) still render here.
+        if assembly.skip_vfx_meshes && {
+            let lower = mesh.material.to_ascii_lowercase();
+            let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+            loader
+                .object(key)
+                .is_some_and(|o| crate::render::vfx::materials::is_vfx_mesh_shader(&o.pixel_shader))
+        } {
             continue;
         }
         let Some((mut handle, _, _)) = loader.chunk_retained(model.mesh_file_for(i), &mesh.chunk, false) else {

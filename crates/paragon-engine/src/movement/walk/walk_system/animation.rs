@@ -132,6 +132,35 @@ fn ensure_looping(player: &mut AnimationPlayer, node: AnimationNodeIndex, speed:
     }
 }
 
+/// Playback time (`seek_time`) of the first non-releasing motion leaf in `leaves` already playing on `player`, so
+/// lazily started locomotion leaves stay locked to the active movement group's shared clock
+/// (`MovementAnimController::StartLeafClips` 0x00A69AD0 / `Object::PlayAnimationNodes` 0x00548730).
+fn active_group_seek(
+    player: &AnimationPlayer,
+    transitions: Option<&ClipSet>,
+    leaves: impl IntoIterator<Item = AnimationNodeIndex>,
+) -> Option<f32> {
+    leaves.into_iter().find_map(|node| {
+        (!is_releasing(transitions, node))
+            .then(|| player.animation(node).map(bevy::animation::ActiveAnimation::seek_time))
+            .flatten()
+    })
+}
+
+/// Playback time (`seek_time`) of the first non-releasing motion leaf of `tree` already playing on `player`.
+fn active_tree_seek(
+    player: &AnimationPlayer,
+    transitions: Option<&ClipSet>,
+    tree: &crate::creature::anim::MovementTreeNodes,
+) -> Option<f32> {
+    let leaves = [tree.walk_forward, tree.walk_backward, tree.run]
+        .into_iter()
+        .flatten()
+        .chain(tree.run_lean.into_iter().flat_map(|(l, r)| [l, r]))
+        .chain(tree.strafe.into_iter().flatten());
+    active_group_seek(player, transitions, leaves)
+}
+
 impl WalkerAnimation<'_, '_, '_, '_> {
     /// The creature's clips as the stop band measures them: its trees' and its root motion record's.
     fn stop_clips(&self) -> StopClips<'_> {
@@ -441,29 +470,43 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let mut share_count = 0;
         let mut active_leaves = [AnimationNodeIndex::new(0); 10];
         let mut leaf_count = 0;
-        let mut phase: Option<f32> = None;
+        let mut group_seek = match mode {
+            LocomotionMode::Strafe { set, .. } => active_group_seek(player, transitions.as_deref(), set.nodes),
+            LocomotionMode::Cycles { .. } => {
+                let leaves = [clips.walk, clips.run]
+                    .into_iter()
+                    .flatten()
+                    .chain(clips.run_lean.into_iter().flat_map(|(l, r)| [l, r]));
+                active_group_seek(player, transitions.as_deref(), leaves)
+            }
+            LocomotionMode::None => None,
+        };
 
         // Phase 2: reconcile `ClipSet::main` against `mode` before cleaning up leaves so any
         // crossfade between strafe, cycles, stance switches, or idle marks the outgoing main clip
         // `releasing` over `MOVE_BLEND`.
         if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
             match mode {
-                LocomotionMode::Strafe { set, .. } => {
+                LocomotionMode::Strafe {
+                    set, rate: strafe_rate, ..
+                } => {
                     if clip_set.main() != Some(set.nodes[0]) {
-                        clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
+                        let seek = *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase());
+                        clip_set
+                            .play_movement(rows, player, set.nodes[0], MOVE_BLEND)
+                            .repeat()
+                            .set_speed(strafe_rate)
+                            .set_seek_time(seek);
                     }
                 }
                 LocomotionMode::Cycles { main, rate } => {
                     if !clip_set.main().is_some_and(|m| Self::is_active_cycle_leaf(&clips, m)) {
-                        let seek = (!player.is_playing_animation(main))
-                            .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
-                        let active = clip_set
+                        let seek = *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase());
+                        clip_set
                             .play_movement(rows, player, main, MOVE_BLEND)
                             .repeat()
-                            .set_speed(rate);
-                        if let Some(at) = seek {
-                            active.set_seek_time(at);
-                        }
+                            .set_speed(rate)
+                            .set_seek_time(seek);
                     }
                 }
                 LocomotionMode::None => {}
@@ -484,17 +527,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
         let lean_leaves = clips.run_lean.into_iter().flat_map(|(left, right)| {
             [
-                (
-                    left,
-                    walking && now.left.max(left_target) > 0.0,
-                    MoveShare::LeanLeft,
-                    false,
-                ),
+                (left, walking && now.left.max(left_target) > 0.0, MoveShare::LeanLeft),
                 (
                     right,
                     walking && now.right.max(right_target) > 0.0,
                     MoveShare::LeanRight,
-                    false,
                 ),
             ]
         });
@@ -504,12 +541,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 let node = node?;
                 let wanted = walking
                     && (Some(node) == cycle || (blended && (Some(node) != clips.run || run || run_weight > 0.0)));
-                Some((node, wanted, share, true))
+                Some((node, wanted, share))
             });
-        for (node, wanted, share, seek_phase) in lean_leaves.chain(cycle_leaves) {
+        for (node, wanted, share) in lean_leaves.chain(cycle_leaves) {
             if wanted {
-                let seek = (seek_phase && !player.is_playing_animation(node))
-                    .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                let seek = (!player.is_playing_animation(node))
+                    .then(|| *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase()));
                 if ensure_looping(player, node, rate, seek) {
                     controller.anim.add_share(node, share);
                     if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
@@ -548,7 +585,9 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 } => {
                     for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
                         if weight > 0.0 || i == 0 {
-                            if ensure_looping(player, node, strafe_rate, None) {
+                            let seek = (!player.is_playing_animation(node))
+                                .then(|| *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                            if ensure_looping(player, node, strafe_rate, seek) {
                                 shares[share_count] = (node, weight);
                                 share_count += 1;
                                 if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
@@ -648,7 +687,7 @@ impl WalkerAnimation<'_, '_, '_, '_> {
 
         let mut active_leaves: Vec<AnimationNodeIndex> = Vec::with_capacity(10);
         let mut leaf_weights: Vec<(AnimationNodeIndex, f32)> = Vec::with_capacity(10);
-        let mut phase: Option<f32> = None;
+        let mut group_seek = active_tree_seek(player, transitions.as_deref(), active_tree);
 
         if strafing {
             let strafe_speed = movement.strafe_speed.unwrap_or(controller.walk_speed);
@@ -668,14 +707,21 @@ impl WalkerAnimation<'_, '_, '_, '_> {
             if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
                 clip_set.activate_motion(true, MOVE_BLEND);
                 if clip_set.main() != Some(anchor) {
-                    clip_set.play_movement(rows, player, anchor, MOVE_BLEND).repeat();
+                    let seek = *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase());
+                    clip_set
+                        .play_movement(rows, player, anchor, MOVE_BLEND)
+                        .repeat()
+                        .set_speed(strafe_rate)
+                        .set_seek_time(seek);
                 }
             }
             for (i, slot) in active_tree.strafe.into_iter().enumerate() {
                 let Some(node) = slot else { continue };
                 let leaf_w = tweened[i];
                 if leaf_w > 0.0 || raw_weights[i] > 0.0 || node == anchor {
-                    if ensure_looping(player, node, strafe_rate, None) {
+                    let seek = (!player.is_playing_animation(node))
+                        .then(|| *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                    if ensure_looping(player, node, strafe_rate, seek) {
                         active_leaves.push(node);
                         leaf_weights.push((node, leaf_w));
                     }
@@ -735,15 +781,12 @@ impl WalkerAnimation<'_, '_, '_, '_> {
             if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
                 clip_set.activate_motion(combat_active, MOVE_BLEND);
                 if !clip_set.main().is_some_and(|m| active_tree.contains_motion_leaf(m)) {
-                    let seek = (!player.is_playing_animation(anchor))
-                        .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
-                    let active = clip_set
+                    let seek = *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase());
+                    clip_set
                         .play_movement(rows, player, anchor, MOVE_BLEND)
                         .repeat()
-                        .set_speed(rate);
-                    if let Some(at) = seek {
-                        active.set_seek_time(at);
-                    }
+                        .set_speed(rate)
+                        .set_seek_time(seek);
                 }
             }
             let walk_group = if has_walk && has_run {
@@ -760,10 +803,10 @@ impl WalkerAnimation<'_, '_, '_, '_> {
             } else {
                 0.0
             };
-            let mut drive_leaf = |node: AnimationNodeIndex, wanted: bool, weight: f32, seek_phase: bool| {
+            let mut drive_leaf = |node: AnimationNodeIndex, wanted: bool, weight: f32| {
                 if wanted {
-                    let seek = (seek_phase && !player.is_playing_animation(node))
-                        .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                    let seek = (!player.is_playing_animation(node))
+                        .then(|| *group_seek.get_or_insert_with(|| controller.anim.restart_loops_phase()));
                     if ensure_looping(player, node, rate, seek) {
                         active_leaves.push(node);
                         leaf_weights.push((node, weight));
@@ -775,20 +818,20 @@ impl WalkerAnimation<'_, '_, '_, '_> {
             if let Some(wf) = active_tree.walk_forward {
                 let wanted = !flags.backward || fwd_w > 0.0 || active_tree.walk_backward.is_none();
                 let wf_w = if combat { 1.0 } else { now.straight };
-                drive_leaf(wf, wanted, wf_w, true);
+                drive_leaf(wf, wanted, wf_w);
             }
             if let Some(wb) = active_tree.walk_backward {
                 let wanted = flags.backward || bwd_w > 0.0;
-                drive_leaf(wb, wanted, walkb_w.max(if flags.backward { 1.0 } else { 0.0 }), true);
+                drive_leaf(wb, wanted, walkb_w.max(if flags.backward { 1.0 } else { 0.0 }));
             }
             if let Some(run_node) = active_tree.run {
                 let wanted = Some(run_node) == cycle_anchor || (blended && (self.run || run_weight > 0.0));
                 let run_leaf_w = if combat { 1.0 } else { now.straight };
-                drive_leaf(run_node, wanted, run_leaf_w, true);
+                drive_leaf(run_node, wanted, run_leaf_w);
             }
             if let Some((left, right)) = active_tree.run_lean {
-                drive_leaf(left, !combat && now.left.max(left_target) > 0.0, now.left, false);
-                drive_leaf(right, !combat && now.right.max(right_target) > 0.0, now.right, false);
+                drive_leaf(left, !combat && now.left.max(left_target) > 0.0, now.left);
+                drive_leaf(right, !combat && now.right.max(right_target) > 0.0, now.right);
             }
             if let Some(set) = transitions.as_deref_mut() {
                 let fwd_group = if active_tree.walk_backward.is_some() {
@@ -1511,5 +1554,366 @@ mod strafe_and_stance_handoff_tests {
         rig.step_loops(false, false, 1.54, forward_flags());
         assert_eq!(rig.transitions.main(), Some(node(WALK_EXP)));
         assert!(rig.player.is_playing_animation(node(WALK_EXP)));
+    }
+
+    struct HierarchicalRig {
+        app: App,
+        entity: Entity,
+        graph_handle: Handle<AnimationGraph>,
+        controller: Controller,
+        motions: ClipMotions,
+        root: RecordView,
+        exp_groups: crate::creature::anim::MovementTreeGroups,
+        walk_f: AnimationNodeIndex,
+        run: AnimationNodeIndex,
+        lean_l: AnimationNodeIndex,
+        lean_r: AnimationNodeIndex,
+        stop_clip: AnimationNodeIndex,
+        strafe: [AnimationNodeIndex; 6],
+    }
+
+    impl HierarchicalRig {
+        fn new() -> Self {
+            use crate::creature::anim::{Layers, MovementGraph, MovementTreeGroups, MovementTreeNodes};
+
+            let mut graph = AnimationGraph::new();
+            let layers = Layers::new_for_creature(&mut graph);
+            let pause = graph.add_clip(Handle::default(), 1.0, layers.base);
+            let exp_groups = MovementTreeGroups::new(&mut graph, layers.base);
+            let walk_f = graph.add_clip(Handle::default(), 1.0, exp_groups.walk_forward);
+            let run = graph.add_clip(Handle::default(), 1.0, exp_groups.run);
+            let lean_l = graph.add_clip(Handle::default(), 1.0, exp_groups.run);
+            let lean_r = graph.add_clip(Handle::default(), 1.0, exp_groups.run);
+            let stop_clip = graph.add_clip(Handle::default(), 1.0, exp_groups.transition);
+            let mut exploring = MovementTreeNodes::new(exp_groups);
+            exploring.walk_forward = Some(walk_f);
+            exploring.run = Some(run);
+            exploring.run_lean = Some((lean_l, lean_r));
+            exploring
+                .transitions
+                .insert(74, (stop_clip, "mov.runpausefl.ani".to_owned()));
+
+            let cbt_groups = MovementTreeGroups::new(&mut graph, layers.base);
+            let strafe = [
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_forward),
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_forward),
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_forward),
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_backward),
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_backward),
+                graph.add_clip(Handle::default(), 1.0, cbt_groups.walk_backward),
+            ];
+            let mut combat = MovementTreeNodes::new(cbt_groups);
+            combat.strafe = strafe.map(Some);
+            combat.walk_forward = Some(strafe[0]);
+            combat.walk_backward = Some(strafe[3]);
+
+            let mut performer = Performer::new(pause, HashMap::default());
+            performer.layers = Some(layers);
+            performer.walk = Some((walk_f, 1.0));
+            performer.run = Some((run, 1.0));
+            performer.movement = Some(MovementGraph {
+                exploring,
+                combat: Some(combat),
+                strafe_speed: Some(2.5),
+                strafe_clip_speed: 2.5,
+            });
+
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<Assets<AnimationGraph>>()
+                .init_resource::<Assets<AnimationClip>>()
+                .add_systems(Update, crate::creature::clipset::advance);
+            let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+            let entity = app
+                .world_mut()
+                .spawn((
+                    performer,
+                    AnimationPlayer::default(),
+                    ClipSet::new(),
+                    PlayingRows::default(),
+                    AnimationGraphHandle(graph_handle.clone()),
+                ))
+                .id();
+            let controller = Controller {
+                walk_speed: 1.54,
+                clip_speed: 1.54,
+                run_speed: 6.0,
+                run_clip_speed: 3.62,
+                ..Default::default()
+            };
+            Self {
+                app,
+                entity,
+                graph_handle,
+                controller,
+                motions: ClipMotions::default(),
+                root: RecordView::default(),
+                exp_groups,
+                walk_f,
+                run,
+                lean_l,
+                lean_r,
+                stop_clip,
+                strafe,
+            }
+        }
+
+        fn with_anim_state(
+            &mut self,
+            f: impl FnOnce(&Performer, &mut AnimationPlayer, &mut ClipSet, &mut PlayingRows),
+        ) {
+            let world = self.app.world_mut();
+            let performer = world.entity_mut(self.entity).take::<Performer>().unwrap();
+            let mut player = world.entity_mut(self.entity).take::<AnimationPlayer>().unwrap();
+            // Take `PlayingRows` before `ClipSet` so `ClipSet::unbodied` does not remove it first.
+            let mut rows = world.entity_mut(self.entity).take::<PlayingRows>().unwrap();
+            let mut transitions = world.entity_mut(self.entity).take::<ClipSet>().unwrap();
+            f(&performer, &mut player, &mut transitions, &mut rows);
+            world
+                .entity_mut(self.entity)
+                .insert((performer, player, rows, transitions));
+        }
+
+        fn run_loops(&mut self, in_combat: bool, speed: f32, flags: MoveFlags, ms: i32) {
+            self.controller.speed = speed;
+            let input = MoveInput {
+                speed,
+                ..Default::default()
+            };
+            let entity = self.entity;
+            let walk_f = self.walk_f;
+            let run = self.run;
+            let lean_l = self.lean_l;
+            let lean_r = self.lean_r;
+            let world = self.app.world_mut();
+            let performer = world.entity_mut(entity).take::<Performer>().unwrap();
+            let mut player = world.entity_mut(entity).take::<AnimationPlayer>().unwrap();
+            // Take `PlayingRows` before `ClipSet` so `ClipSet::unbodied` does not remove it first.
+            let mut rows = world.entity_mut(entity).take::<PlayingRows>().unwrap();
+            let mut transitions = world.entity_mut(entity).take::<ClipSet>().unwrap();
+            {
+                let mut queue = CommandQueue::default();
+                let mut commands = Commands::new(&mut queue, world);
+                let mut anim = WalkerAnimation {
+                    commands: &mut commands,
+                    entity,
+                    at: Transform::IDENTITY,
+                    install: None,
+                    tree: None,
+                    performer: Some(&performer),
+                    motions: &mut self.motions,
+                    player: Some(&mut player),
+                    transitions: Some(&mut transitions),
+                    rows: Some(&mut rows),
+                    root: &mut self.root,
+                    record: None,
+                    clips: MoveClips {
+                        walk: Some(walk_f),
+                        run: Some(run),
+                        pause: Some(performer.pause),
+                        run_lean: Some((lean_l, lean_r)),
+                    },
+                    strafe_clips: None,
+                    strafe: None,
+                    in_combat,
+                    run: self.controller.running,
+                };
+                anim.play_loops(&mut self.controller, input, flags, ms);
+            }
+            world.entity_mut(entity).insert((performer, player, rows, transitions));
+        }
+
+        fn advance_clipset(&mut self, secs: f32) {
+            self.app
+                .world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(secs));
+            self.app.update();
+        }
+    }
+
+    /// `MovementAnimController::PlayTransition` (0x00A6A300, `MovementAnimController.cpp:456-461`) fades `Motion` to 0
+    /// while `Transition` fades to 1, and `UpdateNoMotion` (`StopMode`, 0x00A6BCC0, `:1104-1117`) calls
+    /// `StopLeafClips` only once `s_paramMotion` reaches 0. With a hierarchical `MovementGraph`, the walk/run leaves
+    /// must remain playing during the stop transition blend and stop once `Motion` fades out.
+    #[test]
+    fn stop_transition_keeps_motion_leaves_alive_until_motion_group_fades_out() {
+        let mut rig = HierarchicalRig::new();
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = true;
+        rig.run_loops(false, 6.0, forward_flags(), 16);
+        rig.advance_clipset(0.25);
+
+        let player = rig.app.world().get::<AnimationPlayer>(rig.entity).unwrap();
+        assert!(player.is_playing_animation(rig.walk_f));
+        assert!(player.is_playing_animation(rig.run));
+
+        // Begin stop transition (mirrors `WalkerAnimation::enter_stop` -> `activate_transition_group` + `play_transition`).
+        let stop_clip = rig.stop_clip;
+        rig.with_anim_state(|_, player, transitions, rows| {
+            transitions.activate_transition_group(false, MOVE_BLEND);
+            transitions.play_transition(rows, player, stop_clip, MOVE_BLEND, None);
+        });
+        rig.controller.set_state(Motion::Idle);
+
+        // Frame 1 of the stop clip: `play_loops` sees `is_movement_deactivating() == true` and keeps motion leaves alive.
+        rig.run_loops(false, 0.0, MoveFlags::NONE, 16);
+        assert!(
+            rig.app
+                .world()
+                .get::<ClipSet>(rig.entity)
+                .unwrap()
+                .is_movement_deactivating()
+        );
+        let player = rig.app.world().get::<AnimationPlayer>(rig.entity).unwrap();
+        assert!(
+            player.is_playing_animation(rig.walk_f) && player.is_playing_animation(rig.run),
+            "walk/run leaves must stay alive on frame 1 of the stop clip to crossfade"
+        );
+        assert!(player.is_playing_animation(rig.stop_clip));
+
+        // Mid-blend (half of MOVE_BLEND): Motion and Transition are both active and motion leaves are still playing.
+        rig.advance_clipset(0.125);
+        let player = rig.app.world().get::<AnimationPlayer>(rig.entity).unwrap();
+        assert!(
+            player.is_playing_animation(rig.walk_f) && player.is_playing_animation(rig.run),
+            "walk/run leaves must remain alive mid-crossfade"
+        );
+        let graph = rig
+            .app
+            .world()
+            .resource::<Assets<AnimationGraph>>()
+            .get(&rig.graph_handle)
+            .unwrap();
+        assert!(graph.get(rig.exp_groups.motion).unwrap().weight > 0.1);
+        assert!(graph.get(rig.exp_groups.transition).unwrap().weight > 0.1);
+
+        // Once Motion fades out completely, `sync_movement_graph` stops the motion leaves cleanly.
+        rig.advance_clipset(0.15);
+        let player = rig.app.world().get::<AnimationPlayer>(rig.entity).unwrap();
+        assert!(
+            !player.is_playing_animation(rig.walk_f) && !player.is_playing_animation(rig.run),
+            "walk/run leaves stop once Motion fades to 0"
+        );
+        assert!(
+            player.is_playing_animation(rig.stop_clip),
+            "stop transition clip continues playing"
+        );
+        assert!(
+            !rig.app
+                .world()
+                .get::<ClipSet>(rig.entity)
+                .unwrap()
+                .is_movement_deactivating()
+        );
+    }
+
+    /// `MovementAnimController::StartLeafClips` (0x00A69AD0, `MovementAnimController.cpp:110-121`) and
+    /// `Object::PlayAnimationNodes` (0x00548730, `Object.cpp:2917-2940`) start all movement leaves together on one
+    /// shared clock. Lazily started run, lean, and strafe leaves must therefore seek to the running leaf's current
+    /// clip time rather than 0 (and use `restart_loops_phase()` only when no leaf of the active tree is playing).
+    #[test]
+    fn lazily_started_cycle_lean_and_strafe_leaves_sync_to_active_movement_clock() {
+        // 1. Fresh start with no playing leaves uses `restart_loops_phase()` (MvmtSetOffset: frame count / 30s).
+        let mut rig = HierarchicalRig::new();
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = false;
+        rig.controller.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetOffset,
+            "9",
+            |_| true,
+            |_| 0,
+        );
+        rig.run_loops(false, 1.54, forward_flags(), 16);
+        let walk_seek = rig
+            .app
+            .world()
+            .get::<AnimationPlayer>(rig.entity)
+            .unwrap()
+            .animation(rig.walk_f)
+            .unwrap()
+            .seek_time();
+        assert!(
+            (walk_seek - 0.3).abs() < 1e-5,
+            "fresh walk start uses MvmtSetOffset: {walk_seek}"
+        );
+
+        // 2. Advance walk to 0.42s, then start running while turning left so `run` and `lean_l` start lazily.
+        rig.app
+            .world_mut()
+            .get_mut::<AnimationPlayer>(rig.entity)
+            .unwrap()
+            .animation_mut(rig.walk_f)
+            .unwrap()
+            .set_seek_time(0.42);
+        rig.controller.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetOffset,
+            "6",
+            |_| true,
+            |_| 0,
+        );
+        rig.controller.running = true;
+        rig.controller.orientation = CoreVec3::Y;
+        let turn_flags = MoveFlags {
+            forward: true,
+            turn_left: true,
+            ..MoveFlags::NONE
+        };
+        // Prime lean controller with initial heading, then rotate heading so `compute_run_lean` asks for left lean.
+        rig.run_loops(false, 6.0, turn_flags, 16);
+        rig.controller.orientation = CoreVec3::new(-0.5, 0.866, 0.0);
+        rig.app
+            .world_mut()
+            .get_mut::<AnimationPlayer>(rig.entity)
+            .unwrap()
+            .animation_mut(rig.walk_f)
+            .unwrap()
+            .set_seek_time(0.42);
+        rig.run_loops(false, 6.0, turn_flags, 16);
+
+        let player = rig.app.world().get::<AnimationPlayer>(rig.entity).unwrap();
+        let run_seek = player.animation(rig.run).unwrap().seek_time();
+        let lean_seek = player.animation(rig.lean_l).unwrap().seek_time();
+        assert!(
+            (run_seek - 0.42).abs() < 1e-5,
+            "second cycle leaf must sync to running leaf clock, not 0 or MvmtSetOffset: {run_seek}"
+        );
+        assert!(
+            (lean_seek - 0.42).abs() < 1e-5,
+            "lazily started lean leaf must sync to running leaf clock, not 0: {lean_seek}"
+        );
+
+        // 3. Combat strafe: advance forward strafe leaf to 0.63s, then lazily start forward-left strafe leaf.
+        let mut strafe_rig = HierarchicalRig::new();
+        strafe_rig.controller.set_state(Motion::Moving);
+        strafe_rig.controller.move_target = Some(1);
+        strafe_rig.run_loops(true, 2.5, forward_flags(), 16);
+        strafe_rig
+            .app
+            .world_mut()
+            .get_mut::<AnimationPlayer>(strafe_rig.entity)
+            .unwrap()
+            .animation_mut(strafe_rig.strafe[0])
+            .unwrap()
+            .set_seek_time(0.63);
+        let strafe_left = MoveFlags {
+            forward: true,
+            strafe_left: true,
+            strafe_weight: 0.5,
+            ..MoveFlags::NONE
+        };
+        strafe_rig.run_loops(true, 2.5, strafe_left, 16);
+        let strafe_seek = strafe_rig
+            .app
+            .world()
+            .get::<AnimationPlayer>(strafe_rig.entity)
+            .unwrap()
+            .animation(strafe_rig.strafe[1])
+            .unwrap()
+            .seek_time();
+        assert!(
+            (strafe_seek - 0.63).abs() < 1e-5,
+            "lazily started strafe leaf must sync to running strafe leaf clock, not 0: {strafe_seek}"
+        );
     }
 }

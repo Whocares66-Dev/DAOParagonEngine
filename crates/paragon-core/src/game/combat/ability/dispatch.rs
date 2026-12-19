@@ -8,7 +8,7 @@ use crate::game::items::can_use;
 use crate::game::party::membership;
 use crate::game::{Game, combat};
 use crate::math::Vec3;
-use crate::scripting::events::{self, EventData, Queued};
+use crate::scripting::events::{self, EventData};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -244,18 +244,11 @@ pub fn queue_ability_cast_impact(
 }
 
 /// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script:
-/// `AIMaster::AddEventDeltaTime(0, 0, ...)` in `CProjectile::QueueAbilityCastImpact` (0x007E71C0, the call at
-/// 0x007E7370), a queued event.
+/// `AIMaster::AddEventDeltaTime(0, 0, caster, caster, 10, event)` in `CSSubActionHandler::UseAbility` (`0x007A7440`,
+/// `CSSubActionHandler.cpp:2773`), `CProjectile::QueueAbilityCastImpact` (`0x007E71C0`, `CProjectile.cpp:458`), and
+/// `CCCreature::RaiseAbilityImpact` (`0x006AF430`, `CCCreature.cpp:7486`).
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
-    let at = world.world_ms();
-    world.queue_to(
-        caster,
-        Queued {
-            at,
-            event,
-            script: Some(ABILITY_CORE.to_owned()),
-        },
-    );
+    world.add_event_delta_time_by(caster, caster, 0, 0, event, Some(ABILITY_CORE.to_owned()));
 }
 
 /// An ability's projectile launched (`0x006B6F60` for a use-ability command, 0x006B729A..0x006B72B3): the caster's cast
@@ -515,5 +508,42 @@ mod tests {
                 "{case}: reservation released"
             );
         }
+    }
+
+    /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0, `CProjectile.cpp:458`) passes `receiver` as both queue
+    /// caller and target to `AIMaster::AddEventDeltaTime`, keeping `projectile` as `ev->creator` and `ability_core`
+    /// as `ev->ownScript`.
+    #[test]
+    fn queue_ability_cast_impact_queues_receiver_as_caller() {
+        let (mut w, area) = world();
+        let receiver = creature(&mut w, area, 0, Vec3::ZERO);
+        let target = creature(&mut w, area, 0, Vec3::X);
+        let projectile = w.add(ObjectType::Projectile, "p", "p", area, Vec3::ZERO);
+        let record = CastRecord {
+            ability: 100,
+            target,
+            ..CastRecord::RESET
+        };
+        let flying = crate::game::combat::projectile::Flying::new(Vec3::ZERO);
+
+        super::queue_ability_cast_impact(
+            &mut w,
+            &crate::game::NO_TABLES,
+            projectile,
+            receiver,
+            &record,
+            &flying,
+            None,
+        );
+
+        let written = w.write_event_queue();
+        let [one] = &written[..] else {
+            panic!("expected 1 queued ability impact, got {}", written.len());
+        };
+        assert_eq!((one.caller, one.target), (receiver, receiver));
+        let queued = one.data.expect("script event payload");
+        assert_eq!(queued.event.kind, ABILITY_CAST_IMPACT);
+        assert_eq!(queued.event.creator, projectile);
+        assert_eq!(queued.script.as_deref(), Some(ABILITY_CORE));
     }
 }

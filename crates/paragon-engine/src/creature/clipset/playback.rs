@@ -164,9 +164,16 @@ impl ClipSet {
         for _ in 0..handover.records {
             rows.play(MOVEMENT_ANIMATION, self.table_ref());
         }
-        // The next animation to 0 over the tree's blend (0x00A6A6CE); the main clip's fade is the play's below.
+        // The next animation to 0 over the tree's blend (0x00A6A6CE), and its tree root to 0 (`SetRootWeightById`
+        // 0x00A5F2A0 at 0x00A6A6E6); the main clip's fade is the play's below.
         if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node) {
             self.release_active(player, next, blend);
+            if let Some(tree) = self.node_trees.get(&next).cloned() {
+                self.tree_tweens
+                    .entry(tree)
+                    .or_insert_with(|| WeightTween::at(1.0))
+                    .set_linear(0.0, blend);
+            }
         }
         let left = match handover.left {
             LeftFade::Tree => blend,
@@ -203,6 +210,33 @@ impl ClipSet {
         if !restart && self.main == Some(node) && player.animation(node).is_some() {
             self.shares.clear();
             return player.animation_mut(node).expect("checked above");
+        }
+        // `AnimBase::PlayCurrentAnimation` (0x00A5F9C0, `AnimBase.cpp:1565-1589`): when the new clip's root tree
+        // differs from the previous main clip's root tree, fade the new tree root to `1.0` over `blend` and the
+        // previous tree root to `0.0` over `left`. Newly used non-movement trees start at `1.0`
+        // (`AnimationTree::CreateInstance` 0x00813510, `AnimationTree.cpp:315-319`), so the first play does not fade
+        // its root from `0.0`.
+        let prev_tree = self.main.and_then(|old| self.node_trees.get(&old).cloned());
+        let cur_tree = (row != MOVEMENT_ANIMATION)
+            .then(|| self.node_trees.get(&node).cloned())
+            .flatten();
+        if prev_tree != cur_tree {
+            if let Some(cur) = cur_tree {
+                self.tree_tweens
+                    .entry(cur)
+                    .or_insert_with(|| WeightTween::at(1.0))
+                    .set_linear(1.0, blend);
+            }
+            if let Some(prev) = prev_tree {
+                self.tree_tweens
+                    .entry(prev)
+                    .or_insert_with(|| WeightTween::at(1.0))
+                    .set_linear(0.0, left);
+            }
+        } else if cur_tree.is_some() {
+            // `AnimBase::PlayAnimationByName` (0x00A5F860, `AnimBase.cpp:1507-1510`): recover a tree whose root was
+            // zeroed earlier even if the same tree is re-entered.
+            self.fade_in_tree_if_silent(node, blend);
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
         // (0x00A5F9C0: `SetWeightById(previous, 0, blend)`, the node's own `SetLinear(1, blend)`).
@@ -245,7 +279,12 @@ impl ClipSet {
             .entry(node)
             .or_insert_with(|| WeightTween::at(WeightTween::START));
         tween.set_linear(1.0, blend);
-        let start_weight = tween.weight();
+        let tween_weight = tween.weight();
+        let start_weight = if self.node_tree_weight(node) <= 0.0 {
+            0.0
+        } else {
+            tween_weight
+        };
         let active = player.start(node);
         active.set_weight(start_weight);
         active

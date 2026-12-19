@@ -14,7 +14,8 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 /// EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT: the event SetIndividualImpactAOEEvent queues.
 const INDIVIDUAL_IMPACT: i32 = 1066;
 
-/// The most milliseconds SetIndividualImpactAOEEvent adds to its delay at random (`Random(150)`).
+/// The modulus `CVirtualMachineCommands::SetIndividualImpactAOEEvent` (0x0065C580, `ScriptCommand.cpp:7520`) applies
+/// to CRT `rand()` (`rand() % 0x96`, 0..150 ms) when spreading the impact delay.
 const IMPACT_SPREAD_MS: i32 = 150;
 
 impl Functions<'_> {
@@ -34,7 +35,7 @@ impl Functions<'_> {
         // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
         // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the ability, objects 0 and 1 the
         // caster and target and 2 the location's area, floats 0 to 2 its position, string 0 the running script's name;
-        // queued to OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the calling spell script,
+        // queued to OBJECT_SELF nBaseDelay + rand() % 0x96 milliseconds on, to run that script (the calling spell script,
         // which reads the event back), not the object's own. Nothing is checked. An OBJECT_SELF not there: the exe's
         // event goes nowhere; none queued. The due time is the world timer plus the delay (AddEventDeltaTime 0x0064ACE0
         // -> EC::WorldTimer::AddTime 0x00A35B90): the delay compared SIGNED with a day's milliseconds (none queued at a
@@ -58,7 +59,7 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         let delay = opt_int(m, args, 5, 0)?;
         let me = m.caller;
-        let delay = delay.wrapping_add(self.game.world.random_below(IMPACT_SPREAD_MS));
+        let delay = delay.wrapping_add((self.game.world.random_mut().crt_rand() % IMPACT_SPREAD_MS as u32) as i32);
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
         if self.game.world.get(me).is_some() {
@@ -265,6 +266,43 @@ mod tests {
                 (to, queued.event.kind, queued.event.creator, queued.event.target),
                 (me, super::super::INDIVIDUAL_IMPACT, me, OBJECT_INVALID)
             );
+        }
+
+        /// `CVirtualMachineCommands::SetIndividualImpactAOEEvent` (0x0065C580, `ScriptCommand.cpp:7520`) computes
+        /// `rand() % 0x96 + delay` using the CRT `rand()` stream, leaving the script `Random` stream untouched.
+        #[test]
+        fn set_individual_impact_aoe_event_draws_delay_from_crt_rand_stream() {
+            use crate::game::commands::{Location, script_commands::location_value};
+            use crate::scripting::commands::names::SET_INDIVIDUAL_IMPACT_AOE_EVENT;
+
+            const BASE_DELAY_MS: i32 = 500;
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            let loc = location_value(Location {
+                area,
+                position: Vec3::ZERO,
+                ..Location::default()
+            });
+            let mut expected_rng = *w.random();
+            let expected_jitter = (expected_rng.crt_rand() % super::super::IMPACT_SPREAD_MS as u32) as i32;
+            let start_ms = w.world_ms();
+
+            call(
+                &mut w,
+                me,
+                SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+                &[O(me), O(target), I(12), loc, I(BASE_DELAY_MS)],
+            );
+
+            assert_eq!(
+                *w.random(),
+                expected_rng,
+                "only the CRT rand() stream advances by one draw"
+            );
+            w.clock_mut().now += 1.0;
+            let queued = w.next_due().expect("queued impact");
+            assert_eq!((queued.at - start_ms) as i32, BASE_DELAY_MS + expected_jitter);
         }
     }
 }

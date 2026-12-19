@@ -231,8 +231,9 @@ pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p
 /// of a type not 0) is sent in place of the rest, its creator the projectile, and used up (0x007E8A72); else an
 /// ability's projectile raises ABILITY_CAST_IMPACT from its cast record
 /// ([`crate::game::combat::ability::queue_ability_cast_impact`], 0x007E71C0); else ATTACK_IMPACT from its attack record
-/// ([`raise_attack_impact`]). `hits` is a sweep's list (none at the arrival). Each is queued due now
-/// (`AIMaster::AddEventDeltaTime(0, 0, ...)`).
+/// (`raise_attack_impact`). `hits` is a sweep's list (none at the arrival). Each is queued due now with `receiver` as
+/// both caller and target (`AIMaster::AddEventDeltaTime(0, 0, receiver, receiver, 10, event)`,
+/// `CProjectile.cpp:458,882,889,912`).
 fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&[u32]>) {
     if p.event_target == OBJECT_INVALID {
         p.event_target = p.owner;
@@ -245,7 +246,7 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
         && let Some(mut event) = p.impact.take()
     {
         event.creator = id;
-        game.world.add_event_now(receiver, event);
+        game.world.add_event_now_by(receiver, receiver, event);
         return;
     }
     if let Some(record) = p.ability {
@@ -286,10 +287,10 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receive
             at,
             heading: p.flying.heading(),
         });
-    game.world.add_event_now(receiver, e);
+    game.world.add_event_now_by(receiver, receiver, e);
     if !matches!(p.record.result, 0 | RESULT_MISS | RESULT_BLOCKED) {
         for event in std::mem::take(&mut p.on_hit) {
-            game.world.add_event_now(receiver, event);
+            game.world.add_event_now_by(receiver, receiver, event);
         }
     }
 }
@@ -422,4 +423,53 @@ fn crowded_sweeps_remember_hits_and_keep_the_order_of_the_rays() {
     }
     let expected: Vec<_> = std::iter::once(100).chain((101..135).rev()).chain(135..=140).collect();
     assert_eq!(world.projectile(id).unwrap().hits, expected);
+}
+
+/// `CProjectile::RaiseImpact` (0x007E89F0, `CProjectile.cpp:912`) and `CProjectile::RaiseAttackImpact` (0x007E87C0,
+/// `CProjectile.cpp:882,889`) pass `receiver` as both queue caller and target to `AIMaster::AddEventDeltaTime`,
+/// keeping the projectile (or on-hit item) as each event's `creator`.
+#[cfg(test)]
+#[test]
+fn projectile_impacts_and_on_hit_queue_receiver_as_caller() {
+    use crate::scripting::events::EventData;
+    use crate::world::state::object::ObjectType;
+
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let receiver = world.add(ObjectType::Creature, "r", "r", area, Vec3::ZERO);
+    let weapon = world.add(ObjectType::Item, "w", "w", OBJECT_INVALID, Vec3::ZERO);
+
+    // Prepared script impact event (`CProjectile.cpp:912`).
+    let custom_proj = super::add_projectile(&mut world, &crate::game::NO_TABLES, 1, area, Vec3::ZERO, |p| {
+        p.event_target = receiver;
+        p.impact = Some(EventData::new(1066));
+    });
+    let p = world.projectile(custom_proj).cloned().unwrap();
+    arrive(&mut Game::bare(&mut world), &mut NoLevel, custom_proj, p);
+    {
+        let written = world.write_event_queue();
+        let [one] = &written[..] else {
+            panic!("expected 1 queued impact, got {}", written.len());
+        };
+        assert_eq!((one.caller, one.target), (receiver, receiver));
+        assert_eq!(one.data.unwrap().event.creator, custom_proj);
+    }
+    world.truncate_queue(0);
+
+    // Attack impact + on-hit event (`CProjectile.cpp:882,889`).
+    let mut on_hit = EventData::new(crate::scripting::event_types::item_onhit::KIND);
+    on_hit.creator = weapon;
+    let shot_proj = super::add_projectile(&mut world, &crate::game::NO_TABLES, 1, area, Vec3::ZERO, |p| {
+        p.event_target = receiver;
+        p.record.result = 1;
+        p.on_hit = vec![on_hit];
+    });
+    let p = world.projectile(shot_proj).cloned().unwrap();
+    arrive(&mut Game::bare(&mut world), &mut NoLevel, shot_proj, p);
+    let written = world.write_event_queue();
+    assert_eq!(written.len(), 2);
+    assert_eq!((written[0].caller, written[0].target), (receiver, receiver));
+    assert_eq!(written[0].data.unwrap().event.creator, shot_proj);
+    assert_eq!((written[1].caller, written[1].target), (receiver, receiver));
+    assert_eq!(written[1].data.unwrap().event.creator, weapon);
 }

@@ -133,18 +133,3 @@ pub fn hero_head_morph(own_appearance: bool, embedded: Option<String>, named: Op
         .or_else(|| embedded.filter(|_| own_appearance))
         .unwrap_or_default()
 }
-
-/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another: the
-/// paperdoll's figure's head where the hero has none of its own, as `GUIPaperdoll::Refresh` (0x007B8470) with its
-/// second argument set loads entry 0 of the race and gender's `heads` list (chargenmorphcfg.xml) and builds the
-/// figure's head from it. The name is read as `<race><gender>_cps_p01.mop`, not from the list (`inferred`).
-pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
-    let race = match race {
-        Some(1) => 'd',
-        Some(2) => 'e',
-        Some(3) => 'h',
-        _ => return String::new(),
-    };
-    let gender = if gender == Some(2) { 'f' } else { 'm' };
-    format!("{race}{gender}_cps_p01.mop")
-}

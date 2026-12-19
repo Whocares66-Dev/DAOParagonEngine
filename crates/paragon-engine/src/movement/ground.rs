@@ -56,7 +56,7 @@ pub use clock::{PhysicsClockPlugin, PhysicsClockSet, PhysicsStep};
 pub use placeables::has_collision_event;
 #[cfg(test)]
 pub(crate) use placeables::{KinematicNode, TestPropShape, TestPropShapeKind, shapes_now};
-pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_shapes};
+pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_blocking, placeable_shapes};
 pub(crate) use queries::{CURSOR_HITS, PlaceableContact};
 pub use queries::{CURSOR_MASK, SIGHT_MASK};
 pub(crate) use rooms::RoomLookup;

@@ -349,6 +349,87 @@ fn a_change_queues_the_modes_tree_at_the_front_of_the_queue() {
     );
 }
 
+/// When a mode's blend tree is queued on enter or exit (whether by Engine_SetModalAbilityGUI or idle
+/// SwitchModalAbilityOff), the play-animation command shall immediately carry BLOCK_BLEND_FOLLOW_ON (1) in data int 7
+/// and play its opening clip at Blend::TRANSITION (3.0). [CCCreatureStats::Engine_SetModalAbilityGUI 0x0071DA90,
+/// CCCreatureStats.cpp:1731,1748; CCCreature::SwitchModalAbilityOff 0x006B9970, CCCreature.cpp:10481;
+/// CCObject::QueuePlayAnimation 0x0073D150, CCObjectCommandQueue.cpp:411; CSSubActionHandler::PlayAnimation
+/// 0x007A4390, 0x007A456B]
+#[test]
+fn modal_blend_tree_commands_set_follow_on_blend_and_play_at_transition_rate() {
+    use crate::game::commands::animation::{
+        AnimationStep, BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT, Blend, PlayRows, PlayingAnimation,
+    };
+
+    let anim_rows = TableRows::default()
+        .text(crate::tables::anim_base::ID, "AnimName", ANIM_MODAL_ENTER, "modalenter")
+        .text(crate::tables::anim_base::ID, "AnimName", ANIM_MODAL_EXIT, "modalexit");
+    let play_rows = PlayRows {
+        length: &|_| 1.0,
+        step_length: &|_| 1.0,
+        loops: &|_| false,
+        deactivating: false,
+    };
+    let assert_transition = |w: &World, c: u32, expected_row: i32, case: &str| {
+        let cmd = w
+            .orders(c)
+            .unwrap()
+            .commands
+            .iter()
+            .find(|cmd| cmd.kind == PLAY_ANIMATION)
+            .expect(case);
+        assert_eq!(cmd.int(0), expected_row, "{case}: row");
+        assert_eq!(
+            cmd.int(BLOCK_BLEND_INT),
+            BLOCK_BLEND_FOLLOW_ON,
+            "{case}: int 7 == BLOCK_BLEND_FOLLOW_ON"
+        );
+        let step = PlayingAnimation::new(cmd).step(&anim_rows, &play_rows);
+        match step {
+            AnimationStep::Run {
+                first: Some(first),
+                blend,
+                ..
+            } => {
+                assert_eq!(first.row, expected_row, "{case}: first clip row");
+                assert_eq!(first.blend, Blend::TRANSITION, "{case}: first clip blend 3.0");
+                assert_eq!(blend, Blend::TRANSITION, "{case}: step blend 3.0");
+            }
+            other => panic!("{case}: expected AnimationStep::Run with first clip, got {other:?}"),
+        }
+    };
+
+    let mode_rows = mode_rows();
+    for (case, before, on, quiet, expected_row) in [
+        (
+            "Engine_SetModalAbilityGUI enter",
+            &[][..],
+            true,
+            false,
+            ANIM_MODAL_ENTER,
+        ),
+        (
+            "Engine_SetModalAbilityGUI quiet enter",
+            &[],
+            true,
+            true,
+            ANIM_MODAL_ENTER,
+        ),
+        ("Engine_SetModalAbilityGUI exit", &[BEAR], false, false, ANIM_MODAL_EXIT),
+    ] {
+        let (mut w, c) = scene();
+        in_modes(&mut w, c, before);
+        rule_with(&mut w, &mode_rows, |f| {
+            crate::game::combat::modal::set_modal_ability(&mut f.game, c, BEAR, on, quiet);
+        });
+        assert_transition(&w, c, expected_row, case);
+    }
+
+    let (mut w, mut scripts, c) = moded(&[BEAR], answers_nothing());
+    assert!(order_mode_off(&mut w, &mode_rows, &mut scripts, c, BEAR));
+    assert_transition(&w, c, ANIM_MODAL_EXIT, "SwitchModalAbilityOff idle exit");
+}
+
 /// If a switch changes nothing, or the ability has no BlendTree, or each hand holds a base that bars it, then the modal
 /// list shall never queue a tree command for it. [ForScript_Engine_SetModalAbilityGUI 0x0071DA90: the jumps at
 /// 0x0071DBBD and 0x0071DC2C; the BlendTree 0x70F463FA; bitm_base 0x074DC804, an empty hand and a missing row reading

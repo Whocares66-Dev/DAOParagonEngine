@@ -7,12 +7,14 @@ use crate::render::material::{
     static_mesh::{DaoStatic, SceneLights, StaticInstances},
 };
 use crate::render::render_path::{AreaLight, AreaLook};
+use crate::vector::ToCore;
 use crate::world::level::creature_spawn::{Creature, DrawnAs};
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting, PropLight};
 use crate::world::level::loader::{AreaRenderCache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
+use paragon_core::ai::pathfinding::grid::WalkGrid;
 use std::sync::Arc;
 
 mod animation;
@@ -129,13 +131,18 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        object_lighting(self.lights, at, self.ambient, None, None)
+        object_lighting(self.lights, at, self.ambient, None, None, None)
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`). It is lit once, as it is drawn
-    /// ([`object_lighting`], including both linked rooms), and as a prop where its model's Object has the prop flag
-    /// ([`prop_light`]); the model's light subset is left ([`LevelLights::for_object`]).
-    pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
+    /// ([`object_lighting`], including both linked rooms and the walk-grid cell's light subset), and as a prop where
+    /// its model's Object has the prop flag ([`prop_light`]).
+    pub(super) fn draw_placeable_as(
+        &mut self,
+        placed: &crate::world::area::Placed,
+        model: &str,
+        light_subset: Option<usize>,
+    ) -> (Entity, usize) {
         let entity = self.commands.spawn_empty().id();
         self.draw_placeable_into(
             entity,
@@ -143,6 +150,7 @@ impl Drawing<'_, '_, '_, '_> {
             Transform::from_translation(placed.at).with_rotation(placed.turn),
             model,
             Some(placed.rooms),
+            light_subset,
         )
     }
 
@@ -153,10 +161,18 @@ impl Drawing<'_, '_, '_, '_> {
         transform: Transform,
         model: &str,
         rooms: Option<(i32, i32)>,
+        light_subset: Option<usize>,
     ) -> (Entity, usize) {
         let entity = self.place_into(entity, format!("placeable {template}"), transform);
         let prop = prop_light(self.loader, model, self.ambient_override);
-        let lighting = object_lighting(self.lights, transform.translation, self.ambient, rooms, prop);
+        let lighting = object_lighting(
+            self.lights,
+            transform.translation,
+            self.ambient,
+            rooms,
+            prop,
+            light_subset,
+        );
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
@@ -286,14 +302,22 @@ fn prop_light(loader: &mut Loader, model: &str, ambient_override: Option<Vec3>) 
     })
 }
 
+/// Walk-grid cell light subset at a game-space position (`CCPlaceable::AddToScene` 0x0074F7A0 ->
+/// `Pathfinding::World::GetCellData` 0x00A46870 -> `WalkGrid::light_subset`); `None` (`-1`) without a walk grid.
+pub(super) fn walk_grid_light_subset(grid: Option<&WalkGrid>, at: Vec3) -> Option<usize> {
+    grid?.light_subset(at.truncate().core())
+}
+
 /// An object's light at its place: the choice made for a ball of a metre and a half about a point a metre above it
-/// ([`LevelLights::for_object`]), as a prop's where `prop` is given; with no level lights, the ambient alone.
+/// ([`LevelLights::for_object`]), as a prop's where `prop` is given (with its walk-grid cell's `light_subset`);
+/// with no level lights, the ambient alone and full sun (`1.0`).
 fn object_lighting(
     lights: Option<&LevelLights>,
     at: Vec3,
     ambient: Vec3,
     rooms: Option<(i32, i32)>,
     prop: Option<PropLight>,
+    light_subset: Option<usize>,
 ) -> ObjectLighting {
     let centre = at + Vec3::Z;
     let radius = 1.5;
@@ -304,8 +328,9 @@ fn object_lighting(
             ambient,
             probe: None,
             owner_prop: prop.is_some(),
+            sun_scale: 1.0,
         },
-        |lights| lights.for_object(centre, radius, ambient, rooms, prop),
+        |lights| lights.for_object(centre, radius, ambient, rooms, prop, light_subset),
     )
 }
 
@@ -448,7 +473,7 @@ mod tests {
         }
         let lights = LevelLights::of_lamps(lamps, Vec::new(), 2);
         for pair in [(1, 2), (2, 1)] {
-            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair), None);
+            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair), None, None);
             assert_eq!(lighting.lamps, [1, 2, 4]);
         }
     }
@@ -457,12 +482,12 @@ mod tests {
     fn object_lighting_keeps_only_ranked_static_lamps_from_level_choice() {
         let ambient = Vec3::splat(0.25);
         let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
-        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None, None);
+        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None, None, None);
         assert_eq!(lighting.lamps, vec![1, 3, 4]);
         assert_eq!(lighting.ambient, ambient);
 
         let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);
-        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None, None);
+        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None, None, None);
         assert_eq!(lighting.lamps, vec![3]);
         assert_eq!(lighting.ambient, ambient);
     }
@@ -475,12 +500,70 @@ mod tests {
         let (area, chosen) = (Vec3::splat(0.25), Vec3::new(0.2, 0.3, 0.4));
         let lights = LevelLights::of_ambients(&[(chosen, None)], 2);
         let prop = Some(PropLight::default());
-        let lit = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), prop);
-        assert_eq!((lit.ambient, lit.owner_prop), (chosen, true));
-        let plain = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), None);
-        assert_eq!((plain.ambient, plain.owner_prop), (area, false));
-        let unlit = object_lighting(None, Vec3::ZERO, area, None, prop);
-        assert_eq!((unlit.ambient, unlit.owner_prop), (area, true));
+        let lit = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), prop, None);
+        assert_eq!((lit.ambient, lit.owner_prop, lit.sun_scale), (chosen, true, 1.0));
+        let plain = object_lighting(Some(&lights), Vec3::ZERO, area, Some((1, 2)), None, None);
+        assert_eq!((plain.ambient, plain.owner_prop, plain.sun_scale), (area, false, 1.0));
+        let unlit = object_lighting(None, Vec3::ZERO, area, None, prop, None);
+        assert_eq!((unlit.ambient, unlit.owner_prop, unlit.sun_scale), (area, true, 1.0));
+    }
+
+    /// `CCPlaceable::AddToScene` (0x0074F7A0) reads the walk-grid cell's light subset (`WalkGrid::light_subset`),
+    /// shading a prop on an occluded cell to `SHADED_SUN` (`0.1`) while keeping `1.0` for sunlit cells and non-props.
+    #[test]
+    fn prop_on_occluded_walk_grid_cell_gets_shaded_sun_share() {
+        use super::walk_grid_light_subset;
+        use paragon_core::ai::pathfinding::grid::{Grid, WalkGrid};
+        use paragon_core::rendering::lights::manager::SHADED_SUN;
+        use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+        let grid = WalkGrid::new(Grid {
+            columns: 2,
+            rows: 1,
+            cell_size: 2.0,
+            cells: vec![0, 0],
+            light_subsets: vec![0, 1],
+            ..Default::default()
+        });
+        let layout = SceneLayout::Terrain(LayoutSun {
+            direction: paragon_core::math::Vec3::new(0.0, 0.0, -1.0),
+            level_colour: [1.0, 1.0, 1.0, 1.0],
+            figure_colour: [1.0, 1.0, 1.0, 1.0],
+            occludable: true,
+        });
+        let lights = LevelLights::of_sun_subsets(layout, vec![vec![], vec![-1]], &[], 3);
+        let under_roof = Vec3::new(0.5, 0.5, 0.0);
+        let in_open = Vec3::new(2.5, 0.5, 0.0);
+
+        let shaded_subset = walk_grid_light_subset(Some(&grid), under_roof);
+        let sunlit_subset = walk_grid_light_subset(Some(&grid), in_open);
+        assert_eq!(shaded_subset, Some(0));
+        assert_eq!(sunlit_subset, Some(1));
+        assert_eq!(walk_grid_light_subset(None, under_roof), None);
+
+        let prop_under_roof = object_lighting(
+            Some(&lights),
+            under_roof,
+            Vec3::ZERO,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            shaded_subset,
+        );
+        assert_eq!(prop_under_roof.sun_scale, SHADED_SUN);
+
+        let prop_in_open = object_lighting(
+            Some(&lights),
+            in_open,
+            Vec3::ZERO,
+            Some((1, 2)),
+            Some(PropLight::default()),
+            sunlit_subset,
+        );
+        assert_eq!(prop_in_open.sun_scale, 1.0);
+
+        let non_prop_under_roof =
+            object_lighting(Some(&lights), under_roof, Vec3::ZERO, Some((1, 2)), None, shaded_subset);
+        assert_eq!(non_prop_under_roof.sun_scale, 1.0);
     }
 
     /// PARAGON_AMBIENT set makes the area's ambient the colour drawn in place of the level's ambient light; unset, or

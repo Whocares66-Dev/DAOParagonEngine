@@ -150,6 +150,7 @@ pub(crate) const COMMAND_INTS: usize = 6;
 /// for the tree's sub-action 5 alone, so here the kind has its own slot and the play's loops stay 0. The block's float
 /// 3 (1.0 from the mode and the evade, 0x0073D1C1) is the play's speed, which `CSSubActionHandler::PlayAnimation`
 /// (0x007A4390) applies only above 0 and which at 1.0 leaves the length and rate as they are.
+#[cfg(test)]
 pub(crate) fn command_ints(row: i32, kind: i32) -> Vec<i32> {
     animation_ints(row, kind).to_vec()
 }
@@ -172,7 +173,7 @@ pub(crate) const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
 pub(crate) const BLEND_CODE_INSTANT: i32 = 2;
 
 /// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own
-/// (the block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
+/// (the block's +4, the data's int 7): `animation_ints` of the row and the kind (the block's +8), then the blend at
 /// [`BLOCK_BLEND_INT`].
 pub(crate) fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
     animation_ints(row, kind).into_iter().chain([blend]).collect()

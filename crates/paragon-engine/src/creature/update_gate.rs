@@ -1,8 +1,9 @@
 //! The gate on a creature's per-frame update, `CCCreature::ThrottleUpdate` (0x006A5200), for the systems that are slot
 //! 0x160's work (`CCCreature::RefreshIsInParty` 0x006BD4D0): the movement controller (`walk`, `UpdateMovement`), the
-//! body tilt. The rule is core's ([`paragon_core::game::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other
-//! reader, 0x006A5200"): a creature that is flagged (+0xCFC) or in the party updates every frame, any other once its
-//! model's level of detail's gap (0.1, 0.2 or 0.5 s) has gathered, given all of the time.
+//! body tilt, and the look-at update (`update_look_at`, `UpdateLookAt`). The rule is core's
+//! ([`paragon_core::game::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other reader, 0x006A5200"): a creature
+//! that is flagged (+0xCFC) or in the party updates every frame, any other once its model's level of detail's gap
+//! (0.1, 0.2 or 0.5 s) has gathered, given all of the time.
 //!
 //! What the byte +0xCFC is: `UpdateByte0xCFC` (0x006A42E0) sets it for a creature with a model object when that
 //! object's flag 0x20 is set, the appearance is the Wisp's, or the selection ring's effect object (+0xA08) has the
@@ -26,12 +27,12 @@
 //! world creature) and `EC::Cutscene::Actor::ResetModel` 0x007CE456 (a cut's actor, cutscene.rs, not taken here): no
 //! counterpart wired.
 //!
-//! The systems that are not gated here: the look-at (it writes the bones after the clips pose them each frame, so a
-//! skipped frame would show the unlooked pose; its own `UpdateLookAt` is behind the throttle in the exe, PLAY CHECK on
-//! far creatures), the animation clips and the root motion (the animation manager runs after slot 0x160 and is not
-//! behind the throttle), and the movement sounds, corpse decay, melee-ring centres and quickbar (not Bevy systems of
-//! the creature). A creature with no [`UpdateGate`] (the free-camera character, an actor of no script world) always
-//! updates.
+//! The systems that are not gated here: the post-animation look-at bone overlay (`look_at` in `PostUpdate`, which
+//! writes the held look-at pose onto the bones after clips pose them each frame, while `update_look_at` itself IS gated
+//! by [`UpdateGate`] in `ClientPass` with its full gathered time), the animation clips and the root motion (the
+//! animation manager runs after slot 0x160 and is not behind the throttle), and the movement sounds, corpse decay,
+//! melee-ring centres and quickbar (not Bevy systems of the creature). A creature with no [`UpdateGate`] (the
+//! free-camera character, an actor of no script world) always updates.
 //!
 //! Before the throttle, the list: `ClientAIMaster::Update` (0x0064A2D0) calls slot 0x160 only for the objects on its id
 //! list, which `SetVisible(true)` puts an object on (`AddObject` 0x00649BE0) and the end of a fade-out takes it off
@@ -64,9 +65,20 @@ impl Plugin for UpdateGatePlugin {
         // The client pass's (`ClientAIMaster::Update` 0x0064A2D0, after the frame's switch at 0x00641F9A), which reads
         // the rooms' darkness before the area's update of them (the mode's update, `CCModule::Update` into
         // `CCArea::Update` 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
+        // `run_client_updates` (`SetShownInRoom` and `UpdateControllerExtents` inside `CCCreature::AIUpdate`
+        // 0x006BD4D0, `CCCreature.cpp:11437-11471`) runs after `UpdateMovement` and `RootMotionSet` so room visibility
+        // and capsule extent growth observe this frame's moved position.
         app.init_resource::<ClientAiMaster>()
             .init_resource::<crate::render::occlusion::CreatureOcclusion>()
-            .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
+            .add_systems(
+                crate::scripting::world_pass::ClientPass,
+                (
+                    gate.in_set(UpdateGateSet),
+                    run_client_updates
+                        .after(UpdateGateSet)
+                        .after(crate::creature::root_motion::RootMotionSet),
+                ),
+            );
     }
 }
 
@@ -129,8 +141,9 @@ pub(crate) struct GateScratch {
 /// Evaluate each creature's update gate in typed Bevy ECS, updating [`UpdateGate`], [`ClientAiMaster::turns`], and
 /// [`SliceState`]. A drawing with no gate yet is gated at once with a new one (`ThrottleUpdate` 0x006A5200 needs no
 /// set-up frame). The turns are taken in `ClientAIMaster`'s list order (`AddObject` 0x00649BE0 appends, `Update`
-/// 0x0064A2D0 walks it), and core's per-creature `client_update` callbacks run at this system's command flush in that
-/// order.
+/// 0x0064A2D0 walks it); core's per-creature `client_update` callbacks run afterward in [`run_client_updates`] once
+/// frame movement and [`crate::creature::root_motion::RootMotionSet`] have settled (`CCCreature::AIUpdate` 0x006BD4D0,
+/// `CCCreature.cpp:11437-11471`).
 pub(crate) fn gate(
     mut commands: Commands,
     frame: Option<GateFrame>,
@@ -225,17 +238,25 @@ pub(crate) fn gate(
     f.slice.set_flagged(scratch.flags.drain(..));
     f.slice
         .set_client_pass(scratch.pass.drain().map(|(id, (_, dt))| (id, dt)));
-    if !f.client.turns.is_empty() {
-        commands.queue(run_client_updates);
-    }
 }
 
-/// Run core's per-creature `client_update` for every creature that passed the throttle this frame, in the list's order.
+/// Run core's per-creature `client_update` (`SetShownInRoom` and `UpdateControllerExtents`, `CCCreature::AIUpdate`
+/// 0x006BD4D0, `CCCreature.cpp:11441-11471`) for every creature that passed the throttle this frame, in the list's
+/// order, after frame movement and [`crate::creature::root_motion::RootMotionSet`].
 fn run_client_updates(world: &mut World) {
+    if !world.contains_resource::<Objects>() {
+        return;
+    }
+    let Some(mut client) = world.get_resource_mut::<ClientAiMaster>() else {
+        return;
+    };
+    if client.turns.is_empty() {
+        return;
+    }
+    let turns = std::mem::take(&mut client.turns);
     let install = Install::of(world);
     let data = InstallData::of(install.as_deref());
     let data = as_data(data.as_ref());
-    let turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
     for &(entity, object, _) in &turns {
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
         let darkness = world
@@ -318,7 +339,7 @@ mod tests {
         app.init_resource::<ClientAiMaster>()
             .init_resource::<RoomVisibility>()
             .insert_resource(Ground::empty())
-            .add_systems(Update, gate);
+            .add_systems(Update, (gate, run_client_updates).chain());
         let w = RulesWorld::from_ecs_mut(app.world_mut());
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -647,5 +668,51 @@ mod tests {
         app.update();
         assert!(ran(&app, occluded_drawing));
         assert!(ran(&app, ring_occluded_drawing));
+    }
+
+    /// `CCCreature::AIUpdate` (0x006BD4D0, `CCCreature.cpp:11437-11471`) calls `UpdateMovement` before
+    /// `SetShownInRoom` and `UpdateControllerExtents`. In `ClientPass`, `run_client_updates` shall run after
+    /// `UpdateGateSet` and `RootMotionSet` so movement in the same frame settles before `client_update` runs.
+    #[test]
+    fn ai_update_0x006bd4d0_run_client_updates_runs_after_root_motion_in_client_pass() {
+        use crate::creature::root_motion::{RootMotionPlugin, RootMotionSet};
+        use crate::scripting::world_pass::{ClientPass, schedule};
+        use paragon_core::math::Vec3;
+
+        let mut app = App::new();
+        app.add_schedule(schedule(ClientPass));
+        app.add_plugins((UpdateGatePlugin, RootMotionPlugin));
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<crate::world::rooms::RoomVisibility>()
+            .insert_resource(crate::movement::ground::Ground::empty());
+
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.model_state_mut(id).unwrap().shown_automatic = true;
+        set_shown_in_room(w, id, false);
+        crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+
+        // Simulate movement/root motion moving the creature during `RootMotionSet` and toggling `shown_automatic`
+        // only after movement: if `run_client_updates` ran before `RootMotionSet`, `shown_in_room` would stay false.
+        RulesWorld::from_ecs_mut(app.world_mut())
+            .model_state_mut(id)
+            .unwrap()
+            .shown_automatic = false;
+        let move_in_root_motion = move |world: &mut World| {
+            let w = RulesWorld::from_ecs_mut(world);
+            w.place_mut(id).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+            w.model_state_mut(id).unwrap().shown_automatic = true;
+        };
+        app.add_systems(ClientPass, move_in_root_motion.in_set(RootMotionSet));
+
+        app.world_mut().run_schedule(ClientPass);
+
+        let w = RulesWorld::from_ecs(app.world());
+        assert_eq!(w.place(id).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert!(
+            w.model_state(id).unwrap().shown_in_room,
+            "run_client_updates must observe post-RootMotionSet state in the same ClientPass"
+        );
     }
 }

@@ -200,11 +200,15 @@ impl Plugin for ScriptPlugin {
                     // The creature's drawing put where its place is before its step (a script's place, #417); the step
                     // itself reads the rules' place. Pending movement clears/stops/LOD updates emitted during earlier
                     // steps of this frame drain before `carry_out` so they never clobber a walk started here.
+                    // Placeable door blocking syncs before `carry_out` so doors opened earlier in the same world pass
+                    // update PhysX blocking before subsequent creatures step (`UpdateDoorCollision` 0x0074E850 ->
+                    // `SetCollisionBlocking` 0x0074D350).
                     draw_pass_creature_place,
                     clear_paths,
                     hard_stops,
                     setup_movement_paths,
                     fetch_clips,
+                    crate::movement::ground::placeable_blocking,
                     carry_out,
                     performer::effects::begin_effect_command,
                 )

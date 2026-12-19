@@ -213,16 +213,17 @@ impl Projectile {
     }
 }
 
-/// Whether a projectile's model is drawn on its own while the area `shown` is: one in flight
+/// Whether a projectile's model is drawn on its own (`Fired`) while the area `shown` is: one in flight
 /// ([`Projectile::in_flight`]: its model is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in
-/// the area shown (`area`, its object's), with no creature owning it (`owner_is_creature`: a creature's are drawn from
-/// its hand, the host's arrows): its start puts the model in the scene (+0x62C) of the area it takes
-/// (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own, else the controlled creature's,
-/// which is a script's). One in no area is drawn too, for a host with no areas: the exe puts that model in no scene
-/// (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is controlled in an
-/// area.
-pub fn drawn_projectile(projectile: &Projectile, area: u32, shown: Option<u32>, owner_is_creature: bool) -> bool {
-    projectile.in_flight() && (area == OBJECT_INVALID || area == shown.unwrap_or(OBJECT_INVALID)) && !owner_is_creature
+/// the area shown (`area`, its object's), whose owner has no drawn entity (`owner_drawn`: any projectile whose owner
+/// has a drawn model — creature or placeable — is held and flown by `draw_arrows` via `AttachToHoldNode` 0x007E6F70,
+/// leaving `Fired` for ownerless script shots and undrawn owners). Its start puts the model in the scene (+0x62C) of
+/// the area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own, else the
+/// controlled creature's, which is a script's). One in no area is drawn too, for a host with no areas: the exe puts
+/// that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature
+/// is controlled in an area.
+pub fn drawn_projectile(projectile: &Projectile, area: u32, shown: Option<u32>, owner_drawn: bool) -> bool {
+    projectile.in_flight() && (area == OBJECT_INVALID || area == shown.unwrap_or(OBJECT_INVALID)) && !owner_drawn
 }
 
 /// What `CProjectile::Arrive` (0x007E90B0) does with the object a projectile ends on ([`arrival_on`]).
@@ -304,5 +305,27 @@ impl World {
     /// [`World::projectile`], to change it: the part is marked changed, not the object.
     pub fn projectile_mut(&mut self, id: u32) -> Option<&mut Projectile> {
         self.part_mut(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawn_projectile_keeps_only_undrawn_owner_and_ownerless_shots_in_flight() {
+        let flying = Projectile {
+            phase: Phase::Flying,
+            ..Projectile::default()
+        };
+        let held = Projectile {
+            phase: Phase::Held,
+            ..Projectile::default()
+        };
+        assert!(drawn_projectile(&flying, 10, Some(10), false));
+        assert!(drawn_projectile(&flying, OBJECT_INVALID, Some(10), false));
+        assert!(!drawn_projectile(&flying, 10, Some(10), true));
+        assert!(!drawn_projectile(&flying, 10, Some(20), false));
+        assert!(!drawn_projectile(&held, 10, Some(10), false));
     }
 }

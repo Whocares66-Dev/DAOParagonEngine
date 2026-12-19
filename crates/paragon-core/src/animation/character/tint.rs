@@ -106,8 +106,15 @@ pub const TINT_BLOCK_DEFAULT: TintColours = {
 };
 
 /// The places in [`TintColours`] of a block's +0x1C and +0x2C, the diffuse and the specular opacity.
-const TINT_DIFFUSE_OPACITY: usize = 0;
+pub(super) const TINT_DIFFUSE_OPACITY: usize = 0;
 const TINT_SPECULAR_OPACITY: usize = 1;
+/// The places in [`TintColours`] of a block's +0x5C, +0x9C, +0x6C and +0xAC: the green and blue channels' diffuse and
+/// specular colours (`CCCreature::ApplyHeadMorph` 0x006BD700 copies green from block 4 and blue from block 5 into
+/// block 1).
+pub(super) const TINT_GREEN_DIFFUSE: usize = 4;
+pub(super) const TINT_GREEN_SPECULAR: usize = 5;
+pub(super) const TINT_BLUE_DIFFUSE: usize = 6;
+pub(super) const TINT_BLUE_SPECULAR: usize = 7;
 /// The places in [`TintColours`] of a block's +0x3C and +0x7C, the tint mask's alpha channel's diffuse and specular
 /// colour: the skin's.
 const TINT_ALPHA_DIFFUSE: usize = 8;
@@ -205,18 +212,4 @@ const NECK_TINT_SLOTS: usize = 3;
 /// model has a node of that name.
 pub fn takes_morph_skin(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
     (0..NECK_TINT_SLOTS).any(|slot| tinted_node(slot, &has_node).is_some_and(|n| n.eq_ignore_ascii_case(node)))
-}
-
-/// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
-/// the neck), 2 the eyes, 3 the hair.
-pub fn tint_slot(part: &str) -> Option<usize> {
-    if part.contains("_har_") {
-        Some(3)
-    } else if part.contains("_uem_") {
-        Some(2)
-    } else if part.contains("_uhm_") || part.contains("_uhf_") || part.contains("_hed_") {
-        Some(0)
-    } else {
-        None
-    }
 }

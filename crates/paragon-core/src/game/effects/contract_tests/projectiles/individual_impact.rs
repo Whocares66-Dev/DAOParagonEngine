@@ -84,8 +84,9 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
 fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
     /// The base delay a script gives, ms.
     const BASE_MS: i32 = 1000;
-    /// The first draw below 150 of the world's stream from its launch state (`Randoms::default`), ms.
-    const FIRST_DRAW_MS: i32 = 0;
+    /// The first draw below 150 of the CRT `rand()` stream from its launch state (`Randoms::default`, `_holdrand = 1`),
+    /// ms (`rand() % 0x96`, `ScriptCommand.cpp:7520`).
+    const FIRST_DRAW_MS: i32 = 41;
     let (mut w, area, me) = impact_caller();
     let l = location(area, Vec3::ZERO);
     let (start, start_ms) = (w.clock().now, w.world_ms());

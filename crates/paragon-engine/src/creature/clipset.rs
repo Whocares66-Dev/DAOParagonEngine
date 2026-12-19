@@ -119,6 +119,13 @@ pub struct ClipSet {
     main: Option<AnimationNodeIndex>,
     /// The weight tween of each node played through the set, kept for good (the exe keeps it in the node's entry).
     tweens: HashMap<AnimationNodeIndex, WeightTween>,
+    /// Root weight tween of each non-movement animation tree (`ModelAnimationTree::entries.Back().tween`,
+    /// `AnimBase::PlayCurrentAnimation` 0x00A5F9C0 / `ModelAnimationTree::CollectActiveClips` 0x008149D0). Trees not
+    /// yet faded out start at `1.0` (`AnimationTree::CreateInstance` 0x00813510, `AnimationTree.cpp:315-319`).
+    tree_tweens: HashMap<String, WeightTween>,
+    /// Non-movement root tree name (lowercased, without extension) owning each clip node (`AnimBase::FindTreeNameForClip`
+    /// 0x00A5E730).
+    node_trees: HashMap<AnimationNodeIndex, String>,
     /// The clips being let go, stopped when their weight is out.
     releasing: Vec<AnimationNodeIndex>,
     /// The clips whose weight was set to 0 by a play since the sounds attached to them were last released
