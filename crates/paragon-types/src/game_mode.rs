@@ -62,6 +62,14 @@ pub struct ModeSlots {
 }
 
 impl GameMode {
+    /// Whether the mode's `Update` runs `GameMode::UpdateCamera` (`CameraRig::Update` 0x006C4C60).
+    /// `GameModeGUI::Update` (0x00717FA0) and `GameModePartyPicker::Update` (0x0076C720) override
+    /// `GameMode::Update` without calling the base camera update (`PartyPicker` drives its own stage
+    /// camera in its running phase), and `Invalid` has no active mode object.
+    pub const fn updates_camera_rig(self) -> bool {
+        !matches!(self, Self::Invalid | Self::Gui | Self::PartyPicker)
+    }
+
     /// Whether the floaty layer is updated in this mode: `CClientExoApp::UpdateGUI` 0x005D5460 runs
     /// `GUIFloatyLayer::Update` after the GUI system's update unless the mode controller's current mode (+0x78) is 9,
     /// `GM_LOADING` (0x005D5492).

@@ -479,10 +479,11 @@ pub(super) fn update_camera(
             return;
         }
     }
-    if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
-        // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone:
-        // the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and
-        // updates the rig itself, in its running phase alone (ui/picker_stage.rs).
+    if controller.mode().updates_camera_rig() {
+        // Every mode whose `Update` calls `GameMode::Update` -> `UpdateCamera` (0x006942C0) steps the rig alone while
+        // the explore controller stands as it was. `GameModeGUI::Update` (0x00717FA0) does not update the camera at
+        // all (leaving the view frozen even when `pull_in` is non-zero after `ClearBehaviours`), and
+        // `GameModePartyPicker::Update` (0x0076C720) updates the rig itself in its running phase (ui/picker_stage.rs).
         game.rig.update_around(dt, &make_around());
         if game.placed {
             game.written = true;
@@ -874,7 +875,7 @@ mod tests {
 
         // Before placement (`game.placed == false`), non-explore rig updates must leave PathCamera untouched.
         frame_step_at(&mut app, start);
-        crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dialog);
         app.update();
         {
             let mut game = app.world_mut().resource_mut::<GameCamera>();
@@ -888,7 +889,7 @@ mod tests {
         assert_eq!(unplaced_at.translation, Vec3::new(10.0, 20.0, 30.0));
         assert!((unplaced_fov - initial_fov).abs() < 1e-6);
 
-        // Once placed (`game.placed == true`), Gui mode's fast-path rig update pushes shakes and FOV blends each frame.
+        // Once placed (`game.placed == true`), Dialog mode's rig update pushes shakes and FOV blends each frame.
         {
             let mut game = app.world_mut().resource_mut::<GameCamera>();
             game.put_eye(Vec3::new(0.0, -5.0, 2.0));
@@ -899,15 +900,15 @@ mod tests {
         }
         frame_step_at(&mut app, start + FRAME * 2);
         app.update();
-        let (gui_at_1, gui_fov_1) = pose(&app);
-        assert!(gui_fov_1 < initial_fov, "FOV blend must apply on frame 1 in Gui mode");
+        let (dialog_at_1, dialog_fov_1) = pose(&app);
+        assert!(dialog_fov_1 < initial_fov, "FOV blend must apply on frame 1 in Dialog mode");
         frame_step_at(&mut app, start + FRAME * 3);
         app.update();
-        let (gui_at_2, gui_fov_2) = pose(&app);
-        assert!(gui_fov_2 < gui_fov_1, "FOV blend must keep advancing in Gui mode");
+        let (dialog_at_2, dialog_fov_2) = pose(&app);
+        assert!(dialog_fov_2 < dialog_fov_1, "FOV blend must keep advancing in Dialog mode");
         assert_ne!(
-            gui_at_2.rotation, gui_at_1.rotation,
-            "camera shake must keep updating PathCamera rotation in Gui mode"
+            dialog_at_2.rotation, dialog_at_1.rotation,
+            "camera shake must keep updating PathCamera rotation in Dialog mode"
         );
 
         // Non-explore branch with a pending CameraTarget message (Dead + ClearPullIn) must also push rig updates.
@@ -930,5 +931,86 @@ mod tests {
             dead_at_2.rotation, dead_at_1.rotation,
             "camera shake must push to PathCamera through the non-explore CameraTarget branch"
         );
+    }
+
+    /// `GameModeGUI::Update` (0x00717FA0) does not call `GameMode::Update` or `UpdateCamera`. Opening the options or
+    /// pause menu while backed against a wall (`pull_in > 0`) clears the orbit behaviour via `SwitchMode`
+    /// (`ClearBehaviours` 0x006C4410), so stepping `CameraRig::Update` in `Gui` mode would compound `pull_in` toward
+    /// the world origin every frame. The camera must remain frozen while in `GameMode::Gui`.
+    #[test]
+    fn gui_mode_freezes_camera_even_with_active_wall_pull_in() {
+        struct WallBehind;
+        impl paragon_core::camera::Sweeps for WallBehind {
+            fn camera_sweep(
+                &self,
+                from: paragon_core::math::Vec3,
+                to: paragon_core::math::Vec3,
+                _radius: f32,
+                _mask: u32,
+            ) -> Option<paragon_core::math::Vec3> {
+                Some(from + (to - from) * 0.3)
+            }
+            fn sphere_clear(&self, _at: paragon_core::math::Vec3, _radius: f32, _mask: u32) -> bool {
+                true
+            }
+            fn ray_clear(&self, _from: paragon_core::math::Vec3, _to: paragon_core::math::Vec3, _mask: u32) -> bool {
+                true
+            }
+        }
+
+        let start = Instant::now();
+        let mut app = paused_app();
+        app.insert_resource(super::super::rig::CameraDriver::Explore)
+            .add_systems(PostUpdate, super::super::rig::apply_pose);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::IDENTITY,
+                Projection::Perspective(PerspectiveProjection::default()),
+                crate::render::render_path::PathCamera,
+            ))
+            .id();
+
+        // Simulate Explore mode with an orbit and a wall pulling the camera in (`pull_in > 0`).
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            let centre = paragon_core::math::Vec3::new(15.0, -22.0, 2.0);
+            let eye = paragon_core::math::Vec3::new(15.0, -27.0, 4.5);
+            game.put_eye(Vec3::new(eye.x, eye.y, eye.z));
+            game.rig
+                .start_orbit(0, paragon_core::math::Vec3::ZERO, 1.0, 5.0, 0.0, Some(centre));
+            game.rig.set_collision_mode(CollisionMode::Close, false);
+            let wall = WallBehind;
+            let find = |_| None;
+            let around = Around {
+                scene: Some(&wall),
+                find: &find,
+            };
+            game.rig.update_around(0.1, &around);
+            assert!(game.rig.pull_in() > 0.5, "wall sweep must pull the camera in");
+            // Simulate SwitchMode -> GameMode::Gui calling ClearBehaviours.
+            game.rig.clear_behaviours();
+        }
+
+        frame_step_at(&mut app, start);
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+        app.update();
+        let frozen_place = app.world().resource::<GameCamera>().rig.place;
+        let frozen_transform = *app.world().get::<Transform>(camera).unwrap();
+
+        for i in 1..=10 {
+            frame_step_at(&mut app, start + FRAME * i);
+            app.update();
+            assert_eq!(
+                app.world().resource::<GameCamera>().rig.place,
+                frozen_place,
+                "Gui mode must not move rig.place on frame {i} when pull_in > 0"
+            );
+            assert_eq!(
+                *app.world().get::<Transform>(camera).unwrap(),
+                frozen_transform,
+                "Gui mode must keep PathCamera frozen on frame {i}"
+            );
+        }
     }
 }
