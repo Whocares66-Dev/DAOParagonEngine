@@ -1830,6 +1830,7 @@ fn vanilla_shader_parity_contracts_hold() {
                 "const split_blend = {sb:?}f; {darken} const_assert abs(darken - {want:?}) < 1e-6;"
             ));
         }
+        assert!(src.contains("1.0 - REALTIME_LIGHTMAP_DARKEN * extra_darken"));
     }
     let vanilla_sun = terrain_src
         .lines()

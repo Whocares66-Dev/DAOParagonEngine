@@ -45,7 +45,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, fog_authored, Sc
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_biased_visibility, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback, sun_shadow_biased_visibility, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -270,17 +270,15 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     var lit_authored: vec3<f32>;
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
+    } else if (sun_shadow_replaces_baked()) {
+        let lit_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), lightmap_raw.a);
+        let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
+        lit_authored = lm_srgb * (1.0 - REALTIME_LIGHTMAP_DARKEN * extra_darken) + sun * lit_shadow + dynamic_diffuse;
     } else {
         let split_blend = scene_fog[material.fog_scene.x].params.z;
         let darken = saturate(split_blend) * 0.35 + 0.15;
-        if (sun_shadow_replaces_baked()) {
-            let lit_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), lightmap_raw.a);
-            let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
-            lit_authored = lm_srgb * (1.0 - darken * extra_darken) + sun * lit_shadow + dynamic_diffuse;
-        } else {
-            let char_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), 1.0);
-            lit_authored = lm_srgb * (darken * (char_shadow - 1.0) + 1.0) + sun * (char_shadow * lightmap_raw.a) + dynamic_diffuse;
-        }
+        let char_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), 1.0);
+        lit_authored = lm_srgb * (darken * (char_shadow - 1.0) + 1.0) + sun * (char_shadow * lightmap_raw.a) + dynamic_diffuse;
     }
     let colour_authored = fog_authored(
         max(lit_authored, vec3<f32>(0.0)) * (albedo * authored_relief(detail.z)),
@@ -346,8 +344,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // beyond the outer cascade or when shadows are disabled. This eliminates baked chunk-border
     // shadow seams while keeping continuous baked RGB indirect light (`lm_srgb`).
     let replaces_baked = sun_shadow_replaces_baked();
-    let split_blend = scene_fog[material.fog_scene.x].params.z;
-    let darken = saturate(split_blend) * 0.35 + 0.15;
     let to_shadow_light = sun_shadow_to_light();
     let has_shadow_dir = dot(to_shadow_light, to_shadow_light) > 0.01;
     let back_face = select(0.0, 1.0 - saturate(dot(n, to_shadow_light) * 10.0), has_shadow_dir);
@@ -387,18 +383,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         dynamic_specular += fall * dl.specular;
     }
 
-    // In real-time shadow mode, dim baked sunlit bounce where dynamic casters shadow sunlit ground.
-    // In vanilla shadow mode (`!replaces_baked`), match `terrain1.psh`: unconditional character shadow
-    // darkening on the lightmap and `char_shadow * lm.a * lm.a` on sun diffuse and static lamps.
+    // In real-time shadow mode, dim baked sunlit bounce uniformly (`REALTIME_LIGHTMAP_DARKEN`)
+    // across all camera zooms where dynamic casters shadow ground that was baked sunlit.
+    // In vanilla shadow mode (`!replaces_baked`), match `terrain1.psh`: zoom-dependent character
+    // shadow darkening on the lightmap (`0.15 + 0.35 * split_blend`) and `char_shadow * lm.a * lm.a`
+    // on sun diffuse and static lamps.
     var sun_diffuse_shadow: f32;
     var spec_shadow: f32;
     var lm_kept: f32;
     if (replaces_baked) {
         let extra_darken = max(lightmap_raw.a - max(lit_shadow, back_face), 0.0);
-        lm_kept = 1.0 - darken * extra_darken;
+        lm_kept = 1.0 - REALTIME_LIGHTMAP_DARKEN * extra_darken;
         sun_diffuse_shadow = lit_shadow;
         spec_shadow = lit_shadow;
     } else {
+        let split_blend = scene_fog[material.fog_scene.x].params.z;
+        let darken = saturate(split_blend) * 0.35 + 0.15;
         let char_shadow = max(lamp_shadow, back_face);
         lm_kept = darken * (char_shadow - 1.0) + 1.0;
         sun_diffuse_shadow = char_shadow * lightmap_raw.a * lightmap_raw.a;

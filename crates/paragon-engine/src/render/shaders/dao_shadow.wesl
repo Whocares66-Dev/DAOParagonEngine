@@ -23,6 +23,10 @@ const VOGEL_TAPS_FOLIAGE: i32 = 4;
 const POINT_VOGEL_TAPS: i32 = 12;
 const GOLDEN_ANGLE: f32 = 2.39996323;
 const SHADOW_TAU: f32 = 6.2831853;
+// Zoom-independent lightmap darkening when Paragon's real-time outdoor sun shadows fall on ground
+// or architecture that was baked sunlit (`lightmap.a > lit_shadow`). Matches vanilla's tactical
+// ceiling (`0.50`) at every camera zoom so over-the-shoulder shadows do not wash out to `0.15`.
+const REALTIME_LIGHTMAP_DARKEN: f32 = 0.5;
 
 // Unit vector toward the active shadow-casting sun in Bevy's world space, or zero when no shadow
 // map is active. Reading the directional light directly preserves the live per-room shadow

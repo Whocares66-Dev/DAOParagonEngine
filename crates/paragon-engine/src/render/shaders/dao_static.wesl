@@ -49,7 +49,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_lig
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -951,7 +951,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // lightmap alpha visibility and are never shadowed by the directional sun/moon shadow map.
         lamp_diffuse_shadow = lm_raw.a;
         lamp_spec_shadow = max(lm_raw.a, 0.2);
-        lightmap_kept = 1.0 - darken * extra_darken;
+        // Zoom-independent lightmap darkening (`REALTIME_LIGHTMAP_DARKEN`) so outdoor real-time
+        // world shadows keep consistent depth from over-the-shoulder through tactical view.
+        lightmap_kept = 1.0 - REALTIME_LIGHTMAP_DARKEN * extra_darken;
     }
     sun_diffuse_shadow *= pom_shadow;
     sun_spec_shadow *= pom_shadow;
