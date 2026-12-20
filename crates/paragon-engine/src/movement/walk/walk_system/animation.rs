@@ -418,11 +418,30 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree
         // (`rows.current() == MOVEMENT_ANIMATION`), play the pause over `MOVE_BLEND`; leave casts, swings,
         // scripted rows, and an already-playing pause untouched.
-        let Some(pause) = self
-            .performer
-            .map(|p| p.clips.get(&PAUSE_ROW).map_or(p.pause, |&(node, _)| node))
-            .or(self.clips.pause)
-        else {
+        if let Some(performer) = self.performer {
+            if let Some(&(pause, _)) = performer.clips.get(&PAUSE_ROW) {
+                if let (Some(player), Some(transitions), Some(rows)) = (
+                    self.player.as_deref_mut(),
+                    self.transitions.as_deref_mut(),
+                    self.rows.as_deref_mut(),
+                ) && let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND)
+                {
+                    active.repeat();
+                }
+                return;
+            }
+            if self.install.is_some() {
+                // `PAUSE_ROW` is not yet cached for the live `TreeSet` (e.g. `combat_sheathed` or a mode tree):
+                // load and enter idle through the single live-tree `PAUSE_ROW` resolver instead of falling back
+                // to the binary `performer.pause` side-channel.
+                let entity = self.entity;
+                self.commands.queue(move |world: &mut World| {
+                    crate::scripting::performer::clips::enter_idle_in_world(world, entity);
+                });
+                return;
+            }
+        }
+        let Some(pause) = self.performer.map(|p| p.pause).or(self.clips.pause) else {
             return;
         };
         let Some(player) = self.player.as_deref_mut() else {
@@ -687,11 +706,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 }
             }
         }
-        if (walking || strafing)
-            && let Some(pause) = clips.pause
-            && !is_releasing(transitions.as_deref(), pause)
-        {
-            player.stop(pause);
+        if walking || strafing {
+            stop_inactive_pause(self.performer, clips.pause, transitions.as_deref(), player);
         }
         if let Some(set) = transitions {
             set.set_strafe_shares(&shares[..share_count], flags.backward);
@@ -944,14 +960,23 @@ impl WalkerAnimation<'_, '_, '_, '_> {
                     }
                 }
             }
-            if let Some(pause) = self
-                .performer
-                .map(|p| p.clips.get(&PAUSE_ROW).map_or(p.pause, |&(node, _)| node))
-                .or(self.clips.pause)
-                && !is_releasing(transitions.as_deref(), pause)
-            {
-                player.stop(pause);
-            }
+            stop_inactive_pause(self.performer, self.clips.pause, transitions.as_deref(), player);
+        }
+    }
+}
+
+/// Stops any idle pause clip (`PAUSE_ROW` in the live `TreeSet`, or the fallback `pause` node) once locomotion is
+/// active, unless the clip set is still fading it out.
+fn stop_inactive_pause(
+    performer: Option<&crate::scripting::performer::Performer>,
+    fallback: Option<AnimationNodeIndex>,
+    transitions: Option<&ClipSet>,
+    player: &mut AnimationPlayer,
+) {
+    let live = performer.and_then(|p| p.clips.get(&PAUSE_ROW).map(|&(node, _)| node));
+    for pause in [live, performer.map(|p| p.pause), fallback].into_iter().flatten() {
+        if !is_releasing(transitions, pause) {
+            player.stop(pause);
         }
     }
 }

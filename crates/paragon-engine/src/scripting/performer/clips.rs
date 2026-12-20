@@ -212,6 +212,31 @@ pub(crate) fn tree_file(
     played_file_with_tree(install, trees, None, row).map(|(file, _, _)| file)
 }
 
+/// Resolves `row` in `trees`, filtering fallback-to-pause clips for `CASTS` and evade rows (`own_clip`).
+pub(crate) fn own_tree_file(
+    install: &paragon_assets::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    row: i32,
+) -> Option<String> {
+    let file = tree_file(install, trees, row);
+    let pause = (row != crate::creature::clipset::PAUSE_ROW && file.is_some())
+        .then(|| tree_file(install, trees, crate::creature::clipset::PAUSE_ROW))
+        .flatten();
+    paragon_core::game::performing::own_clip(row, file, pause.as_deref())
+}
+
+/// Follows `trees` on `performer.clips` through the single live-tree filename resolver (`own_tree_file`).
+pub(crate) fn follow_trees(
+    install: Option<&paragon_assets::Index>,
+    performer: &mut Performer,
+    trees: &paragon_core::animation::trees::TreeSet,
+) {
+    match install {
+        Some(install) => performer.clips.follow(trees, |set, row| own_tree_file(install, set, row)),
+        None => performer.clips.follow(trees, |_, _| None),
+    }
+}
+
 /// The file of a row's clip in the first tree of the list that plays the row, with no Replacement: the trees a clip
 /// is found in for playing, from index 0, an override tree passed over (`AnimBase::FindTreeNameForClip` 0x00A5E730
 /// tests `isOverrideTree`, so a creature does not play its own sync-victim tree's clips on itself). Row 0 asks no tree
@@ -253,19 +278,25 @@ fn load_row_inner(
     else {
         return performer.clips.get(&row).map(|&(node, len)| (node, len, None));
     };
-    let have = match from {
-        Tree::Lent => performer.borrowed_clips.get(&row),
-        Tree::Own => performer.clips.get(&row),
-    };
-    if let Some(&(node, len)) = have {
-        return Some((node, len, Some(tree_name)));
-    }
-    // A clip made for the file already (another row or another arrangement of the list found it) is the row's now.
-    if from == Tree::Own
-        && let Some(&made) = performer.clips.file_clip(&file)
-    {
-        performer.clips.insert(row, made);
-        return Some((made.0, made.1, Some(tree_name)));
+    // Resolve strictly by `.ani` filename for `Tree::Own` so a row can never return a stale clip from another tree
+    // order. `borrowed_clips` is cleared whenever `performer.borrowed` changes.
+    match from {
+        Tree::Lent => {
+            if let Some(&(node, len)) = performer.borrowed_clips.get(&row) {
+                return Some((node, len, Some(tree_name)));
+            }
+        }
+        Tree::Own => {
+            if let Some(&made) = performer.clips.file_clip(&file) {
+                performer.clips.insert(row, made);
+                return Some((made.0, made.1, Some(tree_name)));
+            }
+            // Synthetic unit tests may seed `performer.clips.insert(row, ..)` without calling `insert_file`;
+            // real figures derive `current` strictly from `(trees, files)` via `follow`/`refresh`.
+            if let Some(&(node, len)) = performer.clips.get(&row) {
+                return Some((node, len, Some(tree_name)));
+            }
+        }
     }
     // Neither store is written before this point: a missing or cached row leaves both untouched.
     let (Some(graphs), Some(named)) = (graphs, named) else {
@@ -367,7 +398,7 @@ impl RowAssets<'_> {
 
 /// Optional clip-loading resources for systems that also run in minimal unit tests without animation asset stores.
 #[derive(SystemParam)]
-pub(in crate::scripting) struct OptionalRowAssets<'w> {
+pub(crate) struct OptionalRowAssets<'w> {
     graphs: Option<ResMut<'w, Assets<AnimationGraph>>>,
     clip_assets: Option<crate::audio::creature_sound::NamedClips<'w>>,
 }
@@ -423,8 +454,8 @@ impl OptionalRowAssets<'_> {
     }
 }
 
-/// Loads `row` on demand for `entity` as a cached system (used by `drive_weapon_state`).
-pub(in crate::scripting) fn load_row_system(
+/// Loads `row` on demand for `entity` as a cached system (used by `drive_weapon_state`, `resolve_pause_node_in_world`).
+pub(crate) fn load_row_system(
     In((entity, row)): In<(Entity, i32)>,
     install: Option<Res<crate::world::level::Install>>,
     mut assets: OptionalRowAssets,
@@ -450,6 +481,55 @@ pub(in crate::scripting) fn load_row_system(
         row,
         clip_set.as_deref_mut(),
     )
+}
+
+/// Resolves the live `PAUSE_ROW` clip node for `entity` against its current `TreeSet`, loading the `.ani` on demand
+/// into the animation graph if needed, and falling back to `performer.pause` / `walker.pause` only when no tree
+/// defines row 1 or no install is present.
+pub(crate) fn resolve_pause_node_in_world(world: &mut World, entity: Entity) -> Option<AnimationNodeIndex> {
+    let loaded = world
+        .run_system_cached_with(load_row_system, (entity, crate::creature::clipset::PAUSE_ROW))
+        .ok()
+        .flatten()
+        .map(|(node, _)| node);
+    loaded
+        .or_else(|| {
+            world.get::<Performer>(entity).map(|p| {
+                p.clips
+                    .get(&crate::creature::clipset::PAUSE_ROW)
+                    .map_or(p.pause, |&(node, _)| node)
+            })
+        })
+        .or_else(|| world.get::<crate::world::level::Walker>(entity)?.pause)
+}
+
+/// Enters idle on `entity` through the single live-tree `PAUSE_ROW` resolver (`resolve_pause_node_in_world`).
+pub(crate) fn enter_idle_in_world(world: &mut World, entity: Entity) {
+    let Some(pause) = resolve_pause_node_in_world(world, entity) else {
+        return;
+    };
+    let Some(mut rows) = crate::creature::clipset::rows_in(world, entity).cloned() else {
+        return;
+    };
+    let Ok(mut e) = world.get_entity_mut(entity) else {
+        return;
+    };
+    let holder = crate::creature::clipset::rows_holder(entity, e.get::<crate::scripting::Draws>());
+    let entered = if let Ok((mut player, mut set)) =
+        e.get_components_mut::<(&mut AnimationPlayer, &mut crate::creature::clipset::ClipSet)>()
+    {
+        if let Some(active) = set.enter_idle(&mut rows, &mut player, pause, super::MOVE_BLEND) {
+            active.repeat();
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if entered && let Ok(mut h) = world.get_entity_mut(holder) {
+        h.insert(rows);
+    }
 }
 
 #[test]

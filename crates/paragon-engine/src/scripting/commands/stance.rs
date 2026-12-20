@@ -27,9 +27,60 @@ pub(in crate::scripting) fn stance(
         return;
     };
     let install = install.as_ref().map(|i| i.0.as_ref());
+    apply_stance_for(entity, &mut commands, install, &mut access, false);
+}
+
+/// Applies any pending stance / `SetCombatTrees` request on a single `entity` immediately (used by `bound_to_cut`).
+pub(in crate::scripting) fn apply_stance_system(
+    In(entity): In<Entity>,
+    mut commands: Commands,
+    install: Option<Res<crate::world::level::Install>>,
+    mut access: ParamSet<(&World, super::StanceFrame)>,
+) {
+    let install = install.as_ref().map(|i| i.0.as_ref());
+    apply_stance_for(entity, &mut commands, install, &mut access, false);
+}
+
+/// Drains pending stance / `SetCombatTrees` requests across all drawn creatures after `show_played` so combat-tree
+/// switches triggered by post-`world_frame` plays (`show_played`, `finish_overlays`) take effect in the same frame
+/// instead of waiting for the next `CreatureStep` turn.
+pub(in crate::scripting) fn sync_stances(
+    mut commands: Commands,
+    install: Option<Res<crate::world::level::Install>>,
+    mut access: ParamSet<(&World, super::StanceFrame)>,
+) {
+    let install = install.as_ref().map(|i| i.0.as_ref());
+    let pending_entities: Vec<Entity> = {
+        let frame = access.p1();
+        frame
+            .bodies
+            .iter()
+            .filter_map(|(entity, draws, performer, ..)| {
+                let needs_sync = !performer.stance_known
+                    || performer.stance_wanted != performer.in_combat()
+                    || frame
+                        .objects
+                        .get(draws.0)
+                        .is_ok_and(|(_, _, pending)| pending.is_some());
+                needs_sync.then_some(entity)
+            })
+            .collect()
+    };
+    for entity in pending_entities {
+        apply_stance_for(entity, &mut commands, install, &mut access, true);
+    }
+}
+
+fn apply_stance_for(
+    entity: Entity,
+    commands: &mut Commands,
+    install: Option<&paragon_assets::Index>,
+    access: &mut ParamSet<(&World, super::StanceFrame)>,
+    show_replay: bool,
+) {
     let (object, fighting, clip_tree) = {
         let mut frame = access.p1();
-        let Ok((draws, mut performer, mut player, mut set, _walker, mut graph, rest, clip_tree)) =
+        let Ok((_, draws, mut performer, mut player, mut set, _walker, mut graph, rest, clip_tree)) =
             frame.bodies.get_mut(entity)
         else {
             return;
@@ -104,7 +155,7 @@ pub(in crate::scripting) fn stance(
     });
     let replay = {
         let mut frame = access.p1();
-        let (Ok((_, mut performer, _, _, mut walker, _, _, _)), Some(mut rows)) =
+        let (Ok((_, _, mut performer, _, _, mut walker, _, _, _)), Some(mut rows)) =
             (frame.bodies.get_mut(entity), frame.rows.of_mut(entity))
         else {
             return;
@@ -131,9 +182,7 @@ pub(in crate::scripting) fn stance(
             trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
             rows.trees_mut().set_combat_trees(fighting, &appearance, &modes);
-            performer.clips.follow(rows.trees(), |set, row| {
-                crate::scripting::performer::clips::tree_file(i, set, row)
-            });
+            crate::scripting::performer::clips::follow_trees(Some(i), &mut performer, rows.trees());
         }
         performer.clips.set_combat_flag(fighting);
         let after = current.and_then(|row| file_of(&performer, row));
@@ -143,20 +192,7 @@ pub(in crate::scripting) fn stance(
             trees_touched && paragon_core::game::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
         });
         if let Some(to) = to {
-            performer.pause = to.pause;
-            if performer.walk.is_some() {
-                performer.walk = to.walk;
-                performer.run = to.run;
-            }
-            if walker.walk.is_some() || walker.run.is_some() {
-                walker.walk = to.walk.map(|(node, _)| node);
-                walker.run = to.run.map(|(node, _)| node);
-                walker.pause = Some(to.pause);
-            }
-            walker.walk_speed = to.speed;
-            walker.clip_speed = to.clip_speed;
-            walker.run_speed = to.run_speed;
-            walker.run_clip_speed = to.run_clip_speed;
+            performer.apply_stance(to, Some(&mut walker));
         }
         // The replay, the pause's too, is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301): core's play, which lets
         // go of the pair (0x006AA820); the body shows it in the new stance's clips.
@@ -177,6 +213,9 @@ pub(in crate::scripting) fn stance(
                     true,
                 );
             });
+            if show_replay {
+                let _ = world.run_system_cached(crate::scripting::performer::play_rows::show_played);
+            }
         });
     }
 }
@@ -188,6 +227,7 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
         'w,
         's,
         (
+            Entity,
             &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,

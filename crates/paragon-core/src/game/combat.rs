@@ -249,9 +249,6 @@ pub struct CreatureData {
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
     /// `IsModalAbilityActive`. In the order they were switched on, which the modal checks walk (0x0071DEE0).
     pub modal: Vec<i32>,
-    /// The blend-tree changes its modal abilities asked for and the host has not played (`Engine_SetModalAbilityGUI`
-    /// 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970): the host drains it.
-    pub blend_tree_changes: Vec<crate::game::combat::modal::BlendTreeChange>,
     /// What the interface is to be told of its modal abilities (`SetAbilityGuiAttribute` from 0x0071DA90): the last
     /// value per ability, kept as the instance's Status is (the HUD's quickbar reads it, `ability_status`):
     /// [`AbilityGuiAttribute`](crate::game::combat::modal::AbilityGuiAttribute).

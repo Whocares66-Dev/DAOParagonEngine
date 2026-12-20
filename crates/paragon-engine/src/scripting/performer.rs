@@ -234,6 +234,19 @@ impl Performer {
     pub(crate) fn cycle(&self, running: bool) -> Option<(AnimationNodeIndex, f32)> {
         if running { self.run.or(self.walk) } else { self.walk }
     }
+
+    /// Applies `to` onto this performer (and its `walker` when present): the single place stance fallback nodes and
+    /// movement speeds are synced across `stance`, `keep_through_redress`, and `Walker::refigure`.
+    pub(crate) fn apply_stance(&mut self, to: Stance, walker: Option<&mut crate::world::level::Walker>) {
+        self.pause = to.pause;
+        if self.walk.is_some() {
+            self.walk = to.walk;
+            self.run = to.run;
+        }
+        if let Some(walker) = walker {
+            walker.apply_stance(to);
+        }
+    }
 }
 
 /// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C),
@@ -337,8 +350,7 @@ mod run_tests {
         new.clips.follow(&base, |_, _| None);
         new.clips.insert_file("hm_cbt_u.attack_v1.ani", unarmed);
         new.clips.insert_file("mh_d_cbt.attack_v1.ani", dual_wield);
-        new.clips.insert_for(base.stamp(), SWING_ROW, unarmed);
-        new.clips.insert_for(fighting.stamp(), SWING_ROW, dual_wield);
+        new.clips.know(SWING_ROW);
 
         assert!(!performer.refigure(new, |set, row| {
             if row != SWING_ROW {

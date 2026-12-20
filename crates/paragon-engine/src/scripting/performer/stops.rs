@@ -27,25 +27,11 @@ pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut cr
     // walk, run, lean, or strafe leaf underneath `DIE`/`DEAD` or a cutscene pose.
     commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
         // A cut or death can stop a creature that gets no further movement updates. Apply the controller's
-        // one idle enter here, before StopLeafClips. The existing row guard leaves a cast or death row alone.
-        if enter_idle
-            && let Some(pause) = e
-                .get::<super::Performer>()
-                .map(|p| {
-                    p.clips
-                        .get(&crate::creature::clipset::PAUSE_ROW)
-                        .map_or(p.pause, |&(node, _)| node)
-                })
-                .or_else(|| e.get::<crate::world::level::Walker>()?.pause)
-            && let Some(mut rows) = crate::creature::clipset::rows_in(e.world(), entity).cloned()
-            && let Ok((mut player, mut set)) =
-                e.get_components_mut::<(&mut AnimationPlayer, &mut crate::creature::clipset::ClipSet)>()
-            && let Some(active) = set.enter_idle(&mut rows, &mut player, pause, super::MOVE_BLEND)
-        {
-            active.repeat();
-            let holder = crate::creature::clipset::rows_holder(entity, e.get::<crate::scripting::Draws>());
+        // one idle enter here, before StopLeafClips, through the single live-tree `PAUSE_ROW` resolver.
+        // The existing row guard leaves a cast or death row alone.
+        if enter_idle {
             e.world_scope(|world| {
-                world.entity_mut(holder).insert(rows);
+                super::clips::enter_idle_in_world(world, entity);
             });
         }
         let mut nodes = e

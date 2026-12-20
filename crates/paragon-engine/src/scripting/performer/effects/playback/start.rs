@@ -87,9 +87,7 @@ pub(super) fn start_pose(
                     rows.trees_mut()
                         .apply(paragon_core::animation::trees::APPLY_FIRST, new_tree, None);
                 }
-                performer.clips.follow(rows.trees(), |set, row| {
-                    crate::scripting::performer::clips::tree_file(install, set, row)
-                });
+                crate::scripting::performer::clips::follow_trees(Some(install), &mut performer, rows.trees());
             }
         }
     }

@@ -43,9 +43,7 @@ pub(super) fn release_pose<'a>(
                 recorded
                     .trees_mut()
                     .apply(paragon_core::animation::trees::REMOVE, name, None);
-                performer.clips.follow(recorded.trees(), |set, row| {
-                    crate::scripting::performer::clips::tree_file(install, set, row)
-                });
+                crate::scripting::performer::clips::follow_trees(Some(install), &mut performer, recorded.trees());
                 super::super::mode_trees::stop_tree(commands, entity, name.clone(), nodes);
                 paragon_core::game::performing::lent_tree_replay(Some(playing), from_lent, |row| {
                     paragon_core::animation::body_animation_loops(data, Some(recorded.trees()), row)

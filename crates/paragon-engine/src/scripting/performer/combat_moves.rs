@@ -212,6 +212,9 @@ pub(crate) fn bound_to_cut(
         // jump, 0x0069E5A5).
         stops.write(crate::audio::creature_sound::StopAllSounds(entity));
         performer.stance_wanted = false;
+        commands.queue(move |world: &mut World| {
+            let _ = world.run_system_cached_with(crate::scripting::commands::apply_stance_system, entity);
+        });
         hard_stop(&mut commands, entity, &mut walker);
     }
 }

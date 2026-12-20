@@ -15,7 +15,8 @@ use ambient::hero_at_camera;
 use bevy::prelude::*;
 use chargen::new_game;
 use commands::{
-    active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
+    active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, sync_stances,
+    test_move,
 };
 use death::{corpse_fades, death_hooks, death_noticed, die, die_needed, fade_corpses};
 use paragon_core::app::host_orders::HostOrders;
@@ -121,6 +122,7 @@ impl Plugin for ScriptPlugin {
                     effect_poses,
                     play_rows,
                     show_played,
+                    sync_stances,
                     die.run_if(die_needed),
                     // The drawings put where the world's frame left their objects, those a script placed first (a cut's
                     // actor's among them), before the poses are read from them.

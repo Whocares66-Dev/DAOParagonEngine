@@ -26,22 +26,20 @@ pub const DEATHBLOW_DEFAULT_CAST: i32 = 107;
 /// A creature's clips by animation row, as its animation set finds them: the set's trees are one list in an order
 /// ([`TreeSet`], the body's [`crate::animation::playing::PlayingRows::trees`], the only record of it), which the exe's
 /// functions change (`CCCreature::SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees` 0x006A56B0, `ApplyAnimationTree`
-/// 0x006B5B30), and with it the clip a row names. A row's clip is kept for the list's arrangement it was found in
-/// ([`TreeSet::stamp`]), so the cache cannot answer for an order the list is no longer in. The cache keeps the
-/// arrangement its rows answer for and changes it only by following the body's list ([`ClipCache::follow`]), after
-/// which it finds again each row it knows, among the clips it has made. The exe's other half of `SetCombatTrees` is the
-/// movement controller's combat-speed flag (`SetCombatSpeed`, the controller's +0xF9), kept here as
-/// [`ClipCache::combat_trees`]. `N` is the host's handle for a clip, which the rules never look into.
+/// 0x006B5B30), and with it the clip a row names. Every loaded clip is stored once by its `.ani` filename (`files`),
+/// and `current` is strictly derived for the live `trees` order via `file_of` whenever the cache follows a tree change
+/// ([`ClipCache::follow`]), so a row can never inherit a clip from another tree order. The exe's other half of
+/// `SetCombatTrees` is the movement controller's combat-speed flag (`SetCombatSpeed`, the controller's +0xF9), kept
+/// here as [`ClipCache::combat_trees`]. `N` is the host's handle for a clip, which the rules never look into.
 #[derive(Clone, Debug)]
 pub struct ClipCache<N> {
     trees: TreeSet,
-    /// Rows for the current `trees.stamp()` arrangement (direct `i32` lookup and O(current) iteration).
+    /// Rows derived for the current `trees` arrangement (direct `i32` lookup and O(current) iteration).
     current: HashMap<i32, (N, f32)>,
-    /// Rows cached for other `TreeSet::stamp()` arrangements (excluding `trees.stamp()`).
-    other_stamps: HashMap<u64, HashMap<i32, (N, f32)>>,
-    /// Every row ever given or loaded, to find again after the list changes.
+    /// Every row ever given or loaded, to resolve again from `files` after the list changes.
     known: HashSet<i32>,
-    /// The clips made, by their file (a clip is made once, whatever rows and arrangements ask for it).
+    /// The single authoritative store of clips made, by their `.ani` file (a clip is made once, whatever rows and
+    /// arrangements ask for it).
     files: HashMap<String, (N, f32)>,
     combat_trees: bool,
 }
@@ -51,7 +49,6 @@ impl<N> Default for ClipCache<N> {
         Self {
             trees: TreeSet::default(),
             current: HashMap::new(),
-            other_stamps: HashMap::new(),
             known: HashSet::new(),
             files: HashMap::new(),
             combat_trees: false,
@@ -91,26 +88,21 @@ impl<N: Copy> ClipCache<N> {
     }
 
     /// The body's list followed where it changed (its making, an order of the exe's functions, a figure drawn again
-    /// keeping the set it had), after which each row the cache knows that has no clip for the new arrangement takes the
-    /// clip of the file `file_of` finds for it in the new list, where that clip has been made; a row whose file has not
-    /// been made waits for its first load.
+    /// keeping the set it had), after which each row the cache knows is derived strictly from the clip made for the
+    /// file `file_of` finds for it in the new list; a row whose file has not been made waits for its first load.
     pub fn follow(&mut self, trees: &TreeSet, file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
-        let old_stamp = self.trees.stamp();
-        let new_stamp = trees.stamp();
-        if old_stamp == new_stamp && *trees == self.trees {
+        if trees.stamp() == self.trees.stamp() && *trees == self.trees {
             return;
         }
         self.learn_files(&file_of);
-        if new_stamp != old_stamp {
-            let prev = std::mem::take(&mut self.current);
-            if !prev.is_empty() {
-                self.other_stamps.insert(old_stamp, prev);
-            }
-            if let Some(next) = self.other_stamps.remove(&new_stamp) {
-                self.current = next;
-            }
-        }
+        self.current.clear();
         self.trees = trees.clone();
+        self.find_rows(&file_of);
+    }
+
+    /// Re-derive `current` for the live `trees` from `known` and `files` via `file_of`.
+    pub fn refresh(&mut self, file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
+        self.current.clear();
         self.find_rows(&file_of);
     }
 
@@ -148,21 +140,15 @@ impl<N: Copy> ClipCache<N> {
         self.current.contains_key(row)
     }
 
+    /// Remember `row` so `follow` and `refresh` resolve it against `files` for the live `TreeSet`.
+    pub fn know(&mut self, row: i32) {
+        self.known.insert(row);
+    }
+
     /// A row's clip for the arrangement now (a row loaded, `load_row`, or given by the host).
     pub fn insert(&mut self, row: i32, clip: (N, f32)) {
         self.known.insert(row);
         self.current.insert(row, clip);
-    }
-
-    /// A row's clip for an arrangement the list can be in (`TreeSet::stamp`): the figure's build makes each row's clip
-    /// for the arrangements a draw, a sheathe and the combat trees put the list in.
-    pub fn insert_for(&mut self, stamp: u64, row: i32, clip: (N, f32)) {
-        self.known.insert(row);
-        if stamp == self.trees.stamp() {
-            self.current.insert(row, clip);
-        } else {
-            self.other_stamps.entry(stamp).or_default().insert(row, clip);
-        }
     }
 
     /// A clip made from a file, for whatever rows find that file.

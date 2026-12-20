@@ -97,6 +97,19 @@ impl Walker {
         nodes
     }
 
+    /// Applies `to`'s speeds (and locomotion cycle handles when the walker carries cycles).
+    pub(crate) fn apply_stance(&mut self, to: Stance) {
+        if self.walk.is_some() || self.run.is_some() {
+            self.walk = to.walk.map(|(node, _)| node);
+            self.run = to.run.map(|(node, _)| node);
+            self.pause = Some(to.pause);
+        }
+        self.walk_speed = to.speed;
+        self.clip_speed = to.clip_speed;
+        self.run_speed = to.run_speed;
+        self.run_clip_speed = to.run_clip_speed;
+    }
+
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its
     /// path, its facing, its speed now); a transition clip of the old graph's is dropped.
     pub(super) fn refigure(&mut self, figure: Self, stance: Option<Stance>) {

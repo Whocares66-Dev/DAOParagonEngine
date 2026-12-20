@@ -37,7 +37,7 @@ pub use stance::{
 };
 pub use trees::{
     COMBAT_TREES_REPLAY_BLEND, Tree, animation_tree_order, combat_trees_replay, drop_undrawn_blend_trees,
-    due_blend_tree_changes, due_tree_orders, lent_tree_replay, trim_undrawn_trees,
+    due_tree_orders, lent_tree_replay, trim_undrawn_trees,
 };
 
 #[cfg(test)]

@@ -27,19 +27,6 @@ pub enum Tree {
     Lent,
 }
 
-/// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2,
-/// the `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A
-/// mode's tree put on or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
-pub fn due_blend_tree_changes(c: &mut CreatureData) -> Vec<(String, i32)> {
-    if c.blend_tree_changes.is_empty() {
-        return Vec::new();
-    }
-    c.blend_tree_changes
-        .drain(..)
-        .map(|change| (change.tree, crate::animation::trees::REMOVE))
-        .collect()
-}
-
 /// What the release of an effect's lent tree plays again (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330,
 /// `ApplyAnimationTree` kind 2, 0x006B5C3F to 0x006B5C77): where the clip playing is of that tree, its row if it loops,
 /// else the pause, at blend -2.0, none where it is not.
@@ -101,9 +88,6 @@ pub fn trim_undrawn_trees<'a>(
     for (id, mut creature) in creatures {
         if drawn.contains(&id.0) {
             continue;
-        }
-        if !creature.blend_tree_changes.is_empty() {
-            creature.blend_tree_changes.clear();
         }
         if matches!(creature.tree_orders.as_slice(), [] | [TreeOrder::WeaponTrees { .. }]) {
             continue;

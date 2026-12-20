@@ -312,11 +312,7 @@ pub fn redraw_worn(
 
 fn restore_stance(performer: &mut Performer) -> Option<Stance> {
     let stance = performer.fighting.filter(|_| performer.in_combat())?;
-    performer.pause = stance.pause;
-    if performer.walk.is_some() {
-        performer.walk = stance.walk;
-        performer.run = stance.run;
-    }
+    performer.apply_stance(stance, None);
     Some(stance)
 }
 
@@ -351,10 +347,10 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     let shape_changed = performer.refigure(new, |set, row| {
         install
             .as_ref()
-            .and_then(|i| crate::scripting::performer::clips::tree_file(&i.0, set, row))
+            .and_then(|i| crate::scripting::performer::clips::own_tree_file(&i.0, set, row))
     });
     let stance = restore_stance(&mut performer);
-    let pause = performer.pause;
+    let fallback_pause = performer.pause;
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
     let level = e
         .get::<Draws>()
@@ -385,6 +381,12 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
             world.flush();
         });
     }
+    // Resolve `PAUSE_ROW` against the creature's live `TreeSet` (not just the binary exploring/fighting stance) so
+    // `combat_sheathed` and mode trees start in their own pause clip immediately on redress.
+    let pause = crate::scripting::performer::clips::resolve_pause_node_in_world(world, entity).unwrap_or(fallback_pause);
+    let Ok(mut e) = world.get_entity_mut(entity) else {
+        return;
+    };
     let mut transitions = install
         .as_ref()
         .map_or_else(ClipSet::new, |i| ClipSet::of_install(&i.0));
@@ -396,7 +398,10 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     }
     let trees = e.get::<Performer>().map_or_default(|p| p.clips.trees().clone());
     e.insert(paused_body(transitions, trees, pause));
-    // Flush `ClipSet::bodied` so initial rows are settled on the object before any subsequent `KeptBody::restore`.
+    // Flush `ClipSet::bodied` so initial rows are settled on the object before any subsequent `KeptBody::restore`,
+    // and hang the rebuilt figure's weapons on their drawn/sheathed sockets on the redress frame itself.
+    world.flush();
+    let _ = world.run_system_cached(crate::scripting::performer::weapons::hang_weapons);
     world.flush();
 }
 

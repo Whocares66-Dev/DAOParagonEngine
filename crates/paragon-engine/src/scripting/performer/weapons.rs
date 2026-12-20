@@ -145,7 +145,7 @@ pub(crate) fn set_weapon_state(
 /// draw or sheathing clip (marks 3 through 6), at an equip (`refresh_wielded_weapons`) and at the creature's load, so a
 /// figure built or redrawn is hung by them too. A cut that acts the creature hangs them itself (cutscene.rs
 /// `drive_weapons`) and by the bytes when it lets go.
-pub(in crate::scripting) fn hang_weapons(
+pub(crate) fn hang_weapons(
     mut commands: Commands,
     mut creatures: Query<(
         Entity,

@@ -4,7 +4,6 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::tree_file;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
@@ -150,13 +149,6 @@ impl ModeTrees<'_, '_> {
             if new_figure && let Some(abilities) = abilities {
                 orders.extend(abilities.reapply_tree_orders());
             }
-            if !creature.blend_tree_changes.is_empty() {
-                orders.extend(
-                    paragon_core::game::performing::due_blend_tree_changes(&mut creature)
-                        .into_iter()
-                        .map(|(name, kind)| TreeOrder::Apply { kind, name }),
-                );
-            }
         } else if new_figure && let Some(abilities) = abilities {
             orders.extend(abilities.reapply_tree_orders());
         }
@@ -213,13 +205,8 @@ impl ModeTrees<'_, '_> {
                     None
                 }
             };
-            // The clips follow the body's list.
-            match install {
-                Some(install) => performer
-                    .clips
-                    .follow(body.trees(), |set, row| tree_file(install, set, row)),
-                None => performer.clips.follow(body.trees(), |_, _| None),
-            }
+            // The clips follow the body's list through the single live-tree filename resolver.
+            crate::scripting::performer::clips::follow_trees(install, &mut performer, body.trees());
             if let Some(row) = replay {
                 let blend = paragon_core::game::performing::BLEND_CODE_FIFTH;
                 self.commands.queue(move |world: &mut World| {

@@ -312,10 +312,17 @@ fn moder(at: Vec3, floats: &[f32]) -> (World, u32) {
 
 /// The trees the creature's modes were switched off with since last asked: the modes cancelled.
 fn cancelled(w: &mut World, c: u32) -> Vec<String> {
-    std::mem::take(&mut w.creature_data_mut(c).blend_tree_changes)
-        .into_iter()
-        .map(|t| t.tree)
-        .collect()
+    let mut removed = Vec::new();
+    w.creature_data_mut(c).tree_orders.retain(|order| match order {
+        crate::world::properties::TreeOrder::Apply { kind, name }
+            if *kind == crate::animation::trees::REMOVE =>
+        {
+            removed.push(name.clone());
+            false
+        }
+        _ => true,
+    });
+    removed
 }
 
 /// Puts `c` in combat.

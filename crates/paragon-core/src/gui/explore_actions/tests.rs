@@ -276,9 +276,16 @@ const TREE: &str = "stance_tree";
 
 fn trees_off(w: &World, c: u32) -> Vec<String> {
     w.creature_data(c)
-        .blend_tree_changes
+        .tree_orders
         .iter()
-        .map(|t| t.tree.clone())
+        .filter_map(|o| match o {
+            crate::world::properties::TreeOrder::Apply { kind, name }
+                if *kind == crate::animation::trees::REMOVE =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
         .collect()
 }
 

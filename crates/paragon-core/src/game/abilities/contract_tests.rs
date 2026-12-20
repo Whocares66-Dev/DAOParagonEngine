@@ -611,11 +611,20 @@ pub(super) fn tree_commands(w: &World, c: u32) -> Vec<TreeCommand> {
 /// The blend trees taken off `c` at once for the host (`ApplyAnimationTree(creature, 2, tree, 0)`), in order, taken; an
 /// object of another class has none.
 pub(super) fn trees_off_at_once(w: &mut World, c: u32) -> Vec<String> {
-    w.creature_mut(c)
-        .map_or_default(|c| std::mem::take(&mut c.blend_tree_changes))
-        .into_iter()
-        .map(|change| change.tree)
-        .collect()
+    let Some(c) = w.creature_mut(c) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    c.tree_orders.retain(|order| match order {
+        crate::world::properties::TreeOrder::Apply { kind, name }
+            if *kind == crate::animation::trees::REMOVE =>
+        {
+            removed.push(name.clone());
+            false
+        }
+        _ => true,
+    });
+    removed
 }
 
 /// The mode statuses the interface was told for `c` (`SetAbilityGuiAttribute` 0x00719A40), as `(ability, value)`; an

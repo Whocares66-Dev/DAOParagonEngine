@@ -56,15 +56,6 @@ const TREE_KIND_OFF: i32 = crate::animation::trees::REMOVE;
 /// seventh here.
 pub const TREE_KIND_INT: usize = crate::game::commands::animation::COMMAND_INTS;
 
-/// A blend tree taken off a creature at once (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature
-/// under a command, 0x006B9970); the host applies it. A tree put on or off through the queue is the play-animation
-/// command of [`queue_blend_tree`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlendTreeChange {
-    /// abi_base's `BlendTree` of the ability.
-    pub tree: String,
-}
-
 /// A mode's blend tree queued as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (type 14)
 /// of row 0x88 (on) or 0x89 (off) carrying the tree's name and the `ApplyAnimationTree` kind, at the front of the
 /// creature's queue and static (`QueuePlayAnimation` 0x0073D150 with front 1 and static 1, 0x0071DC81 and 0x0071DC16),
@@ -191,7 +182,10 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
         } else if let Some(o) = game.world.creature_mut(creature) {
-            o.blend_tree_changes.push(BlendTreeChange { tree });
+            o.tree_orders.push(crate::world::properties::TreeOrder::Apply {
+                kind: crate::animation::trees::REMOVE,
+                name: tree,
+            });
         }
     }
 }
