@@ -1,4 +1,4 @@
-//! Thin launcher binary running [`paragon_engine`].
+//! Game executable running [`paragon_engine`].
 
 // A release build for Windows is a windowed program, as the original is: Windows opens a console window for a console
 // program started from Explorer or from the launcher. A dev build keeps its console.

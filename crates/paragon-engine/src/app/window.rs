@@ -34,6 +34,8 @@ pub(super) fn add_window_systems(
             )
                 .chain(),
         );
+    #[cfg(windows)]
+    app.add_systems(Update, apply_executable_window_icon);
 }
 
 /// The main window's title, the string at 0x00AE0758: `Eclipse::PlatformWin32::CreateMainWindow` sets it with
@@ -139,6 +141,60 @@ fn position_primary_window(
     let origin = paragon_core::app::platform::make_window_position(desktop, outer);
     window.position = bevy::window::WindowPosition::At(IVec2::from_array(origin));
     *positioned = true;
+}
+
+/// Applies Win32 executable icon resource ID 1 (embedded by `crates/paragon/build.rs`) to the primary window's
+/// titlebar, Alt-Tab, and taskbar icons without duplicating icon bytes inside the binary.
+///
+/// Must run on the main thread (`NonSendMarker`): calling `SendMessageW` to a window owned by the main thread
+/// from a Bevy worker thread deadlocks because the main thread waits on `Update` instead of pumping Win32 messages.
+#[cfg(windows)]
+fn apply_executable_window_icon(
+    mut applied: Local<bool>,
+    primary: Query<&bevy::window::RawHandleWrapper, With<PrimaryWindow>>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+) {
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON,
+        SM_CYSMICON, SendMessageW, WM_SETICON,
+    };
+    use windows::core::PCWSTR;
+
+    if *applied {
+        return;
+    }
+    let Ok(wrapper) = primary.single() else {
+        return;
+    };
+    *applied = true;
+    let wgpu::rwh::RawWindowHandle::Win32(handle) = wrapper.get_window_handle() else {
+        return;
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
+    let icon_id = PCWSTR(core::ptr::without_provenance(1));
+    // SAFETY: `GetModuleHandleW(None)` returns the current process module handle; `LoadImageW` with `LR_SHARED`
+    // loads system-owned shared icons from resource ID 1 if embedded (returning `Err` cleanly otherwise);
+    // `SendMessageW(hwnd, WM_SETICON, ...)` assigns them to our live top-level Win32 window.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
+        let hinst = Some(HINSTANCE(module.0));
+        for (slot, cx_metric, cy_metric) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+            let cx = GetSystemMetrics(cx_metric);
+            let cy = GetSystemMetrics(cy_metric);
+            if let Ok(icon) = LoadImageW(hinst, icon_id, IMAGE_ICON, cx, cy, LR_SHARED) {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(slot as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+    }
 }
 
 /// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is:

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Packages Paragon (paragon-launcher + paragon) into a self-contained macOS
-# Paragon.app bundle and compressed Paragon-<hash>-macos-<arch>.dmg disk image.
+# Packages Paragon into two separate self-contained macOS app bundles —
+# Paragon.app (the game itself, launched directly) and Paragon Launcher.app
+# (optional configuration launcher) — plus a compressed
+# Paragon-<hash>-macos-<arch>.dmg disk image.
 #
 # Both binaries statically link PhysX and LGPL Bink-only FFmpeg, so the
-# resulting bundle requires no Homebrew runtime dylibs.
+# resulting bundles require no Homebrew runtime dylibs.
 #
 # Usage:
 #   ./tools/package_macos.sh [--out <dir>] [--no-build] [--app-only]
@@ -107,50 +109,73 @@ ARCH="$(uname -m)"
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
-APP_DIR="$OUT_DIR/Paragon.app"
-rm -rf "$APP_DIR"
-mkdir -p \
-    "$APP_DIR/Contents/MacOS" \
-    "$APP_DIR/Contents/Resources" \
-    "$APP_DIR/Contents/Resources/Licenses"
-
-cp "$LAUNCHER_BIN" "$APP_DIR/Contents/MacOS/paragon-launcher"
-cp "$GAME_BIN" "$APP_DIR/Contents/MacOS/paragon"
-chmod +x "$APP_DIR/Contents/MacOS/paragon-launcher" "$APP_DIR/Contents/MacOS/paragon"
-strip -x "$APP_DIR/Contents/MacOS/paragon-launcher" "$APP_DIR/Contents/MacOS/paragon"
-
-# Generate AppIcon.icns from the launcher art if iconutil & sips are available.
-ICON_SRC="$REPO_ROOT/crates/paragon-launcher/assets/orzammar_concept.png"
-ICON_PLIST_ENTRY=""
-if [[ -f "$ICON_SRC" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-    ICON_TMP="$(mktemp -d "${TMPDIR:-/tmp}/paragon-icon.XXXXXX")"
-    ICONSET="$ICON_TMP/AppIcon.iconset"
-    SQUARE="$ICON_TMP/square.png"
-    mkdir -p "$ICONSET"
-    sips -c 538 538 "$ICON_SRC" --out "$SQUARE" >/dev/null
-    for sz in 16 32 128 256 512; do
-        sz2=$((sz * 2))
-        sips -z "$sz" "$sz" "$SQUARE" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
-        sips -z "$sz2" "$sz2" "$SQUARE" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
-    done
-    iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
-    rm -rf "$ICON_TMP"
-    ICON_PLIST_ENTRY="    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>"
-fi
-
-# Include third-party static library notices if built into ../native-build.
 NATIVE_BUILD_DIR="$(cd "$REPO_ROOT/.." && pwd)/native-build"
-if [[ -d "$NATIVE_BUILD_DIR" ]]; then
-    for notice in PhysX-Apache-2.0.txt FFmpeg-LGPL-2.1.txt; do
-        found="$(find "$NATIVE_BUILD_DIR" -maxdepth 3 -path "*/licenses/$notice" -print -quit 2>/dev/null || true)"
-        if [[ -n "$found" ]]; then
-            cp "$found" "$APP_DIR/Contents/Resources/Licenses/$notice"
+
+# Build an .app bundle from an executable, icon source, and plist identity.
+# Args: <app_dir> <bin_path> <exec_name> <bundle_id> <bundle_name> <display_name> <icon_src> <crop_side_or_0>
+build_app_bundle() {
+    local app_dir="$1"
+    local bin_path="$2"
+    local exec_name="$3"
+    local bundle_id="$4"
+    local bundle_name="$5"
+    local display_name="$6"
+    local icon_src="$7"
+    local crop_side="$8"
+
+    rm -rf "$app_dir"
+    mkdir -p \
+        "$app_dir/Contents/MacOS" \
+        "$app_dir/Contents/Resources" \
+        "$app_dir/Contents/Resources/Licenses"
+
+    cp "$bin_path" "$app_dir/Contents/MacOS/$exec_name"
+    chmod +x "$app_dir/Contents/MacOS/$exec_name"
+    strip -x "$app_dir/Contents/MacOS/$exec_name"
+
+    local icon_plist_entry=""
+    if [[ -f "$icon_src" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        local icon_tmp iconset square
+        icon_tmp="$(mktemp -d "${TMPDIR:-/tmp}/paragon-icon.XXXXXX")"
+        iconset="$icon_tmp/AppIcon.iconset"
+        square="$icon_tmp/square.png"
+        mkdir -p "$iconset"
+        if [[ "$crop_side" -gt 0 ]]; then
+            sips -c "$crop_side" "$crop_side" "$icon_src" --out "$square" >/dev/null
+        else
+            cp "$icon_src" "$square"
+        fi
+        # Generate Retina 1x/2x sizes up to 512px (no upscaling past the 512px source).
+        for sz in 16 32 128 256; do
+            local sz2=$((sz * 2))
+            sips -z "$sz" "$sz" "$square" --out "$iconset/icon_${sz}x${sz}.png" >/dev/null
+            sips -z "$sz2" "$sz2" "$square" --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+        done
+        sips -z 512 512 "$square" --out "$iconset/icon_512x512.png" >/dev/null
+        iconutil -c icns "$iconset" -o "$app_dir/Contents/Resources/AppIcon.icns"
+        rm -rf "$icon_tmp"
+        icon_plist_entry="    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>"
+    fi
+
+    for notice_file in LICENSE THIRD-PARTY-NOTICES.md; do
+        if [[ -f "$REPO_ROOT/$notice_file" ]]; then
+            cp "$REPO_ROOT/$notice_file" "$app_dir/Contents/Resources/Licenses/$notice_file"
         fi
     done
-fi
 
-cat > "$APP_DIR/Contents/Info.plist" <<EOF
+    # Include third-party static library notices if built into ../native-build.
+    if [[ -d "$NATIVE_BUILD_DIR" ]]; then
+        for notice in PhysX-Apache-2.0.txt FFmpeg-LGPL-2.1.txt; do
+            local found
+            found="$(find "$NATIVE_BUILD_DIR" -maxdepth 3 -path "*/licenses/$notice" -print -quit 2>/dev/null || true)"
+            if [[ -n "$found" ]]; then
+                cp "$found" "$app_dir/Contents/Resources/Licenses/$notice"
+            fi
+        done
+    fi
+
+    cat > "$app_dir/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -158,22 +183,22 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Dragon Age: Origins — Paragon</string>
+    <string>${display_name}</string>
     <key>CFBundleExecutable</key>
-    <string>paragon-launcher</string>
+    <string>${exec_name}</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.whocares66.paragon</string>
+    <string>${bundle_id}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Paragon</string>
+    <string>${bundle_name}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
     <string>${GIT_HASH}</string>
-${ICON_PLIST_ENTRY}
+${icon_plist_entry}
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
@@ -184,19 +209,44 @@ ${ICON_PLIST_ENTRY}
 </plist>
 EOF
 
-echo "Ad-hoc signing $APP_DIR..."
-codesign --force --deep --sign - "$APP_DIR"
+    echo "Ad-hoc signing $app_dir..."
+    codesign --force --deep --sign - "$app_dir"
 
-# Hardline PII & local-path audit of the signed app bundle before creating the DMG.
-"$SCRIPT_DIR/check_pii.sh" --artifact "$APP_DIR"
+    # Hardline PII & local-path audit of the signed app bundle before creating the DMG.
+    "$SCRIPT_DIR/check_pii.sh" --artifact "$app_dir"
 
-echo "Built app bundle: $APP_DIR"
+    echo "Built app bundle: $app_dir"
+}
+
+APP_DIR="$OUT_DIR/Paragon.app"
+LAUNCHER_APP_DIR="$OUT_DIR/Paragon Launcher.app"
+
+build_app_bundle \
+    "$APP_DIR" \
+    "$GAME_BIN" \
+    "paragon" \
+    "dev.whocares66.paragon" \
+    "Paragon" \
+    "Dragon Age: Origins — Paragon" \
+    "$REPO_ROOT/crates/paragon/assets/paragon_icon.png" \
+    0
+
+build_app_bundle \
+    "$LAUNCHER_APP_DIR" \
+    "$LAUNCHER_BIN" \
+    "paragon-launcher" \
+    "dev.whocares66.paragon-launcher" \
+    "Paragon Launcher" \
+    "Dragon Age: Origins — Paragon Launcher" \
+    "$REPO_ROOT/crates/paragon-launcher/assets/orzammar_concept.png" \
+    538
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
     DMG_PATH="$OUT_DIR/Paragon-${GIT_HASH}-macos-${ARCH}.dmg"
     DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/paragon-dmg.XXXXXX")"
     trap 'rm -rf "$DMG_STAGE"' EXIT
     cp -R "$APP_DIR" "$DMG_STAGE/Paragon.app"
+    cp -R "$LAUNCHER_APP_DIR" "$DMG_STAGE/Paragon Launcher.app"
     ln -s /Applications "$DMG_STAGE/Applications"
     rm -f "$DMG_PATH"
     echo "Creating disk image: $DMG_PATH..."

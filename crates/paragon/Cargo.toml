@@ -1,6 +1,6 @@
 [package]
 name = "paragon"
-description = "Paragon launcher binary running paragon-engine"
+description = "Dragon Age: Origins — Paragon game executable"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 /// Details discovered inside a valid Dragon Age: Origins install directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallDetails {
-    /// Whether `bin_ship/DAOrigins.exe` exists (required for GOG encrypted DLC decryption & native tools).
+    /// Whether `bin_ship/DAOrigins.exe` exists (required for encrypted DLC key reading & native tools).
     pub has_exe: bool,
     /// Whether `Addins/dao_prc_ep_1` exists (Dragon Age: Origins — Awakening expansion).
     pub has_awakening: bool,
@@ -46,11 +46,7 @@ impl InstallStatus {
 }
 
 fn format_valid_summary(details: &InstallDetails) -> String {
-    let prefix = if details.has_exe {
-        "GOG Install Ready"
-    } else {
-        "Install Ready"
-    };
+    let prefix = "Install Ready";
     let mut parts: Vec<String> = Vec::new();
     if details.has_awakening {
         parts.push("Awakening".to_owned());
@@ -126,13 +122,33 @@ pub struct LaunchPlan {
     pub game_dir: PathBuf,
 }
 
-/// Resolves the sibling `paragon` executable next to `current_exe`, falling back to `"paragon"` on `PATH`.
+/// Resolves the `paragon` game executable next to `current_exe`, inside a sibling macOS `Paragon.app` bundle
+/// (when launched from `Paragon Launcher.app`), or falling back to `"paragon"` on `PATH`.
 pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
     let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
     if let Some(dir) = current_exe.and_then(Path::parent) {
         let sibling = dir.join(binary_name);
         if sibling.is_file() {
             return sibling;
+        }
+        // Separate macOS app bundles: `<parent>/Paragon Launcher.app/Contents/MacOS/paragon-launcher`
+        // resolves `<parent>/Paragon.app/Contents/MacOS/paragon`.
+        if let Some(apps_dir) = dir.parent().and_then(Path::parent).and_then(Path::parent) {
+            let bundle_bin = apps_dir
+                .join("Paragon.app")
+                .join("Contents")
+                .join("MacOS")
+                .join(binary_name);
+            if bundle_bin.is_file() {
+                return bundle_bin;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let installed = PathBuf::from("/Applications/Paragon.app/Contents/MacOS").join(binary_name);
+        if installed.is_file() {
+            return installed;
         }
     }
     PathBuf::from(binary_name)
@@ -286,7 +302,7 @@ mod tests {
                 other_addins: 3,
             })
         );
-        assert_eq!(gog_status.summary(), "GOG Install Ready (Awakening + 3 add-ins)");
+        assert_eq!(gog_status.summary(), "Install Ready (Awakening + 3 add-ins)");
     }
 
     #[test]
@@ -302,5 +318,29 @@ mod tests {
         let sibling = dir.0.join(binary_name);
         std::fs::write(&sibling, b"bin").unwrap();
         assert_eq!(resolve_paragon_binary(Some(&fake_launcher)), sibling);
+    }
+
+    #[test]
+    fn resolve_paragon_binary_finds_sibling_macos_app_bundle() {
+        let root = TempDir::new("macos-bundles");
+        let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
+        let launcher_bin = root
+            .0
+            .join("Paragon Launcher.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("paragon-launcher");
+        let game_bin = root
+            .0
+            .join("Paragon.app")
+            .join("Contents")
+            .join("MacOS")
+            .join(binary_name);
+        std::fs::create_dir_all(launcher_bin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(game_bin.parent().unwrap()).unwrap();
+        std::fs::write(&launcher_bin, b"launcher").unwrap();
+        std::fs::write(&game_bin, b"game").unwrap();
+
+        assert_eq!(resolve_paragon_binary(Some(&launcher_bin)), game_bin);
     }
 }
