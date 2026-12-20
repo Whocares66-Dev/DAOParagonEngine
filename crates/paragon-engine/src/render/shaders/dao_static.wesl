@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -372,6 +372,18 @@ fn prop_shadow_floor(p: vec3<f32>) -> f32 {
     return select(0.0, PROP_NEAR_SHADOW_FLOOR, in_near);
 }
 
+// Post-emitter faded static meshes (`FadeoutGeometry`, `Occluder`, `VFX_AUTHORED`) encode to
+// authored γ=2.2 space so hardware alpha blending matches vanilla DX9 rather than washing out
+// dark faded geometry in linear HDR.
+fn static_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
+    @if(VFX_AUTHORED) {
+        return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
+    }
+    @else {
+        return vec4<f32>(colour, saturate(alpha));
+    }
+}
+
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
 fn finish(
@@ -397,7 +409,7 @@ fn finish(
         if (cov <= 0.0) {
             discard;
         }
-        return vec4<f32>(colour, saturate(cov));
+        return static_output(colour, cov);
     }
     @else {
         @if(!NO_DISCARD) {
@@ -405,7 +417,7 @@ fn finish(
                 discard;
             }
         }
-        return vec4<f32>(colour, saturate(out_alpha));
+        return static_output(colour, out_alpha);
     }
 }
 
@@ -750,7 +762,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             if (cov <= 0.0) {
                 discard;
             }
-            return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(cov));
+            return static_output(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), cov);
         }
         @else {
             @if(!NO_DISCARD) {
@@ -758,7 +770,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                     discard;
                 }
             }
-            return vec4<f32>(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), saturate(out_alpha));
+            return static_output(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), out_alpha);
         }
     }
 

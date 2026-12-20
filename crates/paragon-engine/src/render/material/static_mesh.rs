@@ -925,15 +925,15 @@ macro_rules! static_material {
         }
 
         impl AsBindGroup for DaoStatic {
-            type Data = Draw;
+            type Data = crate::render::material::FadeDrawKey;
             type Param = <DaoStaticBindings as AsBindGroup>::Param;
 
             fn label() -> &'static str {
                 "DaoStatic"
             }
 
-            fn bind_group_data(&self) -> Draw {
-                self.state
+            fn bind_group_data(&self) -> crate::render::material::FadeDrawKey {
+                crate::render::material::FadeDrawKey::new(self.state, self.order)
             }
 
             fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
@@ -1035,7 +1035,7 @@ impl Material for DaoStatic {
         self.order
     }
 
-    state_pipeline!(specialize_cutout);
+    state_pipeline!(specialize_cutout_fade);
 }
 
 #[cfg(test)]

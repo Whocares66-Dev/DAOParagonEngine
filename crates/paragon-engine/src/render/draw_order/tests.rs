@@ -377,6 +377,84 @@ fn authored_transparents_group_after_linear_while_keeping_distance_order() {
     assert_eq!(drawn, [far_lin, mid_lin, far_auth, near_auth]);
 }
 
+/// Across `dadefaultsub.sub.xml` submission groups (`GROUP_STEP` buckets), submission-group order takes
+/// precedence over the `VFX_AUTHORED` batching key so `TransparentGeometry` emitters (such as Stealth's
+/// `fx_smoke_vol_blend`) always draw before `FadeoutGeometry` (+1) and `FadeoutGeometry2` (+2) even if a
+/// fadeout pass is linear, and `WaterPlanes` (-8) / `PreEmitterFadeoutGeometry` (-1) stay ahead of emitters.
+#[test]
+fn submission_group_order_takes_precedence_over_authored_domain() {
+    use super::transparent::order_by_eye_distance_with_domain;
+    use bevy::core_pipeline::core_3d::TransparentSortingInfo3d;
+    use bevy::render::render_phase::{
+        DrawFunctionId, PhaseItem, PhaseItemExtraIndex, SortedRenderPhase, ViewRangefinder3d,
+    };
+    use bevy::render::render_resource::CachedRenderPipelineId;
+    use paragon_core::rendering::material_instance::GROUP_STEP;
+
+    let eye = Vec3::ZERO;
+    let rangefinder = ViewRangefinder3d::from_world_from_view(&bevy::math::Affine3A::IDENTITY);
+    let mut world = World::new();
+    let water = MainEntity::from(world.spawn_empty().id());
+    let pre_emitter = MainEntity::from(world.spawn_empty().id());
+    let prop_lin = MainEntity::from(world.spawn_empty().id());
+    let smoke_auth = MainEntity::from(world.spawn_empty().id());
+    let stealthed_body_lin = MainEntity::from(world.spawn_empty().id());
+    let stealthed_body_auth = MainEntity::from(world.spawn_empty().id());
+    let stealthed_hair = MainEntity::from(world.spawn_empty().id());
+
+    let lin_pipe = CachedRenderPipelineId::new(0);
+    let auth_pipe = CachedRenderPipelineId::new(1);
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    let placements = [
+        (stealthed_hair, Vec3::new(0.0, 0.0, -5.0), 2.0 * GROUP_STEP + 2.0, auth_pipe),
+        (stealthed_body_auth, Vec3::new(0.0, 0.0, -5.0), GROUP_STEP, auth_pipe),
+        (stealthed_body_lin, Vec3::new(0.0, 0.0, -5.0), GROUP_STEP, lin_pipe),
+        (smoke_auth, Vec3::new(0.0, 0.0, -5.0), 0.0, auth_pipe),
+        (prop_lin, Vec3::new(0.0, 0.0, -5.0), 0.0, lin_pipe),
+        (pre_emitter, Vec3::new(0.0, 0.0, -5.0), -GROUP_STEP, lin_pipe),
+        (water, Vec3::new(0.0, 0.0, -5.0), -8.0 * GROUP_STEP, lin_pipe),
+    ];
+    for (entity, pos, depth_bias, pipeline) in placements {
+        let sorting_info = TransparentSortingInfo3d::Sorted {
+            mesh_center: pos,
+            depth_bias,
+        };
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: sorting_info.sort_distance(&rangefinder),
+            pipeline,
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+    let mut scratch = Vec::new();
+    order_by_eye_distance_with_domain(
+        &mut phase,
+        eye,
+        &rangefinder,
+        &mut scratch,
+        |_| None,
+        |_| 0,
+        |item| item.pipeline == auth_pipe,
+    );
+    let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(
+        drawn,
+        [
+            water,
+            pre_emitter,
+            prop_lin,
+            smoke_auth,
+            stealthed_body_lin,
+            stealthed_body_auth,
+            stealthed_hair,
+        ]
+    );
+}
+
 #[test]
 fn missing_gpu_instance_transform_falls_back_to_mesh_center_instead_of_origin() {
     use bevy::math::{Affine3, Affine3Ext};

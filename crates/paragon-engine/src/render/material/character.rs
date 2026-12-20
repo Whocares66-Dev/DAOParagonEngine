@@ -256,15 +256,15 @@ macro_rules! character_material {
         }
 
         impl AsBindGroup for DaoCharacter {
-            type Data = Draw;
+            type Data = crate::render::material::FadeDrawKey;
             type Param = <DaoCharacterBindings as AsBindGroup>::Param;
 
             fn label() -> &'static str {
                 "DaoCharacter"
             }
 
-            fn bind_group_data(&self) -> Draw {
-                self.state
+            fn bind_group_data(&self) -> crate::render::material::FadeDrawKey {
+                crate::render::material::FadeDrawKey::new(self.state, self.order)
             }
 
             fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
@@ -411,7 +411,7 @@ impl Material for DaoCharacter {
         self.order
     }
 
-    state_pipeline!(specialize_cutout);
+    state_pipeline!(specialize_cutout_fade);
 }
 
 #[cfg(test)]
@@ -503,6 +503,24 @@ mod prepass_tests {
         let mut skipped = base_character();
         skipped.state = skipped.state.skipped();
         assert_eq!(skipped.alpha_mode(), AlphaMode::Blend);
+
+        // Post-emitter faded characters (`FadeoutGeometry` / `FadeoutGeometry2`, order > 0) blend in the
+        // authored γ=2.2 target (`VFX_AUTHORED`), whereas opaque passes, regular HairAlpha passes (< 0),
+        // and PreEmitterFadeoutGeometry corpses (< 0) stay linear.
+        assert!(!base_character().bind_group_data().authored);
+        hair_pass3.order = -1_099_998.0;
+        assert!(!hair_pass3.bind_group_data().authored);
+        let mut pre_emitter_corpse = base_character();
+        pre_emitter_corpse.state = pre_emitter_corpse.state.faded(crate::render::state::FadeMode::Model);
+        pre_emitter_corpse.order = -100_000.0;
+        assert!(!pre_emitter_corpse.bind_group_data().authored);
+        let mut stealthed = base_character();
+        stealthed.state = stealthed.state.faded(crate::render::state::FadeMode::Model);
+        stealthed.order = 100_000.0;
+        assert!(stealthed.bind_group_data().authored);
+        let mut stealthed_hair = hair_pass3.clone();
+        stealthed_hair.order = 200_002.0;
+        assert!(stealthed_hair.bind_group_data().authored);
     }
 
     #[test]

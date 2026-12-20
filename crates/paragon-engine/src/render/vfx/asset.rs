@@ -660,4 +660,37 @@ mod tests {
             );
         }
     }
+
+    /// Stealth (`fxa_stealth_c.mmh`, row 90284) carries a dark gray `(0.2, 0.2, 0.2)` remote material with
+    /// `White.dds` and `falloff = 5.0`, driven by `gob_remotematerialalpha` across impact, duration, and cessation.
+    #[test]
+    fn installed_stealth_binds_remote_material_alpha() {
+        use super::{BLUEPRINT_ITEM, phase_clip};
+        use paragon_assets::Effect;
+        use paragon_core::rendering::emitter::tag::REMOTE_ALPHA;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let bytes = install.read("fxa_stealth_c.mmh").expect("fxa_stealth_c.mmh");
+        let effect = Effect::parse(&bytes).expect("parse fxa_stealth_c.mmh");
+        let remote = effect.remote_material.expect("fxa_stealth_c remote material");
+        assert_eq!(remote.tint, [0.2, 0.2, 0.2, 1.0]);
+        assert_eq!(remote.falloff, 5.0);
+        assert!(!remote.invert);
+        assert!(effect.remote_decal.eq_ignore_ascii_case("white.dds"));
+        for file in [
+            "fxa_stealth_c.impa.ani",
+            "fxa_stealth_c.dura.ani",
+            "fxa_stealth_c.cess.ani",
+        ] {
+            let clip = phase_clip(&install, &effect, file).expect(file);
+            assert!(
+                clip.channels
+                    .iter()
+                    .any(|c| c.item == BLUEPRINT_ITEM && c.parameter == REMOTE_ALPHA),
+                "{file} must bind gob_remotematerialalpha"
+            );
+        }
+    }
 }

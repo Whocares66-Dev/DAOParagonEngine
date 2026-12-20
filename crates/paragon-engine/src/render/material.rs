@@ -85,6 +85,41 @@ macro_rules! delegate_draw_bindings {
     };
 }
 
+/// Pipeline specialization key for materials that participate in post-emitter fade groups
+/// (`FadeoutGeometry`, `FadeoutGeometry2`, `Occluder`): render state plus whether blended post-emitter
+/// passes (`order > 0`) draw into the authored γ=2.2 target (`VFX_AUTHORED`) to match vanilla DX9 alpha
+/// blending without splitting the `TransparentGeometry` authored run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FadeDrawKey {
+    pub draw: crate::render::state::Draw,
+    pub authored: bool,
+}
+
+impl FadeDrawKey {
+    pub(crate) fn new(draw: crate::render::state::Draw, order: f32) -> Self {
+        Self {
+            draw,
+            authored: draw.blend.is_some() && order > 0.0,
+        }
+    }
+}
+
+/// Applies `VFX_AUTHORED` and `AUTHORED_FORMAT` to color-writing pipelines keyed by [`FadeDrawKey`].
+pub(super) fn apply_authored_fade_blend(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    key: FadeDrawKey,
+) {
+    if key.authored
+        && let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.iter().any(Option::is_some)
+    {
+        fragment.shader_defs.push(effects::VFX_AUTHORED.into());
+        for target in fragment.targets.iter_mut().flatten() {
+            target.format = effects::AUTHORED_FORMAT;
+        }
+    }
+}
+
 /// A family's `specialize`, its pass's render state applied (`state::apply`), and its `alpha_mode` the state's: written
 /// in the family's `impl Material`, `(specialize)` for a family whose alpha mode is its own.
 macro_rules! state_pipeline {
@@ -117,6 +152,20 @@ macro_rules! state_pipeline {
             crate::render::state::apply(descriptor, &key.bind_group_data);
             crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
             crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data);
+            Ok(())
+        }
+    };
+    (specialize_cutout_fade) => {
+        fn specialize(
+            _pipeline: &bevy::pbr::MaterialPipeline,
+            descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+            _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+            key: bevy::pbr::MaterialPipelineKey<Self>,
+        ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+            crate::render::state::apply(descriptor, &key.bind_group_data.draw);
+            crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
+            crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data.draw);
+            crate::render::material::apply_authored_fade_blend(descriptor, key.bind_group_data);
             Ok(())
         }
     };

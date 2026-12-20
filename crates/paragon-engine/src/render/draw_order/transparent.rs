@@ -23,10 +23,13 @@ pub(super) type DrawNextBlended = (DrawBlended,);
 /// translation (the node owns the mesh or draws it through an identity child). Planar depth breaks exact radial ties
 /// just as it did when Bevy's stable sort ran before ours.
 ///
-/// Linear transparents (`!VFX_AUTHORED`, e.g. hair/glass/water) are grouped ahead of authored-space VFX
-/// (`VFX_AUTHORED`) so `composite.rs` performs at most one 4K MSAA `encode -> draw -> decode` round-trip
-/// per frame instead of splitting into 3+ full-screen MSAA round-trips when emitters interleave with hair
-/// or translucent props, while preserving exact farthest-first order and opaque depth testing within each group.
+/// Within each `dadefaultsub.sub.xml` submission group (`GROUP_STEP` bucket), linear transparents
+/// (`!VFX_AUTHORED`, e.g. glass/translucent props) are grouped ahead of authored-space VFX
+/// (`VFX_AUTHORED`) so `composite.rs` avoids splitting into repeated full-screen MSAA
+/// `encode -> draw -> decode` round-trips when emitters interleave with linear geometry, while
+/// preserving exact submission-group order across groups (so `TransparentGeometry` emitters such as
+/// stealth smoke draw before `FadeoutGeometry` / `FadeoutGeometry2` faded characters, and
+/// `WaterPlanes` / `CharacterHairMultipass` stay ahead of `TransparentGeometry`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn order_transparent(
     views: Query<&ExtractedView>,
@@ -36,7 +39,7 @@ pub(super) fn order_transparent(
     stages: Res<super::StageEntities>,
     draws: Res<DrawFunctions<Transparent3d>>,
     cache: Res<PipelineCache>,
-    mut order: Local<Vec<((bool, FloatOrd, FloatOrd, u32), usize)>>,
+    mut order: Local<Vec<((i32, bool, FloatOrd, FloatOrd, u32), usize)>>,
 ) {
     let (draw_material, blended_draws) = {
         let draws = draws.read();
@@ -110,6 +113,19 @@ pub(super) fn eye_key(eye: Vec3, origin: Vec3, depth_bias: f32) -> f32 {
     depth_bias - eye.distance(origin)
 }
 
+/// The submission group bucket a transparent item belongs to (`order_bias` quantized by `GROUP_STEP`,
+/// with `AlwaysOnTop` placed last). Keeping this ahead of the `VFX_AUTHORED` domain key ensures
+/// authored emitters in `TransparentGeometry` (bucket 0) always draw before `FadeoutGeometry` (+1)
+/// and `FadeoutGeometry2` (+2), matching `dadefaultsub.sub.xml`.
+fn group_bucket(info: &TransparentSortingInfo3d) -> i32 {
+    match info {
+        TransparentSortingInfo3d::Sorted { depth_bias, .. } => {
+            (*depth_bias / paragon_core::rendering::material_instance::GROUP_STEP).round() as i32
+        }
+        TransparentSortingInfo3d::AlwaysOnTop => i32::MAX,
+    }
+}
+
 /// The rekey and the sort themselves. `origin_of` gives a mesh's origin by its main entity; where it gives none (no
 /// mesh instance), the item's own sort centre stands in. An item drawn on top of all (`AlwaysOnTop`) keeps Bevy's key.
 #[cfg(test)]
@@ -123,7 +139,7 @@ pub(super) fn order_by_eye_distance(
     let mut scratch = Vec::with_capacity(phase.items.len());
     order_by_eye_distance_with_domain(phase, eye, rangefinder, &mut scratch, origin_of, |_| 0, |_| false);
     order.clear();
-    order.extend(scratch.into_iter().map(|((_, d, p, _), i)| ((d, p), i)));
+    order.extend(scratch.into_iter().map(|((_, _, d, p, _), i)| ((d, p), i)));
 }
 
 #[cfg(test)]
@@ -140,14 +156,14 @@ pub(super) fn order_by_eye_distance_with_sub_order(
         false
     });
     order.clear();
-    order.extend(scratch.into_iter().map(|((_, d, p, s), i)| ((d, p, s), i)));
+    order.extend(scratch.into_iter().map(|((_, _, d, p, s), i)| ((d, p, s), i)));
 }
 
 pub(super) fn order_by_eye_distance_with_domain(
     phase: &mut SortedRenderPhase<Transparent3d>,
     eye: Vec3,
     rangefinder: &ViewRangefinder3d,
-    order: &mut Vec<((bool, FloatOrd, FloatOrd, u32), usize)>,
+    order: &mut Vec<((i32, bool, FloatOrd, FloatOrd, u32), usize)>,
     origin_of: impl Fn(MainEntity) -> Option<Vec3>,
     sub_order_of: impl Fn(MainEntity) -> u32,
     authored_of: impl Fn(&Transparent3d) -> bool,
@@ -155,6 +171,7 @@ pub(super) fn order_by_eye_distance_with_domain(
     order.clear();
     order.extend(phase.items.values_mut().enumerate().map(|(index, item)| {
         let planar = item.sorting_info.sort_distance(rangefinder);
+        let bucket = group_bucket(&item.sorting_info);
         item.distance = match item.sorting_info {
             TransparentSortingInfo3d::Sorted {
                 mesh_center,
@@ -167,7 +184,7 @@ pub(super) fn order_by_eye_distance_with_domain(
         };
         let sub = sub_order_of(item.main_entity());
         let authored = authored_of(item);
-        ((authored, FloatOrd(item.distance), FloatOrd(planar), sub), index)
+        ((bucket, authored, FloatOrd(item.distance), FloatOrd(planar), sub), index)
     }));
     apply_order(order, |a, b| phase.items.swap_indices(a, b));
 }

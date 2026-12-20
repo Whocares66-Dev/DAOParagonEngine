@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -626,7 +626,19 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
-    return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
+    return character_output(colour, packed.b * mat_misc().x);
+}
+
+// Outputs working-linear HDR normally, or authored γ=2.2 when blending in the composite pass
+// (`VFX_AUTHORED`, used by `FadeoutGeometry` / `FadeoutGeometry2` so faded characters like Stealth
+// blend identically to vanilla DX9).
+fn character_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
+    @if(VFX_AUTHORED) {
+        return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
+    }
+    @else {
+        return vec4<f32>(colour, saturate(alpha));
+    }
 }
 
 struct RemoteBlend {
@@ -747,7 +759,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     if (any(diffuse_linear != vec3<f32>(0.0))) {
         colour = max(colour + diffuse_linear * srgb_to_linear_extended(albedo_authored), vec3<f32>(0.0));
     }
-    return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(mat_misc().x));
+    return character_output(remote(colour, geometric, v, in.uv), mat_misc().x);
 }
 
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
@@ -784,7 +796,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     // Eyelash0.psh applies the remote material lerp to unlit decal.rgb in authored space before multiplying by probe ambient.
     let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));
     let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));
-    return vec4<f32>(srgb_to_linear_extended(base_authored * amb_authored), out_alpha);
+    return character_output(srgb_to_linear_extended(base_authored * amb_authored), out_alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -837,7 +849,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
-    return vec4<f32>(colour, saturate(packed.b * mat_misc().x));
+    return character_output(colour, packed.b * mat_misc().x);
 }
 
 @fragment
@@ -1139,7 +1151,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (cov <= 0.0) {
             discard;
         }
-        return vec4<f32>(colour, saturate(cov));
+        return character_output(colour, cov);
     }
     @else {
         if (variant.z > 0.5) {
@@ -1147,8 +1159,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             @if(!NO_DISCARD) {
                 if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
             }
-            return vec4<f32>(colour, saturate(alpha));
+            return character_output(colour, alpha);
         }
-        return vec4<f32>(colour, saturate(misc.x));
+        return character_output(colour, misc.x);
     }
 }

@@ -1281,6 +1281,25 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                     Capabilities::CUBE_ARRAY_TEXTURES,
                     msl_2_1_options(),
                 );
+                {
+                    use crate::render::material::effects::VFX_AUTHORED;
+                    for bindless in [false, true] {
+                        let mut adefs = vec![mat_group.clone(), ShaderDefVal::Bool(VFX_AUTHORED.into(), true)];
+                        if bindless {
+                            adefs.push(ShaderDefVal::Bool("BINDLESS".into(), true));
+                            adefs.push(ShaderDefVal::Bool("VERTEX_UVS_A".into(), true));
+                        }
+                        let alabel = format!("{name} (authored, bindless={bindless})");
+                        let caps = if bindless {
+                            bindless_caps()
+                        } else {
+                            Capabilities::empty()
+                        };
+                        let am =
+                            validate_and_lower_with_caps(&alabel, &harness.link(id, &adefs, &alabel), caps, msl_2_1_options());
+                        assert_eq!(am.module.entry_points.len(), 1, "{alabel}");
+                    }
+                }
                 let nd = validate_and_lower_with_msl(
                     &format!("{name} (NO_DISCARD)"),
                     &harness.link(
