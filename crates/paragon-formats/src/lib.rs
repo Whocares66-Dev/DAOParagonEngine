@@ -91,6 +91,7 @@ pub mod plot;
 pub mod profile;
 pub mod resources;
 pub mod save;
+pub mod speedtree;
 pub mod stage;
 pub mod submission_program;
 mod tags;

@@ -2,8 +2,7 @@
 
 use crate::render::material::tree::{DaoTree, TreeInstances};
 use crate::render::state::Sampler;
-use crate::render::trees::{TreeActors, TreeAssets, TreeCanopies, WindCounter, wind_table_with_baker};
-use crate::world::level::GameDir;
+use crate::render::trees::{TreeActors, TreeAssets, TreeCanopies, WindCounter, wind_table};
 use crate::world::level::loader::Loader;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -16,16 +15,14 @@ use paragon_assets::{LevelLayout, Room};
 pub(super) fn spawn(
     commands: &mut Commands,
     loader: &mut Loader,
-    game: &GameDir,
     layout: Option<&LevelLayout>,
     rooms: &[(String, Room)],
     world: Entity,
     tree_materials: &mut Assets<DaoTree>,
     tree_instances: &mut TreeInstances,
     wind_counter: &mut WindCounter,
-    baker: Option<&std::path::Path>,
 ) {
-    // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
+    // The rooms' SpeedTree trees and grass (trees.rs), generated on the fly in memory.
     if let Some(layout) = layout {
         let _phase = paragon_assets::profile::phase("trees::spawn");
         let install = loader.install;
@@ -37,7 +34,7 @@ pub(super) fn spawn(
             look,
             ..
         } = loader;
-        let wind = images.add(wind_table_with_baker(install, &game.0, layout, baker));
+        let wind = images.add(wind_table(install, layout));
         let mut read: [HashMap<String, Option<Handle<Image>>>; 2] = Default::default();
         let mut file = String::new();
         let mut image = |name: &str, srgb: bool| -> Option<Handle<Image>> {
@@ -55,10 +52,9 @@ pub(super) fn spawn(
             read.insert(file.clone(), found.clone());
             found
         };
-        let actors = crate::render::trees::spawn_with_baker(
+        let actors = crate::render::trees::spawn(
             commands,
             install,
-            &game.0,
             layout,
             rooms,
             world,
@@ -73,7 +69,6 @@ pub(super) fn spawn(
                 wind,
                 counter: wind_counter,
             },
-            baker,
         );
         commands.insert_resource(TreeActors(actors));
     } else {

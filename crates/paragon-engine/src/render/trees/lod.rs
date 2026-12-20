@@ -9,6 +9,7 @@ use bevy::{camera::visibility::VisibilitySystems, mesh::MeshTag, prelude::*};
 use paragon_core::rendering::tree_lod::{
     ALPHA_REF_SCALE, cut_alpha, draw_leaf_instance_alpha_ref, lod_factor, lod_tag,
 };
+pub(super) use paragon_formats::speedtree::parse::{LodInfo, LodValues};
 use std::sync::Arc;
 
 /// The trees' squared level-of-detail factor, core's (`SpeedTree::s_lodFactorSquared`, 0x00BF73F8).
@@ -34,71 +35,62 @@ impl Plugin for TreesPlugin {
     }
 }
 
-/// SpeedTree's SLodValues (DAOLib dev/TREES.md 3: ctor 0x10024030), as GetLodValues fills it: each
-/// part's level of detail (-1 none) and its alpha reference, from 84 (opaque) to 255 (gone), and the
-/// billboard's fade, 0 to 1.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct LodValues {
-    pub(super) branch: i32,
-    pub(super) branch_alpha: f32,
-    pub(super) frond: i32,
-    pub(super) frond_alpha: f32,
-    pub(super) leaves: [i32; 2],
-    pub(super) leaf_alphas: [f32; 2],
-    pub(super) billboard_fade: f32,
+/// How a tree evaluates SpeedTree's `GetLodValues(lod)` (`0x10025000`).
+#[derive(Clone)]
+pub(super) enum LodCurve {
+    /// Analytical `CSpeedTreeRT::GetLodValues` evaluation from the `.spt`'s LOD parameters.
+    Analytical {
+        info: LodInfo,
+        num_branch_lods: i32,
+        num_frond_lods: i32,
+        num_leaf_lods: i32,
+    },
+    /// Discrete sampled values used in unit tests to drive [`TreeLevels::part`] directly.
+    #[cfg(test)]
+    Samples(Vec<LodValues>),
 }
 
-impl LodValues {
-    fn levels(&self) -> [i32; 4] {
-        [self.branch, self.frond, self.leaves[0], self.leaves[1]]
-    }
-
-    /// GetLodValues at `lod`, above 0, from the baker's samples: between two samples of the same
-    /// levels their alphas and fade go linearly; across a change of level, the nearer sample's.
-    fn sample(samples: &[Self], lod: f32) -> Option<LodSample<'_>> {
-        let last = samples.len().checked_sub(1)?;
-        let s = (lod * samples.len() as f32 - 1.0).clamp(0.0, last as f32);
-        let lo = s.floor() as usize;
-        let hi = (lo + 1).min(last);
-        let (a, b, t) = (&samples[lo], &samples[hi], s - lo as f32);
-        Some(if a.levels() == b.levels() {
-            LodSample {
-                values: a,
-                blend: Some((b, t)),
-            }
-        } else {
-            LodSample {
-                values: if t < 0.5 { a } else { b },
-                blend: None,
-            }
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn at(samples: &[Self], lod: f32) -> Self {
-        let Some(sample) = Self::sample(samples, lod) else {
-            return Self::default();
-        };
-        Self {
-            branch_alpha: sample.value(|v| v.branch_alpha),
-            frond_alpha: sample.value(|v| v.frond_alpha),
-            leaf_alphas: [0, 1].map(|k| sample.value(|v| v.leaf_alphas[k])),
-            billboard_fade: sample.value(|v| v.billboard_fade),
-            ..*sample.values
+impl LodCurve {
+    pub(super) fn evaluate(&self, lod: f32) -> LodValues {
+        match self {
+            Self::Analytical {
+                info,
+                num_branch_lods,
+                num_frond_lods,
+                num_leaf_lods,
+            } => info.evaluate(lod, *num_branch_lods, *num_frond_lods, *num_leaf_lods),
+            #[cfg(test)]
+            Self::Samples(samples) => sample_lod_values(samples, lod),
         }
     }
 }
 
-struct LodSample<'a> {
-    values: &'a LodValues,
-    blend: Option<(&'a LodValues, f32)>,
-}
-
-impl LodSample<'_> {
-    /// Interpolate just the channel drawn by the current part.
-    fn value(&self, channel: impl Fn(&LodValues) -> f32) -> f32 {
-        let a = channel(self.values);
-        self.blend.map_or(a, |(b, t)| a + (channel(b) - a) * t)
+#[cfg(test)]
+pub(super) fn sample_lod_values(samples: &[LodValues], lod: f32) -> LodValues {
+    let Some(last) = samples.len().checked_sub(1) else {
+        return LodValues::default();
+    };
+    let s = (lod * samples.len() as f32 - 1.0).clamp(0.0, last as f32);
+    let lo = s.floor() as usize;
+    let hi = (lo + 1).min(last);
+    let (a, b, t) = (&samples[lo], &samples[hi], s - lo as f32);
+    let levels = |v: &LodValues| [v.branch, v.frond, v.leaves[0], v.leaves[1]];
+    if levels(a) == levels(b) {
+        let lerp = |x: f32, y: f32| x + (y - x) * t;
+        LodValues {
+            branch_alpha: lerp(a.branch_alpha, b.branch_alpha),
+            frond_alpha: lerp(a.frond_alpha, b.frond_alpha),
+            leaf_alphas: [
+                lerp(a.leaf_alphas[0], b.leaf_alphas[0]),
+                lerp(a.leaf_alphas[1], b.leaf_alphas[1]),
+            ],
+            billboard_fade: lerp(a.billboard_fade, b.billboard_fade),
+            ..*a
+        }
+    } else if t < 0.5 {
+        *a
+    } else {
+        *b
     }
 }
 
@@ -126,10 +118,10 @@ impl LodSlot {
     }
 }
 
-/// A tree's meshes by level of detail, and what GetLodValues gives over its levels, which each of
+/// A tree's meshes by level of detail, and its analytical `GetLodValues` curve, which each of
 /// its instances' parts go by.
 pub(super) struct TreeLevels {
-    pub(super) lods: Vec<LodValues>,
+    pub(super) lods: LodCurve,
     pub(super) branches: Vec<Option<Handle<Mesh>>>,
     pub(super) fronds: Vec<Option<Handle<Mesh>>>,
     pub(super) leaves: Vec<Option<Handle<Mesh>>>,
@@ -160,7 +152,7 @@ impl TreeLevels {
             let fade = if level <= 0.0 {
                 1.0
             } else {
-                LodValues::sample(&self.lods, level).map_or(0.0, |sample| sample.value(|v| v.billboard_fade))
+                self.lods.evaluate(level).billboard_fade
             };
             return (fade > 0.0).then_some((self.billboard.as_ref()?, fade));
         }
@@ -168,18 +160,13 @@ impl TreeLevels {
         if level < 0.001 {
             return None;
         }
-        let default = LodValues::default();
-        let sample = LodValues::sample(&self.lods, level).unwrap_or(LodSample {
-            values: &default,
-            blend: None,
-        });
-        let values = sample.values;
+        let values = self.lods.evaluate(level);
         let meshes = self.meshes(slot);
         let (level, alpha) = match slot {
-            LodSlot::Branch => (values.branch, sample.value(|v| v.branch_alpha)),
+            LodSlot::Branch => (values.branch, values.branch_alpha),
             // 0x0052CD60 keeps the fronds' level one less than GetLodValues gives, 0 at least.
-            LodSlot::Frond => ((values.frond - 1).max(0), sample.value(|v| v.frond_alpha)),
-            LodSlot::Leaf(k) | LodSlot::LeafMesh(k) => (values.leaves[k], sample.value(|v| v.leaf_alphas[k])),
+            LodSlot::Frond => ((values.frond - 1).max(0), values.frond_alpha),
+            LodSlot::Leaf(k) | LodSlot::LeafMesh(k) => (values.leaves[k], values.leaf_alphas[k]),
             LodSlot::Billboard => return None,
         };
         // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.

@@ -5574,7 +5574,6 @@ dependencies = [
  "ash",
  "async-channel",
  "bevy",
- "cc",
  "chrono",
  "half",
  "indexmap",

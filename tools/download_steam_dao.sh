@@ -175,13 +175,11 @@ fi
 # Validate the downloaded install (case-insensitive to handle NTFS/APFS/ext4).
 has_core="$(find "$DEST" -maxdepth 2 -type d -ipath "$DEST/packages/core" 2>/dev/null | head -n 1 || true)"
 has_exe="$(find "$DEST" -maxdepth 2 -type f -ipath "$DEST/bin_ship/daorigins.exe" 2>/dev/null | head -n 1 || true)"
-has_spt="$(find "$DEST" -maxdepth 2 -type f -ipath "$DEST/bin_ship/speedtreert.dll" 2>/dev/null | head -n 1 || true)"
 
-if [[ -z "$has_core" || -z "$has_exe" || -z "$has_spt" ]]; then
+if [[ -z "$has_core" || -z "$has_exe" ]]; then
     echo "error: downloaded directory does not look like a complete Dragon Age: Origins install:" >&2
     [[ -z "$has_core" ]] && echo "  missing: packages/core" >&2
     [[ -z "$has_exe" ]] && echo "  missing: bin_ship/DAOrigins.exe" >&2
-    [[ -z "$has_spt" ]] && echo "  missing: bin_ship/speedtreert.dll" >&2
     exit 1
 fi
 
@@ -200,5 +198,4 @@ echo "  Mod override : $PROFILE/packages/core/override"
 echo "  DLC / AddIns : $PROFILE/AddIns"
 echo "  Saves        : $PROFILE/Characters"
 echo ""
-echo "Next step: bake SpeedTree meshes & wind tables:"
-echo "  ./tools/bake_speedtree.sh \"$DEST\""
+echo "Ready to play! Launch DAOParagon.app or ./target/release/paragon."

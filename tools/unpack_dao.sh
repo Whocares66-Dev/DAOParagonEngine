@@ -133,7 +133,7 @@ done
 
 # Validate the unpacked install.
 missing=0
-for req in "packages/core" "bin_ship/DAOrigins.exe" "bin_ship/speedtreert.dll"; do
+for req in "packages/core" "bin_ship/DAOrigins.exe"; do
     if [[ ! -e "$DEST/$req" ]]; then
         echo "error: expected path missing after unpack: $DEST/$req" >&2
         missing=1
@@ -168,5 +168,4 @@ echo "  Mod override : $PROFILE/packages/core/override"
 echo "  DLC / AddIns : $PROFILE/AddIns"
 echo "  Saves        : $PROFILE/Characters"
 echo ""
-echo "Next step: bake SpeedTree meshes & wind tables:"
-echo "  ./tools/bake_speedtree.sh \"$DEST\""
+echo "Ready to play! Launch DAOParagon.app or ./target/release/paragon."

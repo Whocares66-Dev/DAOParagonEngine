@@ -5,8 +5,8 @@
 // build/scratch/materials/listings/spt_*.asm, read 2026-10-18). Their registers are named beside
 // the lines that read them.
 //
-// A tree's mesh is in its own space (Z up, the .spt's units), baked once by the game's
-// speedtreert.dll (tools/spt_bake); the instance's transform places, turns about Z and scales it
+// A tree's mesh is in its own space (Z up, the .spt's units), generated in memory from the .spt
+// parameters (`paragon_formats::speedtree`); the instance's transform places, turns about Z and scales it
 // (g_vTreePos, g_vRotationTrigValues, g_fTreeScale), here Bevy's mesh transform.
 //
 // Lighting is the game's, in its gamma space (textures sampled as stored, the colour written as it
@@ -20,7 +20,7 @@
 // the reference (SPT_Billboards.sta's CMP_GREATER; the fronds' and leaves' states name no function,
 // so theirs is inferred the same).
 //
-// The wind (issue #382) is the DLL's CSpeedWind, baked into a table (trees.rs's wind_table, tools/spt_bake --wind):
+// The wind (issue #382) is SpeedTree's CSpeedWind simulated in memory into a table (trees.rs's wind_table):
 // the matrix rows and leaf angles of g_amWindMatrices and g_vLeafAngles, read here by time. The vertex's two
 // matrices and weights move a branch or frond point as the vsh does (lrp of p and p M by the weight, twice), in the
 // game's axes (Z up) about the tree's foot; a leaf card's centre the same, and its corner is turned by the eye's

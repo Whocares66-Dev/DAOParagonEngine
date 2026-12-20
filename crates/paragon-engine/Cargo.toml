@@ -64,9 +64,5 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(windows)'.build-dependencies]
-# Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
-cc = "1"
-
 [lints]
 workspace = true

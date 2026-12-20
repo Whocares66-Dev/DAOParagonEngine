@@ -33,7 +33,7 @@ See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentiona
 
 ### macOS
 
-Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup has two one-time preparation steps (both automated by scripts under `tools/`):
+Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup has a single one-time preparation step (automated by scripts under `tools/`):
 
 1. **Get the game files into `~/Games/Dragon Age Origins`** (choose one):
    - **From Steam** (downloads the Windows depot for App `47810`):
@@ -49,13 +49,7 @@ Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup h
      ./tools/unpack_dao.sh ~/Downloads/dao-gog
      ```
    - **From an existing Windows install:** copy your *Dragon Age: Origins* install folder directly to `~/Games/Dragon Age Origins`.
-2. **Pre-bake SpeedTree foliage once** (uses Wine once against `bin_ship/speedtreert.dll` to cache trees into `<game>/paragon/speedtree/`; gameplay itself is 100% native and never runs Wine):
-   ```bash
-   brew install mingw-w64
-   brew install --cask --no-quarantine wine-stable
-   ./tools/bake_speedtree.sh
-   ```
-3. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings.
+2. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings. No Wine or pre-baking step is required — SpeedTree foliage and wind are generated natively in memory as areas load.
 
 ## Building
 

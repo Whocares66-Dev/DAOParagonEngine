@@ -1,7 +1,7 @@
 //! Level tree placement, shared meshes, materials, and collision actors.
 use super::{
     TreeLod,
-    bake::{Billboard, Indexed, baked_trees, baker},
+    bake::{Billboard, Indexed, generate_trees},
     lod::{LodSlot, TreeLevels},
     mesh::{ChunkPlacement, billboard_mesh, indexed_meshes, leaf_mesh, leaf_solid_mesh, merged_indexed_meshes},
     wind::WindCounter,
@@ -14,7 +14,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::{mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use paragon_assets::{Index, LevelLayout, Room};
 use paragon_core::rendering::tree_lod::{build_tree_forests, lod_distances, lod_size, wind_offset, wind_tag};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
 /// the SpeedTree model's constructor), and the billboards' (SPT_Billboards.sta). The vanilla path takes each
@@ -314,36 +314,11 @@ fn crown_ellipsoids(name: &str, tree: &super::bake::Baked) -> Vec<(Vec3, Vec3)> 
 pub fn spawn(
     commands: &mut Commands,
     install: &Index,
-    game: &Path,
-    layout: &LevelLayout,
-    rooms: &[(String, Room)],
-    root: Entity,
-    look: &AreaLook,
-    assets: TreeAssets,
-) -> Vec<paragon_assets::TreeActor> {
-    spawn_with_baker(
-        commands,
-        install,
-        game,
-        layout,
-        rooms,
-        root,
-        look,
-        assets,
-        baker().as_deref(),
-    )
-}
-
-pub(crate) fn spawn_with_baker(
-    commands: &mut Commands,
-    install: &Index,
-    game: &Path,
     layout: &LevelLayout,
     rooms: &[(String, Room)],
     root: Entity,
     look: &AreaLook,
     mut assets: TreeAssets,
-    baker: Option<&Path>,
 ) -> Vec<paragon_assets::TreeActor> {
     let placed: Vec<([f32; 3], [f32; 4], paragon_assets::PlacedTree)> = rooms
         .iter()
@@ -372,7 +347,7 @@ pub(crate) fn spawn_with_baker(
     let mut used: Vec<_> = placed.iter().filter_map(|(_, _, t)| file(t.tree)).collect();
     used.sort_unstable();
     used.dedup();
-    let baked = baked_trees(install, game, &used, baker);
+    let baked = generate_trees(install, &used);
 
     let baked_count = baked.len();
     let mut parts = HashMap::<String, Parts>::with_capacity(baked_count);

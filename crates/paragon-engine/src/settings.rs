@@ -5,7 +5,7 @@ use bevy::prelude::{Resource, Vec2, Vec3, World};
 #[cfg(feature = "gui")]
 use paragon_plugin::gui::UiScale;
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The engine's startup environment. Defaults give headless apps the same settings as an unset environment.
 #[derive(Resource, Debug, Default, PartialEq)]
@@ -80,7 +80,7 @@ pub(crate) struct Diagnostics {
     pub overlay: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Graphics {
     pub enhancements: EnvOverrides,
     pub shadow_compute: Option<OsString>,
@@ -92,40 +92,6 @@ pub(crate) struct Graphics {
     pub ambient: Option<Vec3>,
     pub texture_cache_mb: Option<usize>,
     pub vfx_skip: Vec<String>,
-    pub tree_baker: Option<PathBuf>,
-}
-
-impl Default for Graphics {
-    fn default() -> Self {
-        Self {
-            enhancements: EnvOverrides::default(),
-            shadow_compute: None,
-            gpu_cloth: None,
-            gpu_vfx: None,
-            no_occlusion_culling: false,
-            no_lightmaps: false,
-            no_sun_shadows: false,
-            ambient: None,
-            texture_cache_mb: None,
-            vfx_skip: Vec::new(),
-            tree_baker: resolve_tree_baker(None, sibling_tree_baker().as_deref()),
-        }
-    }
-}
-
-/// Returns `<current_exe_dir>/spt_bake.exe` if present next to the running binary.
-pub(crate) fn sibling_tree_baker() -> Option<PathBuf> {
-    let candidate = std::env::current_exe().ok()?.parent()?.join("spt_bake.exe");
-    candidate.is_file().then_some(candidate)
-}
-
-/// Resolves the SpeedTree baker path from an optional runtime override, falling back to a sibling
-/// `spt_bake.exe` next to the running executable.
-pub(crate) fn resolve_tree_baker(runtime_override: Option<&str>, sibling: Option<&Path>) -> Option<PathBuf> {
-    runtime_override
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| sibling.map(Path::to_path_buf))
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -233,7 +199,6 @@ impl Settings {
                         .filter(|s| !s.is_empty())
                         .collect()
                 }),
-                tree_baker: resolve_tree_baker(text("PARAGON_SPT_BAKE").as_deref(), sibling_tree_baker().as_deref()),
             },
             gui: Gui {
                 movies: text("PARAGON_GUI"),
@@ -404,17 +369,5 @@ mod tests {
         assert_eq!(settings.diagnostics.log_json, Some(value.into()));
         assert_eq!(settings.graphics.ambient, Some(Vec3::ZERO));
         assert!(settings.startup.game.is_none());
-    }
-
-    #[test]
-    fn tree_baker_falls_back_to_sibling_path_when_runtime_env_unset_or_empty() {
-        let sibling = Path::new("/built/spt_bake.exe");
-        assert_eq!(resolve_tree_baker(None, Some(sibling)), Some(sibling.to_path_buf()));
-        assert_eq!(resolve_tree_baker(Some(""), Some(sibling)), Some(sibling.to_path_buf()));
-        assert_eq!(
-            resolve_tree_baker(Some("/override/spt_bake.exe"), Some(sibling)),
-            Some(PathBuf::from("/override/spt_bake.exe"))
-        );
-        assert_eq!(resolve_tree_baker(None, None), None);
     }
 }

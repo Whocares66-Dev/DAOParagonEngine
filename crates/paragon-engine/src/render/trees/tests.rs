@@ -1,7 +1,5 @@
 use super::bake::Baked;
-use super::lod::LodSlot;
-use super::lod::LodValues;
-use super::lod::TreeLevels;
+use super::lod::{LodCurve, LodInfo, LodSlot, LodValues, TreeLevels, sample_lod_values};
 use super::mesh::leaf_mesh;
 use super::mesh::leaf_solid_mesh;
 use super::wind::WIND_LEAF_ANGLES;
@@ -103,71 +101,7 @@ fn mesh_card(mesh: TestMesh) -> TestCard {
     }
 }
 
-#[derive(Default)]
-struct Bytes(Vec<u8>);
-
-impl Bytes {
-    fn u32(&mut self, v: u32) {
-        self.0.extend(v.to_le_bytes());
-    }
-    fn f32s(&mut self, vs: &[f32]) {
-        for v in vs {
-            self.0.extend(v.to_le_bytes());
-        }
-    }
-    fn pad(&mut self) {
-        while !self.0.len().is_multiple_of(4) {
-            self.0.push(0);
-        }
-    }
-}
-
-fn write_test_card(b: &mut Bytes, c: &TestCard, legacy_v7: bool) {
-    b.f32s(&[c.width, c.height, c.pivot[0], c.pivot[1], c.degrees[0], c.degrees[1]]);
-    b.f32s(c.uv.as_flattened());
-    if legacy_v7 {
-        // Non-zero sentinel legacy SCard::m_pCoords to ensure read_legacy_v7 ignores them.
-        b.f32s(&[99.0; 12]);
-    }
-    if let Some(m) = &c.mesh {
-        b.u32(m.positions.len() as u32);
-        b.f32s(m.positions.as_flattened());
-        b.f32s(m.normals.as_flattened());
-        b.f32s(m.uv.as_flattened());
-        b.u32(m.indices.len() as u32);
-        for &i in &m.indices {
-            b.u32(i);
-        }
-    } else {
-        b.u32(0);
-    }
-}
-
-fn write_test_leaves(b: &mut Bytes, leaves: &[TestLeaf]) {
-    b.u32(leaves.len() as u32);
-    for l in leaves {
-        b.f32s(&l.centre);
-    }
-    for l in leaves {
-        b.f32s(l.normals.as_flattened());
-    }
-    for l in leaves {
-        b.f32s(&l.binormal);
-    }
-    for l in leaves {
-        b.f32s(&l.tangent);
-    }
-    b.f32s(&vec![0.0; leaves.len()]); // dimming
-    for l in leaves {
-        b.f32s(&l.weights);
-    }
-    b.0.extend(vec![0; leaves.len() * 5]); // colours, maps
-    b.0.extend(leaves.iter().map(|l| l.card));
-    b.0.extend(leaves.iter().flat_map(|l| l.matrices));
-    b.pad();
-}
-
-/// A baked tree of the given leaf levels, leaf scalars and shared cards, in the baker's PTRE v8 form, read back.
+/// A generated tree of the given leaf levels, leaf scalars and shared cards, built through [`Baked::from_computed`].
 fn baked(levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Baked {
     baked_in([0.0; 3], [0.0; 3], levels, scalars, cards)
 }
@@ -175,80 +109,78 @@ fn baked(levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Bak
 /// [`baked`] with its bounding box from `min` to `max`.
 fn baked_in(min: [f32; 3], max: [f32; 3], levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Baked {
     let per_lod: Vec<(&[TestLeaf], &[TestCard])> = levels.iter().map(|l| (l.as_slice(), cards)).collect();
-    let bytes = ptree_v8_bytes(min, max, &per_lod, scalars);
-    Baked::read(&bytes).expect("the test tree reads")
+    baked_per_lod(min, max, &per_lod, scalars)
 }
 
-/// Encodes PTRE v8 bytes with distinct per-LOD card tables (`SLeaf[lod].m_pCards`).
-fn ptree_v8_bytes(min: [f32; 3], max: [f32; 3], levels: &[(&[TestLeaf], &[TestCard])], scalars: [f32; 2]) -> Vec<u8> {
-    let mut b = Bytes::default();
-    b.0.extend(b"PTRE");
-    b.u32(8);
-    b.f32s(&min);
-    b.f32s(&max);
-    b.f32s(&[0.0; 2]); // the size and its variance
-    for _ in 0..6 {
-        b.u32(0); // the maps' names
-    }
-    for _ in 0..2 {
-        b.f32s(&[0.0]); // the branches and fronds: no vertices, no levels
-        b.u32(0);
-        b.u32(0);
-    }
-    b.u32(levels.len() as u32);
-    for &(leaves, cards) in levels {
-        write_test_leaves(&mut b, leaves);
-        b.u32(cards.len() as u32);
-        for c in cards {
-            write_test_card(&mut b, c, false);
-        }
-    }
-    b.f32s(&scalars);
-    b.f32s(&[0.0, 0.0]); // the billboard: none
-    b.u32(0);
-    b.f32s(&[0.0; 3]);
-    b.u32(0); // no level samples
-    b.u32(0); // no collision objects
-    b.0
-}
+/// Builds a [`Baked`] tree with distinct per-LOD card tables (`SLeaf[lod].m_pCards`) through [`Baked::from_computed`].
+fn baked_per_lod(min: [f32; 3], max: [f32; 3], levels: &[(&[TestLeaf], &[TestCard])], scalars: [f32; 2]) -> Baked {
+    use paragon_formats::speedtree::{
+        ComputedTree,
+        leaf::{LeafCard, LeafCardMesh, LeafGeometry, LeafLodGeometry},
+        math::IndexedGeometry,
+    };
 
-/// Encodes legacy PTRE v7 bytes (single shared card table + legacy 12-float `m_pCoords`).
-fn ptree_v7_bytes(
-    min: [f32; 3],
-    max: [f32; 3],
-    levels: &[Vec<TestLeaf>],
-    scalars: [f32; 2],
-    cards: &[TestCard],
-) -> Vec<u8> {
-    let mut b = Bytes::default();
-    b.0.extend(b"PTRE");
-    b.u32(7);
-    b.f32s(&min);
-    b.f32s(&max);
-    b.f32s(&[0.0; 2]);
-    for _ in 0..6 {
-        b.u32(0);
-    }
-    for _ in 0..2 {
-        b.f32s(&[0.0]);
-        b.u32(0);
-        b.u32(0);
-    }
-    b.u32(levels.len() as u32);
-    for leaves in levels {
-        write_test_leaves(&mut b, leaves);
-    }
-    b.f32s(&scalars);
-    b.u32(cards.len() as u32);
-    for c in cards {
-        write_test_card(&mut b, c, true);
-    }
-    b.f32s(&[0.0, 0.0]);
-    b.u32(0);
-    b.f32s(&[0.0; 3]);
-    b.u32(0);
-    b.u32(0);
-    b.0
+    let lods = levels
+        .iter()
+        .map(|&(leaves, cards)| LeafLodGeometry {
+            centres: leaves.iter().map(|l| l.centre).collect(),
+            normals: leaves.iter().flat_map(|l| l.normals).collect(),
+            binormals: leaves.iter().map(|l| l.binormal).collect(),
+            tangents: leaves.iter().map(|l| l.tangent).collect(),
+            dimming: vec![0.0; leaves.len()],
+            wind_weights: leaves.iter().map(|l| l.weights).collect(),
+            wind_matrices: leaves.iter().map(|l| l.matrices).collect(),
+            colors: vec![0; leaves.len()],
+            maps: vec![0; leaves.len()],
+            cards: leaves.iter().map(|l| l.card).collect(),
+            card_table: cards
+                .iter()
+                .map(|c| LeafCard {
+                    width: c.width,
+                    height: c.height,
+                    pivot: c.pivot,
+                    angles: c.degrees,
+                    uv: c.uv,
+                    mesh: c.mesh.as_ref().map(|m| LeafCardMesh {
+                        positions: m.positions.clone(),
+                        normals: m.normals.clone(),
+                        uv: m.uv.clone(),
+                        indices: m.indices.clone(),
+                    }),
+                })
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+
+    Baked::from_computed(ComputedTree {
+        bbox_min: min,
+        bbox_max: max,
+        tree_size: 0.0,
+        tree_size_variance: 0.0,
+        bark_diffuse: String::new(),
+        bark_normal: String::new(),
+        composite_diffuse: String::new(),
+        composite_normal: String::new(),
+        billboard_diffuse: String::new(),
+        billboard_normal: String::new(),
+        branches: IndexedGeometry::default(),
+        fronds: IndexedGeometry::default(),
+        leaves: LeafGeometry {
+            lods,
+            rock_scalar: scalars[0],
+            rustle_scalar: scalars[1],
+        },
+        billboard_width: 0.0,
+        billboard_height: 0.0,
+        billboard_uvs: Vec::new(),
+        billboard_transition: 0.0,
+        billboard_light_scalars: [0.0; 2],
+        collision: Vec::new(),
+        lod_info: LodInfo::default(),
+        num_branch_lods: 0,
+        num_frond_lods: 0,
+        num_leaf_lods: levels.len() as i32,
+    })
 }
 
 fn f32x4(mesh: &Mesh, attribute: MeshVertexAttribute) -> Vec<[f32; 4]> {
@@ -601,7 +533,7 @@ fn cut_tree(cutoff: f32, cut_away: bool, slots: &[LodSlot]) -> (World, Vec<Entit
     world.insert_resource(crate::camera::cutoff::SceneCutoff(cutoff));
     world.init_resource::<Assets<DaoTree>>();
     let levels = std::sync::Arc::new(TreeLevels {
-        lods: Vec::new(),
+        lods: LodCurve::Samples(Vec::new()),
         branches: Vec::new(),
         fronds: Vec::new(),
         leaves: Vec::new(),
@@ -974,17 +906,17 @@ fn levels_between_samples() {
         sample(0, 84.0, 0.0),
     ];
     // Below the first sample, the first.
-    assert_eq!(LodValues::at(&samples, 0.1), samples[0]);
+    assert_eq!(sample_lod_values(&samples, 0.1), samples[0]);
     // Between two of one level, the alphas and fade linearly.
-    let between = LodValues::at(&samples, 0.375);
+    let between = sample_lod_values(&samples, 0.375);
     assert_eq!(between.branch, 1);
     assert!((between.branch_alpha - 150.0).abs() < 1e-3);
     assert!((between.billboard_fade - 0.25).abs() < 1e-3);
     // Across a change of level, the nearer sample.
-    assert_eq!(LodValues::at(&samples, 0.55), samples[1]);
-    assert_eq!(LodValues::at(&samples, 0.7), samples[2]);
-    assert_eq!(LodValues::at(&samples, 1.0), samples[3]);
-    assert_eq!(LodValues::at(&[], 0.5), LodValues::default());
+    assert_eq!(sample_lod_values(&samples, 0.55), samples[1]);
+    assert_eq!(sample_lod_values(&samples, 0.7), samples[2]);
+    assert_eq!(sample_lod_values(&samples, 1.0), samples[3]);
+    assert_eq!(sample_lod_values(&[], 0.5), LodValues::default());
 }
 
 /// A tree of three meshes for each part and one GetLodValues sample, which every level above 0 gives.
@@ -1001,7 +933,7 @@ fn levels(values: LodValues) -> (TreeLevels, Assets<Mesh>) {
             .collect()
     };
     let tree = TreeLevels {
-        lods: vec![values],
+        lods: LodCurve::Samples(vec![values]),
         branches: three(&mut assets),
         fronds: three(&mut assets),
         leaves: three(&mut assets),
@@ -1289,9 +1221,9 @@ fn get_kind_lod_0x00530c20_clamps_to_the_last_and_draws_nothing_missing() {
     let (mut tree, _assets) = levels(sample(-1, 84.0, 0.0));
     assert_eq!(tree.part(LodSlot::Branch, 1.0), None, "below 0");
     tree.branches[1] = None;
-    tree.lods = vec![sample(1, 84.0, 0.0)];
+    tree.lods = LodCurve::Samples(vec![sample(1, 84.0, 0.0)]);
     assert_eq!(tree.part(LodSlot::Branch, 1.0), None, "a null mesh at the level");
-    tree.lods = vec![sample(0, 84.0, 0.0)];
+    tree.lods = LodCurve::Samples(vec![sample(0, 84.0, 0.0)]);
     assert!(tree.part(LodSlot::Branch, 1.0).is_some());
     tree.branches.clear();
     tree.fronds.clear();
@@ -1377,8 +1309,9 @@ fn billboard_vertices_take_the_instance_fade() {
     // 0x0052CE50 writes the instance's fade (+0x70) unchanged into v1.w of all four of the quad's vertices: the
     // billboard part gives that fade, and the instance's tag, which every vertex reads, carries it.
     use paragon_core::rendering::tree_lod::lod_tag;
+    let samples = vec![sample(0, 84.0, 0.5), sample(0, 84.0, 0.25)];
     let levels = TreeLevels {
-        lods: vec![sample(0, 84.0, 0.5), sample(0, 84.0, 0.25)],
+        lods: LodCurve::Samples(samples.clone()),
         branches: Vec::new(),
         fronds: Vec::new(),
         leaves: Vec::new(),
@@ -1387,7 +1320,7 @@ fn billboard_vertices_take_the_instance_fade() {
         cut_away: false,
     };
     for level in [0.25, 0.375, 0.5] {
-        let fade = LodValues::at(&levels.lods, level).billboard_fade;
+        let fade = sample_lod_values(&samples, level).billboard_fade;
         let (_, value) = levels
             .part(LodSlot::Billboard, level)
             .expect("a fading billboard is drawn");
@@ -1443,25 +1376,6 @@ fn indexed_levels_preserve_buffers_handedness_and_empty_slots() {
 }
 
 #[test]
-fn cache_hashes_keep_existing_geometry_and_wind_keys() {
-    use super::bake::{cache_hash, legacy_cache_hash};
-    assert_eq!(cache_hash([]), 0xcee8_2b6d_ea24_eaf4);
-    assert_eq!(cache_hash(b"tree bytes".iter().copied()), 0x0ffd_8f15_cc38_168f);
-    let wind = [1.0f32, -0.0, f32::INFINITY];
-    assert_eq!(
-        cache_hash(wind.iter().flat_map(|v| v.to_bits().to_le_bytes())),
-        0xd2b2_4eb2_b7ad_c7d4
-    );
-    // Legacy PTRE7 revision hashes remain pinned for offline fallback lookup when no baker is built.
-    assert_eq!(legacy_cache_hash([]), 0xcee8_226d_ea24_dba9);
-    assert_eq!(legacy_cache_hash(b"tree bytes".iter().copied()), 0x901c_1a7c_af14_2d86);
-    assert_eq!(
-        legacy_cache_hash(wind.iter().flat_map(|v| v.to_bits().to_le_bytes())),
-        0x4043_852a_6081_a6f9
-    );
-}
-
-#[test]
 fn tree_levels_transitions_geometry_to_billboard_with_distance() {
     use super::lod::{TreeLod, TreeLodFactor};
     use crate::render::render_path::PathCamera;
@@ -1479,10 +1393,10 @@ fn tree_levels_transitions_geometry_to_billboard_with_distance() {
         .id();
 
     let (mut tree, _assets) = levels(LodValues::default());
-    tree.lods = vec![
+    tree.lods = LodCurve::Samples(vec![
         sample(2, 200.0, 1.0), // far: low-detail branch + full billboard
         sample(0, 84.0, 0.0),  // near / max LOD: LOD0 branch + no billboard
-    ];
+    ]);
     let lod0_branch = tree.branches[0].clone().unwrap();
     let lod2_branch = tree.branches[2].clone().unwrap();
     let billboard_mesh = tree.billboard.clone().unwrap();
@@ -1575,10 +1489,10 @@ fn tree_levels_scales_distances_and_updates_live_with_lod_distance_mode() {
         .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));
 
     let (mut tree, _assets) = levels(LodValues::default());
-    tree.lods = vec![
+    tree.lods = LodCurve::Samples(vec![
         sample(2, 200.0, 1.0), // far: low-detail branch + full billboard
         sample(0, 84.0, 0.0),  // near / max LOD: LOD0 branch + no billboard
-    ];
+    ]);
     let lod0_branch = tree.branches[0].clone().unwrap();
     let lod2_branch = tree.branches[2].clone().unwrap();
     let billboard_mesh = tree.billboard.clone().unwrap();
@@ -1693,34 +1607,14 @@ fn tree_shadow_kind_classifies_tree_bush_near_grass_and_skips_billboards() {
     );
 }
 
-/// Minimal valid `PWND` v1 bytes (5 winds, 2 samples, 28 texels).
-fn minimal_pwnd_bytes(samples: u32) -> Vec<u8> {
-    let mut b = Bytes::default();
-    b.0.extend(b"PWND");
-    b.u32(1);
-    b.u32(5);
-    b.u32(samples);
-    b.u32(super::wind::WIND_TEXELS);
-    b.0.resize(20 + (5 * samples * super::wind::WIND_TEXELS) as usize * 16, 0);
-    b.0
-}
-
-#[cfg(unix)]
 #[test]
-fn corrupt_tree_and_wind_cache_entries_are_rebuilt_and_partial_baker_outputs_never_persist() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let root = std::env::temp_dir().join(format!("paragon_tree_cache_test_{}", std::process::id()));
+fn wind_table_generates_in_memory_from_wnd_without_external_baker() {
+    let root = std::env::temp_dir().join(format!("paragon_tree_wind_test_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let game = root.join("game");
-    let cache = root.join("cache");
     std::fs::create_dir_all(game.join("packages/core/override")).unwrap();
-    std::fs::create_dir_all(&cache).unwrap();
 
-    // Put a fake tree .spt and wind .wnd into the install override folder.
-    let spt_bytes = b"fake_spt_payload";
-    std::fs::write(game.join("packages/core/override/oak.spt"), spt_bytes).unwrap();
-    // Minimal GFF4 WND file with 0-value wind fields (reads via wind_read as 9 floats).
+    // Minimal GFF4 WND file (reads via wind_read as 9 floats).
     let mut wnd = Vec::new();
     wnd.extend_from_slice(b"GFF V4.0PC  WND V0.1");
     wnd.extend_from_slice(&1u32.to_le_bytes()); // 1 template
@@ -1732,113 +1626,46 @@ fn corrupt_tree_and_wind_cache_entries_are_rebuilt_and_partial_baker_outputs_nev
     std::fs::write(game.join("packages/core/override/breeze.wnd"), &wnd).unwrap();
 
     let install = paragon_assets::Index::build(&game, None, None).unwrap();
-    let valid_ptree = root.join("valid.ptree");
-    std::fs::write(&valid_ptree, ptree_v8_bytes([-1.0; 3], [1.0; 3], &[], [1.0, 0.0])).unwrap();
-    let valid_pwnd = root.join("valid.pwnd");
-    std::fs::write(&valid_pwnd, minimal_pwnd_bytes(2)).unwrap();
 
-    // Script 1: writes truncated garbage -> must NEVER persist into the live cache.
-    let bad_baker = root.join("bad_baker.sh");
-    std::fs::write(
-        &bad_baker,
-        "#!/bin/sh\nif [ \"$1\" = \"--wind\" ]; then\n  printf 'PWND_TRUNC' > \"$3\"\n  exit 0\nfi\nout_dir=\"$2\"\nshift 2\nfor f in \"$@\"; do\n  stem=$(basename \"$f\" .spt)\n  printf 'PTRE_TRUNC' > \"$out_dir/$stem.ptree\"\ndone\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&bad_baker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let empty = paragon_assets::LevelLayout::default();
+    let still = super::wind::wind_table(&install, &empty);
+    assert_eq!(still.texture_descriptor.size.width, super::wind::WIND_TEXELS);
+    assert_eq!(still.texture_descriptor.size.height, 1);
+    assert_eq!(still.texture_descriptor.size.depth_or_array_layers, 5);
 
-    // Script 2: writes validated outputs.
-    let good_baker = root.join("good_baker.sh");
-    std::fs::write(
-        &good_baker,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--wind\" ]; then\n  cp '{}' \"$3\"\n  exit 0\nfi\nout_dir=\"$2\"\nshift 2\nfor f in \"$@\"; do\n  stem=$(basename \"$f\" .spt)\n  cp '{}' \"$out_dir/$stem.ptree\"\n  echo \"ok $stem\"\ndone\n",
-            valid_pwnd.display(),
-            valid_ptree.display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&good_baker, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    // 1. Bad baker producing truncated tree output must not leave a .ptree in cache.
-    let baked_bad = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], Some(&bad_baker));
-    assert!(baked_bad.is_empty());
-    let tree_key = format!("oak-{:016x}.ptree", super::bake::cache_hash(spt_bytes.iter().copied()));
-    assert!(
-        !cache.join(&tree_key).exists(),
-        "invalid baker output must not be published"
-    );
-
-    // 2. Pre-existing corrupt .ptree on disk must be deleted and rebuilt by good baker.
-    std::fs::write(cache.join(&tree_key), b"corrupt_partial").unwrap();
-    let baked_good = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], Some(&good_baker));
-    assert!(
-        baked_good.contains_key("oak.spt"),
-        "corrupt tree cache entry must be rebuilt"
-    );
-    assert!(super::bake::Baked::read(&std::fs::read(cache.join(&tree_key)).unwrap()).is_ok());
-
-    // 3. Bad baker producing truncated wind output must not leave a .pwnd in cache.
-    let layout = paragon_assets::LevelLayout {
+    let with_wind = paragon_assets::LevelLayout {
         wind: "breeze.wnd".into(),
         ..Default::default()
     };
-    let wind_values = paragon_assets::wind_read(&wnd).expect("wind_read");
-    let wind_key = format!(
-        "wind-{:016x}.pwnd",
-        super::bake::cache_hash(wind_values.iter().flat_map(|v| v.to_bits().to_le_bytes()))
-    );
-    let still = super::wind::wind_table_in(&cache, &install, &game, &layout, Some(&bad_baker));
-    assert_eq!(still.texture_descriptor.size.height, 1);
-    assert!(
-        !cache.join(&wind_key).exists(),
-        "invalid wind output must not be published"
-    );
-
-    // 4. Pre-existing corrupt .pwnd on disk must be deleted and rebuilt by good baker.
-    std::fs::write(cache.join(&wind_key), b"PWND_BAD").unwrap();
-    let rebuilt = super::wind::wind_table_in(&cache, &install, &game, &layout, Some(&good_baker));
-    assert_eq!(rebuilt.texture_descriptor.size.height, 2);
-    assert!(cache.join(&wind_key).exists());
-
-    // 5. Valid pre-baked cache entries load with baker = None (offline-baked <game>/paragon/speedtree).
-    let cached_only = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], None);
-    assert!(cached_only.contains_key("oak.spt"));
-    let wind_cached_only = super::wind::wind_table_in(&cache, &install, &game, &layout, None);
-    assert_eq!(wind_cached_only.texture_descriptor.size.height, 2);
+    let generated = super::wind::wind_table(&install, &with_wind);
+    assert_eq!(generated.texture_descriptor.size.width, super::wind::WIND_TEXELS);
+    assert_eq!(generated.texture_descriptor.size.height, 1800);
+    assert_eq!(generated.texture_descriptor.size.depth_or_array_layers, 5);
 
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn cache_dir_lives_under_game_paragon_speedtree_and_wine_paths_prefix_z_on_unix() {
-    let game = std::path::Path::new("/games/dao");
-    assert_eq!(super::bake::cache_dir(game), game.join("paragon").join("speedtree"));
-
-    let exe_baker = std::path::Path::new("/tmp/spt_bake.exe");
-    let script_baker = std::path::Path::new("/tmp/spt_bake.sh");
-    let target = std::path::Path::new("/games/dao/bin_ship/speedtreert.dll");
-    #[cfg(not(windows))]
-    {
-        assert!(super::bake::uses_wine(exe_baker));
-        assert!(!super::bake::uses_wine(script_baker));
-        assert_eq!(
-            super::bake::baker_path_arg(exe_baker, target),
-            std::ffi::OsString::from("Z:/games/dao/bin_ship/speedtreert.dll")
-        );
-        assert_eq!(
-            super::bake::baker_path_arg(script_baker, target),
-            std::ffi::OsString::from("/games/dao/bin_ship/speedtreert.dll")
-        );
-    }
-    #[cfg(windows)]
-    {
-        assert!(!super::bake::uses_wine(exe_baker));
-        assert!(!super::bake::uses_wine(script_baker));
-        assert_eq!(
-            super::bake::baker_path_arg(exe_baker, target),
-            target.as_os_str().to_os_string()
-        );
-    }
+fn analytical_lod_curve_transitions_geometry_and_billboard() {
+    let (mut tree, _assets) = levels(LodValues::default());
+    tree.lods = LodCurve::Analytical {
+        info: LodInfo::default(),
+        num_branch_lods: 3,
+        num_frond_lods: 3,
+        num_leaf_lods: 3,
+    };
+    // At full detail (1.0): highest-detail branch mesh drawn, billboard hidden.
+    assert_eq!(
+        tree.part(LodSlot::Branch, 1.0).map(|(m, _)| m),
+        tree.branches[0].as_ref()
+    );
+    assert_eq!(tree.part(LodSlot::Billboard, 1.0), None);
+    // At 0.0: geometry hidden, billboard fully opaque.
+    assert_eq!(tree.part(LodSlot::Branch, 0.0), None);
+    assert_eq!(
+        tree.part(LodSlot::Billboard, 0.0),
+        Some((tree.billboard.as_ref().unwrap(), 1.0))
+    );
 }
 
 #[test]
@@ -1981,13 +1808,12 @@ fn each_leaf_lod_uses_its_own_card_table_and_mesh_scaling() {
     let lod1_leaves = vec![leaf([0.0; 3], 0), l1_mesh];
     let lod0_cards = vec![lod0_card, scaled_mesh(1.0)];
     let lod1_cards = vec![lod1_card, scaled_mesh(1.4)];
-    let bytes = ptree_v8_bytes(
+    let tree = baked_per_lod(
         [0.0; 3],
         [0.0; 3],
         &[(&lod0_leaves, &lod0_cards), (&lod1_leaves, &lod1_cards)],
         [0.0, 0.0],
     );
-    let tree = Baked::read(&bytes).expect("PTRE v8 reads");
 
     let cards0 = f32x2(&leaf_mesh(&tree, 0).expect("LOD 0 cards"), Mesh::ATTRIBUTE_UV_1);
     let cards1 = f32x2(&leaf_mesh(&tree, 1).expect("LOD 1 cards"), Mesh::ATTRIBUTE_UV_1);
@@ -2005,71 +1831,6 @@ fn each_leaf_lod_uses_its_own_card_table_and_mesh_scaling() {
     );
     assert_eq!(solid0[0], [1.0, 0.0, 0.0]);
     assert!((solid1[0][0] - 1.4).abs() < 1e-6);
-}
-
-/// PTRE v7 files are rejected by `Baked::read` (forcing auto-rebake when a baker is present),
-/// while offline runs with `baker = None` fall back cleanly to legacy PTRE v7 / PWND caches on disk.
-#[test]
-fn legacy_v7_ptree_is_rejected_by_v8_reader_and_loads_as_offline_fallback() {
-    let card_def = TestCard {
-        width: 4.0,
-        height: 2.0,
-        pivot: [0.5, 0.5],
-        ..card(false)
-    };
-    let v7_bytes = ptree_v7_bytes([-1.0; 3], [1.0; 3], &[vec![leaf([0.0; 3], 0)]], [0.2, 0.4], &[card_def]);
-    assert!(Baked::read(&v7_bytes).is_err(), "v8 reader must reject legacy v7");
-    let legacy = Baked::read_legacy_v7(&v7_bytes).expect("legacy v7 fallback decodes");
-    let legacy_corners = f32x2(&leaf_mesh(&legacy, 0).expect("legacy card mesh"), Mesh::ATTRIBUTE_UV_1);
-    assert_eq!(legacy_corners, vec![[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]]);
-
-    let root = std::env::temp_dir().join(format!("paragon_tree_legacy_v7_test_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let game = root.join("game");
-    let cache = root.join("cache");
-    std::fs::create_dir_all(game.join("packages/core/override")).unwrap();
-    std::fs::create_dir_all(&cache).unwrap();
-
-    let spt_bytes = b"legacy_oak_spt";
-    std::fs::write(game.join("packages/core/override/oak.spt"), spt_bytes).unwrap();
-    let mut wnd = Vec::new();
-    wnd.extend_from_slice(b"GFF V4.0PC  WND V0.1");
-    wnd.extend_from_slice(&1u32.to_le_bytes());
-    wnd.extend_from_slice(&(28u32 + 16).to_le_bytes());
-    wnd.extend_from_slice(b"WIND");
-    wnd.extend_from_slice(&0u32.to_le_bytes());
-    wnd.extend_from_slice(&u32::MAX.to_le_bytes());
-    wnd.extend_from_slice(&0u32.to_le_bytes());
-    std::fs::write(game.join("packages/core/override/breeze.wnd"), &wnd).unwrap();
-
-    let legacy_tree_file = format!(
-        "oak-{:016x}.ptree",
-        super::bake::legacy_cache_hash(spt_bytes.iter().copied())
-    );
-    std::fs::write(cache.join(&legacy_tree_file), &v7_bytes).unwrap();
-
-    let wind_values = paragon_assets::wind_read(&wnd).expect("wind_read");
-    let legacy_wind_file = format!(
-        "wind-{:016x}.pwnd",
-        super::bake::legacy_cache_hash(wind_values.iter().flat_map(|v| v.to_bits().to_le_bytes()))
-    );
-    std::fs::write(cache.join(&legacy_wind_file), minimal_pwnd_bytes(3)).unwrap();
-
-    let install = paragon_assets::Index::build(&game, None, None).unwrap();
-    let loaded = super::bake::baked_trees_in(&cache, &install, &game, &["oak.spt"], None);
-    assert!(
-        loaded.contains_key("oak.spt"),
-        "offline run falls back to legacy v7 cache"
-    );
-
-    let layout = paragon_assets::LevelLayout {
-        wind: "breeze.wnd".into(),
-        ..Default::default()
-    };
-    let wind_img = super::wind::wind_table_in(&cache, &install, &game, &layout, None);
-    assert_eq!(wind_img.texture_descriptor.size.height, 3);
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `billboard_mesh` emits a single 4-vertex, 6-index camera-facing quad (no duplicate coplanar overdraw)

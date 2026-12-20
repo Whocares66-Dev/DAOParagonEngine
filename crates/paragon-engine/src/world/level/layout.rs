@@ -11,7 +11,7 @@ use crate::world::level::lights::{
 use crate::world::level::loader::{read_rooms_with, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::prepared::{ModelChunkFlags, PreparedBatch, prepare_model_batch};
-use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
+use crate::world::level::{Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -146,7 +146,6 @@ pub fn spawn_level(
         ResMut<crate::render::material::tree::TreeInstances>,
         ResMut<crate::render::trees::WindCounter>,
     ),
-    game: Res<GameDir>,
     (mut bounds, mut clear): (ResMut<LevelBounds>, ResMut<ClearColor>),
 ) {
     let started = Instant::now();
@@ -400,14 +399,12 @@ pub fn spawn_level(
     trees::spawn(
         &mut commands,
         &mut loader,
-        &game,
         level_layout.as_ref(),
         &rooms,
         world,
         &mut tree_materials,
         &mut tree_instances,
         &mut wind_counter,
-        graphics.and_then(|g| g.tree_baker.as_deref()),
     );
 
     if let Some(placed_bounds) = placed_bounds {
