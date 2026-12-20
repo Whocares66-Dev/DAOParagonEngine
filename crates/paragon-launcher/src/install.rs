@@ -182,15 +182,43 @@ pub fn prepare_launch(game_dir: &Path) -> Result<LaunchPlan, String> {
     })
 }
 
+/// Returns `true` when `binary` resides inside a macOS `.app` bundle (`<App>.app/Contents/MacOS/<exe>`).
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_app_bundle_binary(binary: &Path) -> bool {
+    let Some(macos_dir) = binary.parent() else {
+        return false;
+    };
+    let Some(contents_dir) = macos_dir.parent() else {
+        return false;
+    };
+    let Some(app_dir) = contents_dir.parent() else {
+        return false;
+    };
+    macos_dir.file_name().is_some_and(|n| n == "MacOS")
+        && contents_dir.file_name().is_some_and(|n| n == "Contents")
+        && app_dir.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+}
+
 /// Launches `paragon` after the launcher window has closed, passing `PARAGON_GAME` when `game_dir` is non-empty
 /// and inheriting `PARAGON_OPTIONS`.
 ///
-/// On Unix/macOS, `exec` replaces the launcher process in-place so the game inherits foreground focus, stdout/stderr,
-/// and survives process-group supervisors (terminals, IDEs, runners) without being killed when the launcher exits.
+/// When launching a macOS `.app` bundle (`DAOParagon.app/Contents/MacOS/paragon`), spawns a fresh child process
+/// so LaunchServices gives `DAOParagon.app` its own Dock icon, bundle identity, and menu bar title instead of
+/// keeping `DAOParagonLauncher.app`'s Dock tile via in-place `exec()`.
+///
+/// On other Unix setups (e.g., raw binaries on Linux or from a terminal), `exec` replaces the launcher process
+/// in-place so the game inherits foreground focus and stdout/stderr.
 pub fn exec_paragon(plan: &LaunchPlan) -> Result<(), String> {
     let mut command = std::process::Command::new(&plan.binary);
     if !plan.game_dir.as_os_str().is_empty() {
         command.env("PARAGON_GAME", &plan.game_dir);
+    }
+    #[cfg(target_os = "macos")]
+    if is_macos_app_bundle_binary(&plan.binary) {
+        return command
+            .spawn()
+            .map(|_child| ())
+            .map_err(|err| format!("Could not launch {}: {err}", plan.binary.display()));
     }
     #[cfg(unix)]
     {
@@ -354,5 +382,7 @@ mod tests {
         std::fs::write(&game_bin, b"game").unwrap();
 
         assert_eq!(resolve_paragon_binary(Some(&launcher_bin)), game_bin);
+        assert!(is_macos_app_bundle_binary(&game_bin));
+        assert!(!is_macos_app_bundle_binary(Path::new("/usr/local/bin/paragon")));
     }
 }

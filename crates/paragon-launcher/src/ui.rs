@@ -122,11 +122,42 @@ pub fn launcher_native_options() -> eframe::NativeOptions {
             .with_title(WINDOW_TITLE)
             .with_inner_size([WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32])
             .with_resizable(false)
-            .with_maximize_button(false),
+            .with_maximize_button(false)
+            .with_icon(launcher_window_icon()),
         centered: true,
         persist_window: false,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
+    }
+}
+
+/// Returns the viewport icon: empty [`egui::IconData::default()`] on macOS so `eframe` preserves the
+/// `.app` bundle's native `AppIcon.icns` instead of overwriting the Dock icon with the default egui logo,
+/// and a square center crop of the embedded Orzammar artwork on Windows/Linux.
+fn launcher_window_icon() -> egui::IconData {
+    #[cfg(target_os = "macos")]
+    {
+        egui::IconData::default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let image = load_background_image();
+        let [w, h] = image.resolution();
+        let side = w.min(h);
+        let x0 = (w - side) / 2;
+        let y0 = (h - side) / 2;
+        let mut rgba = Vec::with_capacity(side * side * 4);
+        for y in y0..(y0 + side) {
+            for x in x0..(x0 + side) {
+                let c = image.pixels[y * w + x];
+                rgba.extend_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
+            }
+        }
+        egui::IconData {
+            rgba,
+            width: side as u32,
+            height: side as u32,
+        }
     }
 }
 
@@ -1403,6 +1434,8 @@ mod tests {
         assert_eq!(opts.viewport.resizable, Some(false));
         assert_eq!(opts.viewport.maximize_button, Some(false));
         assert!(opts.centered);
+        // Explicit icon is set so eframe never replaces it with the built-in egui logo.
+        assert!(opts.viewport.icon.is_some());
     }
 
     #[test]
