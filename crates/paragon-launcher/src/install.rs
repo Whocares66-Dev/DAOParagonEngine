@@ -122,11 +122,11 @@ pub struct LaunchPlan {
     pub game_dir: PathBuf,
 }
 
-/// Resolves the `paragon` game executable next to `current_exe`, inside a sibling macOS `Paragon.app` bundle
-/// (when launched from `Paragon Launcher.app`), or falling back to `"paragon"` on `PATH`.
+/// Resolves the `paragon` game executable next to `current_exe`, inside a sibling macOS `DAOParagon.app` bundle
+/// (when launched from `DAOParagonLauncher.app`), or falling back to `"paragon"` on `PATH`.
 pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
     #[cfg(target_os = "macos")]
-    let installed_app = Some(Path::new("/Applications/Paragon.app/Contents/MacOS/paragon"));
+    let installed_app = Some(Path::new("/Applications/DAOParagon.app/Contents/MacOS/paragon"));
     #[cfg(not(target_os = "macos"))]
     let installed_app: Option<&Path> = None;
     resolve_paragon_binary_with_fallback(current_exe, installed_app)
@@ -139,11 +139,11 @@ fn resolve_paragon_binary_with_fallback(current_exe: Option<&Path>, installed_ap
         if sibling.is_file() {
             return sibling;
         }
-        // Separate macOS app bundles: `<parent>/Paragon Launcher.app/Contents/MacOS/paragon-launcher`
-        // resolves `<parent>/Paragon.app/Contents/MacOS/paragon`.
+        // Separate macOS app bundles: `<parent>/DAOParagonLauncher.app/Contents/MacOS/paragon-launcher`
+        // resolves `<parent>/DAOParagon.app/Contents/MacOS/paragon`.
         if let Some(apps_dir) = dir.parent().and_then(Path::parent).and_then(Path::parent) {
             let bundle_bin = apps_dir
-                .join("Paragon.app")
+                .join("DAOParagon.app")
                 .join("Contents")
                 .join("MacOS")
                 .join(binary_name);
@@ -338,13 +338,13 @@ mod tests {
         let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
         let launcher_bin = root
             .0
-            .join("Paragon Launcher.app")
+            .join("DAOParagonLauncher.app")
             .join("Contents")
             .join("MacOS")
             .join("paragon-launcher");
         let game_bin = root
             .0
-            .join("Paragon.app")
+            .join("DAOParagon.app")
             .join("Contents")
             .join("MacOS")
             .join(binary_name);

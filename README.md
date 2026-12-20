@@ -55,7 +55,7 @@ Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup h
    brew install --cask --no-quarantine wine-stable
    ./tools/bake_speedtree.sh
    ```
-3. **Play:** launch **`Paragon.app`** (or `./target/release/paragon`). Open **`Paragon Launcher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings.
+3. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings.
 
 ## Building
 
@@ -71,7 +71,7 @@ Building from source requires **Rust**, **CMake**, **Ninja**, and a **C++20 comp
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
-./tools/package_macos.sh   # builds Paragon.app, Paragon Launcher.app, and a .dmg
+./tools/package_macos.sh   # builds DAOParagon.app, DAOParagonLauncher.app, and a .dmg
 ```
 
 See **[dev/BUILD.md](dev/BUILD.md)** for full step-by-step toolchain setup, environment variables (`PARAGON_GAME`, `PARAGON_SAVES`, etc.), and test commands.

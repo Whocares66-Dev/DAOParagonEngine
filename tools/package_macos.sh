@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Packages Paragon into two separate self-contained macOS app bundles —
-# Paragon.app (the game itself, launched directly) and Paragon Launcher.app
+# DAOParagon.app (the game itself, launched directly) and DAOParagonLauncher.app
 # (optional configuration launcher) — plus a compressed
-# Paragon-<hash>-macos-<arch>.dmg disk image.
+# DAOParagon-<hash>-macos-<arch>.dmg disk image.
 #
 # `paragon` statically links PhysX and LGPL Bink-only FFmpeg, while
 # `paragon-launcher` is a lightweight standalone GUI binary; neither bundle
@@ -20,7 +20,7 @@ Usage: ./tools/package_macos.sh [options]
 Options:
   --out <dir>   Output directory (default: <repo>/target/macos)
   --no-build    Reuse existing target/release/{paragon,paragon-launcher} binaries
-  --app-only    Create Paragon.app only (skip creating the .dmg)
+  --app-only    Create .app bundles only (skip creating the .dmg)
   -h, --help    Show this help
 EOF
 }
@@ -222,16 +222,16 @@ EOF
     echo "Built app bundle: $app_dir"
 }
 
-APP_DIR="$OUT_DIR/Paragon.app"
-LAUNCHER_APP_DIR="$OUT_DIR/Paragon Launcher.app"
+APP_DIR="$OUT_DIR/DAOParagon.app"
+LAUNCHER_APP_DIR="$OUT_DIR/DAOParagonLauncher.app"
 
 build_app_bundle \
     "$APP_DIR" \
     "$GAME_BIN" \
     "paragon" \
     "dev.whocares66.paragon" \
-    "Paragon" \
-    "Dragon Age: Origins — Paragon" \
+    "DAOParagon" \
+    "DAOParagon" \
     "$REPO_ROOT/crates/paragon/assets/paragon_icon.png" \
     0
 
@@ -240,22 +240,22 @@ build_app_bundle \
     "$LAUNCHER_BIN" \
     "paragon-launcher" \
     "dev.whocares66.paragon-launcher" \
-    "Paragon Launcher" \
-    "Dragon Age: Origins — Paragon Launcher" \
+    "DAOParagonLauncher" \
+    "DAOParagonLauncher" \
     "$REPO_ROOT/crates/paragon-launcher/assets/orzammar_concept.png" \
     538
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
-    DMG_PATH="$OUT_DIR/Paragon-${GIT_HASH}-macos-${ARCH}.dmg"
+    DMG_PATH="$OUT_DIR/DAOParagon-${GIT_HASH}-macos-${ARCH}.dmg"
     DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/paragon-dmg.XXXXXX")"
     trap 'rm -rf "$DMG_STAGE"' EXIT
-    cp -R "$APP_DIR" "$DMG_STAGE/Paragon.app"
-    cp -R "$LAUNCHER_APP_DIR" "$DMG_STAGE/Paragon Launcher.app"
+    cp -R "$APP_DIR" "$DMG_STAGE/DAOParagon.app"
+    cp -R "$LAUNCHER_APP_DIR" "$DMG_STAGE/DAOParagonLauncher.app"
     ln -s /Applications "$DMG_STAGE/Applications"
     rm -f "$DMG_PATH"
     echo "Creating disk image: $DMG_PATH..."
     hdiutil create \
-        -volname "Paragon" \
+        -volname "DAOParagon" \
         -srcfolder "$DMG_STAGE" \
         -ov \
         -format UDZO \
