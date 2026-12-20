@@ -616,7 +616,10 @@ mod figure_tests {
         assert!(lods.activated);
         let entities: Vec<Entity> = lods.mesh_entities().collect();
         assert_eq!(entities, vec![body_a, body_b, new_bow, new_quiver]);
-        assert!(lods.shows(new_bow), "new weapon with LOD2 bit is visible at drawn_lod=2");
+        assert!(
+            lods.shows(new_bow),
+            "new weapon with LOD2 bit is visible at drawn_lod=2"
+        );
         assert!(
             !lods.shows(new_quiver),
             "new weapon without LOD2 bit is hidden at drawn_lod=2"

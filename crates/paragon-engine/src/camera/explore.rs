@@ -901,11 +901,17 @@ mod tests {
         frame_step_at(&mut app, start + FRAME * 2);
         app.update();
         let (dialog_at_1, dialog_fov_1) = pose(&app);
-        assert!(dialog_fov_1 < initial_fov, "FOV blend must apply on frame 1 in Dialog mode");
+        assert!(
+            dialog_fov_1 < initial_fov,
+            "FOV blend must apply on frame 1 in Dialog mode"
+        );
         frame_step_at(&mut app, start + FRAME * 3);
         app.update();
         let (dialog_at_2, dialog_fov_2) = pose(&app);
-        assert!(dialog_fov_2 < dialog_fov_1, "FOV blend must keep advancing in Dialog mode");
+        assert!(
+            dialog_fov_2 < dialog_fov_1,
+            "FOV blend must keep advancing in Dialog mode"
+        );
         assert_ne!(
             dialog_at_2.rotation, dialog_at_1.rotation,
             "camera shake must keep updating PathCamera rotation in Dialog mode"

@@ -406,7 +406,12 @@ fn submission_group_order_takes_precedence_over_authored_domain() {
     let auth_pipe = CachedRenderPipelineId::new(1);
     let mut phase = SortedRenderPhase::<Transparent3d>::default();
     let placements = [
-        (stealthed_hair, Vec3::new(0.0, 0.0, -5.0), 2.0 * GROUP_STEP + 2.0, auth_pipe),
+        (
+            stealthed_hair,
+            Vec3::new(0.0, 0.0, -5.0),
+            2.0 * GROUP_STEP + 2.0,
+            auth_pipe,
+        ),
         (stealthed_body_auth, Vec3::new(0.0, 0.0, -5.0), GROUP_STEP, auth_pipe),
         (stealthed_body_lin, Vec3::new(0.0, 0.0, -5.0), GROUP_STEP, lin_pipe),
         (smoke_auth, Vec3::new(0.0, 0.0, -5.0), 0.0, auth_pipe),

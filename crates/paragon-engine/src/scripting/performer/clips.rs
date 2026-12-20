@@ -232,7 +232,9 @@ pub(crate) fn follow_trees(
     trees: &paragon_core::animation::trees::TreeSet,
 ) {
     match install {
-        Some(install) => performer.clips.follow(trees, |set, row| own_tree_file(install, set, row)),
+        Some(install) => performer
+            .clips
+            .follow(trees, |set, row| own_tree_file(install, set, row)),
         None => performer.clips.follow(trees, |_, _| None),
     }
 }

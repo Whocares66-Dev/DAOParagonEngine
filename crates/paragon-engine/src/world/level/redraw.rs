@@ -165,11 +165,7 @@ pub(super) fn swap_weapons_in_place(
     let Ok((at, has_figure, draws, performer, is_player, acting)) = creatures.get_mut(entity) else {
         return false;
     };
-    if is_player
-        && settings
-            .as_deref()
-            .is_some_and(|s| s.startup.character.is_some())
-    {
+    if is_player && settings.as_deref().is_some_and(|s| s.startup.character.is_some()) {
         return false;
     }
     let figure_entity = has_figure.entity();
@@ -182,11 +178,9 @@ pub(super) fn swap_weapons_in_place(
     let drawn_hands = if acting {
         (false, false)
     } else {
-        draws
-            .and_then(|d| objects.get(d.0).ok())
-            .map_or((false, false), |c| {
-                (c.combat.main_hand_drawn(), c.combat.off_hand_drawn())
-            })
+        draws.and_then(|d| objects.get(d.0).ok()).map_or((false, false), |c| {
+            (c.combat.main_hand_drawn(), c.combat.off_hand_drawn())
+        })
     };
     batch.with_drawing(&install.0, root, |d| {
         // Mid-gameplay weapon swaps load synchronously so the new weapons appear on the swap frame without popping.
@@ -569,7 +563,8 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     }
     // Resolve `PAUSE_ROW` against the creature's live `TreeSet` (not just the binary exploring/fighting stance) so
     // `combat_sheathed` and mode trees start in their own pause clip immediately on redress.
-    let pause = crate::scripting::performer::clips::resolve_pause_node_in_world(world, entity).unwrap_or(fallback_pause);
+    let pause =
+        crate::scripting::performer::clips::resolve_pause_node_in_world(world, entity).unwrap_or(fallback_pause);
     let Ok(mut e) = world.get_entity_mut(entity) else {
         return;
     };
@@ -582,11 +577,9 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     {
         transitions.set_node_tree(pause, tree_name);
     }
-    let (trees, combat_trees, appearance) = e
-        .get::<Performer>()
-        .map_or_else(Default::default, |p| {
-            (p.clips.trees().clone(), p.in_combat(), p.appearance_row)
-        });
+    let (trees, combat_trees, appearance) = e.get::<Performer>().map_or_else(Default::default, |p| {
+        (p.clips.trees().clone(), p.in_combat(), p.appearance_row)
+    });
     e.insert(paused_body(transitions, trees, combat_trees, appearance, pause));
     // Flush `ClipSet::bodied` so initial rows are settled on the object before any subsequent `KeptBody::restore`,
     // and hang the rebuilt figure's weapons on their drawn/sheathed sockets on the redress frame itself.
@@ -656,7 +649,11 @@ pub fn redraw_hero(
             });
     info!(
         "the hero's looks change: {}",
-        if weapons_only { "swapping weapons in place" } else { "drawn again" }
+        if weapons_only {
+            "swapping weapons in place"
+        } else {
+            "drawn again"
+        }
     );
     // Weapon-only swaps replace only the weapon holders on the live skeleton (`BuildModel` 0x006BDC70 ->
     // `0x006B19B0`), preserving active animations and blends; full changes rebuild the figure in place.

@@ -186,7 +186,8 @@ fn handle_tree_events(world: &mut World) {
 fn drawing_of(world: &mut World, object: u32) -> Option<Entity> {
     let holder = world.get_resource::<Objects>()?.entity(object)?;
     let mut q = world.query::<(Entity, &Draws)>();
-    q.iter(world).find_map(|(entity, draws)| (draws.0 == holder).then_some(entity))
+    q.iter(world)
+        .find_map(|(entity, draws)| (draws.0 == holder).then_some(entity))
 }
 
 fn sync_all_clip_caches(world: &mut World) {

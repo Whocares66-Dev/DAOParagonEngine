@@ -44,8 +44,7 @@ pub(in crate::scripting) fn sync_stances(world: &mut World) {
             let needs_sync = !performer.stance_known
                 || performer.stance_wanted != performer.in_combat()
                 || rows.is_some_and(|r| {
-                    r.combat_trees() != performer.in_combat()
-                        || r.trees().stamp() != performer.clips.trees().stamp()
+                    r.combat_trees() != performer.in_combat() || r.trees().stamp() != performer.clips.trees().stamp()
                 })
                 || world.get::<PendingCombatBody>(draws.0).is_some();
             if needs_sync {
@@ -100,8 +99,10 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
     }
     for (row, unless) in overlay_rows {
         let playing = Some(rows_snapshot.current());
-        let active = world.get::<Performer>(entity).zip(world.get::<AnimationPlayer>(entity)).is_some_and(
-            |(performer, player)| {
+        let active = world
+            .get::<Performer>(entity)
+            .zip(world.get::<AnimationPlayer>(entity))
+            .is_some_and(|(performer, player)| {
                 unless.iter().any(|&r| {
                     let overlay = performer.clips.get(&r).and_then(|&(node, _)| {
                         let weight = player.animation(node)?.weight();
@@ -109,8 +110,7 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
                     });
                     is_animation_active(playing, overlay, r)
                 })
-            },
-        );
+            });
         if !active {
             let needs_load = world
                 .get::<Performer>(entity)
@@ -172,12 +172,7 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
         let had_tables = world.contains_resource::<paragon_core::world::state::object_table::Objects>();
         if had_tables {
             crate::scripting::rules::with_tables(world, |game| {
-                paragon_core::animation::body_trees::set_combat_trees(
-                    game.world,
-                    game.tables,
-                    object,
-                    target_fighting,
-                );
+                paragon_core::animation::body_trees::set_combat_trees(game.world, game.tables, object, target_fighting);
             });
         } else if let Some(mut rows) = world.get_mut::<PlayingRows>(holder) {
             rows.set_combat_trees_flag(target_fighting);
@@ -189,14 +184,12 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
         return;
     };
     let fighting = rows_now.combat_trees();
-    let (trees_stale, flag_stale) = world
-        .get::<Performer>(entity)
-        .map_or((false, false), |p| {
-            (
-                p.clips.trees().stamp() != rows_now.trees().stamp(),
-                p.in_combat() != fighting,
-            )
-        });
+    let (trees_stale, flag_stale) = world.get::<Performer>(entity).map_or((false, false), |p| {
+        (
+            p.clips.trees().stamp() != rows_now.trees().stamp(),
+            p.in_combat() != fighting,
+        )
+    });
     if trees_stale || flag_stale {
         let install = crate::world::level::Install::of(world);
         if let Ok(mut e) = world.get_entity_mut(entity) {

@@ -548,7 +548,12 @@ mod tests {
                 (crate::tables::anim_base::ID, "Type", PAUSE, 1),
                 (crate::tables::anim_base::ID, "TransitionTo", PAUSE, PAUSE),
                 (crate::tables::anim_base::ID, "Type", CROUCH_ACTIVATE, 4),
-                (crate::tables::anim_base::ID, "TransitionTo", CROUCH_ACTIVATE, CROUCH_LOOP),
+                (
+                    crate::tables::anim_base::ID,
+                    "TransitionTo",
+                    CROUCH_ACTIVATE,
+                    CROUCH_LOOP,
+                ),
                 (crate::tables::anim_base::ID, "Type", CROUCH_ENTER, 4),
                 (crate::tables::anim_base::ID, "TransitionTo", CROUCH_ENTER, CROUCH_LOOP),
                 (crate::tables::anim_base::ID, "Type", CROUCH_EXIT, 4),
@@ -577,12 +582,20 @@ mod tests {
         let mut crouched = PlayingRows::default();
         crouched.play(CROUCH_LOOP, Some(&CROUCH_ROWS));
         crouched.play(CROUCH_ACTIVATE, Some(&CROUCH_ROWS));
-        assert_eq!(crouched.next(), CROUCH_LOOP, "crouched -> 904 must stay in crouch loop 907");
+        assert_eq!(
+            crouched.next(),
+            CROUCH_LOOP,
+            "crouched -> 904 must stay in crouch loop 907"
+        );
 
         // Explicit crouch enter (905) from standing still enters 907 for ambient NPCs.
         let mut npc = PlayingRows::default();
         npc.play(PAUSE, Some(&CROUCH_ROWS));
         npc.play(CROUCH_ENTER, Some(&CROUCH_ROWS));
-        assert_eq!(npc.next(), CROUCH_LOOP, "905 crouch enter must still enter crouch loop 907");
+        assert_eq!(
+            npc.next(),
+            CROUCH_LOOP,
+            "905 crouch enter must still enter crouch loop 907"
+        );
     }
 }

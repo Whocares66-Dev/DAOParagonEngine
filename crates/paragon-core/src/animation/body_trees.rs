@@ -12,9 +12,7 @@ use crate::animation::playing::{PAUSE, PlayingRows};
 use crate::animation::trees::{
     AppearanceTrees, Playing, REMOVE, TreeSet, apply_animation_tree_restarts_look_at, mode_trees, wield_trees_of,
 };
-use crate::game::performing::{
-    BLEND_CODE_FIFTH, COMBAT_TREES_REPLAY_BLEND, combat_trees_replay, due_tree_orders,
-};
+use crate::game::performing::{BLEND_CODE_FIFTH, COMBAT_TREES_REPLAY_BLEND, combat_trees_replay, due_tree_orders};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
@@ -41,7 +39,7 @@ pub fn tree_file(data: &dyn Data, trees: &TreeSet, row: i32) -> Option<String> {
     })
 }
 
-/// `CCCreature::ApplyAnimationTree(kind, name, 0)` (0x006B5B30) executed synchronously on `object`'s [`PlayingRows`].
+/// Executes a queued [`World::apply_animation_tree`] order synchronously on `object`'s [`PlayingRows`].
 /// Returns `true` if `object` had a body (`PlayingRows`) and the order was handled; `false` if undrawn.
 pub fn apply_animation_tree(world: &mut World, data: &dyn Data, object: u32, kind: i32, name: &str) -> bool {
     let Some(entity) = world.entity_of(object) else {
@@ -103,12 +101,18 @@ fn appearance_of(world: &World, object: u32) -> i32 {
         .model_state(object)
         .map(|m| m.appearance)
         .filter(|&a| a > 0)
-        .or_else(|| world.playing_rows(object).map(PlayingRows::appearance).filter(|&a| a > 0))
+        .or_else(|| {
+            world
+                .playing_rows(object)
+                .map(PlayingRows::appearance)
+                .filter(|&a| a > 0)
+        })
         .unwrap_or(1)
 }
 
-/// `CCCreature::UpdateWeaponTrees(equip)` (0x006A56B0) executed synchronously on `object`'s [`PlayingRows`].
-/// Returns `true` if `object` had a body (`PlayingRows`) and the trees were reordered; `false` if undrawn.
+/// Executes a queued [`crate::world::creature::drawn_weapons::update_weapon_trees`] reorder synchronously on
+/// `object`'s [`PlayingRows`]. Returns `true` if `object` had a body (`PlayingRows`) and the trees were reordered;
+/// `false` if undrawn.
 pub fn update_weapon_trees_on_body(world: &mut World, data: &dyn Data, object: u32, equip: bool) -> bool {
     let Some(entity) = world.entity_of(object) else {
         return false;
@@ -125,9 +129,9 @@ pub fn update_weapon_trees_on_body(world: &mut World, data: &dyn Data, object: u
     true
 }
 
-/// `CCCreature::SetCombatTrees(on)` (0x006A7F30) executed synchronously on `object`'s [`PlayingRows`]: reorders the
-/// creature's trees (with its active modal trees), updates the combat-trees flag, and replays the current animation at
-/// blend 2.5 (`COMBAT_TREES_REPLAY_BLEND`) when the clip's source changed (`0x006A82DA`).
+/// Executes [`TreeSet::set_combat_trees`] synchronously on `object`'s [`PlayingRows`]: reorders the creature's trees
+/// (with its active modal trees), updates the combat-trees flag, and replays the current animation at blend 2.5
+/// (`COMBAT_TREES_REPLAY_BLEND`) when the clip's source changed.
 /// Returns `true` if `object` had a body (`PlayingRows`); `false` if undrawn.
 pub fn set_combat_trees(world: &mut World, data: &dyn Data, object: u32, on: bool) -> bool {
     let Some(entity) = world.entity_of(object) else {
@@ -261,11 +265,7 @@ mod tests {
                 .told_iter::<BodyTreeEvent>()
                 .any(|e| matches!(e, BodyTreeEvent::TreeRemoved { object, tree } if *object == c && tree == "mode_a"))
         );
-        assert!(
-            world
-                .told_iter::<Played>()
-                .any(|p| p.object == c && p.row == PAUSE)
-        );
+        assert!(world.told_iter::<Played>().any(|p| p.object == c && p.row == PAUSE));
     }
 
     #[test]

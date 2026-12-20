@@ -184,7 +184,10 @@ pub(super) fn order_by_eye_distance_with_domain(
         };
         let sub = sub_order_of(item.main_entity());
         let authored = authored_of(item);
-        ((bucket, authored, FloatOrd(item.distance), FloatOrd(planar), sub), index)
+        (
+            (bucket, authored, FloatOrd(item.distance), FloatOrd(planar), sub),
+            index,
+        )
     }));
     apply_order(order, |a, b| phase.items.swap_indices(a, b));
 }

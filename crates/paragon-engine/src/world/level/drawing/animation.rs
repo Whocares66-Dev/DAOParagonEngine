@@ -1413,7 +1413,7 @@ mod tests {
                 combat_drawn.clone(),
                 combat_sheathed.clone(),
                 drawn.clone(),
-                sheathed.clone(),
+                sheathed,
             ],
             look_bones: default(),
             face: None,
@@ -1459,7 +1459,7 @@ mod tests {
             (exploring_pause, fighting_pause)
         };
 
-        app.insert_resource(crate::world::level::Install(install.clone()));
+        app.insert_resource(crate::world::level::Install(install));
         // Simulate leaving locomotion while in `combat_sheathed` before `ua_rdy.ani` has ever been loaded:
         // `enter_idle_in_world` must load and play `combat_humanoid.anb`'s `ua_rdy.ani`, never falling back
         // to `exploring_pause` or `fighting_pause`.
@@ -1468,7 +1468,7 @@ mod tests {
                 .world_mut()
                 .get_mut::<paragon_core::animation::playing::PlayingRows>(entity)
                 .unwrap();
-            *rows.trees_mut() = combat_sheathed.clone();
+            *rows.trees_mut() = combat_sheathed;
             rows.reapply(crate::creature::clipset::MOVEMENT_ANIMATION, None);
         }
         crate::scripting::performer::clips::enter_idle_in_world(app.world_mut(), entity);

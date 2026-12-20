@@ -279,9 +279,7 @@ fn trees_off(w: &World, c: u32) -> Vec<String> {
         .tree_orders
         .iter()
         .filter_map(|o| match o {
-            crate::world::properties::TreeOrder::Apply { kind, name }
-                if *kind == crate::animation::trees::REMOVE =>
-            {
+            crate::world::properties::TreeOrder::Apply { kind, name } if *kind == crate::animation::trees::REMOVE => {
                 Some(name.clone())
             }
             _ => None,

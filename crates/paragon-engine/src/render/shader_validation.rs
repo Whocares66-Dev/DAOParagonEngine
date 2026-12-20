@@ -1295,8 +1295,12 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                         } else {
                             Capabilities::empty()
                         };
-                        let am =
-                            validate_and_lower_with_caps(&alabel, &harness.link(id, &adefs, &alabel), caps, msl_2_1_options());
+                        let am = validate_and_lower_with_caps(
+                            &alabel,
+                            &harness.link(id, &adefs, &alabel),
+                            caps,
+                            msl_2_1_options(),
+                        );
                         assert_eq!(am.module.entry_points.len(), 1, "{alabel}");
                     }
                 }

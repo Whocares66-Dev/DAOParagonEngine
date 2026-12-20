@@ -616,9 +616,7 @@ pub(super) fn trees_off_at_once(w: &mut World, c: u32) -> Vec<String> {
     };
     let mut removed = Vec::new();
     c.tree_orders.retain(|order| match order {
-        crate::world::properties::TreeOrder::Apply { kind, name }
-            if *kind == crate::animation::trees::REMOVE =>
-        {
+        crate::world::properties::TreeOrder::Apply { kind, name } if *kind == crate::animation::trees::REMOVE => {
             removed.push(name.clone());
             false
         }

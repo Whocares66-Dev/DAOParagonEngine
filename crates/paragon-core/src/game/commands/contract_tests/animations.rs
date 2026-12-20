@@ -571,12 +571,44 @@ fn a_play_gives_way_to_a_soft_clear_only_with_flag_7() {
 #[test]
 fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
     // (case, the tree's name, its kind, loops, seeded with "t", trees after first step, trees after end)
-    type Case = (&'static str, &'static str, i32, i32, bool, &'static [&'static str], &'static [&'static str]);
+    type Case = (
+        &'static str,
+        &'static str,
+        i32,
+        i32,
+        bool,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
     const CASES: [Case; 6] = [
-        ("kind 0 before the play", "t", APPLY, 1, false, &["base", "t"], &["base", "t"]),
-        ("kind 1 before the play", "t", APPLY_FIRST, 1, false, &["t", "base"], &["t", "base"]),
+        (
+            "kind 0 before the play",
+            "t",
+            APPLY,
+            1,
+            false,
+            &["base", "t"],
+            &["base", "t"],
+        ),
+        (
+            "kind 1 before the play",
+            "t",
+            APPLY_FIRST,
+            1,
+            false,
+            &["t", "base"],
+            &["t", "base"],
+        ),
         ("kind 2 after the play", "t", REMOVE, 1, true, &["base", "t"], &["base"]),
-        ("kind 2 never after a play that ends looping", "t", REMOVE, -1, true, &["base", "t"], &["base", "t"]),
+        (
+            "kind 2 never after a play that ends looping",
+            "t",
+            REMOVE,
+            -1,
+            true,
+            &["base", "t"],
+            &["base", "t"],
+        ),
         ("an empty name", "", APPLY_FIRST, 1, false, &["base"], &["base"]),
         ("another kind", "t", REMOVE + 1, 1, false, &["base"], &["base"]),
     ];
@@ -600,14 +632,8 @@ fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
         };
         assert!(queue_command_back(&mut s.w, c, command, 0));
         s.frame(TICK_MS);
-        let names = |w: &World| -> Vec<String> {
-            w.playing_rows(c)
-                .unwrap()
-                .trees()
-                .names()
-                .map(str::to_owned)
-                .collect()
-        };
+        let names =
+            |w: &World| -> Vec<String> { w.playing_rows(c).unwrap().trees().names().map(str::to_owned).collect() };
         assert_eq!(names(&s.w), first, "{case} (after first step)");
         shown(&mut s, c);
         assert_eq!(names(&s.w), last, "{case} (after end)");

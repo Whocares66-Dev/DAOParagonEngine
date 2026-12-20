@@ -212,7 +212,12 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Game<'_>, o: u32) {
     if wants_drawn && f.world.creature(o).is_some_and(|c| !c.combat.weapons_drawn()) {
         let busy = crate::game::commands::current_command_type(f.world, o) != 0;
         let moving = f.tables.controller_motion(f.world, o).map_or_else(
-            || f.world.moving(o) || f.world.creature(o).is_some_and(crate::game::combat::CreatureData::is_moving),
+            || {
+                f.world.moving(o)
+                    || f.world
+                        .creature(o)
+                        .is_some_and(crate::game::combat::CreatureData::is_moving)
+            },
             |state| state != crate::ai::movement::Motion::Idle,
         );
         if moving {
