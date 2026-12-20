@@ -13,13 +13,67 @@ use bevy::prelude::AppExit;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+// mimalloc v2 and v3 both define `mi_option_purge_delay = 15` (immediately before `mi_option_use_numa_nodes = 16`).
+// `libmimalloc-sys` 0.1.49 omits the Rust constant even though `mi_option_set_default` / `mi_option_set` accept it.
+const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = libmimalloc_sys::mi_option_use_numa_nodes - 1;
+
+fn configure_mimalloc() {
+    // Hold committed pages during active gameplay to avoid OS decommit/re-fault micro-stutters.
+    // `mi_option_set_default` still respects an explicit `MIMALLOC_PURGE_DELAY` environment override.
+    // SAFETY: mimalloc FFI option setter; safe to call at startup.
+    unsafe {
+        libmimalloc_sys::mi_option_set_default(MI_OPTION_PURGE_DELAY, -1);
+    }
+    paragon_engine::world::transition::set_memory_purge_hook(purge_mimalloc);
+}
+
+fn purge_mimalloc() {
+    // `_mi_os_purge_ex` short-circuits whenever `mi_option_purge_delay < 0`, even inside `mi_collect(true)`.
+    // Temporarily allow immediate purging for the loading-screen collection pass, then restore the configured delay.
+    // SAFETY: mimalloc FFI option/collect calls; invoked once at the end of area transitions / loading screens.
+    unsafe {
+        let prev = libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY);
+        if prev < 0 {
+            libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+        }
+        libmimalloc_sys::mi_collect(true);
+        if prev < 0 {
+            libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, prev);
+        }
+    }
+}
+
 fn main() -> AppExit {
+    configure_mimalloc();
     paragon_engine::paragon_assets::attach_parent_console();
     match paragon_engine::build_app(&[]) {
         Ok(mut app) => app.run(),
         Err(e) => {
             eprintln!("{e}");
             AppExit::error()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mimalloc_purge_delay_disables_gameplay_purges_and_restores_after_collect() {
+        unsafe {
+            assert!(
+                libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) > 0,
+                "mimalloc default purge_delay is positive before configure_mimalloc"
+            );
+        }
+        configure_mimalloc();
+        unsafe {
+            assert_eq!(libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY), -1);
+        }
+        purge_mimalloc();
+        unsafe {
+            assert_eq!(libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY), -1);
         }
     }
 }

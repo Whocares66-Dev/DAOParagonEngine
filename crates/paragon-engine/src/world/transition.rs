@@ -43,7 +43,23 @@ use paragon_core::world::area_list::ModuleLists;
 use paragon_core::world::resources::AreaListIndex;
 use paragon_core::world::state::timer::WorldClock;
 use paragon_core::world::transition::{Arrival, PartyPlacing};
+use std::sync::OnceLock;
 use std::time::Instant;
+
+static MEMORY_PURGE_HOOK: OnceLock<fn()> = OnceLock::new();
+
+/// Registers the process-wide allocator purge callback (e.g. `mimalloc`'s `mi_collect(true)`), invoked once at the
+/// end of every world load / area transition ([`ActiveLoadGate::close`]) and session teardown ([`start_over`]).
+pub fn set_memory_purge_hook(hook: fn()) {
+    let _ = MEMORY_PURGE_HOOK.set(hook);
+}
+
+/// Returns unused allocator pages to the OS at a loading-screen / area-transition boundary.
+pub(crate) fn purge_allocator() {
+    if let Some(&hook) = MEMORY_PURGE_HOOK.get() {
+        hook();
+    }
+}
 
 #[cfg(test)]
 pub(crate) use loading::LoadStage;

@@ -785,7 +785,9 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
     clear_area_list(world);
-    spawn_held_stage(world, area)
+    let result = spawn_held_stage(world, area);
+    crate::world::transition::purge_allocator();
+    result
 }
 
 fn clear_area_list(world: &mut World) {

@@ -90,15 +90,15 @@ impl ActiveLoadGate {
         Self {}
     }
 
-    #[cfg(feature = "remote")]
     pub(super) fn close(gate: Self, world: &mut World) {
+        #[cfg(feature = "remote")]
         if let Some(gate) = gate.gate {
             gate.close(world);
         }
+        #[cfg(not(feature = "remote"))]
+        let _ = (gate, world);
+        super::purge_allocator();
     }
-
-    #[cfg(not(feature = "remote"))]
-    pub(super) fn close(_gate: Self, _world: &World) {}
 }
 
 /// Multi-frame phased world load state machine.
