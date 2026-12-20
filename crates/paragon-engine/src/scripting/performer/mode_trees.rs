@@ -110,8 +110,7 @@ fn drain_orders_for(world: &mut World, entity: Entity, object: Entity, id: u32) 
     let mut orders = if has_orders {
         world
             .get_mut::<CreatureData>(object)
-            .map(|mut c| paragon_core::game::performing::due_tree_orders(&mut c))
-            .unwrap_or_default()
+            .map_or_default(|mut c| paragon_core::game::performing::due_tree_orders(&mut c))
     } else {
         Vec::new()
     };
@@ -151,8 +150,7 @@ fn handle_tree_events(world: &mut World) {
                 };
                 let mut nodes = world
                     .get::<ClipSet>(drawing)
-                    .map(|set| set.nodes_of_tree(&tree))
-                    .unwrap_or_default();
+                    .map_or_default(|set| set.nodes_of_tree(&tree));
                 if let (Some(install), Some(performer)) = (install.as_deref(), world.get::<Performer>(drawing)) {
                     for (&row, &(node, _)) in performer.clips.iter() {
                         if tree_has(install, &tree, row) && !nodes.contains(&node) {

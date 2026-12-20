@@ -193,10 +193,7 @@ pub fn drain_tree_orders(world: &mut World, data: &dyn Data, object: u32) {
     if world.ecs().get::<PlayingRows>(entity).is_none() {
         return;
     }
-    let orders = world
-        .creature_mut(object)
-        .map(due_tree_orders)
-        .unwrap_or_default();
+    let orders = world.creature_mut(object).map_or_default(due_tree_orders);
     for order in orders {
         apply_tree_order(world, data, object, order);
     }

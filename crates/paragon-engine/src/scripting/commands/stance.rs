@@ -138,10 +138,10 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
         let mut next_wanted = p.stance_wanted;
         let init_needed = !p.stance_known;
         if init_needed {
-            next_wanted = if core_flag != was_in_combat {
-                core_flag
-            } else {
+            next_wanted = if core_flag == was_in_combat {
                 combat_state::combat_trees_at_load(combat_state, keeps_drawn, weapons_drawn)
+            } else {
+                core_flag
             };
         }
         if let Some(on) = asked_trees {
@@ -150,11 +150,11 @@ fn apply_stance_for(world: &mut World, entity: Entity, show_replay: bool) {
             // `paragon-core` already executed `SetCombatTrees(core_flag)` synchronously on `PlayingRows`.
             next_wanted = core_flag;
         }
-        if init_needed || next_wanted != p.stance_wanted {
-            if let Some(mut performer) = world.get_mut::<Performer>(entity) {
-                performer.stance_known = true;
-                performer.stance_wanted = next_wanted;
-            }
+        if (init_needed || next_wanted != p.stance_wanted)
+            && let Some(mut performer) = world.get_mut::<Performer>(entity)
+        {
+            performer.stance_known = true;
+            performer.stance_wanted = next_wanted;
         }
         next_wanted
     };
