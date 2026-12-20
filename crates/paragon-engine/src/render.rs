@@ -12,7 +12,6 @@ pub mod enhancements;
 pub mod frame;
 pub(crate) mod frame_draw;
 pub(crate) mod frame_space;
-pub mod fsr3;
 pub mod glow;
 pub mod grade;
 pub mod gtao;
@@ -34,6 +33,7 @@ pub mod sky;
 pub mod ssr;
 pub mod state;
 pub(crate) mod sun_shafts;
+pub mod super_resolution;
 #[cfg(test)]
 mod test_gpu;
 pub mod trails;
@@ -85,7 +85,7 @@ impl Plugin for CoreRenderPlugin {
     fn build(&self, app: &mut App) {
         pre_render::register(app);
         render_scale::register(app);
-        app.add_plugins(fsr3::Fsr3Plugin);
+        app.add_plugins(super_resolution::SuperResolutionPlugin);
         frame::register(app);
         vignette::register(app);
         pillarbox::register(app);

@@ -475,11 +475,12 @@ mod tests {
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice()));
-            if paragon_native::fsr3_is_compiled() {
+            let sr_backend = crate::render::super_resolution::SuperResolutionBackend::detect_available();
+            if sr_backend.is_supported() {
                 assert!(reg.set_choice(
                     GRAPHICS_MOD_ID,
-                    crate::render::enhancements::KEY_FSR3,
-                    crate::render::fsr3::Fsr3Mode::Quality.to_choice(),
+                    crate::render::enhancements::KEY_UPSCALING,
+                    crate::render::super_resolution::SuperResolutionMode::X1_5.to_choice(),
                 ));
             }
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
@@ -496,14 +497,16 @@ mod tests {
         }
 
         let written = std::fs::read_to_string(dir.paragon_ini()).expect("read paragon.ini");
-        let fsr3_lines = if paragon_native::fsr3_is_compiled() {
-            "\
-# AMD FidelityFX Super Resolution 3.1 temporal anti-aliasing and upscaling.
-# Overrides anti-aliasing and sharpening options.
-Fsr3Upscaling = Quality
-"
+        let sr_backend = crate::render::super_resolution::SuperResolutionBackend::detect_available();
+        let sr_lines = if sr_backend.is_supported() {
+            let comment: String = sr_backend
+                .option_description()
+                .lines()
+                .map(|line| format!("# {line}\n"))
+                .collect();
+            format!("{comment}Upscaling = 1.5x\n")
         } else {
-            ""
+            String::new()
         };
         let expected = format!(
             "\
@@ -526,7 +529,7 @@ EnhancedAo = High
 EnhancedBloom = Highlights
 # Contrast-adaptive sharpening (CAS) for crisper texture detail.
 EnhancedSharpening = Crisp
-{fsr3_lines}
+{sr_lines}
 [Debug]
 # Show performance stats, e.g. FPS
 ShowStats = true
@@ -556,10 +559,10 @@ ui_scale = Large (115%)
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING),
             Some(SharpeningMode::Crisp.to_choice())
         );
-        if paragon_native::fsr3_is_compiled() {
+        if sr_backend.is_supported() {
             assert_eq!(
-                reg2.get_choice(GRAPHICS_MOD_ID, crate::render::enhancements::KEY_FSR3),
-                Some(crate::render::fsr3::Fsr3Mode::Quality.to_choice())
+                reg2.get_choice(GRAPHICS_MOD_ID, crate::render::enhancements::KEY_UPSCALING),
+                Some(crate::render::super_resolution::SuperResolutionMode::X1_5.to_choice())
             );
         }
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));

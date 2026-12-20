@@ -569,14 +569,17 @@ pub(crate) struct GameMsaa<'w> {
     adapter: Option<Res<'w, RenderAdapter>>,
     device: Option<Res<'w, RenderDevice>>,
     enhancements: Option<Res<'w, crate::render::enhancements::GraphicsEnhancements>>,
-    fsr3_supported: Option<Res<'w, crate::render::fsr3::Fsr3Supported>>,
+    super_resolution: Option<Res<'w, crate::render::super_resolution::SuperResolutionSupport>>,
 }
 
 impl GameMsaa<'_> {
     pub(crate) fn select(&self, options: &paragon_core::gui::panels::options::Options) -> Msaa {
         // Temporal upscaling / Native AA requires single-sample depth and color inputs.
-        if self.enhancements.as_ref().is_some_and(|e| e.fsr3.is_active())
-            && self.fsr3_supported.as_ref().is_some_and(|s| s.is_supported())
+        if self
+            .enhancements
+            .as_ref()
+            .is_some_and(|e| e.super_resolution.is_active())
+            && self.super_resolution.as_ref().is_some_and(|s| s.is_supported())
         {
             return Msaa::Off;
         }

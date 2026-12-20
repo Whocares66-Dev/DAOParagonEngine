@@ -198,7 +198,7 @@ pub(crate) fn register(app: &mut App) {
             Core3d,
             sun_shafts_pass
                 .after(crate::render::gtao::gtao_pass)
-                .before(crate::render::fsr3::fsr3_upscale)
+                .before(crate::render::super_resolution::super_resolution_upscale)
                 .in_set(Core3dSystems::EarlyPostProcess),
         );
 }

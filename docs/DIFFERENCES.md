@@ -25,6 +25,7 @@ This document records intentional differences between Paragon and the original 2
   - **HDR Bloom**: Energy-conserving mipchain bloom (`Natural`, `Highlights`) running in linear HDR prior to DAO color grading; `Vanilla` mode keeps DAO's 7-tap `DABloom` passes (`dao_frame.wesl`) adapted for linear HDR with soft-knee highlight compression (`mask / (1 + 0.15 * mask)`).
   - **SMAA**: Post-process Subpixel Morphological Anti-Aliasing (`High`) smoothing alpha-tested foliage, hair cards, and specular edges after tonemapping.
   - **Sharpening (CAS)**: AMD FidelityFX Contrast-Adaptive Sharpening applied after anti-aliasing and before the Flash UI.
+  - **Upscaling**: Hardware-accelerated upscaling (`Off`, `1x`, `1.5x`, `2x`) powered by Apple MetalFX (`MTLFXTemporalScaler`) on macOS Metal and AMD FSR 3.1.4 on Windows/Linux Vulkan (replaces MSAA and SMAA when active; FSR 3.1 also handles sharpening via RCAS while MetalFX pairs with CAS).
 
 ## Loading, Saving, & Importing
 

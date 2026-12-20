@@ -46,7 +46,11 @@ naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
 wgsl-parse = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColorSpace"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLCommandBuffer", "MTLDevice", "MTLPixelFormat", "MTLTexture"] }
+objc2-metal-fx = { version = "0.3.2", default-features = false, features = ["std", "MTLFXTemporalScaler"] }
+wgpu-hal = { version = "30.0.1", default-features = false, features = ["metal"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 ash = { version = "0.38", default-features = false }

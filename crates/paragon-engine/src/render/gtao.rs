@@ -279,7 +279,7 @@ impl Plugin for GtaoPlugin {
             .add_systems(
                 Core3d,
                 gtao_pass
-                    .before(crate::render::fsr3::fsr3_upscale)
+                    .before(crate::render::super_resolution::super_resolution_upscale)
                     .in_set(Core3dSystems::EarlyPostProcess),
             );
     }
