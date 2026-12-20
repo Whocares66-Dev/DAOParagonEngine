@@ -639,9 +639,31 @@ mod tests {
             );
         }
 
+        let saves_dir = root.join("saves");
+        let slot_dir = saves_dir.join("Characters/Hero/Saves/Slot_1");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        std::fs::create_dir_all(game.join("modules/single player")).unwrap();
+        std::fs::write(game.join("modules/single player/singleplayer.cif"), b"cif").unwrap();
+        let mut save = paragon_formats::save::Save::default();
+        save.version.build = 13263;
+        save.version.save_version = 0;
+        save.campaign.resource = "single player".into();
+        save.add_ins = Some(vec![paragon_formats::save::SavedAddIn {
+            uid: "DAO_PRC_LEL".into(),
+            names: vec!["Leliana's Song".into(); 10],
+        }]);
+        std::fs::write(
+            slot_dir.join("savegame.das"),
+            paragon_formats::save::write::write_save(&save),
+        )
+        .unwrap();
+
         let mut world = World::default();
         world.ecs_mut().insert_resource(GameDir(game));
-        world.ecs_mut().insert_resource(crate::settings::Settings::default());
+        world.ecs_mut().insert_resource(crate::settings::Settings {
+            saves_dir: Some(saves_dir),
+            ..Default::default()
+        });
         world
             .ecs_mut()
             .insert_resource(crate::ui::loadscreen::LoadScreen::default());

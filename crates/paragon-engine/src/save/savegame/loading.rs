@@ -198,22 +198,22 @@ fn installed_add_ins_for_load(
 ///    against installed add-in records and queues the unauthorized (0x4C4C80), missing (0x590BB), or disabled
 ///    (0x590BA) prompt on failure, keeping retry context for missing/disabled warnings.
 /// 3. Clears `interface.add_in_load` on success (`CClientExoApp.cpp:2016, 2080-2083`).
-fn validate_save_for_load(
-    loaded: &LoadedGame,
+fn validate_save_header(
+    name: &str,
+    module: &str,
+    saved_add_ins: &[paragon_formats::save::SavedAddIn],
+    clear_on_ok: bool,
     ctx: &LoadValidationResources,
     interface: &mut Interface,
 ) -> Result<(), String> {
     use paragon_core::gui::load_slot::{add_in_warning_popup, classify_add_in_files, load_add_in_names};
 
-    let (name, save) = (loaded.name.as_str(), &loaded.save);
-    let saved_add_ins = save.add_ins.as_deref().unwrap_or(&[]);
     let load_names = || {
         load_add_in_names(
             saved_add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
             &paragon_assets::language(),
         )
     };
-    let module = &save.campaign.resource;
     if let Some(game) = ctx.game.as_deref()
         && !module.is_empty()
         && !crate::scripting::module_file_opens(&game.0, module)
@@ -236,7 +236,7 @@ fn validate_save_for_load(
         let classification = classify_add_in_files(&save_names, &records);
         if let Some(popup) = add_in_warning_popup(&classification) {
             if classification.unauthorized_names.is_empty() {
-                interface.add_in_load.pending_save = Some(loaded.name.clone());
+                interface.add_in_load.pending_save = Some(name.to_owned());
                 interface.add_in_load.disabled_uids = classification.disabled_uids.clone();
                 interface.add_in_load.warning_accepted = false;
             } else {
@@ -257,8 +257,26 @@ fn validate_save_for_load(
         }
     }
 
-    interface.add_in_load.clear();
+    if clear_on_ok {
+        interface.add_in_load.clear();
+    }
     Ok(())
+}
+
+fn validate_save_for_load(
+    loaded: &LoadedGame,
+    ctx: &LoadValidationResources,
+    interface: &mut Interface,
+) -> Result<(), String> {
+    let saved_add_ins = loaded.save.add_ins.as_deref().unwrap_or(&[]);
+    validate_save_header(
+        &loaded.name,
+        &loaded.save.campaign.resource,
+        saved_add_ins,
+        true,
+        ctx,
+        interface,
+    )
 }
 
 fn request_load(
@@ -301,6 +319,11 @@ impl PendingLoad {
 
 /// Dispatches a GUI save load request consistently across async (`LoadScreen` present and `!load_sync`)
 /// and synchronous paths, clearing `Interface::add_in_load` unless `retry` is true (and on unreadable-save errors).
+///
+/// Matches vanilla `LoadGameFromSlot` (0x005DA500) + `LoadModule` (0x005D95C0): validates readability,
+/// campaign module availability, and required add-ins *before* closing `SaveLoad` or entering
+/// `GameMode::Loading`, so any unreadable-save or missing/disabled/unauthorized DLC popup appears over the
+/// still-open Load screen without throwing the player back to the main menu.
 #[cfg(feature = "gui")]
 pub(crate) fn dispatch_load(world: &mut World, name: String, retry: bool) {
     if !retry && let Some(mut interface) = world.get_resource_mut::<Interface>() {
@@ -309,8 +332,28 @@ pub(crate) fn dispatch_load(world: &mut World, name: String, retry: bool) {
     let sync = crate::settings::Settings::in_world(world).load_sync;
     let has_load_screen = world.contains_resource::<crate::ui::loadscreen::LoadScreen>();
     if !sync && has_load_screen {
+        let saves_dir = crate::settings::Settings::in_world(world).saves_dir.clone();
+        let header = match paragon_data::save::savegame::open_header_in(&name, saves_dir.as_deref()) {
+            Ok(header) => header,
+            Err(e) => {
+                if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+                    interface.add_in_load.clear();
+                }
+                if let Some(talks) = world.get_resource::<Talks>().cloned() {
+                    world
+                        .resource_mut::<Interface>()
+                        .load_game_from_slot_unreadable(|id| talks.string(id));
+                }
+                error!("save screen: loading {name}: {e}");
+                return;
+            }
+        };
+        if let Err(e) = validate_save_header_in_world(world, &name, &header) {
+            error!("save screen: loading {name}: {e}");
+            return;
+        }
         crate::ui::saves::close_screens(world);
-        // Defer `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
+        // Defer full `.das` parsing into `ActiveLoad` (`LoadStep::OpenSave`) on `ComputeTaskPool` so the
         // loading screen opens immediately without stalling the main thread.
         queue_load_by_name(world, name.clone());
         info!(
@@ -358,6 +401,34 @@ fn queue_load_by_name(world: &mut World, name: String) -> u64 {
         LoadingRequest::Game { from_save: true },
     );
     request_id
+}
+
+#[cfg(feature = "gui")]
+fn validate_save_header_system(
+    In((name, header)): In<(String, paragon_formats::save::SaveHeader)>,
+    ctx: LoadValidationResources,
+    mut interface: ResMut<Interface>,
+) -> Result<(), String> {
+    let saved_add_ins = header.add_ins.as_deref().unwrap_or(&[]);
+    validate_save_header(
+        &name,
+        &header.campaign_resource,
+        saved_add_ins,
+        false,
+        &ctx,
+        &mut interface,
+    )
+}
+
+#[cfg(feature = "gui")]
+fn validate_save_header_in_world(
+    world: &mut World,
+    name: &str,
+    header: &paragon_formats::save::SaveHeader,
+) -> Result<(), String> {
+    world
+        .run_system_cached_with(validate_save_header_system, (name.to_owned(), header.clone()))
+        .map_err(|e| format!("save load validation: {e}"))?
 }
 
 fn validate_opened_save_system(
@@ -1437,12 +1508,78 @@ mod tests {
         );
         world.resource_mut::<Interface>().popup_pending = None;
 
-        // `dispatch_load(..., true)` keeps `warning_accepted`, while fresh `dispatch_load(..., false)` clears it
-        // consistently on both async (`LoadScreen` present) and sync paths.
+        // Write minimal valid `.das` files under a temp saves dir so async `dispatch_load` header validation
+        // exercises real `.das` reads (matching vanilla `LoadGameFromSlot` + `LoadModule` before closing SaveLoad).
+        let saves_root = std::env::temp_dir().join(format!("paragon-dispatch-addins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&saves_root);
+        let write_slot = |slot: &str, add_ins: &[(&str, &str)]| {
+            let dir = saves_root.join("Characters").join("Hero").join("Saves").join(slot);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut save = paragon_formats::save::Save::default();
+            save.version.build = 13263;
+            save.version.save_version = 0;
+            save.campaign.resource = "single player".into();
+            save.add_ins = Some(
+                add_ins
+                    .iter()
+                    .map(|(uid, name)| paragon_formats::save::SavedAddIn {
+                        uid: (*uid).to_owned(),
+                        names: vec![(*name).to_owned(); 10],
+                    })
+                    .collect(),
+            );
+            let bytes = paragon_formats::save::write::write_save(&save);
+            std::fs::write(dir.join("savegame.das"), bytes).unwrap();
+        };
+        let game_root = saves_root.join("game");
+        std::fs::create_dir_all(game_root.join("modules").join("single player")).unwrap();
+        std::fs::write(
+            game_root.join("modules").join("single player").join("singleplayer.cif"),
+            b"cif",
+        )
+        .unwrap();
+        write_slot("Slot_2", &[("DAO_PRC_GONE", "Missing Pack")]);
+        write_slot("Slot_4", &[("DAO_PRC_OK", "Installed Pack")]);
+        world.insert_resource(GameDir(game_root));
+        world.insert_resource(crate::settings::Settings {
+            saves_dir: Some(saves_root.clone()),
+            ..Default::default()
+        });
         world.insert_resource(crate::ui::loadscreen::LoadScreen::default());
+
+        // Async load of a save with missing add-ins keeps `SaveLoad` open behind the popup and does NOT enter loading.
+        world
+            .resource::<crate::ui::gui::SharedTree>()
+            .lock()
+            .full_screens
+            .show_and_push(paragon_core::gui::full_screen::Screen::SaveLoad);
+        dispatch_load(&mut world, "own:Hero/Slot_2".into(), false);
+        assert!(
+            world
+                .resource::<crate::ui::gui::SharedTree>()
+                .lock()
+                .up(paragon_core::gui::full_screen::Screen::SaveLoad),
+            "rejected missing-DLC save must keep the Load screen open behind the popup"
+        );
+        assert!(world.get_resource::<PendingLoad>().is_none());
+        assert_eq!(
+            world.resource::<Interface>().popup_pending.as_ref().map(|p| p.message),
+            Some(ADD_IN_MISSING_TEXT)
+        );
+        world.resource_mut::<Interface>().popup_pending = None;
+
+        // `dispatch_load(..., true)` keeps `warning_accepted`, closes `SaveLoad`, and queues the async load,
+        // while fresh `dispatch_load(..., false)` clears `warning_accepted` on a valid save.
         world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
         dispatch_load(&mut world, "own:Hero/Slot_2".into(), true);
         assert!(world.resource::<Interface>().add_in_load.warning_accepted);
+        assert!(
+            !world
+                .resource::<crate::ui::gui::SharedTree>()
+                .lock()
+                .up(paragon_core::gui::full_screen::Screen::SaveLoad),
+            "accepted load closes the Load screen before entering loading"
+        );
         assert!(matches!(
             world.get_resource::<PendingLoad>(),
             Some(PendingLoad::ByName(name)) if name == "own:Hero/Slot_2"
@@ -1453,6 +1590,25 @@ mod tests {
             world.get_resource::<PendingLoad>(),
             Some(PendingLoad::ByName(name)) if name == "own:Hero/Slot_4"
         ));
+
+        // Async unreadable-save failure also leaves `SaveLoad` open and clears stale `add_in_load` cleanly.
+        world.remove_resource::<PendingLoad>();
+        world
+            .resource::<crate::ui::gui::SharedTree>()
+            .lock()
+            .full_screens
+            .show_and_push(paragon_core::gui::full_screen::Screen::SaveLoad);
+        world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
+        dispatch_load(&mut world, "own:NoSuchHero/NoSuchSlot".into(), true);
+        assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+        assert!(world.get_resource::<PendingLoad>().is_none());
+        assert!(
+            world
+                .resource::<crate::ui::gui::SharedTree>()
+                .lock()
+                .up(paragon_core::gui::full_screen::Screen::SaveLoad)
+        );
+        world.resource_mut::<Interface>().popup_pending = None;
 
         // Sync unreadable-save failure also clears stale `add_in_load` state cleanly.
         world.remove_resource::<crate::ui::loadscreen::LoadScreen>();
@@ -1465,6 +1621,7 @@ mod tests {
         world.resource_mut::<Interface>().add_in_load.warning_accepted = true;
         assert_eq!(load_opened(&mut world, missing).unwrap(), "test_area");
         assert!(!world.resource::<Interface>().add_in_load.warning_accepted);
+        let _ = std::fs::remove_dir_all(&saves_root);
     }
 
     /// Session teardown during an active script cutscene must release the cutscene and despawn all

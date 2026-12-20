@@ -185,6 +185,46 @@ fn parse_and_validate(
     Ok((save, raw, read.picture))
 }
 
+/// Reads only the `.das` header (version, campaign resource, and `SavegameAddinsList`) for fast pre-load
+/// validation (`SaveGame::Read` 0x00645650 + `LoadGameFromSlot` 0x005DA500) before closing the Load screen or
+/// entering `GameMode::Loading`.
+pub fn open_header_in(
+    name: &str,
+    own_saves_dir: Option<&std::path::Path>,
+) -> Result<paragon_formats::save::SaveHeader, String> {
+    let path = save_path_in(name, own_saves_dir).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut parsed = None;
+    let read = paragon_core::gui::panels::saves::save_game_read(
+        &bytes,
+        || {
+            matches!(
+                parsed.insert(
+                    paragon_formats::save::SaveHeader::parse(&bytes).map_err(|e| format!("save {name}: {e}"))
+                ),
+                Ok(header) if header.supported()
+            )
+        },
+        "",
+        "",
+    );
+    let header = match parsed {
+        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
+        Some(Err(e)) => return Err(e),
+        Some(Ok(header)) => header,
+    };
+    if read.is_none() {
+        return Err(format!(
+            "save {name}: build {} version {} is not one the game loads",
+            header.version.build, header.version.save_version
+        ));
+    }
+    if header.campaign_resource.is_empty() {
+        return Err(format!("save {name}: it names no campaign"));
+    }
+    Ok(header)
+}
+
 /// The save named by `<character>/<slot>` or `own:<character>/<slot>`, opened with an optional
 /// override for Paragon's own saves directory.
 pub fn open_in(

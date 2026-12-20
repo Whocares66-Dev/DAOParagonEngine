@@ -150,6 +150,50 @@ pub struct Save {
     pub story: Option<story::StorySoFar>,
 }
 
+/// Minimal header fields read from a `.das` file for pre-load validation (`SaveGame::Read` 0x00645650,
+/// `GetCampaignResource`, `SaveGame::LoadAddInNames` 0x00647280) without parsing areas, creatures, or events.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SaveHeader {
+    pub version: meta::Version,
+    pub campaign_resource: String,
+    pub add_ins: Option<Vec<meta::SavedAddIn>>,
+}
+
+impl SaveHeader {
+    /// Whether the engine's load takes the save (`SaveGame::IsSupportedVersion` 0x00645510).
+    pub fn supported(&self) -> bool {
+        self.version.supported()
+    }
+
+    /// Parses only the version, campaign resource, and add-in list from `.das` bytes.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
+        let file = File::parse(bytes)?;
+        let top = save_root(&file)?;
+        let campaign_resource = top
+            .child(labels::CAMPAIGN)
+            .and_then(|c| fields::text(&c, labels::CAMPAIGN_RESOURCE))
+            .unwrap_or_default();
+        Ok(Self {
+            version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
+            campaign_resource,
+            add_ins: meta::add_ins(&top),
+        })
+    }
+}
+
+fn save_root<'f>(file: &'f File<'f>) -> Result<Struct<'f>, ReadError> {
+    if file.file_type() != "SAVE" {
+        return Err(ReadError {
+            at: 12,
+            what: "a GFF4 of another type than a saved game (SAVE)",
+        });
+    }
+    file.root().ok_or(ReadError {
+        at: 20,
+        what: "a saved game with no struct",
+    })
+}
+
 impl Save {
     /// A save made of its parts, with no file behind it (Paragon's own saves).
     pub fn from_parts(
@@ -214,16 +258,7 @@ impl Save {
     /// Parses a save from an already-parsed GFF4 [`File`], avoiding a second header/template parse when the caller
     /// also retains the file's schema.
     pub fn parse_file(file: &File<'_>) -> Result<Self, ReadError> {
-        if file.file_type() != "SAVE" {
-            return Err(ReadError {
-                at: 12,
-                what: "a GFF4 of another type than a saved game (SAVE)",
-            });
-        }
-        let top = file.root().ok_or(ReadError {
-            at: 20,
-            what: "a saved game with no struct",
-        })?;
+        let top = save_root(file)?;
         let state = top.child(labels::GAME_STATE).map_or_default(|g| events::read(&g));
         let player = top.child(labels::PLAYERCHAR).map_or_default(|p| party::player(&p));
         Ok(Self {
