@@ -195,6 +195,7 @@ pub mod fixture {
     pub fn dangling(world: &mut World) -> Vec<String> {
         let mut found = Vec::new();
         scan::<Weapons>(world, &mut found);
+        scan::<crate::world::level::creature_spawn::WeaponBones>(world, &mut found);
         scan::<crate::creature::model_lod::ModelLods>(world, &mut found);
         scan::<crate::creature::lookat::LookAt>(world, &mut found);
         found
@@ -330,6 +331,7 @@ mod tests {
     /// one that is not here fails the test below: it is to be put on the figure if it names a part of one.
     const HOLDERS: &[(&str, Home)] = &[
         ("Weapons", Home::Figure),
+        ("WeaponBones", Home::Figure),
         ("ModelLods", Home::Figure),
         ("LookAt", Home::Figure),
         ("FaceRig", Home::Figure),

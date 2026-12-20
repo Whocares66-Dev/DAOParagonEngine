@@ -89,10 +89,172 @@ pub struct DrawnEquipped(Vec<WornSlot>);
 #[derive(Component)]
 pub struct DrawnIn(pub(super) Vec<paragon_assets::LookItem>);
 
+/// How `draw_figures` carries out a queued [`Redress`] for a non-player creature.
+pub(super) enum RedressMode {
+    /// Full body/skeleton rebuild (armor, appearance, gender, or cutscene clothing changed, or no live figure yet).
+    Full(Option<KeptBody>),
+    /// Weapon-only swap (`BuildModel` 0x006BDC70 -> `0x006B19B0`): replace weapon holders in place on the live
+    /// skeleton without tearing down the figure, `AnimationGraph`, `AnimationPlayer`, or `ClipSet`.
+    WeaponsOnly,
+}
+
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
 #[derive(Component)]
-pub struct Redress(pub(super) paragon_assets::Look, pub(super) Option<KeptBody>);
+pub struct Redress(pub(super) paragon_assets::Look, pub(super) RedressMode);
+
+impl Redress {
+    pub(super) fn is_weapons_only(&self) -> bool {
+        matches!(self.1, RedressMode::WeaponsOnly)
+    }
+
+    pub(super) fn take_kept(&mut self) -> Option<KeptBody> {
+        match &mut self.1 {
+            RedressMode::Full(kept) => kept.take(),
+            RedressMode::WeaponsOnly => None,
+        }
+    }
+}
+
+/// Whether `entity` already has a live figure whose skeleton bones and LOD table support an in-place weapon swap.
+fn can_swap_weapons_in_place(world: &World, entity: Entity) -> bool {
+    let Some(figure) = world.get::<crate::creature::figure::HasFigure>(entity) else {
+        return false;
+    };
+    let figure = figure.entity();
+    world
+        .get::<crate::world::level::creature_spawn::WeaponBones>(figure)
+        .is_some()
+        && world.get::<crate::creature::model_lod::ModelLods>(figure).is_some()
+}
+
+/// Replaces only the weapon-attachment holders on `entity`'s live figure (`BuildModel` 0x006BDC70 ->
+/// `0x006B19B0` -> `EquipWeaponModel` 0x006A6940), keeping the skeleton, body/head meshes, `AnimationGraph`,
+/// `AnimationPlayer`, `ClipSet`, `LookAt`, `FaceRig`, and `BodyShapes` untouched so active animation blends
+/// continue smoothly without snapping.
+///
+/// Returns `true` if the weapon swap was applied in place, or `false` if the caller should fall back to a full
+/// figure rebuild.
+pub(super) fn swap_weapons_in_place(
+    In((entity, look)): In<(Entity, paragon_assets::Look)>,
+    mut batch: crate::world::level::drawing::DrawBatch,
+    install: Option<Res<Install>>,
+    settings: Option<Res<crate::settings::Settings>>,
+    roots: Query<Entity, With<crate::world::level::LevelRoot>>,
+    mut creatures: Query<(
+        &Transform,
+        &crate::creature::figure::HasFigure,
+        Option<&Draws>,
+        Option<&mut Performer>,
+        Has<Player>,
+        Has<crate::conversation::cutscene::Acting>,
+    )>,
+    mut figures: Query<(
+        &crate::world::level::creature_spawn::WeaponBones,
+        Option<&crate::world::level::creature_spawn::Weapons>,
+        &mut crate::creature::model_lod::ModelLods,
+    )>,
+    objects: Query<&CreatureData>,
+) -> bool {
+    let Some(install) = install else {
+        return false;
+    };
+    let Ok(root) = roots.single() else {
+        return false;
+    };
+    let Ok((at, has_figure, draws, performer, is_player, acting)) = creatures.get_mut(entity) else {
+        return false;
+    };
+    if is_player
+        && settings
+            .as_deref()
+            .is_some_and(|s| s.startup.character.is_some())
+    {
+        return false;
+    }
+    let figure_entity = has_figure.entity();
+    let Ok((weapon_bones, old_weapons, mut model_lods)) = figures.get_mut(figure_entity) else {
+        return false;
+    };
+    let Ok(assembled) = crate::creature::character::assemble_look(&install.0, &look, None) else {
+        return false;
+    };
+    let drawn_hands = if acting {
+        (false, false)
+    } else {
+        draws
+            .and_then(|d| objects.get(d.0).ok())
+            .map_or((false, false), |c| {
+                (c.combat.main_hand_drawn(), c.combat.off_hand_drawn())
+            })
+    };
+    batch.with_drawing(&install.0, root, |d| {
+        // Mid-gameplay weapon swaps load synchronously so the new weapons appear on the swap frame without popping.
+        d.loader.stream_async = false;
+        if let Some(old_weapons) = old_weapons {
+            for w in &old_weapons.0 {
+                d.commands.entity(w.holder).despawn();
+            }
+            d.commands
+                .entity(figure_entity)
+                .remove::<crate::world::level::creature_spawn::Weapons>();
+        }
+        let lighting = match d.lights {
+            Some(lights) => lights.for_figure(d.ground, at.translation + Vec3::Z, d.ambient, d.fills_from),
+            None => crate::world::level::lights::ObjectLighting {
+                ambient: d.ambient,
+                ..default()
+            },
+        };
+        let mut new_weapon_lods = Vec::new();
+        let (wielded, _) = crate::world::level::creature_spawn::spawn_weapon_holders(
+            d.loader,
+            d.commands,
+            d.bindposes,
+            &lighting,
+            weapon_bones,
+            assembled.weapons,
+            drawn_hands,
+            &mut new_weapon_lods,
+        );
+        let drawn_lod = model_lods.replace_weapon_meshes(new_weapon_lods.clone());
+        for &(mesh, levels) in &new_weapon_lods {
+            if levels & paragon_core::rendering::model_node::level_bit(drawn_lod) == 0 {
+                d.commands.entity(mesh).insert(Visibility::Hidden);
+            }
+        }
+        if !wielded.is_empty() {
+            d.commands
+                .entity(figure_entity)
+                .insert(crate::world::level::creature_spawn::Weapons(wielded));
+        }
+        if !acting && let Some(mut performer) = performer {
+            performer.hung = drawn_hands;
+        }
+        if is_player {
+            d.commands.entity(entity).insert(HeroDrawnFrom(Some(look)));
+        }
+    });
+    true
+}
+
+/// Whether two [`paragon_assets::Look`] values differ only in weapon slots (`SLOT_MAIN`, `SLOT_OFFHAND`,
+/// `SLOT_RANGEDAMMO`), allowing an in-place weapon swap without rebuilding the skeleton or body meshes.
+fn look_weapons_only(old: &paragon_assets::Look, new: &paragon_assets::Look) -> bool {
+    old.appearance == new.appearance
+        && old.gender == new.gender
+        && old.head_morph == new.head_morph
+        && old.player_form == new.player_form
+        && old.hair_color == new.hair_color
+        && old.skin_tint == new.skin_tint
+        && old.eyes_color == new.eyes_color
+        && old.body_tint == new.body_tint
+        && old.body_tint_mask == new.body_tint_mask
+        && old.tattoo_tint == new.tattoo_tint
+        && old.tattoo == new.tattoo
+        && old.head_rows == new.head_rows
+        && preserves_animation(&old.equipment, &new.equipment, |item| item.slot)
+}
 
 /// A rebuilt graph has different node indices. Keep the animation base and, for a hand change,
 /// the playhead of its current clip, never the node index of the old graph.
@@ -235,10 +397,8 @@ pub fn redraw_worn(
         let slot_looks = creature.as_deref().map(|c| &c.slot_looks);
         let now = creature.as_deref().and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
-        let equipped_now: Vec<_> = worn
-            .equipped
-            .iter()
-            .map(|(&slot, &id)| {
+        let equipped_now: Vec<_> = crate::creature::character::visual_equipped(&worn)
+            .map(|(slot, id)| {
                 let colours = table
                     .entity(id)
                     .and_then(|entity| items.get(entity).ok())
@@ -253,8 +413,24 @@ pub fn redraw_worn(
             .collect();
         let snapshot = DrawnEquipped(equipped_now);
         let equipment_changed = prev_equipped.is_some_and(|prev| *prev != snapshot);
-        let preserve =
-            now == was && prev_equipped.is_some_and(|prev| preserves_animation(&prev.0, &snapshot.0, |item| item.0));
+        let cut_only_weapons = now != was
+            && snapshot.0.iter().all(|&(slot, _, _)| {
+                let kept_now = now.is_none_or(|i| cut_keeps(i, slot));
+                let kept_was = was.is_none_or(|i| cut_keeps(i, slot));
+                kept_now == kept_was
+                    || matches!(
+                        slot,
+                        paragon_core::game::items::SLOT_MAIN
+                            | paragon_core::game::items::SLOT_OFFHAND
+                            | paragon_core::game::items::SLOT_RANGEDAMMO
+                    )
+            });
+        let preserve = if equipment_changed {
+            (now == was || cut_only_weapons)
+                && prev_equipped.is_some_and(|prev| preserves_animation(&prev.0, &snapshot.0, |item| item.0))
+        } else {
+            cut_only_weapons
+        };
         if needs_snapshot || equipment_changed {
             commands.entity(entity).insert(snapshot);
         }
@@ -301,10 +477,16 @@ pub fn redraw_worn(
             .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
         info!("{} wears otherwise (cut or equipment changed): drawn again", o.tag);
         commands.queue(move |world: &mut World| {
+            if preserve && can_swap_weapons_in_place(world, entity) {
+                if let Ok(mut e) = world.get_entity_mut(entity) {
+                    e.insert(Redress(look, RedressMode::WeaponsOnly));
+                }
+                return;
+            }
             let body = KeptBody::capture(world, entity, preserve);
             crate::creature::figure::take_away(world, entity);
             if let Ok(mut e) = world.get_entity_mut(entity) {
-                e.insert(Redress(look, body));
+                e.insert(Redress(look, RedressMode::Full(body)));
             }
         });
     }
@@ -459,17 +641,35 @@ pub fn redraw_hero(
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
         return;
     }
-    let preserve = drawn
+    let weapons_only = drawn
         .and_then(|d| d.0.as_ref())
         .zip(look.as_ref())
-        .is_some_and(|(old, new)| {
-            old.appearance == new.appearance
-                && old.gender == new.gender
-                && preserves_animation(&old.equipment, &new.equipment, |item| item.slot)
-        });
-    info!("the hero's looks change: drawn again");
-    // Remove the figure after rebinding the drawing. Its own entity keeps its commands, walk and pose.
+        .is_some_and(|(old, new)| look_weapons_only(old, new));
+    let preserve = weapons_only
+        || drawn
+            .and_then(|d| d.0.as_ref())
+            .zip(look.as_ref())
+            .is_some_and(|(old, new)| {
+                old.appearance == new.appearance
+                    && old.gender == new.gender
+                    && preserves_animation(&old.equipment, &new.equipment, |item| item.slot)
+            });
+    info!(
+        "the hero's looks change: {}",
+        if weapons_only { "swapping weapons in place" } else { "drawn again" }
+    );
+    // Weapon-only swaps replace only the weapon holders on the live skeleton (`BuildModel` 0x006BDC70 ->
+    // `0x006B19B0`), preserving active animations and blends; full changes rebuild the figure in place.
     commands.queue(move |world: &mut World| {
+        if weapons_only
+            && let Some(next_look) = look
+            && matches!(
+                world.run_system_cached_with(swap_weapons_in_place, (entity, next_look)),
+                Ok(true)
+            )
+        {
+            return;
+        }
         let body = KeptBody::capture(world, entity, preserve);
         crate::creature::figure::take_away(world, entity);
         if let Err(e) = world.run_system_cached_with(redraw_character, entity) {
@@ -1029,6 +1229,111 @@ mod redraw_worn_tests {
         assert_eq!(look.gender, 2);
         assert!(look.head_morph.is_empty());
         assert_eq!(look.equipment[0].heraldry, 9);
+    }
+
+    /// A live figure with `WeaponBones` and `ModelLods` swaps weapons in place (`RedressMode::WeaponsOnly`) without
+    /// tearing down the figure, skeleton, `AnimationPlayer`, or `ClipSet`, whereas armor changes still perform a full
+    /// rebuild and non-visual accessories (rings, amulets, belts) trigger no redraw at all.
+    #[test]
+    fn weapon_swap_uses_in_place_redress_and_accessories_do_not_redraw() {
+        use paragon_core::game::items::{ItemData, ItemTemplate};
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install));
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let npc = rules.add(ObjectType::Creature, "guard", "pre100cr_daveth", here, default());
+        let make_item = |rules: &mut paragon_core::world::World, tag: &str, base_item: i32| {
+            let id = rules.add(ObjectType::Item, tag, "", here, default());
+            let mut item = ItemData::of(&ItemTemplate {
+                base_item,
+                variation: 1,
+                ..default()
+            });
+            item.owner = npc;
+            rules.insert_part(id, item);
+            id
+        };
+        let sword = make_item(&mut rules, "sword", 1);
+        let dagger = make_item(&mut rules, "dagger", 3);
+        let ring = make_item(&mut rules, "ring", 18);
+        let chest = make_item(&mut rules, "chest", 20);
+        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_MAIN, sword);
+        rules.move_into(app.world_mut());
+        app.add_systems(Update, redraw_worn);
+
+        let entity = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            npc,
+            (
+                DrawnAs(1),
+                AnimationPlayer::default(),
+                crate::creature::clipset::ClipSet::new(),
+            ),
+        );
+        let figure = app
+            .world_mut()
+            .spawn((
+                ChildOf(entity),
+                crate::creature::figure::FigureOf(entity),
+                crate::world::level::creature_spawn::WeaponBones::default(),
+                crate::creature::model_lod::ModelLods::new(Vec::new()),
+            ))
+            .id();
+        // Initial frame takes the equipment snapshot without redressing.
+        app.update();
+        assert!(app.world().get::<Redress>(entity).is_none());
+
+        // 1. Equipping a non-visual accessory (ring, slot 9) must not trigger any Redress or teardown.
+        let npc_entity = app.world().resource::<super::Objects>().entity(npc).unwrap();
+        app.world_mut()
+            .get_mut::<paragon_core::game::items::list_item_location::Holdings>(npc_entity)
+            .unwrap()
+            .equipped
+            .insert(9, ring);
+        app.update();
+        assert!(
+            app.world().get::<Redress>(entity).is_none(),
+            "equipping a ring must not trigger a figure rebuild or animation reset"
+        );
+        assert!(app.world().get_entity(figure).is_ok());
+
+        // 2. Swapping a weapon in SLOT_MAIN schedules WeaponsOnly without despawning the figure.
+        app.world_mut()
+            .get_mut::<paragon_core::game::items::list_item_location::Holdings>(npc_entity)
+            .unwrap()
+            .equipped
+            .insert(SLOT_MAIN, dagger);
+        app.update();
+        let redress = app
+            .world()
+            .get::<Redress>(entity)
+            .expect("weapon swap schedules Redress");
+        assert!(redress.is_weapons_only(), "weapon swap must use in-place WeaponsOnly");
+        assert!(
+            app.world().get_entity(figure).is_ok(),
+            "in-place weapon swap must keep the live figure and skeleton alive"
+        );
+        app.world_mut().entity_mut(entity).remove::<Redress>();
+
+        // 3. Equipping chest armor triggers a full rebuild and tears down the old figure.
+        app.world_mut()
+            .get_mut::<paragon_core::game::items::list_item_location::Holdings>(npc_entity)
+            .unwrap()
+            .equipped
+            .insert(SLOT_CHEST, chest);
+        app.update();
+        let redress = app
+            .world()
+            .get::<Redress>(entity)
+            .expect("armor equip schedules Redress");
+        assert!(!redress.is_weapons_only(), "armor equip must perform a full rebuild");
+        assert!(
+            app.world().get_entity(figure).is_err(),
+            "full rebuild tears down the old figure"
+        );
     }
 }
 

@@ -186,15 +186,59 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
 /// 0x006A8FA0 at 0x006AB3A1, `PUSH -0x1` at 0x006AB39D), and one step of the quickbar's usable marks
 /// (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1` at 0x006AB3B8).
 pub fn handle_message_switch_weapon_set_message(f: &mut Game<'_>, o: u32) {
+    let was_drawn = f.world.creature(o).is_some_and(|c| c.combat.weapons_drawn());
+    let in_combat = f.world.creature(o).is_some_and(|c| c.combat.state().is_in_combat());
+    let current = crate::game::commands::current_command_type(f.world, o);
+    let drawing = current == crate::game::commands::SHEATHING
+        && f.world
+            .orders(o)
+            .and_then(|ord| ord.current.as_ref())
+            .is_some_and(|c| c.int(0) != 0);
+    let wants_drawn = was_drawn || drawing || in_combat;
     if matches!(
-        crate::game::commands::current_command_type(f.world, o),
+        current,
         crate::game::commands::ATTACK | crate::game::commands::USE_ABILITY
-    ) {
+    ) || drawing
+        || (in_combat && current == crate::game::commands::WAIT)
+    {
         let tables = f.tables;
         f.world.clear_all_commands_hard(tables, o);
     }
     crate::game::items::switch_weapon_set(f, o, -1);
     update_quickbar_usable(f, o);
+    // When weapons were drawn or the creature is in combat, immediately draw the newly swapped set (matching
+    // `Commands::SwitchWeaponSetsStart` 0x00743570 and `EnterCombat` 0x006ABA40) rather than leaving the creature
+    // unarmed in `combat_sheathed` until the next tactics/heartbeat tick or click.
+    if wants_drawn && f.world.creature(o).is_some_and(|c| !c.combat.weapons_drawn()) {
+        let busy = crate::game::commands::current_command_type(f.world, o) != 0;
+        let moving = f.tables.controller_motion(f.world, o).map_or_else(
+            || f.world.moving(o) || f.world.creature(o).is_some_and(crate::game::combat::CreatureData::is_moving),
+            |state| state != crate::ai::movement::Motion::Idle,
+        );
+        if moving {
+            f.world.push_combat_body(
+                o,
+                crate::game::combat::combat_state::BodyChange::Overlay {
+                    row: crate::game::combat::combat_state::OVERLAY_DRAW,
+                    unless: [
+                        crate::game::combat::combat_state::ENTER,
+                        crate::game::combat::combat_state::OVERLAY_SHEATHE,
+                    ],
+                },
+            );
+        } else if !busy {
+            f.world.add_command(
+                o,
+                crate::game::commands::CommandData {
+                    kind: crate::game::commands::SHEATHING,
+                    ints: vec![1, 0],
+                    silent: true,
+                    ..Default::default()
+                },
+            );
+        }
+        f.world.clear_controlled_tactics_poke(o);
+    }
 }
 
 /// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType`

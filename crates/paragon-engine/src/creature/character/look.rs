@@ -29,6 +29,20 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
     )
 }
 
+/// Projects the visual subset of a creature's canonical [`Holdings::equipped`] map
+/// (`CAppearance::SlotOfInventorySlot` 0x007480D0, plus `INVENTORY_SLOT_DOG_WARPAINT` = 18 which carries
+/// `BodyTintMask`). Non-visual slots (rings, amulets, belts, dog collars, bite) stay in `Holdings::equipped`
+/// for stats, effects, scripts, and UI, and are excluded once at this appearance boundary.
+pub fn visual_equipped(
+    holdings: &paragon_core::game::items::list_item_location::Holdings,
+) -> impl Iterator<Item = (i32, u32)> + '_ {
+    holdings
+        .equipped
+        .iter()
+        .filter(|&(&slot, _)| paragon_formats::character::slot_of(slot).is_some() || slot == 18)
+        .map(|(&slot, &id)| (slot, id))
+}
+
 /// Typed-ECS counterpart to [`worn_items`] that overlays `CreatureData::slot_looks` heraldry
 /// (`CAppearance::SetSlotHeraldry` 0x00747D90) over each equipped item's own heraldry.
 pub fn worn_items_with_looks<'a>(
@@ -45,7 +59,7 @@ pub fn worn_items_with_looks<'a>(
         return Vec::new();
     };
     let mut equipment = Vec::with_capacity(o.equipped.len());
-    equipment.extend(o.equipped.iter().filter_map(|(&slot, &id)| {
+    equipment.extend(visual_equipped(o).filter_map(|(slot, id)| {
         let (object, item) = item_of(id)?;
         Some(LookItem {
             slot,

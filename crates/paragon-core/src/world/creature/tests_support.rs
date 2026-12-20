@@ -57,11 +57,6 @@ pub(crate) fn held(w: &World, o: u32) -> Vec<i32> {
     w.abilities(o).unwrap().iter().copied().collect()
 }
 
-/// The trees `o` asked applied or removed, in order.
-pub(crate) fn tree_orders(w: &World, o: u32) -> Vec<crate::world::properties::TreeOrder> {
-    w.creature_data(o).tree_orders.clone()
-}
-
 /// Fixture: script.ldf's GROUP_PC, the player's group.
 pub(crate) const GROUP_PC: i32 = 0;
 /// Fixture: script.ldf's GROUP_HOSTILE.

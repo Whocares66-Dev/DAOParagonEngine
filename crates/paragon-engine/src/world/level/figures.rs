@@ -7,7 +7,7 @@ use crate::world::level::creature_spawn::{ClipRest, ClipTree, spawn_creature};
 use crate::world::level::drawing::{DrawAssets, DrawBatch};
 use crate::world::level::hero::Walker;
 use crate::world::level::lights::{LevelProbe, ObjectLighting};
-use crate::world::level::redraw::{Redress, keep_through_redress};
+use crate::world::level::redraw::{Redress, keep_through_redress, swap_weapons_in_place};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
@@ -91,6 +91,19 @@ pub fn draw_figures(
             let Ok((object, _)) = objects.get(object.0) else {
                 continue;
             };
+            if redress.is_weapons_only() {
+                let look = redress.0.clone();
+                d.commands.entity(entity).remove::<Redress>();
+                d.commands.queue(move |world: &mut World| {
+                    if !matches!(
+                        world.run_system_cached_with(swap_weapons_in_place, (entity, look)),
+                        Ok(true)
+                    ) {
+                        warn!("in-place weapon swap failed for creature {entity:?}");
+                    }
+                });
+                continue;
+            }
             let transform = Transform::from_translation(at.translation).with_rotation(at.rotation);
             // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
             // drawn state.
@@ -107,7 +120,7 @@ pub fn draw_figures(
             d.animate_figure(entity, transform.translation, transform.rotation, &built);
             d.commands.entity(entity).remove::<Redress>();
             if let Some((performer, walker)) = kept {
-                let body = redress.1.take();
+                let body = redress.take_kept();
                 d.commands.queue(move |world: &mut World| {
                     keep_through_redress(world, entity, performer, walker);
                     if let Some(body) = body {

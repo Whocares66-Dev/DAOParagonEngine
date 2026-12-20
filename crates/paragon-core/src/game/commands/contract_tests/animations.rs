@@ -22,8 +22,6 @@ use crate::game::commands::{INTERACT, INVALID_DATA, LOOPING, Subaction};
 use crate::game::data_arrays::Lists;
 use crate::scripting::commands::names::INTERACT_WITH_OBJECT;
 use crate::test_support::TableRows;
-use crate::world::creature::tests_support::tree_orders;
-use crate::world::properties::TreeOrder;
 
 /// The ticks the plays' timelines are stepped by: short enough to tell a lead of 100 ms from none.
 const TICK_MS: f32 = 10.0;
@@ -572,18 +570,26 @@ fn a_play_gives_way_to_a_soft_clear_only_with_flag_7() {
 /// `ApplyOrRemoveAnimationTree` 0x007A2110]
 #[test]
 fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
-    // (case, the tree's name, its kind, loops, the trees after the first step, the trees after the end)
-    type Case = (&'static str, &'static str, i32, i32, usize, usize);
+    // (case, the tree's name, its kind, loops, seeded with "t", trees after first step, trees after end)
+    type Case = (&'static str, &'static str, i32, i32, bool, &'static [&'static str], &'static [&'static str]);
     const CASES: [Case; 6] = [
-        ("kind 0 before the play", "t", APPLY, 1, 1, 1),
-        ("kind 1 before the play", "t", APPLY_FIRST, 1, 1, 1),
-        ("kind 2 after the play", "t", REMOVE, 1, 0, 1),
-        ("kind 2 never after a play that ends looping", "t", REMOVE, -1, 0, 0),
-        ("an empty name", "", APPLY_FIRST, 1, 0, 0),
-        ("another kind", "t", REMOVE + 1, 1, 0, 0),
+        ("kind 0 before the play", "t", APPLY, 1, false, &["base", "t"], &["base", "t"]),
+        ("kind 1 before the play", "t", APPLY_FIRST, 1, false, &["t", "base"], &["t", "base"]),
+        ("kind 2 after the play", "t", REMOVE, 1, true, &["base", "t"], &["base"]),
+        ("kind 2 never after a play that ends looping", "t", REMOVE, -1, true, &["base", "t"], &["base", "t"]),
+        ("an empty name", "", APPLY_FIRST, 1, false, &["base"], &["base"]),
+        ("another kind", "t", REMOVE + 1, 1, false, &["base"], &["base"]),
     ];
-    for (case, name, kind, loops, first, last) in CASES {
+    for (case, name, kind, loops, seeded, first, last) in CASES {
         let (mut s, c) = player();
+        {
+            let entity = s.w.entity_of(c).unwrap();
+            let mut rows = s.w.ecs_mut().get_mut::<PlayingRows>(entity).unwrap();
+            rows.trees_mut().add("base");
+            if seeded {
+                rows.trees_mut().add("t");
+            }
+        }
         let mut ints = command_ints(if loops < 0 { SPIN } else { RISE }, kind);
         ints[1] = loops;
         let command = CommandData {
@@ -594,13 +600,17 @@ fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
         };
         assert!(queue_command_back(&mut s.w, c, command, 0));
         s.frame(TICK_MS);
-        let tree = TreeOrder::Apply {
-            kind,
-            name: name.into(),
+        let names = |w: &World| -> Vec<String> {
+            w.playing_rows(c)
+                .unwrap()
+                .trees()
+                .names()
+                .map(str::to_owned)
+                .collect()
         };
-        assert_eq!(tree_orders(&s.w, c), vec![tree.clone(); first], "{case}");
+        assert_eq!(names(&s.w), first, "{case} (after first step)");
         shown(&mut s, c);
-        assert_eq!(tree_orders(&s.w, c), vec![tree; last], "{case}");
+        assert_eq!(names(&s.w), last, "{case} (after end)");
     }
 }
 

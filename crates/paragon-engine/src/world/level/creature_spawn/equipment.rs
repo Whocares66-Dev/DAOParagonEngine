@@ -84,8 +84,37 @@ fn built_arrangements(
     [base, combat_drawn, combat_sheathed, drawn, sheathed]
 }
 
-/// A creature's weapons, for drawing and sheathing them.
+/// Skeleton bone entities and their model-space rest rotations, kept on the figure entity so weapon-only
+/// equipment swaps (`BuildModel` 0x006BDC70 -> `0x006B19B0` -> `EquipWeaponModel` 0x006A6940) can detach old
+/// weapon holders and attach new ones directly onto the live skeleton without rebuilding the figure.
+#[derive(Component, Clone, Debug, Default)]
+pub(crate) struct WeaponBones(pub(crate) bevy::platform::collections::HashMap<String, (Entity, Quat)>);
 
+impl WeaponBones {
+    pub(super) fn from_assembly(assembly: &Assembly) -> Self {
+        let bones = assembly
+            .bones
+            .iter()
+            .map(|(name, &bone)| {
+                let rest = assembly
+                    .rest
+                    .get(name)
+                    .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
+                (name.clone(), (bone, rest))
+            })
+            .collect();
+        Self(bones)
+    }
+}
+
+#[cfg(test)]
+impl crate::creature::figure::Holds for WeaponBones {
+    fn held(&self) -> Vec<Entity> {
+        self.0.values().map(|&(bone, _)| bone).collect()
+    }
+}
+
+/// A creature's weapons, for drawing and sheathing them.
 #[derive(Component, Clone, Debug)]
 pub struct Weapons(pub Vec<Wielded>);
 
@@ -99,27 +128,22 @@ impl crate::creature::figure::Holds for Weapons {
     }
 }
 
-/// Spawn the weapon holders and build the tree arrangements for their equipment.
-pub(super) fn draw_weapons(
+/// Spawns weapon holders and their LOD meshes onto `bones` (`EquipWeaponModel` 0x006A6940 -> `AttachWeaponToNode`
+/// 0x00A66B70), hanging each holder on its drawn or sheathed bone according to `drawn_hands`. Shared by initial
+/// creature spawn and in-place weapon swaps.
+pub(in crate::world::level) fn spawn_weapon_holders(
     loader: &mut Loader,
     commands: &mut Commands,
     bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
-    body_node: Entity,
-    file: &str,
-    [main, offhand]: [Option<i32>; 2],
     lighting: &ObjectLighting,
-    assembly: &Assembly,
-    appearance: Option<i32>,
-    gender: i32,
+    bones: &WeaponBones,
     weapons: Vec<WeaponPart>,
+    drawn_hands: (bool, bool),
     lods: &mut Vec<(Entity, u8)>,
-) -> ([TreeSet; 5], usize) {
+) -> (Vec<Wielded>, usize) {
     let install = loader.install;
     let no_undrawn = LodUndrawn::default();
     let mut drawn = 0;
-    // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
-    // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
-    // (scripting/commands.rs's `stance`).
     let mut wielded = Vec::with_capacity(weapons.len());
     let mut weapon_meshes = Vec::new();
     for weapon in weapons {
@@ -130,20 +154,14 @@ pub(super) fn draw_weapons(
         // The node and the push along the creature's +y, in the node's own frame, a translation only
         // (`attach_weapon_to_node`): the node's turn is its rest's in the model's space, where the creature's is none.
         let push = |node: &str, push: f32| {
-            let bone = assembly.bones.get(node).copied();
-            let turn = bone.map(|_| {
-                let rest = assembly
-                    .rest
-                    .get(node)
-                    .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
-                paragon_core::math::Quat::from_array(rest.to_array())
-            });
+            let &(bone, rest) = bones.0.get(node)?;
+            let turn = Some(paragon_core::math::Quat::from_array(rest.to_array()));
             let at = paragon_core::animation::character::attach_weapon_to_node(
                 turn,
                 paragon_core::math::Quat::IDENTITY,
                 push,
             )?;
-            Some((bone?, Transform::from_translation(Vec3::from_array(at.to_array()))))
+            Some((bone, Transform::from_translation(Vec3::from_array(at.to_array()))))
         };
         let Some((sheathed, at_sheathed)) = push(&weapon.sheathed, weapon.sheathed_offset) else {
             debug!(
@@ -152,13 +170,24 @@ pub(super) fn draw_weapons(
             );
             continue;
         };
+        let drawn_at = push(&weapon.drawn, weapon.drawn_offset);
+        let is_drawn = if weapon.slot == MAIN_HAND_SLOT {
+            drawn_hands.0
+        } else {
+            drawn_hands.1
+        };
+        let (initial_node, initial_at) = if is_drawn {
+            drawn_at.unwrap_or((sheathed, at_sheathed))
+        } else {
+            (sheathed, at_sheathed)
+        };
         let holder = commands
             .spawn((
                 Name::new(format!("{} held", weapon.model)),
                 crate::creature::model_parts::WeaponHolder,
-                at_sheathed,
+                initial_at,
                 Visibility::default(),
-                ChildOf(sheathed),
+                ChildOf(initial_node),
             ))
             .id();
         // Its tint and heraldry, its slot's (EquipWeaponModel 0x006A6940), at each of its models.
@@ -215,7 +244,6 @@ pub(super) fn draw_weapons(
             },
         );
         weapon_meshes = own.meshes;
-        let drawn_at = push(&weapon.drawn, weapon.drawn_offset);
         wielded.push(Wielded {
             holder,
             slot: weapon.slot,
@@ -223,6 +251,35 @@ pub(super) fn draw_weapons(
             drawn: drawn_at,
         });
     }
+    (wielded, drawn)
+}
+
+/// Spawn the weapon holders and build the tree arrangements for their equipment.
+pub(super) fn draw_weapons(
+    loader: &mut Loader,
+    commands: &mut Commands,
+    bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+    body_node: Entity,
+    file: &str,
+    [main, offhand]: [Option<i32>; 2],
+    lighting: &ObjectLighting,
+    bones: &WeaponBones,
+    appearance: Option<i32>,
+    gender: i32,
+    weapons: Vec<WeaponPart>,
+    lods: &mut Vec<(Entity, u8)>,
+) -> ([TreeSet; 5], usize) {
+    let install = loader.install;
+    let (wielded, drawn) = spawn_weapon_holders(
+        loader,
+        commands,
+        bindposes,
+        lighting,
+        bones,
+        weapons,
+        (false, false),
+        lods,
+    );
     let record = weapon_record(install, appearance, main, offhand);
     let arrangements = built_arrangements(install, appearance, gender, main, record);
     if !wielded.is_empty() {

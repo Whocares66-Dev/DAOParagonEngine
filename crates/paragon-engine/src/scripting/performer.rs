@@ -47,7 +47,7 @@ pub struct Performer {
     pub carrying: paragon_core::game::carry_out::Carrying,
     /// Which hands' weapons the figure hangs drawn, (main, off): the combat block's bytes as `hang_weapons` last put
     /// them.
-    pub(super) hung: (bool, bool),
+    pub(crate) hung: (bool, bool),
     /// #34: its run cycle and the rate it plays at (its running speed over the cycle's), for a
     /// move that runs (the follow's always, a click's as the party's toggle says).
     pub run: Option<(AnimationNodeIndex, f32)>,

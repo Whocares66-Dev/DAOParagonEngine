@@ -7,6 +7,8 @@ mod lod;
 #[cfg(feature = "gui")]
 pub use appearance::creature_look_from_parts;
 pub use appearance::{appearance_height, appearance_size, creature_look};
+pub(crate) use equipment::WeaponBones;
+pub(in crate::world::level) use equipment::spawn_weapon_holders;
 pub use equipment::{MAIN_HAND_SLOT, Weapons, Wielded};
 
 use self::appearance::{Appearance, load_appearance};
@@ -238,8 +240,20 @@ pub(super) fn spawn_creature_with(
         });
     }
 
+    let body_mesh_count = lods.len();
+    let weapon_bones = WeaponBones::from_assembly(&assembly);
     let (arrangements, weapon_drawn) = draw_weapons(
-        loader, commands, bindposes, body_node, file, hand_bases, lighting, &assembly, appearance, gender, weapons,
+        loader,
+        commands,
+        bindposes,
+        body_node,
+        file,
+        hand_bases,
+        lighting,
+        &weapon_bones,
+        appearance,
+        gender,
+        weapons,
         &mut lods,
     );
     drawn += weapon_drawn;
@@ -249,9 +263,10 @@ pub(super) fn spawn_creature_with(
             commands.entity(mesh).insert(Visibility::Hidden);
         }
     }
-    commands
-        .entity(body_node)
-        .insert(crate::creature::model_lod::ModelLods::new(lods));
+    commands.entity(body_node).insert((
+        weapon_bones,
+        crate::creature::model_lod::ModelLods::with_body_count(lods, body_mesh_count),
+    ));
     let look_bones = figure_bones(&assembly.bones, &assembly.face_bones);
     assembly.bones.extend(assembly.face_bones);
     let face = crate::creature::face::rig(

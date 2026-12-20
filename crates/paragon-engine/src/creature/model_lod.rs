@@ -67,6 +67,8 @@ pub struct NodeHidden(pub bool);
 #[derive(Component)]
 pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
+    /// Number of leading entries in `meshes` belonging to the body/head (before weapon attachments).
+    body_mesh_count: usize,
     /// Logical LOD level matching the engine's band rules (reported by `ModelLevel` / `GetModelLodLevel`).
     lod: usize,
     /// Visual mesh LOD currently shown (scaled by [`GraphicsEnhancements::lod_distance`]).
@@ -88,13 +90,28 @@ impl crate::creature::figure::Holds for ModelLods {
 
 impl ModelLods {
     pub fn new(meshes: Vec<(Entity, u8)>) -> Self {
+        let body_mesh_count = meshes.len();
+        Self::with_body_count(meshes, body_mesh_count)
+    }
+
+    pub fn with_body_count(meshes: Vec<(Entity, u8)>, body_mesh_count: usize) -> Self {
         Self {
+            body_mesh_count: body_mesh_count.min(meshes.len()),
             meshes,
             lod: 0,
             drawn_lod: 0,
             visual_band: None,
             activated: false,
         }
+    }
+
+    /// Replaces the trailing weapon-attachment meshes after an in-place weapon swap (`BuildModel` 0x006BDC70 ->
+    /// `0x006B19B0`), preserving body/head meshes and current LOD activation state. Returns the active visual LOD
+    /// level so callers can apply initial `Visibility` to the newly spawned weapon meshes.
+    pub fn replace_weapon_meshes(&mut self, weapon_meshes: Vec<(Entity, u8)>) -> usize {
+        self.meshes.truncate(self.body_mesh_count);
+        self.meshes.extend(weapon_meshes);
+        self.drawn_lod
     }
 
     /// Whether a node is drawn at the visual level now: a mesh by its levels, any other node always.
@@ -579,5 +596,30 @@ mod figure_tests {
             .and_then(ModelLods::first_mesh);
         assert!(mesh.is_some_and(|m| app.world().get_entity(m).is_ok()));
         assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    #[test]
+    fn replace_weapon_meshes_preserves_body_meshes_and_active_lod_state() {
+        let mut world = World::new();
+        let body_a = world.spawn_empty().id();
+        let body_b = world.spawn_empty().id();
+        let old_sword = world.spawn_empty().id();
+        let new_bow = world.spawn_empty().id();
+        let new_quiver = world.spawn_empty().id();
+
+        let mut lods = ModelLods::with_body_count(vec![(body_a, 1), (body_b, 1 | 4), (old_sword, 1)], 2);
+        lods.drawn_lod = 2;
+        lods.activated = true;
+
+        let drawn_lod = lods.replace_weapon_meshes(vec![(new_bow, 1 | 4), (new_quiver, 1)]);
+        assert_eq!(drawn_lod, 2);
+        assert!(lods.activated);
+        let entities: Vec<Entity> = lods.mesh_entities().collect();
+        assert_eq!(entities, vec![body_a, body_b, new_bow, new_quiver]);
+        assert!(lods.shows(new_bow), "new weapon with LOD2 bit is visible at drawn_lod=2");
+        assert!(
+            !lods.shows(new_quiver),
+            "new weapon without LOD2 bit is hidden at drawn_lod=2"
+        );
     }
 }

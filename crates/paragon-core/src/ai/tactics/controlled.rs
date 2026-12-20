@@ -57,6 +57,12 @@ impl ControlledTactics {
         self.last_poke_ms.clear();
     }
 
+    /// Clears the poke throttle for a single creature (e.g. after an explicit player weapon-set swap in combat)
+    /// so controlled tactics respond immediately once the draw completes.
+    pub(crate) fn clear_poke_for(&mut self, creature: u32) {
+        self.last_poke_ms.remove(&creature);
+    }
+
     #[cfg(test)]
     pub(crate) fn has_pokes(&self) -> bool {
         !self.last_poke_ms.is_empty()
@@ -77,6 +83,13 @@ impl World {
     /// Enables or disables controlled-character combat tactics.
     pub fn set_controlled_tactics(&mut self, enabled: bool) {
         self.ecs_mut().resource_mut::<ControlledTactics>().set_enabled(enabled);
+    }
+
+    /// Clears the controlled-tactics idle-poke throttle for `creature`.
+    pub(crate) fn clear_controlled_tactics_poke(&mut self, creature: u32) {
+        self.ecs_mut()
+            .resource_mut::<ControlledTactics>()
+            .clear_poke_for(creature);
     }
 }
 

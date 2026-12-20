@@ -2240,3 +2240,103 @@ fn quickbar_errors_and_pending_match_tags_case_insensitively_and_empty_tag_first
     assert!(bar.pending(POTION, ""));
     assert!(!bar.pending(POTION, "other_potion"));
 }
+
+/// Switching weapon sets via the quickbar (`HandleMessage_SwitchWeaponSetMessage` 0x006AB380) when in combat or with
+/// weapons already drawn immediately queues a silent 0-delay `SHEATHING` draw (or an upper-body `OVERLAY_DRAW` while
+/// moving), clears a combat `WAIT`, and resets the controlled-tactics poke throttle; when out of combat and sheathed
+/// it leaves the new weapons sheathed.
+#[test]
+fn switch_weapon_set_draws_immediately_in_combat_or_when_drawn_and_overlays_while_moving() {
+    use crate::game::combat::combat_data::{CombatState, DrawnHand};
+    use crate::game::combat::combat_state::{BodyChange, OVERLAY_DRAW, PendingCombatBody};
+    use crate::game::commands::{CommandData, SHEATHING, WAIT};
+    use crate::game::items::SLOT_MAIN;
+
+    let arm_sets = |r: &mut Rig| {
+        let hero = r.hero;
+        let area = r.w.place(hero).unwrap().area;
+        for (set, tag) in [(0, "bow"), (1, "sword")] {
+            let item = r.w.add(ObjectType::Item, tag, tag, area, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                base_item: 1,
+                stack: 1,
+                ..Default::default()
+            });
+            data.owner = hero;
+            r.w.insert_part(item, data);
+            if set == 0 {
+                r.w.holdings_mut(hero).unwrap().equipped.insert(SLOT_MAIN, item);
+            } else {
+                r.w.holdings_mut(hero).unwrap().weapon_sets.insert((1, SLOT_MAIN), item);
+            }
+        }
+    };
+
+    // 1. Out of combat & sheathed: stays sheathed, no SHEATHING command queued.
+    {
+        let mut r = Rig::new();
+        arm_sets(&mut r);
+        let hero = r.hero;
+        let mut f = crate::scripting::delivery::functions(&mut r.w);
+        f.game.tables = &ROWS;
+        crate::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, hero);
+        let orders = r.w.orders(hero).unwrap();
+        assert!(orders.commands.is_empty(), "sheathed out of combat must not auto-draw");
+    }
+
+    // 2. In combat with an active combat WAIT and drawn weapons: clears WAIT and immediately queues silent draw.
+    {
+        let mut r = Rig::new();
+        arm_sets(&mut r);
+        let hero = r.hero;
+        r.w.creature_mut(hero).unwrap().combat.set_state(CombatState::InCombat);
+        r.w.creature_mut(hero)
+            .unwrap()
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
+        r.w.orders_mut(hero).unwrap().current = Some(CommandData {
+            kind: WAIT,
+            ..Default::default()
+        });
+        let mut f = crate::scripting::delivery::functions(&mut r.w);
+        f.game.tables = &ROWS;
+        crate::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, hero);
+        let orders = r.w.orders(hero).unwrap();
+        assert!(orders.current.is_none(), "combat WAIT must be cleared on weapon swap");
+        let queued = orders.commands.front().expect("immediate SHEATHING draw queued");
+        assert_eq!(queued.kind, SHEATHING);
+        assert_eq!(queued.ints, vec![1, 0]);
+        assert!(queued.silent);
+    }
+
+    // 3. Moving while in combat: pushes upper-body OVERLAY_DRAW instead of stopping movement with full SHEATHING.
+    {
+        let mut r = Rig::new();
+        arm_sets(&mut r);
+        let hero = r.hero;
+        r.w.creature_mut(hero).unwrap().combat.set_state(CombatState::InCombat);
+        r.w.creature_mut(hero)
+            .unwrap()
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
+        r.w.set_moving(hero, true);
+        let mut f = crate::scripting::delivery::functions(&mut r.w);
+        f.game.tables = &ROWS;
+        crate::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, hero);
+        let orders = r.w.orders(hero).unwrap();
+        assert!(
+            orders.commands.is_empty(),
+            "moving creature must use upper-body overlay instead of full-body SHEATHING"
+        );
+        let holder = r.w.entity_of(hero).unwrap();
+        let pending = r.w.ecs().get::<PendingCombatBody>(holder).expect("overlay queued");
+        assert!(
+            pending
+                .0
+                .iter()
+                .any(|c| matches!(c, BodyChange::Overlay { row, .. } if *row == OVERLAY_DRAW)),
+            "expected OVERLAY_DRAW in PendingCombatBody, got {:?}",
+            pending.0
+        );
+    }
+}
