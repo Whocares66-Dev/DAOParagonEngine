@@ -223,6 +223,9 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     }
     let window = t.resolution;
     t.options.set_window(window);
+    if let Some(samples) = msaa.supported_samples() {
+        t.options.set_antialias_samples(samples);
+    }
     let difficulty = t.options.difficulty();
     let options_changed = t.options.take_options_changed();
     let loot_shimmer = game_toggle(&t.options, "GameOptions.LootShimmer", "LootShimmer");

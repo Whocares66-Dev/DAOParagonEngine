@@ -968,3 +968,20 @@ fn screen_res_list_formats_aspect_ratio_suffixes_and_adapter_modes() {
         ]
     );
 }
+
+#[test]
+fn antialias_list_caps_at_adapter_supported_samples_and_clamps_index() {
+    let mut o = options();
+    o.set("VideoOptions.AntialiasingLevel", "8");
+    o.set_antialias_samples([0, 2, 4]);
+    let labels: Vec<String> = (0..o.count("AntialiasList").unwrap())
+        .map(|i| o.get(&["AntialiasList", &i.to_string()]).unwrap())
+        .collect();
+    assert_eq!(labels, ["0", "2", "4"]);
+    assert_eq!(o.get(&[ANTIALIAS_INDEX]).as_deref(), Some("2"));
+
+    // Selecting index 2 writes 4, never 8.
+    o.set(ANTIALIAS_INDEX, "2");
+    o.commit();
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0);
+}

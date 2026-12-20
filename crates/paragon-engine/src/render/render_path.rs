@@ -550,18 +550,38 @@ pub(crate) fn apply_materials(
 }
 
 /// The HDR scene, authored blends, distortion mask and depth prepass must agree on the sample count.
-fn supported_msaa(requested: u32, flags: impl Fn(TextureFormat) -> TextureFormatFeatureFlags) -> Msaa {
+fn common_msaa_flags(flags: impl Fn(TextureFormat) -> TextureFormatFeatureFlags) -> Option<TextureFormatFeatureFlags> {
     let resolved = flags(TextureFormat::Rgba16Float) & flags(crate::render::distortion_mask::MASK_FORMAT);
     if !resolved.contains(TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) {
-        return Msaa::Off;
+        return None;
     }
-    let common = resolved
-        & flags(crate::render::material::effects::AUTHORED_FORMAT)
-        & flags(bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT);
+    Some(
+        resolved
+            & flags(crate::render::material::effects::AUTHORED_FORMAT)
+            & flags(bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT),
+    )
+}
+
+fn supported_msaa(requested: u32, flags: impl Fn(TextureFormat) -> TextureFormatFeatureFlags) -> Msaa {
+    let Some(common) = common_msaa_flags(flags) else {
+        return Msaa::Off;
+    };
     [Msaa::Sample8, Msaa::Sample4, Msaa::Sample2]
         .into_iter()
         .find(|msaa| msaa.samples() <= requested && common.sample_count_supported(msaa.samples()))
         .unwrap_or(Msaa::Off)
+}
+
+fn supported_sample_counts(flags: impl Fn(TextureFormat) -> TextureFormatFeatureFlags) -> Vec<i32> {
+    let mut counts = vec![0];
+    if let Some(common) = common_msaa_flags(flags) {
+        for msaa in [Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
+            if common.sample_count_supported(msaa.samples()) {
+                counts.push(msaa.samples() as i32);
+            }
+        }
+    }
+    counts
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -573,6 +593,24 @@ pub(crate) struct GameMsaa<'w> {
 }
 
 impl GameMsaa<'_> {
+    fn format_flags(&self, format: TextureFormat) -> TextureFormatFeatureFlags {
+        let features = self.device.as_ref().map_or_default(|d| d.features());
+        if features.contains(WgpuFeatures::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            && let Some(adapter) = &self.adapter
+        {
+            adapter.get_texture_format_features(format).flags
+        } else {
+            format.guaranteed_format_features(features).flags
+        }
+    }
+
+    /// Returns the hardware-supported MSAA sample counts (e.g. `[0, 2, 4]` on macOS Metal),
+    /// or `None` when no render device is present (headless tests).
+    pub(crate) fn supported_samples(&self) -> Option<Vec<i32>> {
+        self.device.as_ref()?;
+        Some(supported_sample_counts(|format| self.format_flags(format)))
+    }
+
     pub(crate) fn select(&self, options: &paragon_core::gui::panels::options::Options) -> Msaa {
         // Temporal upscaling / Native AA requires single-sample depth and color inputs.
         if self
@@ -587,16 +625,7 @@ impl GameMsaa<'_> {
         if requested <= 1 {
             return Msaa::Off;
         }
-        let features = self.device.as_ref().map_or_default(|d| d.features());
-        let msaa = supported_msaa(requested, |format| {
-            if features.contains(WgpuFeatures::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-                && let Some(adapter) = &self.adapter
-            {
-                adapter.get_texture_format_features(format).flags
-            } else {
-                format.guaranteed_format_features(features).flags
-            }
-        });
+        let msaa = supported_msaa(requested, |format| self.format_flags(format));
         if msaa.samples() != requested {
             warn_once!(
                 "Requested {requested}x MSAA is unsupported for this camera. Using {} sample(s) per pixel",
@@ -668,6 +697,12 @@ mod tests {
             assert_eq!(supported_msaa(2, flags), Msaa::Off);
         }
         assert_eq!(supported_msaa(8, |_| Flags::MULTISAMPLE_X8), Msaa::Off);
+        assert_eq!(supported_sample_counts(|_| all), vec![0, 2, 4, 8]);
+        assert_eq!(
+            supported_sample_counts(|_| Flags::MULTISAMPLE_X2 | Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE),
+            vec![0, 2, 4]
+        );
+        assert_eq!(supported_sample_counts(|_| Flags::MULTISAMPLE_X8), vec![0]);
     }
 
     #[test]

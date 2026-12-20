@@ -107,7 +107,10 @@ pub enum MsaaLevel {
 }
 
 impl MsaaLevel {
-    const ALL: [Self; 4] = [Self::Off, Self::X2, Self::X4, Self::X8];
+    #[cfg(target_os = "macos")]
+    const SUPPORTED: [Self; 3] = [Self::Off, Self::X2, Self::X4];
+    #[cfg(not(target_os = "macos"))]
+    const SUPPORTED: [Self; 4] = [Self::Off, Self::X2, Self::X4, Self::X8];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -133,12 +136,15 @@ impl MsaaLevel {
             ..=0 => Self::Off,
             1..=2 => Self::X2,
             3..=4 => Self::X4,
+            #[cfg(target_os = "macos")]
+            _ => Self::X4,
+            #[cfg(not(target_os = "macos"))]
             _ => Self::X8,
         })
     }
 
     pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+        cycle_slice(&Self::SUPPORTED, self, delta)
     }
 }
 

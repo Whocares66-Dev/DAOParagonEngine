@@ -139,6 +139,9 @@ pub struct Options {
     /// Display resolutions enumerated from the graphics adapter (sorted ascending, unique); falls back to built-in
     /// presets when empty.
     display_resolutions: Vec<(u32, u32)>,
+    /// Anti-aliasing sample counts supported by the graphics adapter (sorted ascending, unique, always starting at `0`);
+    /// falls back to built-in `[0, 2, 4, 8]` when empty.
+    antialias_samples: Vec<i32>,
     /// The vsync as last applied (`g_useVSync` 0x00C1EB50): [`Options::vsync`].
     use_vsync: bool,
     /// The display change an OK asked for and the app has not yet applied ([`Options::take_display_change`]).

@@ -253,7 +253,7 @@ impl Options {
             self.values
                 .insert("VideoOptions.ResolutionHeight".into(), h.to_string());
         }
-        if let Some(s) = chosen(self, ANTIALIAS_INDEX).and_then(|i| self.samples().nth(i)) {
+        if let Some(s) = chosen(self, ANTIALIAS_INDEX).and_then(|i| self.samples().get(i).copied()) {
             self.values
                 .insert("VideoOptions.AntialiasingLevel".into(), s.to_string());
         }
@@ -278,9 +278,40 @@ impl Options {
         }
     }
 
-    /// The anti-aliasing levels listed: the stand-ins and the current one.
-    fn samples(&self) -> impl Iterator<Item = i32> {
-        with_current(&SAMPLES, self.sample_count())
+    /// Sets the anti-aliasing sample counts supported by the graphics adapter (e.g. `[0, 2, 4]` on macOS Metal where
+    /// 8x MSAA is unsupported), always including `0`, sorted ascending and deduplicated.
+    pub fn set_antialias_samples(&mut self, samples: impl IntoIterator<Item = i32>) {
+        let mut list: Vec<i32> = samples.into_iter().filter(|&s| s >= 0).collect();
+        list.push(0);
+        list.sort_unstable();
+        list.dedup();
+        self.antialias_samples = list;
+    }
+
+    /// The anti-aliasing levels listed: the adapter's supported counts when set, else the built-in stand-ins merged
+    /// with the current one.
+    fn samples(&self) -> Vec<i32> {
+        if self.antialias_samples.is_empty() {
+            with_current(&SAMPLES, self.sample_count()).collect()
+        } else {
+            self.antialias_samples.clone()
+        }
+    }
+
+    fn antialias_choice_index(&self) -> String {
+        if let Some(pending) = self.values.get(ANTIALIAS_INDEX) {
+            return pending.clone();
+        }
+        let current = self.sample_count();
+        if self.antialias_samples.is_empty() {
+            return SAMPLES
+                .binary_search(&current)
+                .unwrap_or_else(|insertion| insertion)
+                .to_string();
+        }
+        // Clamp to the highest supported sample count `<= current` (matching the renderer's MSAA fallback).
+        let idx = self.antialias_samples.iter().rposition(|&s| s <= current).unwrap_or(0);
+        idx.to_string()
     }
 
     fn sample_count(&self) -> i32 {
@@ -295,8 +326,8 @@ impl Options {
                 let (w, h) = self.resolutions().nth(index(n)?)?;
                 Some(format!("{w} x {h}{}", aspect_ratio_suffix(w, h)))
             }
-            [ANTIALIAS_INDEX] => Some(self.choice_index(ANTIALIAS_INDEX, &SAMPLES, || self.sample_count())),
-            ["AntialiasList", n] => self.samples().nth(index(n)?).map(|s| s.to_string()),
+            [ANTIALIAS_INDEX] => Some(self.antialias_choice_index()),
+            ["AntialiasList", n] => self.samples().get(index(n)?).map(ToString::to_string),
             [section, key] => self.text(&format!("{section}.{key}")).map(str::to_owned),
             _ => None,
         }
@@ -314,7 +345,7 @@ impl Options {
     pub fn count(&self, list: &str) -> Option<usize> {
         match list {
             "ScreenResList" => Some(self.resolutions().count()),
-            "AntialiasList" => Some(self.samples().count()),
+            "AntialiasList" => Some(self.samples().len()),
             _ => None,
         }
     }
