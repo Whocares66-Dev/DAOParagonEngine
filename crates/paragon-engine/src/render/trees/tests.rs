@@ -1733,7 +1733,7 @@ fn corrupt_tree_and_wind_cache_entries_are_rebuilt_and_partial_baker_outputs_nev
 
     let install = paragon_assets::Index::build(&game, None, None).unwrap();
     let valid_ptree = root.join("valid.ptree");
-    std::fs::write(&valid_ptree, minimal_ptree_bytes()).unwrap();
+    std::fs::write(&valid_ptree, ptree_v8_bytes([-1.0; 3], [1.0; 3], &[], [1.0, 0.0])).unwrap();
     let valid_pwnd = root.join("valid.pwnd");
     std::fs::write(&valid_pwnd, minimal_pwnd_bytes(2)).unwrap();
 
