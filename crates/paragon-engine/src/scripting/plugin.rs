@@ -92,6 +92,7 @@ impl Plugin for ScriptPlugin {
             // bases (`show_played`), and what a sync effect's removal left the body to do.
             .add_message::<paragon_core::animation::play::RowPlay>()
             .add_message::<paragon_core::animation::play::Played>()
+            .add_message::<paragon_core::animation::body_trees::BodyTreeEvent>()
             .add_message::<paragon_core::game::effects::sync_pair::Released>()
             // What the rules ask of a creature's walker, carried out after the deaths (`clear_paths`, `hard_stops`,
             // `setup_movement_paths`).

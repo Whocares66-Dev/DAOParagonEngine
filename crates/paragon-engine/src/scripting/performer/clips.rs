@@ -404,19 +404,6 @@ pub(crate) struct OptionalRowAssets<'w> {
 }
 
 impl OptionalRowAssets<'_> {
-    pub(in crate::scripting) fn load_row(
-        &mut self,
-        install: &paragon_assets::Index,
-        graph: &mut Mut<'_, AnimationGraphHandle>,
-        rest: &crate::world::level::ClipRest,
-        _tree: crate::world::level::ClipTree,
-        performer: &mut Performer,
-        row: i32,
-    ) -> Option<(AnimationNodeIndex, f32)> {
-        self.load_row_with_tree(install, graph, rest, performer, row)
-            .map(|(node, len, _)| (node, len))
-    }
-
     pub(in crate::scripting) fn load_row_with_tree(
         &mut self,
         install: &paragon_assets::Index,

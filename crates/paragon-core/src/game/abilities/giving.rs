@@ -151,9 +151,7 @@ fn count_tree_in(world: &mut World, creature: u32, tables: &dyn Data, ability: i
             name
         }
     };
-    if let Some(c) = world.creature_mut(creature) {
-        c.tree_orders.push(TreeOrder::Apply { kind: 0, name });
-    }
+    crate::animation::body_trees::apply_tree_order(world, tables, creature, TreeOrder::Apply { kind: 0, name });
 }
 
 /// An ability's tree counted for one holder fewer among `creature`'s abilities, and asked of the creature removed with
@@ -171,9 +169,7 @@ fn count_tree_out(world: &mut World, creature: u32, tables: &dyn Data, ability: 
         return;
     }
     let (name, _) = tree.remove_entry();
-    if let Some(c) = world.creature_mut(creature) {
-        c.tree_orders.push(TreeOrder::Apply { kind: 2, name });
-    }
+    crate::animation::body_trees::apply_tree_order(world, tables, creature, TreeOrder::Apply { kind: 2, name });
 }
 
 /// An ability of type `kind` taken from a creature, `tag` the item tag it was given under (empty for none), in the

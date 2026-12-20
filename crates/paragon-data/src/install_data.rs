@@ -122,6 +122,14 @@ impl Data for InstallData<'_> {
         Some(paragon_core::animation::trees::is_looping(flags))
     }
 
+    fn tree_clip(&self, tree: &str, row: i32) -> Option<String> {
+        if tree.ends_with(".anb") {
+            self.install.anim_clip_in_tree(tree, row)
+        } else {
+            self.install.anim_clip_in_tree(&format!("{tree}.anb"), row)
+        }
+    }
+
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE`
     /// 0x00674C80: the kind mask of the first row's ModelType, `character::CanTakeAppearance`).
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
@@ -386,6 +394,10 @@ impl Data for InstallTable {
         row: i32,
     ) -> paragon_core::animation::ClipNodeLoops {
         InstallData::new(&self.0, None).clip_loops(trees, row)
+    }
+
+    fn tree_clip(&self, tree: &str, row: i32) -> Option<String> {
+        InstallData::new(&self.0, None).tree_clip(tree, row)
     }
 }
 

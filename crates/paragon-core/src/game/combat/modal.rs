@@ -181,11 +181,16 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     if let Some(tree) = blend_tree(game.tables, ability) {
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
-        } else if let Some(o) = game.world.creature_mut(creature) {
-            o.tree_orders.push(crate::world::properties::TreeOrder::Apply {
-                kind: crate::animation::trees::REMOVE,
-                name: tree,
-            });
+        } else {
+            crate::animation::body_trees::apply_tree_order(
+                game.world,
+                game.tables,
+                creature,
+                crate::world::properties::TreeOrder::Apply {
+                    kind: crate::animation::trees::REMOVE,
+                    name: tree,
+                },
+            );
         }
     }
 }

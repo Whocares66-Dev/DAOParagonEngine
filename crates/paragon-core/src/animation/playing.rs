@@ -60,6 +60,11 @@ pub struct PlayingRows {
     /// The arrangement of the trees the current row was played in ([`TreeSet::stamp`]), standing for its root tree
     /// (+0x150, `FindTreeNameForClip` 0x00A5E730 at the play).
     root: u64,
+    /// Whether the combat trees and combat movement flag are active (`CCCreature` +0xB29 / `MovementController` +0xF9,
+    /// `SetCombatTrees` 0x006A7F30).
+    combat_trees: bool,
+    /// The `apr_base` appearance row this body was built for (used as fallback when `ModelState::appearance == 0`).
+    appearance: i32,
 }
 
 impl Default for PlayingRows {
@@ -72,6 +77,8 @@ impl Default for PlayingRows {
             held_for_death: false,
             trees: TreeSet::default(),
             root: 0,
+            combat_trees: false,
+            appearance: 0,
         }
     }
 }
@@ -107,11 +114,33 @@ impl PlayingRows {
         &mut self.trees
     }
 
+    /// Whether the combat trees and combat movement flag are active (`SetCombatTrees` 0x006A7F30).
+    pub fn combat_trees(&self) -> bool {
+        self.combat_trees
+    }
+
+    /// Sets the combat trees flag (`SetCombatTrees` 0x006A7F30).
+    pub fn set_combat_trees_flag(&mut self, on: bool) {
+        self.combat_trees = on;
+    }
+
+    /// The `apr_base` appearance row this body was built for (0 if unset).
+    pub fn appearance(&self) -> i32 {
+        self.appearance
+    }
+
+    /// Records the `apr_base` appearance row this body was built for.
+    pub fn set_appearance(&mut self, appearance: i32) {
+        self.appearance = appearance;
+    }
+
     /// What is left in the rows' place while the host holds them out of the world for a call over it: a body's first
     /// rows with its trees, so that the rules' loop answers for the object ([`body_animation_loops`]) stay its own.
     pub fn held_out(&self) -> Self {
         Self {
             trees: self.trees.clone(),
+            combat_trees: self.combat_trees,
+            appearance: self.appearance,
             ..Self::default()
         }
     }

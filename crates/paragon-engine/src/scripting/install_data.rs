@@ -155,6 +155,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.clip_loops(trees, row)
     }
 
+    fn tree_clip(&self, tree: &str, row: i32) -> Option<String> {
+        self.files.tree_clip(tree, row)
+    }
+
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
         self.files.model_takes_appearance(first, new)
     }

@@ -179,7 +179,9 @@ fn enter(game: &mut Game<'_>, o: u32) {
             ask_overlay(game.world, o, OVERLAY_DRAW, [ENTER, OVERLAY_SHEATHE]); // 0x006ABB30
         }
     }
-    ask(game.world, o, BodyChange::Trees(true));
+    if !crate::animation::body_trees::set_combat_trees(game.world, game.tables, o, true) {
+        ask(game.world, o, BodyChange::Trees(true));
+    }
 }
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
@@ -200,7 +202,9 @@ fn leave(game: &mut Game<'_>, o: u32) {
         }
         return;
     }
-    ask(game.world, o, BodyChange::Trees(false));
+    if !crate::animation::body_trees::set_combat_trees(game.world, game.tables, o, false) {
+        ask(game.world, o, BodyChange::Trees(false));
+    }
 }
 
 fn ask(world: &mut World, o: u32, change: BodyChange) {

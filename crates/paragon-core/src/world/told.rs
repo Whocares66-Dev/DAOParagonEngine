@@ -54,8 +54,9 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::gui::PortraitRender>();
     v.each::<crate::gui::PortraitRelease>();
     v.each::<crate::gui::views::Invoke>();
-    // The rows played at once on a creature's body, and what a sync effect's removal left its animation to do.
+    // The rows played at once on a creature's body, tree-change host side effects, and what a sync effect's removal left its animation to do.
     v.each::<crate::animation::play::Played>();
+    v.each::<crate::animation::body_trees::BodyTreeEvent>();
     v.each::<crate::game::effects::sync_pair::Released>();
     // What the rules ask of a creature's walker: its path cleared, its controller stopped hard, its path set up.
     v.each::<crate::world::state::movement_controller::PathCleared>();

@@ -54,6 +54,12 @@ pub fn played(
     let played = play(world, tables, object, row, speed, blend, &animation);
     if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::animation::sync_align::after_play(world, object, row, fourth);
+        // `CCCreature::Play` (0x006AA7E0): enter rows 100/110 turn combat trees on, exit rows 101/111 off.
+        if let Some(shown) = played
+            && let Some(on) = crate::game::performing::combat_trees_asked_by(shown.row)
+        {
+            crate::animation::body_trees::set_combat_trees(world, tables, object, on);
+        }
     }
     played
 }

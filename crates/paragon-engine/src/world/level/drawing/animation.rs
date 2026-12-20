@@ -400,6 +400,7 @@ pub(in crate::world::level) fn build_creature_body(
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&d.loader.shared);
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         *rows.trees_mut() = base.clone();
+        rows.set_appearance(appearance);
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         if let (Some(file), Some(length)) = (&pause_file_name, pause_length) {
             performer.clips.insert_file(file, (pause_node, length));

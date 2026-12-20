@@ -21,6 +21,7 @@ pub use paragon_anim::{body_overlay, clip_set, clip_time, controllers, face};
 
 #[cfg(test)]
 mod animation_tests;
+pub mod body_trees;
 pub mod character;
 pub mod clip_end;
 pub mod clip_events;

@@ -179,6 +179,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         {
             drawn_weapons::refresh_wielded_weapons(c, slot);
         }
+        crate::animation::body_trees::drain_tree_orders(game.world, game.tables, creature);
     }
     if kind == EVENT_EQUIP {
         // After the model's rebuild and the wielded weapons (0x006C1855, the weapon byte made at 0x006C1817 to
@@ -244,19 +245,31 @@ fn apply_equip_trees(
     let chosen = weapon_record(world, creature);
     let applied = apply_wield_model_trees(humanoid, &WieldModel::of(data, base));
     let tree_kind = if kind == EVENT_EQUIP { APPLY } else { REMOVE };
-    let Some(o) = world.creature_mut(creature) else {
+    let style_orders = trees::refresh_weapon_style_trees(humanoid, stored, chosen);
+    if let Some(o) = world.creature_mut(creature) {
+        o.wield_overlay_ask |= applied.ask_body_overlay;
+    } else {
         return;
-    };
-    for (kind, name) in trees::refresh_weapon_style_trees(humanoid, stored, chosen) {
-        o.tree_orders.push(TreeOrder::Apply {
-            kind,
-            name: name.to_owned(),
-        });
+    }
+    for (kind, name) in style_orders {
+        crate::animation::body_trees::apply_tree_order(
+            world,
+            data,
+            creature,
+            TreeOrder::Apply {
+                kind,
+                name: name.to_owned(),
+            },
+        );
     }
     for name in applied.trees {
-        o.tree_orders.push(TreeOrder::Apply { kind: tree_kind, name });
+        crate::animation::body_trees::apply_tree_order(
+            world,
+            data,
+            creature,
+            TreeOrder::Apply { kind: tree_kind, name },
+        );
     }
-    o.wield_overlay_ask |= applied.ask_body_overlay;
 }
 
 /// A creature's weapon style (`GetWeaponStyle`, `0x006A3C30`: its combat data's `+0x5C`),

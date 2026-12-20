@@ -316,15 +316,19 @@ fn restore_stance(performer: &mut Performer) -> Option<Stance> {
     Some(stance)
 }
 
-/// The new body starts in pause with the trees the retained performer uses (AnimBase::AnimBase, 0x00A60B50).
+/// The new body starts in pause with the trees and combat flag the retained performer uses (`AnimBase::AnimBase`, 0x00A60B50).
 fn paused_body(
     mut transitions: ClipSet,
     trees: TreeSet,
+    combat_trees: bool,
+    appearance: i32,
     pause: AnimationNodeIndex,
 ) -> (AnimationPlayer, ClipSet, PlayingRows) {
     let mut player = AnimationPlayer::default();
     let mut rows = PlayingRows::default();
     *rows.trees_mut() = trees;
+    rows.set_combat_trees_flag(combat_trees);
+    rows.set_appearance(appearance);
     transitions
         .play(&mut rows, &mut player, PAUSE_ROW, pause, std::time::Duration::ZERO)
         .repeat();
@@ -396,8 +400,12 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     {
         transitions.set_node_tree(pause, tree_name);
     }
-    let trees = e.get::<Performer>().map_or_default(|p| p.clips.trees().clone());
-    e.insert(paused_body(transitions, trees, pause));
+    let (trees, combat_trees, appearance) = e
+        .get::<Performer>()
+        .map_or_else(Default::default, |p| {
+            (p.clips.trees().clone(), p.in_combat(), p.appearance_row)
+        });
+    e.insert(paused_body(transitions, trees, combat_trees, appearance, pause));
     // Flush `ClipSet::bodied` so initial rows are settled on the object before any subsequent `KeptBody::restore`,
     // and hang the rebuilt figure's weapons on their drawn/sheathed sockets on the redress frame itself.
     world.flush();

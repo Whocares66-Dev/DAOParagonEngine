@@ -13,7 +13,7 @@ mod tests;
 
 pub(crate) use movement::{ClientFrame, carry_out_frame};
 pub(super) use movement::{clear_paths, hard_stops, setup_movement_paths, test_move};
-pub(super) use stance::{StanceFrame, apply_stance_system, stance, sync_stances};
+pub(super) use stance::{apply_stance_system, stance, sync_stances};
 pub(crate) use step::carry_out;
 pub(crate) use visibility::{active_wanted, show_active};
 

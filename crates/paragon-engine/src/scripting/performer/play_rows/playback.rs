@@ -51,12 +51,20 @@ pub(crate) fn show_played(
         let Ok((mut performer, mut player, mut set, mut graph, rest)) = b.creatures.get_mut(entity) else {
             continue;
         };
-        let node = b
+        let Some(rows) = b.rows.of(entity) else {
+            continue;
+        };
+        // Keep the drawing's clip cache aligned with `PlayingRows::trees` (which `paragon-core` mutates synchronously)
+        // before resolving `played.row`.
+        if performer.clips.trees().stamp() != rows.trees().stamp() {
+            crate::scripting::performer::clips::follow_trees(Some(install), &mut performer, rows.trees());
+        }
+        let Some(node) = b
             .assets
             .load_row_into(install, &mut graph, rest, &mut performer, played.row, Some(&mut set))
             .map(|(node, _)| node)
-            .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause));
-        let (Some(node), Some(rows)) = (node, b.rows.of(entity)) else {
+            .or_else(|| (played.row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause))
+        else {
             continue;
         };
         let blend = if played.blend > 0.0 {
@@ -69,11 +77,12 @@ pub(crate) fn show_played(
             active.repeat();
         }
         active.set_speed(played.speed);
-        // Part of `CCCreature::Play` (0x006AA7E0): a creature that has the row asks the combat trees for the enter rows
-        // 100 and 110 (on) and the exit rows 101 and 111 (off), `SetCombatTrees` 0x006A7F30, which the stance carries
-        // out. The row is the one shown, a replacement's where the creature lacked the asked one.
+        // `paragon-core`'s `played()` already applied `SetCombatTrees` onto `rows.combat_trees()` for rows 100/101/110/111;
+        // also honor any `Played` message written directly in unit tests that bypassed `played()`.
         if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(played.row) {
             performer.stance_wanted = on;
+        } else if performer.stance_known && rows.combat_trees() != performer.in_combat() {
+            performer.stance_wanted = rows.combat_trees();
         }
         debug!("object {} shows row {}", played.object, played.row);
     }

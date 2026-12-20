@@ -1,20 +1,27 @@
-//! The blend trees of a creature's mode applied, and the clips of its appearing.
+//! Reactive host sync for creature animation-tree changes (`paragon_core::animation::body_trees`).
+//!
+//! `paragon-core` owns `PlayingRows::trees` and executes `ApplyAnimationTree` (0x006B5B30) and `UpdateWeaponTrees`
+//! (0x006A56B0) synchronously whenever a creature has a drawn body (`PlayingRows`). This module drains any pre-draw
+//! `CreatureData::tree_orders` / ability `reapply_tree_orders`, consumes [`BodyTreeEvent`] host side effects
+//! (`stop_tree` and `LookAt::start_part_clips`), and keeps `Performer::clips` mirrored to `PlayingRows::trees`.
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
+use paragon_core::animation::body_trees::BodyTreeEvent;
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::abilities::held::Abilities;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::items::{ItemData, list_item_location::Holdings};
-use paragon_core::world::properties::TreeOrder;
-use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::collections::HashSet;
+
+/// Shared cursor over [`BodyTreeEvent`] so both `apply_cast_trees` (`CreatureStep`) and `apply_mode_trees`
+/// (post-`world_frame`) consume each tree-removal / look-at-restart event exactly once.
+#[derive(Resource, Default)]
+struct HandledTreeEvents(MessageCursor<BodyTreeEvent>);
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
 pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) -> bool {
@@ -25,232 +32,191 @@ pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) ->
 /// The held root motion may be a different row, including one not loaded into the player's clip cache.
 pub(super) fn stop_tree(commands: &mut Commands, entity: Entity, name: String, nodes: Vec<AnimationNodeIndex>) {
     commands.queue(move |world: &mut World| {
-        if let Some(install) = crate::world::level::Install::of(world)
-            && let Some(tree) = install.animation_tree(&name)
-        {
-            let data = InstallData::new(&install, None);
-            crate::creature::root_motion::write_record(world, entity, |record| {
-                record.stop_tree_animations(&data, &tree);
-            });
+        stop_tree_now(world, entity, &name, &nodes);
+    });
+}
+
+fn stop_tree_now(world: &mut World, entity: Entity, name: &str, nodes: &[AnimationNodeIndex]) {
+    if let Some(install) = crate::world::level::Install::of(world)
+        && let Some(tree) = install.animation_tree(name)
+    {
+        let data = InstallData::new(&install, None);
+        crate::creature::root_motion::write_record(world, entity, |record| {
+            record.stop_tree_animations(&data, &tree);
+        });
+    }
+    if !nodes.is_empty()
+        && let Ok(mut drawing) = world.get_entity_mut(entity)
+        && let Ok((mut set, mut player)) = drawing.get_components_mut::<(&mut ClipSet, &mut AnimationPlayer)>()
+    {
+        set.stop_clip_group(&mut player, nodes);
+    }
+}
+
+/// Drains pending tree orders, handles [`BodyTreeEvent`] host side effects, mirrors `PlayingRows::trees` onto
+/// `Performer::clips`, and trims undrawn creatures' queues.
+pub(in crate::scripting) fn apply_mode_trees(world: &mut World) {
+    if !world.contains_resource::<Objects>() {
+        return;
+    }
+    let figures: Vec<(Entity, Entity, u32)> = {
+        let mut q = world.query::<(Entity, &Draws, &Performer)>();
+        let mut out = Vec::new();
+        for (entity, draws, _) in q.iter(world) {
+            if let Some(&ObjectId(id)) = world.get::<ObjectId>(draws.0) {
+                out.push((entity, draws.0, id));
+            }
         }
-        if !nodes.is_empty()
-            && let Ok(mut drawing) = world.get_entity_mut(entity)
-            && let Ok((mut set, mut player)) = drawing.get_components_mut::<(&mut ClipSet, &mut AnimationPlayer)>()
-        {
-            set.stop_clip_group(&mut player, &nodes);
+        out
+    };
+    let mut drawn = HashSet::with_capacity(figures.len());
+    for (entity, object, id) in figures {
+        drawn.insert(id);
+        drain_orders_for(world, entity, object, id);
+    }
+    handle_tree_events(world);
+    sync_all_clip_caches(world);
+    let mut undrawn = world.query::<(&ObjectId, &mut CreatureData)>();
+    paragon_core::game::performing::trim_undrawn_trees(undrawn.iter_mut(world), &drawn);
+}
+
+/// Applies waiting tree orders and handles [`BodyTreeEvent`]s for `entity` synchronously before its step measures or
+/// plays a row.
+pub(in crate::scripting) fn apply_cast_trees(In(entity): In<Entity>, world: &mut World) {
+    if !world.contains_resource::<Objects>() {
+        return;
+    }
+    let Some(object) = world.get::<Draws>(entity).map(|d| d.0) else {
+        return;
+    };
+    let Some(&ObjectId(id)) = world.get::<ObjectId>(object) else {
+        return;
+    };
+    drain_orders_for(world, entity, object, id);
+    handle_tree_events(world);
+    sync_clip_cache_for(world, entity, object);
+}
+
+/// Drains any pre-draw `CreatureData::tree_orders` and (on a newly built figure) `Abilities::reapply_tree_orders`
+/// through `paragon-core`'s single `body_trees::apply_tree_order`.
+fn drain_orders_for(world: &mut World, entity: Entity, object: Entity, id: u32) {
+    let new_figure = world.get::<Performer>(entity).is_some_and(|p| p.trees_built);
+    if new_figure && let Some(mut p) = world.get_mut::<Performer>(entity) {
+        p.trees_built = false;
+    }
+    let has_orders = world
+        .get::<CreatureData>(object)
+        .is_some_and(|c| !c.tree_orders.is_empty());
+    let mut orders = if has_orders {
+        world
+            .get_mut::<CreatureData>(object)
+            .map(|mut c| paragon_core::game::performing::due_tree_orders(&mut c))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if new_figure && let Some(abilities) = world.get::<Abilities>(object) {
+        orders.extend(abilities.reapply_tree_orders());
+    }
+    if orders.is_empty() || world.get::<ClipSet>(entity).is_none() || world.get::<PlayingRows>(object).is_none() {
+        return;
+    }
+    crate::scripting::rules::with_tables(world, |game| {
+        for order in orders {
+            paragon_core::animation::body_trees::apply_tree_order(game.world, game.tables, id, order);
         }
     });
 }
 
-/// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded
-/// items's and its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`,
-/// `RemoveAbility`, `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw
-/// and a sheathe, and the blend trees its switched-off modes lose at once (`creature.blend_tree_changes`,
-/// `paragon_core::game::combat::modal::BlendTreeChange`: kind 2, `due_blend_tree_changes`). The set is the body's
-/// (core's `PlayingRows::trees`, the base's list +0x64, which the rules ask whether a row loops); the performer's clips
-/// follow it. The set's effect is `TreeSet::apply`, which also says when the removed tree was the playing clip's: that
-/// clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else
-/// the pause, queued directly on the world (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read
-/// at the head of kind 2: the body's `PlayingRows`).
-///
-/// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150),
-/// whose tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a
-/// direct one, and an ability's, is applied at once. A creature with no figure has nothing to show and its orders are
-/// dropped.
-///
-/// A figure whose trees' list was built anew since the last run (a creature's first drawing, its drawing again for a
-/// new appearance, the hero's figure of another appearance: `Performer::trees_built`) is asked, after its waiting
-/// orders, each tree its held abilities ask for (core's `reapply_animation_trees`, `ReapplyAnimationTrees` 0x0071C990,
-/// which `BuildModel` 0x006BDC70 calls once a rebuilt model has its appearance's trees): the orders the abilities gave
-/// were taken by the figure it replaces.
-///
-/// After each of `ApplyAnimationTree`'s orders with a name the figure's look-at begins its part clips again
-/// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and
-/// begin none.
-pub(in crate::scripting) fn apply_mode_trees(
-    mut creatures: Query<TreeFigure>,
-    mut trees: ModeTrees,
-    mut drawn: Local<HashSet<u32>>,
-) {
-    if trees.table.is_none() {
+/// Consumes [`BodyTreeEvent`]s emitted by `paragon-core`: stops removed trees' Bevy clip nodes and root motion, and
+/// restarts look-at part clips (`LookAt::StartPartClips` 0x006C9EF0).
+fn handle_tree_events(world: &mut World) {
+    if !world.contains_resource::<Messages<BodyTreeEvent>>() {
         return;
     }
-    drawn.clear();
-    drawn.extend(creatures.iter_mut().filter_map(|figure| trees.apply(figure)));
-    paragon_core::game::performing::trim_undrawn_trees(&mut trees.data, &drawn);
-}
-
-/// DeathblowStart applies the victim's override before PlayAnimation measures the cast.
-/// Consume just the attacker's orders here. The normal pass handles subsequent changes.
-pub(in crate::scripting) fn apply_cast_trees(
-    In(entity): In<Entity>,
-    mut creatures: Query<TreeFigure>,
-    mut trees: ModeTrees,
-) {
-    if let Ok(figure) = creatures.get_mut(entity) {
-        trees.apply(figure);
+    world.init_resource::<HandledTreeEvents>();
+    let events: Vec<BodyTreeEvent> = world.resource_scope(|world, mut cursor: Mut<HandledTreeEvents>| {
+        let messages = world.resource::<Messages<BodyTreeEvent>>();
+        cursor.0.read(messages).cloned().collect()
+    });
+    if events.is_empty() {
+        return;
     }
-}
-
-#[derive(bevy::ecs::query::QueryData)]
-#[query_data(mutable)]
-pub(in crate::scripting) struct TreeFigure {
-    entity: Entity,
-    draws: &'static Draws,
-    performer: &'static mut Performer,
-    tree: Option<&'static crate::world::level::ClipTree>,
-    set: Option<&'static ClipSet>,
-}
-
-#[derive(SystemParam)]
-pub(in crate::scripting) struct ModeTrees<'w, 's> {
-    install: Option<Res<'w, crate::world::level::Install>>,
-    table: Option<Res<'w, Objects>>,
-    objects: Query<'w, 's, (&'static ObjectId, Option<&'static Holdings>, Option<&'static Abilities>), With<Object>>,
-    items: Query<'w, 's, &'static ItemData>,
-    commands: Commands<'w, 's>,
-    orders: Local<'s, Vec<TreeOrder>>,
-    data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
-    /// Every performer in this query has a Draws relationship, so the object holds its body rows.
-    bodies: Query<'w, 's, &'static mut PlayingRows>,
-    figures: Query<
-        'w,
-        's,
-        (
-            &'static crate::creature::figure::FigureOf,
-            &'static mut crate::creature::lookat::LookAt,
-        ),
-    >,
-}
-
-impl ModeTrees<'_, '_> {
-    fn apply(&mut self, figure: TreeFigureItem<'_, '_>) -> Option<u32> {
-        let TreeFigureItem {
-            entity,
-            draws,
-            mut performer,
-            tree,
-            set,
-        } = figure;
-        let table = self.table.as_ref()?;
-        let object = draws.0;
-        let (&ObjectId(id), holdings, abilities) = self.objects.get(object).ok()?;
-        let orders = &mut *self.orders;
-        let new_figure = performer.trees_built;
-        if new_figure {
-            performer.trees_built = false;
-        }
-        let mut weapon_set = None;
-        if let Ok((_, mut creature)) = self.data.get_mut(object) {
-            weapon_set = Some(creature.combat.weapon_set());
-            if !creature.tree_orders.is_empty() {
-                orders.extend(paragon_core::game::performing::due_tree_orders(&mut creature));
-            }
-            if new_figure && let Some(abilities) = abilities {
-                orders.extend(abilities.reapply_tree_orders());
-            }
-        } else if new_figure && let Some(abilities) = abilities {
-            orders.extend(abilities.reapply_tree_orders());
-        }
-        if orders.is_empty() {
-            return Some(id);
-        }
-        let install = self.install.as_ref().map(|i| i.0.as_ref());
-        let data = InstallData::of(install);
-        let wield = data
-            .as_ref()
-            .filter(|_| orders.iter().any(|o| matches!(o, TreeOrder::WeaponTrees { .. })))
-            .map(|data| {
-                let main_hand = holdings
-                    .and_then(|held| held.equipped.get(&0))
-                    .and_then(|id| table.entity(*id))
-                    .and_then(|entity| self.items.get(entity).ok())
-                    .map(|item| WieldModel::of(data, item.base_item));
-                WieldTrees::of(weapon_set.unwrap_or_default(), main_hand.as_ref())
-            });
-        // The body's rows: the playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order
-        // replays, and the trees' list (+0x64) the orders change. A creature with no body has no list to change.
-        let Some(mut body) = set.and_then(|_| self.bodies.get_mut(object).ok()) else {
-            orders.clear();
-            return Some(id);
-        };
-        for order in orders.drain(..) {
-            // The join of every kind at 0x006B5CCF; an empty name has skipped it (0x006B5B6F).
-            let restart_look_at = matches!(&order, TreeOrder::Apply { name, .. }
-                if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name));
-            let replay = match order {
-                TreeOrder::Apply { kind, name } => {
-                    if kind == paragon_core::animation::trees::REMOVE
-                        && let Some(install) = install
-                        && let Some(index) = body.trees().index_of(&name)
-                        && let Some(removed) = body.trees().names().nth(index)
-                    {
-                        let nodes = performer
-                            .clips
-                            .iter()
-                            .filter_map(|(&row, &(node, _))| {
-                                let root = body.trees().playable_names().find(|tree| tree_has(install, tree, row));
-                                (root == Some(removed)).then_some(node)
-                            })
-                            .collect();
-                        stop_tree(&mut self.commands, entity, format!("{removed}.anb"), nodes);
+    let install = crate::world::level::Install::of(world);
+    for event in events {
+        match event {
+            BodyTreeEvent::TreeRemoved { object, tree } => {
+                let Some(drawing) = drawing_of(world, object) else {
+                    continue;
+                };
+                let mut nodes = world
+                    .get::<ClipSet>(drawing)
+                    .map(|set| set.nodes_of_tree(&tree))
+                    .unwrap_or_default();
+                if let (Some(install), Some(performer)) = (install.as_deref(), world.get::<Performer>(drawing)) {
+                    for (&row, &(node, _)) in performer.clips.iter() {
+                        if tree_has(install, &tree, row) && !nodes.contains(&node) {
+                            let owned = performer
+                                .clips
+                                .trees()
+                                .playable_names()
+                                .find(|t| tree_has(install, t, row));
+                            if owned.is_none_or(|t| t.eq_ignore_ascii_case(&tree)) {
+                                nodes.push(node);
+                            }
+                        }
                     }
-                    apply_tree(install, &mut body, kind, &name)
                 }
-                TreeOrder::WeaponTrees { equip } => {
-                    if let (Some(data), Some(tree), Some(wield)) = (&data, tree, &wield) {
-                        let appearance = paragon_core::animation::trees::AppearanceTrees::of(data, tree.appearance);
-                        body.trees_mut().update_weapon_trees(equip, &appearance, wield);
-                    }
-                    None
-                }
-            };
-            // The clips follow the body's list through the single live-tree filename resolver.
-            crate::scripting::performer::clips::follow_trees(install, &mut performer, body.trees());
-            if let Some(row) = replay {
-                let blend = paragon_core::game::performing::BLEND_CODE_FIFTH;
-                self.commands.queue(move |world: &mut World| {
-                    crate::scripting::rules::with_tables(world, |game| {
-                        paragon_core::animation::play::played(game.world, game.tables, id, row, 1.0, blend, true);
-                    });
-                });
+                stop_tree_now(world, drawing, &format!("{tree}.anb"), &nodes);
             }
-            if restart_look_at {
-                for (of, mut look) in &mut self.figures {
-                    if of.0 == entity {
+            BodyTreeEvent::RestartLookAt { object } => {
+                let Some(drawing) = drawing_of(world, object) else {
+                    continue;
+                };
+                let mut figures =
+                    world.query::<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>();
+                for (of, mut look) in figures.iter_mut(world) {
+                    if of.0 == drawing {
                         look.start_part_clips(); // StartPartClips CALL 0x006C9EF0 at 0x006B5CD8
                     }
                 }
             }
         }
-        Some(id)
     }
 }
 
-/// `ApplyAnimationTree`'s kind and name applied to the body's list (`body`'s trees, the base's +0x64), the row to play
-/// again. With no install the list changes and nothing is played.
-fn apply_tree(install: Option<&paragon_assets::Index>, body: &mut PlayingRows, kind: i32, name: &str) -> Option<i32> {
-    let Some(install) = install else {
-        body.trees_mut().apply(kind, name, None);
-        return None;
+fn drawing_of(world: &mut World, object: u32) -> Option<Entity> {
+    let holder = world.get_resource::<Objects>()?.entity(object)?;
+    let mut q = world.query::<(Entity, &Draws)>();
+    q.iter(world).find_map(|(entity, draws)| (draws.0 == holder).then_some(entity))
+}
+
+fn sync_all_clip_caches(world: &mut World) {
+    let install = crate::world::level::Install::of(world);
+    let pairs: Vec<(Entity, Entity)> = {
+        let mut q = world.query::<(Entity, &Draws, &Performer)>();
+        q.iter(world).map(|(e, d, _)| (e, d.0)).collect()
     };
-    let data = InstallData::new(install, None);
-    let has = |tree: &str, row: i32| tree_has(install, tree, row);
-    let row = body.current();
-    // Ask which row lost its root tree, then test its loop flag in the remaining trees.
-    let playing = paragon_core::animation::trees::Playing {
-        row,
-        loops: true,
-        has: &has,
+    for (entity, object) in pairs {
+        sync_clip_cache_with(world, install.as_deref(), entity, object);
+    }
+}
+
+fn sync_clip_cache_for(world: &mut World, entity: Entity, object: Entity) {
+    let install = crate::world::level::Install::of(world);
+    sync_clip_cache_with(world, install.as_deref(), entity, object);
+}
+
+fn sync_clip_cache_with(world: &mut World, install: Option<&paragon_assets::Index>, entity: Entity, object: Entity) {
+    let Some(trees) = world.get::<PlayingRows>(object).map(|r| r.trees().clone()) else {
+        return;
     };
-    let replay = body.trees_mut().apply(kind, name, Some(playing))?;
-    Some(
-        if paragon_core::animation::body_animation_loops(&data, Some(body.trees()), replay) {
-            replay
-        } else {
-            crate::creature::clipset::PAUSE_ROW
-        },
-    )
+    let stale = world
+        .get::<Performer>(entity)
+        .is_some_and(|p| p.clips.trees().stamp() != trees.stamp());
+    if stale && let Some(mut performer) = world.get_mut::<Performer>(entity) {
+        crate::scripting::performer::clips::follow_trees(install, &mut performer, &trees);
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +224,7 @@ mod tests {
     use super::*;
     use paragon_core::animation::play::RowPlay;
     use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::world::properties::TreeOrder;
     use paragon_core::world::state::object::ObjectType;
 
     /// AnimBase::RemoveTree (0x00A62030) stops every clip from the removed tree, not only the

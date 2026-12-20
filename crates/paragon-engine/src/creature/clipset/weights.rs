@@ -33,6 +33,15 @@ impl ClipSet {
         }
     }
 
+    /// Returns all nodes registered under the non-movement root tree `tree` (case-insensitive, without `.anb`).
+    pub(crate) fn nodes_of_tree(&self, tree: &str) -> Vec<AnimationNodeIndex> {
+        let target = tree.strip_suffix(".anb").unwrap_or(tree);
+        self.node_trees
+            .iter()
+            .filter_map(|(&node, owner)| owner.eq_ignore_ascii_case(target).then_some(node))
+            .collect()
+    }
+
     /// `AnimBase::FadeInTreeIfSilent` (0x00A5F250, `AnimBase.cpp:1330-1337`): if `node`'s non-movement tree root is
     /// silent (`<= 0.0`), fade it back to `1.0` over `blend`.
     pub(crate) fn fade_in_tree_if_silent(&mut self, node: AnimationNodeIndex, blend: Duration) {

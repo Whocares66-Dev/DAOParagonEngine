@@ -153,6 +153,12 @@ pub trait Data {
     fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, _row: i32) -> crate::animation::ClipNodeLoops {
         None
     }
+    /// The `.ani` filename a single animation tree `tree` (with or without `.anb`) maps `row` to, without following
+    /// `Replacement` (`AnimBase::FindTreeNameForClip` 0x00A5E730). None where the host has no `.anb` files or the tree
+    /// has no node for `row`.
+    fn tree_clip(&self, _tree: &str, _row: i32) -> Option<String> {
+        None
+    }
     /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
     /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the
     /// row's tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById`

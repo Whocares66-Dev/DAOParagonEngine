@@ -191,10 +191,10 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
 /// handed to the creature's trees (`ApplyAnimationTree(kind, name)`), done at once; for an owner that is no creature
 /// (its slot 0x10 answering null) the command fails with -1 (0x007A2110).
 pub(super) fn apply_tree<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, order: &TreeOrder) -> Answer {
-    let Some(o) = cx.game.world.creature_mut(cx.object) else {
+    if cx.game.world.creature(cx.object).is_none() {
         return Answer::Failed(crate::game::combat::attack::FAILED);
-    };
-    o.tree_orders.push(order.clone());
+    }
+    crate::animation::body_trees::apply_tree_order(cx.game.world, cx.game.tables, cx.object, order.clone());
     host.apply_cast_trees(cx.game.world);
     Answer::Done
 }
@@ -208,6 +208,7 @@ pub(super) fn remove_temporary_trees<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn 
         return Answer::Failed(crate::game::combat::attack::FAILED);
     }
     cx.game.world.remove_temporary_animation_trees(cx.object);
+    crate::animation::body_trees::drain_tree_orders(cx.game.world, cx.game.tables, cx.object);
     host.apply_cast_trees(cx.game.world);
     Answer::Done
 }
