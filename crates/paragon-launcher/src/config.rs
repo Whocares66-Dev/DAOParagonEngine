@@ -6,16 +6,41 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ini::{IniDocument, unquote_profile_value};
 
-/// Standard desktop resolutions offered alongside monitor-reported and custom configured modes.
-pub const STANDARD_RESOLUTIONS: [(u32, u32); 7] = [
+/// Standard desktop resolutions matching the game's built-in `ScreenResList` (`options/video.rs`).
+pub const STANDARD_RESOLUTIONS: [(u32, u32); 11] = [
+    (800, 600),
+    (1024, 768),
     (1280, 720),
-    (1440, 900),
+    (1280, 1024),
+    (1366, 768),
     (1600, 900),
     (1920, 1080),
     (1920, 1200),
     (2560, 1440),
-    (2560, 1600),
+    (3840, 2160),
+    (3840, 2400),
 ];
+
+/// Formats a resolution with the same standard aspect-ratio suffix as the in-game Options screen.
+pub fn format_resolution(w: u32, h: u32) -> String {
+    let suffix = if h == 0 {
+        ""
+    } else {
+        let ratio = (w as f32) / (h as f32);
+        if (ratio - 5.0 / 4.0).abs() < 1e-3 {
+            " (5:4)"
+        } else if (ratio - 4.0 / 3.0).abs() < 1e-3 {
+            " (4:3)"
+        } else if (ratio - 16.0 / 10.0).abs() < 1e-3 {
+            " (16:10)"
+        } else if (ratio - 16.0 / 9.0).abs() < 1e-3 {
+            " (16:9)"
+        } else {
+            ""
+        }
+    };
+    format!("{w} x {h}{suffix}")
+}
 
 /// Paths to Paragon's real config files (`options.ini` and sibling `paragon.ini`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +87,8 @@ pub enum DisplayModeOption {
 }
 
 impl DisplayModeOption {
+    pub const ALL: [Self; 2] = [Self::FullScreen, Self::Windowed];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Windowed => "Windowed",
@@ -143,8 +170,12 @@ impl MsaaLevel {
         })
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::SUPPORTED, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::SUPPORTED, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::SUPPORTED, self, delta)
     }
 }
 
@@ -189,8 +220,12 @@ impl GraphicsDetail {
         })
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
     }
 }
 
@@ -231,8 +266,12 @@ impl TextureDetail {
         })
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
     }
 }
 
@@ -271,8 +310,12 @@ impl LodDistance {
         }
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
     }
 }
 
@@ -308,8 +351,12 @@ impl AoLevel {
         }
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
     }
 }
 
@@ -323,7 +370,7 @@ pub enum BloomOption {
 }
 
 impl BloomOption {
-    const ALL: [Self; 3] = [Self::Vanilla, Self::Natural, Self::Highlights];
+    pub const ALL: [Self; 3] = [Self::Vanilla, Self::Natural, Self::Highlights];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -342,16 +389,27 @@ impl BloomOption {
         }
     }
 
-    pub fn cycle(self, delta: isize) -> Self {
-        cycle_slice(&Self::ALL, self, delta)
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
     }
 }
 
-fn cycle_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
-    let len = all.len() as isize;
+fn step_clamped<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
+    let max = (all.len() - 1) as isize;
     let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
-    let next = (idx + delta).rem_euclid(len) as usize;
+    let next = (idx + delta).clamp(0, max) as usize;
     all[next]
+}
+
+fn can_step_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> bool {
+    let max = (all.len() - 1) as isize;
+    let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
+    let next = (idx + delta).clamp(0, max);
+    next != idx
 }
 
 /// Display and audio settings backed by `options.ini` (`[VideoOptions]` and `[AudioOptions]`).
@@ -757,26 +815,11 @@ impl LauncherConfig {
     }
 }
 
-/// Builds a deduplicated, ascending-sorted resolution list combining monitor-reported modes,
-/// standard presets, the primary monitor's native size, and any currently configured custom resolution.
-pub fn build_resolution_list(
-    monitor_modes: &[(u32, u32)],
-    monitor_native: Option<(u32, u32)>,
-    configured: Option<(u32, u32)>,
-) -> Vec<(u32, u32)> {
+/// Builds a deduplicated, ascending-sorted resolution list matching the game's built-in
+/// [`STANDARD_RESOLUTIONS`] plus any currently configured custom resolution.
+pub fn build_resolution_list(configured: Option<(u32, u32)>) -> Vec<(u32, u32)> {
     let mut set = BTreeSet::new();
     for &(w, h) in &STANDARD_RESOLUTIONS {
-        set.insert((w, h));
-    }
-    for &(w, h) in monitor_modes {
-        if w >= 800 && h >= 600 {
-            set.insert((w, h));
-        }
-    }
-    if let Some((w, h)) = monitor_native
-        && w >= 800
-        && h >= 600
-    {
         set.insert((w, h));
     }
     if let Some((w, h)) = configured
@@ -931,27 +974,63 @@ CustomFlag = enabled
     }
 
     #[test]
-    fn resolution_list_deduplicates_sorts_and_preserves_custom_configured_resolution() {
-        let monitor_modes = [
-            (1920, 1080),
-            (1920, 1080),
-            (3840, 2160),
-            (640, 480), // below 800x600 monitor threshold
-            (1280, 720),
-        ];
-        let list = build_resolution_list(&monitor_modes, Some((3024, 1964)), Some((1366, 768)));
+    fn resolution_list_matches_game_presets_and_preserves_custom_configured_resolution() {
+        let standard = build_resolution_list(None);
+        assert_eq!(standard, STANDARD_RESOLUTIONS.to_vec());
+        assert!(standard.windows(2).all(|w| w[0] < w[1]));
+        assert!(standard.contains(&(1920, 1200)));
+        assert!(standard.contains(&(3840, 2160)));
+        assert!(standard.contains(&(3840, 2400)));
 
-        // Strictly ascending and deduplicated.
-        assert!(list.windows(2).all(|w| w[0] < w[1]));
-        // Includes standard presets, monitor native, valid monitor modes, and custom configured mode.
-        assert!(list.contains(&(1280, 720)));
-        assert!(list.contains(&(1920, 1080)));
-        assert!(list.contains(&(2560, 1600)));
-        assert!(list.contains(&(3024, 1964)));
-        assert!(list.contains(&(3840, 2160)));
-        assert!(list.contains(&(1366, 768)));
-        // Filters tiny monitor mode.
-        assert!(!list.contains(&(640, 480)));
+        let with_custom = build_resolution_list(Some((3024, 1964)));
+        assert!(with_custom.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(with_custom.len(), STANDARD_RESOLUTIONS.len() + 1);
+        assert!(with_custom.contains(&(3024, 1964)));
+
+        // Duplicate standard resolution does not add a second entry.
+        assert_eq!(build_resolution_list(Some((3840, 2400))), STANDARD_RESOLUTIONS.to_vec());
+        // Bogus tiny resolution is ignored.
+        assert_eq!(build_resolution_list(Some((100, 100))), STANDARD_RESOLUTIONS.to_vec());
+    }
+
+    #[test]
+    fn format_resolution_appends_standard_aspect_ratios() {
+        assert_eq!(format_resolution(1280, 1024), "1280 x 1024 (5:4)");
+        assert_eq!(format_resolution(1024, 768), "1024 x 768 (4:3)");
+        assert_eq!(format_resolution(1920, 1200), "1920 x 1200 (16:10)");
+        assert_eq!(format_resolution(3840, 2400), "3840 x 2400 (16:10)");
+        assert_eq!(format_resolution(3840, 2160), "3840 x 2160 (16:9)");
+        assert_eq!(format_resolution(3024, 1964), "3024 x 1964");
+    }
+
+    #[test]
+    fn ordered_settings_clamp_without_rollaround() {
+        assert_eq!(MsaaLevel::Off.step(-1), MsaaLevel::Off);
+        assert!(!MsaaLevel::Off.can_step(-1));
+        assert!(MsaaLevel::Off.can_step(1));
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(MsaaLevel::X4.step(1), MsaaLevel::X4);
+            assert!(!MsaaLevel::X4.can_step(1));
+            assert!(MsaaLevel::X4.can_step(-1));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(MsaaLevel::X8.step(1), MsaaLevel::X8);
+            assert!(!MsaaLevel::X8.can_step(1));
+            assert!(MsaaLevel::X8.can_step(-1));
+        }
+
+        assert_eq!(GraphicsDetail::Low.step(-1), GraphicsDetail::Low);
+        assert_eq!(GraphicsDetail::VeryHigh.step(1), GraphicsDetail::VeryHigh);
+        assert_eq!(TextureDetail::Low.step(-1), TextureDetail::Low);
+        assert_eq!(TextureDetail::High.step(1), TextureDetail::High);
+        assert_eq!(LodDistance::X1.step(-1), LodDistance::X1);
+        assert_eq!(LodDistance::Max.step(1), LodDistance::Max);
+        assert_eq!(AoLevel::Off.step(-1), AoLevel::Off);
+        assert_eq!(AoLevel::High.step(1), AoLevel::High);
+        assert_eq!(BloomOption::Vanilla.step(-1), BloomOption::Vanilla);
+        assert_eq!(BloomOption::Highlights.step(1), BloomOption::Highlights);
     }
 
     #[test]

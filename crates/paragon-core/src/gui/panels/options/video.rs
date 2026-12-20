@@ -2,7 +2,7 @@ use super::{Options, option_text};
 use crate::gui::panels::openers::index;
 
 /// The modes the resolution picker lists (a stand-in for the device's), and the anti-aliasing sample counts.
-const RESOLUTIONS: [(u32, u32); 10] = [
+const RESOLUTIONS: [(u32, u32); 11] = [
     (800, 600),
     (1024, 768),
     (1280, 720),
@@ -13,6 +13,7 @@ const RESOLUTIONS: [(u32, u32); 10] = [
     (1920, 1200),
     (2560, 1440),
     (3840, 2160),
+    (3840, 2400),
 ];
 pub(super) const SAMPLES: [i32; 4] = [0, 2, 4, 8];
 

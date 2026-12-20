@@ -86,6 +86,11 @@ fn the_resolution_is_a_list_with_the_configured_size_in_it() {
         o.get(&["ScreenResList", &at.to_string()]).as_deref(),
         Some("1920 x 1200 (16:10)")
     );
+    let uhd_16_10 = place_of(&o, (3840, 2400));
+    assert_eq!(
+        o.get(&["ScreenResList", &uhd_16_10]).as_deref(),
+        Some("3840 x 2400 (16:10)")
+    );
     o.set("ScreenResIndex", "1");
     // The choice is made the resolution by OK (`ApplyVideoSelections` 0x005DEE10, from the save).
     o.commit();
