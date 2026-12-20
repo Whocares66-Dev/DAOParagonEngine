@@ -758,13 +758,10 @@ fn wind_vertices_are_matrix_weight_matrix_weight() {
     assert_eq!(wind, vec![[3.0, 0.25, 5.0, 0.5]]);
 }
 
-/// A PWND file of five winds and `samples` samples whose texel `t` of sample `s` in wind `k` holds the floats
-/// (1000 k + 100 s + t, .1, .2, .3) offset per component, so that every row tells where it came from.
-fn pwnd(samples: u32) -> Vec<u8> {
-    let mut bytes = b"PWND".to_vec();
-    for word in [1u32, 5, samples, super::wind::WIND_TEXELS] {
-        bytes.extend(word.to_le_bytes());
-    }
+/// Raw Rgba32Float wind bytes of five winds and `samples` samples whose texel `t` of sample `s` in wind `k` holds
+/// the floats (1000 k + 100 s + t, .1, .2, .3) offset per component, so that every row tells where it came from.
+fn wind_bytes(samples: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((5 * samples * super::wind::WIND_TEXELS) as usize * 16);
     for k in 0..5 {
         for s in 0..samples {
             for t in 0..super::wind::WIND_TEXELS {
@@ -794,13 +791,11 @@ fn texel(image: &Image, texel: u32, sample: u32, wind: u32) -> [f32; 4] {
 #[test]
 fn wind_matrices_are_28_float4() {
     // GetInstanceWindMatrices 0x00534E80 reports 0x1c0 bytes on every path: 28 float4, four rows a matrix.
-    use super::wind::WIND_TEXELS;
-    use super::wind::still_wind;
-    use super::wind::wind_image;
+    use super::wind::{WIND_TEXELS, still_wind, wind_array};
     assert_eq!(WIND_TEXELS * 16, 0x1c0);
-    let bytes = pwnd(3);
+    let bytes = wind_bytes(3);
     let allocation = bytes.as_ptr();
-    let table = wind_image(bytes).expect("a well-formed table");
+    let table = wind_array(3, bytes);
     assert_eq!(table.data.as_ref().unwrap().as_ptr(), allocation);
     assert_eq!(table.texture_descriptor.size.width, 28);
     assert_eq!(still_wind().texture_descriptor.size.width, 28);
@@ -810,9 +805,9 @@ fn wind_matrices_are_28_float4() {
 fn instance_takes_its_wind_slot() {
     // With no wind of its own the instance reads the library's array for its slot k (+0x128, the counter mod 5,
     // 0x00531D00): the tag carries k, and the table's layer k is that wind's matrices.
-    use super::wind::wind_image;
+    use super::wind::wind_array;
     use paragon_core::rendering::tree_lod::wind_tag;
-    let table = wind_image(pwnd(1)).expect("a well-formed table");
+    let table = wind_array(1, wind_bytes(1));
     for counter in 0..12u32 {
         let k = (wind_tag(counter, 0) >> 16) & 7;
         assert_eq!(k, counter % 5);
@@ -824,16 +819,9 @@ fn instance_takes_its_wind_slot() {
 
 #[test]
 fn no_slot_array_still_gives_a_whole_table() {
-    // An empty or missing array still answers with 0x1c0 bytes (s_default 0x00C30438 at 0x0053524C): a file that
-    // is not a table is no table, and the still wind stands in, whole, for all five slots.
+    // An empty or missing array still answers with 0x1c0 bytes (s_default 0x00C30438 at 0x0053524C):
+    // the still wind stands in, whole, for all five slots.
     use super::wind::still_wind;
-    use super::wind::wind_image;
-    assert!(wind_image(Vec::new()).is_none());
-    assert!(wind_image(b"PWND".to_vec()).is_none());
-    assert!(wind_image(pwnd(0)).is_none());
-    let mut short = pwnd(2);
-    short.truncate(short.len() - 16);
-    assert!(wind_image(short).is_none());
     let still = still_wind();
     let size = still.texture_descriptor.size;
     assert_eq!((size.width, size.height, size.depth_or_array_layers), (28, 1, 5));
@@ -843,8 +831,8 @@ fn no_slot_array_still_gives_a_whole_table() {
 fn matrix_m_is_rows_4m_to_4m_plus_3() {
     // Matrix m's 16 floats, row by row as stored, are rows 4m..4m+3 (0x00534F2F..0x00535048), every component
     // kept.
-    use super::wind::wind_image;
-    let table = wind_image(pwnd(1)).expect("a well-formed table");
+    use super::wind::wind_array;
+    let table = wind_array(1, wind_bytes(1));
     for k in 0..5 {
         for m in 0..6 {
             for r in 0..4 {
@@ -877,8 +865,8 @@ fn matrices_past_the_winds_are_the_identity() {
 fn each_sample_is_a_whole_set_of_rows() {
     // Each call rewrites all 28 rows in place (0x00534F03): a sample's rows are its own, none carried from
     // the one before.
-    use super::wind::wind_image;
-    let table = wind_image(pwnd(3)).expect("a well-formed table");
+    use super::wind::wind_array;
+    let table = wind_array(3, wind_bytes(3));
     assert_eq!(table.texture_descriptor.size.height, 3);
     for s in 0..3 {
         for t in 0..24 {

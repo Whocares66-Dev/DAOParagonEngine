@@ -45,29 +45,7 @@ pub fn wind_table(install: &Index, layout: &LevelLayout) -> Image {
     })
 }
 
-/// Converts a wind table buffer ("PWND", version 1, winds, samples, texels, then float4 texels) into the array texture.
-#[cfg(test)]
-pub(super) fn wind_image(mut bytes: Vec<u8>) -> Option<Image> {
-    const HEADER_LEN: usize = 20;
-    let word = |at: usize| {
-        bytes
-            .get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
-    let (winds, samples, texels) = (word(8)?, word(12)?, word(16)?);
-    if bytes.get(..4)? != b"PWND" || word(4)? != 1 || winds != 5 || texels != WIND_TEXELS || samples == 0 {
-        return None;
-    }
-    let data_len = bytes.len() - HEADER_LEN;
-    if data_len != (winds * samples * texels) as usize * 16 {
-        return None;
-    }
-    bytes.copy_within(HEADER_LEN.., 0);
-    bytes.truncate(data_len);
-    Some(wind_array(samples, bytes))
-}
-
-fn wind_array(samples: u32, data: Vec<u8>) -> Image {
+pub(super) fn wind_array(samples: u32, data: Vec<u8>) -> Image {
     let mut image = Image::new(
         Extent3d {
             width: WIND_TEXELS,

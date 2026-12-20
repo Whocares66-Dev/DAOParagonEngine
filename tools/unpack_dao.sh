@@ -120,7 +120,7 @@ if [[ ! -d "$GAME_SRC/__support" && -d "$STAGING/__support" ]]; then
 fi
 
 mkdir -p "$DEST"
-# Preserve any pre-existing baked SpeedTree cache in $DEST/paragon when re-unpacking,
+# Preserve any pre-existing user data in $DEST/paragon when re-unpacking,
 # and skip Inno Setup installer-only scratch folders (tmp, commonappdata, stray app).
 for item in "$GAME_SRC"/*; do
     name="$(basename "$item")"

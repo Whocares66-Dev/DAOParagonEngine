@@ -8,7 +8,7 @@ Markdown here is not hard-wrapped: one line per paragraph or list item.
 
 **Feasible and proven end to end, with exe-behaviour coverage as the ongoing work.** All core game file formats (ERF/RIM, GFF3, GFF4, GDA/M2DA, models, rooms, lightmaps, materials, textures, animations, blend trees, talk tables, conversations, cutscenes, templates, saves, FaceFX `.fxe`/`.fxa`, FMOD `.fev`/`.fsb`, and NCS bytecode) are read in pure Rust in `paragon-formats` and `paragon-assets`, with zero DAOLib C++ or DirectXTex build dependencies. Outdoor terrain is baked into ordinary meshes, so no separate heightfield terrain engine is required. Gameplay logic is driven by the shipped `.ncs` scripts (2,913 compiled scripts) executing in `paragon-core`'s Rust VM alongside engine subsystems verified against the original executable and running game.
 
-The native C/C++ footprint is minimal: `paragon-native` wraps only PhysX 5.9.1 (for collision/geometry queries and character controller parity) and FFmpeg (for Bink `.bik` video decoding). SpeedTree `.spt` geometry and wind tables are baked locally on Windows via `tools/spt_bake` invoking the player's own `speedtreert.dll`.
+The native C/C++ footprint is minimal: `paragon-native` wraps only PhysX 5.9.1 (for collision/geometry queries and character controller parity) and FFmpeg (for Bink `.bik` video decoding). SpeedTree `.spt` geometry and `.wnd` wind tables are generated natively in pure Rust (`paragon-formats::speedtree`) in memory as areas load.
 
 ## Reference sources and verification tools
 
@@ -42,7 +42,7 @@ The native C/C++ footprint is minimal: `paragon-native` wraps only PhysX 5.9.1 (
 | `.tlk` talk tables | 1,484 | GFF4 | Pure Rust (`paragon-formats::{tlk, talk_tables}`) |
 | `.plo` plots | 1,401 | GFF4 | Pure Rust (`paragon-formats::plot`) |
 | `.stg` cutscene stages | 700 | GFF4 `STG` | Pure Rust (`paragon-formats::stage`) |
-| `.spt` SpeedTree | 685 | SpeedTree 4 binary (`__IdvSpt`) | Baked locally via `tools/spt_bake` (`speedtreert.dll` on Windows) into `<temp>/paragon-trees` |
+| `.spt` SpeedTree | 685 | SpeedTree 4 binary (`__IdvSpt`) | Pure Rust (`paragon-formats::speedtree`), generated in memory on area load |
 | `.fxo` compiled shaders | 571 | D3D9 effects | Decompiled via `DAOElgaraShaders` and ported to WESL (`paragon-engine`) |
 | `.pwk` placeable walkmeshes | 618 | GFF4 `PWK` | Pure Rust (`paragon-formats::walk_grid`) |
 | `.tnt`, `.mal`, `.mtx`, `.wnd` | 441 / 252 / 955 / 115 | GFF4 / text | Pure Rust (`paragon-formats`) |
@@ -57,7 +57,7 @@ Outdoor levels (such as Denerim's `env/den000d/`) combine an `.arl` layout with 
 ## Architectural decisions
 
 - **Pinned Bevy release**: Bevy is pinned to `=0.20.0` from crates.io in `Cargo.toml`; upgrades are deliberate standalone steps.
-- **Pure-Rust formats with minimal native bindings**: all BioWare, FaceFX, and FMOD formats are decoded in pure Rust in `paragon-formats`. Only PhysX 5.9.1 collision/CCT queries and FFmpeg Bink decoding live in `paragon-native`, and SpeedTree `.spt` baking uses `tools/spt_bake` against the player's installed `speedtreert.dll` on Windows.
+- **Pure-Rust formats with minimal native bindings**: all BioWare, FaceFX, FMOD, and SpeedTree formats are decoded/generated in pure Rust in `paragon-formats`. Only PhysX 5.9.1 collision/CCT queries and FFmpeg Bink decoding live in `paragon-native`.
 - **Headless game rules on `bevy_ecs`**: `paragon-core` and its extracted pure/headless sibling crates (`paragon-math`, `paragon-types`, `paragon-anim`, `paragon-audio`, `paragon-camera`, `paragon-input`, `paragon-pathfinding`, `paragon-physics`, `paragon-rendering`, `paragon-video`) hold all gameplay rules without any renderer, window, audio device, or file I/O.
 - **Saves**: Paragon imports original `.das` saves (`PARAGON_LOAD`) and writes either Paragon's JSON save format (default) or original `.das` GFF4 saves (`PARAGON_SAVE_FORMAT=das`, using `paragon-formats::gff4_writer`).
 - **Shipped `.ncs` execution**: compiled `.ncs` bytecode runs directly in `paragon-core`'s Rust VM so both vanilla content and community mods execute without recompiling `.nss` sources.
@@ -80,7 +80,7 @@ Outdoor levels (such as Denerim's `env/den000d/`) combine an `.arl` layout with 
 | Dialogue & cutscenes | `.dlg`, `.cut`/`.cub`, `.stg` | `paragon-core::conversation` + `paragon-engine::conversation` |
 | UI | 68 Scaleform `.gfx` AS2 movies, `img://` atlases | `paragon-gui` (SWF patching + Ruffle on wgpu) + `paragon-core::gui` + `paragon-engine::ui` |
 | Audio | FMOD `.fev` events, `.fsb` banks (MPEG / IMA ADPCM) | `paragon-audio` + `paragon-formats::{fev, fsb}` + `paragon-engine::audio` (rodio) |
-| Trees | SpeedTree 4 `.spt` | `tools/spt_bake` (`speedtreert.dll` cache) + `paragon-rendering` + `paragon-engine::render::trees` |
+| Trees | SpeedTree 4 `.spt` | `paragon-formats::speedtree` + `paragon-rendering` + `paragon-engine::render::trees` |
 | Video | Bink 1 `.bik` | `paragon-video` + `paragon-native` (FFmpeg) + `paragon-engine` |
 | Saves | `.das` / `.das.met` GFF4 saves | `paragon-formats::{save, gff4_writer}` + `paragon-core::save` + `paragon-engine::save` |
 | Modding | Built-in and external Bevy-native mods | `paragon-plugin` + `mods/turn_based` + `mods/photo_cam` |

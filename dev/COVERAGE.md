@@ -47,7 +47,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 | ThirdParty:expat | 257 | 0 | 257 | 0 | 0 | 1 | 0 | **undecided** |  |  |
 | ThirdParty:TinyXML | 104 | 0 | 22 | 22 | 22 | 9 | 0 | replaced | DAOLib core | the game's XML files (materials, effects, physics) |
 | ThirdParty:zlib | 50 | 0 | 10 | 10 | 10 | 0 | 0 | replaced | DAOLib core and Rust crates | compressed data in the game's formats |
-| ThirdParty:SpeedTree | 2 | 0 | 0 | 0 | 0 | 0 | 0 | needed | #31 | trees and grass: the player's x86 speedtreert.dll called once per .spt by a baker, the meshes cached |
+| ThirdParty:SpeedTree | 2 | 0 | 0 | 0 | 0 | 0 | 0 | replaced | paragon-formats::speedtree; #31 | trees, grass, and wind: generated natively in pure Rust from .spt/.wnd files in memory (no speedtreert.dll or pre-bake step) |
 
 ## Nothing to decide
 

@@ -227,7 +227,7 @@ pub struct DaoTreeParams {
     /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
     /// (token 75005, spt_billboards0.vsh's v2.x).
     pub billboard_size: Vec4,
-    /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; tools/spt_bake)
+    /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; `paragon_formats::speedtree`)
     pub billboard_light: Vec4,
     /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
     /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.

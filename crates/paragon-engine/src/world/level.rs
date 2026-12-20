@@ -44,8 +44,7 @@ pub(crate) use hero::{Player, Walker, spawn_character};
 pub(crate) use layout::{SpawnLevelSet, spawn_level};
 pub(crate) use module_events::ModuleLoaded;
 
-/// Where the game is installed (`PARAGON_GAME`, else `[Launcher] GameDir` in `paragon.ini`, else default install):
-/// its `bin_ship` holds the DLLs the tools load, the tree baker's `speedtreert.dll`.
+/// Where the game is installed (`PARAGON_GAME`, else `[Launcher] GameDir` in `paragon.ini`, else default install).
 #[derive(Resource, Clone)]
 pub struct GameDir(pub std::path::PathBuf);
 

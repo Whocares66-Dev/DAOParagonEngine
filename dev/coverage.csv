@@ -26,7 +26,7 @@ unknown,to sort,,placed by nothing without guessing (addr-lib-agent)
 ThirdParty:Scaleform,needed,#19,"the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference"
 ThirdParty:FaceFX,needed,#33,"lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime"
 ThirdParty:PhysX,partial,native/physx.cmake; native/physx_queries.cpp; #306,"the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet"
-ThirdParty:SpeedTree,needed,#31,"trees and grass: the player's x86 speedtreert.dll called once per .spt by a baker, the meshes cached"
+ThirdParty:SpeedTree,replaced,paragon-formats::speedtree; #31,"trees, grass, and wind: generated natively in pure Rust from .spt/.wnd files in memory (no speedtreert.dll or pre-bake step)"
 ThirdParty:Fesl,not needed,,"EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content"
 ThirdParty:DirtySDK,not needed,,"EA's networking library, for the online services"
 ThirdParty:zlib,replaced,DAOLib core and Rust crates,compressed data in the game's formats
