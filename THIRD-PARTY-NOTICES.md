@@ -9,52 +9,22 @@ Paragon is GPL-3.0-or-later (`LICENSE`). It links or builds on the software belo
 - Licence: GNU Lesser General Public License, version 2.1 or later (LGPL-2.1-or-later); the text is `licenses/LGPL-2.1.txt`, FFmpeg's own `COPYING.LGPLv2.1`. As FFmpeg's `LICENSE.md` says, "Most files in FFmpeg are under the GNU Lesser General Public License version 2.1 or later (LGPL v2.1+) ... In combination the LGPL v2.1+ applies to FFmpeg." This build has no GPL part (no `--enable-gpl`, no `--enable-version3`, no `--enable-nonfree`, no libpostproc, no external library). Combined with Paragon, the GPL applies to the whole, as the LGPL's section 3 allows.
 - Copyright: the FFmpeg developers (https://ffmpeg.org/about.html, `CREDITS` in the source). The parts Paragon uses carry the notices of their authors: the Bink demuxer, `libavformat/bink.c`, Copyright (c) 2008-2010 Peter Ross and (c) 2009 Daniel Verkamp; the Bink video decoder, `libavcodec/bink.c`, Copyright (c) 2009 Konstantin Shishkov and (c) 2011 Peter Ross; the Bink audio decoders, `libavcodec/binkaudio.c`, Copyright (c) 2007-2011 Peter Ross and (c) 2009 Daniel Verkamp; and the libraries' other files theirs, among them Fabrice Bellard and Michael Niedermayer. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
 - Source: the upstream release, https://github.com/FFmpeg/FFmpeg at tag `n7.1.2` (https://ffmpeg.org/releases/ffmpeg-7.1.2.tar.xz; project site https://ffmpeg.org), unmodified except for the patches of vcpkg's own `ffmpeg` port (build fixes for MSVC; listed in `native/vcpkg-ports/ffmpeg/`, `0*.patch`). Paragon does not patch FFmpeg's code otherwise.
-- Build: `native/vcpkg-ports/ffmpeg/` is vcpkg's `ffmpeg` port at the registry baseline `native/vcpkg-configuration.json` pins (port version 7.1.2#3), used as an overlay port, with the configuration cut to what Bink playback uses. The configure flags it passes, beyond the port's own (`--enable-pic --disable-doc --enable-runtime-cpudetect --disable-autodetect --target-os=win32 --enable-w32threads --toolchain=msvc`, `--enable-avcodec --enable-avformat --disable-avdevice --disable-avfilter --disable-swresample --disable-swscale --disable-postproc` and the `--disable-` of every external library):
+- Build: on Windows, `native/vcpkg-ports/ffmpeg/` is vcpkg's `ffmpeg` port at the registry baseline `native/vcpkg-configuration.json` pins (port version 7.1.2#3), used as an overlay port with the configuration cut to what Bink playback uses; on macOS and Linux, `native/ffmpeg.cmake` builds the same minimal static LGPL configuration directly from the upstream `n7.1.2` source tarball. The configure flags beyond the platform defaults (`--enable-pic --disable-doc --disable-autodetect`, `--enable-avcodec --enable-avformat --enable-avutil --disable-avdevice --disable-avfilter --disable-swresample --disable-swscale`, and all external libraries disabled):
 
   ```
   --disable-everything --disable-programs --disable-network --disable-debug
   --enable-demuxer=bink --enable-decoder=bink,binkaudio_rdft,binkaudio_dct --enable-protocol=file
   ```
 
-  The full list the build used is in vcpkg's `buildtrees/ffmpeg/build-*-config.log`. To change or replace the library: edit the overlay port and rebuild (`cmake -S native -B build/native`), or point the build at another FFmpeg 7.x of the same licence; Paragon's source is complete and public, so relinking is possible.
-
-## DirectXTex
-
-- What: Microsoft's DirectXTex texture library, from vcpkg (port `directxtex`, release 2025-10-27), linked statically into the native shim for the game's DDS textures.
-- Licence: MIT. Copyright (c) Microsoft Corporation.
-- Source: https://github.com/microsoft/DirectXTex
-
-```
-MIT License
-
-Copyright (c) Microsoft Corporation.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+  On Windows, the full list the build used is in vcpkg's `buildtrees/ffmpeg/build-*-config.log`. To change or replace the library: edit the overlay port (or `native/ffmpeg.cmake`) and rebuild, or point the build at another FFmpeg 7.x of the same licence; Paragon's source is complete and public, so relinking is possible.
 
 ## NVIDIA PhysX SDK (native queries and character controller)
 
 - What: CPU geometry queries, triangle-mesh cooking, standalone BVHs and the SDK capsule character controller, linked statically through `native/physx_queries.cpp`. The controller uses the CPU core/scene, extensions and PVD support libraries; gameplay rigid-body simulation is not stepped and no PVD connection is opened. No CUDA, GPU binaries or Omniverse runtime is linked.
-- Version: 5.9.1, release `110.3-omni-and-physx-5.9.1`, commit `4f5f47733d72bc0966af6b1e469eb76acbae7d69`.
+- Version: 5.9.1 (based on upstream release `110.3-omni-and-physx-5.9.1`), built from our fork `Whocares66-Dev/PhysX` branch `dao-paragon` (upstream 5.9.1 plus macOS arm64 build fixes listed in `PARAGON.md`).
 - Licence: Apache-2.0, as specified by this revision's `physx/LICENSE.md` and SDK source headers (the repository root has a separate BSD text). The complete SDK license is `licenses/PhysX-Apache-2.0.txt`, also installed into the native install's `licenses/` directory.
 - Copyright: (c) 2008-2026 NVIDIA CORPORATION & AFFILIATES; SDK files also retain (c) 2001-2004 NovodeX AG and (c) 2004-2008 AGEIA Technologies, Inc., where present in upstream headers and source.
-- Source: https://github.com/NVIDIA-Omniverse/PhysX/tree/4f5f47733d72bc0966af6b1e469eb76acbae7d69/physx, unmodified. `native/physx.cmake` pins the archive's SHA-256 and disables GPU projects, snippets and PVD runtime builds. Our adapter and build integration are separate from upstream source.
+- Source: https://github.com/Whocares66-Dev/PhysX/tree/dao-paragon (forked from https://github.com/NVIDIA-Omniverse/PhysX). `native/physx.cmake` pins the archive's commit and SHA-256 and disables GPU projects, snippets and PVD runtime builds. Our adapter and build integration are separate from upstream source.
 
 ## Ruffle
 
@@ -71,3 +41,7 @@ SOFTWARE.
 ## Rust crates
 
 Bevy and the other crates Cargo fetches (`Cargo.lock` lists them with their versions) are used under their own licences, which are permissive (mostly MIT or Apache-2.0, at the user's option); each crate's source carries its licence text.
+
+## Artwork and icons
+
+- **Paragon application icon** (`crates/paragon/assets/paragon_icon.png`, `crates/paragon/assets/paragon.ico`): derived from the dwarven Paragon statue image on the Dragon Age Wiki (https://dragonage.fandom.com/wiki/Paragon), cropped and stylized into a square icon focused on the statue's head and torso. Dragon Age Wiki content is made available under the Creative Commons Attribution-ShareAlike 3.0 Unported licence (CC-BY-SA 3.0); the underlying *Dragon Age: Origins* statue design and intellectual property belong to BioWare / Electronic Arts. No game asset file is included in this repository.

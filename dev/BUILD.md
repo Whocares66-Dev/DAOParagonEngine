@@ -1,6 +1,6 @@
 # Building & Setting Up DAOParagonEngine
 
-Paragon reads all game assets, scripts, audio, and DLC directly from your own copy of **Dragon Age: Origins - Ultimate Edition** (GOG recommended). None of the game's files are distributed with this repository.
+Paragon reads all game assets, scripts, audio, and DLC directly from your own copy of **Dragon Age: Origins** (Ultimate Edition recommended, from **GOG**, **Steam**, or **EA App**). None of the game's files are distributed with this repository.
 
 ---
 
@@ -15,18 +15,45 @@ xcode-select --install
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-Install build and asset-unpacking dependencies with [Homebrew](https://brew.sh):
+Install build dependencies with [Homebrew](https://brew.sh):
 
 ```bash
-brew install cmake ninja innoextract mingw-w64
-brew install --cask --no-quarantine wine-stable
+brew install cmake ninja
 ```
 
-- `cmake`, `ninja` — required to build Paragon's statically linked native libraries (PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically).
-- `innoextract` — unpacks the GOG Windows installer without running Windows.
+And install the one-time asset setup tools you need (see steps 2–3):
+
+```bash
+brew install innoextract                              # only needed for GOG offline installers
+brew install mingw-w64                                # compiles the 32-bit SpeedTree baker
+brew install --cask --no-quarantine wine-stable       # runs speedtreert.dll once during SpeedTree baking
+```
+
+- **Xcode Command Line Tools**, `cmake`, `ninja` — required to build `native/` (Paragon's C++20 shim for statically linked CPU-only NVIDIA PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically; there is no DAOLib or DirectXTex dependency).
+- `innoextract` — unpacks the GOG Windows installer without running Windows (not needed for Steam or copied Windows installs).
 - `mingw-w64` (`i686-w64-mingw32-g++`) & `wine-stable` — used **once** during SpeedTree baking to run the game's 32-bit `speedtreert.dll`. Paragon itself runs 100% natively on macOS (Metal / Bevy) and never invokes Wine during gameplay.
 
-### 2. Download Dragon Age: Origins from GOG
+### 2. Get the Game Files (GOG, Steam, or Existing Copy)
+
+Choose one of the following to place your *Dragon Age: Origins* files into `~/Games/Dragon Age Origins` (Paragon's default macOS install path; pass a custom path or set `PARAGON_GAME` if you prefer another location):
+
+#### Option A: Steam Depot Download
+
+Install either Valve's `steamcmd` (requires Rosetta 2 on Apple Silicon) or `DepotDownloader` (native Apple Silicon, supports Steam Mobile QR login):
+
+```bash
+# Option 1: Valve's official steamcmd
+brew install --cask steamcmd
+./tools/download_steam_dao.sh --user <your_steam_username>
+
+# Option 2: DepotDownloader (native arm64/x64, QR login when --user is omitted)
+brew tap steamre/tools && brew install depotdownloader
+./tools/download_steam_dao.sh
+```
+
+[`tools/download_steam_dao.sh`](../tools/download_steam_dao.sh) downloads the Windows depot for *Dragon Age: Origins - Ultimate Edition* (App `47810`; pass `--app 17450` for Standard Edition) into `~/Games/Dragon Age Origins`, validates `packages/core`, `bin_ship/DAOrigins.exe`, and `bin_ship/speedtreert.dll`, and initializes `~/Documents/BioWare/Dragon Age/`.
+
+#### Option B: GOG Offline Backup Installer
 
 Sign in to [gog.com](https://www.gog.com), open **Dragon Age: Origins - Ultimate Edition** in your library, and expand **Download Offline Backup Game Installers**:
 
@@ -36,20 +63,19 @@ Sign in to [gog.com](https://www.gog.com), open **Dragon Age: Origins - Ultimate
 
 > **Note:** You do **not** need the standalone `Patch (...)` downloads — the full `1.05 CompatCfg` installer already includes them. If you already downloaded the **(Classic) PART 1–7** files instead, `./tools/unpack_dao.sh` supports them identically (both are Inno Setup multi-part archives).
 
-### 3. Unpack the Game Files
-
-Run [`tools/unpack_dao.sh`](../tools/unpack_dao.sh) pointing at the folder containing your downloaded `.exe` + `.bin` files:
+Then unpack with [`tools/unpack_dao.sh`](../tools/unpack_dao.sh):
 
 ```bash
 ./tools/unpack_dao.sh ~/Downloads/dao-gog
 ```
 
-This script:
-1. Unpacks the full GOG install into `~/Games/Dragon Age Origins` (Paragon's default auto-detected macOS install path; pass a second argument or set `PARAGON_GAME` if you prefer a different location).
-2. Verifies `packages/core`, `bin_ship/DAOrigins.exe`, and `bin_ship/speedtreert.dll`.
-3. Initializes the classic Mac DAO user profile directories under `~/Documents/BioWare/Dragon Age/` and seeds default `DragonAge.ini`, `AddIns.xml`, and `offers.xml` (without overwriting any existing files).
+This unpacks the full GOG install into `~/Games/Dragon Age Origins`, verifies `packages/core`, `bin_ship/DAOrigins.exe`, and `bin_ship/speedtreert.dll`, and initializes `~/Documents/BioWare/Dragon Age/` (seeding default `DragonAge.ini`, `AddIns.xml`, and `offers.xml` without overwriting existing files).
 
-### 4. Bake SpeedTree Data
+#### Option C: Copy an Existing Windows Install
+
+Copy an existing GOG, Steam, or EA App *Dragon Age: Origins* install folder directly to `~/Games/Dragon Age Origins`.
+
+### 3. Bake SpeedTree Data
 
 Dragon Age: Origins stores trees, bushes, and grass as SpeedTree 4.1 `.spt` files that require the game's 32-bit `bin_ship/speedtreert.dll` to expand into geometry and wind tables. Pre-bake them once into `<game>/paragon/speedtree`:
 
@@ -59,7 +85,7 @@ Dragon Age: Origins stores trees, bushes, and grass as SpeedTree 4.1 `.spt` file
 
 This compiles [`tools/spt_bake/spt_bake.cpp`](../tools/spt_bake/spt_bake.cpp) via `i686-w64-mingw32-g++`, bakes all `.spt` meshes (`.ptree`) and `.wnd` wind tables (`.pwnd`) in parallel using Wine, and caches the result permanently inside `~/Games/Dragon Age Origins/paragon/speedtree/`. Once baked, Wine is no longer needed to play.
 
-### 5. Build Paragon (or Package `Paragon.app` / `.dmg`)
+### 4. Build Paragon (or Package `Paragon.app` / `.dmg`)
 
 Build the engine and launcher in release mode (`CARGO_INCREMENTAL=0` is recommended for faster, cleaner release builds):
 
@@ -67,15 +93,15 @@ Build the engine and launcher in release mode (`CARGO_INCREMENTAL=0` is recommen
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ```
 
-To build a self-contained **`Paragon.app`** bundle (containing both `paragon-launcher` and `paragon`, with zero Homebrew runtime dependencies) and a drag-to-Applications **`.dmg`** under `target/macos/`:
+To build separate self-contained **`Paragon.app`** (launches the game directly) and **`Paragon Launcher.app`** (optional configuration app) bundles — both with zero Homebrew runtime dependencies — and a drag-to-Applications **`.dmg`** under `target/macos/`:
 
 ```bash
 ./tools/package_macos.sh
 ```
 
-Pass `--app-only` to build `target/macos/Paragon.app` without creating the `.dmg`, or `--no-build` to package already-built release binaries.
+Pass `--app-only` to build `target/macos/Paragon.app` and `target/macos/Paragon Launcher.app` without creating the `.dmg`, or `--no-build` to package already-built release binaries.
 
-### 6. Run
+### 5. Run
 
 Launch via the graphical launcher or run the engine directly:
 
@@ -118,14 +144,14 @@ Title and comment edits go into a `.paragon.json` file beside each JPEG. Confirm
 
 ### 1. Install Prerequisites
 
-- **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 compiler builds `native/`; its *C++ CMake tools for Windows* component supplies the CMake and Ninja the build calls; its x86 compiler builds `tools/spt_bake` (without it the build still succeeds, and only trees already baked into `<game>/paragon/speedtree` are drawn).
+- **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 C++20 compiler builds `native/` (Paragon's statically linked shim for CPU-only NVIDIA PhysX 5.9.1 and Bink-only FFmpeg 7.1.2 — no DAOLib or DirectXTex dependency); its *C++ CMake tools for Windows* component supplies the CMake and Ninja that `crates/paragon-native/build.rs` invokes (`-GNinja`); its Windows SDK `rc.exe` embeds the application icon into `paragon.exe`; and its x86 compiler builds `tools/spt_bake` (without the x86 compiler the build still succeeds, and only trees already baked into `<game>/paragon/speedtree` are drawn).
 - **Rust** through [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first cargo call.
 - **vcpkg**: a standalone clone at `C:\vcpkg` is used where there is one, else the one `VCPKG_ROOT` names; `PARAGON_VCPKG_ROOT` names another. The first build has it compile a Bink-only FFmpeg from the overlay port `native/vcpkg-ports/ffmpeg`; nothing is installed by hand.
 - **sccache**, optional: `tools\build.ps1` uses it when it is on `PATH`.
 
 ### 2. Install the Game
 
-Install **Dragon Age: Origins - Ultimate Edition**. An install made by GOG, Steam or the game's own installer is found without configuring anything: see [Where the Install Is Looked For](#where-the-install-is-looked-for).
+Install **Dragon Age: Origins - Ultimate Edition**. An install made by GOG, Steam, EA App, or the game's own installer is found without configuring anything: see [Where the Install Is Looked For](#where-the-install-is-looked-for).
 
 ### 3. Build
 
@@ -178,7 +204,7 @@ The game, the launcher, the tools and the tests take the first of:
 
 1. `PARAGON_GAME`.
 2. `[Launcher] GameDir` in `paragon.ini`, which the launcher's Configure panel writes.
-3. What the machine records. On Windows: the folder GOG's installer records in the registry, then the folder the game's own installer records there (a Steam or disc install), then GOG Galaxy's default folder. On macOS and Linux: `~/Games/Dragon Age Origins`, where `tools/unpack_dao.sh` unpacks to.
+3. What the machine records. On Windows: GOG, Steam (Ultimate & Standard editions plus all `libraryfolders.vdf` libraries), BioWare / disc, and EA App / Origin registry keys and default install paths. On macOS and Linux: Steam libraries (`libraryfolders.vdf`) and `~/Games/Dragon Age Origins` (where `tools/unpack_dao.sh` unpacks to).
 
 A folder is an install when it holds `packages/core`. The lookup is `crates/paragon-assets/src/install/locate.rs`, the one place the folder is named. (The tools and the tests take the first and the third: they do not read `paragon.ini`.)
 
@@ -191,7 +217,7 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 | `PARAGON_GAME` | Names the Dragon Age: Origins install directory (see [Where the Install Is Looked For](#where-the-install-is-looked-for)). |
 | `PARAGON_DOCUMENTS` | Overrides the BioWare profile folder (`BioWare/Dragon Age` under Documents: `DragonAge.ini`, `AddIns.xml`, `override/`, the original's saves). |
 | `PARAGON_ADDINS` | Points to the player's own decrypted copies of the add-in archives (by default `%LOCALAPPDATA%\Paragon\addins` if present). |
-| `PARAGON_SAVES` | Overrides Paragon's save and profile directory (by default `%LOCALAPPDATA%\Paragon\saves` on Windows and `~/Documents/BioWare/Dragon Age` on macOS, with characters in `Characters/`). |
+| `PARAGON_SAVES` | Overrides Paragon's save and profile directory (by default `<Documents>/BioWare/Dragon Age` on Windows, macOS, and Linux, sharing `Characters/` with vanilla DAO). |
 | `PARAGON_OPTIONS` | Overrides the path to Paragon's `options.ini` (with sibling `paragon.ini` and `KeyBindings.ini`). |
 | `PARAGON_WINE` | Overrides the `wine` executable used by SpeedTree baking on macOS/Linux. |
 | `PARAGON_SPT_BAKE` | Overrides the path to the 32-bit `spt_bake.exe` binary. |

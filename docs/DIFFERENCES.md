@@ -34,7 +34,7 @@ This document records intentional differences between Paragon and the original 2
 - **Add-in force-load `warning_accepted` reset on cancel or missing module**: Clears the add-in force-load `warning_accepted` flag when a save load is cancelled or its module is missing (vanilla `0x005D95C0`/`0x005DAA30` only clears it on success, letting a stale flag silently bypass the next save's check).
 - **Case-insensitive first-match `.anb` node lookup**: `anb::Tree::find` (`paragon-formats/src/anb.rs`) matches animation-tree node names ASCII case-insensitively and returns the first match, fixing BioWare data typos (`c_gretbeara_cbtmvt.anb` duplicate `walkf`, `humanoid.anb` `wi_sit_v2_En`/`Ex`).
 - **No 500-slot manual save limit**: Vanilla caps manual saves at 500 slots (`Slot_1`–`Slot_500`). Paragon removes this cap so manual save slots are unbounded.
-- **Dedicated Paragon save storage with vanilla save compatibility**: Paragon reads existing vanilla saves and keeps the original `.das` save format, while writing its own saves to a Paragon-managed directory on Windows/Linux (or `PARAGON_SAVES`, and `~/Documents/BioWare/Dragon Age/Characters/` on macOS) to avoid overwriting an existing vanilla save collection.
+- **Shared vanilla save directory with optional `PARAGON_SAVES` isolation**: By default on Windows, macOS, and Linux, Paragon reads and writes standard `.das` saves directly in the vanilla `<Documents>/BioWare/Dragon Age/Characters/` profile directory so saves stay in sync between vanilla DAO and Paragon. Setting `PARAGON_SAVES` redirects Paragon's writes to a separate save directory while keeping vanilla saves read-only.
 - **Mod co-save support**: Save slots support an accompanying `ModCoSave` payload so native Paragon mods can persist structured state alongside standard `.das` files without breaking compatibility with the vanilla save format.
 - **Readiness-gated save screenshots & asynchronous save opening**: Save thumbnails wait until the active area is fully loaded and rendered before capturing, avoiding blank/mid-load thumbnails, and save files open asynchronously on the loading screen.
 - **Non-destructive slot overwrite, deduplicated module overrides, & lazy import folders**: Overwriting a save slot keeps unrelated files in the directory instead of wiping it with `DeleteTree` (`0x006C6520`), deduplicates the saved module override list instead of repeatedly appending `SP;SP;…` (`0x0062A560`), and defers hero-folder reservation on appearance-only imports (`0x006D1850`).
@@ -63,11 +63,10 @@ This document records intentional differences between Paragon and the original 2
 - **UI polish**: World-map travel clears hovered pin tooltips (`gui/panels/world_map.rs`), and unused Online options carry a `* Paragon does not use this setting` note (`gui/panels/options/labels.rs`).
 - **System clipboard in Flash text fields (Windows)**: Flash text fields sync copy/paste with the Win32 system clipboard (`paragon-gui/src/player/backend.rs`), whereas vanilla Scaleform used an internal-only clipboard.
 
-## Platform, Architecture, & Modding
+## Platform & Architecture
 
-- **64-bit native & cross-platform**: Vanilla DAO is a 32-bit Windows DirectX 9 executable subject to 2–4 GB address-space limits. Paragon is a 64-bit native Rust application on Bevy 0.20 targeting macOS (Metal), Windows (DX12/Vulkan), and Linux (Vulkan/Wayland/X11).
+- **64-bit native & cross-platform**: Vanilla DAO is a 32-bit Windows DirectX 9 executable subject to 2–4 GB address-space limits. Paragon is a 64-bit native Rust application on Bevy 0.20 targeting macOS (Metal), Windows (Vulkan), and Linux (Vulkan/Wayland/X11).
 - **Modern middleware replacements**:
   - **UI**: Runs the game's original Scaleform `.gfx` Flash interfaces on [Ruffle](https://ruffle.rs) instead of legacy Scaleform GFx.
   - **Video**: Decodes Bink (`.bik`) cinematics via FFmpeg instead of proprietary Bink libraries.
   - **Physics**: Runs on modern NVIDIA PhysX 5 rather than legacy 32-bit Ageia PhysX 2.8.
-- **Native Bevy ECS modding API**: Alongside traditional DAO `override/` files, ERF/RIM packages, add-ins, and DAScript `.ncs` scripts, Paragon exposes `paragon-engine` and `paragon-plugin` so native Rust mods can hook directly into Bevy ECS stages, typed gameplay events, rendering, input, camera, UI options, runtime virtual asset overlays, and co-saves (see [modding.md](modding.md)).

@@ -1,13 +1,89 @@
 # DAOParagonEngine
 
-Dragon Age: Origins reimplemented on [Bevy](https://bevyengine.org): 64-bit, a modern renderer, and the game's own files read from your install. The aim is a game that plays as the original does, then improves on it everywhere it can.
+A modern, open-source 64-bit engine reimplementation of **Dragon Age: Origins**, built in Rust on [Bevy](https://bevyengine.org).
 
-Today it starts at the game's own menu, makes a hero through character creation, loads the original's saved games, and plays areas, conversations, cutscenes and fights with the game's own interface, music and voices. Much of it is still incomplete or not quite right; the work is to reverse engineer each part of the original engine in full and rebuild it.
+## Overview
 
-You need your own copy of Dragon Age: Origins. Paragon reads it from where it is installed; none of the game's files are part of this project.
+Paragon reads directly from your existing installation of *Dragon Age: Origins* — including its assets, scripts, audio, DLC, mods, and saves — to play the game faithfully on modern hardware while lifting the limits of the 2009 32-bit Direct3D 9 engine.
 
-Building needs Rust, CMake, Ninja and a C++20 compiler (Visual Studio 2022 on Windows or Clang/Xcode on macOS). [dev/BUILD.md](dev/BUILD.md) gives the steps to set up, build and run on each.
+It supports the original menus, character creation, areas, combat, conversations, cutscenes, Flash UI, and saves, alongside an optional standalone configuration launcher (`paragon-launcher`). Work is ongoing to reach full parity with every part of the original engine.
 
-## Licence
+## Features
 
-GPL-3.0-or-later. Paragon uses FFmpeg (LGPL-2.1-or-later) for the game's movies, PhysX, and Ruffle; the third-party notices give each one's licence, version and source.
+- **Native 64-bit (Windows & macOS):** Eliminates the 32-bit 4 GB memory crash ceiling and runs natively on Windows and Apple Silicon / Intel macOS without legacy wrappers.
+- **Modern Graphics APIs:** Renders with **Vulkan** on Windows and **Metal** on macOS in place of Direct3D 9.
+- **High Resolutions, Ultrawide, & High FPS:** Plays smoothly at 1440p, 4K, and ultrawide resolutions with high frame rates and crisp UI/portrait scaling.
+- **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
+- **Vanilla Save & Mod Compatibility:** Shares your standard `Documents/BioWare/Dragon Age/` save and `override/` mod folders directly with vanilla *Dragon Age: Origins*.
+
+See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentional improvements over the original engine.
+
+## Requirements
+
+- **A legally owned copy of *Dragon Age: Origins* (Ultimate Edition recommended)** from **GOG**, **Steam**, or **EA App**.
+- **OS:** 64-bit Windows 10/11 (Vulkan-capable GPU) or macOS 13+ (Apple Silicon or Intel, Metal).
+
+## Setup
+
+### Windows
+
+1. Install *Dragon Age: Origins* via **GOG**, **Steam**, or **EA App**.
+2. Run **`paragon.exe`** directly — Paragon automatically detects standard GOG, Steam, and EA App installs, reads DLC keys from your installed executable's unencrypted `.rdata`, and shares your existing `Documents\BioWare\Dragon Age\` saves and `override/` mods.
+3. *(Optional)* Run **`paragon-launcher.exe`** whenever you want to choose a custom game folder, change display resolution, or tweak video/audio settings outside the game. You do not need to go through the launcher every time you play.
+
+### macOS
+
+Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup has two one-time preparation steps (both automated by scripts under `tools/`):
+
+1. **Get the game files into `~/Games/Dragon Age Origins`** (choose one):
+   - **From Steam** (downloads the Windows depot for App `47810`):
+     ```bash
+     # Install either SteamCMD (Rosetta 2 on Apple Silicon) or DepotDownloader (native arm64, QR login)
+     brew install --cask steamcmd
+     ./tools/download_steam_dao.sh --user <your_steam_username>
+     ```
+     *(With `DepotDownloader` installed via `brew tap steamre/tools && brew install depotdownloader`, run `./tools/download_steam_dao.sh` with no `--user` to sign in via Steam Mobile QR code.)*
+   - **From GOG** (download all Offline Backup Installer `.exe` + `.bin` parts into one folder):
+     ```bash
+     brew install innoextract
+     ./tools/unpack_dao.sh ~/Downloads/dao-gog
+     ```
+   - **From an existing Windows install:** copy your *Dragon Age: Origins* install folder directly to `~/Games/Dragon Age Origins`.
+2. **Pre-bake SpeedTree foliage once** (uses Wine once against `bin_ship/speedtreert.dll` to cache trees into `<game>/paragon/speedtree/`; gameplay itself is 100% native and never runs Wine):
+   ```bash
+   brew install mingw-w64
+   brew install --cask --no-quarantine wine-stable
+   ./tools/bake_speedtree.sh
+   ```
+3. **Play:** launch **`Paragon.app`** (or `./target/release/paragon`). Open **`Paragon Launcher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings.
+
+## Building
+
+Building from source requires **Rust**, **CMake**, **Ninja**, and a **C++20 compiler** (**Visual Studio 2022** + **vcpkg** on Windows, or **Xcode Command Line Tools** + **Homebrew** on macOS) to build Paragon's small `native/` shim (CPU-only **NVIDIA PhysX 5.9.1** and Bink-only **FFmpeg 7.1.2**). All game file formats are implemented in pure Rust with no DAOLib or DirectXTex dependency.
+
+**Windows (PowerShell):**
+
+```powershell
+.\tools\build.ps1 build --release -p paragon -p paragon-launcher
+```
+
+**macOS:**
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
+./tools/package_macos.sh   # builds Paragon.app, Paragon Launcher.app, and a .dmg
+```
+
+See **[dev/BUILD.md](dev/BUILD.md)** for full step-by-step toolchain setup, environment variables (`PARAGON_GAME`, `PARAGON_SAVES`, etc.), and test commands.
+
+## Legal Disclaimer
+
+- **No copyrighted game data is included.** This repository contains no game assets, no game binaries, no DRM circumvention, and no DLC encryption keys.
+- **Legally owned copy required.** Running Paragon requires a legitimate copy of *Dragon Age: Origins*.
+- **No affiliation.** This is an independent community project and is not affiliated with, endorsed by, or sponsored by BioWare or Electronic Arts. *Dragon Age* and all related marks, names, and assets are the property of their respective owners.
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 or later** — see **[LICENSE](LICENSE)** for details.
+
+Third-party libraries and artwork attributions (including FFmpeg, NVIDIA PhysX, Ruffle, winit, and the application icon) are listed in **[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)**.
