@@ -200,20 +200,37 @@ fn prepare_frame(
     queue: Res<RenderQueue>,
     mut targets: ResMut<FrameTargets>,
     pipelines: Option<ResMut<FramePipelines>>,
-    views: Query<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
+    views: Query<
+        (&ViewTarget, Option<&bevy::camera::MainPassResolutionOverride>),
+        With<crate::render::frame::GameFrameEffects>,
+    >,
     mut previous: Local<PreparedTargets>,
 ) {
-    let (Some(mut pipelines), Some(view)) = (pipelines, views.iter().next()) else {
+    let (Some(mut pipelines), Some((view, resolution_override))) = (pipelines, views.iter().next()) else {
         return;
     };
     let size = view.main_texture().size();
+    let depth_scale = resolution_override.map_or(Vec2::ONE, |r| {
+        Vec2::new(
+            (r.0.x.min(size.width) as f32) / (size.width.max(1) as f32),
+            (r.0.y.min(size.height) as f32) / (size.height.max(1) as f32),
+        )
+    });
     let output = (size, view.main_texture_format());
     if previous.output != Some(output) || previous.definitions != plan.targets || targets.is_added() {
         targets.prepare(&plan.targets, view, &device);
         previous.output = Some(output);
         previous.definitions.clone_from(&plan.targets);
     }
-    pipelines.prepare_values(&plan, &targets, size, &device, &queue, output_state.effective_peak());
+    pipelines.prepare_values(
+        &plan,
+        &targets,
+        size,
+        depth_scale,
+        &device,
+        &queue,
+        output_state.effective_peak(),
+    );
 }
 
 #[path = "frame/dispatch.rs"]

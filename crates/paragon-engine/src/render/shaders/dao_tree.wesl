@@ -35,11 +35,13 @@
 // populates g_amBBNormals/Tangents/Binormals with the same flat camera-facing basis built here per quad.
 
 import paragon_engine::render::shaders::dao_common::{game_axes, fog_authored, SceneFog, alpha_test_discard, frame_colour, srgb_to_linear_extended, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
-import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
+import bevy_pbr::render::mesh_functions::{get_world_from_local, get_previous_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
 @if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
 import bevy_pbr::prepass::io::FragmentOutput;
+@if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+import bevy_pbr::prepass::bindings as prepass_bindings;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
@@ -147,6 +149,8 @@ struct VertexOutput {
     @location(7) unclipped_depth: f32,
     @if(!PREPASS_PIPELINE)
     @location(8) @interpolate(flat) color_multiplier: vec4<f32>,
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    @location(9) previous_world_position: vec3<f32>,
 };
 
 // The alpha test of the SpeedTree states: the alpha written, as a byte, above the reference.
@@ -176,12 +180,16 @@ struct WindFrame {
     t: f32,
 };
 
-fn wind_frame() -> WindFrame {
+fn wind_frame_at(time: f32) -> WindFrame {
     let samples = f32(textureDimensions(wind_table).y);
-    let s = globals.time * WIND_RATE;
+    let s = max(time, 0.0) * WIND_RATE;
     let at = s - floor(s / samples) * samples;
     let a = i32(floor(at));
     return WindFrame(a, (a + 1) % i32(samples), fract(at));
+}
+
+fn wind_frame() -> WindFrame {
+    return wind_frame_at(globals.time);
 }
 
 fn wind_texel(frame: WindFrame, wind: u32, texel: i32) -> vec4<f32> {
@@ -201,13 +209,12 @@ fn wind_apply(frame: WindFrame, wind: u32, m: u32, p: vec4<f32>) -> vec4<f32> {
 
 // The vertex shaders' two lerps: p toward p M[idx0] by weight0, then that toward its M[idx1] by weight1. The matrix is
 // 4 fmod(idx + g_fWindMatrixOffset, 6); `wind_info` carries (wind_layer, wind_offset) from `tree_instances`.
-fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3<f32> {
+fn wind_move_at(frame: WindFrame, p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3<f32> {
     if (vertex_wind.y == 0.0 && vertex_wind.w == 0.0) {
         return p;
     }
     let wind = wind_info.x;
     let offset = wind_info.y;
-    let frame = wind_frame();
     var p_cur = vec4<f32>(p, 1.0);
     if (vertex_wind.y != 0.0) {
         p_cur = mix(p_cur, wind_apply(frame, wind, (u32(vertex_wind.x) + offset) % 6u, p_cur), vertex_wind.y);
@@ -218,15 +225,23 @@ fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3
     return p_cur.xyz;
 }
 
+fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3<f32> {
+    return wind_move_at(wind_frame(), p, vertex_wind, wind_info);
+}
+
 // Bevy's axes (Y up) in the game's (Z up) and back, for the wind matrices are the game's.
 fn from_game(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(v.x, v.z, -v.y);
 }
 
 // A leaf angle (rock, rustle) in radians at the sample.
-fn leaf_angles(wind_layer: u32, index: u32) -> vec2<f32> {
-    let texel = wind_texel(wind_frame(), wind_layer, 24 + i32(index / 2u));
+fn leaf_angles_at(frame: WindFrame, wind_layer: u32, index: u32) -> vec2<f32> {
+    let texel = wind_texel(frame, wind_layer, 24 + i32(index / 2u));
     return select(texel.xy, texel.zw, (index & 1u) == 1u);
+}
+
+fn leaf_angles(wind_layer: u32, index: u32) -> vec2<f32> {
+    return leaf_angles_at(wind_frame(), wind_layer, index);
 }
 
 // The eye's azimuth and pitch as spt_leafcards.vsh takes them (g_vCameraAngles): the card's right is (-sin a, cos a, 0)
@@ -243,8 +258,8 @@ fn eye_angles() -> vec2<f32> {
 // A leaf card's corner (right, up) about its centre, in the game's axes: spt_leafcards.vsh's rotation by the eye's
 // azimuth and pitch plus the card's offsets (v4.xy), the rustle added to the azimuth, and the rock about the card's
 // axis.
-fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars: vec2<f32>) -> vec3<f32> {
-    let angles = leaf_angles(wind_layer, u32(leaf.z));
+fn card_corner_at(frame: WindFrame, corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars: vec2<f32>) -> vec3<f32> {
+    let angles = leaf_angles_at(frame, wind_layer, u32(leaf.z));
     let rock = leaf_scalars.x * angles.x;
     let rustle = leaf_scalars.y * angles.y;
     let eye = eye_angles();
@@ -258,6 +273,10 @@ fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars
     let rc = vec3<f32>(-st, sr * ct, cr * ct);
     let o = vec3<f32>(0.0, corner.x, corner.y);
     return vec3<f32>(dot(ra, o), dot(rb, o), dot(rc, o));
+}
+
+fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars: vec2<f32>) -> vec3<f32> {
+    return card_corner_at(wind_frame(), corner, leaf, wind_layer, leaf_scalars);
 }
 
 // The vertex's corner (cards and billboards); a leaf mesh has none.
@@ -275,24 +294,28 @@ fn corner_of(in: Vertex) -> vec2<f32> {
 // the mesh's x axis by the leaf's rock, set into the leaf's frame (x T + y B + z N), and added to the leaf's wind-moved
 // centre. Returns the world position and the height above the foot (metres).
 @if(LEAF_MESH)
-fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
+fn leaf_mesh_world_at(frame: WindFrame, in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
     let d = in.position - in.centre;
     let local = vec3<f32>(dot(d, in.tangent.xyz), dot(d, in.frame_b), dot(d, in.frame_n));
-    let rock = leaf_scalars.x * leaf_angles(wind_info.x, u32(in.leaf.z)).x;
+    let rock = leaf_scalars.x * leaf_angles_at(frame, wind_info.x, u32(in.leaf.z)).x;
     let c = cos(rock);
     let s = sin(rock);
     let m = vec3<f32>(local.x, c * local.y - s * local.z, s * local.y + c * local.z);
     let v = m.x * in.tangent.xyz + m.y * in.frame_b + m.z * in.frame_n;
     let foot = world_from_local[3].xyz;
     let at = world_from_local * vec4<f32>(in.centre, 1.0);
-    let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, wind_info);
+    let moved = wind_move_at(frame, game_axes(at.xyz - foot) / scale, in.wind, wind_info);
     let offset = (world_from_local * vec4<f32>(v, 0.0)).xyz;
     return vec4<f32>(foot + from_game(moved * scale) + offset, (in.centre.z + v.z) * scale);
 }
 
 @if(!LEAF_MESH)
-fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
+fn leaf_mesh_world_at(frame: WindFrame, in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
+}
+
+fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
+    return leaf_mesh_world_at(wind_frame(), in, world_from_local, scale, wind_info, leaf_scalars);
 }
 
 @vertex
@@ -384,6 +407,37 @@ fn vertex(in: Vertex) -> VertexOutput {
         out.height = select(in.position.z * scale, in.leaf.w, chunked_tuft);
     }
     out.world_position = world.xyz;
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
+        let prev_world_from_local = get_previous_world_from_local(in.instance_index);
+        let prev_scale = length(prev_world_from_local[0].xyz);
+        let prev_frame = wind_frame_at(globals.time - globals.delta_time);
+        var prev_world: vec3<f32>;
+        if (part == 3u) {
+            let prev_foot = (prev_world_from_local * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+            let prev_up = normalize(prev_world_from_local[2].xyz);
+            let eye_right = view.world_from_view[0].xyz;
+            let prev_right = normalize(eye_right - prev_up * dot(eye_right, prev_up));
+            prev_world = prev_foot + (prev_right * corner_of(in).x + prev_up * corner_of(in).y) * prev_scale;
+        } else if (part == 4u) {
+            prev_world = leaf_mesh_world_at(prev_frame, in, prev_world_from_local, prev_scale, wind_info, leaf_scalars).xyz;
+        } else if (part == 2u) {
+            let centre = in.position - (corner_of(in).x * in.tangent.xyz + vec3<f32>(0.0, 0.0, corner_of(in).y));
+            let prev_foot = prev_world_from_local[3].xyz;
+            let prev_at = prev_world_from_local * vec4<f32>(centre, 1.0);
+            let prev_moved = wind_move_at(prev_frame, game_axes(prev_at.xyz - prev_foot) / prev_scale, in.wind, wind_info);
+            let prev_game = prev_moved + card_corner_at(prev_frame, corner_of(in), in.leaf, wind_info.x, leaf_scalars);
+            prev_world = prev_foot + from_game(prev_game * prev_scale);
+        } else {
+            let prev_pos = (prev_world_from_local * vec4<f32>(in.position, 1.0)).xyz;
+            let prev_foot = select(
+                prev_world_from_local[3].xyz,
+                (prev_world_from_local * vec4<f32>(in.leaf.xyz, 1.0)).xyz,
+                chunked_tuft,
+            );
+            prev_world = prev_foot + from_game(wind_move_at(prev_frame, game_axes(prev_pos - prev_foot), in.wind, wind_info));
+        }
+        out.previous_world_position = prev_world;
+    }
     out.clip_position = view.clip_from_world * world;
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
         out.unclipped_depth = out.clip_position.z;
@@ -402,8 +456,8 @@ fn tree_prepass_discard(in: VertexOutput) {
     if (part == 3u) {
         let uv0 = billboard_uv(in.images.x, in.uv);
         let uv1 = billboard_uv(in.images.y, in.uv);
-        let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
-        let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
+        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, view.mip_bias);
+        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, view.mip_bias);
         @if(A2C_PREPASS_CORE) {
             let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
             let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
@@ -419,7 +473,7 @@ fn tree_prepass_discard(in: VertexOutput) {
             }
         }
     } else if (material.variant.y > 0.0) {
-        let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
+        let decal = textureSampleBias(diffuse_texture, diffuse_sampler, in.uv, view.mip_bias);
         @if(A2C_PREPASS_CORE) {
             if (sharpen_cutout_alpha(decal.a, in.alpha.x) < 0.99) {
                 discard;
@@ -442,6 +496,14 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     out.frag_depth = in.unclipped_depth;
     @if(NORMAL_PREPASS)
     out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    @if(MOTION_VECTOR_PREPASS) {
+        let clip_position_t = view.unjittered_clip_from_world * vec4<f32>(in.world_position, 1.0);
+        let clip_position = clip_position_t.xy / clip_position_t.w;
+        let previous_clip_position_t =
+            prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(in.previous_world_position, 1.0);
+        let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+        out.motion_vector = (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
+    }
     return out;
 }
 
@@ -514,8 +576,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // draw's, billboards1, is kept (the order of the two draws is inferred).
         let uv0 = billboard_uv(in.images.x, in.uv);
         let uv1 = billboard_uv(in.images.y, in.uv);
-        let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
-        let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
+        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, view.mip_bias);
+        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, view.mip_bias);
         @if(ALPHA_TO_COVERAGE) {
             let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
             let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
@@ -540,7 +602,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             decal = select(decal0, decal1, pass1);
         }
     } else {
-        decal = textureSample(diffuse_texture, diffuse_sampler, uv);
+        decal = textureSampleBias(diffuse_texture, diffuse_sampler, uv, view.mip_bias);
         if (part == 0u) {
             // Keep the trunk visible over bright terrain in linear HDR, preserving spt_branch's
             // height fade (`max(smoothstep(5.0, 14.0, cam_z - world_z), fade)`). Branches have no alpha test.
@@ -601,7 +663,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // times the tint's w term ((v5.w - 1) 0.6 + 1), over the colour (v5).
         let t = normalize(in.world_tangent.xyz);
         let b = cross(geometric, t);
-        let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
+        let nm = textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         let w = color_multiplier.w;
@@ -617,7 +679,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // (c21.w, c22.x, c22.y) as much as w says.
         let t = normalize(in.world_tangent.xyz);
         let b = cross(geometric, t) * in.world_tangent.w;
-        let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+        let nm = textureSampleBias(normal_texture, normal_sampler, in.uv, view.mip_bias).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
         var shadow = 1.0;

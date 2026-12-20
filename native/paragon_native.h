@@ -292,6 +292,79 @@ extern "C"
     int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity);    // width * height * 4
     size_t dl_video_audio(const dl_video *video, float *out, size_t capacity); // samples; the count alone for null
 
+    // -- AMD FidelityFX FSR 3.1.4 Upscaler (native/fsr3.cpp, Vulkan backend).
+    typedef struct dl_fsr3 dl_fsr3;
+
+    typedef enum dl_fsr3_quality_mode
+    {
+        DL_FSR3_QUALITY_NATIVE_AA = 0,         // 1.0x per axis (100% native res temporal AA)
+        DL_FSR3_QUALITY_QUALITY = 1,           // 1.5x per axis (~67%)
+        DL_FSR3_QUALITY_BALANCED = 2,          // 1.7x per axis (~59%)
+        DL_FSR3_QUALITY_PERFORMANCE = 3,       // 2.0x per axis (50%)
+        DL_FSR3_QUALITY_ULTRA_PERFORMANCE = 4, // 3.0x per axis (33%)
+    } dl_fsr3_quality_mode;
+
+    typedef struct dl_fsr3_create_desc
+    {
+        uint64_t vk_device;              // VkDevice handle
+        uint64_t vk_physical_device;     // VkPhysicalDevice handle
+        void *vk_get_device_proc_addr;   // PFN_vkGetDeviceProcAddr (nullable -> loader default)
+        uint32_t max_render_width;
+        uint32_t max_render_height;
+        uint32_t max_upscale_width;
+        uint32_t max_upscale_height;
+        int32_t enable_hdr;
+        int32_t depth_inverted;
+        int32_t depth_infinite;
+        int32_t auto_exposure;
+    } dl_fsr3_create_desc;
+
+    typedef struct dl_fsr3_image_desc
+    {
+        uint64_t vk_image;  // VkImage handle
+        uint32_t vk_format; // VkFormat enum value
+        uint32_t width;
+        uint32_t height;
+        uint32_t mip_levels;
+        int32_t is_depth; // non-zero for depth images (transitions DEPTH_STENCIL_READ_ONLY <-> SHADER_READ_ONLY)
+        int32_t is_uav;   // non-zero for storage output images (GENERAL / UNORDERED_ACCESS)
+    } dl_fsr3_image_desc;
+
+    typedef struct dl_fsr3_dispatch_desc
+    {
+        uint64_t vk_command_buffer; // VkCommandBuffer handle (actively recording)
+        dl_fsr3_image_desc color;
+        dl_fsr3_image_desc depth;
+        dl_fsr3_image_desc motion_vectors;
+        dl_fsr3_image_desc output;
+        uint32_t render_width;
+        uint32_t render_height;
+        uint32_t upscale_width;
+        uint32_t upscale_height;
+        float jitter_x;
+        float jitter_y;
+        float motion_vector_scale_x;
+        float motion_vector_scale_y;
+        float frame_time_delta_ms;
+        float camera_near;
+        float camera_far;
+        float camera_fov_y_radians;
+        float pre_exposure;
+        int32_t enable_sharpening;
+        float sharpness; // 0.0..=1.0
+        int32_t reset;
+    } dl_fsr3_dispatch_desc;
+
+    int dl_fsr3_is_compiled(void);
+    const char *dl_fsr3_last_error(void);
+    void dl_fsr3_get_render_resolution(uint32_t display_width, uint32_t display_height, uint32_t quality_mode,
+                                       uint32_t *out_render_width, uint32_t *out_render_height);
+    int32_t dl_fsr3_get_jitter_phase_count(int32_t render_width, int32_t display_width);
+    void dl_fsr3_get_jitter_offset(int32_t index, int32_t phase_count, float *out_x, float *out_y);
+    dl_fsr3 *dl_fsr3_create(const dl_fsr3_create_desc *desc);
+    void dl_fsr3_destroy(dl_fsr3 *ctx);
+    int dl_fsr3_dispatch(dl_fsr3 *ctx, const dl_fsr3_dispatch_desc *desc);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

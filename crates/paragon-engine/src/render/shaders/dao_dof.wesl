@@ -113,12 +113,20 @@ fn compose_far_coc(
     }
 }
 
+fn dof_depth_scale() -> vec2<f32> {
+    let sx = value(20u);
+    let sy = value(21u);
+    return select(vec2<f32>(1.0), vec2<f32>(sx, sy), sx > 0.0 && sy > 0.0);
+}
+
 // CreateDownsampledCoC (fNearFade, fFocusDistance, fFocalRadius, fFocalPlane, CameraNear, fFarFade).
 @fragment
 fn dof_downsample(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let full_size = vec2<i32>(textureDimensions(depth));
     let src_size = vec2<i32>(textureDimensions(first));
-    let center = vec2<i32>(round(in.uv * vec2<f32>(full_size)));
+    let depth_scale = dof_depth_scale();
+    let depth_limit = max(vec2<i32>(round(vec2<f32>(full_size) * depth_scale)), vec2<i32>(1));
+    let center = vec2<i32>(round(in.uv * vec2<f32>(src_size)));
     let near_edge = value(1u) - value(2u);
     let far_edge = value(1u) + value(2u);
     let near_scale = 1.0 / max(value(0u), 0.001);
@@ -135,8 +143,8 @@ fn dof_downsample(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var far_coc_num = 0.0;
     let offsets = array<vec2<i32>, 4>(vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(-1, 0), vec2<i32>(0, 0));
     for (var k = 0; k < 4; k++) {
-        let dpx = clamp(center + offsets[k], vec2<i32>(0), full_size - vec2<i32>(1));
-        let cpx = clamp(dpx, vec2<i32>(0), src_size - vec2<i32>(1));
+        let cpx = clamp(center + offsets[k], vec2<i32>(0), src_size - vec2<i32>(1));
+        let dpx = clamp(vec2<i32>(floor((vec2<f32>(cpx) + 0.5) * depth_scale)), vec2<i32>(0), depth_limit - vec2<i32>(1));
         let rgb = textureLoad(first, cpx, 0).rgb;
         let coc = downsample_pixel_coc(dpx, near_edge, near_scale, far_edge, far_scale, cam_near, focal_plane);
         unweighted_rgb += rgb;
@@ -317,7 +325,9 @@ fn dof_small(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn dof_compose(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dsize = vec2<i32>(textureDimensions(depth));
-    let dpx = clamp(vec2<i32>(floor(in.uv * vec2<f32>(dsize))), vec2<i32>(0), dsize - vec2<i32>(1));
+    let depth_scale = dof_depth_scale();
+    let depth_limit = max(vec2<i32>(round(vec2<f32>(dsize) * depth_scale)), vec2<i32>(1));
+    let dpx = clamp(vec2<i32>(floor(in.uv * vec2<f32>(depth_limit))), vec2<i32>(0), depth_limit - vec2<i32>(1));
     let far_edge = value(1u) + value(2u);
     let far_scale = 1.0 / max(value(0u), 0.001);
     let far = compose_far_coc(dpx, far_edge, far_scale, value(6u), value(3u));

@@ -1,7 +1,7 @@
 //! Uniform packing is independent of render-pass dispatch.
 
-use super::{FramePipelines, FramePlan, FrameTargets, SEMANTICS, SLOTS};
-use bevy::prelude::Vec4;
+use super::{Family, FramePipelines, FramePlan, FrameTargets, SEMANTICS, SLOTS};
+use bevy::prelude::{Vec2, Vec4};
 use bevy::render::render_resource::{Extent3d, ShaderType};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use paragon_core::rendering::frame_effects::PlannedDraw;
@@ -65,12 +65,17 @@ impl PassValues {
         at: usize,
         draw: &PlannedDraw,
         main: Extent3d,
+        depth_scale: Vec2,
         grade: Vec4,
         size_of: impl Fn(&Arc<str>) -> (u32, u32),
     ) -> Self {
         let mut packed = Self::pack(draw, main, grade, size_of);
         if SEMANTICS[draw.semantic].entry == "dof_downsample" {
             packed.v[1].y = dof_far_fade_after(steps, at);
+        }
+        if SEMANTICS[draw.semantic].family == Family::Dof {
+            packed.v[5].x = depth_scale.x;
+            packed.v[5].y = depth_scale.y;
         }
         packed
     }
@@ -98,6 +103,7 @@ impl FramePipelines {
         plan: &FramePlan,
         targets: &FrameTargets,
         main: Extent3d,
+        depth_scale: Vec2,
         device: &RenderDevice,
         queue: &RenderQueue,
         peak: f32,
@@ -119,7 +125,15 @@ impl FramePipelines {
             match step {
                 PlannedStep::Draw(draw) => {
                     has_draws = true;
-                    packed_values.push(Some(PassValues::pack_step(&plan.steps, at, draw, main, grade, size_of)));
+                    packed_values.push(Some(PassValues::pack_step(
+                        &plan.steps,
+                        at,
+                        draw,
+                        main,
+                        depth_scale,
+                        grade,
+                        size_of,
+                    )));
                 }
                 PlannedStep::Copy { .. } => packed_values.push(None),
             }
@@ -250,21 +264,47 @@ mod tests {
                 .to_vec(),
         );
         let steps = vec![PlannedStep::Draw(down_draw.clone()), PlannedStep::Draw(compose_draw)];
-        let packed = PassValues::pack_step(&steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        let packed = PassValues::pack_step(
+            &steps,
+            0,
+            &down_draw,
+            Extent3d::default(),
+            Vec2::new(0.6667, 0.6667),
+            Vec4::ONE,
+            |_| (0, 0),
+        );
         assert_eq!(packed.v[1].x, 0.1);
         assert_eq!(packed.v[1].y, 20.0);
+        assert_eq!(packed.v[5].x, 0.6667);
+        assert_eq!(packed.v[5].y, 0.6667);
 
         // Zero far fade clamps to MIN_DOF_FADE to match dof_compose.
         let zero_steps = vec![
             PlannedStep::Draw(down_draw.clone()),
             PlannedStep::Draw(draw(compose, vec![PlannedValue::Literal(0.0)])),
         ];
-        let zero_packed = PassValues::pack_step(&zero_steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        let zero_packed = PassValues::pack_step(
+            &zero_steps,
+            0,
+            &down_draw,
+            Extent3d::default(),
+            Vec2::ONE,
+            Vec4::ONE,
+            |_| (0, 0),
+        );
         assert_eq!(zero_packed.v[1].y, MIN_DOF_FADE);
 
         // Standalone downsample without a following compose falls back to 1.0.
         let lone_steps = vec![PlannedStep::Draw(down_draw.clone())];
-        let lone_packed = PassValues::pack_step(&lone_steps, 0, &down_draw, Extent3d::default(), Vec4::ONE, |_| (0, 0));
+        let lone_packed = PassValues::pack_step(
+            &lone_steps,
+            0,
+            &down_draw,
+            Extent3d::default(),
+            Vec2::ONE,
+            Vec4::ONE,
+            |_| (0, 0),
+        );
         assert_eq!(lone_packed.v[1].y, 1.0);
     }
 }

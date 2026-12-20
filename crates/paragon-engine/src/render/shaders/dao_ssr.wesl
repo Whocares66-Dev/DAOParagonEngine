@@ -99,7 +99,7 @@ fn water_ssr_reflection(
         if (proj.z < 0.5) {
             break;
         }
-        let px = clamp(view.viewport.xy + proj.xy * view.viewport.zw, vec2<f32>(0.0), max_px);
+        let px = clamp(view.main_pass_viewport.xy + proj.xy * view.main_pass_viewport.zw, vec2<f32>(0.0), max_px);
         let raw_depth = prepass_utils::prepass_depth(vec4<f32>(px, 0.0, 0.0), 0u);
         if (raw_depth > 1e-6) {
             let scene_z = depth_ndc_to_view_z(raw_depth);
@@ -121,7 +121,7 @@ fn water_ssr_reflection(
                         hi = mid;
                         continue;
                     }
-                    let mid_px = clamp(view.viewport.xy + mid_proj.xy * view.viewport.zw, vec2<f32>(0.0), max_px);
+                    let mid_px = clamp(view.main_pass_viewport.xy + mid_proj.xy * view.main_pass_viewport.zw, vec2<f32>(0.0), max_px);
                     let mid_raw = prepass_utils::prepass_depth(vec4<f32>(mid_px, 0.0, 0.0), 0u);
                     if (mid_raw > 1e-6 && (depth_ndc_to_view_z(mid_raw) - mid_vs.z) > 0.0) {
                         hi = mid;
@@ -151,7 +151,7 @@ fn water_ssr_reflection(
         return vec4<f32>(0.0);
     }
 
-    let scene_uv = (view.viewport.xy + hit_uv * view.viewport.zw) / vec2<f32>(tex_dims);
+    let scene_uv = (view.main_pass_viewport.xy + hit_uv * view.main_pass_viewport.zw) / vec2<f32>(tex_dims);
     let color = max(textureSampleLevel(scene_tex, scene_sampler, scene_uv, 0.0).rgb, vec3<f32>(0.0));
     return vec4<f32>(color, confidence);
 }
@@ -216,9 +216,9 @@ fn water_refraction_and_shore(
     );
     // A bilinear tap on the viewport boundary would include the adjoining bar.
     let inset = vec2<f32>(0.5);
-    let refr_px = view.viewport.xy + clamp(
-        frag_pos.xy - view.viewport.xy + uv_offset * view.viewport.zw,
-        inset, view.viewport.zw - inset,
+    let refr_px = view.main_pass_viewport.xy + clamp(
+        frag_pos.xy - view.main_pass_viewport.xy + uv_offset * view.main_pass_viewport.zw,
+        inset, view.main_pass_viewport.zw - inset,
     );
     let refr_uv = refr_px / dims_f;
     let refr_raw = prepass_utils::prepass_depth(vec4<f32>(refr_px, 0.0, 0.0), 0u);

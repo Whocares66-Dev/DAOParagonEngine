@@ -218,8 +218,9 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
     let mut schedule = Core3d::base_schedule();
     schedule.add_systems((
         crate::render::gtao::gtao_pass
-            .before(bevy::post_process::bloom::bloom)
-            .in_set(Core3dSystems::PostProcess),
+            .before(crate::render::fsr3::fsr3_upscale)
+            .in_set(Core3dSystems::EarlyPostProcess),
+        crate::render::fsr3::fsr3_upscale.in_set(Core3dSystems::EarlyPostProcess),
         frame_effect_systems(),
         bevy::post_process::bloom::bloom
             .before(tonemapping)
@@ -238,6 +239,7 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
     let key_of = |set| *schedule.graph().systems_in_set(set).unwrap().iter().next().unwrap();
     let index = |key| schedule.systems().unwrap().position(|(k, _)| k == key).unwrap();
     let gtao = index(key_of(crate::render::gtao::gtao_pass.into_system_set().intern()));
+    let fsr3 = index(key_of(crate::render::fsr3::fsr3_upscale.into_system_set().intern()));
     let bloom = index(key_of(bevy::post_process::bloom::bloom.into_system_set().intern()));
     let scene = index(key_of(frame_effects.into_system_set().intern()));
     let tone = index(key_of(tonemapping.into_system_set().intern()));
@@ -248,7 +250,7 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
             .intern(),
     ));
     let ui = index(key_of(bevy::ui_render::ui_pass.into_system_set().intern()));
-    assert!(gtao < bloom && bloom < scene && scene < tone && tone < smaa && smaa < cas && cas < ui);
+    assert!(gtao < fsr3 && fsr3 < bloom && bloom < scene && scene < tone && tone < smaa && smaa < cas && cas < ui);
 }
 
 #[test]

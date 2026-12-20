@@ -279,8 +279,8 @@ impl Plugin for GtaoPlugin {
             .add_systems(
                 Core3d,
                 gtao_pass
-                    .before(bevy::post_process::bloom::bloom)
-                    .in_set(Core3dSystems::PostProcess),
+                    .before(crate::render::fsr3::fsr3_upscale)
+                    .in_set(Core3dSystems::EarlyPostProcess),
             );
     }
 }
@@ -637,17 +637,27 @@ fn prepare_gtao_resources(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<GtaoScratch>,
-    views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
+    views: Query<
+        (
+            &ViewTarget,
+            &ExtractedView,
+            Option<&bevy::camera::MainPassResolutionOverride>,
+        ),
+        With<GameFrameEffects>,
+    >,
 ) {
     let Some(quality) = enhancements.as_ref().and_then(|e| gtao_quality(e.ao)) else {
         scratch.release_all();
         return;
     };
-    let Some((target, view)) = views.iter().next() else {
+    let Some((target, view, resolution_override)) = views.iter().next() else {
         scratch.release_all();
         return;
     };
     let size = target.main_texture().size();
+    let effective_viewport = resolution_override.map_or(view.viewport, |r| {
+        UVec4::new(view.viewport.x, view.viewport.y, r.0.x, r.0.y)
+    });
     let scratch_size = crate::render::post_scratch_extent(size);
     let reallocated = scratch.targets.sync(Some(scratch_size), |extent, label| {
         create_scratch_target(&device, extent, label)
@@ -667,7 +677,7 @@ fn prepare_gtao_resources(
         level_fog,
         quality,
         size,
-        view.viewport,
+        effective_viewport,
     ));
     scratch.uniform.write_buffer(&device, &queue);
 }

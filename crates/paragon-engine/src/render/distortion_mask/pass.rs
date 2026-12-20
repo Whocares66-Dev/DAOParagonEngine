@@ -2,6 +2,7 @@
 
 use super::{MASK_CLEAR, ViewMask};
 use crate::render::render_path::PathCamera;
+use bevy::camera::{MainPassResolutionOverride, Viewport};
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::mesh::allocator::MeshAllocator;
@@ -21,7 +22,16 @@ pub(super) fn truncated(clear: [f32; 4]) -> [f32; 4] {
 }
 /// StaticGeomEnd to DistortionMaskEnd: the mask cleared and drawn, then the composite over the frame.
 pub(crate) fn distortion_mask(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera, &ViewMask), With<PathCamera>>,
+    view: ViewQuery<
+        (
+            &ViewTarget,
+            &ViewDepthStencilTexture,
+            &ExtractedCamera,
+            &ViewMask,
+            Option<&MainPassResolutionOverride>,
+        ),
+        With<PathCamera>,
+    >,
     views: Res<crate::render::draw_order::composite::Views>,
     meshes: Res<RenderAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
@@ -29,7 +39,7 @@ pub(crate) fn distortion_mask(
     mut ctx: RenderContext,
 ) {
     let entity = view.entity();
-    let (target, depth, camera, slot) = view.into_inner();
+    let (target, depth, camera, slot, resolution_override) = view.into_inner();
     let Some(mask) = &slot.0 else { return };
     if mask.draws.is_empty() {
         return;
@@ -78,8 +88,8 @@ pub(crate) fn distortion_mask(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if let Some(viewport) = camera.viewport.as_ref() {
-            pass.set_camera_viewport(viewport);
+        if let Some(viewport) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override) {
+            pass.set_camera_viewport(&viewport);
         }
         for draw in &mask.draws {
             let Some(pipeline) = cache.get_render_pipeline(draw.pipeline) else {

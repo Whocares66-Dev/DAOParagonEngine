@@ -270,13 +270,22 @@ fn finish_downsample(coord: vec2<u32>, dpxs: array<vec2<i32>, 4>, cocs: array<ve
     textureStore(destination, vec2<i32>(coord), vec4<f32>(out_rgb, pack_coc(signed_coc)));
 }
 
+fn dof_depth_scale() -> vec2<f32> {
+    let sx = value(20u);
+    let sy = value(21u);
+    return select(vec2<f32>(1.0), vec2<f32>(sx, sy), sx > 0.0 && sy > 0.0);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= textureDimensions(destination)) {
         return;
     }
     let full_size = vec2<i32>(textureDimensions(depth));
-    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(full_size)));
+    let src_size = vec2<i32>(textureDimensions(source));
+    let depth_scale = dof_depth_scale();
+    let depth_limit = max(vec2<i32>(round(vec2<f32>(full_size) * depth_scale)), vec2<i32>(1));
+    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(src_size)));
     let near_edge = value(1u) - value(2u);
     let far_edge = value(1u) + value(2u);
     let near_scale = 1.0 / max(value(0u), 0.001);
@@ -285,11 +294,12 @@ fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
     let cam_near = value(4u);
     let samples = textureNumSamples(depth);
     let offsets = array<vec2<i32>, 4>(vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(-1, 0), vec2<i32>(0, 0));
-    var dpxs: array<vec2<i32>, 4>;
+    var cpxs: array<vec2<i32>, 4>;
     var cocs: array<vec2<f32>, 4>;
     for (var k = 0; k < 4; k++) {
-        let dpx = clamp(center + offsets[k], vec2<i32>(0), full_size - vec2<i32>(1));
-        dpxs[k] = dpx;
+        let cpx = clamp(center + offsets[k], vec2<i32>(0), src_size - vec2<i32>(1));
+        let dpx = clamp(vec2<i32>(floor((vec2<f32>(cpx) + 0.5) * depth_scale)), vec2<i32>(0), depth_limit - vec2<i32>(1));
+        cpxs[k] = cpx;
         var tap_near = 0.0;
         var tap_far_min = 1.0;
         for (var s = 0u; s < samples; s++) {
@@ -299,7 +309,7 @@ fn dof_downsample(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         cocs[k] = vec2<f32>(tap_near, tap_far_min);
     }
-    finish_downsample(id.xy, dpxs, cocs);
+    finish_downsample(id.xy, cpxs, cocs);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -308,7 +318,10 @@ fn dof_downsample_single(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let full_size = vec2<i32>(textureDimensions(depth_single));
-    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(full_size)));
+    let src_size = vec2<i32>(textureDimensions(source));
+    let depth_scale = dof_depth_scale();
+    let depth_limit = max(vec2<i32>(round(vec2<f32>(full_size) * depth_scale)), vec2<i32>(1));
+    let center = vec2<i32>(round(uv_at(id.xy) * vec2<f32>(src_size)));
     let near_edge = value(1u) - value(2u);
     let far_edge = value(1u) + value(2u);
     let near_scale = 1.0 / max(value(0u), 0.001);
@@ -316,18 +329,19 @@ fn dof_downsample_single(@builtin(global_invocation_id) id: vec3<u32>) {
     let focal_plane = value(3u);
     let cam_near = value(4u);
     let offsets = array<vec2<i32>, 4>(vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(-1, 0), vec2<i32>(0, 0));
-    var dpxs: array<vec2<i32>, 4>;
+    var cpxs: array<vec2<i32>, 4>;
     var cocs: array<vec2<f32>, 4>;
     for (var k = 0; k < 4; k++) {
-        let dpx = clamp(center + offsets[k], vec2<i32>(0), full_size - vec2<i32>(1));
-        dpxs[k] = dpx;
+        let cpx = clamp(center + offsets[k], vec2<i32>(0), src_size - vec2<i32>(1));
+        let dpx = clamp(vec2<i32>(floor((vec2<f32>(cpx) + 0.5) * depth_scale)), vec2<i32>(0), depth_limit - vec2<i32>(1));
+        cpxs[k] = cpx;
         let d = distance_from_depth(textureLoad(depth_single, dpx, 0), cam_near, focal_plane);
         cocs[k] = vec2<f32>(
             saturate((near_edge - d) * near_scale),
             saturate((d - far_edge) * far_scale),
         );
     }
-    finish_downsample(id.xy, dpxs, cocs);
+    finish_downsample(id.xy, cpxs, cocs);
 }
 
 @compute @workgroup_size(8, 8, 1)

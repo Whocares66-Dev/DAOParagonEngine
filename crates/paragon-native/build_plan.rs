@@ -14,6 +14,7 @@ pub(crate) const TOOLCHAIN_ENV_VARS: &[&str] = &[
     "CMAKE_TOOLCHAIN_FILE",
     "MACOSX_DEPLOYMENT_TARGET",
     "SDKROOT",
+    "VULKAN_SDK",
 ];
 
 pub(crate) fn fnv(h: u32, bytes: &[u8]) -> u32 {
@@ -123,12 +124,14 @@ pub(crate) fn native_config_stamp(
     target: &TargetInfo,
     physx: &Path,
     ffmpeg: Option<&Path>,
+    fsr3: Option<&Path>,
     configure: &[String],
     toolchain: &str,
 ) -> String {
     let ffmpeg_line = ffmpeg.map_or_else(String::new, |p| format!("\nffmpeg={}", p.display()));
+    let fsr3_line = fsr3.map_or_else(String::new, |p| format!("\nfsr3={}", p.display()));
     format!(
-        "paragon_native\ntarget={}\nphysx={}{ffmpeg_line}\nflags={}\ntoolchain:\n{toolchain}",
+        "paragon_native\ntarget={}\nphysx={}{ffmpeg_line}{fsr3_line}\nflags={}\ntoolchain:\n{toolchain}",
         target.triple,
         physx.display(),
         configure.join(" "),

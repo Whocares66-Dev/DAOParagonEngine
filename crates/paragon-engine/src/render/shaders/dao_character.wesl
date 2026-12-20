@@ -244,24 +244,25 @@ fn load_character_light(idx: u32) -> CharacterLightData {
 }
 
 fn sample_decal(uv: vec2<f32>) -> vec4<f32> {
-    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv); }
-    @else { return textureSample(decal_texture, decal_sampler, uv); }
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, view.mip_bias); }
+    @else { return textureSampleBias(decal_texture, decal_sampler, uv, view.mip_bias); }
 }
 fn sample_decal_bias(uv: vec2<f32>, bias: f32) -> vec4<f32> {
-    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, bias); }
-    @else { return textureSampleBias(decal_texture, decal_sampler, uv, bias); }
+    let total_bias = bias + view.mip_bias;
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, total_bias); }
+    @else { return textureSampleBias(decal_texture, decal_sampler, uv, total_bias); }
 }
 fn sample_tint(uv: vec2<f32>) -> vec4<f32> {
-    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.tint_texture], bindless_samplers_filtering[b.tint_sampler], uv); }
-    @else { return textureSample(tint_texture, tint_sampler, uv); }
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.tint_texture], bindless_samplers_filtering[b.tint_sampler], uv, view.mip_bias); }
+    @else { return textureSampleBias(tint_texture, tint_sampler, uv, view.mip_bias); }
 }
 fn sample_normal(uv: vec2<f32>) -> vec4<f32> {
-    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv); }
-    @else { return textureSample(normal_texture, normal_sampler, uv); }
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv, view.mip_bias); }
+    @else { return textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias); }
 }
 fn sample_specular(uv: vec2<f32>) -> vec4<f32> {
-    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv); }
-    @else { return textureSample(specular_texture, specular_sampler, uv); }
+    @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleBias(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv, view.mip_bias); }
+    @else { return textureSampleBias(specular_texture, specular_sampler, uv, view.mip_bias); }
 }
 fn sample_noise(uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) { let b = material_indices[g_slot]; return textureSample(bindless_textures_2d[b.noise_texture], bindless_samplers_filtering[b.noise_sampler], uv); }

@@ -147,6 +147,7 @@ Title and comment edits go into a `.paragon.json` file beside each JPEG. Confirm
 - **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 C++20 compiler builds `native/` (Paragon's statically linked shim for CPU-only NVIDIA PhysX 5.9.1 and Bink-only FFmpeg 7.1.2 — no DAOLib or DirectXTex dependency); its *C++ CMake tools for Windows* component supplies the CMake and Ninja that `crates/paragon-native/build.rs` invokes (`-GNinja`); its Windows SDK `rc.exe` embeds the application icon into `paragon.exe`; and its x86 compiler builds `tools/spt_bake` (without the x86 compiler the build still succeeds, and only trees already baked into `<game>/paragon/speedtree` are drawn).
 - **Rust** through [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first cargo call.
 - **vcpkg**: a standalone clone at `C:\vcpkg` is used where there is one, else the one `VCPKG_ROOT` names; `PARAGON_VCPKG_ROOT` names another. The first build has it compile a Bink-only FFmpeg from the overlay port `native/vcpkg-ports/ffmpeg`; nothing is installed by hand.
+- **Vulkan SDK**, optional: required to compile **AMD FidelityFX Super Resolution 3.1 (FSR 3.1)** temporal AA and upscaling (`native/fsr3.cmake`, auto-detected via `VULKAN_SDK`). Without the Vulkan SDK the build still succeeds cleanly with FSR 3.1 omitted.
 - **sccache**, optional: `tools\build.ps1` uses it when it is on `PATH`.
 
 ### 2. Install the Game

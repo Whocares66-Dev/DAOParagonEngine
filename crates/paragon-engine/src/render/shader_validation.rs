@@ -671,12 +671,15 @@ impl LinkedShaderCache {
                 "embedded://bevy_render/view.wesl",
                 r#"struct View {
     clip_from_world: mat4x4<f32>,
+    unjittered_clip_from_world: mat4x4<f32>,
     clip_from_view: mat4x4<f32>,
     view_from_clip: mat4x4<f32>,
     world_from_view: mat4x4<f32>,
     view_from_world: mat4x4<f32>,
     world_position: vec3<f32>,
     viewport: vec4<f32>,
+    main_pass_viewport: vec4<f32>,
+    mip_bias: f32,
 };"#,
             ),
             (
@@ -718,6 +721,18 @@ import bevy_pbr::render::mesh_view_types::{ClusteredLights, Lights};
             ),
             ("embedded://bevy_pbr/render/forward_io.wesl", FORWARD_IO),
             (
+                "embedded://bevy_pbr/prepass/bindings.wesl",
+                r#"struct PreviousViewUniforms {
+    view_from_world: mat4x4<f32>,
+    clip_from_world: mat4x4<f32>,
+    unjittered_clip_from_world: mat4x4<f32>,
+    clip_from_view: mat4x4<f32>,
+    world_from_clip: mat4x4<f32>,
+    view_from_clip: mat4x4<f32>,
+};
+@group(0) @binding(2) var<uniform> previous_view_uniforms: PreviousViewUniforms;"#,
+            ),
+            (
                 "embedded://bevy_pbr/prepass/io.wesl",
                 r#"struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -726,11 +741,15 @@ import bevy_pbr::render::mesh_view_types::{ClusteredLights, Lights};
     @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
     @location(3) unclipped_depth: f32,
+    @if(MOTION_VECTOR_PREPASS)
+    @location(4) previous_world_position: vec4<f32>,
     @if(BINDLESS)
     @location(6) @interpolate(flat) instance_index: u32,
 };
 struct FragmentOutput {
     @location(0) normal: vec4<f32>,
+    @if(MOTION_VECTOR_PREPASS)
+    @location(1) motion_vector: vec2<f32>,
     @builtin(frag_depth) frag_depth: f32,
 };"#,
             ),
@@ -766,6 +785,7 @@ fn depth_ndc_to_view_z(ndc_depth: f32) -> f32 {
                 "embedded://bevy_pbr/render/mesh_functions.wesl",
                 r#"fn get_tag(instance: u32) -> u32 { return instance; }
 fn get_world_from_local(_instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
+fn get_previous_world_from_local(_instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
 fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: vec4<f32>) -> vec4<f32> {
     return world_from_local * vertex_position;
 }
@@ -1340,6 +1360,7 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                     if frag {
                         defs.push(ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), true));
                         defs.push(ShaderDefVal::Bool("NORMAL_PREPASS".into(), true));
+                        defs.push(ShaderDefVal::Bool("MOTION_VECTOR_PREPASS".into(), true));
                         defs.push(ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), true));
                     }
                     if leaf {
@@ -1711,7 +1732,7 @@ fn water_refraction_stays_inside_viewport() {
             const_assert abs(refr_px.x - {edge:?}) < 0.001;
         "
             )
-            .replace("view.viewport", "viewport"),
+            .replace("view.main_pass_viewport", "viewport"),
         );
     }
 }

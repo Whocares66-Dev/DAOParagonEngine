@@ -21,6 +21,7 @@
 //! - **Sharpening (CAS)**: AMD FidelityFX Contrast-Adaptive Sharpening (`ContrastAdaptiveSharpening`)
 //!   bringing out crisp texture detail after anti-aliasing and before Flash UI.
 
+use crate::render::fsr3::{Fsr3Mode, Fsr3Supported, Fsr3Upscaler};
 use crate::render::hdr_output::HdrOutputPreference;
 use crate::render::material::character::DaoCharacter;
 use crate::render::material::static_mesh::DaoStatic;
@@ -61,11 +62,14 @@ pub const KEY_SHARPENING: &str = "EnhancedSharpening";
 pub const KEY_HDR_OUTPUT: &str = "HdrOutput";
 /// Option key for Paragon's real-time dynamic directional and practical point-light shadows.
 pub const KEY_REALTIME_SHADOWS: &str = "RealtimeShadows";
+/// Option key for AMD FidelityFX Super Resolution 3.1 temporal upscaling and Native AA.
+pub const KEY_FSR3: &str = "Fsr3Upscaling";
 
 const LOD_DISTANCE_LABELS: &[&str] = &["1x", "2x", "4x", "8x", "Max"];
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
 const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
+const FSR3_LABELS: &[&str] = &["Off", "Native AA", "Quality", "Balanced", "Performance"];
 
 /// Unified distance-based level-of-detail multiplier for SpeedTree foliage, creatures, and exterior
 /// chunk-tile static models.
@@ -304,6 +308,15 @@ impl SharpeningMode {
             }),
         }
     }
+
+    /// Matching sharpness for FSR 3.1's built-in RCAS pass (`0.0..=1.0`), or `None` when disabled.
+    pub fn fsr3_sharpness(self) -> Option<f32> {
+        match self {
+            Self::Off => None,
+            Self::Subtle => Some(0.35),
+            Self::Crisp => Some(0.75),
+        }
+    }
 }
 
 /// Volumetric sunlight shafts (screen-space crepuscular rays) intensity preset.
@@ -439,6 +452,7 @@ pub struct GraphicsEnhancements {
     pub smaa: bool,
     pub sharpening: SharpeningMode,
     pub sun_shafts: SunShaftsMode,
+    pub fsr3: Fsr3Mode,
 }
 
 impl Default for GraphicsEnhancements {
@@ -454,6 +468,7 @@ impl Default for GraphicsEnhancements {
             smaa: true,
             sharpening: SharpeningMode::default(),
             sun_shafts: SunShaftsMode::default(),
+            fsr3: Fsr3Mode::default(),
         }
     }
 }
@@ -479,6 +494,7 @@ pub(crate) struct EnvOverrides {
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
     sun_shafts: Option<SunShaftsMode>,
+    fsr3: Option<Fsr3Mode>,
 }
 
 impl EnvOverrides {
@@ -499,6 +515,7 @@ impl EnvOverrides {
                 .as_deref()
                 .and_then(SharpeningMode::parse_env),
             sun_shafts: text("PARAGON_SUN_SHAFTS").as_deref().and_then(SunShaftsMode::parse_env),
+            fsr3: text("PARAGON_FSR").as_deref().and_then(Fsr3Mode::parse_env),
         }
     }
 
@@ -533,6 +550,9 @@ impl EnvOverrides {
         if let Some(sun_shafts) = self.sun_shafts {
             target.sun_shafts = sun_shafts;
         }
+        if let Some(fsr3) = self.fsr3 {
+            target.fsr3 = fsr3;
+        }
     }
 }
 
@@ -550,7 +570,7 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, fsr3={:?}",
             initial.lod_distance,
             initial.ao,
             initial.anisotropy,
@@ -560,6 +580,7 @@ impl Plugin for GraphicsEnhancementsPlugin {
             initial.smaa,
             initial.sharpening,
             initial.sun_shafts,
+            initial.fsr3,
         );
         app.register_type::<LodDistanceMode>()
             .register_type::<AoMode>()
@@ -576,6 +597,7 @@ impl Plugin for GraphicsEnhancementsPlugin {
                 Update,
                 (
                     sync_graphics_options.after(crate::mods::native_options::load_and_persist_mod_options),
+                    sync_bevy_fsr3,
                     sync_bevy_bloom,
                     sync_bevy_smaa,
                     sync_bevy_cas,
@@ -606,60 +628,70 @@ pub(crate) fn register_graphics_options(
     let Some(mut registry) = registry else {
         return;
     };
+    let mut entries = vec![
+        ModOptionEntry::toggle(
+            KEY_HDR_OUTPUT,
+            "HDR",
+            "Use HDR when the current display supports it.",
+            // Environment overrides affect rendering only, never the saved preference.
+            HdrOutputPreference::default().is_enabled(),
+        ),
+        ModOptionEntry::toggle(
+            KEY_REALTIME_SHADOWS,
+            "Real-time shadows",
+            "Dynamic sun and point-light shadows across terrain, foliage, and buildings.",
+            enhancements.realtime_shadows,
+        ),
+        ModOptionEntry::toggle(
+            KEY_SMAA,
+            "SMAA anti-aliasing",
+            "Smooths jagged edges on foliage and geometry.",
+            enhancements.smaa,
+        ),
+        ModOptionEntry::choice(
+            KEY_LOD_DISTANCE,
+            "LOD distance",
+            "Draw distance for full-detail models and trees.",
+            LOD_DISTANCE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+            enhancements.lod_distance.to_choice(),
+        ),
+        ModOptionEntry::choice(
+            KEY_AO,
+            "Ambient occlusion",
+            "Contact shadows in corners and crevices.",
+            AO_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+            enhancements.ao.to_choice(),
+        ),
+        ModOptionEntry::choice(
+            KEY_BLOOM,
+            "Bloom",
+            "Glow around bright lights and effects.",
+            BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+            enhancements.bloom.to_choice(),
+        ),
+        ModOptionEntry::choice(
+            KEY_SHARPENING,
+            "Sharpening",
+            "Contrast-adaptive sharpening (CAS) for crisper texture detail.",
+            SHARPENING_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+            enhancements.sharpening.to_choice(),
+        ),
+    ];
+    if paragon_native::fsr3_is_compiled() {
+        entries.push(ModOptionEntry::choice(
+            KEY_FSR3,
+            "FSR 3.1",
+            "AMD FidelityFX Super Resolution 3.1 temporal anti-aliasing and upscaling.\nOverrides anti-aliasing and sharpening options.",
+            FSR3_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+            enhancements.fsr3.to_choice().min(FSR3_LABELS.len() - 1),
+        ));
+    }
     registry.register_section(ModOptionSection {
         mod_id: GRAPHICS_MOD_ID.to_owned(),
         title: "Graphics".to_owned(),
         tab: ModOptionsTab::Paragon,
         column: Some(ModOptionsColumn::Right),
-        entries: vec![
-            ModOptionEntry::toggle(
-                KEY_HDR_OUTPUT,
-                "HDR",
-                "Use HDR when the current display supports it.",
-                // Environment overrides affect rendering only, never the saved preference.
-                HdrOutputPreference::default().is_enabled(),
-            ),
-            ModOptionEntry::toggle(
-                KEY_REALTIME_SHADOWS,
-                "Real-time shadows",
-                "Dynamic sun and point-light shadows across terrain, foliage, and buildings.",
-                enhancements.realtime_shadows,
-            ),
-            ModOptionEntry::toggle(
-                KEY_SMAA,
-                "SMAA anti-aliasing",
-                "Smooths jagged edges on foliage and geometry.",
-                enhancements.smaa,
-            ),
-            ModOptionEntry::choice(
-                KEY_LOD_DISTANCE,
-                "LOD distance",
-                "Draw distance for full-detail models and trees.",
-                LOD_DISTANCE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.lod_distance.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_AO,
-                "Ambient occlusion",
-                "Contact shadows in corners and crevices.",
-                AO_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.ao.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_BLOOM,
-                "Bloom",
-                "Glow around bright lights and effects.",
-                BLOOM_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.bloom.to_choice(),
-            ),
-            ModOptionEntry::choice(
-                KEY_SHARPENING,
-                "Sharpening",
-                "Contrast-adaptive sharpening (CAS) for crisper texture detail.",
-                SHARPENING_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.sharpening.to_choice(),
-            ),
-        ],
+        entries,
     });
 }
 
@@ -699,6 +731,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS) {
         next.realtime_shadows = enabled;
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_FSR3) {
+        next.fsr3 = Fsr3Mode::from_choice(choice);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -839,14 +874,88 @@ fn sync_bevy_bloom(
     }
 }
 
+fn fsr3_active_for(enhancements: &GraphicsEnhancements, supported: Option<&Fsr3Supported>) -> bool {
+    enhancements.fsr3.is_active() && supported.is_some_and(|s| s.is_supported())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_bevy_fsr3(
+    mut commands: Commands,
+    enhancements: Res<GraphicsEnhancements>,
+    supported: Option<Res<Fsr3Supported>>,
+    settings: Option<Res<crate::settings::Settings>>,
+    msaa: crate::render::render_path::GameMsaa,
+    cameras: Query<(Entity, Has<Fsr3Upscaler>), With<PathCamera>>,
+    added: Query<Entity, Added<PathCamera>>,
+    mut last_state: Local<Option<(Fsr3Mode, SharpeningMode, bool)>>,
+) {
+    let is_supported = supported.as_deref().is_some_and(|s| s.is_supported());
+    let state = (enhancements.fsr3, enhancements.sharpening, is_supported);
+    if *last_state == Some(state) && added.is_empty() {
+        return;
+    }
+    let was_active = last_state.is_some_and(|(m, _, sup)| m.is_active() && sup);
+    *last_state = Some(state);
+
+    let desired_quality = is_supported.then(|| enhancements.fsr3.native_quality()).flatten();
+    let sharpness = enhancements.sharpening.fsr3_sharpness();
+    let allow_occlusion = settings.as_ref().is_none_or(|s| !s.graphics.no_occlusion_culling);
+
+    for (entity, has_fsr3) in &cameras {
+        if let Some(mode) = desired_quality {
+            commands.entity(entity).insert((
+                Fsr3Upscaler {
+                    mode,
+                    sharpness,
+                    reset: !has_fsr3,
+                },
+                bevy::render::view::Msaa::Off,
+            ));
+            // Bevy 0.20's experimental Hi-Z occlusion culling sizes its depth pyramid to
+            // `view.viewport` rather than `MainPassResolutionOverride`, which can falsely cull
+            // meshes whenever FSR renders below 1.0x native resolution. Keep DepthPrepass active
+            // and suspend OcclusionCulling only while sub-native scaling is enabled.
+            if mode == paragon_native::Fsr3QualityMode::NativeAa {
+                if allow_occlusion {
+                    commands
+                        .entity(entity)
+                        .insert(bevy::render::occlusion_culling::OcclusionCulling);
+                }
+            } else {
+                commands
+                    .entity(entity)
+                    .remove::<bevy::render::occlusion_culling::OcclusionCulling>();
+            }
+        } else if has_fsr3 || was_active {
+            commands.entity(entity).remove::<(
+                Fsr3Upscaler,
+                bevy::core_pipeline::prepass::MotionVectorPrepass,
+                bevy::render::camera::TemporalJitter,
+                bevy::render::camera::MipBias,
+            )>();
+            let restored_msaa = msaa.select(&crate::ui::options::load_from(
+                settings.as_ref().and_then(|s| s.options_file.as_deref()),
+            ));
+            commands.entity(entity).insert(restored_msaa);
+            if allow_occlusion {
+                commands
+                    .entity(entity)
+                    .insert(bevy::render::occlusion_culling::OcclusionCulling);
+            }
+        }
+    }
+}
+
 fn sync_bevy_smaa(
     mut commands: Commands,
     enhancements: Res<GraphicsEnhancements>,
+    fsr3_supported: Option<Res<Fsr3Supported>>,
     cameras: Query<(Entity, Has<Smaa>), With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
     mut last_enabled: Local<Option<bool>>,
 ) {
-    let enabled = enhancements.smaa;
+    // FSR 3.1 replaces post-process SMAA with temporal anti-aliasing.
+    let enabled = enhancements.smaa && !fsr3_active_for(&enhancements, fsr3_supported.as_deref());
     if *last_enabled == Some(enabled) && added.is_empty() {
         return;
     }
@@ -865,11 +974,17 @@ fn sync_bevy_smaa(
 fn sync_bevy_cas(
     mut commands: Commands,
     enhancements: Res<GraphicsEnhancements>,
+    fsr3_supported: Option<Res<Fsr3Supported>>,
     cameras: Query<(Entity, Has<ContrastAdaptiveSharpening>), With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
     mut last_mode: Local<Option<SharpeningMode>>,
 ) {
-    let mode = enhancements.sharpening;
+    // When FSR 3.1 is active, sharpening runs via FSR's built-in RCAS pass instead of Bevy CAS.
+    let mode = if fsr3_active_for(&enhancements, fsr3_supported.as_deref()) {
+        SharpeningMode::Off
+    } else {
+        enhancements.sharpening
+    };
     if *last_mode == Some(mode) && added.is_empty() {
         return;
     }
@@ -1050,10 +1165,18 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .insert_resource(GraphicsEnhancements::default())
+            .insert_resource(Fsr3Supported(true))
             .add_systems(Startup, register_graphics_options)
             .add_systems(
                 Update,
-                (sync_graphics_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+                (
+                    sync_graphics_options,
+                    sync_bevy_fsr3,
+                    sync_bevy_bloom,
+                    sync_bevy_smaa,
+                    sync_bevy_cas,
+                )
+                    .chain(),
             );
 
         let cam = app.world_mut().spawn((Camera3d::default(), PathCamera)).id();
@@ -1069,11 +1192,15 @@ mod tests {
         assert_eq!(section.title, "Graphics");
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
-        assert_eq!(section.entries.len(), 7);
+        let expected_entries = if paragon_native::fsr3_is_compiled() { 8 } else { 7 };
+        assert_eq!(section.entries.len(), expected_entries);
         assert_eq!(section.entries[0].key, KEY_HDR_OUTPUT);
         assert_eq!(section.entries[1].key, KEY_REALTIME_SHADOWS);
         assert_eq!(section.entries[2].key, KEY_SMAA);
         assert_eq!(section.entries[6].key, KEY_SHARPENING);
+        if paragon_native::fsr3_is_compiled() {
+            assert_eq!(section.entries[7].key, KEY_FSR3);
+        }
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
@@ -1156,6 +1283,95 @@ mod tests {
         assert_eq!(
             *app.world().resource::<GraphicsEnhancements>(),
             GraphicsEnhancements::default()
+        );
+    }
+
+    #[test]
+    fn fsr3_replaces_msaa_smaa_and_cas_and_restores_when_disabled() {
+        let mut app = App::new();
+        app.insert_resource(GraphicsEnhancements::default())
+            .insert_resource(Fsr3Supported(true))
+            .add_systems(
+                Update,
+                (sync_bevy_fsr3, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+            );
+
+        let cam = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                PathCamera,
+                bevy::render::view::Msaa::Sample4,
+                bevy::render::occlusion_culling::OcclusionCulling,
+            ))
+            .id();
+        app.update();
+
+        assert!(!app.world().entity(cam).contains::<Fsr3Upscaler>());
+        assert!(app.world().entity(cam).contains::<Smaa>());
+        assert!(app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
+        assert!(
+            app.world()
+                .entity(cam)
+                .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
+        );
+        assert_eq!(
+            *app.world().entity(cam).get::<bevy::render::view::Msaa>().unwrap(),
+            bevy::render::view::Msaa::Sample4
+        );
+
+        // Enable FSR 3.1 Quality with Crisp sharpening: replaces MSAA, SMAA, Bevy CAS, and
+        // suspends Hi-Z OcclusionCulling while sub-native scaling is active.
+        {
+            let mut enh = app.world_mut().resource_mut::<GraphicsEnhancements>();
+            enh.fsr3 = Fsr3Mode::Quality;
+            enh.sharpening = SharpeningMode::Crisp;
+        }
+        app.update();
+        let fsr = app
+            .world()
+            .entity(cam)
+            .get::<Fsr3Upscaler>()
+            .expect("Fsr3Upscaler attached");
+        assert_eq!(fsr.mode, paragon_native::Fsr3QualityMode::Quality);
+        assert_eq!(fsr.sharpness, Some(0.75));
+        assert!(fsr.reset, "initial enable triggers temporal reset");
+        assert_eq!(
+            *app.world().entity(cam).get::<bevy::render::view::Msaa>().unwrap(),
+            bevy::render::view::Msaa::Off
+        );
+        assert!(!app.world().entity(cam).contains::<Smaa>());
+        assert!(!app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
+        assert!(
+            !app.world()
+                .entity(cam)
+                .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
+        );
+
+        // Native AA runs at 1.0x native resolution, so Hi-Z OcclusionCulling can re-enable.
+        app.world_mut().resource_mut::<GraphicsEnhancements>().fsr3 = Fsr3Mode::NativeAa;
+        app.update();
+        assert!(
+            app.world()
+                .entity(cam)
+                .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
+        );
+
+        // Disable FSR 3.1: removes temporal components and restores SMAA + Bevy CAS + OcclusionCulling.
+        app.world_mut().resource_mut::<GraphicsEnhancements>().fsr3 = Fsr3Mode::Off;
+        app.update();
+        assert!(!app.world().entity(cam).contains::<Fsr3Upscaler>());
+        assert!(
+            !app.world()
+                .entity(cam)
+                .contains::<bevy::render::camera::TemporalJitter>()
+        );
+        assert!(app.world().entity(cam).contains::<Smaa>());
+        assert!(app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
+        assert!(
+            app.world()
+                .entity(cam)
+                .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
         );
     }
 }

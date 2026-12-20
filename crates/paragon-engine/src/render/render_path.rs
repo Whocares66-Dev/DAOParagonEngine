@@ -568,10 +568,18 @@ fn supported_msaa(requested: u32, flags: impl Fn(TextureFormat) -> TextureFormat
 pub(crate) struct GameMsaa<'w> {
     adapter: Option<Res<'w, RenderAdapter>>,
     device: Option<Res<'w, RenderDevice>>,
+    enhancements: Option<Res<'w, crate::render::enhancements::GraphicsEnhancements>>,
+    fsr3_supported: Option<Res<'w, crate::render::fsr3::Fsr3Supported>>,
 }
 
 impl GameMsaa<'_> {
     pub(crate) fn select(&self, options: &paragon_core::gui::panels::options::Options) -> Msaa {
+        // Temporal upscaling / Native AA requires single-sample depth and color inputs.
+        if self.enhancements.as_ref().is_some_and(|e| e.fsr3.is_active())
+            && self.fsr3_supported.as_ref().is_some_and(|s| s.is_supported())
+        {
+            return Msaa::Off;
+        }
         let requested = options.number("VideoOptions.AntialiasingLevel") as u32;
         if requested <= 1 {
             return Msaa::Off;

@@ -828,7 +828,9 @@ fn write_ini_section(out: &mut String, header: &str, section: &ModOptionSection)
     out.push_str(&format!("[{header}]\n"));
     for entry in &section.entries {
         if !entry.description.is_empty() {
-            out.push_str(&format!("# {}\n", entry.description));
+            for line in entry.description.lines() {
+                out.push_str(&format!("# {line}\n"));
+            }
         }
         let val = match &entry.value {
             ModOptionValue::Toggle(v) => if *v { "true" } else { "false" }.to_owned(),

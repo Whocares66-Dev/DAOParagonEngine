@@ -198,8 +198,8 @@ pub(crate) fn register(app: &mut App) {
             Core3d,
             sun_shafts_pass
                 .after(crate::render::gtao::gtao_pass)
-                .before(bevy::post_process::bloom::bloom)
-                .in_set(Core3dSystems::PostProcess),
+                .before(crate::render::fsr3::fsr3_upscale)
+                .in_set(Core3dSystems::EarlyPostProcess),
         );
 }
 
@@ -374,12 +374,19 @@ fn prepare_sun_shafts_resources(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<SunShaftsScratch>,
-    views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
+    views: Query<
+        (
+            &ViewTarget,
+            &ExtractedView,
+            Option<&bevy::camera::MainPassResolutionOverride>,
+        ),
+        With<GameFrameEffects>,
+    >,
 ) {
     scratch.active = false;
     let mode = enhancements.as_ref().map_or(SunShaftsMode::Off, |e| e.sun_shafts);
     let sun = area_look.as_deref().and_then(AreaLook::outdoor_sun);
-    let Some((target, view)) = (mode != SunShaftsMode::Off && sun.is_some())
+    let Some((target, view, resolution_override)) = (mode != SunShaftsMode::Off && sun.is_some())
         .then(|| views.iter().next())
         .flatten()
     else {
@@ -388,6 +395,9 @@ fn prepare_sun_shafts_resources(
         return;
     };
     let size = target.main_texture().size();
+    let effective_viewport = resolution_override.map_or(view.viewport, |r| {
+        UVec4::new(view.viewport.x, view.viewport.y, r.0.x, r.0.y)
+    });
     let Some(uniform) = sun_shafts_uniform(
         view.world_from_view,
         view.clip_from_view,
@@ -395,7 +405,7 @@ fn prepare_sun_shafts_resources(
         sun,
         mode,
         size,
-        view.viewport,
+        effective_viewport,
     ) else {
         return;
     };

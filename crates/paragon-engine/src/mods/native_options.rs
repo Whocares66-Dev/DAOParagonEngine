@@ -475,6 +475,13 @@ mod tests {
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice()));
+            if paragon_native::fsr3_is_compiled() {
+                assert!(reg.set_choice(
+                    GRAPHICS_MOD_ID,
+                    crate::render::enhancements::KEY_FSR3,
+                    crate::render::fsr3::Fsr3Mode::Quality.to_choice(),
+                ));
+            }
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
@@ -489,8 +496,16 @@ mod tests {
         }
 
         let written = std::fs::read_to_string(dir.paragon_ini()).expect("read paragon.ini");
-        assert_eq!(
-            written,
+        let fsr3_lines = if paragon_native::fsr3_is_compiled() {
+            "\
+# AMD FidelityFX Super Resolution 3.1 temporal anti-aliasing and upscaling.
+# Overrides anti-aliasing and sharpening options.
+Fsr3Upscaling = Quality
+"
+        } else {
+            ""
+        };
+        let expected = format!(
             "\
 [Gameplay]
 # Run tactics automatically for the controlled character.
@@ -511,7 +526,7 @@ EnhancedAo = High
 EnhancedBloom = Highlights
 # Contrast-adaptive sharpening (CAS) for crisper texture detail.
 EnhancedSharpening = Crisp
-
+{fsr3_lines}
 [Debug]
 # Show performance stats, e.g. FPS
 ShowStats = true
@@ -521,6 +536,7 @@ ShowStats = true
 ui_scale = Large (115%)
 "
         );
+        assert_eq!(written, expected);
 
         let mut app2 = test_app_with_all_builtins(&dir);
         app2.update();
@@ -540,6 +556,12 @@ ui_scale = Large (115%)
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING),
             Some(SharpeningMode::Crisp.to_choice())
         );
+        if paragon_native::fsr3_is_compiled() {
+            assert_eq!(
+                reg2.get_choice(GRAPHICS_MOD_ID, crate::render::enhancements::KEY_FSR3),
+                Some(crate::render::fsr3::Fsr3Mode::Quality.to_choice())
+            );
+        }
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS), Some(false));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));

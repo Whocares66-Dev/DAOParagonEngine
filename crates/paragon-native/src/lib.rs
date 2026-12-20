@@ -1,9 +1,15 @@
-//! PhysX 5.9.1 collision/CCT queries and FFmpeg Bink decoding through `native/paragon_native.h`.
+//! PhysX 5.9.1 collision/CCT queries, FFmpeg Bink decoding, and AMD FidelityFX FSR 3.1.4 upscaling
+//! through `native/paragon_native.h`.
 
 mod collision;
+mod fsr3;
 mod video;
 
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
+pub use fsr3::{
+    Fsr3Context, Fsr3CreateDesc, Fsr3DispatchDesc, Fsr3ImageDesc, Fsr3QualityMode, fsr3_is_compiled,
+    fsr3_jitter_offset, fsr3_jitter_phase_count, fsr3_mip_bias, fsr3_render_resolution,
+};
 pub use video::{Decoded, Video, VideoInfo};
 
 /// A failure reported by the native PhysX backend.
@@ -109,13 +115,18 @@ mod build_plan_tests {
             prebuilt_dir(root, "physx", &gnu, &gnu_flags, &tc_b, &[b"recipe"]),
         );
         let ffmpeg_dir = prebuilt_dir(root, "ffmpeg", &gnu, &gnu_flags, &tc_a, &[b"ffmpeg"]);
+        let fsr3_dir = prebuilt_dir(root, "fsr3", &gnu, &gnu_flags, &tc_a, &[b"fsr3"]);
         assert_ne!(
-            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_a),
-            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_b),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), Some(&fsr3_dir), &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), Some(&fsr3_dir), &gnu_flags, &tc_b),
         );
         assert_ne!(
-            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), &gnu_flags, &tc_a),
-            native_config_stamp(&gnu, &gnu_dir, None, &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), None, &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, None, None, &gnu_flags, &tc_a),
+        );
+        assert_ne!(
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), Some(&fsr3_dir), &gnu_flags, &tc_a),
+            native_config_stamp(&gnu, &gnu_dir, Some(&ffmpeg_dir), None, &gnu_flags, &tc_a),
         );
     }
 

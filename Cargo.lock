@@ -5218,6 +5218,7 @@ dependencies = [
 name = "paragon-engine"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "async-channel",
  "bevy",
  "cc",
@@ -5232,11 +5233,13 @@ dependencies = [
  "paragon-data",
  "paragon-formats",
  "paragon-gui",
+ "paragon-native",
  "paragon-plugin",
  "rodio",
  "serde",
  "serde_json",
  "wgpu",
+ "wgpu-hal",
  "wgsl-parse",
  "windows",
 ]

@@ -248,12 +248,13 @@ fn load_dynamic_light(slot: u32, at: u32) -> SceneLight {
 }
 
 fn sample_decal_bias(slot: u32, uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    let total_bias = bias + view.mip_bias;
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, bias);
+        return textureSampleBias(bindless_textures_2d[b.decal_texture], bindless_samplers_filtering[b.decal_sampler], uv, total_bias);
     }
     @else {
-        return textureSampleBias(decal_texture, decal_sampler, uv, bias);
+        return textureSampleBias(decal_texture, decal_sampler, uv, total_bias);
     }
 }
 
@@ -291,20 +292,20 @@ fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f3
 fn sample_normal(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSample(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv);
+        return textureSampleBias(bindless_textures_2d[b.normal_texture], bindless_samplers_filtering[b.normal_sampler], uv, view.mip_bias);
     }
     @else {
-        return textureSample(normal_texture, normal_sampler, uv);
+        return textureSampleBias(normal_texture, normal_sampler, uv, view.mip_bias);
     }
 }
 
 fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
-        return textureSample(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv);
+        return textureSampleBias(bindless_textures_2d[b.specular_texture], bindless_samplers_filtering[b.specular_sampler], uv, view.mip_bias);
     }
     @else {
-        return textureSample(specular_texture, specular_sampler, uv);
+        return textureSampleBias(specular_texture, specular_sampler, uv, view.mip_bias);
     }
 }
 

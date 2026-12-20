@@ -1,5 +1,6 @@
-# paragon_native: Paragon's native C++ runtime helpers (PhysX 5.9.1 collision/CCT queries
-# and FFmpeg Bink video decoding). No DAOLib or DirectXTex dependency.
+# paragon_native: Paragon's native C++ runtime helpers (PhysX 5.9.1 collision/CCT queries,
+# FFmpeg Bink video decoding, and optional AMD FidelityFX FSR 3.1.4 Vulkan upscaling).
+# No DAOLib or DirectXTex dependency.
 cmake_minimum_required(VERSION 3.21)
 project(paragon_native LANGUAGES CXX)
 
@@ -17,7 +18,7 @@ foreach(component PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK Phys
     list(APPEND physx_libs "${PHYSX_PREBUILT}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}paragon_${component}${CMAKE_STATIC_LIBRARY_SUFFIX}")
 endforeach()
 
-add_library(paragon_native STATIC paragon_native.cpp physx_queries.cpp video.cpp)
+add_library(paragon_native STATIC paragon_native.cpp physx_queries.cpp video.cpp fsr3.cpp)
 target_compile_features(paragon_native PRIVATE cxx_std_20)
 if(MSVC)
     target_compile_options(paragon_native PRIVATE /W4 /permissive- /utf-8)
@@ -51,6 +52,19 @@ else()
         message(FATAL_ERROR "No FFmpeg at FFMPEG_PREBUILT=${FFMPEG_PREBUILT}: crates/paragon-native/build.rs builds it")
     endif()
     target_include_directories(paragon_native SYSTEM PRIVATE "${FFMPEG_PREBUILT}/include")
+endif()
+
+set(FSR3_PREBUILT "" CACHE PATH "Optional shared folder holding prebuilt FidelityFX FSR 3.1.4")
+if(FSR3_PREBUILT AND EXISTS "${FSR3_PREBUILT}/fsr3_enabled.txt")
+    find_package(Vulkan REQUIRED)
+    target_compile_definitions(paragon_native PRIVATE PARAGON_HAS_FSR3=1)
+    target_include_directories(paragon_native SYSTEM PRIVATE "${FSR3_PREBUILT}/include")
+    target_link_libraries(paragon_native PRIVATE
+        "${FSR3_PREBUILT}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}paragon_ffx_fsr3${CMAKE_STATIC_LIBRARY_SUFFIX}"
+        Vulkan::Vulkan
+    )
+else()
+    target_compile_definitions(paragon_native PRIVATE PARAGON_HAS_FSR3=0)
 endif()
 
 install(TARGETS paragon_native ARCHIVE DESTINATION lib)

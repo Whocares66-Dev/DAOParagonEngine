@@ -26,6 +26,14 @@ Paragon is GPL-3.0-or-later (`LICENSE`). It links or builds on the software belo
 - Copyright: (c) 2008-2026 NVIDIA CORPORATION & AFFILIATES; SDK files also retain (c) 2001-2004 NovodeX AG and (c) 2004-2008 AGEIA Technologies, Inc., where present in upstream headers and source.
 - Source: https://github.com/Whocares66-Dev/PhysX/tree/dao-paragon (forked from https://github.com/NVIDIA-Omniverse/PhysX). `native/physx.cmake` pins the archive's commit and SHA-256 and disables GPU projects, snippets and PVD runtime builds. Our adapter and build integration are separate from upstream source.
 
+## AMD FidelityFX SDK (FSR 3.1 upscaling)
+
+- What: AMD FidelityFX Super Resolution 3.1.4 upscaler (`ffx_fsr3upscaler`) and its Vulkan backend (`ffx_backend_vk`), compiled from source by `native/fsr3.cmake` and linked statically through `native/fsr3.cpp` when building on Windows with the Vulkan SDK installed. Only the temporal upscaler and RCAS sharpening passes are compiled (frame generation and swapchain replacement are excluded).
+- Version: 1.1.4 (release tag `v1.1.4`, FSR 3.1.4).
+- Licence: MIT, compatible with the GPL-3.0-or-later whole. The SDK's `LICENSE.txt` is installed into the native prebuilt's `licenses/FidelityFX-MIT.txt` directory.
+- Copyright: (c) 2024 Advanced Micro Devices, Inc.
+- Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK at tag `v1.1.4` (`native/fsr3.cmake` pins the tarball URL and SHA-256). Paragon does not patch upstream FidelityFX source.
+
 ## Ruffle
 
 - What: the Flash player, as a git dependency of `crates/paragon-gui` (the `gui` feature), played over Bevy's wgpu device to show the game's `.gfx` interface movies. Paragon uses our fork, https://github.com/Whocares66-Dev/ruffle at the revision `Cargo.toml` names, of upstream https://github.com/ruffle-rs/ruffle.

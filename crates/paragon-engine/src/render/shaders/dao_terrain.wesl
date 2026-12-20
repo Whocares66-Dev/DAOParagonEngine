@@ -193,8 +193,9 @@ fn layer_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> 
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
-    let gx = ddx_uv * inside * scale;
-    let gy = ddy_uv * inside * scale;
+    let mip_scale = exp2(view.mip_bias);
+    let gx = ddx_uv * inside * scale * mip_scale;
+    let gy = ddy_uv * inside * scale * mip_scale;
     var out: Layer;
     out.colour = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
     let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gy);

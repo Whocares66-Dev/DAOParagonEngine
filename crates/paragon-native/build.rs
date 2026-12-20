@@ -63,13 +63,26 @@ fn main() {
             &std::fs::read(native.join("ffmpeg.cmake")).unwrap(),
         )
     });
+    let fsr3 = (target.os == "windows").then(|| {
+        prebuilt(
+            root,
+            "fsr3",
+            &target,
+            &configure,
+            &toolchain,
+            &std::fs::read(native.join("fsr3.cmake")).unwrap(),
+        )
+    });
+    let fsr3_enabled = fsr3.as_ref().is_some_and(|dir| dir.join("fsr3_enabled.txt").exists());
+    let fsr3_active = fsr3_enabled.then(|| fsr3.as_deref().unwrap());
 
     let (build_root, build, install, lock_path) = build_plan::native_paths(root, &target);
     std::fs::create_dir_all(&build_root).unwrap();
     let _native_lock = build_plan::os_lock(&lock_path);
 
     let configured = build.join("native-config.txt");
-    let wanted = build_plan::native_config_stamp(&target, &physx, ffmpeg.as_deref(), &configure, &toolchain);
+    let wanted =
+        build_plan::native_config_stamp(&target, &physx, ffmpeg.as_deref(), fsr3_active, &configure, &toolchain);
     if !build.join("CMakeCache.txt").exists() || std::fs::read_to_string(&configured).ok().as_deref() != Some(&*wanted)
     {
         if build.exists() {
@@ -85,6 +98,9 @@ fn main() {
             .arg(format!("-DCMAKE_INSTALL_PREFIX={}", install.display()));
         if let Some(ffmpeg) = &ffmpeg {
             cmd.arg(format!("-DFFMPEG_PREBUILT={}", ffmpeg.display()));
+        }
+        if let Some(fsr3_dir) = fsr3_active {
+            cmd.arg(format!("-DFSR3_PREBUILT={}", fsr3_dir.display()));
         }
         run(&mut cmd);
         std::fs::write(&configured, &wanted).expect("record what the native tree is configured with");
@@ -106,6 +122,15 @@ fn main() {
     if let Some(ffmpeg) = &ffmpeg {
         println!("cargo:rustc-link-search=native={}", ffmpeg.join("lib").display());
     }
+    if let Some(fsr3_dir) = fsr3_active {
+        println!("cargo:rustc-link-search=native={}", fsr3_dir.join("lib").display());
+        if let Ok(vulkan_sdk) = env::var("VULKAN_SDK") {
+            let lib_dir = PathBuf::from(&vulkan_sdk).join("Lib");
+            if lib_dir.is_dir() {
+                println!("cargo:rustc-link-search=native={}", lib_dir.display());
+            }
+        }
+    }
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
     for lib in [
         "paragon_native",
@@ -121,6 +146,14 @@ fn main() {
         "avutil",
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
+    }
+    if fsr3_enabled {
+        println!("cargo:rustc-link-lib=static=paragon_ffx_fsr3");
+        if target.os == "windows" {
+            println!("cargo:rustc-link-lib=dylib=vulkan-1");
+        } else {
+            println!("cargo:rustc-link-lib=dylib=vulkan");
+        }
     }
     match target.os.as_str() {
         "windows" => {
