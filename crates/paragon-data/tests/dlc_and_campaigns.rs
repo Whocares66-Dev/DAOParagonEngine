@@ -1,4 +1,4 @@
-//! Live-install verification of GOG `DAOrigins.exe` key extraction, ERF V2.2 Blowfish decryption,
+//! Live-install verification of `DAOrigins.exe` `.rdata` key extraction, ERF V2.2 Blowfish decryption,
 //! `__support/userdocs` fallback, and multi-campaign `world_of_module` loading.
 //!
 //! Skipped cleanly when no Dragon Age: Origins install is available (`PARAGON_GAME` selects the install).
@@ -25,8 +25,8 @@ fn gog_exe_extracts_49_keys_and_decrypts_encrypted_dlcs() {
     };
 
     let exe = game.join("bin_ship").join("DAOrigins.exe");
-    let ring = erf::KeyRing::from_gog_exe(&exe).expect("read DAOrigins.exe");
-    assert_eq!(ring.len(), 49, "expected all 49 built-in GOG DLC keys");
+    let ring = erf::KeyRing::from_exe(&exe).expect("read DAOrigins.exe");
+    assert_eq!(ring.len(), 49, "expected all 49 built-in DLC keys");
 
     let index = Index::build(&game, None, None).expect("build install index");
 

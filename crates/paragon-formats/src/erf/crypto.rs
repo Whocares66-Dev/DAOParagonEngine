@@ -1,10 +1,11 @@
-//! Pure-Rust MD5, Blowfish ECB, and runtime GOG `DAOrigins.exe` DLC key extraction for ERF V2.2 archives.
+//! Pure-Rust MD5, Blowfish ECB, and runtime `DAOrigins.exe` plain-`.rdata` DLC key extraction for ERF V2.2 archives.
 //!
 //! Matches `DAOrigins.exe` (`OnlineFeatures::UnlockErfSource` 0x00487840, `ECResMan::ErfSource::SetKeyFromPassword`
 //! 0x004D09D0, `ECResMan::ErfSource::Decrypt` 0x004D0790, `CBWCBlowFish` 0x004EF090..0x004F2510, `MD5`
 //! 0x004E37B0..0x004E41A0, `ECBase::ECString::ToInt64` 0x004C0A10).
 //!
-//! No keys or digests are embedded in this crate; keys are extracted at runtime from the user's own executable.
+//! No keys or digests are embedded in this crate and no executable DRM is unpacked; keys are read at runtime from the
+//! unencrypted `.rdata` section of the user's own installed `DAOrigins.exe` (GOG, Steam, or EA App 1.05).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -14,16 +15,22 @@ use std::path::Path;
 use crate::bytes::{self, ReadError};
 use crate::erf::{Entry, Header};
 
-/// Virtual address of the first built-in key slot (`module_id` 100) in GOG `DAOrigins.exe`'s `.rdata`.
-const GOG_KEY_BASE_VA: u32 = 0x00AE_B320;
+/// Virtual address of the first built-in key slot (`module_id` 100) in GOG 1.05 and Steam 1.05 `DAOrigins.exe`'s
+/// unencrypted `.rdata` section (SteamStub 2.1 only wraps `.text`; `.rdata` is plain on disk at identical addresses).
+const GOG_STEAM_KEY_BASE_VA: u32 = 0x00AE_B320;
+/// Virtual address of the same first key slot (`module_id` 100) in EA App 1.05 `daorigins.exe`'s unencrypted `.rdata`
+/// section (EA's wrapper only encrypts `.text` and `.data`; `.rdata` is plain on disk).
+const EA_KEY_BASE_VA: u32 = 0x00B2_1260;
+/// Candidate `.rdata` base addresses across the 1.05 retail builds (GOG/Steam, then EA App).
+const KEY_BASE_VAS: [u32; 2] = [GOG_STEAM_KEY_BASE_VA, EA_KEY_BASE_VA];
 /// Stride in bytes between consecutive key slots (descending addresses).
-const GOG_KEY_STRIDE: u32 = 0x0C;
+const KEY_STRIDE: u32 = 0x0C;
 /// Each slot holds 8 obfuscated ASCII bytes (`'A'..='T'`) followed by a NUL terminator.
-const GOG_KEY_SLOT_LEN: usize = 9;
+const KEY_SLOT_LEN: usize = 9;
 
 /// The 49 module IDs handled by `OnlineFeatures::UnlockErfSource` (`0x00487840`), in slot order (`137` and `141` are
 /// absent in the switch table).
-const GOG_MODULE_IDS: [u32; 49] = [
+const MODULE_IDS: [u32; 49] = [
     100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122,
     123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139, 140, 142, 143, 144, 145, 146, 147,
     148, 149, 150,
@@ -1403,7 +1410,7 @@ pub fn parse_wcstoui64_base0(ascii: &[u8]) -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime GOG PE32 `KeyRing`
+// Runtime PE32 plain-`.rdata` `KeyRing` (GOG, Steam, and EA App 1.05)
 // ---------------------------------------------------------------------------
 
 /// Runtime keyring of pre-expanded Blowfish ciphers indexed by ERF V2.2 module id and password MD5 digest.
@@ -1426,38 +1433,44 @@ impl fmt::Debug for KeyRing {
 }
 
 impl KeyRing {
-    /// Extracts built-in DLC archive keys from a GOG `DAOrigins.exe` on disk.
+    /// Extracts built-in DLC archive keys from the plain `.rdata` section of an installed `DAOrigins.exe` on disk
+    /// (supporting stock GOG, Steam, and EA App 1.05 builds without unpacking any executable DRM).
     ///
     /// Returns an `io::Error` if the file cannot be read, or an empty [`KeyRing`] if the file is not a recognized
-    /// PE32 GOG executable.
-    pub fn from_gog_exe(exe_path: &Path) -> io::Result<Self> {
+    /// PE32 `DAOrigins.exe`.
+    pub fn from_exe(exe_path: &Path) -> io::Result<Self> {
         let bytes = std::fs::read(exe_path)?;
-        Ok(Self::from_gog_exe_bytes(&bytes))
+        Ok(Self::from_exe_bytes(&bytes))
     }
 
-    /// Extracts built-in DLC archive keys from the bytes of a GOG `DAOrigins.exe`.
+    /// Extracts built-in DLC archive keys from the plain `.rdata` section of a `DAOrigins.exe` image.
     ///
     /// Returns an empty [`KeyRing`] gracefully on invalid PE headers, non-x86 executables, or non-matching key slots.
-    pub fn from_gog_exe_bytes(bytes: &[u8]) -> Self {
+    pub fn from_exe_bytes(bytes: &[u8]) -> Self {
         let Some(pe) = Pe32::parse(bytes) else {
             return Self::default();
         };
-        let mut ring = Self::default();
-        for (idx, &module_id) in GOG_MODULE_IDS.iter().enumerate() {
-            let va = GOG_KEY_BASE_VA - (idx as u32) * GOG_KEY_STRIDE;
-            let Some(slot) = pe.read_va(va, GOG_KEY_SLOT_LEN) else {
-                continue;
-            };
-            if slot[8] != 0 || !slot[..8].iter().all(|&b| (b'A'..=b'T').contains(&b)) {
-                continue;
+        for base_va in KEY_BASE_VAS {
+            let mut ring = Self::default();
+            for (idx, &module_id) in MODULE_IDS.iter().enumerate() {
+                let va = base_va - (idx as u32) * KEY_STRIDE;
+                let Some(slot) = pe.read_va(va, KEY_SLOT_LEN) else {
+                    continue;
+                };
+                if slot[8] != 0 || !slot[..8].iter().all(|&b| (b'A'..=b'T').contains(&b)) {
+                    continue;
+                }
+                let mut digits = [0u8; 8];
+                for (dst, &src) in digits.iter_mut().zip(&slot[..8]) {
+                    *dst = (src - b'A') / 2 + b'0';
+                }
+                ring.insert_password(module_id, &digits);
             }
-            let mut digits = [0u8; 8];
-            for (dst, &src) in digits.iter_mut().zip(&slot[..8]) {
-                *dst = (src - b'A') / 2 + b'0';
+            if !ring.is_empty() {
+                return ring;
             }
-            ring.insert_password(module_id, &digits);
         }
-        ring
+        Self::default()
     }
 
     /// Inserts a key derived from an ASCII password string (using `ECResMan::ErfSource::SetKeyFromPassword` semantics).
@@ -1716,12 +1729,12 @@ mod tests {
     }
 
     /// Builds a minimal synthetic PE32 image containing obfuscated 8-digit synthetic passwords for the specified
-    /// `(slot_index, password_digits)` pairs at `GOG_KEY_BASE_VA - slot_index * GOG_KEY_STRIDE`.
-    fn synthetic_pe32(slots: &[(usize, &[u8; 8])]) -> Vec<u8> {
+    /// `(slot_index, password_digits)` pairs at `base_va - slot_index * KEY_STRIDE`.
+    fn synthetic_pe32(base_va: u32, slots: &[(usize, &[u8; 8])]) -> Vec<u8> {
         const IMAGE_BASE: u32 = 0x0040_0000;
-        const RDATA_RVA: u32 = 0x006E_B000;
         const RDATA_RAW_PTR: u32 = 0x200;
         const RDATA_SIZE: u32 = 0x1000;
+        let rdata_rva = (base_va - IMAGE_BASE) & !0xFFF;
 
         let mut pe = vec![0u8; (RDATA_RAW_PTR + RDATA_SIZE) as usize];
         pe[0..2].copy_from_slice(b"MZ");
@@ -1743,13 +1756,13 @@ mod tests {
         let sec = opt + opt_size as usize;
         pe[sec..sec + 6].copy_from_slice(b".rdata");
         pe[sec + 8..sec + 12].copy_from_slice(&RDATA_SIZE.to_le_bytes());
-        pe[sec + 12..sec + 16].copy_from_slice(&RDATA_RVA.to_le_bytes());
+        pe[sec + 12..sec + 16].copy_from_slice(&rdata_rva.to_le_bytes());
         pe[sec + 16..sec + 20].copy_from_slice(&RDATA_SIZE.to_le_bytes());
         pe[sec + 20..sec + 24].copy_from_slice(&RDATA_RAW_PTR.to_le_bytes());
 
         for &(idx, digits) in slots {
-            let va = GOG_KEY_BASE_VA - (idx as u32) * GOG_KEY_STRIDE;
-            let file_off = (RDATA_RAW_PTR + (va - IMAGE_BASE - RDATA_RVA)) as usize;
+            let va = base_va - (idx as u32) * KEY_STRIDE;
+            let file_off = (RDATA_RAW_PTR + (va - IMAGE_BASE - rdata_rva)) as usize;
             for (i, &d) in digits.iter().enumerate() {
                 pe[file_off + i] = b'A' + (d - b'0') * 2 + (i as u8 & 1);
             }
@@ -1792,51 +1805,53 @@ mod tests {
 
     #[test]
     fn synthetic_pe32_keyring_and_erf_v22_roundtrip_with_unaligned_size() {
-        // Slot 0 = module_id 100 (decimal), slot 14 = module_id 114 (leading-zero octal stopping at '9').
-        let pe = synthetic_pe32(&[(0, b"12345678"), (14, b"01239456")]);
-        let ring = KeyRing::from_gog_exe_bytes(&pe);
-        assert_eq!(ring.len(), 2);
+        for base_va in KEY_BASE_VAS {
+            // Slot 0 = module_id 100 (decimal), slot 14 = module_id 114 (leading-zero octal stopping at '9').
+            let pe = synthetic_pe32(base_va, &[(0, b"12345678"), (14, b"01239456")]);
+            let ring = KeyRing::from_exe_bytes(&pe);
+            assert_eq!(ring.len(), 2, "base_va={base_va:#x}");
 
-        // KeyRing promises to redact keys. Changing only the secrets must leave its diagnostics identical.
-        let other = KeyRing::from_gog_exe_bytes(&synthetic_pe32(&[(0, b"23456789"), (14, b"34567890")]));
-        assert!(format!("{ring:?}") == format!("{other:?}"));
+            // KeyRing promises to redact keys. Changing only the secrets must leave its diagnostics identical.
+            let other = KeyRing::from_exe_bytes(&synthetic_pe32(base_va, &[(0, b"23456789"), (14, b"34567890")]));
+            assert!(format!("{ring:?}") == format!("{other:?}"));
 
-        let plaintext = b"GFF V4.0 synthetic payload!"; // 27 bytes -> packed = 32 bytes
-        for (module_id, password) in [(100u32, &b"12345678"[..]), (114u32, &b"01239456"[..])] {
-            let archive = build_encrypted_v22_erf(module_id, password, "sample.gff", plaintext);
-            let dir = Directory::read(&archive).expect("directory");
-            assert_eq!(dir.header.version, Version::V22);
-            assert_eq!(dir.header.module_id, module_id);
-            assert!(dir.header.is_blowfish_dao());
-            assert!(!dir.header.readable());
+            let plaintext = b"GFF V4.0 synthetic payload!"; // 27 bytes -> packed = 32 bytes
+            for (module_id, password) in [(100u32, &b"12345678"[..]), (114u32, &b"01239456"[..])] {
+                let archive = build_encrypted_v22_erf(module_id, password, "sample.gff", plaintext);
+                let dir = Directory::read(&archive).expect("directory");
+                assert_eq!(dir.header.version, Version::V22);
+                assert_eq!(dir.header.module_id, module_id);
+                assert!(dir.header.is_blowfish_dao());
+                assert!(!dir.header.readable());
 
-            let entry = &dir.entries[0];
-            assert_eq!(entry.size as usize, plaintext.len());
-            assert_eq!(entry.packed, 32);
-            // ERF V2.2 has a 56-byte header and one 76-byte entry.
-            assert_eq!(entry.packed_range(), 132..164);
+                let entry = &dir.entries[0];
+                assert_eq!(entry.size as usize, plaintext.len());
+                assert_eq!(entry.packed, 32);
+                // ERF V2.2 has a 56-byte header and one 76-byte entry.
+                assert_eq!(entry.packed_range(), 132..164);
 
-            let range = entry.packed_range();
-            let mut buf = archive[range.start as usize..range.end as usize].to_vec();
-            decrypt_entry_in_place(&dir.header, entry, &mut buf, Some(&ring)).unwrap();
-            assert_eq!(buf, plaintext);
+                let range = entry.packed_range();
+                let mut buf = archive[range.start as usize..range.end as usize].to_vec();
+                decrypt_entry_in_place(&dir.header, entry, &mut buf, Some(&ring)).unwrap();
+                assert_eq!(buf, plaintext);
 
-            // Fallback digest scan when archive module_id doesn't match the stored map key.
-            let mut other_mod_header = dir.header;
-            other_mod_header.module_id = 9999;
-            assert!(ring.cipher_for(&other_mod_header).is_some());
+                // Fallback digest scan when archive module_id doesn't match the stored map key.
+                let mut other_mod_header = dir.header;
+                other_mod_header.module_id = 9999;
+                assert!(ring.cipher_for(&other_mod_header).is_some());
+            }
         }
     }
 
     #[test]
     fn invalid_pe_returns_empty_keyring_without_panicking() {
-        assert!(KeyRing::from_gog_exe_bytes(&[]).is_empty());
-        assert!(KeyRing::from_gog_exe_bytes(b"not a PE file at all").is_empty());
+        assert!(KeyRing::from_exe_bytes(&[]).is_empty());
+        assert!(KeyRing::from_exe_bytes(b"not a PE file at all").is_empty());
 
         // Truncated PE with out-of-bounds e_lfanew.
         let mut bad = vec![0u8; 64];
         bad[0..2].copy_from_slice(b"MZ");
         bad[0x3C..0x40].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
-        assert!(KeyRing::from_gog_exe_bytes(&bad).is_empty());
+        assert!(KeyRing::from_exe_bytes(&bad).is_empty());
     }
 }

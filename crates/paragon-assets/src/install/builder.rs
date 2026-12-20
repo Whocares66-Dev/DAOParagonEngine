@@ -65,7 +65,7 @@ impl InstallIndex {
         options.textures.make_ascii_lowercase();
 
         let exe_path = find_ci(&find_ci(game, "bin_ship"), "DAOrigins.exe");
-        let keys = Arc::new(erf::KeyRing::from_gog_exe(&exe_path).unwrap_or_default());
+        let keys = Arc::new(erf::KeyRing::from_exe(&exe_path).unwrap_or_default());
 
         // The add-ins' records come before any folder is collected: `LoadAddIns` (0x005FA760) runs before the mounts.
         // The install does not read entitlements or images: neither decides a mount here.
