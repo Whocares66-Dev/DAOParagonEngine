@@ -9,21 +9,30 @@
 //! - On non-Vulkan platforms (e.g. macOS Metal) or builds without Vulkan SDK, `Fsr3Supported`
 //!   reports `false` and the plugin cleanly no-ops.
 
-use bevy::camera::{Camera, Camera3d, CameraMainTextureUsages, Hdr, MainPassResolutionOverride, Projection};
-use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, ViewPrepassTextures};
+use bevy::camera::{Camera, Hdr, MainPassResolutionOverride, Projection};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use bevy::camera::{Camera3d, CameraMainTextureUsages};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use bevy::diagnostic::FrameCount;
 use bevy::prelude::*;
 use bevy::render::camera::{MipBias, TemporalJitter};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use bevy::render::render_resource::TextureUsages;
-use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::renderer::RenderDevice;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
-use bevy::render::view::{ExtractedView, ViewTarget, prepare_view_targets};
+use bevy::render::view::prepare_view_targets;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use bevy::render::view::{ExtractedView, ViewTarget};
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderStartup, RenderSystems};
-use paragon_native::{
-    Fsr3QualityMode, fsr3_is_compiled, fsr3_jitter_offset, fsr3_jitter_phase_count, fsr3_mip_bias,
-    fsr3_render_resolution,
-};
+use paragon_native::{Fsr3QualityMode, fsr3_is_compiled};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use paragon_native::{fsr3_jitter_offset, fsr3_jitter_phase_count, fsr3_mip_bias, fsr3_render_resolution};
 use std::collections::HashMap;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::Mutex;
@@ -122,6 +131,7 @@ pub struct Fsr3Upscaler {
 }
 
 #[derive(Component, Clone, Copy, Debug)]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(crate) struct ExtractedFsr3 {
     mode: Fsr3QualityMode,
     sharpness: Option<f32>,
