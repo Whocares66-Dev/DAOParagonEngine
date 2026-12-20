@@ -202,6 +202,187 @@ pub fn gamma_of_slider(x: f32) -> f32 {
     if x < 0.5 { x + 0.5 } else { (x - 0.5) * 4.0 + 1.0 }
 }
 
+/// Metadata embedded in Dragon Age: Origins screenshot JPEGs (`JPGFileAccess::WriteExif`
+/// 0x004E2D30 / `JPGFileAccess::ParseScreenshotInfo` 0x004E3280).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenshotMetadata {
+    pub title: String,
+    pub description: String,
+    pub date: String,
+    pub hero: String,
+    pub hero_class_id: String,
+    pub status: String,
+    pub kind: String,
+    pub aspect: f32,
+}
+
+/// Offset of the UTF-16LE MakerNote payload inside `JPGFileAccess::s_exifTemplate` (0x004E2D30).
+const EXIF_PAYLOAD_OFFSET: usize = 0x60;
+/// Trailing zero padding bytes after the UTF-16LE payload so standard JPEG APP1 length
+/// (`segmentLength = 0x60 + payload_len`, ending at `0x04 + segmentLength = 0x64 + payload_len`)
+/// lands exactly on the next JPEG marker while vanilla `JPGFileAccess::ReadExif` (0x004E3670,
+/// reading `segmentLength - 8` bytes from TIFF offset `0x0c`) stays safely in bounds.
+const EXIF_STANDARD_PAD_LEN: usize = 4;
+
+/// `JPGFileAccess::SerializeScreenshotInfo` (0x004E2B70): serializes non-empty metadata fields as
+/// `Key^Value~` pairs.
+pub fn serialize_maker_note(meta: &ScreenshotMetadata) -> String {
+    let mut out = String::new();
+    let mut push = |key: &str, value: &str| {
+        if !value.is_empty() {
+            out.push_str(key);
+            out.push('^');
+            out.push_str(value);
+            out.push('~');
+        }
+    };
+    push("Hero", &meta.hero);
+    push("Date", &meta.date);
+    push("Type", &meta.kind);
+    push("Status", &meta.status);
+    push("Description", &meta.description);
+    push("Title", &meta.title);
+    push("HeroClassID", &meta.hero_class_id);
+    if meta.aspect.is_finite() && meta.aspect > 0.0 {
+        let aspect = format!("{:.6}", meta.aspect);
+        push("Aspect", &aspect);
+    }
+    out
+}
+
+/// Prepends a Dragon Age: Origins EXIF APP1 MakerNote segment after the JPEG SOI (`FF D8`).
+///
+/// Uses the exact TIFF / IFD0 / ExifIFD / MakerNote structure of `JPGFileAccess::WriteExif`
+/// (0x004E2D30) plus 4 trailing zero padding bytes so the APP1 length field is valid for both
+/// standard JPEG decoders and vanilla `JPGFileAccess::ReadExif` (0x004E3670).
+pub fn inject_exif(jpeg: &[u8], meta: &ScreenshotMetadata) -> Vec<u8> {
+    if !jpeg.starts_with(b"\xff\xd8") {
+        return jpeg.to_vec();
+    }
+    let note_text = serialize_maker_note(meta);
+    let payload: Vec<u8> = note_text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let Ok(segment_len) = u16::try_from(EXIF_PAYLOAD_OFFSET + payload.len()) else {
+        return jpeg.to_vec();
+    };
+    let Ok(maker_count) = u32::try_from(payload.len() + 8) else {
+        return jpeg.to_vec();
+    };
+
+    let mut out = Vec::with_capacity(EXIF_PAYLOAD_OFFSET + payload.len() + EXIF_STANDARD_PAD_LEN + jpeg.len() - 2);
+    // 0x00..0x06: SOI + APP1 marker + segment length (BE).
+    out.extend_from_slice(b"\xff\xd8\xff\xe1");
+    out.extend_from_slice(&segment_len.to_be_bytes());
+    // 0x06..0x0c: Exif identifier.
+    out.extend_from_slice(b"Exif\0\0");
+    // 0x0c..0x14: TIFF header (little-endian "II", magic 42, IFD0 offset 8).
+    out.extend_from_slice(&[0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    // 0x14..0x16: IFD0 entry count = 2.
+    out.extend_from_slice(&2u16.to_le_bytes());
+    // 0x16..0x22: Tag 0x0131 (Software), ASCII (2), count 0x14, value offset 0x26 (-> file 0x32).
+    out.extend_from_slice(&0x0131u16.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&0x14u32.to_le_bytes());
+    out.extend_from_slice(&0x26u32.to_le_bytes());
+    // 0x22..0x2e: Tag 0x8769 (ExifIFD), LONG (4), count 1, value offset 0x3a (-> file 0x46).
+    out.extend_from_slice(&0x8769u16.to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&0x3au32.to_le_bytes());
+    // 0x2e..0x32: Next IFD offset = 0.
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // 0x32..0x46: Software string (20 bytes).
+    out.extend_from_slice(b"Dragon Age: Origins\0");
+    // 0x46..0x48: ExifIFD entry count = 1.
+    out.extend_from_slice(&1u16.to_le_bytes());
+    // 0x48..0x54: Tag 0x927c (MakerNote), UNDEFINED (7), count (payload + 8), value offset 0x4c (-> file 0x58).
+    out.extend_from_slice(&0x927cu16.to_le_bytes());
+    out.extend_from_slice(&7u16.to_le_bytes());
+    out.extend_from_slice(&maker_count.to_le_bytes());
+    out.extend_from_slice(&0x4cu32.to_le_bytes());
+    // 0x54..0x58: Next ExifIFD offset = 0.
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // 0x58..0x60: UserComment charset prefix (8 bytes).
+    out.extend_from_slice(b"UNICODE\0");
+    debug_assert_eq!(out.len(), EXIF_PAYLOAD_OFFSET);
+    // 0x60..0x60+sz: UTF-16LE key/value payload.
+    out.extend_from_slice(&payload);
+    // 0x60+sz..0x64+sz: 4 zero pad bytes aligning segment end (`0x04 + segmentLength`) with next marker.
+    out.extend_from_slice(&[0u8; EXIF_STANDARD_PAD_LEN]);
+    // Remainder of original JPEG stream after SOI (`FF D8`).
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+/// Extracts the UTF-16LE MakerNote payload from a Dragon Age: Origins screenshot JPEG.
+///
+/// Works for both vanilla `JPGFileAccess::WriteExif` (0x004E2D30, off-by-4 APP1 length) and
+/// Paragon's standard-compliant APP1 layout ([`inject_exif`]).
+pub fn extract_maker_note(bytes: &[u8]) -> Option<&[u8]> {
+    if !bytes.starts_with(b"\xff\xd8\xff\xe1")
+        || bytes.get(6..14)? != b"Exif\0\0II"
+        || bytes.get(0x32..0x46)? != b"Dragon Age: Origins\0"
+        || bytes.get(0x58..EXIF_PAYLOAD_OFFSET)? != b"UNICODE\0"
+    {
+        return None;
+    }
+    let end = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    bytes.get(EXIF_PAYLOAD_OFFSET..end)
+}
+
+/// Removes vanilla `JPGFileAccess::WriteExif`'s non-standard APP1 segment (whose length field
+/// stopped 4 bytes early) before handing a legacy screenshot to a strict JPEG decoder.
+/// Standard-compliant APP1 segments written by [`inject_exif`] are left untouched.
+pub fn strip_nonstandard_exif(bytes: &mut Vec<u8>) {
+    let Some(note) = extract_maker_note(bytes) else {
+        return;
+    };
+    let end = EXIF_PAYLOAD_OFFSET + note.len();
+    let is_standard = bytes.get(end..end + EXIF_STANDARD_PAD_LEN + 1).is_some_and(|tail| {
+        tail[..EXIF_STANDARD_PAD_LEN] == [0; EXIF_STANDARD_PAD_LEN] && tail[EXIF_STANDARD_PAD_LEN] == 0xff
+    });
+    if !is_standard && bytes.get(end) == Some(&0xff) {
+        bytes.drain(2..end);
+    }
+}
+
+/// `JPGFileAccess::ParseScreenshotInfo` (0x004E3280): parses UTF-16LE `Key^Value~` metadata
+/// (also accepting the older `«` / `§` separators).
+pub fn parse_maker_note(bytes: &[u8]) -> ScreenshotMetadata {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    let separator = if text.contains('~') { '~' } else { '§' };
+    let mut meta = ScreenshotMetadata::default();
+    for record in text.split(separator) {
+        let Some((key, value)) = record.split_once('^').or_else(|| record.split_once('«')) else {
+            continue;
+        };
+        match key {
+            "Title" => meta.title = value.into(),
+            "Description" => meta.description = value.into(),
+            "Date" => meta.date = value.into(),
+            "Hero" => meta.hero = value.into(),
+            "HeroClassID" => meta.hero_class_id = value.into(),
+            "Status" => meta.status = value.into(),
+            "Type" => meta.kind = value.into(),
+            "Aspect" => {
+                meta.aspect = value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+    meta
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,5 +519,79 @@ mod tests {
             assert!(gamma > last, "slider {i}/100");
             last = gamma;
         }
+    }
+
+    #[test]
+    fn exif_roundtrip_is_standard_jpeg_and_compatible_with_vanilla_read_exif() {
+        let bare_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9";
+        let meta = ScreenshotMetadata {
+            title: "Orzammar Gate".into(),
+            description: "Héroïne's arrival".into(),
+            date: "12/20/2026".into(),
+            hero: "Aeducan".into(),
+            hero_class_id: "3".into(),
+            status: "Offline".into(),
+            kind: "User".into(),
+            aspect: 16.0 / 9.0,
+        };
+        let with_exif = inject_exif(bare_jpeg, &meta);
+
+        // Standard JPEG APP1 length field at 0x04..0x06 must end cleanly on the next marker (`FF E0`).
+        let seg_len = usize::from(u16::from_be_bytes([with_exif[4], with_exif[5]]));
+        assert_eq!(&with_exif[4 + seg_len..], &bare_jpeg[2..]);
+        assert_eq!(&with_exif[seg_len..seg_len + 4], &[0, 0, 0, 0]);
+
+        // Vanilla ReadExif (0x004E3670) reads `seg_len - 8` bytes starting at TIFF offset 0x0c,
+        // and ReadExifMakerNote (0x004E34C0) temporarily writes 2 zero bytes at `0x4c + maker_count`.
+        let tiff_len = seg_len - 8;
+        let maker_count = u32::from_le_bytes(with_exif[0x4c..0x50].try_into().unwrap()) as usize;
+        assert_eq!(maker_count, (seg_len - EXIF_PAYLOAD_OFFSET) + 8);
+        assert!(0x4c + maker_count + 2 <= tiff_len);
+
+        // Extraction and parsing recover every field.
+        let note = extract_maker_note(&with_exif).expect("maker note extracted");
+        let parsed = parse_maker_note(note);
+        assert_eq!(parsed.title, meta.title);
+        assert_eq!(parsed.description, meta.description);
+        assert_eq!(parsed.date, meta.date);
+        assert_eq!(parsed.hero, meta.hero);
+        assert_eq!(parsed.hero_class_id, meta.hero_class_id);
+        assert_eq!(parsed.status, meta.status);
+        assert_eq!(parsed.kind, meta.kind);
+        assert!((parsed.aspect - meta.aspect).abs() < 1e-5);
+
+        // Standard-compliant APP1 must not be stripped by strip_nonstandard_exif.
+        let mut standard = with_exif.clone();
+        strip_nonstandard_exif(&mut standard);
+        assert_eq!(standard, with_exif);
+    }
+
+    #[test]
+    fn strip_nonstandard_exif_repairs_legacy_vanilla_off_by_4_app1() {
+        let mut legacy = vec![0; 0x60];
+        legacy[..4].copy_from_slice(b"\xff\xd8\xff\xe1");
+        legacy[6..14].copy_from_slice(b"Exif\0\0II");
+        legacy[0x32..0x46].copy_from_slice(b"Dragon Age: Origins\0");
+        legacy[0x58..0x60].copy_from_slice(b"UNICODE\0");
+        legacy.extend(
+            "Hero^Warden~Type^User~Aspect^1.5~"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        let end = u16::try_from(legacy.len()).unwrap();
+        legacy[4..6].copy_from_slice(&end.to_be_bytes());
+        // Vanilla WriteExif placed FF E0 immediately at `end` instead of `end + 4`.
+        let tail = b"\xff\xe0\x00\x04ab\xff\xd9";
+        legacy.extend_from_slice(tail);
+
+        let parsed = parse_maker_note(extract_maker_note(&legacy).unwrap());
+        assert_eq!(parsed.hero, "Warden");
+        assert_eq!(parsed.kind, "User");
+        assert_eq!(parsed.aspect, 1.5);
+
+        strip_nonstandard_exif(&mut legacy);
+        let mut expected = b"\xff\xd8".to_vec();
+        expected.extend_from_slice(tail);
+        assert_eq!(legacy, expected);
     }
 }

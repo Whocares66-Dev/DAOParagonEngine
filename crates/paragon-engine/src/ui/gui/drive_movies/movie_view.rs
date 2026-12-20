@@ -104,10 +104,14 @@ impl CreateView<'_> {
             let html_movie_name = movie_name_lower.clone();
             let files: paragon_gui::player::Files = Box::new(move |url: &str| {
                 if let Some(trimmed) = strip_img_scheme(url) {
+                    let smoothed_swf = |(p, stage): (paragon_assets::atlas::Image, Option<(u32, u32)>)| {
+                        let (w, h) = stage.unwrap_or((p.width, p.height));
+                        Arc::from(paragon_gui::smooth::image_as_swf(&p, w, h))
+                    };
                     if movie_name_lower == "guicommunityfeatures"
                         && trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"))
                     {
-                        return crate::ui::profile_gallery::picture(&trimmed[5..]).map(Arc::from);
+                        return crate::ui::profile_gallery::picture_for_stage(&trimmed[5..]).map(smoothed_swf);
                     }
                     debug!("gui: {url}");
                     // Wrap every `img://` load in a bilinear-smoothed SWF (`is_smoothed: true`) so Ruffle uses
@@ -115,9 +119,7 @@ impl CreateView<'_> {
                     if let Some(sf) = &files_scaleform
                         && let Some(img) = sf.resolve_image(&trimmed)
                     {
-                        return Some(Arc::from(paragon_gui::smooth::image_as_swf(
-                            &img, img.width, img.height,
-                        )));
+                        return Some(smoothed_swf((img, None)));
                     }
                     let portrait_stage = (
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
@@ -126,10 +128,7 @@ impl CreateView<'_> {
                     return pictures
                         .borrow_mut()
                         .picture_for_stage(&trimmed, Some(portrait_stage))
-                        .map(|(p, stage)| {
-                            let (w, h) = stage.unwrap_or((p.width, p.height));
-                            Arc::from(paragon_gui::smooth::image_as_swf(&p, w, h))
-                        });
+                        .map(smoothed_swf);
                 }
                 let file = url.rsplit('/').next().unwrap_or("");
                 if let Some(sf) = &files_scaleform

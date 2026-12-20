@@ -2,7 +2,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, Image, ImageSampler, ImageType};
-use paragon_core::app::screenshot::USER_FOLDER;
+use paragon_core::app::screenshot::{USER_FOLDER, extract_maker_note, parse_maker_note, strip_nonstandard_exif};
 use paragon_core::gui::panels::profile::Screenshot;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
@@ -56,10 +56,21 @@ pub(super) fn screenshots() -> Vec<Screenshot> {
                 category,
                 ..Default::default()
             };
-            if let Some(note) = maker_note(&header) {
-                read_note(&mut shot, note);
-            } else if let Some(aspect) = jpeg_aspect(&header) {
-                // Paragon's own user screenshots are ordinary JPEGs without the original MakerNote.
+            if let Some(note) = extract_maker_note(&header) {
+                let meta = parse_maker_note(note);
+                shot.title = meta.title;
+                shot.description = meta.description;
+                shot.date = meta.date;
+                shot.hero = meta.hero;
+                shot.hero_class_id = meta.hero_class_id;
+                shot.status = meta.status;
+                shot.kind = meta.kind;
+                shot.aspect = meta.aspect;
+            }
+            if shot.aspect == 0.0
+                && let Some(aspect) = jpeg_aspect(&header)
+            {
+                // Ordinary JPEGs without a MakerNote (or without an Aspect field) fall back to frame dimensions.
                 shot.aspect = aspect;
             }
             let note = path.with_added_extension("paragon.json");
@@ -93,55 +104,6 @@ fn jpeg_aspect(bytes: &[u8]) -> Option<f32> {
         segments = &segments[2 + length..];
     }
     None
-}
-
-// JPGFileAccess::WriteExif (0x004E2D30) always prepends this exact APP1 layout.
-// PatchExifTemplate (0x004E29C0) stores the absolute end offset in the length field.
-fn maker_note(bytes: &[u8]) -> Option<&[u8]> {
-    if !bytes.starts_with(b"\xff\xd8\xff\xe1")
-        || bytes.get(6..14)? != b"Exif\0\0II"
-        || bytes.get(0x32..0x46)? != b"Dragon Age: Origins\0"
-        || bytes.get(0x58..0x60)? != b"UNICODE\0"
-    {
-        return None;
-    }
-    let end = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-    bytes.get(0x60..end)
-}
-
-// JPGFileAccess::ParseScreenshotInfo (0x004E3280) accepts an older pair of separators too.
-fn read_note(shot: &mut Screenshot, bytes: &[u8]) {
-    let units: Vec<_> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .copied()
-        .map(u16::from_le_bytes)
-        .collect();
-    let text = String::from_utf16_lossy(&units);
-    let separator = if text.contains('~') { '~' } else { '§' };
-    for record in text.split(separator) {
-        let Some((key, value)) = record.split_once('^').or_else(|| record.split_once('«')) else {
-            continue;
-        };
-        match key {
-            "Title" => shot.title = value.into(),
-            "Description" => shot.description = value.into(),
-            "Date" => shot.date = value.into(),
-            "Hero" => shot.hero = value.into(),
-            "HeroClassID" => shot.hero_class_id = value.into(),
-            "Status" => shot.status = value.into(),
-            "Type" => shot.kind = value.into(),
-            "Aspect" => {
-                shot.aspect = value
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|n| n.is_finite() && *n > 0.)
-                    .unwrap_or_default();
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Movie-provided text is never used to form a filesystem path.
@@ -184,20 +146,14 @@ pub(super) fn remove(name: &str) -> Option<()> {
     Some(())
 }
 
-pub(super) fn picture(request: &str) -> Option<Vec<u8>> {
-    let name = request.split('?').next()?;
-    let path = resolve(name)?;
-    let mut bytes = fs::read(path).ok()?;
+fn decode_picture_for_stage(
+    mut bytes: Vec<u8>,
+    request: &str,
+) -> Option<(paragon_assets::atlas::Image, Option<(u32, u32)>)> {
     if !bytes.starts_with(b"\xff\xd8\xff") {
         return None;
     }
-    if let Some(note) = maker_note(&bytes) {
-        // Undo WriteExif's non-standard APP1 length before handing the JPEG to a standard decoder.
-        bytes.drain(2..0x60 + note.len());
-    }
-    let Some((w, h)) = paragon_assets::atlas::query_size(request).filter(|&(w, h)| w > 0 && h > 0) else {
-        return Some(bytes);
-    };
+    strip_nonstandard_exif(&mut bytes);
     let image = Image::from_buffer(
         &bytes,
         ImageType::Extension("jpg"),
@@ -212,10 +168,19 @@ pub(super) fn picture(request: &str) -> Option<Vec<u8>> {
         height: image.height(),
         rgba: image.data?,
     };
-    if w > bitmap.width || h > bitmap.height {
-        return Some(paragon_gui::smooth::image_as_swf(&bitmap, w, h));
-    }
-    Some(paragon_gui::gfx::encode_png_uncompressed(&bitmap.scaled(w, h)))
+    let stage = paragon_assets::atlas::resolved_query_size(request, &bitmap)
+        .filter(|&(w, h)| w > 0 && h > 0 && (w, h) != (bitmap.width, bitmap.height));
+    Some((bitmap, stage))
+}
+
+/// Resolves a gallery screenshot at its full native resolution along with the requested Flash
+/// logical stage size (`?Width=...&Height=...`), matching `Atlases::picture_for_stage` so the
+/// caller wraps the native texels in a bilinear-smoothed SWF without CPU downscaling.
+pub(super) fn picture_for_stage(request: &str) -> Option<(paragon_assets::atlas::Image, Option<(u32, u32)>)> {
+    let name = request.split('?').next()?;
+    let path = resolve(name)?;
+    let bytes = fs::read(path).ok()?;
+    decode_picture_for_stage(bytes, request)
 }
 
 #[cfg(test)]
@@ -244,13 +209,34 @@ mod tests {
         );
         let end = u16::try_from(jpg.len()).unwrap();
         jpg[4..6].copy_from_slice(&end.to_be_bytes());
-        assert!(maker_note(&jpg[..jpg.len() - 1]).is_none());
+        assert!(extract_maker_note(&jpg[..jpg.len() - 1]).is_none());
         jpg.extend_from_slice(b"\xff\xe0");
-        let mut shot = Screenshot::default();
-        read_note(&mut shot, maker_note(&jpg).unwrap());
-        assert_eq!(shot.title, "Héroïne");
-        assert_eq!(shot.kind, "Story");
-        assert_eq!(shot.aspect, 1.5);
+        let meta = parse_maker_note(extract_maker_note(&jpg).unwrap());
+        assert_eq!(meta.title, "Héroïne");
+        assert_eq!(meta.kind, "Story");
+        assert_eq!(meta.aspect, 1.5);
+    }
+
+    #[test]
+    fn preview_keeps_native_resolution_and_reports_requested_stage_size() {
+        let (w, h) = (320u32, 180u32);
+        let rgb = vec![128u8; (w * h * 3) as usize];
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 90)
+            .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let meta = paragon_core::app::screenshot::ScreenshotMetadata {
+            hero: "Warden".into(),
+            kind: "User".into(),
+            aspect: w as f32 / h as f32,
+            ..Default::default()
+        };
+        let with_exif = paragon_core::app::screenshot::inject_exif(&jpg, &meta);
+
+        let (bitmap, stage) =
+            decode_picture_for_stage(with_exif, "shot-0123456789abcdef.jpg?Width=80&Height=45").unwrap();
+        assert_eq!((bitmap.width, bitmap.height), (w, h));
+        assert_eq!(stage, Some((80, 45)));
     }
 
     #[test]

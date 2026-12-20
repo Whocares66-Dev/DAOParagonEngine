@@ -395,7 +395,7 @@ pub fn query_size(name: &str) -> Option<(u32, u32)> {
     w.zip(h)
 }
 
-fn resolved_query_size(name: &str, picture: &Image) -> Option<(u32, u32)> {
+pub fn resolved_query_size(name: &str, picture: &Image) -> Option<(u32, u32)> {
     let (w, h) = query_dimensions(name);
     (w.is_some() || h.is_some()).then(|| (w.unwrap_or(picture.width), h.unwrap_or(picture.height)))
 }

@@ -1,19 +1,24 @@
 //! The screenshot key: `TakeScreenshotMessage` (bound to the Screenshot action, which `keymap.gda` gives Sysrq) names a
 //! file in the documents' `Screenshots\User\` and queues the request, and the frame's end writes what was queued
 //! (`paragon_core::app::screenshot`: `HandleMessage_TakeScreenshotMessage` 0x00642050,
-//! `Renderer::SaveQueuedScreenshots` 0x0045A500). The window's picture is the frame as drawn, the interface over it; a
-//! queue with a surface of its own (a renderer that draws to a texture, a portrait's) writes that texture instead,
-//! through `Screenshot::image`.
+//! `Renderer::SaveQueuedScreenshots` 0x0045A500). The window's picture is the final presented frame (including any
+//! MetalFX/FSR3 upscaling and HUD); a queue with a surface of its own writes that texture instead, through
+//! `Screenshot::image`. User JPEGs embed Dragon Age: Origins EXIF MakerNote metadata (`JPGFileAccess::WriteExif`
+//! 0x004E2D30: Hero, HeroClassID, Date, Type, Status, Aspect).
 //!
 //! What the exe's handler also does is not here: the story and achievement folders (the message's text names them;
-//! nothing in Paragon sends one), the file's embedded description (the hero, date, type and the like,
-//! `JPGFileAccess::WriteExifIfAny`), and the crop of a request's rectangle (none is given).
+//! nothing in Paragon sends one), and the crop of a request's rectangle (none is given).
 
 use crate::input::KeyMessage;
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use paragon_core::app::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, render_frame, user_path};
+use bevy::render::render_resource::TextureFormat;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use paragon_core::app::screenshot::{
+    ImageFormat, LocalTime, Queue, Request, Save, ScreenshotMetadata, inject_exif, render_frame, user_path,
+};
 use std::path::PathBuf;
+
+const USER_SCREENSHOT_JPEG_QUALITY: u8 = 95;
 
 /// Request to save a user screenshot, optionally suppressing `hide_in_screenshots: true` mod UI
 /// movies (such as Photo Cam's control panel) for the captured frame.
@@ -192,18 +197,10 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
         if *m != KeyMessage::TakeScreenshot {
             continue;
         }
-        let Some(documents) = documents() else {
-            warn!("screenshot: no documents folder to write in");
+        // The key's message names no story event (0x0064244A tests the id, which is 0).
+        let Some(path) = next_user_screenshot_path() else {
             continue;
         };
-        // The key's message names no story event (0x0064244A tests the id, which is 0).
-        let path = user_path(&documents, &now(), 0);
-        if let Some(folder) = path.parent()
-            && let Err(e) = std::fs::create_dir_all(folder)
-        {
-            warn!("screenshot: {}: {e}", folder.display());
-            continue;
-        }
         screenshots.0.queue_screenshot(Request {
             path,
             format: ImageFormat::Jpg,
@@ -211,27 +208,288 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
     }
 }
 
+/// Captures `GameModeController::HandleMessage_TakeScreenshotMessage` (0x00642050) metadata:
+/// hero display name (fallback `"---"`), hero class id, localized date, type (`0x615f4`), and
+/// offline status (`0x5d925`). `aspect` is filled from the actual captured pixel dimensions.
+fn snapshot_metadata(world: &World) -> ScreenshotMetadata {
+    let install = world.get_resource::<crate::world::level::Install>();
+    let talks = world.get_resource::<crate::conversation::dialogue::talks::Talks>();
+
+    let mut hero = "---".to_owned();
+    let mut hero_class_id = String::new();
+    if crate::scripting::rules::has_rules(world) {
+        let w = crate::scripting::rules::rules(world);
+        let hero_id = w.hero();
+        if let Some(obj) = w.get(hero_id)
+            && w.creature(hero_id).is_some()
+        {
+            let resolved_name = obj
+                .name
+                .text
+                .clone()
+                .or_else(|| {
+                    obj.name
+                        .strref
+                        .and_then(|id| u32::try_from(id).ok())
+                        .and_then(|id| talks.and_then(|t| t.string(id)))
+                })
+                .filter(|s| !s.is_empty());
+            if let Some(name) = resolved_name {
+                hero = name;
+            }
+            let class = w.property(
+                hero_id,
+                paragon_core::game::abilities::gate::CURRENT_CLASS,
+                paragon_core::world::properties::PropertyValue::Total,
+            ) as i32;
+            if class > 0 {
+                hero_class_id = class.to_string();
+            }
+        }
+    }
+
+    let local = chrono::Local::now();
+    let date = match (install, talks) {
+        (Some(install), Some(talks)) => {
+            use chrono::Datelike;
+            let locale = paragon_assets::language().to_ascii_lowercase();
+            let (dates, pattern, _) = paragon_data::save::datetime::content_formats(&install.0, talks, &locale);
+            dates.apply_date_time_format(
+                &pattern,
+                paragon_core::gui::panels::datetime::Parts {
+                    year: local.year(),
+                    month: local.month(),
+                    day: local.day(),
+                    hour: 0,
+                    minute: 0,
+                },
+            )
+        }
+        _ => local.format("%Y-%m-%d").to_string(),
+    };
+
+    let kind = talks
+        .and_then(|t| t.string(0x615f4))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "User".to_owned());
+    let status = talks
+        .and_then(|t| t.string(0x5d925))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Offline".to_owned());
+
+    ScreenshotMetadata {
+        date,
+        hero,
+        hero_class_id,
+        status,
+        kind,
+        ..Default::default()
+    }
+}
+
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let c = if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 };
+    let srgb = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+/// Converts a captured swapchain `Image` at full native resolution to tightly-packed RGB8.
+/// Handles linear extended-sRGB `Rgba16Float` HDR drawables by normalizing against
+/// `sdr_reference_white` and applying the sRGB OETF so HDR screenshots match display brightness.
+fn captured_image_to_rgb8(image: &Image, sdr_reference_white: f32) -> Option<(u32, u32, Vec<u8>)> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return None;
+    }
+    if image.texture_descriptor.format == TextureFormat::Rgba16Float {
+        let data = image.data.as_ref()?;
+        let pixel_count = (width as usize).checked_mul(height as usize)?;
+        if data.len() < pixel_count * 8 {
+            return None;
+        }
+        let inv_white = if sdr_reference_white.is_finite() && sdr_reference_white > 0.0 {
+            1.0 / sdr_reference_white
+        } else {
+            1.0
+        };
+        let mut rgb = Vec::with_capacity(pixel_count * 3);
+        for px in data[..pixel_count * 8].as_chunks::<8>().0 {
+            let r = half::f16::from_le_bytes([px[0], px[1]]).to_f32() * inv_white;
+            let g = half::f16::from_le_bytes([px[2], px[3]]).to_f32() * inv_white;
+            let b = half::f16::from_le_bytes([px[4], px[5]]).to_f32() * inv_white;
+            rgb.push(linear_to_srgb_u8(r));
+            rgb.push(linear_to_srgb_u8(g));
+            rgb.push(linear_to_srgb_u8(b));
+        }
+        return Some((width, height, rgb));
+    }
+    let rgb = image.clone().try_into_dynamic().ok()?.to_rgb8();
+    Some((rgb.width(), rgb.height(), rgb.into_raw()))
+}
+
+fn encode_user_screenshot_jpeg(
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    meta: &ScreenshotMetadata,
+) -> Result<Vec<u8>, String> {
+    let mut jpg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, USER_SCREENSHOT_JPEG_QUALITY)
+        .encode(rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(inject_exif(&jpg, meta))
+}
+
+fn save_user_screenshot(
+    path: PathBuf,
+    meta: ScreenshotMetadata,
+    sdr_reference_white: f32,
+) -> impl FnMut(On<ScreenshotCaptured>) {
+    move |captured: On<ScreenshotCaptured>| {
+        let Some((width, height, rgb)) = captured_image_to_rgb8(&captured.image, sdr_reference_white) else {
+            warn!(
+                "screenshot: failed to convert {:?} image for {}",
+                captured.image.texture_descriptor.format,
+                path.display()
+            );
+            return;
+        };
+        let mut meta = meta.clone();
+        meta.aspect = width as f32 / height as f32;
+        match encode_user_screenshot_jpeg(width, height, &rgb, &meta) {
+            Ok(bytes) => {
+                if let Err(e) = std::fs::write(&path, bytes) {
+                    warn!("screenshot: failed to write {}: {e}", path.display());
+                }
+            }
+            Err(e) => warn!("screenshot: failed to encode {}: {e}", path.display()),
+        }
+    }
+}
+
 /// `SaveQueuedScreenshots` after the frame: each queued request written, in order, and the queue emptied. A frame the
 /// loading task draws writes none (`IGraphicsInternal::RenderFrame` 0x0052A600 returns before its `SaveScreenshots`):
 /// the requests wait for the first frame with the world back on. A movie's frame writes them as any other.
-fn save_queued(mut commands: Commands, mut screenshots: ResMut<Screenshots>, readiness: Res<FrameCaptureReadiness>) {
-    if !readiness.user_screenshot_allowed {
+fn save_queued(world: &mut World) {
+    if !world.resource::<FrameCaptureReadiness>().user_screenshot_allowed {
         return;
     }
-    for save in screenshots.0.save_queued_screenshots::<Handle<Image>>(None) {
+    let queued = world
+        .resource_mut::<Screenshots>()
+        .0
+        .save_queued_screenshots::<Handle<Image>>(None);
+    if queued.is_empty() {
+        return;
+    }
+    let meta = snapshot_metadata(world);
+    let sdr_reference_white = world
+        .get_resource::<crate::render::hdr_output::HdrOutputState>()
+        .map_or(1.0, |hdr| hdr.sdr_reference_white());
+    for save in queued {
         match save {
             Save::Frame(request) => {
                 info!("screenshot: {}", request.path.display());
-                commands
-                    .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(request.path));
+                if request.format == ImageFormat::Jpg {
+                    world.spawn(Screenshot::primary_window()).observe(save_user_screenshot(
+                        request.path,
+                        meta.clone(),
+                        sdr_reference_white,
+                    ));
+                } else {
+                    world
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(request.path));
+                }
             }
             Save::Surface(surface, request) => {
                 info!("screenshot of a surface: {}", request.path.display());
-                commands
+                world
                     .spawn(Screenshot::image(surface))
                     .observe(save_to_disk(request.path));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+    use bevy::render::render_resource::{Extent3d, TextureDimension};
+    use paragon_core::app::screenshot::{extract_maker_note, parse_maker_note};
+
+    #[test]
+    fn hdr_rgba16f_capture_normalizes_white_and_applies_srgb_oetf() {
+        let half_bytes = |v: f32| half::f16::from_f32(v).to_le_bytes();
+        // Two pixels with sdr_reference_white = 2.0:
+        // Pixel 0: linear 0.21404 * 2.0 (mid-gray -> sRGB ~128), 0.0, 2.0 (diffuse white -> sRGB 255).
+        // Pixel 1: HDR highlight 4.0 (> white -> clamps to 255), NaN (-> 0), negative (-> 0).
+        let mut raw = Vec::new();
+        for v in [0.214_04 * 2.0, 0.0, 2.0, 1.0, 4.0, f32::NAN, -0.5, 1.0] {
+            raw.extend_from_slice(&half_bytes(v));
+        }
+        let img = Image::new(
+            Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            raw,
+            TextureFormat::Rgba16Float,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        let (w, h, rgb) = captured_image_to_rgb8(&img, 2.0).expect("hdr capture converts");
+        assert_eq!((w, h), (2, 1));
+        assert!(
+            (i16::from(rgb[0]) - 128).abs() <= 1,
+            "expected mid-gray ~128, got {}",
+            rgb[0]
+        );
+        assert_eq!(rgb[1], 0);
+        assert_eq!(rgb[2], 255);
+        assert_eq!(&rgb[3..6], &[255, 0, 0]);
+    }
+
+    #[test]
+    fn user_screenshot_jpeg_preserves_full_resolution_and_roundtrips_metadata() {
+        let (w, h) = (320u32, 200u32);
+        let rgb: Vec<u8> = (0..(w * h * 3) as usize).map(|i| (i % 251) as u8).collect();
+        let meta = ScreenshotMetadata {
+            date: "12/20/2026".into(),
+            hero: "Cousland".into(),
+            hero_class_id: "1".into(),
+            status: "Offline".into(),
+            kind: "User".into(),
+            aspect: w as f32 / h as f32,
+            ..Default::default()
+        };
+        let bytes = encode_user_screenshot_jpeg(w, h, &rgb, &meta).expect("encode jpeg");
+
+        // Decodes directly with standard JPEG decoder (no EXIF stripping needed) at full native size.
+        let decoded = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("jpg"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::default(),
+            RenderAssetUsages::default(),
+        )
+        .expect("standard jpeg decoder accepts injected exif");
+        assert_eq!((decoded.width(), decoded.height()), (w, h));
+
+        // Embedded MakerNote round-trips all fields.
+        let parsed = parse_maker_note(extract_maker_note(&bytes).expect("exif present"));
+        assert_eq!(parsed.hero, "Cousland");
+        assert_eq!(parsed.hero_class_id, "1");
+        assert_eq!(parsed.date, "12/20/2026");
+        assert_eq!(parsed.kind, "User");
+        assert_eq!(parsed.status, "Offline");
+        assert!((parsed.aspect - 1.6).abs() < 1e-5);
     }
 }

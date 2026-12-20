@@ -319,6 +319,47 @@ impl LodDistance {
     }
 }
 
+/// Paragon Upscaling mode persisted in `[Graphics] Upscaling` (MetalFX on macOS, FSR 3.1 on Vulkan).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpscalingOption {
+    #[default]
+    Off,
+    X1,
+    X1_5,
+    X2,
+}
+
+impl UpscalingOption {
+    const ALL: [Self; 4] = [Self::Off, Self::X1, Self::X1_5, Self::X2];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::X1 => "1x",
+            Self::X1_5 => "1.5x",
+            Self::X2 => "2x",
+        }
+    }
+
+    pub fn from_ini(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "none" => Some(Self::Off),
+            "1" | "1x" | "on" | "true" | "native" => Some(Self::X1),
+            "1.5" | "1.5x" | "quality" => Some(Self::X1_5),
+            "2" | "2x" | "performance" => Some(Self::X2),
+            _ => None,
+        }
+    }
+
+    pub fn step(self, delta: isize) -> Self {
+        step_clamped(&Self::ALL, self, delta)
+    }
+
+    pub fn can_step(self, delta: isize) -> bool {
+        can_step_slice(&Self::ALL, self, delta)
+    }
+}
+
 /// Paragon Ambient Occlusion preset persisted in `[Graphics] EnhancedAo`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AoLevel {
@@ -443,6 +484,7 @@ impl Default for OptionsConfig {
 pub struct ParagonConfig {
     pub game_dir: PathBuf,
     pub lod_distance: LodDistance,
+    pub upscaling: UpscalingOption,
     pub smaa: bool,
     pub ao: AoLevel,
     pub bloom: BloomOption,
@@ -455,6 +497,7 @@ impl Default for ParagonConfig {
         Self {
             game_dir: PathBuf::new(),
             lod_distance: LodDistance::default(),
+            upscaling: UpscalingOption::default(),
             smaa: true,
             ao: AoLevel::default(),
             bloom: BloomOption::default(),
@@ -537,6 +580,11 @@ impl LauncherConfig {
                 && let Some(lod) = LodDistance::from_ini(raw)
             {
                 config.paragon.lod_distance = lod;
+            }
+            if let Some(raw) = doc.get("Graphics", "Upscaling")
+                && let Some(upscaling) = UpscalingOption::from_ini(raw)
+            {
+                config.paragon.upscaling = upscaling;
             }
             if let Some(raw) = doc.get("Graphics", "EnhancedSmaa")
                 && let Some(smaa) = parse_bool_ini(raw)
@@ -651,6 +699,7 @@ impl LauncherConfig {
         );
         doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
         doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
+        doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
         doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
         doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
         doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
@@ -757,6 +806,9 @@ impl LauncherConfig {
         }
         if self.paragon.lod_distance != baseline.lod_distance {
             doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
+        }
+        if self.paragon.upscaling != baseline.upscaling {
+            doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
         }
         if self.paragon.ao != baseline.ao {
             doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
@@ -937,6 +989,7 @@ CustomFlag = enabled
             paragon: ParagonConfig {
                 game_dir: PathBuf::from("/Games/Dragon Age Origins"),
                 lod_distance: LodDistance::X8,
+                upscaling: UpscalingOption::X1_5,
                 smaa: false,
                 ao: AoLevel::High,
                 bloom: BloomOption::Highlights,
@@ -955,6 +1008,7 @@ CustomFlag = enabled
         assert!(rendered.contains("ControlledCharacterTactics = true\n"));
         assert!(rendered.contains("EnhancedSmaa = false\n"));
         assert!(rendered.contains("LodDistance = 8x\n"));
+        assert!(rendered.contains("Upscaling = 1.5x\n"));
         assert!(rendered.contains("EnhancedAo = High\n"));
         assert!(rendered.contains("EnhancedBloom = Highlights\n"));
         assert!(rendered.contains("ShowStats = true\n"));
@@ -1027,6 +1081,12 @@ CustomFlag = enabled
         assert_eq!(TextureDetail::High.step(1), TextureDetail::High);
         assert_eq!(LodDistance::X1.step(-1), LodDistance::X1);
         assert_eq!(LodDistance::Max.step(1), LodDistance::Max);
+        assert_eq!(UpscalingOption::Off.step(-1), UpscalingOption::Off);
+        assert!(!UpscalingOption::Off.can_step(-1));
+        assert!(UpscalingOption::Off.can_step(1));
+        assert_eq!(UpscalingOption::X2.step(1), UpscalingOption::X2);
+        assert!(!UpscalingOption::X2.can_step(1));
+        assert!(UpscalingOption::X2.can_step(-1));
         assert_eq!(AoLevel::Off.step(-1), AoLevel::Off);
         assert_eq!(AoLevel::High.step(1), AoLevel::High);
         assert_eq!(BloomOption::Vanilla.step(-1), BloomOption::Vanilla);
@@ -1091,6 +1151,7 @@ AntialiasingLevel=4
             paragon: ParagonConfig {
                 game_dir: PathBuf::from("/Games/DAO"),
                 lod_distance: LodDistance::Max,
+                upscaling: UpscalingOption::X2,
                 smaa: true,
                 ao: AoLevel::Medium,
                 bloom: BloomOption::Natural,
@@ -1155,6 +1216,19 @@ AntialiasingLevel=4
         assert!(paragon_text.contains("ShowStats = true"));
         assert!(!paragon_text.contains("GameDir"));
         assert!(!paragon_text.contains("LodDistance"));
+        assert!(!paragon_text.contains("Upscaling"));
+
+        // Changing Upscaling writes only Upscaling while preserving ShowStats.
+        let mut with_upscaling = only_stats.clone();
+        with_upscaling.paragon.upscaling = UpscalingOption::X1_5;
+        assert_eq!(
+            with_upscaling.save_changes_to_disk(&only_stats, false, &paths).unwrap(),
+            (false, true)
+        );
+        let paragon_text = std::fs::read_to_string(&paths.paragon_ini).unwrap();
+        assert!(paragon_text.contains("ShowStats = true"));
+        assert!(paragon_text.contains("Upscaling = 1.5x"));
+        assert!(!paragon_text.contains("GameDir"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

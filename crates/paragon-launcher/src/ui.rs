@@ -90,8 +90,9 @@ const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 7] = [
     ("Sound", SettingId::Sound),
 ];
 
-const PARAGON_OPTION_ROWS: [(&str, SettingId); 6] = [
+const PARAGON_OPTION_ROWS: [(&str, SettingId); 7] = [
     ("LOD Distance", SettingId::LodDistance),
+    ("Upscaling", SettingId::Upscaling),
     ("SMAA Anti-Aliasing", SettingId::Smaa),
     ("Ambient Occlusion", SettingId::Ao),
     ("Bloom", SettingId::Bloom),
@@ -372,6 +373,9 @@ impl LauncherState {
             SettingId::LodDistance => {
                 self.draft.paragon.lod_distance = self.draft.paragon.lod_distance.step(delta);
             }
+            SettingId::Upscaling => {
+                self.draft.paragon.upscaling = self.draft.paragon.upscaling.step(delta);
+            }
             SettingId::Smaa => {
                 self.draft.paragon.smaa = !self.draft.paragon.smaa;
             }
@@ -396,6 +400,7 @@ impl LauncherState {
             SettingId::GraphicsDetail => self.draft.options.graphics_detail.can_step(delta),
             SettingId::TextureDetail => self.draft.options.texture_detail.can_step(delta),
             SettingId::LodDistance => self.draft.paragon.lod_distance.can_step(delta),
+            SettingId::Upscaling => self.draft.paragon.upscaling.can_step(delta),
             SettingId::Ao => self.draft.paragon.ao.can_step(delta),
             _ => true,
         }
@@ -436,6 +441,7 @@ impl LauncherState {
             SettingId::TextureDetail => self.draft.options.texture_detail.label().to_owned(),
             SettingId::Sound => on_off(self.draft.options.sound_enabled).to_owned(),
             SettingId::LodDistance => self.draft.paragon.lod_distance.label().to_owned(),
+            SettingId::Upscaling => self.draft.paragon.upscaling.label().to_owned(),
             SettingId::Smaa => on_off(self.draft.paragon.smaa).to_owned(),
             SettingId::Ao => self.draft.paragon.ao.label().to_owned(),
             SettingId::Bloom => self.draft.paragon.bloom.label().to_owned(),
@@ -459,6 +465,7 @@ enum SettingId {
     TextureDetail,
     Sound,
     LodDistance,
+    Upscaling,
     Smaa,
     Ao,
     Bloom,
@@ -1439,15 +1446,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_columns_cover_all_thirteen_settings_uniquely() {
+    fn settings_columns_cover_all_fourteen_settings_uniquely() {
         let all: Vec<SettingId> = DISPLAY_AUDIO_ROWS
             .iter()
             .chain(PARAGON_OPTION_ROWS.iter())
             .map(|&(_, id)| id)
             .collect();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
         let unique: HashSet<SettingId> = all.into_iter().collect();
-        assert_eq!(unique.len(), 13);
+        assert_eq!(unique.len(), 14);
     }
 
     #[test]
@@ -1505,6 +1512,19 @@ mod tests {
         let max_label = state.setting_value_text(SettingId::Msaa);
         state.step_setting(SettingId::Msaa, 1);
         assert_eq!(state.setting_value_text(SettingId::Msaa), max_label);
+
+        // Upscaling clamps from Off through 2x without rollaround.
+        assert!(!state.can_step_setting(SettingId::Upscaling, -1));
+        assert_eq!(state.setting_value_text(SettingId::Upscaling), "Off");
+        state.step_setting(SettingId::Upscaling, 1);
+        assert_eq!(state.setting_value_text(SettingId::Upscaling), "1x");
+        state.step_setting(SettingId::Upscaling, 1);
+        assert_eq!(state.setting_value_text(SettingId::Upscaling), "1.5x");
+        state.step_setting(SettingId::Upscaling, 1);
+        assert_eq!(state.setting_value_text(SettingId::Upscaling), "2x");
+        assert!(!state.can_step_setting(SettingId::Upscaling, 1));
+        state.step_setting(SettingId::Upscaling, 1);
+        assert_eq!(state.setting_value_text(SettingId::Upscaling), "2x");
 
         // Resolution includes 4K 16:10 formatted with its aspect ratio.
         state.draft.options.resolution = (3840, 2400);
