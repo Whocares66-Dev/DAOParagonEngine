@@ -17,7 +17,8 @@ pub mod looping;
 pub mod object_records;
 pub mod save_slots;
 
-/// The folder Paragon keeps its saves and profile in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
+/// The folder Paragon keeps its saves in: `PARAGON_SAVES` when set, else the vanilla Dragon Age profile folder
+/// (`<Documents>/BioWare/Dragon Age`).
 pub fn saves_dir() -> PathBuf {
     paragon_assets::save::own_saves_dir()
 }

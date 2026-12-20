@@ -968,6 +968,11 @@ fn scaleform_transfers_validate_for_vulkan_and_metal() {
         crate::ui::gui::frame::SRGB_BLIT_SHADER,
         msl_2_1_options(),
     );
+    validate_and_lower_with_msl(
+        "Save picture thumbnail downsample",
+        crate::ui::picture::THUMBNAIL_BLIT_SHADER,
+        msl_2_1_options(),
+    );
 }
 
 #[test]

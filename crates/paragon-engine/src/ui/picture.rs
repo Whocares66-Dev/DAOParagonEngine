@@ -4,10 +4,12 @@
 //! `IGraphicsInternal::EndFrame` 0x00528BB0 takes it in the GUI pass after the scene and the vignette and before
 //! `DisplayMovies` 0x00528640 and `DrawGuiMovies` 0x005287B0, clearing the flag (+0x154) so that the movies are drawn
 //! on the frame that follows it. Here the frame is captured before the interface's movies and the display gamma ramp.
-//! HDR frames are already tonemapped at that point. Both paths are read back as sRGB bytes and made into a DDS
-//! ([`crate::ui::saves::dds_of`]).
+//! HDR frames are already tonemapped at that point. The GPU center-crops the frame to vanilla's `436:256`
+//! `Screenshot_mc` aspect ratio (`D3DSwapChain::SaveToFile` `0x00879750`, `mode == 1`) and box-filters it down to
+//! `1024x512` (2x vanilla's `512x256`) sRGB bytes before readback and DDS encoding
+//! ([`crate::ui::saves::dds_from_rgba_rows`]).
 
-use crate::ui::gui::frame::{FrameEncoding, SrgbBlit};
+use crate::ui::saves::{SAVE_THUMBNAIL_HEIGHT, SAVE_THUMBNAIL_WIDTH};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -17,6 +19,7 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
 use bevy::render::{RenderApp, RenderSystems};
+use paragon_gui::player::wgpu;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +29,242 @@ const PIXEL_BYTES: usize = 4;
 const MAP_PENDING: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_ERR: u8 = 2;
+
+pub(crate) const THUMBNAIL_BLIT_SHADER: &str = r"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+
+const CROP_ASPECT: f32 = 436.0 / 256.0;
+const OUT_SIZE: vec2<f32> = vec2<f32>(1024.0, 512.0);
+
+@vertex
+fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn srgb_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    let clamped = saturate(rgb);
+    return select(1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - 0.055, clamped * 12.92,
+                  clamped <= vec3<f32>(0.0031308));
+}
+
+fn linear_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    let clamped = saturate(rgb);
+    return select(pow((clamped + 0.055) / 1.055, vec3<f32>(2.4)), clamped / 12.92,
+                  clamped <= vec3<f32>(0.04045));
+}
+
+fn crop_uv_bounds() -> vec4<f32> {
+    let dims = vec2<f32>(textureDimensions(source, 0));
+    let src_aspect = dims.x / max(dims.y, 1.0);
+    var span: vec2<f32>;
+    if (src_aspect > CROP_ASPECT) {
+        span = vec2<f32>(CROP_ASPECT / src_aspect, 1.0);
+    } else {
+        span = vec2<f32>(1.0, src_aspect / CROP_ASPECT);
+    }
+    let min_uv = (vec2<f32>(1.0) - span) * 0.5;
+    return vec4<f32>(min_uv, span);
+}
+
+fn sample_box_linear(pos: vec2<f32>, decode_srgb: bool) -> vec3<f32> {
+    let bounds = crop_uv_bounds();
+    let min_uv = bounds.xy;
+    let span = bounds.zw;
+    let cell = span / OUT_SIZE;
+    let base_uv = min_uv + (pos - vec2<f32>(0.5)) * cell;
+    var sum = vec3<f32>(0.0);
+    for (var y: i32 = 0; y < 4; y = y + 1) {
+        for (var x: i32 = 0; x < 4; x = x + 1) {
+            let offset = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * 0.25;
+            let uv = base_uv + offset * cell;
+            var rgb = saturate(textureSampleLevel(source, samp, uv, 0.0).rgb);
+            if (decode_srgb) {
+                rgb = linear_rgb(rgb);
+            }
+            sum = sum + rgb;
+        }
+    }
+    return sum * (1.0 / 16.0);
+}
+
+@fragment
+fn downsample_linear(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(srgb_rgb(sample_box_linear(pos.xy, false)), 1.0);
+}
+
+@fragment
+fn downsample_srgb(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(srgb_rgb(sample_box_linear(pos.xy, true)), 1.0);
+}
+";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThumbnailSource {
+    /// Hardware-decoded linear samples (`Rgba16Float`, `Rgba8UnormSrgb`).
+    Linear,
+    /// Raw sRGB bytes stored in a UNORM texture (`Rgba8Unorm`).
+    Srgb,
+}
+
+impl ThumbnailSource {
+    fn for_format(format: TextureFormat) -> Option<Self> {
+        match format {
+            TextureFormat::Rgba16Float | TextureFormat::Rgba8UnormSrgb => Some(Self::Linear),
+            TextureFormat::Rgba8Unorm => Some(Self::Srgb),
+            _ => None,
+        }
+    }
+}
+
+/// GPU center-crop and 4x4 box-filter downsampler writing `1024x512` sRGB save thumbnails.
+struct ThumbnailBlit {
+    linear_pipeline: wgpu::RenderPipeline,
+    srgb_pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    target: Texture,
+    target_view: TextureView,
+}
+
+impl ThumbnailBlit {
+    fn new(device: &RenderDevice) -> Self {
+        let raw = device.wgpu_device();
+        let label = Some("paragon save picture downsample");
+        let module = raw.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(THUMBNAIL_BLIT_SHADER.into()),
+        });
+        let layout = raw.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = raw.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let make_pipeline = |entry_point: &str| {
+            raw.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label,
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let sampler = raw.create_sampler(&wgpu::SamplerDescriptor {
+            label,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let target = device.create_texture(&TextureDescriptor {
+            label: Some("paragon save picture sRGB"),
+            size: Extent3d {
+                width: SAVE_THUMBNAIL_WIDTH,
+                height: SAVE_THUMBNAIL_HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&Default::default());
+        Self {
+            linear_pipeline: make_pipeline("downsample_linear"),
+            srgb_pipeline: make_pipeline("downsample_srgb"),
+            layout,
+            sampler,
+            target,
+            target_view,
+        }
+    }
+
+    fn draw(&self, ctx: &mut RenderContext, source_view: &wgpu::TextureView, mode: ThumbnailSource) {
+        let label = Some("paragon save picture downsample");
+        let group = ctx
+            .render_device()
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label,
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+        let pipeline = match mode {
+            ThumbnailSource::Linear => &self.linear_pipeline,
+            ThumbnailSource::Srgb => &self.srgb_pipeline,
+        };
+        let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
+            label,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
 
 /// Where a picture's DDS goes.
 pub(crate) type Destination = Arc<Mutex<Option<Vec<u8>>>>;
@@ -160,64 +399,46 @@ fn sync_capture_readiness(picture: Res<Picture>, readiness: Res<crate::render::s
     }
 }
 
-/// The game view's frame as it is before the movies are laid over it, copied into a buffer once
-/// the scene is loaded and ready.
+/// The game view's frame as it is before the movies are laid over it, center-cropped and
+/// box-filtered into a `1024x512` sRGB readback buffer once the scene is loaded and ready.
 fn capture(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     picture: Res<Picture>,
     mut ctx: RenderContext,
-    mut encode: Local<Option<SrgbBlit>>,
+    mut blit: Local<Option<ThumbnailBlit>>,
 ) {
     let mut state = picture.0.lock().unwrap();
     if !state.ready || state.copied.is_some() || state.asked.is_empty() {
         return;
     }
     let target = view.into_inner();
-    let frame = target.main_texture();
-    let Some(encoding) = FrameEncoding::for_format(frame.format()) else {
+    let Some(mode) = ThumbnailSource::for_format(target.main_texture().format()) else {
         return;
     };
     let destinations = std::mem::take(&mut state.asked);
     state.copied = Some(copy_frame(
         &mut ctx,
-        &mut encode,
-        frame,
+        &mut blit,
         target.main_texture_view(),
-        encoding,
+        mode,
         destinations,
     ));
 }
 
 fn copy_frame(
     ctx: &mut RenderContext,
-    encode: &mut Option<SrgbBlit>,
-    frame: &Texture,
+    blit: &mut Option<ThumbnailBlit>,
     frame_view: &TextureView,
-    encoding: FrameEncoding,
+    mode: ThumbnailSource,
     destinations: Vec<Destination>,
 ) -> FrameCopy {
-    let size = frame.size();
-    let srgb = match encoding {
-        FrameEncoding::SrgbBytes => None,
-        FrameEncoding::LinearHdr => {
-            let texture = ctx.render_device().create_texture(&TextureDescriptor {
-                label: Some("paragon save picture sRGB"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let texture_view = texture.create_view(&Default::default());
-            encode
-                .get_or_insert_with(|| SrgbBlit::encode(ctx.render_device()))
-                .draw(ctx, frame_view, &texture_view, 0, size);
-            Some(texture)
-        }
+    let blit = blit.get_or_insert_with(|| ThumbnailBlit::new(ctx.render_device()));
+    blit.draw(ctx, frame_view, mode);
+    let size = Extent3d {
+        width: SAVE_THUMBNAIL_WIDTH,
+        height: SAVE_THUMBNAIL_HEIGHT,
+        depth_or_array_layers: 1,
     };
-    let source = srgb.as_ref().unwrap_or(frame);
     let row = RenderDevice::align_copy_bytes_per_row(size.width as usize * PIXEL_BYTES) as u32;
     let buffer = ctx.render_device().create_buffer(&BufferDescriptor {
         label: Some("paragon save picture"),
@@ -226,7 +447,7 @@ fn copy_frame(
         mapped_at_creation: false,
     });
     ctx.command_encoder().copy_texture_to_buffer(
-        source.as_image_copy(),
+        blit.target.as_image_copy(),
         TexelCopyBufferInfo {
             buffer: &buffer,
             layout: TexelCopyBufferLayout {
@@ -269,30 +490,13 @@ fn read_back(picture: Res<Picture>) {
     }
     if status == MAP_OK {
         let Some((copy, _)) = state.mapping.take() else { return };
-        let bytes = {
+        let dds = {
             let Ok(mapped) = copy.buffer.slice(..).get_mapped_range() else {
                 return;
             };
-            let mut rgba = Vec::with_capacity(copy.width as usize * copy.height as usize * PIXEL_BYTES);
-            for y in 0..copy.height as usize {
-                let from = y * copy.row as usize;
-                rgba.extend_from_slice(&mapped[from..from + copy.width as usize * PIXEL_BYTES]);
-            }
-            rgba
+            crate::ui::saves::dds_from_rgba_rows(copy.width, copy.height, copy.row as usize, &mapped)
         };
         copy.buffer.unmap();
-        let image = Image::new(
-            Extent3d {
-                width: copy.width,
-                height: copy.height,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            bytes,
-            TextureFormat::Rgba8UnormSrgb,
-            bevy::asset::RenderAssetUsages::default(),
-        );
-        let dds = crate::ui::saves::dds_of(&image);
         for destination in copy.destinations {
             *destination.lock().unwrap() = dds.clone();
         }
@@ -304,7 +508,31 @@ mod tests {
     use super::*;
     use crate::ui::gui::frame::tests::{submit, test_device, texture};
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_gui::player::wgpu;
+
+    fn run_capture(device: &RenderDevice, queue: &wgpu::Queue, frame: &wgpu::Texture) -> Vec<u8> {
+        let format = frame.format();
+        let picture = Picture::default();
+        let destination = Destination::default();
+        let captured = picture.clone();
+        let output = destination.clone();
+        let view = TextureView::from(frame.create_view(&Default::default()));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move |mut ctx: RenderContext| {
+            captured.0.lock().unwrap().copied = Some(copy_frame(
+                &mut ctx,
+                &mut None,
+                &view,
+                ThumbnailSource::for_format(format).unwrap(),
+                vec![output.clone()],
+            ));
+        });
+        let mut world = submit(device, queue, schedule);
+        world.insert_resource(picture);
+        world.run_system_once(read_back).unwrap();
+        device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        world.run_system_once(read_back).unwrap();
+        destination.lock().unwrap().take().unwrap()
+    }
 
     #[test]
     fn captures_matching_dds_colors_from_hdr_and_srgb_frames() {
@@ -324,29 +552,91 @@ mod tests {
                 wgpu::TexelCopyBufferLayout::default(),
                 frame.size(),
             );
-            let picture = Picture::default();
-            let destination = Destination::default();
-            let captured = picture.clone();
-            let output = destination.clone();
-            let mut schedule = Schedule::default();
-            schedule.add_systems(move |mut ctx: RenderContext| {
-                captured.0.lock().unwrap().copied = Some(copy_frame(
-                    &mut ctx,
-                    &mut None,
-                    &Texture::from(frame.clone()),
-                    &TextureView::from(frame.create_view(&Default::default())),
-                    FrameEncoding::for_format(format).unwrap(),
-                    vec![output.clone()],
-                ));
-            });
-            let mut world = submit(&device, &queue, schedule);
-            world.insert_resource(picture);
-            world.run_system_once(read_back).unwrap();
-            device.wgpu_device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            world.run_system_once(read_back).unwrap();
-            let dds = destination.lock().unwrap().take().unwrap();
+            let dds = run_capture(&device, &queue, &frame);
             assert_eq!(&dds[..4], b"DDS ");
+            assert_eq!(
+                u32::from_le_bytes(dds[12..16].try_into().unwrap()),
+                SAVE_THUMBNAIL_HEIGHT
+            );
+            assert_eq!(
+                u32::from_le_bytes(dds[16..20].try_into().unwrap()),
+                SAVE_THUMBNAIL_WIDTH
+            );
+            assert_eq!(
+                dds.len(),
+                128 + (SAVE_THUMBNAIL_WIDTH * SAVE_THUMBNAIL_HEIGHT * 4) as usize
+            );
             assert_eq!(&dds[128..132], &[255, 188, 137, 255], "{format:?}");
+        }
+    }
+
+    #[test]
+    fn crops_to_vanilla_aspect_and_box_filters_downscale() {
+        let Some((device, queue)) = test_device() else { return };
+        // Ultrawide 4096x1024 (aspect 4.0 > 436/256): vanilla crops horizontally to the centered 1744px strip
+        // and downscales 1024 rows to 512 (exact 2:1 vertical downscale). Paint the outer margins pure red and
+        // the cropped center with alternating 1px black/white rows so nearest-neighbor would alias to 0 while
+        // linear box filtering averages every output row to 0.5 linear (~188 sRGB).
+        let (src_w, src_h) = (4096u32, 1024u32);
+        let frame = device.wgpu_device().create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width: src_w,
+                height: src_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let crop_half = (src_h as f32 * (436.0 / 256.0) * 0.5) as u32; // 872px half-width around x = 2048
+        let left = src_w / 2 - crop_half;
+        let right = src_w / 2 + crop_half;
+        let mut pixels = vec![0u8; (src_w * src_h * 4) as usize];
+        for y in 0..src_h {
+            let row_color = if y % 2 == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            };
+            for x in 0..src_w {
+                let o = ((y * src_w + x) * 4) as usize;
+                let color = if x + 2 < left || x >= right + 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    row_color
+                };
+                pixels[o..o + 4].copy_from_slice(&color);
+            }
+        }
+        queue.write_texture(
+            frame.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(src_w * 4),
+                rows_per_image: Some(src_h),
+            },
+            frame.size(),
+        );
+
+        let dds = run_capture(&device, &queue, &frame);
+        let row = SAVE_THUMBNAIL_WIDTH as usize * 4;
+        // Center pixel: exact 50% linear average of 0.0 and 1.0 -> sRGB 188 (not aliased 0 or 255).
+        let mid = 128 + (SAVE_THUMBNAIL_HEIGHT as usize / 2) * row + (SAVE_THUMBNAIL_WIDTH as usize / 2) * 4;
+        let mid_bgra = &dds[mid..mid + 4];
+        assert!(
+            (184..=192).contains(&mid_bgra[0]) && mid_bgra[0] == mid_bgra[1] && mid_bgra[1] == mid_bgra[2],
+            "expected filtered mid-gray (~188) at center, got BGRA {mid_bgra:?}"
+        );
+        // Far-left and far-right thumbnail pixels (inside the 436:256 crop) must exclude the red outer margins.
+        for x in [2usize, SAVE_THUMBNAIL_WIDTH as usize - 3] {
+            let off = 128 + (SAVE_THUMBNAIL_HEIGHT as usize / 2) * row + x * 4;
+            let px = &dds[off..off + 4];
+            assert_eq!(px[0], px[2], "red outer margin leaked into thumbnail x={x}: {px:?}");
         }
     }
 

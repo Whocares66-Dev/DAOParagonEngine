@@ -4,12 +4,11 @@
 //! `DeleteSaveGame`, `SelectHero`, `RefreshHeroes`; the movie's own scripts, read from its AS, say which path is read
 //! where).
 //!
-//! A save is either one of Paragon's own (`.das` + `.das.met` + `screen.dds` in Paragon's own characters folder,
-//! with an optional `.cosave.json` co-save) or one of the original game's in the player's profile, which can be loaded
-//! and never written, changed or deleted. A character's list holds both, newest first. Paragon's own saves carry the
-//! engine's kinds (0 manual, 1 auto, 2 quick, 3 post-campaign); the original profile's carry their folder's number
-//! and a kind of 10 more (10 manual, 11 auto, 12 quick, 13 post-campaign), which is what the movie hands back with
-//! the slot.
+//! By default, Paragon reads and writes saves in the same `<Documents>/BioWare/Dragon Age/Characters/` folder as the
+//! original game (`.das` + `.das.met` + `screen.dds`, with an optional `.cosave.json` co-save). When `PARAGON_SAVES`
+//! redirects Paragon's own saves elsewhere, both directories are listed newest first: Paragon's own saves carry the
+//! engine's kinds (0 manual, 1 auto, 2 quick, 3 post-campaign) and can be overwritten/deleted, while saves from the
+//! separate original profile carry kind + 10 (10–13) and are read-only.
 
 mod catalog;
 mod jobs;
@@ -21,8 +20,8 @@ mod tests;
 pub(crate) use catalog::party_listing;
 pub use catalog::{Choose, refresh};
 pub use jobs::{SaveJob, message, run_jobs};
-pub(crate) use metadata::dds_of;
 pub use metadata::shot_into;
+pub(crate) use metadata::{SAVE_THUMBNAIL_HEIGHT, SAVE_THUMBNAIL_WIDTH, dds_from_rgba_rows};
 pub use screens::into_game;
 pub(crate) use screens::{close_screens, inventory_close, inventory_show, save_load_close};
 

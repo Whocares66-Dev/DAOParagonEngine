@@ -62,6 +62,7 @@ pub fn documents_folder() -> Option<std::path::PathBuf> {
 /// profile).
 pub fn profile_folder() -> Option<std::path::PathBuf> {
     std::env::var_os("PARAGON_DOCUMENTS")
+        .filter(|d| !d.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| documents_folder().map(|d| d.join("BioWare").join("Dragon Age")))
 }

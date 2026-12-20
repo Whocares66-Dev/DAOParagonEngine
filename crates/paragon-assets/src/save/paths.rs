@@ -236,9 +236,9 @@ fn migrate_legacy_data_once(target_root: &Path) {
     });
 }
 
-/// Paragon's default data directory for `Profile.json` and (on Windows/Linux) saves: [`app_data_dir`] (migrating any
-/// legacy data once on non-Windows), falling back to `<temp_dir>/Paragon` only if the environment provides no
-/// home/data directory at all.
+/// Paragon's default per-user settings/data directory for `Profile.json` (and fallback save storage if no Documents
+/// profile folder is available): [`app_data_dir`] (migrating any legacy data once on non-Windows), falling back to
+/// `<temp_dir>/Paragon` only if the environment provides no home/data directory at all.
 pub fn default_data_dir() -> PathBuf {
     if let Some(dir) = app_data_dir() {
         migrate_legacy_data_once(&dir);
@@ -247,20 +247,33 @@ pub fn default_data_dir() -> PathBuf {
     std::env::temp_dir().join("Paragon")
 }
 
-/// The folder Paragon keeps its own saves in: `PARAGON_SAVES` (when set and non-empty), else on macOS the classic
-/// DAO profile directory (`~/Documents/BioWare/Dragon Age`, respecting `PARAGON_DOCUMENTS`) so saves live directly
-/// under `~/Documents/BioWare/Dragon Age/Characters/`, else `<default_data_dir>/saves`.
+fn own_saves_dir_for(
+    lookup: impl Fn(&str) -> Option<OsString>,
+    profile: Option<PathBuf>,
+    fallback_data: impl FnOnce() -> PathBuf,
+) -> PathBuf {
+    if let Some(dir) = lookup("PARAGON_SAVES").filter(|d| !d.is_empty()) {
+        return dir.into();
+    }
+    if let Some(profile) = profile {
+        return profile;
+    }
+    fallback_data().join("saves")
+}
+
+/// The folder Paragon reads and writes saves in:
+/// 1. `PARAGON_SAVES` when set and non-empty (explicit isolated save directory override).
+/// 2. The vanilla Dragon Age profile folder (`<Documents>/BioWare/Dragon Age`, respecting `PARAGON_DOCUMENTS`) on
+///    Windows, macOS, and Linux so Paragon and vanilla share `Characters/`.
+/// 3. `<default_data_dir>/saves` only when no Documents/profile folder is available.
 pub fn own_saves_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("PARAGON_SAVES").filter(|d| !d.is_empty()) {
         return dir.into();
     }
     if CURRENT_PLATFORM == Platform::MacOs {
         migrate_macos_app_support_once();
-        if let Some(profile) = macos_profile_dir_for(|key| std::env::var_os(key)) {
-            return profile;
-        }
     }
-    default_data_dir().join("saves")
+    own_saves_dir_for(|key| std::env::var_os(key), crate::profile_folder(), default_data_dir)
 }
 
 /// Where Paragon's own saves of the original's format are kept, laid out as a profile's characters are
@@ -271,7 +284,9 @@ pub fn own_characters_dir() -> PathBuf {
 
 #[cfg(test)]
 mod slot_folder_tests {
-    use super::{Platform, app_data_dir_for, migrate_legacy_data, migrate_macos_app_support, slot_folder};
+    use super::{
+        Platform, app_data_dir_for, migrate_legacy_data, migrate_macos_app_support, own_saves_dir_for, slot_folder,
+    };
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -459,5 +474,30 @@ mod slot_folder_tests {
         assert!(find_save("own:Hero/../../Outside").is_none());
         assert!(find_save("own:Hero/Slot_1/extra").is_none());
         assert!(find_save("own:Hero/..").is_none());
+    }
+
+    #[test]
+    fn own_saves_dir_uses_vanilla_profile_by_default_and_honors_paragon_saves_override() {
+        let profile = PathBuf::from("/docs/BioWare/Dragon Age");
+        let fallback = || PathBuf::from("/fallback");
+
+        // Default (unset or empty PARAGON_SAVES) uses the vanilla BioWare profile directory.
+        assert_eq!(own_saves_dir_for(lookup(&[]), Some(profile.clone()), fallback), profile);
+        assert_eq!(
+            own_saves_dir_for(lookup(&[("PARAGON_SAVES", "")]), Some(profile.clone()), fallback),
+            profile
+        );
+
+        // Explicit non-empty PARAGON_SAVES overrides the vanilla profile directory.
+        assert_eq!(
+            own_saves_dir_for(lookup(&[("PARAGON_SAVES", "/isolated/saves")]), Some(profile), fallback,),
+            PathBuf::from("/isolated/saves")
+        );
+
+        // Without any profile folder, falls back to <default_data_dir>/saves.
+        assert_eq!(
+            own_saves_dir_for(lookup(&[]), None, fallback),
+            PathBuf::from("/fallback").join("saves")
+        );
     }
 }

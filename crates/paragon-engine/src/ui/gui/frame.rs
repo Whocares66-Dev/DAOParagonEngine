@@ -252,13 +252,13 @@ pub(super) fn sync_blank_frame(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FrameEncoding {
+enum FrameEncoding {
     SrgbBytes,
     LinearHdr,
 }
 
 impl FrameEncoding {
-    pub(crate) fn for_format(format: wgpu::TextureFormat) -> Option<Self> {
+    fn for_format(format: wgpu::TextureFormat) -> Option<Self> {
         match format {
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => Some(Self::SrgbBytes),
             wgpu::TextureFormat::Rgba16Float => Some(Self::LinearHdr),
@@ -516,7 +516,7 @@ enum BlitMode {
     Overlay,
 }
 
-/// Transfers between the post-tonemap frame and the opaque gamma backdrop used by Ruffle and save pictures.
+/// Transfers between the post-tonemap frame and the opaque gamma backdrop used by Ruffle.
 pub(crate) struct SrgbBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -527,7 +527,7 @@ pub(crate) struct SrgbBlit {
 }
 
 impl SrgbBlit {
-    pub(crate) fn encode(device: &RenderDevice) -> Self {
+    fn encode(device: &RenderDevice) -> Self {
         Self::new(device, BlitMode::Encode)
     }
 
@@ -609,7 +609,7 @@ impl SrgbBlit {
         }
     }
 
-    pub(crate) fn draw(
+    fn draw(
         &mut self,
         ctx: &mut RenderContext,
         source: &wgpu::TextureView,

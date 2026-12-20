@@ -55,7 +55,7 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 }
 
 /// The running game saved in vanilla `.das` + `.das.met` format (with any mod co-save). By default into Paragon's own
-/// characters folder (`PARAGON_SAVES/Characters`, else `%LOCALAPPDATA%\Paragon\saves\Characters`), loaded again with
+/// characters folder (`PARAGON_SAVES/Characters`, else `<Documents>/BioWare/Dragon Age/Characters`), loaded again with
 /// `paragon/load` of `own:<character>/<slot>`. With `format` "original", into a new slot of that character in the
 /// player's profile (never overwriting an existing slot). The result lists what the writer could not write and any
 /// duplicate ids.
