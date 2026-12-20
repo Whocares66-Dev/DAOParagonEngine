@@ -38,6 +38,18 @@ pub const MOVEMENT_TREE: i32 = 0;
 /// 0x00A60B50), and the row a body at rest plays.
 pub const PAUSE: i32 = 1;
 
+/// Row 904 (`wicrouch_activate`, `Crouch Activate`) in `anim_base.gda`: the one-shot crouch interaction played by
+/// trap disarm (`placeable_core.ncs`), trap placement (`abi_base.gda`), and low placeables (`bhn000ip_door_pantry`,
+/// `cli220ip_ballista_top`, `ran950_placeable_axe`).
+///
+/// Intentional improvement over vanilla DAO: `anim_base.gda` chains `904 -> 907 (wicrouch_loop, looping) -> 906
+/// (wicrouch_exit) -> 1 (pause)`, while `placeable_core.ncs` calls `CommandPlayAnimation(904, 0, FALSE, TRUE)`
+/// without `bPlayNext` or a follow-up exit, leaving the character crouched indefinitely until movement input. When
+/// played from a non-crouching state (`previous != 907`), skip the crouch loop and hand straight on to its exit
+/// (`906 -> 1`), while preserving `907` if the creature was already crouching and leaving `*_enter` rows (`905`,
+/// `910`, etc.) untouched for ambient NPCs.
+const CROUCH_ACTIVATE: i32 = 904;
+
 /// The rows a body is playing, has played and will play next, and the trees it finds their clips in: on the entity of
 /// the object whose body plays them, there while the object has a body (the host puts it there with the body and takes
 /// it with it).
@@ -170,7 +182,7 @@ impl PlayingRows {
         self.current = row;
         self.plays = self.plays.wrapping_add(1);
         if let (Some(data), Some(loops)) = (data, loops) {
-            self.next = next_after(self.next, row, loops, data);
+            self.next = next_after(self.next, self.previous, row, loops, data);
         }
         let root = std::mem::replace(&mut self.root, self.trees.stamp());
         !(loops == Some(true) && self.previous == row && root == self.root)
@@ -295,14 +307,31 @@ impl KeptRows {
 
 /// The next row after a play of `row`, which `loops` or not: a looping row is its own next; a one-shot's is its
 /// `TransitionTo` where that is not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves
-/// `next` as it was.
-fn next_after(next: i32, row: i32, loops: bool, data: &dyn Data) -> i32 {
+/// `next` as it was. For [`CROUCH_ACTIVATE`] played from outside its crouch loop (`previous != to`), skip the
+/// looping crouch hold and hand straight on to its exit row (`TransitionTo(to)`) so trap disarm/placement stands
+/// back up into idle instead of staying crouched forever.
+fn next_after(next: i32, previous: i32, row: i32, loops: bool, data: &dyn Data) -> i32 {
     if loops {
         return row;
     }
     match row_transition(data, row) {
         0 => next,
-        to => i32::from(to as u16),
+        to => {
+            let to = i32::from(to as u16);
+            // INTENTIONAL IMPROVEMENT OVER VANILLA (documented in docs/DIFFERENCES.md — do not revert for vanilla
+            // parity): `placeable_core.ncs` (trap disarm) and trap-placing abilities play `904` (`wicrouch_activate`)
+            // from standing without queueing `906` (`wicrouch_exit`) or `1` (`pause`). Vanilla `anim_base.gda` chains
+            // `904 -> 907 (wicrouch_loop)`, leaving the creature stuck crouched indefinitely until further movement
+            // input. When `904` starts from outside `907`, skip `907` straight to `906` (`wicrouch_exit -> pause`);
+            // ambient/already-crouched `907 -> 904` and explicit `905` (`wicrouch_enter -> 907`) stay untouched.
+            if row == CROUCH_ACTIVATE && previous != to {
+                let exit = row_transition(data, to);
+                if exit != 0 {
+                    return i32::from(exit as u16);
+                }
+            }
+            to
+        }
     }
 }
 
@@ -503,5 +532,57 @@ mod tests {
             !object_animation_loops(&w, &Trees, c, ROW),
             "the body's node plays once"
         );
+    }
+
+    /// Trap disarm / placement plays `904` (`wicrouch_activate`) from standing (`PAUSE` or `MOVEMENT_TREE`).
+    /// Instead of handing on to `907` (`wicrouch_loop`, leaving the character crouched until movement input),
+    /// it must skip the crouch loop and transition through `906` (`wicrouch_exit`) back to `PAUSE` (1).
+    /// Playing `904` while already crouching in `907` keeps `907`, and `905` (`wicrouch_enter`) still enters `907`.
+    #[test]
+    fn crouch_activate_from_standing_exits_to_idle_while_crouch_enter_and_crouched_activate_keep_loop() {
+        const CROUCH_ENTER: i32 = 905;
+        const CROUCH_EXIT: i32 = 906;
+        const CROUCH_LOOP: i32 = 907;
+        const CROUCH_ROWS: crate::test_support::Tables = crate::test_support::Tables {
+            ints: &[
+                (crate::tables::anim_base::ID, "Type", PAUSE, 1),
+                (crate::tables::anim_base::ID, "TransitionTo", PAUSE, PAUSE),
+                (crate::tables::anim_base::ID, "Type", CROUCH_ACTIVATE, 4),
+                (crate::tables::anim_base::ID, "TransitionTo", CROUCH_ACTIVATE, CROUCH_LOOP),
+                (crate::tables::anim_base::ID, "Type", CROUCH_ENTER, 4),
+                (crate::tables::anim_base::ID, "TransitionTo", CROUCH_ENTER, CROUCH_LOOP),
+                (crate::tables::anim_base::ID, "Type", CROUCH_EXIT, 4),
+                (crate::tables::anim_base::ID, "TransitionTo", CROUCH_EXIT, PAUSE),
+                (crate::tables::anim_base::ID, "Type", CROUCH_LOOP, 5),
+                (crate::tables::anim_base::ID, "TransitionTo", CROUCH_LOOP, CROUCH_EXIT),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
+
+        // Standing idle -> 904 -> clip_done plays 906 -> clip_done plays 1 (PAUSE).
+        let mut rows = PlayingRows::default();
+        rows.play(PAUSE, Some(&CROUCH_ROWS));
+        rows.play(CROUCH_ACTIVATE, Some(&CROUCH_ROWS));
+        assert_eq!(rows.next(), CROUCH_EXIT, "standing -> 904 must hand to crouch exit 906");
+        rows.play(rows.next(), Some(&CROUCH_ROWS));
+        assert_eq!(rows.current(), CROUCH_EXIT);
+        assert_eq!(rows.next(), PAUSE, "crouch exit 906 must hand to pause 1");
+
+        // Fresh/walking (current == 0) -> 904 also stands back up through 906.
+        let mut walking = PlayingRows::default();
+        walking.play(CROUCH_ACTIVATE, Some(&CROUCH_ROWS));
+        assert_eq!(walking.next(), CROUCH_EXIT);
+
+        // Already crouched in 907 -> 904 stays in 907.
+        let mut crouched = PlayingRows::default();
+        crouched.play(CROUCH_LOOP, Some(&CROUCH_ROWS));
+        crouched.play(CROUCH_ACTIVATE, Some(&CROUCH_ROWS));
+        assert_eq!(crouched.next(), CROUCH_LOOP, "crouched -> 904 must stay in crouch loop 907");
+
+        // Explicit crouch enter (905) from standing still enters 907 for ambient NPCs.
+        let mut npc = PlayingRows::default();
+        npc.play(PAUSE, Some(&CROUCH_ROWS));
+        npc.play(CROUCH_ENTER, Some(&CROUCH_ROWS));
+        assert_eq!(npc.next(), CROUCH_LOOP, "905 crouch enter must still enter crouch loop 907");
     }
 }
