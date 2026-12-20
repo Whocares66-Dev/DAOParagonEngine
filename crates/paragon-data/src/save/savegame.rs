@@ -143,46 +143,84 @@ pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
     save_path_in(name, None)
 }
 
+fn read_save_file(
+    name: &str,
+    own_saves_dir: Option<&std::path::Path>,
+) -> Result<(std::path::PathBuf, Arc<[u8]>), String> {
+    let path = save_path_in(name, own_saves_dir).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let bytes: Arc<[u8]> = Arc::from(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+    Ok((path, bytes))
+}
+
+/// Shared `SaveGame::Read` (0x00645650) + `LoadGameFromSlot` (0x005DA500) validation over raw `.das` bytes:
+/// checks PC GFF V4.0 header, supported version/build, and non-empty campaign resource for both lightweight
+/// header pre-checks ([`open_header_in`]) and full save loads ([`open_in`]).
+fn validate_save_bytes<T>(
+    name: &str,
+    bytes: &[u8],
+    path: &str,
+    players: &str,
+    parse: impl FnOnce() -> Result<T, String>,
+    version: impl Fn(&T) -> &paragon_formats::save::Version,
+    campaign_resource: impl Fn(&T) -> &str,
+) -> Result<(T, Option<(String, String)>), String> {
+    let mut parsed = None;
+    let read = paragon_core::gui::panels::saves::save_game_read(
+        bytes,
+        || matches!(parsed.insert(parse()), Ok(item) if version(item).supported()),
+        path,
+        players,
+    );
+    let item = match parsed {
+        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
+        Some(Err(e)) => return Err(e),
+        Some(Ok(item)) => item,
+    };
+    let Some(read) = read else {
+        let v = version(&item);
+        return Err(format!(
+            "save {name}: build {} version {} is not one the game loads",
+            v.build, v.save_version
+        ));
+    };
+    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is
+    // empty (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
+    if campaign_resource(&item).is_empty() {
+        return Err(format!("save {name}: it names no campaign"));
+    }
+    Ok((item, read.picture))
+}
+
 fn parse_and_validate(
     name: &str,
     path: &std::path::Path,
     bytes: Arc<[u8]>,
     players: &str,
 ) -> Result<(Save, crate::fields::SavedFile, Option<(String, String)>), String> {
-    // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
-    // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
-    // is a file that cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your
-    // file may have been corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes:
-    // a save of the player's original profile is out of it, and its profile is left as it is.
-    let mut parsed = None;
-    let read = paragon_core::gui::panels::saves::save_game_read(
+    let path_str = path.to_string_lossy();
+    let ((save, raw), picture) = validate_save_bytes(
+        name,
         &bytes,
-        || {
-            matches!(
-                parsed.insert(crate::savegame::parse_with_file(Arc::clone(&bytes))),
-                Ok((save, _)) if save.supported()
-            )
-        },
-        &path.to_string_lossy(),
+        &path_str,
         players,
-    );
-    let (save, raw) = match parsed {
-        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
-        Some(Err(e)) => return Err(e),
-        Some(Ok(opened)) => opened,
-    };
-    let Some(read) = read else {
-        return Err(format!(
-            "save {name}: build {} version {} is not one the game loads",
-            save.version.build, save.version.save_version
-        ));
-    };
-    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is
-    // empty (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
-    if save.campaign.resource.is_empty() {
-        return Err(format!("save {name}: it names no campaign"));
-    }
-    Ok((save, raw, read.picture))
+        || crate::savegame::parse_with_file(Arc::clone(&bytes)),
+        |(save, _)| &save.version,
+        |(save, _)| &save.campaign.resource,
+    )?;
+    Ok((save, raw, picture))
+}
+
+fn parse_and_validate_header(name: &str, bytes: &[u8]) -> Result<paragon_formats::save::SaveHeader, String> {
+    let (header, _) = validate_save_bytes(
+        name,
+        bytes,
+        "",
+        "",
+        || paragon_formats::save::SaveHeader::parse(bytes).map_err(|e| format!("save {name}: {e}")),
+        |h| &h.version,
+        |h| &h.campaign_resource,
+    )?;
+    Ok(header)
 }
 
 /// Reads only the `.das` header (version, campaign resource, and `SavegameAddinsList`) for fast pre-load
@@ -192,37 +230,8 @@ pub fn open_header_in(
     name: &str,
     own_saves_dir: Option<&std::path::Path>,
 ) -> Result<paragon_formats::save::SaveHeader, String> {
-    let path = save_path_in(name, own_saves_dir).ok_or_else(|| format!("no save {name} in the profile"))?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut parsed = None;
-    let read = paragon_core::gui::panels::saves::save_game_read(
-        &bytes,
-        || {
-            matches!(
-                parsed.insert(
-                    paragon_formats::save::SaveHeader::parse(&bytes).map_err(|e| format!("save {name}: {e}"))
-                ),
-                Ok(header) if header.supported()
-            )
-        },
-        "",
-        "",
-    );
-    let header = match parsed {
-        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
-        Some(Err(e)) => return Err(e),
-        Some(Ok(header)) => header,
-    };
-    if read.is_none() {
-        return Err(format!(
-            "save {name}: build {} version {} is not one the game loads",
-            header.version.build, header.version.save_version
-        ));
-    }
-    if header.campaign_resource.is_empty() {
-        return Err(format!("save {name}: it names no campaign"));
-    }
-    Ok(header)
+    let (_, bytes) = read_save_file(name, own_saves_dir)?;
+    parse_and_validate_header(name, &bytes)
 }
 
 /// The save named by `<character>/<slot>` or `own:<character>/<slot>`, opened with an optional
@@ -233,8 +242,7 @@ pub fn open_in(
     remember_played: impl FnOnce(&str),
 ) -> Result<SaveFile, String> {
     let _phase = paragon_assets::profile::phase("savegame::open");
-    let path = save_path_in(name, own_saves_dir).ok_or_else(|| format!("no save {name} in the profile"))?;
-    let bytes: Arc<[u8]> = Arc::from(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let (path, bytes) = read_save_file(name, own_saves_dir)?;
     let own_chars = own_saves_dir.map_or_else(paragon_assets::save::own_characters_dir, |dir| dir.join("Characters"));
     let players = format!("{}\\", own_chars.display());
     let (save, raw, picture) = parse_and_validate(name, &path, bytes, &players)?;
@@ -329,8 +337,13 @@ mod tests {
         let blank = paragon_formats::save::blank();
         let written = captured.write_original(&blank).expect("write das");
         let path = std::path::Path::new("Characters/Hero/Saves/Slot_1/savegame.das");
-        let (opened, _, _) = parse_and_validate("own:Hero/Slot_1", path, Arc::from(written.bytes), "Characters\\")
-            .expect("open valid das");
+        let written_bytes: Arc<[u8]> = Arc::from(written.bytes);
+        let header = parse_and_validate_header("own:Hero/Slot_1", &written_bytes).expect("open valid header");
+        let (opened, _, _) =
+            parse_and_validate("own:Hero/Slot_1", path, written_bytes, "Characters\\").expect("open valid das");
+        assert_eq!(header.campaign_resource, opened.campaign.resource);
+        assert_eq!(header.version, opened.version);
+        assert_eq!(header.add_ins, opened.add_ins);
         assert_eq!(opened.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
         assert_eq!(opened.campaign.entry_area_list, "bhm01al_tower");
 
@@ -339,6 +352,7 @@ mod tests {
         let broken = no_campaign.write_original(&blank).expect("write broken das");
         let parsed = crate::savegame::parse(&broken.bytes).expect("otherwise readable");
         assert!(parsed.supported() && parsed.campaign.resource.is_empty());
+        assert!(parse_and_validate_header("own:Hero/Slot_1", &broken.bytes).is_err());
         assert!(parse_and_validate("own:Hero/Slot_1", path, Arc::from(broken.bytes), "Characters\\").is_err());
     }
 }

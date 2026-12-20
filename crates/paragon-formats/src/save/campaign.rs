@@ -76,13 +76,18 @@ pub struct SavedCampaign {
 }
 
 impl SavedCampaign {
+    /// Reads only the campaign `.cif` resource name (`SavegameCampaignResource`, field 16014).
+    pub(super) fn read_resource(s: &Struct<'_>) -> String {
+        fields::text(s, l::CAMPAIGN_RESOURCE).unwrap_or_default()
+    }
+
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let journal = s.child(l::JOURNAL).map_or_default(|j| journal::read(&j));
         let map = s.child(l::WORLDMAP).map_or_default(|w| world_map::read(&w));
         let actions = s.child(l::PLOT_ACTIONS);
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(super::NO_OBJECT),
-            resource: fields::text(s, l::CAMPAIGN_RESOURCE).unwrap_or_default(),
+            resource: Self::read_resource(s),
             creature_time_before_decay: fields::unset_aware(s, l::CREATURE_TIME_BEFORE_DECAY, fields::int),
             vars: variables::read(s),
             entry_area: fields::text(s, l::CAMPAIGN_CIF_ENTRY_AREA).unwrap_or_default(),

@@ -165,19 +165,22 @@ impl SaveHeader {
         self.version.supported()
     }
 
+    /// Reads the header fields from a parsed GFF4 `SAVE` root struct (shared by [`Self::parse`] and [`Save::parse_file`]).
+    fn read_root(top: &Struct<'_>) -> Self {
+        Self {
+            version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
+            campaign_resource: top
+                .child(labels::CAMPAIGN)
+                .map_or_default(|c| campaign::SavedCampaign::read_resource(&c)),
+            add_ins: meta::add_ins(top),
+        }
+    }
+
     /// Parses only the version, campaign resource, and add-in list from `.das` bytes.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
         let file = File::parse(bytes)?;
         let top = save_root(&file)?;
-        let campaign_resource = top
-            .child(labels::CAMPAIGN)
-            .and_then(|c| fields::text(&c, labels::CAMPAIGN_RESOURCE))
-            .unwrap_or_default();
-        Ok(Self {
-            version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
-            campaign_resource,
-            add_ins: meta::add_ins(&top),
-        })
+        Ok(Self::read_root(&top))
     }
 }
 
@@ -259,6 +262,7 @@ impl Save {
     /// also retains the file's schema.
     pub fn parse_file(file: &File<'_>) -> Result<Self, ReadError> {
         let top = save_root(file)?;
+        let header = SaveHeader::read_root(&top);
         let state = top.child(labels::GAME_STATE).map_or_default(|g| events::read(&g));
         let player = top.child(labels::PLAYERCHAR).map_or_default(|p| party::player(&p));
         Ok(Self {
@@ -269,10 +273,10 @@ impl Save {
             party: top.child(labels::PARTY_LIST).map(|p| party::SavedParty::read(&p)),
             areas: top.map_structs(labels::AREA_LIST, area::SavedArea::read),
             seconds_played: player.seconds_played,
-            version: top.child(labels::VERSION).map_or_default(|v| meta::Version::read(&v)),
+            version: header.version,
             map_zoom: player.map_zoom,
             map_legend: player.map_legend,
-            add_ins: meta::add_ins(&top),
+            add_ins: header.add_ins,
             world_timer: state.world_timer,
             next_effect_id: state.next_effect_id,
             id_pools: meta::id_pools(&top),

@@ -494,17 +494,7 @@ fn advance_load_step(world: &mut World, mut job: LoadJob, step: LoadStep, sync: 
             let opened = match opened {
                 Ok(opened) => opened,
                 Err(e) => {
-                    if let Some(mut interface) = world.get_resource_mut::<Interface>() {
-                        interface.add_in_load.clear();
-                    }
-                    if let Some(talks) = world
-                        .get_resource::<crate::conversation::dialogue::talks::Talks>()
-                        .cloned()
-                    {
-                        world
-                            .resource_mut::<Interface>()
-                            .load_game_from_slot_unreadable(|id| talks.string(id));
-                    }
+                    crate::save::savegame::loading::report_unreadable_save(world);
                     // The existing world has not been touched yet: finish `GameMode::Loading` back to the
                     // prior mode without triggering `GameMode::Pregame` / `start_over` (which would destroy
                     // a live in-game session and wipe `popup_pending`).

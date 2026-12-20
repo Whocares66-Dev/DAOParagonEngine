@@ -7,7 +7,6 @@ use crate::scripting::rules;
 use crate::world::area::Area;
 use crate::world::level::{GameDir, ShownArea};
 use crate::world::transition::PreparedAreaLoad;
-use bevy::ecs::system::InRef;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
@@ -317,6 +316,18 @@ impl PendingLoad {
     }
 }
 
+/// Clears stale add-in retry state and queues the unreadable-save popup (`LoadGameFromSlot` 0x005DA500, TLK 0x5B697).
+pub(crate) fn report_unreadable_save(world: &mut World) {
+    if let Some(mut interface) = world.get_resource_mut::<Interface>() {
+        interface.add_in_load.clear();
+    }
+    if let Some(talks) = world.get_resource::<Talks>().cloned() {
+        world
+            .resource_mut::<Interface>()
+            .load_game_from_slot_unreadable(|id| talks.string(id));
+    }
+}
+
 /// Dispatches a GUI save load request consistently across async (`LoadScreen` present and `!load_sync`)
 /// and synchronous paths, clearing `Interface::add_in_load` unless `retry` is true (and on unreadable-save errors).
 ///
@@ -336,19 +347,18 @@ pub(crate) fn dispatch_load(world: &mut World, name: String, retry: bool) {
         let header = match paragon_data::save::savegame::open_header_in(&name, saves_dir.as_deref()) {
             Ok(header) => header,
             Err(e) => {
-                if let Some(mut interface) = world.get_resource_mut::<Interface>() {
-                    interface.add_in_load.clear();
-                }
-                if let Some(talks) = world.get_resource::<Talks>().cloned() {
-                    world
-                        .resource_mut::<Interface>()
-                        .load_game_from_slot_unreadable(|id| talks.string(id));
-                }
+                report_unreadable_save(world);
                 error!("save screen: loading {name}: {e}");
                 return;
             }
         };
-        if let Err(e) = validate_save_header_in_world(world, &name, &header) {
+        if let Err(e) = validate_header_in_world(
+            world,
+            &name,
+            &header.campaign_resource,
+            header.add_ins.as_deref().unwrap_or(&[]),
+            false,
+        ) {
             error!("save screen: loading {name}: {e}");
             return;
         }
@@ -367,14 +377,7 @@ pub(crate) fn dispatch_load(world: &mut World, name: String, retry: bool) {
         let loaded = match super::open_in(world, &name) {
             Ok(loaded) => load_opened(world, loaded),
             Err(e) => {
-                if let Some(mut interface) = world.get_resource_mut::<Interface>() {
-                    interface.add_in_load.clear();
-                }
-                if let Some(talks) = world.get_resource::<Talks>().cloned() {
-                    world
-                        .resource_mut::<Interface>()
-                        .load_game_from_slot_unreadable(|id| talks.string(id));
-                }
+                report_unreadable_save(world);
                 Err(e)
             }
         };
@@ -403,48 +406,39 @@ fn queue_load_by_name(world: &mut World, name: String) -> u64 {
     request_id
 }
 
-#[cfg(feature = "gui")]
-fn validate_save_header_system(
-    In((name, header)): In<(String, paragon_formats::save::SaveHeader)>,
+fn validate_header_system(
+    In((name, module, saved_add_ins, clear_on_ok)): In<(String, String, Vec<paragon_formats::save::SavedAddIn>, bool)>,
     ctx: LoadValidationResources,
     mut interface: ResMut<Interface>,
 ) -> Result<(), String> {
-    let saved_add_ins = header.add_ins.as_deref().unwrap_or(&[]);
-    validate_save_header(
-        &name,
-        &header.campaign_resource,
-        saved_add_ins,
-        false,
-        &ctx,
-        &mut interface,
-    )
+    validate_save_header(&name, &module, &saved_add_ins, clear_on_ok, &ctx, &mut interface)
 }
 
-#[cfg(feature = "gui")]
-fn validate_save_header_in_world(
+fn validate_header_in_world(
     world: &mut World,
     name: &str,
-    header: &paragon_formats::save::SaveHeader,
+    module: &str,
+    saved_add_ins: &[paragon_formats::save::SavedAddIn],
+    clear_on_ok: bool,
 ) -> Result<(), String> {
     world
-        .run_system_cached_with(validate_save_header_system, (name.to_owned(), header.clone()))
+        .run_system_cached_with(
+            validate_header_system,
+            (name.to_owned(), module.to_owned(), saved_add_ins.to_vec(), clear_on_ok),
+        )
         .map_err(|e| format!("save load validation: {e}"))?
-}
-
-fn validate_opened_save_system(
-    InRef(loaded): InRef<LoadedGame>,
-    ctx: LoadValidationResources,
-    mut interface: ResMut<Interface>,
-) -> Result<(), String> {
-    validate_save_for_load(loaded, &ctx, &mut interface)
 }
 
 /// Validates that the opened save's campaign module exists on disk and its add-ins pass classification,
 /// surfacing the missing-module or add-in warning dialog if not.
 pub(crate) fn validate_opened_save_module(world: &mut World, loaded: &LoadedGame) -> Result<(), String> {
-    world
-        .run_system_cached_with(validate_opened_save_system, loaded)
-        .map_err(|e| format!("save load validation: {e}"))?
+    validate_header_in_world(
+        world,
+        &loaded.name,
+        &loaded.save.campaign.resource,
+        loaded.save.add_ins.as_deref().unwrap_or(&[]),
+        true,
+    )
 }
 
 /// A load failed with `code` (`GameModeLoading::FailLoad` 0x006C5A60, core's
