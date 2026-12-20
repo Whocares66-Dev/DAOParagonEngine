@@ -242,8 +242,8 @@ build_app_bundle \
     "dev.whocares66.paragon-launcher" \
     "DAOParagonLauncher" \
     "DAOParagonLauncher" \
-    "$REPO_ROOT/crates/paragon-launcher/assets/orzammar_concept.png" \
-    538
+    "$REPO_ROOT/crates/paragon-launcher/assets/orzammar.png" \
+    700
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
     DMG_PATH="$OUT_DIR/DAOParagon-${GIT_HASH}-macos-${ARCH}.dmg"

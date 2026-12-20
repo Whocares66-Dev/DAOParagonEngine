@@ -18,63 +18,71 @@ use crate::config::{
 use crate::folder_picker::{FolderPickerHandle, spawn_folder_picker};
 use crate::install::{InstallStatus, LaunchPlan, prepare_launch, validate_install};
 
-/// Launcher window width in logical pixels (matches the 765×538 Orzammar concept art aspect ratio).
+/// Launcher window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 880;
 /// Launcher window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 620;
 /// Launcher window title.
 pub const WINDOW_TITLE: &str = "Dragon Age: Origins — Paragon Launcher";
+/// Launcher / engine package version shown in the About dialog.
+pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Project GitHub repository URL linked from the About dialog.
+pub const REPOSITORY_URL: &str = "https://github.com/Whocares66-Dev/daoparagonengine";
 
-const BACKGROUND_PNG: &[u8] = include_bytes!("../assets/orzammar_concept.png");
+const BACKGROUND_PNG: &[u8] = include_bytes!("../assets/orzammar.png");
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied_const(r, g, b, a)
 }
 
-// Dragon Age / Orzammar dark-stone & antique-gold palette.
-const GOLD_TITLE: Color32 = Color32::from_rgb(237, 209, 140);
-const GOLD_SUBTITLE: Color32 = Color32::from_rgb(199, 168, 112);
-const GOLD_ACCENT: Color32 = rgba(214, 173, 94, 217);
-const GOLD_BORDER: Color32 = rgba(191, 153, 84, 184);
-const GOLD_BORDER_HOVER: Color32 = rgba(245, 209, 122, 245);
-const GOLD_RULE: Color32 = rgba(209, 171, 92, 133);
-const GOLD_RULE_SUBTLE: Color32 = rgba(191, 153, 84, 72);
-const CARD_BORDER: Color32 = rgba(191, 153, 84, 86);
-const STEPPER_BORDER: Color32 = rgba(168, 138, 82, 115);
+// Orzammar forge-ember, burnished copper, and volcanic basalt palette matched to orzammar.png.
+const GOLD_TITLE: Color32 = Color32::from_rgb(245, 206, 174);
+const GOLD_SUBTITLE: Color32 = Color32::from_rgb(209, 148, 114);
+const GOLD_ACCENT: Color32 = rgba(217, 134, 92, 224);
+const GOLD_BORDER: Color32 = rgba(186, 108, 76, 184);
+const GOLD_BORDER_HOVER: Color32 = rgba(242, 162, 118, 245);
+const GOLD_RULE: Color32 = rgba(186, 108, 76, 138);
+const GOLD_RULE_TRANSPARENT: Color32 = rgba(186, 108, 76, 0);
+const GOLD_RULE_SUBTLE: Color32 = rgba(176, 98, 70, 74);
+const CARD_BORDER: Color32 = rgba(176, 98, 70, 92);
+const STEPPER_BORDER: Color32 = rgba(166, 94, 68, 120);
 
-const TEXT_PARCHMENT: Color32 = Color32::from_rgb(235, 224, 201);
-const TEXT_MUTED: Color32 = Color32::from_rgb(179, 166, 145);
-const TEXT_SHADOW: Color32 = rgba(5, 4, 3, 224);
+const TEXT_PARCHMENT: Color32 = Color32::from_rgb(240, 224, 214);
+const TEXT_MUTED: Color32 = Color32::from_rgb(184, 154, 142);
+const TEXT_SHADOW: Color32 = rgba(6, 1, 1, 232);
 
-const PLAY_BG: Color32 = rgba(107, 69, 23, 235);
-const PLAY_BG_HOVER: Color32 = rgba(143, 94, 33, 245);
-const PLAY_BG_PRESS: Color32 = rgba(77, 48, 15, 245);
+const PLAY_BG: Color32 = rgba(122, 43, 28, 238);
+const PLAY_BG_HOVER: Color32 = rgba(158, 59, 38, 245);
+const PLAY_BG_PRESS: Color32 = rgba(89, 29, 19, 245);
 
-const STONE_BG: Color32 = rgba(19, 16, 13, 220);
-const STONE_BG_HOVER: Color32 = rgba(40, 32, 24, 235);
-const STONE_BG_PRESS: Color32 = rgba(11, 10, 8, 242);
+const STONE_BG: Color32 = rgba(24, 9, 8, 224);
+const STONE_BG_HOVER: Color32 = rgba(54, 21, 18, 238);
+const STONE_BG_PRESS: Color32 = rgba(15, 5, 5, 244);
 
-const STEPPER_BG: Color32 = rgba(28, 23, 19, 235);
-const STEPPER_BG_HOVER: Color32 = rgba(54, 43, 32, 245);
-const STEPPER_BG_PRESS: Color32 = rgba(18, 15, 12, 245);
-const STEPPER_DISABLED_BG: Color32 = rgba(20, 17, 14, 150);
-const STEPPER_DISABLED_BORDER: Color32 = rgba(120, 102, 68, 55);
-const TEXT_DISABLED: Color32 = rgba(140, 128, 108, 110);
+const STEPPER_BG: Color32 = rgba(31, 12, 11, 235);
+const STEPPER_BG_HOVER: Color32 = rgba(64, 26, 22, 245);
+const STEPPER_BG_PRESS: Color32 = rgba(20, 8, 7, 245);
+const STEPPER_DISABLED_BG: Color32 = rgba(22, 9, 8, 155);
+const STEPPER_DISABLED_BORDER: Color32 = rgba(120, 66, 52, 58);
+const TEXT_DISABLED: Color32 = rgba(145, 118, 108, 112);
 
-const TOGGLE_ACTIVE_BG: Color32 = rgba(107, 69, 23, 225);
-const TOGGLE_ACTIVE_BG_HOVER: Color32 = rgba(133, 87, 30, 235);
+const TOGGLE_ACTIVE_BG: Color32 = rgba(122, 43, 28, 228);
+const TOGGLE_ACTIVE_BG_HOVER: Color32 = rgba(153, 56, 36, 238);
 
-const DROPDOWN_BG: Color32 = rgba(18, 15, 12, 250);
-const DROPDOWN_ITEM_HOVER: Color32 = rgba(56, 44, 31, 245);
-const DROPDOWN_ITEM_SELECTED: Color32 = rgba(88, 58, 22, 230);
+const DROPDOWN_BG: Color32 = rgba(20, 7, 6, 252);
+const DROPDOWN_ITEM_HOVER: Color32 = rgba(66, 26, 22, 245);
+const DROPDOWN_ITEM_SELECTED: Color32 = rgba(107, 38, 25, 235);
 
-const PANEL_BACKDROP: Color32 = rgba(5, 4, 3, 184);
-const PANEL_BG: Color32 = rgba(16, 13, 11, 242);
-const CARD_BG: Color32 = rgba(24, 20, 17, 230);
-const PATH_BOX_BG: Color32 = rgba(10, 9, 7, 242);
-const PATH_BOX_BORDER: Color32 = rgba(166, 138, 87, 90);
-const STATUS_BAR_BG: Color32 = rgba(11, 10, 8, 224);
-const NOTICE_BOX_BG: Color32 = rgba(13, 10, 9, 230);
+const PANEL_BACKDROP: Color32 = rgba(8, 2, 2, 192);
+const PANEL_BG: Color32 = rgba(20, 8, 7, 244);
+const CARD_BG: Color32 = rgba(30, 12, 11, 232);
+const PATH_BOX_BG: Color32 = rgba(12, 4, 4, 244);
+const PATH_BOX_BORDER: Color32 = rgba(166, 94, 68, 96);
+const STATUS_BAR_BG: Color32 = rgba(13, 4, 4, 228);
+const NOTICE_BOX_BG: Color32 = rgba(18, 6, 6, 234);
+
+const LINK_COLOR: Color32 = Color32::from_rgb(235, 154, 110);
+const LINK_COLOR_HOVER: Color32 = Color32::from_rgb(252, 194, 156);
 
 const BADGE_VALID: Color32 = Color32::from_rgb(115, 219, 148);
 const BADGE_WARN: Color32 = Color32::from_rgb(242, 184, 71);
@@ -214,6 +222,7 @@ struct LauncherState {
     draft_game_dir_edited: bool,
     resolutions: Vec<(u32, u32)>,
     configure_open: bool,
+    about_open: bool,
     open_dropdown: Option<DropdownKind>,
     main_notice: Option<Notice>,
     modal_notice: Option<Notice>,
@@ -236,6 +245,7 @@ impl LauncherState {
             draft_game_dir_edited: false,
             resolutions,
             configure_open: false,
+            about_open: false,
             open_dropdown: None,
             main_notice: None,
             modal_notice: None,
@@ -249,7 +259,18 @@ impl LauncherState {
         self.draft_game_dir_edited = false;
         self.open_dropdown = None;
         self.modal_notice = None;
+        self.about_open = false;
         self.configure_open = true;
+    }
+
+    fn open_about(&mut self) {
+        self.open_dropdown = None;
+        self.configure_open = false;
+        self.about_open = true;
+    }
+
+    fn close_about(&mut self) {
+        self.about_open = false;
     }
 
     fn cancel_configure(&mut self) {
@@ -510,17 +531,35 @@ fn load_background_image() -> ColorImage {
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
-        .expect("embedded orzammar_concept.png header must decode cleanly");
+        .expect("embedded orzammar.png header must decode cleanly");
     let mut buf = vec![0u8; reader.output_buffer_size().expect("PNG output buffer size")];
     let info = reader
         .next_frame(&mut buf)
-        .expect("embedded orzammar_concept.png frame must decode cleanly");
+        .expect("embedded orzammar.png frame must decode cleanly");
     let pixels = &buf[..info.buffer_size()];
     let size = [info.width as usize, info.height as usize];
     match info.color_type {
         png::ColorType::Rgb => ColorImage::from_rgb(size, pixels),
         png::ColorType::Rgba => ColorImage::from_rgba_unmultiplied(size, pixels),
-        other => panic!("unexpected orzammar_concept.png color type: {other:?}"),
+        other => panic!("unexpected orzammar.png color type: {other:?}"),
+    }
+}
+
+/// Computes centered aspect-fill (`cover`) UVs so a backdrop texture fills `rect_size` without stretching.
+fn cover_uv(tex_size: Vec2, rect_size: Vec2) -> Rect {
+    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || rect_size.x <= 0.0 || rect_size.y <= 0.0 {
+        return Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    }
+    let tex_aspect = tex_size.x / tex_size.y;
+    let rect_aspect = rect_size.x / rect_size.y;
+    if tex_aspect > rect_aspect {
+        let u_span = rect_aspect / tex_aspect;
+        let u_margin = (1.0 - u_span) * 0.5;
+        Rect::from_min_max(pos2(u_margin, 0.0), pos2(1.0 - u_margin, 1.0))
+    } else {
+        let v_span = tex_aspect / rect_aspect;
+        let v_margin = (1.0 - v_span) * 0.5;
+        Rect::from_min_max(pos2(0.0, v_margin), pos2(1.0, 1.0 - v_margin))
     }
 }
 
@@ -533,13 +572,13 @@ struct LauncherApp {
 impl LauncherApp {
     fn new(cc: &eframe::CreationContext<'_>, pending_launch: PendingLaunch) -> Self {
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(8, 6, 5);
+        visuals.panel_fill = Color32::from_rgb(10, 3, 3);
         visuals.override_text_color = Some(TEXT_PARCHMENT);
         cc.egui_ctx.set_visuals(visuals);
 
         let state = LauncherState::from_disk();
         let background = Some(cc.egui_ctx.load_texture(
-            "orzammar_concept",
+            "orzammar_backdrop",
             load_background_image(),
             TextureOptions::LINEAR,
         ));
@@ -557,11 +596,15 @@ impl LauncherApp {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
-        if self.state.configure_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.state.open_dropdown.is_some() {
-                self.state.open_dropdown = None;
-            } else {
-                self.state.cancel_configure();
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.state.configure_open {
+                if self.state.open_dropdown.is_some() {
+                    self.state.open_dropdown = None;
+                } else {
+                    self.state.cancel_configure();
+                }
+            } else if self.state.about_open {
+                self.state.close_about();
             }
         }
 
@@ -572,6 +615,8 @@ impl LauncherApp {
 
         if self.state.configure_open {
             self.paint_configure_modal(ui, full_rect);
+        } else if self.state.about_open {
+            self.paint_about_modal(ui, full_rect);
         } else {
             self.paint_main_buttons(ui, full_rect);
         }
@@ -580,14 +625,10 @@ impl LauncherApp {
     fn paint_background_and_scrims(&self, ui: &egui::Ui, rect: Rect) {
         let painter = ui.painter();
         if let Some(bg) = &self.background {
-            painter.image(
-                bg.id(),
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
+            let uv = cover_uv(bg.resolution_vec2(), rect.size());
+            painter.image(bg.id(), rect, uv, Color32::WHITE);
         } else {
-            painter.rect_filled(rect, 0.0, Color32::from_rgb(8, 6, 5));
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(10, 3, 3));
         }
 
         // Top-left title vignette.
@@ -595,10 +636,10 @@ impl LauncherApp {
         paint_gradient_quad(
             painter,
             top_left,
-            rgba(5, 4, 3, 210),
-            rgba(5, 4, 3, 60),
-            rgba(5, 4, 3, 60),
-            rgba(5, 4, 3, 0),
+            rgba(8, 2, 2, 214),
+            rgba(8, 2, 2, 64),
+            rgba(8, 2, 2, 64),
+            rgba(8, 2, 2, 0),
         );
 
         // Right-hand vertical scrim behind the button column.
@@ -606,9 +647,9 @@ impl LauncherApp {
         paint_horizontal_gradient(
             painter,
             right_scrim,
-            rgba(5, 4, 3, 0),
-            rgba(5, 4, 3, 143),
-            rgba(5, 4, 3, 214),
+            rgba(8, 2, 2, 0),
+            rgba(8, 2, 2, 148),
+            rgba(8, 2, 2, 220),
             0.55,
         );
 
@@ -617,17 +658,17 @@ impl LauncherApp {
         paint_vertical_gradient(
             painter,
             bottom_scrim,
-            rgba(5, 4, 3, 0),
-            rgba(5, 4, 3, 184),
-            rgba(5, 4, 3, 235),
+            rgba(8, 2, 2, 0),
+            rgba(8, 2, 2, 188),
+            rgba(8, 2, 2, 238),
             0.62,
         );
     }
 
     fn paint_main_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let col_rect = Rect::from_min_size(
-            pos2(rect.right() - 34.0 - 224.0, rect.top() + 176.0),
-            vec2(224.0, rect.height() - 230.0),
+            pos2(rect.right() - 34.0 - 224.0, rect.top() + 156.0),
+            vec2(224.0, rect.height() - 210.0),
         );
         ui.scope_builder(UiBuilder::new().max_rect(col_rect), |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
@@ -639,6 +680,9 @@ impl LauncherApp {
             }
             if styled_button(ui, "CONFIGURE", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
                 self.state.open_configure();
+            }
+            if styled_button(ui, "ABOUT", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+                self.state.open_about();
             }
             if styled_button(ui, "QUIT", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -701,6 +745,138 @@ impl LauncherApp {
             badge_color,
         );
         painter.circle_filled(pos2(badge_x - 12.0, cy), 4.0, badge_color);
+    }
+
+    fn paint_about_modal(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        // Full-window darkened backdrop (consumes pointer events behind the modal).
+        ui.painter().rect_filled(rect, 0.0, PANEL_BACKDROP);
+        let _ = ui.allocate_rect(rect, Sense::click());
+
+        let modal_rect = Rect::from_center_size(rect.center(), vec2(490.0, 192.0));
+        ui.painter().rect(
+            modal_rect,
+            CornerRadius::same(6),
+            PANEL_BG,
+            Stroke::new(1.5, GOLD_BORDER),
+            StrokeKind::Inside,
+        );
+
+        let inner = modal_rect.shrink2(vec2(24.0, 18.0));
+        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+            // Header
+            let header_h = 30.0;
+            let (header_rect, _) = ui.allocate_exact_size(vec2(inner.width(), header_h), Sense::hover());
+            let painter = ui.painter();
+            painter.text(
+                pos2(header_rect.left(), header_rect.top() + 2.0),
+                Align2::LEFT_TOP,
+                "ABOUT PARAGON",
+                FontId::proportional(18.0),
+                GOLD_TITLE,
+            );
+            painter.text(
+                pos2(header_rect.right(), header_rect.top() + 6.0),
+                Align2::RIGHT_TOP,
+                format!("v{LAUNCHER_VERSION}"),
+                FontId::monospace(12.0),
+                GOLD_SUBTITLE,
+            );
+            painter.line_segment(
+                [
+                    pos2(header_rect.left(), header_rect.bottom() - 1.0),
+                    pos2(header_rect.right(), header_rect.bottom() - 1.0),
+                ],
+                Stroke::new(1.0, GOLD_RULE),
+            );
+
+            ui.add_space(16.0);
+            let label_w = 78.0;
+            let row_h = 24.0;
+
+            let (credits_row, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
+            ui.painter().text(
+                pos2(credits_row.left(), credits_row.center().y),
+                Align2::LEFT_CENTER,
+                "CREDITS",
+                FontId::proportional(11.0),
+                GOLD_SUBTITLE,
+            );
+            ui.painter().text(
+                pos2(credits_row.left() + label_w, credits_row.center().y),
+                Align2::LEFT_CENTER,
+                "Whocares66",
+                FontId::proportional(13.0),
+                TEXT_PARCHMENT,
+            );
+
+            ui.add_space(6.0);
+            let (github_row, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
+            ui.painter().text(
+                pos2(github_row.left(), github_row.center().y),
+                Align2::LEFT_CENTER,
+                "GITHUB",
+                FontId::proportional(11.0),
+                GOLD_SUBTITLE,
+            );
+            let link_galley =
+                ui.painter()
+                    .layout_no_wrap(REPOSITORY_URL.to_owned(), FontId::monospace(11.5), LINK_COLOR);
+            let link_min = pos2(
+                github_row.left() + label_w,
+                github_row.center().y - link_galley.size().y * 0.5,
+            );
+            let link_rect = Rect::from_min_size(link_min, link_galley.size() + vec2(0.0, 2.0));
+            let link_resp = ui.interact(link_rect, ui.scope_id().with("about_github_link"), Sense::click());
+            let color = if link_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                LINK_COLOR_HOVER
+            } else {
+                LINK_COLOR
+            };
+            ui.painter().text(
+                link_rect.left_top(),
+                Align2::LEFT_TOP,
+                REPOSITORY_URL,
+                FontId::monospace(11.5),
+                color,
+            );
+            ui.painter().line_segment(
+                [
+                    pos2(link_rect.left(), link_rect.bottom() - 1.0),
+                    pos2(link_rect.right(), link_rect.bottom() - 1.0),
+                ],
+                Stroke::new(1.0, color),
+            );
+            if link_resp.clicked() {
+                open_external_url(REPOSITORY_URL);
+            }
+
+            // Footer
+            let footer_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 40.0), inner.max);
+            ui.painter().line_segment(
+                [
+                    pos2(footer_rect.left(), footer_rect.top()),
+                    pos2(footer_rect.right(), footer_rect.top()),
+                ],
+                Stroke::new(1.0, GOLD_RULE_SUBTLE),
+            );
+            ui.painter().text(
+                pos2(footer_rect.left(), footer_rect.center().y + 2.0),
+                Align2::LEFT_CENTER,
+                "Press Esc to close",
+                FontId::proportional(11.5),
+                TEXT_MUTED,
+            );
+            let close_rect = Rect::from_min_size(
+                pos2(footer_rect.right() - 108.0, footer_rect.top() + 8.0),
+                vec2(108.0, 32.0),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
+                if styled_button(ui, "CLOSE", ButtonStyle::PrimaryGold, vec2(108.0, 32.0), 12.5, None).clicked() {
+                    self.state.close_about();
+                }
+            });
+        });
     }
 
     fn paint_configure_modal(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -1109,6 +1285,18 @@ impl eframe::App for LauncherApp {
     }
 }
 
+/// Opens an external HTTP(S) URL in the user's default web browser.
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 fn paint_title_lockup(ui: &egui::Ui, rect: Rect) {
     let painter = ui.painter();
     let origin = pos2(rect.left() + 32.0, rect.top() + 26.0);
@@ -1123,7 +1311,7 @@ fn paint_title_lockup(ui: &egui::Ui, rect: Rect) {
     painter.text(origin, Align2::LEFT_TOP, "DRAGON AGE: ORIGINS", title_font, GOLD_TITLE);
 
     let rule_rect = Rect::from_min_size(origin + vec2(0.0, 34.0), vec2(292.0, 2.0));
-    paint_horizontal_gradient(painter, rule_rect, GOLD_ACCENT, GOLD_RULE, rgba(209, 171, 92, 0), 0.65);
+    paint_horizontal_gradient(painter, rule_rect, GOLD_ACCENT, GOLD_RULE, GOLD_RULE_TRANSPARENT, 0.65);
 
     painter.text(
         origin + vec2(0.0, 42.0),
@@ -1417,6 +1605,7 @@ mod tests {
             draft_game_dir_edited: false,
             resolutions: build_resolution_list(Some((1024, 768))),
             configure_open: false,
+            about_open: false,
             open_dropdown: None,
             main_notice: None,
             modal_notice: None,
@@ -1427,7 +1616,12 @@ mod tests {
     #[test]
     fn embedded_orzammar_background_decodes_with_expected_dimensions() {
         let image = load_background_image();
-        assert_eq!(image.resolution(), [765, 538]);
+        assert_eq!(image.resolution(), [1270, 700]);
+        let uv = cover_uv(vec2(1270.0, 700.0), vec2(WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32));
+        assert_eq!(uv.top(), 0.0);
+        assert_eq!(uv.bottom(), 1.0);
+        assert!((uv.left() + uv.right() - 1.0).abs() < 1e-6);
+        assert!(uv.left() > 0.0 && uv.right() < 1.0);
     }
 
     #[test]
@@ -1476,6 +1670,15 @@ mod tests {
         let mut main_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
         assert!(!main_out.shapes.is_empty());
         main_out.textures_delta.clear();
+
+        app.state.open_about();
+        assert!(app.state.about_open);
+        assert!(!app.state.configure_open);
+        let mut about_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
+        assert!(!about_out.shapes.is_empty());
+        about_out.textures_delta.clear();
+        app.state.close_about();
+        assert!(!app.state.about_open);
 
         app.state.open_configure();
         raw.screen_rect = Some(Rect::from_min_size(
