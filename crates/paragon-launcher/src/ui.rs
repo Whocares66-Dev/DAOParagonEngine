@@ -1,24 +1,93 @@
-//! Bevy 0.20 UI for the Dragon Age: Origins — Paragon Launcher.
+//! Lightweight `eframe`/`egui` UI for the Dragon Age: Origins — Paragon Launcher.
 
+use std::io::Cursor;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
-use bevy::picking::Pickable;
-use bevy::picking::events::{PointerClick, PointerOut, PointerOver, PointerPress, PointerRelease};
-use bevy::picking::pointer::PointerButton;
-use bevy::prelude::*;
-use bevy::text::{FontSize, FontSource};
-use bevy::ui::{BackgroundGradient, ColorStop, LinearGradient};
-use bevy::window::{EnabledButtons, Monitor, MonitorSelection, PresentMode, PrimaryMonitor, WindowPosition};
+use eframe::egui::{
+    self, Align, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Frame, Key, Layout, Margin, Mesh, Rect,
+    RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, UiBuilder, Vec2, ViewportBuilder,
+    ViewportCommand, pos2, vec2,
+};
 
 use crate::config::{ConfigPaths, LauncherConfig, build_resolution_list, env_game_dir, env_options_file};
 use crate::folder_picker::{FolderPickerHandle, spawn_folder_picker};
 use crate::install::{InstallStatus, LaunchPlan, prepare_launch, validate_install};
 
+/// Launcher window width in logical pixels (matches the 765×538 Orzammar concept art aspect ratio).
+pub const WINDOW_WIDTH: u32 = 880;
+/// Launcher window height in logical pixels.
+pub const WINDOW_HEIGHT: u32 = 620;
+/// Launcher window title.
+pub const WINDOW_TITLE: &str = "Dragon Age: Origins — Paragon Launcher";
+
+const BACKGROUND_PNG: &[u8] = include_bytes!("../assets/orzammar_concept.png");
+
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(r, g, b, a)
+}
+
+// Dragon Age / Orzammar dark-stone & antique-gold palette.
+const GOLD_TITLE: Color32 = Color32::from_rgb(237, 209, 140);
+const GOLD_SUBTITLE: Color32 = Color32::from_rgb(199, 168, 112);
+const GOLD_ACCENT: Color32 = rgba(214, 173, 94, 217);
+const GOLD_BORDER: Color32 = rgba(191, 153, 84, 184);
+const GOLD_BORDER_HOVER: Color32 = rgba(245, 209, 122, 245);
+const GOLD_RULE: Color32 = rgba(209, 171, 92, 133);
+const GOLD_RULE_SUBTLE: Color32 = rgba(191, 153, 84, 72);
+const CARD_BORDER: Color32 = rgba(191, 153, 84, 86);
+const STEPPER_BORDER: Color32 = rgba(168, 138, 82, 115);
+
+const TEXT_PARCHMENT: Color32 = Color32::from_rgb(235, 224, 201);
+const TEXT_MUTED: Color32 = Color32::from_rgb(179, 166, 145);
+const TEXT_SHADOW: Color32 = rgba(5, 4, 3, 224);
+
+const PLAY_BG: Color32 = rgba(107, 69, 23, 235);
+const PLAY_BG_HOVER: Color32 = rgba(143, 94, 33, 245);
+const PLAY_BG_PRESS: Color32 = rgba(77, 48, 15, 245);
+
+const STONE_BG: Color32 = rgba(19, 16, 13, 220);
+const STONE_BG_HOVER: Color32 = rgba(40, 32, 24, 235);
+const STONE_BG_PRESS: Color32 = rgba(11, 10, 8, 242);
+
+const STEPPER_BG: Color32 = rgba(28, 23, 19, 235);
+const STEPPER_BG_HOVER: Color32 = rgba(54, 43, 32, 245);
+const STEPPER_BG_PRESS: Color32 = rgba(18, 15, 12, 245);
+
+const PANEL_BACKDROP: Color32 = rgba(5, 4, 3, 184);
+const PANEL_BG: Color32 = rgba(16, 13, 11, 242);
+const CARD_BG: Color32 = rgba(24, 20, 17, 230);
+const PATH_BOX_BG: Color32 = rgba(10, 9, 7, 242);
+const PATH_BOX_BORDER: Color32 = rgba(166, 138, 87, 90);
+const STATUS_BAR_BG: Color32 = rgba(11, 10, 8, 224);
+const NOTICE_BOX_BG: Color32 = rgba(13, 10, 9, 230);
+
+const BADGE_VALID: Color32 = Color32::from_rgb(115, 219, 148);
+const BADGE_WARN: Color32 = Color32::from_rgb(242, 184, 71);
+const BADGE_ERROR: Color32 = Color32::from_rgb(245, 115, 97);
+
+const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 7] = [
+    ("Resolution", SettingId::Resolution),
+    ("Display Mode", SettingId::DisplayMode),
+    ("V-Sync", SettingId::VSync),
+    ("Anti-Aliasing", SettingId::Msaa),
+    ("Graphics Detail", SettingId::GraphicsDetail),
+    ("Texture Detail", SettingId::TextureDetail),
+    ("Sound", SettingId::Sound),
+];
+
+const PARAGON_OPTION_ROWS: [(&str, SettingId); 6] = [
+    ("LOD Distance", SettingId::LodDistance),
+    ("SMAA Anti-Aliasing", SettingId::Smaa),
+    ("Ambient Occlusion", SettingId::Ao),
+    ("Bloom", SettingId::Bloom),
+    ("Controlled Tactics", SettingId::ControlledTactics),
+    ("Show Stats", SettingId::ShowStats),
+];
+
 /// Shared slot populated when the user clicks Play so `lib::run` can hand off to `paragon` after the window closes.
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct PendingLaunch(Arc<Mutex<Option<LaunchPlan>>>);
 
 impl PendingLaunch {
@@ -33,108 +102,32 @@ impl PendingLaunch {
     }
 }
 
-/// Launcher window width in logical pixels (matches the 765×538 Orzammar concept art aspect ratio).
-pub const WINDOW_WIDTH: u32 = 880;
-/// Launcher window height in logical pixels.
-pub const WINDOW_HEIGHT: u32 = 620;
-/// Launcher window title.
-pub const WINDOW_TITLE: &str = "Dragon Age: Origins — Paragon Launcher";
-
-const BACKGROUND_PNG: &[u8] = include_bytes!("../assets/orzammar_concept.png");
-
-// Dragon Age / Orzammar dark-stone & antique-gold palette.
-const GOLD_TITLE: Color = Color::srgb(0.93, 0.82, 0.55);
-const GOLD_SUBTITLE: Color = Color::srgb(0.78, 0.66, 0.44);
-const GOLD_ACCENT: Color = Color::srgba(0.84, 0.68, 0.37, 0.85);
-const GOLD_BORDER: Color = Color::srgba(0.75, 0.60, 0.33, 0.72);
-const GOLD_BORDER_HOVER: Color = Color::srgba(0.96, 0.82, 0.48, 0.96);
-const GOLD_RULE: Color = Color::srgba(0.82, 0.67, 0.36, 0.52);
-
-const TEXT_PARCHMENT: Color = Color::srgb(0.92, 0.88, 0.79);
-const TEXT_MUTED: Color = Color::srgb(0.70, 0.65, 0.57);
-const TEXT_SHADOW: Color = Color::srgba(0.02, 0.015, 0.01, 0.88);
-
-const PLAY_BG: Color = Color::srgba(0.42, 0.27, 0.09, 0.92);
-const PLAY_BG_HOVER: Color = Color::srgba(0.56, 0.37, 0.13, 0.96);
-const PLAY_BG_PRESS: Color = Color::srgba(0.30, 0.19, 0.06, 0.96);
-
-const STONE_BG: Color = Color::srgba(0.075, 0.062, 0.052, 0.86);
-const STONE_BG_HOVER: Color = Color::srgba(0.155, 0.125, 0.095, 0.92);
-const STONE_BG_PRESS: Color = Color::srgba(0.045, 0.038, 0.032, 0.95);
-
-const STEPPER_BG: Color = Color::srgba(0.11, 0.092, 0.076, 0.92);
-const STEPPER_BG_HOVER: Color = Color::srgba(0.21, 0.17, 0.125, 0.96);
-const STEPPER_BG_PRESS: Color = Color::srgba(0.07, 0.058, 0.048, 0.96);
-
-const PANEL_BACKDROP: Color = Color::srgba(0.02, 0.016, 0.013, 0.72);
-const PANEL_BG: Color = Color::srgba(0.062, 0.052, 0.044, 0.95);
-const CARD_BG: Color = Color::srgba(0.095, 0.080, 0.068, 0.90);
-const STATUS_BAR_BG: Color = Color::srgba(0.045, 0.038, 0.032, 0.88);
-
-const BADGE_VALID: Color = Color::srgb(0.45, 0.86, 0.58);
-const BADGE_WARN: Color = Color::srgb(0.95, 0.72, 0.28);
-const BADGE_ERROR: Color = Color::srgb(0.96, 0.45, 0.38);
-
-/// Builds the launcher's centered, non-fullscreen Bevy `Window` configuration.
-pub fn launcher_window() -> Window {
-    Window {
-        title: WINDOW_TITLE.to_owned(),
-        resolution: UVec2::new(WINDOW_WIDTH, WINDOW_HEIGHT).into(),
-        present_mode: PresentMode::Fifo,
-        resizable: false,
-        enabled_buttons: EnabledButtons {
-            maximize: false,
-            ..default()
-        },
-        position: WindowPosition::Centered(MonitorSelection::Primary),
-        ..default()
+/// Builds the launcher's centered, fixed-size `eframe::NativeOptions`.
+pub fn launcher_native_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(WINDOW_TITLE)
+            .with_inner_size([WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32])
+            .with_resizable(false)
+            .with_maximize_button(false),
+        centered: true,
+        persist_window: false,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
     }
 }
 
-/// Registers launcher state, startup scene construction, and interactive systems.
-pub struct LauncherUiPlugin;
-
-impl Plugin for LauncherUiPlugin {
-    fn build(&self, app: &mut App) {
-        let paths = ConfigPaths::resolve(env_options_file().as_deref());
-        let env_game = env_game_dir();
-        let initial = LauncherConfig::load_from_disk(paths.as_ref(), env_game.as_deref());
-        let status = validate_install(&initial.paragon.game_dir);
-        let resolutions = build_resolution_list(&[], None, Some(initial.options.resolution));
-
-        app.insert_resource(ClearColor(Color::srgb(0.03, 0.025, 0.02)))
-            .insert_resource(LauncherState {
-                paths,
-                committed: initial.clone(),
-                committed_status: status.clone(),
-                draft: initial,
-                draft_status: status,
-                draft_game_dir_edited: false,
-                resolutions,
-                monitor_queried: false,
-                configure_open: false,
-                main_notice: None,
-                modal_notice: None,
-                picker: None,
-                dirty: true,
-            })
-            .add_systems(Startup, setup_ui)
-            .add_observer(on_button_over)
-            .add_observer(on_button_out)
-            .add_observer(on_button_press)
-            .add_observer(on_button_release)
-            .add_observer(on_button_click)
-            .add_systems(
-                Update,
-                (
-                    sync_monitor_resolutions,
-                    poll_folder_picker,
-                    handle_keyboard,
-                    refresh_ui,
-                )
-                    .chain(),
-            );
-    }
+/// Runs the native launcher window and returns the chosen [`LaunchPlan`] if Play was clicked.
+pub fn run_ui() -> Result<Option<LaunchPlan>, String> {
+    let pending = PendingLaunch::default();
+    let pending_for_app = pending.clone();
+    eframe::run_native(
+        WINDOW_TITLE,
+        launcher_native_options(),
+        Box::new(move |cc| Ok(Box::new(LauncherApp::new(cc, pending_for_app)))),
+    )
+    .map_err(|err| format!("Failed to start Paragon Launcher: {err}"))?;
+    Ok(pending.take())
 }
 
 #[derive(Clone, Debug)]
@@ -151,7 +144,7 @@ enum NoticeKind {
 }
 
 impl NoticeKind {
-    fn color(self) -> Color {
+    const fn color(self) -> Color32 {
         match self {
             Self::Info => BADGE_VALID,
             Self::Warning => BADGE_WARN,
@@ -160,7 +153,6 @@ impl NoticeKind {
     }
 }
 
-#[derive(Resource)]
 struct LauncherState {
     paths: Option<ConfigPaths>,
     committed: LauncherConfig,
@@ -169,22 +161,40 @@ struct LauncherState {
     draft_status: InstallStatus,
     draft_game_dir_edited: bool,
     resolutions: Vec<(u32, u32)>,
-    monitor_queried: bool,
     configure_open: bool,
     main_notice: Option<Notice>,
     modal_notice: Option<Notice>,
     picker: Option<FolderPickerHandle>,
-    dirty: bool,
 }
 
 impl LauncherState {
+    fn from_disk(monitor_modes: &[(u32, u32)], monitor_native: Option<(u32, u32)>) -> Self {
+        let paths = ConfigPaths::resolve(env_options_file().as_deref());
+        let env_game = env_game_dir();
+        let initial = LauncherConfig::load_from_disk(paths.as_ref(), env_game.as_deref());
+        let status = validate_install(&initial.paragon.game_dir);
+        let resolutions = build_resolution_list(monitor_modes, monitor_native, Some(initial.options.resolution));
+        Self {
+            paths,
+            committed: initial.clone(),
+            committed_status: status.clone(),
+            draft: initial,
+            draft_status: status,
+            draft_game_dir_edited: false,
+            resolutions,
+            configure_open: false,
+            main_notice: None,
+            modal_notice: None,
+            picker: None,
+        }
+    }
+
     fn open_configure(&mut self) {
         self.draft = self.committed.clone();
         self.draft_status = validate_install(&self.draft.paragon.game_dir);
         self.draft_game_dir_edited = false;
         self.modal_notice = None;
         self.configure_open = true;
-        self.dirty = true;
     }
 
     fn cancel_configure(&mut self) {
@@ -193,7 +203,6 @@ impl LauncherState {
         self.draft_game_dir_edited = false;
         self.modal_notice = None;
         self.configure_open = false;
-        self.dirty = true;
     }
 
     fn save_configure(&mut self) -> Result<(), String> {
@@ -225,7 +234,6 @@ impl LauncherState {
             }),
             (false, false) => None,
         };
-        self.dirty = true;
         Ok(())
     }
 
@@ -238,7 +246,6 @@ impl LauncherState {
                 text: "Select a valid Dragon Age: Origins install folder in Configure first.".to_owned(),
                 kind: NoticeKind::Warning,
             });
-            self.dirty = true;
             return None;
         }
         match prepare(&self.committed.paragon.game_dir) {
@@ -248,9 +255,29 @@ impl LauncherState {
                     text: err,
                     kind: NoticeKind::Error,
                 });
-                self.dirty = true;
                 None
             }
+        }
+    }
+
+    fn poll_folder_picker(&mut self) {
+        let Some(result) = self.picker.as_ref().and_then(FolderPickerHandle::try_take) else {
+            return;
+        };
+        self.picker = None;
+        if let Some(chosen) = result {
+            self.draft.paragon.game_dir = chosen;
+            self.draft_status = validate_install(&self.draft.paragon.game_dir);
+            self.draft_game_dir_edited = true;
+            self.modal_notice = None;
+        }
+    }
+
+    fn start_browse(&mut self) {
+        if self.picker.is_none() {
+            let initial =
+                (!self.draft.paragon.game_dir.as_os_str().is_empty()).then(|| self.draft.paragon.game_dir.clone());
+            self.picker = Some(spawn_folder_picker(initial));
         }
     }
 
@@ -305,7 +332,6 @@ impl LauncherState {
                 self.draft.paragon.show_stats = !self.draft.paragon.show_stats;
             }
         }
-        self.dirty = true;
     }
 
     fn setting_value_text(&self, setting: SettingId) -> String {
@@ -330,11 +356,11 @@ impl LauncherState {
     }
 }
 
-fn on_off(value: bool) -> &'static str {
+const fn on_off(value: bool) -> &'static str {
     if value { "On" } else { "Off" }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum SettingId {
     Resolution,
     DisplayMode,
@@ -351,25 +377,7 @@ enum SettingId {
     ShowStats,
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-enum ButtonAction {
-    Play,
-    OpenConfigure,
-    Quit,
-    BrowseInstall,
-    SaveConfigure,
-    CancelConfigure,
-    StepSetting(SettingId, isize),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ButtonVisualState {
-    Idle,
-    Hovered,
-    Pressed,
-}
-
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum ButtonStyle {
     PrimaryGold,
     Stone,
@@ -377,1115 +385,602 @@ enum ButtonStyle {
 }
 
 impl ButtonStyle {
-    fn colors(self, state: ButtonVisualState) -> (Color, Color) {
-        match (self, state) {
-            (Self::PrimaryGold, ButtonVisualState::Pressed) => (PLAY_BG_PRESS, GOLD_BORDER_HOVER),
-            (Self::PrimaryGold, ButtonVisualState::Hovered) => (PLAY_BG_HOVER, GOLD_BORDER_HOVER),
-            (Self::PrimaryGold, ButtonVisualState::Idle) => (PLAY_BG, GOLD_ACCENT),
-            (Self::Stone, ButtonVisualState::Pressed) => (STONE_BG_PRESS, GOLD_BORDER_HOVER),
-            (Self::Stone, ButtonVisualState::Hovered) => (STONE_BG_HOVER, GOLD_BORDER_HOVER),
-            (Self::Stone, ButtonVisualState::Idle) => (STONE_BG, GOLD_BORDER),
-            (Self::Stepper, ButtonVisualState::Pressed) => (STEPPER_BG_PRESS, GOLD_BORDER_HOVER),
-            (Self::Stepper, ButtonVisualState::Hovered) => (STEPPER_BG_HOVER, GOLD_BORDER_HOVER),
-            (Self::Stepper, ButtonVisualState::Idle) => (STEPPER_BG, Color::srgba(0.66, 0.54, 0.32, 0.45)),
-        }
+    const fn colors(self, hovered: bool, pressed: bool) -> (Color32, Color32, Color32, f32, u8) {
+        let (bg, border) = match (self, pressed, hovered) {
+            (Self::PrimaryGold, true, _) => (PLAY_BG_PRESS, GOLD_BORDER_HOVER),
+            (Self::PrimaryGold, false, true) => (PLAY_BG_HOVER, GOLD_BORDER_HOVER),
+            (Self::PrimaryGold, false, false) => (PLAY_BG, GOLD_ACCENT),
+            (Self::Stone, true, _) => (STONE_BG_PRESS, GOLD_BORDER_HOVER),
+            (Self::Stone, false, true) => (STONE_BG_HOVER, GOLD_BORDER_HOVER),
+            (Self::Stone, false, false) => (STONE_BG, GOLD_BORDER),
+            (Self::Stepper, true, _) => (STEPPER_BG_PRESS, GOLD_BORDER_HOVER),
+            (Self::Stepper, false, true) => (STEPPER_BG_HOVER, GOLD_BORDER_HOVER),
+            (Self::Stepper, false, false) => (STEPPER_BG, STEPPER_BORDER),
+        };
+        let text = match self {
+            Self::PrimaryGold => GOLD_TITLE,
+            Self::Stone | Self::Stepper => TEXT_PARCHMENT,
+        };
+        let (stroke_w, radius) = match self {
+            Self::PrimaryGold | Self::Stone => (1.5, 4),
+            Self::Stepper => (1.0, 3),
+        };
+        (bg, border, text, stroke_w, radius)
     }
 }
 
-#[derive(Component)]
-struct MainActionColumn;
-
-#[derive(Component)]
-struct MainStatusPathText;
-
-#[derive(Component)]
-struct MainStatusDot;
-
-#[derive(Component)]
-struct MainStatusBadgeText;
-
-#[derive(Component)]
-struct MainNoticeBox;
-
-#[derive(Component)]
-struct MainNoticeText;
-
-#[derive(Component)]
-struct ConfigureOverlay;
-
-#[derive(Component)]
-struct ModalPathText;
-
-#[derive(Component)]
-struct ModalStatusDot;
-
-#[derive(Component)]
-struct ModalStatusText;
-
-#[derive(Component)]
-struct BrowseButtonLabel;
-
-#[derive(Component)]
-struct ModalNoticeText;
-
-#[derive(Component)]
-struct SettingValueLabel(SettingId);
-
-fn load_background_image() -> Image {
-    Image::from_buffer(
-        BACKGROUND_PNG,
-        ImageType::Extension("png"),
-        CompressedImageFormats::NONE,
-        true,
-        ImageSampler::linear(),
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .expect("embedded orzammar_concept.png must decode cleanly")
-}
-
-fn text_font(size: f32) -> TextFont {
-    TextFont {
-        font: FontSource::default(),
-        font_size: FontSize::Px(size),
-        ..default()
+fn load_background_image() -> ColorImage {
+    let mut decoder = png::Decoder::new(Cursor::new(BACKGROUND_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .expect("embedded orzammar_concept.png header must decode cleanly");
+    let mut buf = vec![0u8; reader.output_buffer_size().expect("PNG output buffer size")];
+    let info = reader
+        .next_frame(&mut buf)
+        .expect("embedded orzammar_concept.png frame must decode cleanly");
+    let pixels = &buf[..info.buffer_size()];
+    let size = [info.width as usize, info.height as usize];
+    match info.color_type {
+        png::ColorType::Rgb => ColorImage::from_rgb(size, pixels),
+        png::ColorType::Rgba => ColorImage::from_rgba_unmultiplied(size, pixels),
+        other => panic!("unexpected orzammar_concept.png color type: {other:?}"),
     }
 }
 
-fn setup_ui(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    commands.spawn(Camera2d);
-    let bg_handle = images.add(load_background_image());
-
-    commands
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            position_type: PositionType::Relative,
-            overflow: Overflow::clip(),
-            ..default()
-        })
-        .with_children(|root| {
-            // Layer 0: Full-bleed Orzammar concept art background.
-            root.spawn((
-                Pickable::IGNORE,
-                ImageNode::new(bg_handle),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-            ));
-
-            // Layer 1a: Top-left title scrim (subtle dark vignette so gold title is razor sharp).
-            root.spawn((
-                Pickable::IGNORE,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    width: Val::Percent(62.0),
-                    height: Val::Px(150.0),
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_bottom_right(vec![
-                    ColorStop::percent(Color::srgba(0.02, 0.015, 0.012, 0.82), 0.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.015, 0.012, 0.34), 48.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.015, 0.012, 0.0), 100.0),
-                ])),
-            ));
-
-            // Layer 1b: Right-hand vertical scrim behind the button column.
-            root.spawn((
-                Pickable::IGNORE,
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    width: Val::Px(330.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_right(vec![
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.0), 0.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.56), 55.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.84), 100.0),
-                ])),
-            ));
-
-            // Layer 1c: Bottom scrim above the status bar.
-            root.spawn((
-                Pickable::IGNORE,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    width: Val::Percent(100.0),
-                    height: Val::Px(110.0),
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.0), 0.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.72), 62.0),
-                    ColorStop::percent(Color::srgba(0.02, 0.016, 0.012, 0.92), 100.0),
-                ])),
-            ));
-
-            // Layer 2a: Top-left title lockup.
-            spawn_title_lockup(root);
-
-            // Layer 2b: Right-hand vertical action button stack.
-            spawn_main_buttons(root);
-
-            // Layer 2c: Bottom status bar with current path & live validation badge.
-            spawn_bottom_status_bar(root);
-
-            // Layer 3: Configure modal overlay (hidden initially).
-            spawn_configure_modal(root);
-        });
-}
-
-fn spawn_title_lockup(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            Pickable::IGNORE,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(32.0),
-                top: Val::Px(26.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                ..default()
-            },
-        ))
-        .with_children(|col| {
-            // Title with crisp dark offset shadow for contrast over artwork.
-            col.spawn((
-                Pickable::IGNORE,
-                Node {
-                    position_type: PositionType::Relative,
-                    ..default()
-                },
-            ))
-            .with_children(|title_wrap| {
-                title_wrap.spawn((
-                    Pickable::IGNORE,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(2.0),
-                        top: Val::Px(2.0),
-                        ..default()
-                    },
-                    Text::new("DRAGON AGE: ORIGINS"),
-                    text_font(26.0),
-                    TextColor(TEXT_SHADOW),
-                ));
-                title_wrap.spawn((
-                    Pickable::IGNORE,
-                    Text::new("DRAGON AGE: ORIGINS"),
-                    text_font(26.0),
-                    TextColor(GOLD_TITLE),
-                ));
-            });
-
-            // Thin antique-gold divider line.
-            col.spawn((
-                Pickable::IGNORE,
-                Node {
-                    width: Val::Px(292.0),
-                    height: Val::Px(2.0),
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_right(vec![
-                    ColorStop::percent(GOLD_ACCENT, 0.0),
-                    ColorStop::percent(GOLD_RULE, 65.0),
-                    ColorStop::percent(Color::srgba(0.82, 0.67, 0.36, 0.0), 100.0),
-                ])),
-            ));
-
-            col.spawn((
-                Pickable::IGNORE,
-                Text::new("P A R A G O N   E N G I N E"),
-                text_font(12.0),
-                TextColor(GOLD_SUBTITLE),
-            ));
-        });
-}
-
-fn spawn_main_buttons(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            MainActionColumn,
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(34.0),
-                top: Val::Px(176.0),
-                width: Val::Px(224.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(12.0),
-                ..default()
-            },
-        ))
-        .with_children(|col| {
-            spawn_action_button(
-                col,
-                "PLAY",
-                ButtonAction::Play,
-                ButtonStyle::PrimaryGold,
-                Val::Percent(100.0),
-                50.0,
-                17.0,
-            );
-            spawn_action_button(
-                col,
-                "CONFIGURE",
-                ButtonAction::OpenConfigure,
-                ButtonStyle::Stone,
-                Val::Percent(100.0),
-                44.0,
-                14.5,
-            );
-            spawn_action_button(
-                col,
-                "QUIT",
-                ButtonAction::Quit,
-                ButtonStyle::Stone,
-                Val::Percent(100.0),
-                44.0,
-                14.5,
-            );
-
-            // Inline status / error box right beneath the buttons.
-            col.spawn((
-                MainNoticeBox,
-                Pickable::IGNORE,
-                Node {
-                    display: Display::None,
-                    width: Val::Percent(100.0),
-                    margin: UiRect::top(Val::Px(4.0)),
-                    padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.04, 0.035, 0.90)),
-                BorderColor::all(GOLD_BORDER),
-            ))
-            .with_children(|notice| {
-                notice.spawn((
-                    MainNoticeText,
-                    Pickable::IGNORE,
-                    Text::new(""),
-                    text_font(11.5),
-                    TextColor(BADGE_WARN),
-                ));
-            });
-        });
-}
-
-fn spawn_action_button(
-    parent: &mut ChildSpawnerCommands,
-    label: &str,
-    action: ButtonAction,
-    style: ButtonStyle,
-    width: Val,
-    height: f32,
-    font_size: f32,
-) {
-    let (bg, border) = style.colors(ButtonVisualState::Idle);
-    let text_color = match style {
-        ButtonStyle::PrimaryGold => GOLD_TITLE,
-        ButtonStyle::Stone | ButtonStyle::Stepper => TEXT_PARCHMENT,
+fn query_monitor_resolutions(cc: &eframe::CreationContext<'_>) -> (Vec<(u32, u32)>, Option<(u32, u32)>) {
+    let Some(window) = cc.winit_window() else {
+        return (Vec::new(), None);
     };
-
-    parent
-        .spawn((
-            action,
-            style,
-            Node {
-                width,
-                height: Val::Px(height),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(bg),
-            BorderColor::all(border),
-        ))
-        .with_children(|btn| {
-            btn.spawn((
-                Pickable::IGNORE,
-                Text::new(label),
-                text_font(font_size),
-                TextColor(text_color),
-            ));
-        });
-}
-
-fn spawn_bottom_status_bar(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            Pickable::IGNORE,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                bottom: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Px(44.0),
-                padding: UiRect::axes(Val::Px(20.0), Val::Px(0.0)),
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                border: UiRect::top(Val::Px(1.0)),
-                column_gap: Val::Px(16.0),
-                ..default()
-            },
-            BackgroundColor(STATUS_BAR_BG),
-            BorderColor::all(GOLD_RULE),
-        ))
-        .with_children(|bar| {
-            // Left: install path readout.
-            bar.spawn((
-                Pickable::IGNORE,
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(8.0),
-                    max_width: Val::Px(430.0),
-                    overflow: Overflow::clip_x(),
-                    ..default()
-                },
-            ))
-            .with_children(|left| {
-                left.spawn((
-                    Pickable::IGNORE,
-                    Text::new("INSTALL"),
-                    text_font(10.5),
-                    TextColor(GOLD_SUBTITLE),
-                ));
-                left.spawn((
-                    MainStatusPathText,
-                    Pickable::IGNORE,
-                    Text::new(""),
-                    text_font(11.5),
-                    TextColor(TEXT_MUTED),
-                ));
-            });
-
-            // Right: live validation badge.
-            bar.spawn((
-                Pickable::IGNORE,
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(8.0),
-                    ..default()
-                },
-            ))
-            .with_children(|right| {
-                right.spawn((
-                    MainStatusDot,
-                    Pickable::IGNORE,
-                    Node {
-                        width: Val::Px(8.0),
-                        height: Val::Px(8.0),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(BADGE_WARN),
-                ));
-                right.spawn((
-                    MainStatusBadgeText,
-                    Pickable::IGNORE,
-                    Text::new(""),
-                    text_font(11.5),
-                    TextColor(BADGE_WARN),
-                ));
-            });
-        });
-}
-
-fn spawn_configure_modal(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            ConfigureOverlay,
-            GlobalZIndex(50),
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(PANEL_BACKDROP),
-        ))
-        .with_children(|backdrop| {
-            backdrop
-                .spawn((
-                    Node {
-                        width: Val::Px(820.0),
-                        height: Val::Px(564.0),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        padding: UiRect::axes(Val::Px(24.0), Val::Px(18.0)),
-                        border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::all(Val::Px(6.0)),
-                        row_gap: Val::Px(12.0),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(GOLD_BORDER),
-                ))
-                .with_children(|modal| {
-                    // Header
-                    modal
-                        .spawn((
-                            Pickable::IGNORE,
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(6.0),
-                                ..default()
-                            },
-                        ))
-                        .with_children(|header| {
-                            header
-                                .spawn((
-                                    Pickable::IGNORE,
-                                    Node {
-                                        width: Val::Percent(100.0),
-                                        justify_content: JustifyContent::SpaceBetween,
-                                        align_items: AlignItems::Baseline,
-                                        ..default()
-                                    },
-                                ))
-                                .with_children(|row| {
-                                    row.spawn((
-                                        Pickable::IGNORE,
-                                        Text::new("CONFIGURE PARAGON"),
-                                        text_font(18.0),
-                                        TextColor(GOLD_TITLE),
-                                    ));
-                                    row.spawn((
-                                        Pickable::IGNORE,
-                                        Text::new("Saved to options.ini & paragon.ini"),
-                                        text_font(11.0),
-                                        TextColor(TEXT_MUTED),
-                                    ));
-                                });
-                            header.spawn((
-                                Pickable::IGNORE,
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Px(1.0),
-                                    ..default()
-                                },
-                                BackgroundColor(GOLD_RULE),
-                            ));
-                        });
-
-                    // Game install directory card
-                    spawn_install_dir_card(modal);
-
-                    // Two-column settings grid
-                    modal
-                        .spawn(Node {
-                            width: Val::Percent(100.0),
-                            flex_grow: 1.0,
-                            flex_direction: FlexDirection::Row,
-                            column_gap: Val::Px(18.0),
-                            ..default()
-                        })
-                        .with_children(|columns| {
-                            spawn_settings_column(
-                                columns,
-                                "DISPLAY & AUDIO",
-                                "options.ini",
-                                &[
-                                    ("Resolution", SettingId::Resolution),
-                                    ("Display Mode", SettingId::DisplayMode),
-                                    ("V-Sync", SettingId::VSync),
-                                    ("Anti-Aliasing", SettingId::Msaa),
-                                    ("Graphics Detail", SettingId::GraphicsDetail),
-                                    ("Texture Detail", SettingId::TextureDetail),
-                                    ("Sound", SettingId::Sound),
-                                ],
-                            );
-                            spawn_settings_column(
-                                columns,
-                                "PARAGON OPTIONS",
-                                "paragon.ini",
-                                &[
-                                    ("LOD Distance", SettingId::LodDistance),
-                                    ("SMAA Anti-Aliasing", SettingId::Smaa),
-                                    ("Ambient Occlusion", SettingId::Ao),
-                                    ("Bloom", SettingId::Bloom),
-                                    ("Controlled Tactics", SettingId::ControlledTactics),
-                                    ("Show Stats", SettingId::ShowStats),
-                                ],
-                            );
-                        });
-
-                    // Footer: error/hint on left, Cancel & Save on right.
-                    modal
-                        .spawn(Node {
-                            width: Val::Percent(100.0),
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::top(Val::Px(8.0)),
-                            border: UiRect::top(Val::Px(1.0)),
-                            ..default()
-                        })
-                        .insert(BorderColor::all(Color::srgba(0.75, 0.60, 0.33, 0.28)))
-                        .with_children(|footer| {
-                            footer.spawn((
-                                ModalNoticeText,
-                                Pickable::IGNORE,
-                                Text::new("Press Esc to cancel"),
-                                text_font(11.5),
-                                TextColor(TEXT_MUTED),
-                            ));
-
-                            footer
-                                .spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    column_gap: Val::Px(10.0),
-                                    ..default()
-                                })
-                                .with_children(|btns| {
-                                    spawn_action_button(
-                                        btns,
-                                        "CANCEL",
-                                        ButtonAction::CancelConfigure,
-                                        ButtonStyle::Stone,
-                                        Val::Px(112.0),
-                                        36.0,
-                                        13.0,
-                                    );
-                                    spawn_action_button(
-                                        btns,
-                                        "SAVE",
-                                        ButtonAction::SaveConfigure,
-                                        ButtonStyle::PrimaryGold,
-                                        Val::Px(124.0),
-                                        36.0,
-                                        13.0,
-                                    );
-                                });
-                        });
-                });
-        });
-}
-
-fn spawn_install_dir_card(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-                row_gap: Val::Px(7.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(CARD_BG),
-            BorderColor::all(Color::srgba(0.75, 0.60, 0.33, 0.35)),
-        ))
-        .with_children(|card| {
-            card.spawn((
-                Pickable::IGNORE,
-                Node {
-                    width: Val::Percent(100.0),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-            ))
-            .with_children(|top| {
-                top.spawn((
-                    Pickable::IGNORE,
-                    Text::new("GAME INSTALL PATH"),
-                    text_font(11.5),
-                    TextColor(GOLD_SUBTITLE),
-                ));
-                top.spawn((
-                    Pickable::IGNORE,
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(7.0),
-                        ..default()
-                    },
-                ))
-                .with_children(|badge| {
-                    badge.spawn((
-                        ModalStatusDot,
-                        Pickable::IGNORE,
-                        Node {
-                            width: Val::Px(8.0),
-                            height: Val::Px(8.0),
-                            border_radius: BorderRadius::all(Val::Px(4.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BADGE_WARN),
-                    ));
-                    badge.spawn((
-                        ModalStatusText,
-                        Pickable::IGNORE,
-                        Text::new(""),
-                        text_font(11.5),
-                        TextColor(BADGE_WARN),
-                    ));
-                });
-            });
-
-            card.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.0),
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn((
-                    Pickable::IGNORE,
-                    Node {
-                        flex_grow: 1.0,
-                        height: Val::Px(32.0),
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
-                        align_items: AlignItems::Center,
-                        overflow: Overflow::clip_x(),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.04, 0.034, 0.028, 0.95)),
-                    BorderColor::all(Color::srgba(0.65, 0.54, 0.34, 0.35)),
-                ))
-                .with_children(|box_node| {
-                    box_node.spawn((
-                        ModalPathText,
-                        Pickable::IGNORE,
-                        Text::new(""),
-                        text_font(12.0),
-                        TextColor(TEXT_PARCHMENT),
-                    ));
-                });
-
-                row.spawn(compact_button(
-                    ButtonAction::BrowseInstall,
-                    ButtonStyle::Stone,
-                    108.0,
-                    32.0,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        BrowseButtonLabel,
-                        Pickable::IGNORE,
-                        Text::new("Browse..."),
-                        text_font(12.0),
-                        TextColor(GOLD_TITLE),
-                    ));
-                });
-            });
-        });
-}
-
-fn spawn_settings_column(parent: &mut ChildSpawnerCommands, title: &str, file_hint: &str, rows: &[(&str, SettingId)]) {
-    parent
-        .spawn((
-            Node {
-                flex_grow: 1.0,
-                flex_basis: Val::Px(0.0),
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
-                row_gap: Val::Px(8.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(CARD_BG),
-            BorderColor::all(Color::srgba(0.75, 0.60, 0.33, 0.32)),
-        ))
-        .with_children(|col| {
-            col.spawn((
-                Pickable::IGNORE,
-                Node {
-                    width: Val::Percent(100.0),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Baseline,
-                    padding: UiRect::bottom(Val::Px(5.0)),
-                    border: UiRect::bottom(Val::Px(1.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgba(0.75, 0.60, 0.33, 0.28)),
-            ))
-            .with_children(|hdr| {
-                hdr.spawn((
-                    Pickable::IGNORE,
-                    Text::new(title),
-                    text_font(12.0),
-                    TextColor(GOLD_TITLE),
-                ));
-                hdr.spawn((
-                    Pickable::IGNORE,
-                    Text::new(file_hint),
-                    text_font(10.5),
-                    TextColor(TEXT_MUTED),
-                ));
-            });
-
-            for &(label, setting) in rows {
-                spawn_setting_row(col, label, setting);
-            }
-        });
-}
-
-fn spawn_setting_row(parent: &mut ChildSpawnerCommands, label: &str, setting: SettingId) {
-    parent
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            height: Val::Px(32.0),
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(8.0),
-            ..default()
-        })
-        .with_children(|row| {
-            row.spawn((
-                Pickable::IGNORE,
-                Text::new(label),
-                text_font(12.5),
-                TextColor(TEXT_PARCHMENT),
-            ));
-
-            row.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(4.0),
-                ..default()
-            })
-            .with_children(|ctrl| {
-                // Clicking the value also steps forward.
-                for (label, delta, width) in [(Some("<"), -1, 26.0), (None, 1, 116.0), (Some(">"), 1, 26.0)] {
-                    let action = ButtonAction::StepSetting(setting, delta);
-                    ctrl.spawn(compact_button(action, ButtonStyle::Stepper, width, 26.0))
-                        .with_children(|btn| {
-                            if let Some(label) = label {
-                                btn.spawn((
-                                    Pickable::IGNORE,
-                                    Text::new(label),
-                                    text_font(12.0),
-                                    TextColor(GOLD_TITLE),
-                                ));
-                            } else {
-                                btn.spawn((
-                                    SettingValueLabel(setting),
-                                    Pickable::IGNORE,
-                                    Text::new(""),
-                                    text_font(12.0),
-                                    TextColor(TEXT_PARCHMENT),
-                                ));
-                            }
-                        });
-                }
-            });
-        });
-}
-
-fn compact_button(action: ButtonAction, style: ButtonStyle, width: f32, height: f32) -> impl Bundle {
-    let (bg, border) = style.colors(ButtonVisualState::Idle);
-    (
-        action,
-        style,
-        Node {
-            width: Val::Px(width),
-            height: Val::Px(height),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(3.0)),
-            ..default()
-        },
-        BackgroundColor(bg),
-        BorderColor::all(border),
-    )
-}
-
-fn sync_monitor_resolutions(mut state: ResMut<LauncherState>, monitors: Query<&Monitor, With<PrimaryMonitor>>) {
-    if state.monitor_queried {
-        return;
-    }
-    let Ok(monitor) = monitors.single() else {
-        return;
+    let Some(monitor) = window.primary_monitor().or_else(|| window.current_monitor()) else {
+        return (Vec::new(), None);
     };
-    state.monitor_queried = true;
     let modes: Vec<(u32, u32)> = monitor
-        .video_modes
-        .iter()
-        .map(|mode| (mode.physical_size.x, mode.physical_size.y))
+        .video_modes()
+        .map(|mode| {
+            let size = mode.size();
+            (size.width, size.height)
+        })
         .collect();
-    let native = (monitor.physical_width > 0 && monitor.physical_height > 0)
-        .then_some((monitor.physical_width, monitor.physical_height));
-    state.resolutions = build_resolution_list(&modes, native, Some(state.committed.options.resolution));
-    state.dirty = true;
+    let size = monitor.size();
+    let native = (size.width > 0 && size.height > 0).then_some((size.width, size.height));
+    (modes, native)
 }
 
-fn poll_folder_picker(mut state: ResMut<LauncherState>) {
-    let Some(result) = state.picker.as_ref().and_then(FolderPickerHandle::try_take) else {
-        return;
-    };
-    state.picker = None;
-    if let Some(chosen) = result {
-        state.draft.paragon.game_dir = chosen;
-        state.draft_status = validate_install(&state.draft.paragon.game_dir);
-        state.draft_game_dir_edited = true;
-        state.modal_notice = None;
+struct LauncherApp {
+    state: LauncherState,
+    pending_launch: PendingLaunch,
+    background: Option<TextureHandle>,
+}
+
+impl LauncherApp {
+    fn new(cc: &eframe::CreationContext<'_>, pending_launch: PendingLaunch) -> Self {
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = Color32::from_rgb(8, 6, 5);
+        visuals.override_text_color = Some(TEXT_PARCHMENT);
+        cc.egui_ctx.set_visuals(visuals);
+
+        let (modes, native) = query_monitor_resolutions(cc);
+        let state = LauncherState::from_disk(&modes, native);
+        let background = Some(cc.egui_ctx.load_texture(
+            "orzammar_concept",
+            load_background_image(),
+            TextureOptions::LINEAR,
+        ));
+        Self {
+            state,
+            pending_launch,
+            background,
+        }
     }
-    state.dirty = true;
-}
 
-fn handle_keyboard(keys: Res<ButtonInput<KeyCode>>, mut state: ResMut<LauncherState>) {
-    if state.configure_open && keys.just_pressed(KeyCode::Escape) {
-        state.cancel_configure();
+    fn render(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.state.poll_folder_picker();
+        if self.state.picker.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+
+        if self.state.configure_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.state.cancel_configure();
+        }
+
+        let full_rect = ui.max_rect();
+        self.paint_background_and_scrims(ui, full_rect);
+        paint_title_lockup(ui, full_rect);
+        self.paint_bottom_status_bar(ui, full_rect);
+
+        if self.state.configure_open {
+            self.paint_configure_modal(ui, full_rect);
+        } else {
+            self.paint_main_buttons(ui, full_rect);
+        }
     }
-}
 
-fn set_button_visual(
-    entity: Entity,
-    visual: ButtonVisualState,
-    buttons: &mut Query<(&ButtonStyle, &mut BackgroundColor, &mut BorderColor), With<ButtonAction>>,
-) {
-    if let Ok((&style, mut bg, mut border)) = buttons.get_mut(entity) {
-        let (fill, edge) = style.colors(visual);
-        *bg = BackgroundColor(fill);
-        *border = BorderColor::all(edge);
+    fn paint_background_and_scrims(&self, ui: &egui::Ui, rect: Rect) {
+        let painter = ui.painter();
+        if let Some(bg) = &self.background {
+            painter.image(
+                bg.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(8, 6, 5));
+        }
+
+        // Top-left title vignette.
+        let top_left = Rect::from_min_size(rect.min, vec2(rect.width() * 0.62, 150.0));
+        paint_gradient_quad(
+            painter,
+            top_left,
+            rgba(5, 4, 3, 210),
+            rgba(5, 4, 3, 60),
+            rgba(5, 4, 3, 60),
+            rgba(5, 4, 3, 0),
+        );
+
+        // Right-hand vertical scrim behind the button column.
+        let right_scrim = Rect::from_min_max(pos2(rect.right() - 330.0, rect.top()), rect.max);
+        paint_horizontal_gradient(
+            painter,
+            right_scrim,
+            rgba(5, 4, 3, 0),
+            rgba(5, 4, 3, 143),
+            rgba(5, 4, 3, 214),
+            0.55,
+        );
+
+        // Bottom scrim above the status bar.
+        let bottom_scrim = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 110.0), rect.max);
+        paint_vertical_gradient(
+            painter,
+            bottom_scrim,
+            rgba(5, 4, 3, 0),
+            rgba(5, 4, 3, 184),
+            rgba(5, 4, 3, 235),
+            0.62,
+        );
     }
-}
 
-fn on_button_over(
-    event: On<PointerOver>,
-    mut buttons: Query<(&ButtonStyle, &mut BackgroundColor, &mut BorderColor), With<ButtonAction>>,
-) {
-    set_button_visual(event.entity, ButtonVisualState::Hovered, &mut buttons);
-}
-
-fn on_button_out(
-    event: On<PointerOut>,
-    mut buttons: Query<(&ButtonStyle, &mut BackgroundColor, &mut BorderColor), With<ButtonAction>>,
-) {
-    set_button_visual(event.entity, ButtonVisualState::Idle, &mut buttons);
-}
-
-fn on_button_press(
-    event: On<PointerPress>,
-    mut buttons: Query<(&ButtonStyle, &mut BackgroundColor, &mut BorderColor), With<ButtonAction>>,
-) {
-    if event.button == PointerButton::Primary {
-        set_button_visual(event.entity, ButtonVisualState::Pressed, &mut buttons);
-    }
-}
-
-fn on_button_release(
-    event: On<PointerRelease>,
-    mut buttons: Query<(&ButtonStyle, &mut BackgroundColor, &mut BorderColor), With<ButtonAction>>,
-) {
-    if event.button == PointerButton::Primary {
-        set_button_visual(event.entity, ButtonVisualState::Hovered, &mut buttons);
-    }
-}
-
-fn on_button_click(
-    mut event: On<PointerClick>,
-    actions: Query<&ButtonAction>,
-    mut state: ResMut<LauncherState>,
-    pending_launch: Option<Res<PendingLaunch>>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    if event.button != PointerButton::Primary {
-        return;
-    }
-    let Ok(&action) = actions.get(event.entity) else {
-        return;
-    };
-    event.propagate(false);
-    match action {
-        ButtonAction::Play => {
-            if let Some(plan) = state.request_play_with(prepare_launch) {
-                if let Some(pending) = pending_launch {
-                    pending.set(plan);
-                }
-                exit.write(AppExit::Success);
+    fn paint_main_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let col_rect = Rect::from_min_size(
+            pos2(rect.right() - 34.0 - 224.0, rect.top() + 176.0),
+            vec2(224.0, rect.height() - 230.0),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect), |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
+            if styled_button(ui, "PLAY", ButtonStyle::PrimaryGold, vec2(224.0, 50.0), 17.0, None).clicked()
+                && let Some(plan) = self.state.request_play_with(prepare_launch)
+            {
+                self.pending_launch.set(plan);
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
-        }
-        ButtonAction::OpenConfigure => {
-            state.open_configure();
-        }
-        ButtonAction::Quit => {
-            exit.write(AppExit::Success);
-        }
-        ButtonAction::BrowseInstall => {
-            if state.picker.is_none() {
-                let initial = (!state.draft.paragon.game_dir.as_os_str().is_empty())
-                    .then(|| state.draft.paragon.game_dir.clone());
-                state.picker = Some(spawn_folder_picker(initial));
-                state.dirty = true;
+            if styled_button(ui, "CONFIGURE", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+                self.state.open_configure();
             }
-        }
-        ButtonAction::SaveConfigure => {
-            if let Err(err) = state.save_configure() {
-                state.modal_notice = Some(Notice {
-                    text: err,
-                    kind: NoticeKind::Error,
+            if styled_button(ui, "QUIT", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+
+            if let Some(notice) = &self.state.main_notice {
+                ui.add_space(4.0);
+                Frame::NONE
+                    .fill(NOTICE_BOX_BG)
+                    .stroke(Stroke::new(1.0, notice.kind.color()))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.set_width(200.0);
+                        ui.label(
+                            RichText::new(&notice.text)
+                                .font(FontId::proportional(11.5))
+                                .color(notice.kind.color()),
+                        );
+                    });
+            }
+        });
+    }
+
+    fn paint_bottom_status_bar(&self, ui: &egui::Ui, rect: Rect) {
+        let painter = ui.painter();
+        let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);
+        painter.rect_filled(bar, 0.0, STATUS_BAR_BG);
+        painter.line_segment(
+            [pos2(bar.left(), bar.top() + 0.5), pos2(bar.right(), bar.top() + 0.5)],
+            Stroke::new(1.0, GOLD_RULE),
+        );
+
+        let cy = bar.center().y;
+        let install_galley = painter.layout_no_wrap("INSTALL".to_owned(), FontId::proportional(10.5), GOLD_SUBTITLE);
+        let install_x = bar.left() + 20.0;
+        let path_x = install_x + install_galley.size().x + 10.0;
+        painter.galley(
+            pos2(install_x, cy - install_galley.size().y * 0.5),
+            install_galley,
+            GOLD_SUBTITLE,
+        );
+
+        let path_text = display_install_path(&self.state.committed.paragon.game_dir, 54);
+        painter.text(
+            pos2(path_x, cy),
+            Align2::LEFT_CENTER,
+            path_text,
+            FontId::monospace(11.5),
+            TEXT_MUTED,
+        );
+
+        let badge_color = status_color(&self.state.committed_status);
+        let summary = self.state.committed_status.summary();
+        let badge_galley = painter.layout_no_wrap(summary, FontId::proportional(11.5), badge_color);
+        let badge_x = bar.right() - 20.0 - badge_galley.size().x;
+        painter.galley(
+            pos2(badge_x, cy - badge_galley.size().y * 0.5),
+            badge_galley,
+            badge_color,
+        );
+        painter.circle_filled(pos2(badge_x - 12.0, cy), 4.0, badge_color);
+    }
+
+    fn paint_configure_modal(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        // Full-window darkened backdrop (consumes pointer events behind the modal).
+        ui.painter().rect_filled(rect, 0.0, PANEL_BACKDROP);
+        let _ = ui.allocate_rect(rect, Sense::click());
+
+        let modal_rect = Rect::from_center_size(rect.center(), vec2(820.0, 564.0));
+        ui.painter().rect(
+            modal_rect,
+            CornerRadius::same(6),
+            PANEL_BG,
+            Stroke::new(1.5, GOLD_BORDER),
+            StrokeKind::Inside,
+        );
+
+        let inner = modal_rect.shrink2(vec2(24.0, 18.0));
+        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+            // Header
+            let header_h = 30.0;
+            let (header_rect, _) = ui.allocate_exact_size(vec2(inner.width(), header_h), Sense::hover());
+            let painter = ui.painter();
+            painter.text(
+                pos2(header_rect.left(), header_rect.top() + 2.0),
+                Align2::LEFT_TOP,
+                "CONFIGURE PARAGON",
+                FontId::proportional(18.0),
+                GOLD_TITLE,
+            );
+            painter.text(
+                pos2(header_rect.right(), header_rect.top() + 7.0),
+                Align2::RIGHT_TOP,
+                "Saved to options.ini & paragon.ini",
+                FontId::proportional(11.0),
+                TEXT_MUTED,
+            );
+            painter.line_segment(
+                [
+                    pos2(header_rect.left(), header_rect.bottom() - 1.0),
+                    pos2(header_rect.right(), header_rect.bottom() - 1.0),
+                ],
+                Stroke::new(1.0, GOLD_RULE),
+            );
+
+            ui.add_space(12.0);
+            self.paint_install_dir_card(ui, inner.width());
+
+            ui.add_space(12.0);
+            // Two equal-width columns for Display & Audio and Paragon Options.
+            let footer_h = 48.0;
+            let columns_h = (inner.bottom() - footer_h - 12.0 - ui.cursor().top()).max(260.0);
+            let gap = 18.0;
+            let col_w = (inner.width() - gap) * 0.5;
+            let col_top = ui.cursor().top();
+            let left_rect = Rect::from_min_size(pos2(inner.left(), col_top), vec2(col_w, columns_h));
+            let right_rect = Rect::from_min_size(pos2(inner.left() + col_w + gap, col_top), vec2(col_w, columns_h));
+
+            self.paint_settings_column(ui, left_rect, "DISPLAY & AUDIO", "options.ini", &DISPLAY_AUDIO_ROWS);
+            self.paint_settings_column(ui, right_rect, "PARAGON OPTIONS", "paragon.ini", &PARAGON_OPTION_ROWS);
+
+            // Footer pinned to bottom of modal.
+            let footer_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - footer_h), inner.max);
+            ui.painter().line_segment(
+                [
+                    pos2(footer_rect.left(), footer_rect.top() + 0.5),
+                    pos2(footer_rect.right(), footer_rect.top() + 0.5),
+                ],
+                Stroke::new(1.0, GOLD_RULE_SUBTLE),
+            );
+
+            let (notice_text, notice_color) = self.state.modal_notice.as_ref().map_or_else(
+                || ("Press Esc to cancel".to_owned(), TEXT_MUTED),
+                |n| (n.text.clone(), n.kind.color()),
+            );
+            ui.painter().text(
+                pos2(footer_rect.left(), footer_rect.top() + 28.0),
+                Align2::LEFT_CENTER,
+                notice_text,
+                FontId::proportional(11.5),
+                notice_color,
+            );
+
+            let btns_rect = Rect::from_min_size(
+                pos2(footer_rect.right() - 112.0 - 10.0 - 124.0, footer_rect.top() + 10.0),
+                vec2(246.0, 36.0),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(btns_rect), |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+                    if styled_button(ui, "CANCEL", ButtonStyle::Stone, vec2(112.0, 36.0), 13.0, None).clicked() {
+                        self.state.cancel_configure();
+                    }
+                    if styled_button(ui, "SAVE", ButtonStyle::PrimaryGold, vec2(124.0, 36.0), 13.0, None).clicked()
+                        && let Err(err) = self.state.save_configure()
+                    {
+                        self.state.modal_notice = Some(Notice {
+                            text: err,
+                            kind: NoticeKind::Error,
+                        });
+                    }
                 });
-                state.dirty = true;
+            });
+        });
+    }
+
+    fn paint_install_dir_card(&mut self, ui: &mut egui::Ui, width: f32) {
+        let card_h = 74.0;
+        let (card_rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
+        ui.painter().rect(
+            card_rect,
+            CornerRadius::same(4),
+            CARD_BG,
+            Stroke::new(1.0, CARD_BORDER),
+            StrokeKind::Inside,
+        );
+
+        let inner = card_rect.shrink2(vec2(14.0, 10.0));
+        let painter = ui.painter();
+        painter.text(
+            pos2(inner.left(), inner.top() + 6.0),
+            Align2::LEFT_CENTER,
+            "GAME INSTALL PATH",
+            FontId::proportional(11.5),
+            GOLD_SUBTITLE,
+        );
+
+        let status_col = status_color(&self.state.draft_status);
+        let summary = self.state.draft_status.summary();
+        let summary_galley = painter.layout_no_wrap(summary, FontId::proportional(11.5), status_col);
+        let badge_x = inner.right() - summary_galley.size().x;
+        painter.galley(
+            pos2(badge_x, inner.top() + 6.0 - summary_galley.size().y * 0.5),
+            summary_galley,
+            status_col,
+        );
+        painter.circle_filled(pos2(badge_x - 11.0, inner.top() + 6.0), 4.0, status_col);
+
+        let browse_w = 108.0;
+        let row_y = inner.bottom() - 32.0;
+        let path_rect = Rect::from_min_size(pos2(inner.left(), row_y), vec2(inner.width() - browse_w - 10.0, 32.0));
+        painter.rect(
+            path_rect,
+            CornerRadius::same(3),
+            PATH_BOX_BG,
+            Stroke::new(1.0, PATH_BOX_BORDER),
+            StrokeKind::Inside,
+        );
+        let path_clip = painter.with_clip_rect(path_rect.shrink2(vec2(10.0, 0.0)));
+        path_clip.text(
+            pos2(path_rect.left() + 10.0, path_rect.center().y),
+            Align2::LEFT_CENTER,
+            display_install_path(&self.state.draft.paragon.game_dir, 72),
+            FontId::monospace(12.0),
+            TEXT_PARCHMENT,
+        );
+
+        let browse_rect = Rect::from_min_size(pos2(inner.right() - browse_w, row_y), vec2(browse_w, 32.0));
+        let browse_label = if self.state.picker.is_some() {
+            "Browsing..."
+        } else {
+            "Browse..."
+        };
+        ui.scope_builder(UiBuilder::new().max_rect(browse_rect), |ui| {
+            if styled_button(
+                ui,
+                browse_label,
+                ButtonStyle::Stone,
+                vec2(browse_w, 32.0),
+                12.0,
+                Some(GOLD_TITLE),
+            )
+            .clicked()
+            {
+                self.state.start_browse();
             }
-        }
-        ButtonAction::CancelConfigure => {
-            state.cancel_configure();
-        }
-        ButtonAction::StepSetting(setting, delta) => {
-            state.step_setting(setting, delta);
+        });
+    }
+
+    fn paint_settings_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        title: &str,
+        file_hint: &str,
+        rows: &[(&str, SettingId)],
+    ) {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(4),
+            CARD_BG,
+            Stroke::new(1.0, CARD_BORDER),
+            StrokeKind::Inside,
+        );
+        let inner = rect.shrink2(vec2(14.0, 12.0));
+        let painter = ui.painter();
+        painter.text(
+            pos2(inner.left(), inner.top() + 7.0),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(12.0),
+            GOLD_TITLE,
+        );
+        painter.text(
+            pos2(inner.right(), inner.top() + 7.0),
+            Align2::RIGHT_CENTER,
+            file_hint,
+            FontId::monospace(10.5),
+            TEXT_MUTED,
+        );
+        let sep_y = inner.top() + 21.0;
+        painter.line_segment(
+            [pos2(inner.left(), sep_y), pos2(inner.right(), sep_y)],
+            Stroke::new(1.0, GOLD_RULE_SUBTLE),
+        );
+
+        let row_step = 40.0;
+        let mut y = sep_y + 10.0;
+        for &(label, setting) in rows {
+            let row_rect = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 32.0));
+            ui.painter().text(
+                pos2(row_rect.left(), row_rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(12.5),
+                TEXT_PARCHMENT,
+            );
+
+            let ctrl_w = 26.0 + 4.0 + 116.0 + 4.0 + 26.0;
+            let ctrl_rect = Rect::from_min_size(
+                pos2(row_rect.right() - ctrl_w, row_rect.center().y - 13.0),
+                vec2(ctrl_w, 26.0),
+            );
+            let value_text = self.state.setting_value_text(setting);
+            ui.scope_builder(UiBuilder::new().max_rect(ctrl_rect), |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                    if styled_button(ui, "<", ButtonStyle::Stepper, vec2(26.0, 26.0), 12.0, Some(GOLD_TITLE)).clicked()
+                    {
+                        self.state.step_setting(setting, -1);
+                    }
+                    if styled_button(ui, &value_text, ButtonStyle::Stepper, vec2(116.0, 26.0), 12.0, None).clicked() {
+                        self.state.step_setting(setting, 1);
+                    }
+                    if styled_button(ui, ">", ButtonStyle::Stepper, vec2(26.0, 26.0), 12.0, Some(GOLD_TITLE)).clicked()
+                    {
+                        self.state.step_setting(setting, 1);
+                    }
+                });
+            });
+            y += row_step;
         }
     }
 }
 
-type UiTextQueries<'w, 's> = ParamSet<
-    'w,
-    's,
-    (
-        Query<'static, 'static, &'static mut Text, With<MainStatusPathText>>,
-        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<MainStatusBadgeText>>,
-        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<MainNoticeText>>,
-        Query<'static, 'static, &'static mut Text, With<ModalPathText>>,
-        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<ModalStatusText>>,
-        Query<'static, 'static, &'static mut Text, With<BrowseButtonLabel>>,
-        Query<'static, 'static, (&'static mut Text, &'static mut TextColor), With<ModalNoticeText>>,
-        Query<'static, 'static, (&'static SettingValueLabel, &'static mut Text)>,
-    ),
->;
+impl eframe::App for LauncherApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render(ui);
+    }
+}
 
-fn refresh_ui(
-    mut state: ResMut<LauncherState>,
-    mut main_col: Query<
-        &mut Node,
-        (
-            With<MainActionColumn>,
-            Without<ConfigureOverlay>,
-            Without<MainNoticeBox>,
-        ),
-    >,
-    mut configure_overlay: Query<
-        &mut Node,
-        (
-            With<ConfigureOverlay>,
-            Without<MainActionColumn>,
-            Without<MainNoticeBox>,
-        ),
-    >,
-    mut main_notice_box: Query<
-        (&mut Node, &mut BorderColor),
-        (
-            With<MainNoticeBox>,
-            Without<MainActionColumn>,
-            Without<ConfigureOverlay>,
-        ),
-    >,
-    mut main_dot: Query<&mut BackgroundColor, (With<MainStatusDot>, Without<ModalStatusDot>)>,
-    mut modal_dot: Query<&mut BackgroundColor, (With<ModalStatusDot>, Without<MainStatusDot>)>,
-    mut texts: UiTextQueries,
+fn paint_title_lockup(ui: &egui::Ui, rect: Rect) {
+    let painter = ui.painter();
+    let origin = pos2(rect.left() + 32.0, rect.top() + 26.0);
+    let title_font = FontId::proportional(26.0);
+    painter.text(
+        origin + vec2(2.0, 2.0),
+        Align2::LEFT_TOP,
+        "DRAGON AGE: ORIGINS",
+        title_font.clone(),
+        TEXT_SHADOW,
+    );
+    painter.text(origin, Align2::LEFT_TOP, "DRAGON AGE: ORIGINS", title_font, GOLD_TITLE);
+
+    let rule_rect = Rect::from_min_size(origin + vec2(0.0, 34.0), vec2(292.0, 2.0));
+    paint_horizontal_gradient(painter, rule_rect, GOLD_ACCENT, GOLD_RULE, rgba(209, 171, 92, 0), 0.65);
+
+    painter.text(
+        origin + vec2(0.0, 42.0),
+        Align2::LEFT_TOP,
+        "P A R A G O N   E N G I N E",
+        FontId::proportional(12.0),
+        GOLD_SUBTITLE,
+    );
+}
+
+fn styled_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    style: ButtonStyle,
+    size: Vec2,
+    font_size: f32,
+    text_override: Option<Color32>,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    let pressed = response.is_pointer_button_down_on();
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let (bg, border, default_text, stroke_w, radius) = style.colors(hovered, pressed);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(radius),
+        bg,
+        Stroke::new(stroke_w, border),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(font_size),
+        text_override.unwrap_or(default_text),
+    );
+    response
+}
+
+fn paint_gradient_quad(painter: &egui::Painter, rect: Rect, tl: Color32, tr: Color32, bl: Color32, br: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.left_top(), tl);
+    mesh.colored_vertex(rect.right_top(), tr);
+    mesh.colored_vertex(rect.right_bottom(), br);
+    mesh.colored_vertex(rect.left_bottom(), bl);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+}
+
+fn paint_horizontal_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    left: Color32,
+    mid: Color32,
+    right: Color32,
+    mid_t: f32,
 ) {
-    if !state.dirty {
-        return;
-    }
-    state.dirty = false;
-
-    if let Ok(mut node) = main_col.single_mut() {
-        node.display = if state.configure_open {
-            Display::None
-        } else {
-            Display::Flex
-        };
-    }
-    if let Ok(mut node) = configure_overlay.single_mut() {
-        node.display = if state.configure_open {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-
-    // Main bottom bar path + badge.
-    let committed_color = status_color(&state.committed_status);
-    if let Ok(mut text) = texts.p0().single_mut() {
-        text.0 = display_install_path(&state.committed.paragon.game_dir, 54);
-    }
-    if let Ok(mut dot) = main_dot.single_mut() {
-        *dot = BackgroundColor(committed_color);
-    }
-    if let Ok((mut text, mut color)) = texts.p1().single_mut() {
-        text.0 = state.committed_status.summary();
-        *color = TextColor(committed_color);
-    }
-
-    // Main inline notice banner.
-    if let Ok((mut box_node, mut box_border)) = main_notice_box.single_mut() {
-        if let Some(notice) = &state.main_notice {
-            box_node.display = Display::Flex;
-            *box_border = BorderColor::all(notice.kind.color());
-            if let Ok((mut text, mut color)) = texts.p2().single_mut() {
-                text.0.clone_from(&notice.text);
-                *color = TextColor(notice.kind.color());
-            }
-        } else {
-            box_node.display = Display::None;
-        }
-    }
-
-    // Configure modal install path + live badge + browse label.
-    let draft_color = status_color(&state.draft_status);
-    if let Ok(mut text) = texts.p3().single_mut() {
-        text.0 = display_install_path(&state.draft.paragon.game_dir, 72);
-    }
-    if let Ok(mut dot) = modal_dot.single_mut() {
-        *dot = BackgroundColor(draft_color);
-    }
-    if let Ok((mut text, mut color)) = texts.p4().single_mut() {
-        text.0 = state.draft_status.summary();
-        *color = TextColor(draft_color);
-    }
-    if let Ok(mut text) = texts.p5().single_mut() {
-        text.0 = if state.picker.is_some() {
-            "Browsing...".to_owned()
-        } else {
-            "Browse...".to_owned()
-        };
-    }
-    if let Ok((mut text, mut color)) = texts.p6().single_mut() {
-        if let Some(notice) = &state.modal_notice {
-            text.0.clone_from(&notice.text);
-            *color = TextColor(notice.kind.color());
-        } else {
-            text.0 = "Press Esc to cancel".to_owned();
-            *color = TextColor(TEXT_MUTED);
-        }
-    }
-
-    // Configure modal setting value labels.
-    for (marker, mut text) in &mut texts.p7() {
-        text.0 = state.setting_value_text(marker.0);
-    }
+    let mid_x = rect.left() + rect.width() * mid_t;
+    let first = Rect::from_min_max(rect.min, pos2(mid_x, rect.bottom()));
+    let second = Rect::from_min_max(pos2(mid_x, rect.top()), rect.max);
+    paint_gradient_quad(painter, first, left, mid, left, mid);
+    paint_gradient_quad(painter, second, mid, right, mid, right);
 }
 
-fn status_color(status: &InstallStatus) -> Color {
+fn paint_vertical_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    top: Color32,
+    mid: Color32,
+    bottom: Color32,
+    mid_t: f32,
+) {
+    let mid_y = rect.top() + rect.height() * mid_t;
+    let first = Rect::from_min_max(rect.min, pos2(rect.right(), mid_y));
+    let second = Rect::from_min_max(pos2(rect.left(), mid_y), rect.max);
+    paint_gradient_quad(painter, first, top, top, mid, mid);
+    paint_gradient_quad(painter, second, mid, mid, bottom, bottom);
+}
+
+fn status_color(status: &InstallStatus) -> Color32 {
     if status.is_valid() { BADGE_VALID } else { BADGE_WARN }
 }
 
@@ -1505,122 +1000,85 @@ fn display_install_path(path: &Path, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+
+    fn test_state(paths: Option<ConfigPaths>, initial: LauncherConfig, status: InstallStatus) -> LauncherState {
+        LauncherState {
+            paths,
+            committed: initial.clone(),
+            committed_status: status.clone(),
+            draft: initial,
+            draft_status: status,
+            draft_game_dir_edited: false,
+            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
+            configure_open: false,
+            main_notice: None,
+            modal_notice: None,
+            picker: None,
+        }
+    }
 
     #[test]
     fn embedded_orzammar_background_decodes_with_expected_dimensions() {
         let image = load_background_image();
-        assert_eq!(image.size(), UVec2::new(765, 538));
+        assert_eq!(image.resolution(), [765, 538]);
     }
 
     #[test]
     fn launcher_window_matches_spec() {
-        let window = launcher_window();
-        assert_eq!(window.title, WINDOW_TITLE);
-        assert_eq!(window.resolution.width(), WINDOW_WIDTH as f32);
-        assert_eq!(window.resolution.height(), WINDOW_HEIGHT as f32);
-        assert!(!window.resizable);
+        let opts = launcher_native_options();
+        assert_eq!(opts.viewport.title.as_deref(), Some(WINDOW_TITLE));
+        assert_eq!(
+            opts.viewport.inner_size,
+            Some(vec2(WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32))
+        );
+        assert_eq!(opts.viewport.resizable, Some(false));
+        assert_eq!(opts.viewport.maximize_button, Some(false));
+        assert!(opts.centered);
     }
 
     #[test]
-    fn launcher_labels_have_exclusive_roles_and_refresh_only_on_dirty_frames() {
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .add_plugins(LauncherUiPlugin);
-        {
-            let mut state = app.world_mut().resource_mut::<LauncherState>();
-            state.committed.paragon.game_dir = "original".into();
-            state.draft.paragon.game_dir = "draft".into();
-            state.committed_status = InstallStatus::Unset;
-            state.draft_status = InstallStatus::InvalidDir;
-            state.main_notice = Some(Notice {
-                text: "notice".into(),
-                kind: NoticeKind::Info,
-            });
-            state.modal_notice = Some(Notice {
-                text: "error".into(),
-                kind: NoticeKind::Error,
-            });
-        }
-        app.update();
-
-        let world = app.world_mut();
-        assert!(!world.resource::<LauncherState>().dirty);
-        let mut texts = world.query_filtered::<EntityRef, With<Text>>();
-        let mut roles = [0; 8];
-        let mut ticks = Vec::new();
-        let expected = [
-            "original".to_owned(),
-            InstallStatus::Unset.summary(),
-            "notice".to_owned(),
-            "draft".to_owned(),
-            InstallStatus::InvalidDir.summary(),
-            "Browse...".to_owned(),
-            "error".to_owned(),
-        ];
-        for label in texts.iter(world) {
-            let markers = [
-                label.contains::<MainStatusPathText>(),
-                label.contains::<MainStatusBadgeText>(),
-                label.contains::<MainNoticeText>(),
-                label.contains::<ModalPathText>(),
-                label.contains::<ModalStatusText>(),
-                label.contains::<BrowseButtonLabel>(),
-                label.contains::<ModalNoticeText>(),
-                label.contains::<SettingValueLabel>(),
-            ];
-            let Some(role) = markers.iter().position(|&present| present) else {
-                continue;
-            };
-            assert_eq!(markers.into_iter().filter(|&present| present).count(), 1);
-            roles[role] += 1;
-            let text = label.get_ref::<Text>().unwrap();
-            if let Some(setting) = label.get::<SettingValueLabel>() {
-                assert_eq!(text.0, world.resource::<LauncherState>().setting_value_text(setting.0));
-            } else {
-                assert_eq!(text.0, expected[role]);
-            }
-            ticks.push((label.id(), text.last_changed()));
-        }
-        assert_eq!(roles, [1, 1, 1, 1, 1, 1, 1, 13]);
-
-        app.update();
-        for &(id, tick) in &ticks {
-            assert_eq!(app.world().entity(id).get_ref::<Text>().unwrap().last_changed(), tick);
-        }
-        app.world_mut().resource_mut::<LauncherState>().dirty = true;
-        app.update();
-        for (id, tick) in ticks {
-            assert_ne!(app.world().entity(id).get_ref::<Text>().unwrap().last_changed(), tick);
-        }
+    fn settings_columns_cover_all_thirteen_settings_uniquely() {
+        let all: Vec<SettingId> = DISPLAY_AUDIO_ROWS
+            .iter()
+            .chain(PARAGON_OPTION_ROWS.iter())
+            .map(|&(_, id)| id)
+            .collect();
+        assert_eq!(all.len(), 13);
+        let unique: HashSet<SettingId> = all.into_iter().collect();
+        assert_eq!(unique.len(), 13);
     }
 
     #[test]
-    fn stepper_buttons_keep_their_order_and_forward_value_action() {
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>().add_systems(Startup, setup_ui);
-        app.update();
-        let world = app.world_mut();
-        let mut values = world.query::<(&SettingValueLabel, &ChildOf)>();
-        assert_eq!(values.iter(world).count(), 13);
-        for (setting, pill) in values.iter(world) {
-            let row = world.get::<ChildOf>(pill.parent()).unwrap().parent();
-            let buttons = world.get::<Children>(row).unwrap();
-            assert_eq!(buttons.len(), 3);
-            assert_eq!(buttons[1], pill.parent());
-            for (&id, (delta, width)) in buttons.into_iter().zip([(-1, 26.0), (1, 116.0), (1, 26.0)]) {
-                let button = world.entity(id);
-                assert_eq!(
-                    button.get::<ButtonAction>(),
-                    Some(&ButtonAction::StepSetting(setting.0, delta))
-                );
-                let node = button.get::<Node>().unwrap();
-                assert_eq!((node.width, node.height), (Val::Px(width), Val::Px(26.0)));
-                let text = button.get::<Children>().unwrap()[0];
-                assert_eq!(world.get::<Pickable>(text), Some(&Pickable::IGNORE));
-            }
-        }
+    fn headless_egui_renders_main_and_configure_views_without_panicking() {
+        let ctx = egui::Context::default();
+        let mut app = LauncherApp {
+            state: test_state(None, LauncherConfig::default(), InstallStatus::Unset),
+            pending_launch: PendingLaunch::default(),
+            background: None,
+        };
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32),
+            )),
+            ..Default::default()
+        };
+
+        let mut main_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
+        assert!(!main_out.shapes.is_empty());
+        main_out.textures_delta.clear();
+
+        app.state.open_configure();
+        raw.screen_rect = Some(Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(WINDOW_WIDTH as f32, WINDOW_HEIGHT as f32),
+        ));
+        let mut modal_out = ctx.run_ui(raw, |ui| app.render(ui));
+        assert!(!modal_out.shapes.is_empty());
+        modal_out.textures_delta.clear();
     }
 
     #[test]
@@ -1630,22 +1088,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let paths = ConfigPaths::resolve(Some(&dir.join("options.ini"))).unwrap();
 
-        let initial = LauncherConfig::default();
-        let mut state = LauncherState {
-            paths: Some(paths.clone()),
-            committed: initial.clone(),
-            committed_status: InstallStatus::Unset,
-            draft: initial,
-            draft_status: InstallStatus::Unset,
-            draft_game_dir_edited: false,
-            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
-            monitor_queried: false,
-            configure_open: false,
-            main_notice: None,
-            modal_notice: None,
-            picker: None,
-            dirty: false,
-        };
+        let mut state = test_state(Some(paths.clone()), LauncherConfig::default(), InstallStatus::Unset);
 
         // Open Configure, tweak settings, then Cancel -> draft reverts to committed.
         state.open_configure();
@@ -1693,21 +1136,7 @@ mod tests {
         let status = validate_install(&initial.paragon.game_dir);
         assert!(status.is_valid());
 
-        let mut state = LauncherState {
-            paths: Some(paths.clone()),
-            committed: initial.clone(),
-            committed_status: status.clone(),
-            draft: initial,
-            draft_status: status,
-            draft_game_dir_edited: false,
-            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
-            monitor_queried: false,
-            configure_open: false,
-            main_notice: None,
-            modal_notice: None,
-            picker: None,
-            dirty: false,
-        };
+        let mut state = test_state(Some(paths.clone()), initial, status);
 
         let plan = state
             .request_play_with(|dir| {
@@ -1759,21 +1188,7 @@ mod tests {
 
         let initial = LauncherConfig::load_from_disk(Some(&paths), Some(&env_game));
         let status = validate_install(&initial.paragon.game_dir);
-        let mut state = LauncherState {
-            paths: Some(paths.clone()),
-            committed: initial.clone(),
-            committed_status: status.clone(),
-            draft: initial,
-            draft_status: status,
-            draft_game_dir_edited: false,
-            resolutions: build_resolution_list(&[], None, Some((1024, 768))),
-            monitor_queried: false,
-            configure_open: false,
-            main_notice: None,
-            modal_notice: None,
-            picker: None,
-            dirty: false,
-        };
+        let mut state = test_state(Some(paths.clone()), initial, status);
 
         // Toggling only ShowStats in Configure does not touch options.ini or persist PARAGON_GAME.
         state.open_configure();

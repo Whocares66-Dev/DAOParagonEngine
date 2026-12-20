@@ -125,6 +125,14 @@ pub struct LaunchPlan {
 /// Resolves the `paragon` game executable next to `current_exe`, inside a sibling macOS `Paragon.app` bundle
 /// (when launched from `Paragon Launcher.app`), or falling back to `"paragon"` on `PATH`.
 pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let installed_app = Some(Path::new("/Applications/Paragon.app/Contents/MacOS/paragon"));
+    #[cfg(not(target_os = "macos"))]
+    let installed_app: Option<&Path> = None;
+    resolve_paragon_binary_with_fallback(current_exe, installed_app)
+}
+
+fn resolve_paragon_binary_with_fallback(current_exe: Option<&Path>, installed_app: Option<&Path>) -> PathBuf {
     let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
     if let Some(dir) = current_exe.and_then(Path::parent) {
         let sibling = dir.join(binary_name);
@@ -144,12 +152,10 @@ pub fn resolve_paragon_binary(current_exe: Option<&Path>) -> PathBuf {
             }
         }
     }
-    #[cfg(target_os = "macos")]
+    if let Some(installed) = installed_app
+        && installed.is_file()
     {
-        let installed = PathBuf::from("/Applications/Paragon.app/Contents/MacOS").join(binary_name);
-        if installed.is_file() {
-            return installed;
-        }
+        return installed.to_path_buf();
     }
     PathBuf::from(binary_name)
 }
@@ -311,13 +317,19 @@ mod tests {
         let fake_launcher = dir.0.join("paragon-launcher");
         let binary_name = if cfg!(windows) { "paragon.exe" } else { "paragon" };
 
-        // Without sibling present -> falls back to bare binary name on PATH.
-        assert_eq!(resolve_paragon_binary(Some(&fake_launcher)), PathBuf::from(binary_name));
+        // Without sibling or installed app present -> falls back to bare binary name on PATH.
+        assert_eq!(
+            resolve_paragon_binary_with_fallback(Some(&fake_launcher), None),
+            PathBuf::from(binary_name)
+        );
 
         // With sibling present -> resolves sibling path directly.
         let sibling = dir.0.join(binary_name);
         std::fs::write(&sibling, b"bin").unwrap();
-        assert_eq!(resolve_paragon_binary(Some(&fake_launcher)), sibling);
+        assert_eq!(
+            resolve_paragon_binary_with_fallback(Some(&fake_launcher), None),
+            sibling
+        );
     }
 
     #[test]

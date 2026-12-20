@@ -4,8 +4,9 @@
 # (optional configuration launcher) — plus a compressed
 # Paragon-<hash>-macos-<arch>.dmg disk image.
 #
-# Both binaries statically link PhysX and LGPL Bink-only FFmpeg, so the
-# resulting bundles require no Homebrew runtime dylibs.
+# `paragon` statically links PhysX and LGPL Bink-only FFmpeg, while
+# `paragon-launcher` is a lightweight standalone GUI binary; neither bundle
+# requires any Homebrew runtime dylibs.
 #
 # Usage:
 #   ./tools/package_macos.sh [--out <dir>] [--no-build] [--app-only]
@@ -74,7 +75,10 @@ if [[ "$DO_BUILD" -eq 1 ]]; then
         cd "$REPO_ROOT" && \
         CARGO_INCREMENTAL=0 \
         RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
-        cargo build --release -p paragon -p paragon-launcher
+        cargo build --release -p paragon && \
+        CARGO_INCREMENTAL=0 \
+        RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
+        cargo build --release -p paragon-launcher
     )
 fi
 

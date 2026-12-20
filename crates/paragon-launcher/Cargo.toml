@@ -11,8 +11,9 @@ name = "paragon-launcher"
 path = "src/main.rs"
 
 [dependencies]
-bevy.workspace = true
-paragon-assets.workspace = true
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+paragon-assets = { workspace = true, default-features = false }
+png = "0.18"
 
 [lints]
 workspace = true

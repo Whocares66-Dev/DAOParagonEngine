@@ -4,9 +4,9 @@
 // Explorer, and the game the launcher starts would keep it open. A dev build keeps its console.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use bevy::prelude::AppExit;
+use std::process::ExitCode;
 
-fn main() -> AppExit {
+fn main() -> ExitCode {
     paragon_assets::attach_parent_console();
     paragon_launcher::run()
 }

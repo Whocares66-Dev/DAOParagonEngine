@@ -19,7 +19,7 @@ if ($CargoArgs[0] -eq 'test' -and '--no-fail-fast' -notin $CargoArgs) {
 $ErrorActionPreference = 'Stop'
 # A build of only the crates with no native part (paragon-core is plain Rust with no build script), or a format, needs no
 # Visual Studio environment: env.ps1 skips it, and the call still gets the priority, the job limit and the job object.
-$NoNativeCrates = @('paragon-core')
+$NoNativeCrates = @('paragon-core', 'paragon-launcher')
 $packages = @(for ($i = 0; $i -lt $CargoArgs.Count - 1; $i++) { if ($CargoArgs[$i] -in '-p', '--package') { $CargoArgs[$i + 1] } })
 $ParagonNoNative = $CargoArgs[0] -eq 'fmt' -or ($packages.Count -gt 0 -and '--workspace' -notin $CargoArgs -and
     -not ($packages | Where-Object { $_ -notin $NoNativeCrates }))
