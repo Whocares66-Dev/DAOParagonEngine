@@ -13,7 +13,7 @@ It supports the original menus, character creation, areas, combat, conversations
 - **Native 64-bit (Windows & macOS):** Eliminates the 32-bit 4 GB memory crash ceiling and runs natively on Windows and Apple Silicon / Intel macOS without legacy wrappers.
 - **Modern Graphics APIs:** Renders with **Vulkan** on Windows and **Metal** on macOS in place of Direct3D 9.
 - **High Resolutions, Ultrawide, & High FPS:** Plays smoothly at 1440p, 4K, and ultrawide resolutions with high frame rates and crisp UI/portrait scaling.
-- **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
+- **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, temporal upscaling (**MetalFX** on macOS, **AMD FSR 3.1** on Vulkan), real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
 - **Vanilla Save & Mod Compatibility:** Shares your standard `Documents/BioWare/Dragon Age/` save and `override/` mod folders directly with vanilla *Dragon Age: Origins*.
 
 See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentional improvements over the original engine.
