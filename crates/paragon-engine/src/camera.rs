@@ -31,7 +31,8 @@ use paragon_core::camera::{CameraController, CameraRig};
 /// modes (the game-mode controller's +0x5C and +0x60, made once a process by `GameModeController::Initialize`
 /// 0x00641870), their rules and numbers in `paragon_core::camera`. What the scene's camera shows is the rig's place,
 /// orientation and field of view (`rig`'s `apply_pose`).
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 pub struct GameCamera {
     pub controller: CameraController,
     pub rig: CameraRig,
@@ -91,9 +92,20 @@ impl GameCamera {
         self.rig.yaw()
     }
 
+    /// Whether the explore camera is currently in overhead tactical view.
+    pub fn is_tactical_view(&self) -> bool {
+        self.controller.is_tactical_view()
+    }
+
     /// Whether the explore camera has placed the rig at least once since turning on.
     pub fn is_placed(&self) -> bool {
         self.placed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_placed_for_test(&mut self) {
+        self.on = true;
+        self.placed = true;
     }
 
     /// Current camera eye position in game coordinates (`+z` up).

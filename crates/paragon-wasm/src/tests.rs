@@ -1,0 +1,766 @@
+//! End-to-end tests for `paragon-wasm` including reflection-driven ECS access and live execution
+//! of `mods/photocam/photo_cam.wasm`.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bevy_app::App;
+use bevy_ecs::message::Messages;
+use bevy_ecs::reflect::{AppTypeRegistry, ReflectResource};
+use bevy_ecs::resource::Resource;
+use bevy_ecs::schedule::Schedules;
+use bevy_ecs::world::CommandQueue;
+use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
+use bevy_input::ButtonInput;
+use bevy_input::keyboard::KeyCode;
+use bevy_input::mouse::{AccumulatedMouseMotion, MouseButton, MouseScrollUnit, MouseWheel};
+use bevy_reflect::Reflect;
+use bevy_state::app::StatesPlugin;
+use bevy_state::prelude::AppExtStates;
+use bevy_state::state::{NextState, State};
+use bevy_time::{Real, Time};
+use paragon_core::camera::{CameraController, CameraRig};
+use paragon_core::world::World as ParagonWorld;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::timer::WorldClock;
+use paragon_math::math::{Quat, Vec3};
+use paragon_plugin::ModRegistry;
+use paragon_plugin::actions::{ModAction, ModActions};
+use paragon_plugin::camera::{CameraFocusTarget, ModCameraDirector};
+use paragon_plugin::gui::{ModScaleform, ModSoundRequest, PointerOverGui, ScaleformValue};
+use paragon_plugin::hooks::{ModHudOverrides, ModKeyActionFired, ModPauseGate};
+use paragon_plugin::options::ModOptionsRegistry;
+use paragon_types::GameMode;
+
+use crate::{
+    EngineHostAdapter, HostEngineAdapter, ModComponents, ModOwnedEntity, ModReflectPolicy, ModSharedResources,
+    WasmModConfig, WasmModManager, WasmModStatus, WasmModsPlugin, call_discovered_mod_tool, load_discovered_mods,
+    reload_discovered_mods, resolve_sandboxed_mod_file, set_discovered_mod_enabled,
+};
+
+#[derive(Default)]
+struct MockEngineState {
+    held_actions: HashSet<String>,
+    screenshots: Vec<bool>,
+}
+
+#[derive(Clone, Default)]
+struct MockEngineAdapter(Arc<Mutex<MockEngineState>>);
+
+impl EngineHostAdapter for MockEngineAdapter {
+    unsafe fn is_custom_action_down(&self, _world: UnsafeWorldCell<'_>, action: &str) -> bool {
+        self.0.lock().unwrap().held_actions.contains(action)
+    }
+
+    fn queue_screenshot(&self, commands: &mut CommandQueue, hide_mod_ui: bool) {
+        let state = Arc::clone(&self.0);
+        commands.push(move |_world: &mut bevy_ecs::world::World| {
+            state.lock().unwrap().screenshots.push(hide_mod_ui);
+        });
+    }
+}
+
+/// Headless reflected stand-in for `paragon_engine::camera::GameCamera` using the real `CameraRig`/`CameraController`.
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
+struct GameCamera {
+    controller: CameraController,
+    rig: CameraRig,
+    on: bool,
+    placed: bool,
+}
+
+/// Headless reflected stand-in for `paragon_engine::ui::loadscreen::LoadScreen`.
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
+struct LoadScreen {
+    up: bool,
+    kind: String,
+    outro: bool,
+    movie: bool,
+}
+
+fn workspace_mods_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("mods")
+}
+
+#[test]
+fn sandboxed_mod_file_rejects_traversal_and_absolute_paths() {
+    let dir = std::env::temp_dir().join(format!("paragon_wasm_sandbox_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    std::fs::write(dir.join("ui/ok.txt"), b"hello").unwrap();
+
+    assert!(resolve_sandboxed_mod_file(&dir, "ui/ok.txt").is_ok());
+    assert!(resolve_sandboxed_mod_file(&dir, "").is_err());
+    assert!(resolve_sandboxed_mod_file(&dir, "../etc/passwd").is_err());
+    assert!(resolve_sandboxed_mod_file(&dir, "ui/../../outside").is_err());
+    assert!(resolve_sandboxed_mod_file(&dir, "/etc/passwd").is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reflection_introspection_and_field_patching_work_on_core_types() {
+    use crate::reflect_ecs::{
+        apply_field_patch, describe_type_schema, list_ecs_types, resolve_type_registration, serialize_reflect,
+    };
+
+    let mut app = App::new();
+    app.add_plugins((
+        StatesPlugin,
+        WasmModsPlugin::with_config(WasmModConfig {
+            search_dirs: Vec::new(),
+            state_file: None,
+            fuel_per_call: crate::DEFAULT_CALL_FUEL,
+        }),
+    ))
+    .init_state::<GameMode>();
+    ParagonWorld::install(app.world_mut());
+
+    let atr = app.world().resource::<AppTypeRegistry>().0.clone();
+    let policy = app.world().resource::<ModReflectPolicy>().clone();
+
+    // 1. Core components and resources appear automatically in `list_ecs_types`.
+    let types = {
+        let reg = atr.read();
+        list_ecs_types(&reg)
+    };
+    assert!(types.iter().any(|t| t.ends_with("::Place")), "types: {types:?}");
+    assert!(types.iter().any(|t| t.ends_with("::Object")), "types: {types:?}");
+    assert!(types.iter().any(|t| t.ends_with("::WorldClock")), "types: {types:?}");
+    assert!(
+        types.iter().any(|t| t.ends_with("::WasmInputFrame")),
+        "types: {types:?}"
+    );
+    assert!(types.iter().any(|t| t.contains("GameMode")), "types: {types:?}");
+
+    // 2. Schema introspection reports `Place` as writable component and `WorldClock` as read-only resource.
+    {
+        let reg = atr.read();
+        let place_reg = resolve_type_registration(&reg, "Place").expect("Place registered");
+        let place_schema: serde_json::Value =
+            serde_json::from_str(&describe_type_schema(place_reg, &policy, app.world().components())).unwrap();
+        assert_eq!(place_schema["is_component"], true);
+        assert_eq!(place_schema["writable"], true);
+        assert!(place_schema["fields"]["position"].is_string());
+
+        let clock_reg = resolve_type_registration(&reg, "WorldClock").expect("WorldClock registered");
+        let clock_schema: serde_json::Value =
+            serde_json::from_str(&describe_type_schema(clock_reg, &policy, app.world().components())).unwrap();
+        assert_eq!(clock_schema["is_resource"], true);
+        assert_eq!(clock_schema["writable"], false);
+    }
+
+    // 3. `State<GameMode>` serializes cleanly as a JSON string ("Explore").
+    {
+        let reg = atr.read();
+        let mode_state = app.world().resource::<State<GameMode>>();
+        let json = serialize_reflect(mode_state, &reg).unwrap();
+        let parsed: String = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, "Explore");
+    }
+
+    // 4. Nested field patching updates `Place.position.z` directly in-place.
+    let entity = app.world_mut().spawn(Place::new(1, Vec3::new(1.0, 2.0, 3.0))).id();
+    {
+        let reg = atr.read();
+        let mut place = app.world_mut().get_mut::<Place>(entity).unwrap();
+        apply_field_patch(place.as_mut(), "position.z", "42.5", &reg).unwrap();
+    }
+    let updated = app.world().get::<Place>(entity).unwrap();
+    assert!((updated.position.z - 42.5).abs() < 1e-5);
+    assert!((updated.position.x - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
+    let mods_dir = workspace_mods_dir();
+    let wasm_file = mods_dir.join("photocam/photo_cam.wasm");
+    assert!(
+        wasm_file.is_file(),
+        "expected compiled photo_cam.wasm at {} (build via ./tools/build_wasm_mod.sh mods/photocam)",
+        wasm_file.display()
+    );
+
+    let mock = MockEngineAdapter::default();
+
+    // Camera positioned at (10, 20, 3) looking along +X (heading = 0, pitch = 0) with 55 deg FOV.
+    // Note: `Quat::y_axis()` is camera forward, so rotating +Y by -90 deg around Z gives +X.
+    let mut cam = GameCamera {
+        on: true,
+        placed: true,
+        ..GameCamera::default()
+    };
+    cam.rig.place = [10.0, 20.0, 3.0, 1.0];
+    let half = -std::f32::consts::FRAC_PI_4;
+    cam.rig.orientation = Quat::from_xyzw(0.0, 0.0, half.sin(), half.cos());
+    cam.rig.fov = 55.0;
+
+    let mut app = App::new();
+    app.add_plugins((
+        StatesPlugin,
+        WasmModsPlugin::with_config(WasmModConfig {
+            search_dirs: vec![mods_dir],
+            state_file: None,
+            fuel_per_call: crate::DEFAULT_CALL_FUEL,
+        }),
+    ))
+    .init_state::<GameMode>()
+    .insert_resource(HostEngineAdapter(Arc::new(mock.clone())))
+    .insert_resource(cam)
+    .insert_resource(LoadScreen {
+        up: false,
+        kind: "Town".to_owned(),
+        outro: false,
+        movie: false,
+    })
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .init_resource::<AccumulatedMouseMotion>()
+    .init_resource::<PointerOverGui>()
+    .init_resource::<Time<Real>>()
+    .add_message::<MouseWheel>();
+    ParagonWorld::install(app.world_mut());
+
+    // Register the reflected GameCamera and LoadScreen stand-ins in `AppTypeRegistry`.
+    {
+        let atr = app.world().resource::<AppTypeRegistry>().0.clone();
+        let mut reg = atr.write();
+        reg.register::<GameCamera>();
+        reg.register::<LoadScreen>();
+    }
+
+    // Dynamically discover & initialize photo_cam.wasm from disk.
+    let loaded = load_discovered_mods(app.world_mut());
+    assert!(loaded >= 1, "expected photo_cam.wasm to load");
+
+    assert_eq!(
+        app.world().resource::<WasmModManager>().status_of("photocam"),
+        Some(WasmModStatus::Active)
+    );
+    assert!(app.world().resource::<ModRegistry>().get("photocam").is_some());
+
+    // Verify options & modal keymap registration.
+    {
+        let opts = app.world().resource::<ModOptionsRegistry>();
+        assert!(opts.get_keybind("photocam", "PhotoCamToggle").is_some());
+        assert!(opts.get_keybind("photocam", "PhotoCamForward").is_some());
+        assert!(opts.get_keybind("photocam", "PhotoCamExit").is_some());
+    }
+
+    // Verify Scaleform standalone movie & navbar child SWF loaded via sandboxed host-assets.
+    {
+        let sf = app.world().resource::<ModScaleform>();
+        let movies = sf.movies_snapshot();
+        let panel = movies
+            .iter()
+            .find(|m| m.name == "photocam")
+            .expect("photocam movie registered");
+        assert!(panel.hide_in_screenshots);
+        assert!(!panel.visible);
+        assert!(panel.swf.len() > 1000);
+        assert!(sf.child_swf("photocam_navbar.swf").is_some());
+        assert!(!sf.child_loads_for("navbar").is_empty());
+
+        // Synchronous ExternalInterface query works immediately before activation.
+        assert_eq!(
+            sf.handle_external("photocam", "PhotoCam_GetState", &[]),
+            Some(ScaleformValue::String("off".to_owned()))
+        );
+    }
+
+    // Verify dynamic shared resource published by the WASM mod.
+    assert_eq!(
+        app.world().resource::<ModSharedResources>().get("photo_cam:active"),
+        Some("false")
+    );
+
+    // Trigger Photo Cam via F8 hotkey (`ModKeyActionFired`) in Explore mode.
+    app.world_mut()
+        .resource_mut::<Messages<ModKeyActionFired>>()
+        .write(ModKeyActionFired {
+            action: "PhotoCamToggle".to_owned(),
+        });
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(100));
+    app.update();
+
+    assert!(app.world().resource::<ModHudOverrides>().is_hud_hidden());
+    assert!(
+        app.world()
+            .resource::<ModHudOverrides>()
+            .is_pause_indicator_suppressed()
+    );
+    assert!(app.world().resource::<ModPauseGate>().is_intercepted());
+    assert!(
+        app.world()
+            .resource::<ModOptionsRegistry>()
+            .is_keymap_active("photo_cam")
+    );
+    assert_eq!(
+        app.world().resource::<ModSharedResources>().get("photo_cam:active"),
+        Some("true")
+    );
+    assert!(
+        app.world_mut()
+            .resource_mut::<ModActions>()
+            .drain()
+            .contains(&ModAction::SetPaused {
+                paused: true,
+                by_player: false,
+            })
+    );
+
+    let initial_pose = match app.world().resource::<ModCameraDirector>().target() {
+        Some(CameraFocusTarget::Free(pose)) => pose,
+        other => panic!("expected FreeCameraPose, got {other:?}"),
+    };
+    assert!((initial_pose.eye.x - 10.0).abs() < 1e-4);
+    assert!((initial_pose.fov_degrees - 55.0).abs() < 1e-4);
+
+    // Synchronous ExternalInterface state reflects active session.
+    {
+        let sf = app.world().resource::<ModScaleform>();
+        assert!(sf.is_movie_visible("photocam"));
+        let state = sf
+            .handle_external("photocam", "PhotoCam_GetState", &[])
+            .expect("PhotoCam_GetState reply");
+        assert!(
+            state.as_str().is_some_and(|s| s.starts_with("0|55.000|")),
+            "unexpected state: {state:?}"
+        );
+        let invokes = sf.drain_invokes();
+        assert!(invokes.iter().any(|i| i.movie == "photocam" && i.method == "setShown"));
+        assert!(invokes.iter().any(|i| i.movie == "photocam" && i.method == "refresh"));
+    }
+
+    // Hold forward + Shift+wheel zoom + right-mouse look and step one 0.1s frame.
+    mock.0.lock().unwrap().held_actions.insert("PhotoCamForward".to_owned());
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    *app.world_mut().resource_mut::<AccumulatedMouseMotion>() = bevy_math_vec2(100.0, 0.0);
+    app.world_mut()
+        .resource_mut::<Messages<MouseWheel>>()
+        .write(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: bevy_ecs::entity::Entity::PLACEHOLDER,
+            phase: bevy_input::touch::TouchPhase::Moved,
+        });
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(100));
+    app.update();
+
+    let moved_pose = match app.world().resource::<ModCameraDirector>().target() {
+        Some(CameraFocusTarget::Free(pose)) => pose,
+        other => panic!("expected FreeCameraPose, got {other:?}"),
+    };
+    assert!(moved_pose.hold_cursor, "right mouse drag should hold cursor");
+    assert!(
+        moved_pose.heading < -0.1,
+        "mouse right should turn clockwise (-heading)"
+    );
+    assert!(
+        (moved_pose.fov_degrees - 50.0).abs() < 1e-4,
+        "Shift+wheel should narrow FOV to 50"
+    );
+    assert!(
+        (moved_pose.eye - initial_pose.eye).length() > 0.3,
+        "forward flight should move camera"
+    );
+
+    // Exercise Scaleform ExternalInterface commands: lock, set FOV, set speed, clean capture.
+    {
+        let sf = app.world().resource::<ModScaleform>();
+        sf.handle_external("photocam", "PhotoCam_SetLocked", &[ScaleformValue::Bool(true)]);
+        sf.handle_external("photocam", "PhotoCam_SetFov", &[ScaleformValue::Number(35.0)]);
+        sf.handle_external("photocam", "PhotoCam_SetSpeed", &[ScaleformValue::Number(12.0)]);
+        sf.handle_external("photocam", "PhotoCam_Capture", &[]);
+    }
+    *app.world_mut().resource_mut::<AccumulatedMouseMotion>() = bevy_math_vec2(0.0, 0.0);
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(100));
+    app.update();
+
+    assert_eq!(mock.0.lock().unwrap().screenshots, vec![true]);
+    let locked_pose = match app.world().resource::<ModCameraDirector>().target() {
+        Some(CameraFocusTarget::Free(pose)) => pose,
+        other => panic!("expected FreeCameraPose, got {other:?}"),
+    };
+    assert!(!locked_pose.hold_cursor, "locked camera releases cursor");
+    assert!((locked_pose.fov_degrees - 35.0).abs() < 1e-4);
+    assert!(
+        (locked_pose.eye - moved_pose.eye).length() < 1e-5,
+        "locked camera must not move even while PhotoCamForward is held"
+    );
+
+    // Exit Photo Cam via ExternalInterface -> all host overrides restored cleanly.
+    app.world()
+        .resource::<ModScaleform>()
+        .handle_external("photocam", "PhotoCam_Exit", &[]);
+    app.update();
+
+    assert!(app.world().resource::<ModCameraDirector>().target().is_none());
+    assert!(!app.world().resource::<ModHudOverrides>().is_hud_hidden());
+    assert!(
+        !app.world()
+            .resource::<ModHudOverrides>()
+            .is_pause_indicator_suppressed()
+    );
+    assert!(!app.world().resource::<ModPauseGate>().is_intercepted());
+    assert!(
+        !app.world()
+            .resource::<ModOptionsRegistry>()
+            .is_keymap_active("photo_cam")
+    );
+    assert!(!app.world().resource::<ModScaleform>().is_movie_visible("photocam"));
+    assert_eq!(
+        app.world().resource::<ModSharedResources>().get("photo_cam:active"),
+        Some("false")
+    );
+    assert!(
+        app.world()
+            .resource::<ModScaleform>()
+            .drain_sounds()
+            .contains(&ModSoundRequest::GuiSound {
+                row: 4,
+                column: "Click".to_owned(),
+            })
+    );
+    assert!(
+        app.world_mut()
+            .resource_mut::<ModActions>()
+            .drain()
+            .contains(&ModAction::SetPaused {
+                paused: false,
+                by_player: false,
+            })
+    );
+
+    // Start again, then verify auto-exit when leaving Explore/Combat (e.g. entering Dialog).
+    app.world()
+        .resource::<ModScaleform>()
+        .handle_external("photocam", "PhotoCam_Toggle", &[]);
+    app.update();
+    assert!(app.world().resource::<ModCameraDirector>().is_free_view());
+
+    app.world_mut()
+        .resource_mut::<NextState<GameMode>>()
+        .set(GameMode::Dialog);
+    app.update();
+    assert!(
+        app.world().resource::<ModCameraDirector>().target().is_none(),
+        "leaving explore/combat must auto-exit Photo Cam"
+    );
+
+    // Verify hot-reload cleans up old state/movies and reloads cleanly.
+    let reloaded = reload_discovered_mods(app.world_mut());
+    assert!(reloaded >= 1);
+    assert_eq!(
+        app.world().resource::<WasmModManager>().status_of("photocam"),
+        Some(WasmModStatus::Active)
+    );
+    assert_eq!(
+        app.world().resource::<ModSharedResources>().get("photo_cam:active"),
+        Some("false")
+    );
+
+    // Return to Explore mode so Photo Cam MCP tools see an available camera.
+    app.world_mut()
+        .resource_mut::<NextState<GameMode>>()
+        .set(GameMode::Explore);
+    app.update();
+
+    // Verify remote / MCP tool registration and live execution (photocam_state, toggle, pose, move, lock).
+    {
+        let tools = app.world().resource::<WasmModManager>().remote_tools();
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "photocam_lock",
+                "photocam_move",
+                "photocam_pose",
+                "photocam_state",
+                "photocam_toggle"
+            ]
+        );
+        assert!(tools.iter().find(|t| t.name == "photocam_state").unwrap().read_only);
+        assert!(!tools.iter().find(|t| t.name == "photocam_pose").unwrap().read_only);
+
+        let st = call_discovered_mod_tool(app.world_mut(), "photocam_state", "{}").unwrap();
+        assert_eq!(st["available"], true);
+        assert_eq!(st["on"], false);
+
+        let started = call_discovered_mod_tool(app.world_mut(), "photocam_toggle", r#"{"on": true}"#).unwrap();
+        assert_eq!(started["on"], true);
+        assert!(app.world().resource::<ModCameraDirector>().is_free_view());
+        assert!(app.world().resource::<ModHudOverrides>().is_hud_hidden());
+
+        // Aim at the real hero object ID (`ActiveHero`) via `lookAt` + `distance`.
+        let hero_id = ParagonWorld::from_ecs(app.world()).hero();
+        let hero_entity = ParagonWorld::from_ecs(app.world()).entity_of(hero_id).unwrap();
+        app.world_mut()
+            .entity_mut(hero_entity)
+            .insert(Place::new(1, Vec3::new(5.0, 5.0, 0.0)));
+        let posed = call_discovered_mod_tool(
+            app.world_mut(),
+            "photocam_pose",
+            &format!(
+                r#"{{"lookAt": "0x{hero_id:x}", "distance": 4.0, "facingDegrees": 0.0, "pitchDegrees": 0.0, "fovDegrees": 40.0}}"#
+            ),
+        )
+        .unwrap();
+        assert!((posed["eye"]["x"].as_f64().unwrap() - 5.0).abs() < 1e-3);
+        assert!((posed["eye"]["y"].as_f64().unwrap() - 9.0).abs() < 1e-3);
+        assert!((posed["eye"]["z"].as_f64().unwrap() - 1.5).abs() < 1e-3);
+        assert!((posed["fovDegrees"].as_f64().unwrap() - 40.0).abs() < 1e-3);
+
+        let moved = call_discovered_mod_tool(app.world_mut(), "photocam_move", r#"{"up": 1.0}"#).unwrap();
+        assert!((moved["eye"]["z"].as_f64().unwrap() - 2.5).abs() < 1e-3);
+
+        let locked = call_discovered_mod_tool(app.world_mut(), "photocam_lock", r#"{"locked": true}"#).unwrap();
+        assert_eq!(locked["locked"], true);
+
+        let stopped = call_discovered_mod_tool(app.world_mut(), "photocam_toggle", r#"{"on": false}"#).unwrap();
+        assert_eq!(stopped["on"], false);
+        assert!(app.world().resource::<ModCameraDirector>().target().is_none());
+    }
+
+    // Verify disabling unloads the mod cleanly (including removing its MCP tools) and re-enabling brings it back.
+    assert_eq!(
+        set_discovered_mod_enabled(app.world_mut(), "photocam", false),
+        Ok(WasmModStatus::Disabled)
+    );
+    assert!(app.world().resource::<WasmModManager>().remote_tools().is_empty());
+    assert!(app.world().resource::<ModRegistry>().get("photocam").is_none());
+    assert!(
+        app.world()
+            .resource::<ModOptionsRegistry>()
+            .get_keybind("photocam", "PhotoCamToggle")
+            .is_none()
+    );
+    assert!(app.world().resource::<ModScaleform>().movies_snapshot().is_empty());
+
+    assert_eq!(
+        set_discovered_mod_enabled(app.world_mut(), "photocam", true),
+        Ok(WasmModStatus::Active)
+    );
+    assert!(app.world().resource::<ModRegistry>().get("photocam").is_some());
+    assert!(
+        app.world()
+            .resource::<ModOptionsRegistry>()
+            .get_keybind("photocam", "PhotoCamToggle")
+            .is_some()
+    );
+    assert!(!app.world().resource::<ModScaleform>().movies_snapshot().is_empty());
+}
+
+#[test]
+fn fault_cleanup_releases_all_mod_overrides_scaleform_and_entities() {
+    use crate::host::OwnedModHandles;
+    use crate::runtime::cleanup_mod_resources;
+    use paragon_plugin::camera::FreeCameraPose;
+    use paragon_plugin::gui::{ModMovieSpec, ScaleformScaleMode};
+    use paragon_plugin::hooks::ModSpeedOverride;
+    use paragon_plugin::options::{ModOptionSection, ModOptionsTab};
+
+    let mut app = App::new();
+    app.add_plugins(paragon_plugin::ParagonModHostPlugin);
+    let world = app.world_mut();
+
+    world.resource_mut::<ModCameraDirector>().set_free_view_for(
+        "bad_mod",
+        -50,
+        FreeCameraPose {
+            eye: Vec3::ZERO,
+            heading: 0.0,
+            pitch: 0.0,
+            fov_degrees: 60.0,
+            hold_cursor: true,
+        },
+    );
+    world.resource_mut::<ModHudOverrides>().set_hide_hud("bad_mod", true);
+    world
+        .resource_mut::<ModHudOverrides>()
+        .set_suppress_pause_indicator("bad_mod", true);
+    world.resource_mut::<ModPauseGate>().set_intercept("bad_mod", true);
+    world
+        .resource_mut::<ModSpeedOverride>()
+        .set_for("bad_mod", 0, Some(2.0));
+    {
+        let mut opts = world.resource_mut::<ModOptionsRegistry>();
+        opts.register_section(ModOptionSection {
+            mod_id: "bad_mod".to_owned(),
+            title: "Bad".to_owned(),
+            tab: ModOptionsTab::Game,
+            column: None,
+            entries: Vec::new(),
+        });
+        opts.set_keymap_active("bad_km", true);
+    }
+    {
+        let sf = world.resource::<ModScaleform>();
+        sf.register_movie(ModMovieSpec {
+            name: "bad_movie".to_owned(),
+            swf: vec![1, 2, 3],
+            scale_mode: ScaleformScaleMode::NoScale,
+            visible: true,
+            is_hud: false,
+            hide_in_screenshots: true,
+        });
+        sf.register_child_swf("bad_child.swf", vec![4, 5, 6]);
+        sf.load_into("navbar", "Bad_mc", "bad_child.swf");
+        sf.add_external_handler("wasm:bad_mod:ext:Bad_", 0, Arc::new(|_, _, _| None));
+    }
+    let spawned = world
+        .spawn((
+            ModOwnedEntity {
+                mod_id: "bad_mod".to_owned(),
+            },
+            ModComponents::default(),
+        ))
+        .id();
+
+    let mut owned = OwnedModHandles::default();
+    owned.movies.insert("bad_movie".to_owned());
+    owned.child_swfs.insert("bad_child.swf".to_owned());
+    owned.child_loads.insert(("navbar".to_owned(), "Bad_mc".to_owned()));
+    owned.external_handler_ids.insert("wasm:bad_mod:ext:Bad_".to_owned());
+    owned.active_keymaps.insert("bad_km".to_owned());
+    owned.registered_options = true;
+
+    cleanup_mod_resources(world, "bad_mod", &owned);
+
+    assert!(world.resource::<ModCameraDirector>().target().is_none());
+    assert!(!world.resource::<ModHudOverrides>().is_hud_hidden());
+    assert!(!world.resource::<ModHudOverrides>().is_pause_indicator_suppressed());
+    assert!(!world.resource::<ModPauseGate>().is_intercepted());
+    assert!(!world.resource::<ModSpeedOverride>().is_active());
+    assert!(!world.resource::<ModOptionsRegistry>().is_keymap_active("bad_km"));
+    assert!(
+        world
+            .resource::<ModOptionsRegistry>()
+            .sections()
+            .iter()
+            .all(|s| s.mod_id != "bad_mod")
+    );
+    let sf = world.resource::<ModScaleform>();
+    assert!(sf.movies_snapshot().is_empty());
+    assert!(sf.child_swf("bad_child.swf").is_none());
+    assert!(sf.child_loads_for("navbar").is_empty());
+    assert!(sf.external_handler_descriptors().is_empty());
+    assert!(world.get_entity(spawned).is_err());
+}
+
+#[test]
+fn wasm_systems_use_shared_parallel_access_and_add_zero_barriers_when_empty() {
+    use crate::abi::types::{CapabilityFlags as Cap, ModStage, SystemRunCondition as Cond};
+    use crate::host::RegisteredWasmSystem;
+    use crate::system::{WasmModSystemsSet, resolve_and_build_access};
+    use bevy_app::Update;
+    use bevy_ecs::schedule::SystemSet;
+
+    // 1. With zero mods loaded, WasmModsPlugin adds ZERO systems to Update.
+    let mut app = App::new();
+    app.add_plugins(WasmModsPlugin::with_config(WasmModConfig {
+        search_dirs: Vec::new(),
+        state_file: None,
+        fuel_per_call: crate::DEFAULT_CALL_FUEL,
+    }));
+    assert_eq!(load_discovered_mods(app.world_mut()), 0);
+    app.update();
+    let has_wasm_systems = app
+        .world()
+        .get_resource::<Schedules>()
+        .and_then(|s| s.get(Update))
+        .and_then(|sched| sched.graph().systems_in_set(WasmModSystemsSet.intern()).ok())
+        .is_some_and(|keys| !keys.is_empty());
+    assert!(
+        !has_wasm_systems,
+        "empty mod set must schedule zero WASM systems in Update"
+    );
+
+    // 2. Two WASM systems declaring disjoint reflected component writes + resources have compatible
+    // `FilteredAccessSet`s, proving Bevy's multi-threaded scheduler runs them in parallel.
+    let spec_place_writer = RegisteredWasmSystem {
+        name: "move_places".to_owned(),
+        stage: ModStage::FrameStep,
+        condition: Cond::ALWAYS,
+        read_resources: vec!["WorldClock".to_owned()],
+        write_resources: Vec::new(),
+        read_components: Vec::new(),
+        write_components: vec!["Place".to_owned()],
+        capabilities: Cap::CAMERA_DIRECTOR,
+    };
+    let spec_waypoint_writer = RegisteredWasmSystem {
+        name: "edit_waypoints".to_owned(),
+        stage: ModStage::FrameStep,
+        condition: Cond::ALWAYS,
+        read_resources: vec!["WorldClock".to_owned()],
+        write_resources: Vec::new(),
+        read_components: Vec::new(),
+        write_components: vec!["Waypoint".to_owned()],
+        capabilities: Cap::WORLD_DRAW,
+    };
+    let (_, access_a) = resolve_and_build_access(app.world_mut(), "mod_a", &spec_place_writer);
+    let (_, access_b) = resolve_and_build_access(app.world_mut(), "mod_b", &spec_waypoint_writer);
+    assert!(
+        access_a.is_compatible(&access_b),
+        "disjoint reflected component writers sharing a read-only WorldClock must be parallel-compatible"
+    );
+
+    // 3. Two WASM systems writing the same reflected component (`Place`) properly conflict.
+    let spec_place_writer_2 = RegisteredWasmSystem {
+        name: "move_places_2".to_owned(),
+        stage: ModStage::FrameStep,
+        condition: Cond::ALWAYS,
+        read_resources: Vec::new(),
+        write_resources: Vec::new(),
+        read_components: Vec::new(),
+        write_components: vec!["Place".to_owned()],
+        capabilities: Cap::empty(),
+    };
+    let (_, access_c) = resolve_and_build_access(app.world_mut(), "mod_c", &spec_place_writer_2);
+    assert!(
+        !access_a.is_compatible(&access_c),
+        "conflicting writers to reflected Place component must be serialized by Bevy"
+    );
+
+    // 4. Requesting write access to a read-only engine resource (`WorldClock`) is denied by policy.
+    let spec_illegal_clock_write = RegisteredWasmSystem {
+        name: "bad_clock".to_owned(),
+        stage: ModStage::FrameStep,
+        condition: Cond::ALWAYS,
+        read_resources: Vec::new(),
+        write_resources: vec!["WorldClock".to_owned()],
+        read_components: Vec::new(),
+        write_components: Vec::new(),
+        capabilities: Cap::empty(),
+    };
+    let (resolved_bad, _) = resolve_and_build_access(app.world_mut(), "mod_bad", &spec_illegal_clock_write);
+    assert!(
+        resolved_bad
+            .can_write_resource(std::any::TypeId::of::<WorldClock>())
+            .is_none(),
+        "read-only engine resource WorldClock must not grant write access"
+    );
+}
+
+fn bevy_math_vec2(x: f32, y: f32) -> bevy_input::mouse::AccumulatedMouseMotion {
+    let mut m = bevy_input::mouse::AccumulatedMouseMotion::default();
+    m.delta.x = x;
+    m.delta.y = y;
+    m
+}

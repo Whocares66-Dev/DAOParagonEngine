@@ -33,6 +33,7 @@ paragon-assets.workspace = true
 paragon-core.workspace = true
 paragon-native.workspace = true
 paragon-plugin.workspace = true
+paragon-wasm.workspace = true
 paragon-data.workspace = true
 paragon-formats.workspace = true
 paragon-convert.workspace = true
@@ -42,6 +43,7 @@ async-channel = { version = "2", optional = true }
 
 [dev-dependencies]
 naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
+paragon-mod-sdk = { path = "../paragon-mod-sdk" }
 # Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
 wgsl-parse = "0.6"
 

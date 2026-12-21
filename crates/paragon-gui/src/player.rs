@@ -102,13 +102,15 @@ pub type HtmlImages = Box<dyn Fn(&str) -> Option<paragon_assets::atlas::Image>>;
 
 /// How a movie's stage scales to its viewport.
 ///
-/// The game's built-in `.gfx` movies run in `NoScale` with the engine's `view_scale` (they lay themselves out against
-/// `Stage.width` and `Stage.height`). Standalone mod SWF movies such as `turnorder.swf` run in `ShowAll` so ActionScript
-/// can set `Stage.scaleMode = "showAll"` and position elements across the viewport.
+/// The game's built-in `.gfx` movies run in `NoScale` with the engine's `view_scale` and forced centered alignment
+/// (matching `SetViewScaleMode(0)` + `SetViewAlignment(0)`). Standalone `NoScale` mod SWFs run in
+/// `NoScaleScriptAlign` so they inherit UI scaling while still allowing ActionScript to set `Stage.align = "TL"`
+/// as Scaleform GFx permits. Standalone mod SWFs such as `turnorder.swf` run in `ShowAll`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MovieScaleMode {
     #[default]
     NoScale,
+    NoScaleScriptAlign,
     ShowAll,
 }
 
@@ -233,9 +235,10 @@ impl Gui {
         *shared.host.borrow_mut() = host;
         let executor = NullExecutor::new();
         let movie = SwfMovieData::from_data(&swf, format!("game:///{name}"), None, None).map_err(|e| e.to_string())?;
-        let (stage_mode, force_mode, scale_factor) = match scale_mode {
-            MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, no_scale_factor.max(0.1)),
-            MovieScaleMode::ShowAll => (StageScaleMode::ShowAll, false, 1.0),
+        let (stage_mode, force_scale, force_align, scale_factor) = match scale_mode {
+            MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, true, no_scale_factor.max(0.1)),
+            MovieScaleMode::NoScaleScriptAlign => (StageScaleMode::NoScale, true, false, no_scale_factor.max(0.1)),
+            MovieScaleMode::ShowAll => (StageScaleMode::ShowAll, false, false, 1.0),
         };
         let files = Rc::new(files);
         let player = PlayerBuilder::new()
@@ -252,8 +255,8 @@ impl Gui {
             .with_viewport_dimensions(size.0, size.1, scale_factor)
             // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at
             // `view_scale`; the movies lay themselves out against Stage.width and Stage.height.
-            .with_scale_mode(stage_mode, force_mode)
-            .with_align(StageAlign::empty(), force_mode)
+            .with_scale_mode(stage_mode, force_scale)
+            .with_align(StageAlign::empty(), force_align)
             .with_movie(movie)
             .with_autoplay(true)
             .with_quality(quality())
@@ -657,7 +660,7 @@ impl Gui {
     pub fn resize_with_scale(&mut self, size: (u32, u32), no_scale_factor: f64) {
         self.dirty = true;
         let scale_factor = match self.scale_mode {
-            MovieScaleMode::NoScale => no_scale_factor.max(0.1),
+            MovieScaleMode::NoScale | MovieScaleMode::NoScaleScriptAlign => no_scale_factor.max(0.1),
             MovieScaleMode::ShowAll => 1.0,
         };
         self.player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {

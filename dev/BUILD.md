@@ -200,6 +200,8 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 | `PARAGON_ADDINS` | Points to the player's own decrypted copies of the add-in archives (by default `%LOCALAPPDATA%\Paragon\addins` if present). |
 | `PARAGON_SAVES` | Overrides Paragon's save and profile directory (by default `<Documents>/BioWare/Dragon Age` on Windows, macOS, and Linux, sharing `Characters/` with vanilla DAO). |
 | `PARAGON_OPTIONS` | Overrides the path to Paragon's `options.ini` (with sibling `paragon.ini` and `KeyBindings.ini`). |
+| `PARAGON_MODS` | Extra path-separated mod search directory (in addition to `<profile>/Mods/` and `<exe_dir>/mods/`) for discovering `mod.toml` + `.wasm` mods. |
+| `PARAGON_MOD_FUEL` | Per-call Wasmtime fuel budget for sandboxed WASM mods (default `50000000`). |
 
 ### Development Switches
 

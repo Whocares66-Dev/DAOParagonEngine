@@ -192,6 +192,30 @@ fn key_info(key: KeyCode) -> Option<(&'static str, u16)> {
         .map(|&(_, name, dik)| (name, dik))
 }
 
+/// Parses a canonical key name (such as `"F8"`, `"W"`, `"Escape"`, `"ShiftLeft"`) into a Bevy [`KeyCode`].
+pub fn parse_key_code(name: &str) -> Option<KeyCode> {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("shiftleft") || trimmed.eq_ignore_ascii_case("lshift") {
+        return Some(KeyCode::ShiftLeft);
+    }
+    if trimmed.eq_ignore_ascii_case("shiftright") || trimmed.eq_ignore_ascii_case("rshift") {
+        return Some(KeyCode::ShiftRight);
+    }
+    if trimmed.eq_ignore_ascii_case("controlleft") || trimmed.eq_ignore_ascii_case("lctrl") {
+        return Some(KeyCode::ControlLeft);
+    }
+    if trimmed.eq_ignore_ascii_case("controlright") || trimmed.eq_ignore_ascii_case("rctrl") {
+        return Some(KeyCode::ControlRight);
+    }
+    if trimmed.eq_ignore_ascii_case("altleft") || trimmed.eq_ignore_ascii_case("lalt") {
+        return Some(KeyCode::AltLeft);
+    }
+    if trimmed.eq_ignore_ascii_case("altright") || trimmed.eq_ignore_ascii_case("ralt") {
+        return Some(KeyCode::AltRight);
+    }
+    parse_key_name(trimmed)
+}
+
 fn parse_key_name(name: &str) -> Option<KeyCode> {
     if name.eq_ignore_ascii_case("return") {
         return Some(KeyCode::Enter);
@@ -362,6 +386,24 @@ impl ModOptionsRegistry {
             self.sections.push(section);
         }
         self.version = self.version.wrapping_add(1);
+    }
+
+    /// Removes a mod's options section and deactivates any modal keymaps declared by it.
+    pub fn remove_section(&mut self, mod_id: &str) {
+        let keymaps: Vec<String> = self
+            .sections
+            .iter()
+            .filter(|s| s.mod_id == mod_id)
+            .flat_map(|s| s.entries.iter().filter_map(|e| e.keymap.clone()))
+            .collect();
+        for km in keymaps {
+            self.active_keymaps.remove(&km);
+        }
+        let before = self.sections.len();
+        self.sections.retain(|s| s.mod_id != mod_id);
+        if self.sections.len() != before {
+            self.version = self.version.wrapping_add(1);
+        }
     }
 
     pub fn sections(&self) -> &[ModOptionSection] {

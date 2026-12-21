@@ -46,10 +46,13 @@ pub use transitions::{
 pub(crate) use transitions::{for_script_set_placeable_state, state_row};
 pub(crate) use transitions::{placeable_action_result, set_placeable_state, snap_to_current_state};
 
+use bevy_ecs::reflect::ReflectComponent;
+
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one (a
 /// component of its entity, [`World::placeable`]), with its template's fields as its records (its lock, trap,
 /// container, durability, rooms and labels).
-#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Placeable {
     /// The row of its state table it is in (+0x658), what GetPlaceableState answers.
     state: i32,
@@ -70,6 +73,7 @@ pub struct Placeable {
     /// follow it.
     trap_detected: i32,
     /// What the model was last asked to play, and how many times it has been asked: the host plays each ask once.
+    #[reflect(ignore)]
     look: Option<Look>,
     looks: u32,
     /// The collision mask (+0x6D8): its model's physics object's groups mask, taken as the model enters the scene
@@ -89,16 +93,22 @@ pub struct Placeable {
     /// 0x0074EE12), kept by `AIUpdate` (0x0074D8C0) on a change.
     pub(crate) room_darkness: f32,
     /// Its lock and key.
+    #[reflect(ignore)]
     pub lock: Lock,
     /// Its trap.
+    #[reflect(ignore)]
     pub trap: Trap,
     /// What it holds as a container.
+    #[reflect(ignore)]
     pub container: Container,
     /// Its health.
+    #[reflect(ignore)]
     pub durability: Durability,
     /// The rooms it stands between.
+    #[reflect(ignore)]
     pub rooms: Rooms,
     /// What its pointer and popup show.
+    #[reflect(ignore)]
     pub labels: Labels,
     /// Its BaseType (+0x638, a byte: 0 as made, 0x0074ED29), as the host read it at its template's load; none where the
     /// host gave none, when GetPlaceableBaseType reads the table itself.

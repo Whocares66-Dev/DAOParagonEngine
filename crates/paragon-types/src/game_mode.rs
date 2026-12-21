@@ -9,7 +9,7 @@
 //! [`ExploreOrCombat`] the state computed from it.
 
 /// A game mode, `#[repr(i32)]` with script.ldf's numbers. As Bevy's state it is the controller's published view.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bevy_state::state::States)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bevy_state::state::States, bevy_reflect::Reflect)]
 #[repr(i32)]
 pub enum GameMode {
     /// `GM_INVALID`: no mode; GetGameMode's answer with no current mode object, and the mode left before any switch.

@@ -4,7 +4,12 @@ use super::{ActionKeys, Event, KeyMessage, Remapping, merge_event};
 use crate::modes::InputModes;
 use crate::tables::{REGISTRATIONS, Registration, Trigger};
 use crate::word::Modifiers;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+
+/// Vanilla messages that stay active during a modal mod keymap so the modal's Scaleform UI still receives mouse input.
+fn is_gui_pointer_message(text: &str) -> bool {
+    text.starts_with("GUICursor") || text == "CursorMovedMessage"
+}
 
 /// One message entry: its text, sent when its key's event comes.
 #[derive(Clone, Debug, Default)]
@@ -13,8 +18,9 @@ pub struct Mapper {
     exact: HashMap<Event, Vec<&'static str>>,
     /// By the word without them, for entries keyed whatever is held (+0x38).
     any: HashMap<Event, Vec<&'static str>>,
-    /// Mod-registered custom actions triggered on press, keyed by exact event word + modifiers: `(name, keymap)`.
-    custom_exact: HashMap<Event, Vec<(String, Option<String>)>>,
+    /// Mod-registered custom actions triggered on press, keyed by exact event word + modifiers:
+    /// `(name, section, keymap)`.
+    custom_exact: HashMap<Event, Vec<(String, String, Option<String>)>>,
 }
 
 impl Mapper {
@@ -69,7 +75,7 @@ impl Mapper {
                         trigger: Trigger::Press,
                     })
                     .or_default()
-                    .push((spec.name.clone(), spec.keymap.clone()));
+                    .push((spec.name.clone(), spec.section.clone(), spec.keymap.clone()));
             }
         }
         m
@@ -129,27 +135,56 @@ impl Mapper {
                 dispatched.remapped |= remapping.raw_input(keys, event.word);
             }
         } else {
+            let modal_active = keys.has_active_keymap();
+            let active_sections: BTreeSet<&str> = if modal_active {
+                keys.custom_actions()
+                    .filter(|spec| spec.keymap.as_deref().is_some_and(|km| keys.is_keymap_active(km)))
+                    .map(|spec| spec.section.as_str())
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
             for event in events {
-                let mut modal_hit = false;
-                if let Some(entries) = self.custom_exact.get(event) {
-                    for (name, keymap) in entries {
-                        if let Some(km) = keymap
-                            && keys.is_keymap_active(km)
-                        {
-                            let gate = format!("{MOD_ACTION_PREFIX}{name}");
-                            if modes.allows_text(&gate) {
-                                dispatched.custom_actions.push(name.clone());
-                                modal_hit = true;
+                if modal_active {
+                    let mut modal_hit = false;
+                    if let Some(entries) = self.custom_exact.get(event) {
+                        for (name, _, keymap) in entries {
+                            if let Some(km) = keymap
+                                && keys.is_keymap_active(km)
+                            {
+                                let gate = format!("{MOD_ACTION_PREFIX}{name}");
+                                if modes.allows_text(&gate) {
+                                    dispatched.custom_actions.push(name.clone());
+                                    modal_hit = true;
+                                }
+                            }
+                        }
+                        // Allow the active modal section's own global toggle (e.g. Photo Cam's F8)
+                        // while blocking all other mods' global bindings and all vanilla keybindings.
+                        if !modal_hit {
+                            for (name, section, keymap) in entries {
+                                if keymap.is_none() && active_sections.contains(section.as_str()) {
+                                    let gate = format!("{MOD_ACTION_PREFIX}{name}");
+                                    if modes.allows_text(&gate) {
+                                        dispatched.custom_actions.push(name.clone());
+                                        modal_hit = true;
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                if modal_hit {
+                    if modal_hit {
+                        continue;
+                    }
+                    dispatched.messages.extend(
+                        self.collect_messages(*event, modes)
+                            .filter(|text| is_gui_pointer_message(text)),
+                    );
                     continue;
                 }
                 dispatched.messages.extend(self.collect_messages(*event, modes));
                 if let Some(entries) = self.custom_exact.get(event) {
-                    for (name, keymap) in entries {
+                    for (name, _, keymap) in entries {
                         if keymap.is_none() {
                             let gate = format!("{MOD_ACTION_PREFIX}{name}");
                             if modes.allows_text(&gate) {

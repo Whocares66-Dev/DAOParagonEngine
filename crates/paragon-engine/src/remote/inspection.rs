@@ -17,7 +17,7 @@ use paragon_core::world::state::object_table::Objects;
 
 pub(super) use creatures::creatures;
 pub(super) use diagnostics::{log_lines, trace, watchdog};
-pub(super) use mods::mods;
+pub(super) use mods::{mod_tool, mod_tools, mods};
 pub(super) use object::object;
 // The creation's answer (gui_input.rs's `chargen`).
 #[cfg(feature = "gui")]

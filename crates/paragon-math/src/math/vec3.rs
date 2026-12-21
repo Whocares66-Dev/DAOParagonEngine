@@ -10,7 +10,7 @@ use super::Vec2;
 
 /// Three floats, x, y and z, as `Vector3::Vector3` (0x00451950) lays them out. Equality is `Vector3::Equals`
 /// (0x004D4EB0): each component compared as a float, so a NaN equals nothing and -0 equals 0.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,

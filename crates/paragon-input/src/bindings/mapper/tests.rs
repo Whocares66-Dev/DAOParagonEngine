@@ -388,3 +388,102 @@ fn modal_custom_actions_respect_input_modes_and_gui_text_input() {
     assert_eq!(restored.custom_actions, ["PhotoCapture"]);
     assert!(restored.messages.is_empty());
 }
+
+#[test]
+fn active_modal_keymap_isolates_vanilla_and_other_mod_bindings_while_keeping_gui_pointer_and_toggle() {
+    use crate::bindings::CustomActionSpec;
+    use crate::modes::Slot;
+    use crate::tables::Group;
+
+    let inv_key = InputWord::key(0x17); // I -> Inventory
+    let toggle_key = InputWord::key(0x42); // F8 -> PhotoCamToggle (same section, global)
+    let other_mod_key = InputWord::key(0x14); // T -> OtherModAction (different section, global)
+    let modal_key = InputWord::key(0x01); // Escape -> PhotoCamExit (modal)
+    let gui_click = Event {
+        word: InputWord(0x2000000C),
+        trigger: Trigger::Press,
+    };
+
+    let mut keys = ActionKeys::default();
+    assert!(keys.set_key(Action::ToggleInventory, 0, inv_key).is_some());
+    keys.register_custom_action(CustomActionSpec {
+        name: "PhotoCamToggle".into(),
+        label: "Photo Cam".into(),
+        section: "Photo Cam".into(),
+        defaults: [toggle_key, InputWord::NONE],
+        allowed_groups: vec![Group::GameModeExplore],
+        keymap: None,
+    });
+    keys.register_custom_action(CustomActionSpec {
+        name: "PhotoCamExit".into(),
+        label: "Exit Photo Cam".into(),
+        section: "Photo Cam".into(),
+        defaults: [modal_key, InputWord::NONE],
+        allowed_groups: vec![Group::GameModeExplore],
+        keymap: Some("photo_cam".into()),
+    });
+    keys.register_custom_action(CustomActionSpec {
+        name: "OtherModAction".into(),
+        label: "Other Mod".into(),
+        section: "Other Mod".into(),
+        defaults: [other_mod_key, InputWord::NONE],
+        allowed_groups: vec![Group::GameModeExplore],
+        keymap: None,
+    });
+
+    let mapper = Mapper::build(&keys);
+    let mut modes = InputModes::default();
+    for action in ["PhotoCamToggle", "PhotoCamExit", "OtherModAction"] {
+        modes.allow_text(Group::GameModeExplore.into(), &format!("{MOD_ACTION_PREFIX}{action}"));
+    }
+    modes.activate(Slot::GameMode, Group::GameModeExplore);
+    let mut remapping = Remapping::default();
+
+    let press = |word| Event {
+        word,
+        trigger: Trigger::Press,
+    };
+
+    // Modal inactive: vanilla Inventory and other mod global action both fire normally.
+    assert!(
+        !mapper
+            .dispatch(&[press(inv_key)], &modes, &mut remapping, &mut keys)
+            .messages
+            .is_empty()
+    );
+    assert_eq!(
+        mapper
+            .dispatch(&[press(other_mod_key)], &modes, &mut remapping, &mut keys)
+            .custom_actions,
+        ["OtherModAction"]
+    );
+
+    // Modal active: fresh keymap blocks vanilla Inventory and other mods' global actions,
+    // while allowing modal actions, the modal section's own toggle, and GUI pointer events.
+    keys.set_keymap_active("photo_cam", true);
+
+    let inv = mapper.dispatch(&[press(inv_key)], &modes, &mut remapping, &mut keys);
+    assert!(inv.messages.is_empty(), "Inventory key must be blocked in modal keymap");
+    assert!(inv.custom_actions.is_empty());
+
+    let other = mapper.dispatch(&[press(other_mod_key)], &modes, &mut remapping, &mut keys);
+    assert!(other.messages.is_empty());
+    assert!(
+        other.custom_actions.is_empty(),
+        "other mods' global keybinds must be blocked in modal keymap"
+    );
+
+    let exit = mapper.dispatch(&[press(modal_key)], &modes, &mut remapping, &mut keys);
+    assert_eq!(exit.custom_actions, ["PhotoCamExit"]);
+    assert!(exit.messages.is_empty());
+
+    let toggle = mapper.dispatch(&[press(toggle_key)], &modes, &mut remapping, &mut keys);
+    assert_eq!(toggle.custom_actions, ["PhotoCamToggle"]);
+    assert!(toggle.messages.is_empty());
+
+    let click = mapper.dispatch(&[gui_click], &modes, &mut remapping, &mut keys);
+    assert!(
+        click.messages.contains(&"GUICursorLeftButtonDownMessage"),
+        "GUI pointer messages must still pass through while modal keymap is active"
+    );
+}

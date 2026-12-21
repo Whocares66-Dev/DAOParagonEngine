@@ -86,10 +86,12 @@ impl Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
+    Not = 0x12,
     Pop = 0x17,
     GetVariable = 0x1C,
     CallFunction = 0x3D,
     InitArray = 0x42,
+    Equals2 = 0x49,
     GetMember = 0x4E,
     SetMember = 0x4F,
     CallMethod = 0x52,
@@ -178,11 +180,22 @@ pub fn do_op(op: Op) -> Vec<u8> {
 
 /// Emits an anonymous zero-arg `DefineFunction2` with `this` preloaded into register 1 (flags `0x0029`).
 pub fn function(body: &[u8]) -> Vec<u8> {
+    function_with_params(&[], body)
+}
+
+/// Emits an anonymous `DefineFunction2` with `this` preloaded into register 1 (flags `0x0029`) and each parameter
+/// bound sequentially to registers `2..`.
+pub fn function_with_params(params: &[&str], body: &[u8]) -> Vec<u8> {
     let mut record = Vec::new();
     append_cstr(&mut record, "");
-    record.extend_from_slice(&0u16.to_le_bytes());
-    record.push(2);
+    record.extend_from_slice(&(params.len() as u16).to_le_bytes());
+    // Register 0 is reserved; register 1 holds `this`; parameters occupy 2..(2 + params.len()).
+    record.push((2 + params.len()) as u8);
     record.extend_from_slice(&0x0029u16.to_le_bytes());
+    for (idx, param) in params.iter().enumerate() {
+        record.push((2 + idx) as u8);
+        append_cstr(&mut record, param);
+    }
     record.extend_from_slice(&(body.len() as u16).to_le_bytes());
 
     let mut out = Vec::with_capacity(3 + record.len() + body.len());
@@ -190,6 +203,24 @@ pub fn function(body: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(record.len() as u16).to_le_bytes());
     out.extend_from_slice(&record);
     out.extend_from_slice(body);
+    out
+}
+
+/// Emits an `ActionIf` (`0x9D`) conditional forward/backward branch by `offset` bytes.
+pub fn branch_if(offset: i16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    out.push(OP_IF);
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
+    out
+}
+
+/// Emits an `ActionJump` (`0x99`) unconditional forward/backward branch by `offset` bytes.
+pub fn jump(offset: i16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    out.push(OP_JUMP);
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
     out
 }
 

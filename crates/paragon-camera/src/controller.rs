@@ -59,7 +59,7 @@ pub struct Told {
     pub read_again: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_reflect::Reflect)]
 pub struct CameraController {
     /// The zoom setting, -1 (tactical) to 1 (close) (+0x48), and a script's target for it (+0x50, -9999 for none).
     setting: f32,
@@ -98,7 +98,9 @@ pub struct CameraController {
     /// The focus's two offsets: the drag under way (+0xF0) and the pan kept (+0x100).
     drag: Vec3,
     pan: Vec3,
+    #[reflect(ignore)]
     focus_ease: VectorEase,
+    #[reflect(ignore)]
     height_ramp: HeightRamp,
 }
 

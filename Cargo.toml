@@ -32,6 +32,7 @@ paragon-plugin = { path = "crates/paragon-plugin" }
 paragon-rendering = { path = "crates/paragon-rendering" }
 paragon-types = { path = "crates/paragon-types" }
 paragon-video = { path = "crates/paragon-video" }
+paragon-wasm = { path = "crates/paragon-wasm" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
 [workspace.lints.rust]
@@ -122,9 +123,11 @@ bevy_image = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e026238
 bevy_input = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_log = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_pbr = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
+bevy_reflect = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_render = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_state = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_text = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_time = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_ui = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
+bevy_utils = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }
 bevy_window = { git = "https://github.com/Whocares66-Dev/bevy", rev = "ae7e0262386d289485d0d9f6feb77c0849d4d232" }

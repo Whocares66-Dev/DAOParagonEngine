@@ -10,6 +10,7 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::object_table::Objects;
 use crate::world::state::timer::WorldClock;
 use bevy_ecs::component::ComponentId;
+use bevy_ecs::reflect::ReflectResource;
 use resources::*;
 
 pub mod area;
@@ -53,7 +54,8 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 pub struct World(bevy_ecs::world::World);
 
 /// The active module's object ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct ActiveModule(pub u32);
 
 impl Default for ActiveModule {
@@ -63,7 +65,8 @@ impl Default for ActiveModule {
 }
 
 /// The hero's object ID (the player's creature, tag "player").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct ActiveHero(pub u32);
 
 impl Default for ActiveHero {
@@ -73,7 +76,8 @@ impl Default for ActiveHero {
 }
 
 /// The active party's object ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct ActiveParty(pub u32);
 
 impl Default for ActiveParty {

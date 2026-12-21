@@ -6,7 +6,7 @@ use crate::world::World;
 /// The combat state as the scripts set it (`SetCombatState`, +0x00). A script may give any int and reads the same int
 /// back (`GetCombatState` 0x0065DDD0); only 1 is "in combat" (`IsInCombat` 0x006A2580), and some tests ask only whether
 /// it is not 0 (`UpdateThreatTable` 0x006AB620, the approach's `MoveUpdate` 0x007A9397).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub enum CombatState {
     /// 0: out of combat, as every creature is made.
     #[default]

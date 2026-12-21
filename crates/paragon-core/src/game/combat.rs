@@ -6,6 +6,7 @@
 use crate::math::Vec3;
 use crate::tables::{abi_base, guitypes};
 use crate::world::game::Data;
+use bevy_ecs::reflect::ReflectComponent;
 pub mod ability;
 pub mod aoe;
 pub mod attack;
@@ -123,7 +124,8 @@ impl Default for CastRecord {
 }
 
 /// What a creature keeps of a fight and of its party life besides its properties.
-#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 #[require(crate::game::cast::SubActionProgress, crate::world::creature::minimap::MapIcon)]
 pub struct CreatureData {
     /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon
@@ -133,12 +135,14 @@ pub struct CreatureData {
     /// every play, by a swing's lunge (`StartRootMotionLunge` 0x006A3C50) and by the controller turned off
     /// (`DisableControllerCollision` 0x006A0DF0), its flags cleared by every command's end (`EndShared`) and a clip's
     /// Done; the host steps it each frame and moves the creature by its answer (creature/root_motion.rs).
+    #[reflect(ignore)]
     pub root_motion: crate::ai::movement::root_motion::Record,
     /// Its animation is paused (`AnimBase::SetAnimationPaused` 0x00A5D820: the time scale +0xEC 0, written to the
     /// model's clock and to the root motion's second rate, +0x6C of the record at +0x80): its clips and their root
     /// motion stand still together. Written by [`crate::world::creature::setters::set_animation_paused`].
     pub animation_paused: bool,
     /// What it perceives and what its perception keeps between updates (perception.rs).
+    #[reflect(ignore)]
     pub perception: crate::game::combat::perception::Perception,
     /// Its level as the interface last showed it (`Attributes[15]`'s Total, creature +0x528:
     /// `RefreshCreatureAttributes` 0x0071E300 copies property 15's total there at each `AIUpdate` of a combatant, and
@@ -147,6 +151,7 @@ pub struct CreatureData {
     pub shown_level: f32,
     /// Its melee rings (`CCCreature+0xB44`): the places round it its melee attackers stand on, made at its model's
     /// build ([`crate::game::combat::melee_ring`]).
+    #[reflect(ignore)]
     pub melee_rings: crate::game::combat::melee_ring::MeleeRings,
     /// Its movement controller's state (+0xB20) as the host last stepped it: 0 standing, 1 walking, 2 running, 3
     /// stopping, 4 a standing turn (`MovementController::sound_state`). The enter and the leave of combat read whether
@@ -154,6 +159,7 @@ pub struct CreatureData {
     pub movement_state: u8,
     /// Where it roams about (+0xCD0, SetRoamLocation's; only the position is read back): none as made, the creature's
     /// memory zeroed (`CheckRoamDistance` 0x006A2D30 reads it).
+    #[reflect(ignore)]
     pub roam: Option<crate::game::commands::Location>,
     /// How far it roams (+0xCE0, SetRoamRadius's): 0 as made.
     pub roam_radius: f32,
@@ -184,11 +190,13 @@ pub struct CreatureData {
     pub cursor_targeted: bool,
     /// Its tactics (`CCCreature` +0xC00): present exactly while it is in the party's pool, or loaded from a save that
     /// had them (crate::ai::tactics).
+    #[reflect(ignore)]
     pub tactics: Option<crate::ai::tactics::party_tactics::PartyTactics>,
     /// The heraldry and material its appearance's slots hold, as its items wrote them (equip, unequip,
     /// `SetItemHeraldry`, `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is
     /// drawn from them again when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4
     /// 0x3FC6).
+    #[reflect(ignore)]
     pub slot_looks: crate::animation::character::SlotLooks,
     /// The inventory byte of the cut's actor it is bound as (`EC::Cutscene::Actor`'s mask, which `Actor::Bind`
     /// 0x007E36B0 hands to `ClearUnmaskedSlots` 0x007CD1C0 on its appearance, 0x007E3BD4..0x007E3BF8): the slots its
@@ -230,12 +238,14 @@ pub struct CreatureData {
     /// EVENT_TYPE_HEARTBEAT2 (`crate::game::creature_update::raise_update_events`).
     pub heartbeat: Option<f32>,
     /// The update's own timers: the heartbeat's and the roam check's.
+    #[reflect(ignore)]
     pub timers: crate::game::creature_update::UpdateTimers,
     /// Its class list (+0x544, `ClassRank`s: the class at +0x58, the rank at +0x68), in its order: a save's
     /// (SavegameCreatureClassRankList) as loaded, then as `SetClassRank` changes it (creature.rs). The first entry of a
     /// class answers for it.
     pub class_ranks: Vec<(i32, i32)>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
+    #[reflect(ignore)]
     pub attack: crate::game::combat::attack::attack_record::AttackRecord,
     /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the
     /// trails of its main and off hand weapons, 0x00A676F0); the host draws them (trails.rs).
@@ -244,6 +254,7 @@ pub struct CreatureData {
     pub regenerate_ms: f32,
     /// Its cast record, as `SetAbilityResult` last filled it: the record exists from the creature's construction
     /// (0x00696690), in its reset state until something fills it ([`CastRecord::RESET`]).
+    #[reflect(ignore)]
     pub cast: CastRecord,
     /// Its modal (sustained) abilities switched on, as `Engine_SetModalAbilityGUI` set them
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
@@ -252,6 +263,7 @@ pub struct CreatureData {
     /// What the interface is to be told of its modal abilities (`SetAbilityGuiAttribute` from 0x0071DA90): the last
     /// value per ability, kept as the instance's Status is (the HUD's quickbar reads it, `ability_status`):
     /// [`AbilityGuiAttribute`](crate::game::combat::modal::AbilityGuiAttribute).
+    #[reflect(ignore)]
     pub ability_gui: Vec<crate::game::combat::modal::AbilityGuiAttribute>,
     /// `AbilityUpkeepCost` (creature+0x754, value +0x760): the sum of float 0 of the held upkeep effects (0x3F8), which
     /// the effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD,
@@ -268,6 +280,7 @@ pub struct CreatureData {
     pub catch_up: f32,
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0
     /// kind 0, `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
+    #[reflect(ignore)]
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
     /// The trees applied as temporary (the creature's list at +0xCA0, which `ApplyAnimationTree` 0x006B5B30 adds a name
     /// to where its flag is set, `FUN_0054b380` for kinds 0 and 1): what `RemoveTemporaryAnimationTrees` (0x006B5D00)
@@ -286,43 +299,58 @@ pub struct CreatureData {
     pub has_saved_stats: bool,
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
+    #[reflect(ignore)]
     pub decay: crate::game::combat::decay::CorpseDecay,
     /// Its pool reference (`CCCreature` +0xB60, `CreaturePoolRef`): the area pool it belongs to and whether it may be
     /// taken (world/pool.rs).
+    #[reflect(ignore)]
     pub pool: Option<crate::world::pool::PoolRef>,
     /// The areas of effect and triggers it stands in (+0xBA8, a `std::vector<unsigned int>`, one record for both): set
     /// by its own crossings (0x006AE100) and by an area of effect's scan (0x007E5950) (aoe.rs); what `IsInAOE`
     /// (0x006AE2B0) and `GetCreaturesInAOE` (0x007E5E60) read.
     pub regions: Vec<u32>,
     /// What its template made it: rank, loot, combatant type, packages, kind, importance.
+    #[reflect(ignore)]
     pub profile: crate::world::creature::records::Profile,
     /// Its gender and race.
+    #[reflect(ignore)]
     pub identity: crate::world::creature::records::Identity,
     /// How it hides.
+    #[reflect(ignore)]
     pub concealment: crate::world::creature::records::Concealment,
     /// How its movement controller meets other bodies.
+    #[reflect(ignore)]
     pub controller: crate::world::creature::records::Controller,
     /// Whether it stands as a statue.
+    #[reflect(ignore)]
     pub statue: crate::world::creature::records::Statue,
     /// Whether the player can take control of it.
+    #[reflect(ignore)]
     pub control: crate::world::creature::records::Control,
     /// Its link to what it summoned.
+    #[reflect(ignore)]
     pub summon_link: crate::world::creature::records::SummonLink,
     /// Its portrait's paralysis and poison marks (the attributes `Paralyzed` and `Poisoned`, off as
     /// `CCCreature::CCCreature` 0x006B9ED0 makes them), as [`crate::game::creature_update::refresh_pool_member_state`] last set them.
     pub paralyzed: bool,
     pub poisoned: bool,
     /// Whether the area map shows it as an ally.
+    #[reflect(ignore)]
     pub ally_marker: crate::world::creature::records::AllyMarker,
     /// Its weapon set out, whether its gear may change, and its item condition result.
+    #[reflect(ignore)]
     pub gear: crate::world::creature::records::Gear,
     /// Its body bag.
+    #[reflect(ignore)]
     pub corpse: crate::world::creature::records::Corpse,
     /// Its sound sets.
+    #[reflect(ignore)]
     pub voice: crate::world::creature::records::Voice,
     /// Its cached hostility to the party.
+    #[reflect(ignore)]
     pub hostility: crate::world::creature::records::Hostility,
     /// The level of detail its model draws.
+    #[reflect(ignore)]
     pub model_levels: crate::world::creature::records::ModelLevels,
     /// Its first entry (`CCCreature` +0xC54): 0 as made (`CCCreature::InitMembers` 0x006B4070, at 0x006B4551).
     pub lifecycle: crate::world::state::object::Lifecycle,

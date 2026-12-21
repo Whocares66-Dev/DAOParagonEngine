@@ -146,6 +146,12 @@ impl MovieCache {
                     swf = patched;
                 }
             }
+            // Replace the dead EA store & download progress tabs in Downloadable Content with `Installed Content` + `Paragon Mods`.
+            if stem.eq_ignore_ascii_case("prccontentmanager")
+                && let Some(patched) = paragon_gui::content_movie::patch_content_manager(&swf)
+            {
+                swf = patched;
+            }
             info!(
                 "gui: {resolved}: {} tags, {}/{} pictures from the atlases, {} missing",
                 report.tags,
@@ -666,6 +672,18 @@ pub(super) fn sync_mod_movies(
     }
     *seen_revision = Some(rev);
     let specs = sf.movies_snapshot();
+    // Cleanly close any standalone mod movie that was unregistered (e.g. mod disabled or unloaded).
+    for (idx, existing) in movies.list.iter_mut().enumerate() {
+        if existing.mod_movie.is_some() && !specs.iter().any(|s| s.name == existing.name) {
+            existing.gui = None;
+            existing.reset_session_state(true);
+            existing.mod_movie = None;
+            let mut frames = shared.0.frames.lock().unwrap();
+            if let Some(slot) = frames.get_mut(idx) {
+                *slot = None;
+            }
+        }
+    }
     if specs.is_empty() {
         return;
     }

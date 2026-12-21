@@ -2,7 +2,7 @@
 //! Scaleform mod movies/patches/handlers, active gameplay hooks, and mounted override folders.
 
 use bevy::prelude::*;
-use bevy::remote::BrpResult;
+use bevy::remote::{BrpError, BrpResult};
 use paragon_core::modding::ModHooks;
 use paragon_plugin::ModRegistry;
 use paragon_plugin::gui::{Install, ModScaleform};
@@ -19,12 +19,19 @@ pub(in crate::remote) fn mods(In(params): In<Option<Value>>, world: &mut World) 
         .and_then(|v| v.get("reload"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if reload && let Some(install) = world.get_resource::<Install>() {
-        install.0.reload_override_folders();
-        crate::world::level::clear_install_caches(world);
-        if let Some(sf) = world.get_resource::<ModScaleform>() {
-            sf.bump_patch_generation();
+    if reload {
+        if let Some(install) = world.get_resource::<Install>() {
+            install.0.reload_override_folders();
+            crate::world::level::clear_install_caches(world);
+            if let Some(sf) = world.get_resource::<ModScaleform>() {
+                sf.bump_patch_generation();
+            }
         }
+        paragon_wasm::reload_discovered_mods(world);
+        if let Some(mut opt_state) = world.get_resource_mut::<crate::mods::native_options::NativeOptionsHostState>() {
+            opt_state.invalidate_external_mods();
+        }
+        crate::ui::content::sync_paragon_mods_in_world(world);
     }
 
     let loaded_mods: Vec<Value> = world.get_resource::<ModRegistry>().map_or_default(|reg| {
@@ -149,15 +156,102 @@ pub(in crate::remote) fn mods(In(params): In<Option<Value>>, world: &mut World) 
             .collect()
     });
 
+    let wasm = world.get_resource::<paragon_wasm::WasmModManager>().map(|mgr| {
+        let mods: Vec<Value> = mgr
+            .mods_info()
+            .into_iter()
+            .map(|info| {
+                let (status, fault) = match info.status {
+                    paragon_wasm::WasmModStatus::Active => ("active", None),
+                    paragon_wasm::WasmModStatus::AssetOnly => ("asset_only", None),
+                    paragon_wasm::WasmModStatus::Disabled => ("disabled", None),
+                    paragon_wasm::WasmModStatus::Faulted(reason) => ("faulted", Some(reason)),
+                };
+                let systems: Vec<Value> = info
+                    .systems
+                    .into_iter()
+                    .map(|s| json!({ "name": s.name, "stage": format!("{:?}", s.stage) }))
+                    .collect();
+                let remote_tools: Vec<String> = info.remote_tools.into_iter().map(|t| t.name).collect();
+                json!({
+                    "id": info.manifest.id,
+                    "name": info.manifest.name,
+                    "version": info.manifest.version,
+                    "author": info.manifest.author,
+                    "link": info.manifest.link,
+                    "image": info.manifest.image,
+                    "description": info.manifest.description,
+                    "root": info.root.display().to_string(),
+                    "entry_point": info.entry_point.map(|p| p.display().to_string()),
+                    "status": status,
+                    "fault": fault,
+                    "systems": systems,
+                    "remote_tools": remote_tools,
+                })
+            })
+            .collect();
+        let search_dirs: Vec<String> = mgr.search_dirs().iter().map(|p| p.display().to_string()).collect();
+        json!({
+            "search_dirs": search_dirs,
+            "mods": mods,
+        })
+    });
+
     Ok(json!({
         "reloaded": reload,
         "mods": loaded_mods,
+        "wasm": wasm,
         "options": options,
         "active_keymaps": active_keymaps,
         "scaleform": scaleform,
         "hooks": hooks,
         "override_folders": override_folders,
     }))
+}
+
+/// Lists all remote / MCP tools registered by active WASM mods (`paragon/mod_tools`).
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "remote method handlers registered with Bevy's RemotePlugin return BrpResult"
+)]
+pub(in crate::remote) fn mod_tools(In(_params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tools: Vec<Value> = world
+        .get_resource::<paragon_wasm::WasmModManager>()
+        .map_or_default(|mgr| {
+            mgr.remote_tools()
+                .into_iter()
+                .map(|t| {
+                    json!({
+                        "name": t.name,
+                        "mod_id": t.mod_id,
+                        "description": t.description,
+                        "inputSchema": t.input_schema,
+                        "readOnly": t.read_only,
+                    })
+                })
+                .collect()
+        });
+    Ok(json!({ "tools": tools }))
+}
+
+/// Invokes a mod-registered remote / MCP tool synchronously on the main thread (`paragon/mod_tool`).
+pub(in crate::remote) fn mod_tool(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params = params.ok_or_else(|| crate::remote::bad("paragon/mod_tool requires {\"name\", \"arguments\"}"))?;
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| crate::remote::bad("paragon/mod_tool requires non-empty string `name`"))?;
+    let arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let args_json = serde_json::to_string(&arguments).map_err(|e| crate::remote::bad(e.to_string()))?;
+    paragon_wasm::call_discovered_mod_tool(world, name, &args_json).map_err(|message| BrpError {
+        code: -32000,
+        message,
+        data: None,
+    })
 }
 
 #[cfg(test)]

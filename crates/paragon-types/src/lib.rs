@@ -9,6 +9,7 @@ pub use game_mode::{ExploreOrCombat, GameMode, ModeSlots};
 
 /// What a cutscene actor's light actions (33 to 35) last wrote: the radius, the intensity and the colour (RGB).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ecs", derive(bevy_reflect::Reflect))]
 pub struct CutsceneLight {
     pub radius: Option<f32>,
     pub intensity: Option<f32>,

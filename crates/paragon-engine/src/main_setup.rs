@@ -126,13 +126,19 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
     if let Some(movies) = start.gui_movies() {
         app.add_plugins(ui::gui::GuiPlugin(movies));
     }
-    // Register Paragon mods through the native Bevy ECS modding SDK unless disabled via PARAGON_NO_MODS.
+    // Register built-in and external WASM mods unless disabled via PARAGON_NO_MODS.
     let no_mods = app.world().resource::<Settings>().no_mods;
-    if !mods.is_empty() && !no_mods {
-        paragon_plugin::AppModExt::register_paragon_mods(&mut app, mods)
-            .map_err(|e| format!("mod registration failed: {e}"))?;
-    } else if no_mods && !mods.is_empty() {
-        info!("PARAGON_NO_MODS set: skipping {} built-in mod(s)", mods.len());
+    if no_mods {
+        info!("PARAGON_NO_MODS set: skipping built-in and external WASM mods");
+    } else {
+        if !mods.is_empty() {
+            paragon_plugin::AppModExt::register_paragon_mods(&mut app, mods)
+                .map_err(|e| format!("mod registration failed: {e}"))?;
+        }
+        let loaded_external = paragon_wasm::load_discovered_mods(app.world_mut());
+        if loaded_external > 0 {
+            info!("loaded {loaded_external} external mod(s) from disk");
+        }
     }
     app.add_systems(Update, load_report);
     // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).

@@ -11,7 +11,7 @@ mod tests;
 use super::{TOLERANCE, Vec3};
 
 /// Four floats, x, y, z and w, as the exe's `Quaternion` lays them out.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, bevy_reflect::Reflect)]
 pub struct Quat {
     pub x: f32,
     pub y: f32,

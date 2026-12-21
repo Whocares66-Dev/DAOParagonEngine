@@ -123,6 +123,8 @@ pub struct Tree {
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,
+    /// Queued `(mod_id, enabled)` toggles requested from the Downloadable Content -> `Paragon Mods` tab.
+    pub pending_mod_toggles: Vec<(String, bool)>,
     /// Calls the engine makes into movies, taken by the player of the movie each names.
     pub invokes: Vec<Invoke>,
     /// Interface sounds the engine's own handlers play (`PlayGUISound(row, "Click")`, as the equip messages' do), taken

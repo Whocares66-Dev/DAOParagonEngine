@@ -2,6 +2,7 @@
 //! `ruffle` feature, `player` plays one and hands its frames to Bevy.
 
 pub mod bridge;
+pub mod content_movie;
 pub mod gfx;
 pub mod ime;
 #[cfg(feature = "ruffle")]

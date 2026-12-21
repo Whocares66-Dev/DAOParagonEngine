@@ -69,7 +69,7 @@ impl Around<'static> {
 ///
 /// Not kept, the exe having no reader for them: the measured radius (+0x28), the snap-zoom byte (+0x3D, which no
 /// function sets), +0x10, +0x14, +0x2C and +0x60.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_reflect::Reflect)]
 pub struct CameraRig {
     pub place: [f32; 4],
     pub blended: [f32; 4],
@@ -77,9 +77,12 @@ pub struct CameraRig {
     pub fov: f32,
     /// The trail behind a creature walking a path (+0, +4), which the steering and the creature's movement arm and
     /// clear.
+    #[reflect(ignore)]
     pub trail: Trail,
     /// The shake (+0x114).
+    #[reflect(ignore)]
     pub shake: CameraShake,
+    #[reflect(ignore)]
     behaviours: Vec<Behaviour>,
     /// The pitch's limits (+0xC, +8), radians from straight above.
     pitch_min: f32,

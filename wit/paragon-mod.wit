@@ -1,0 +1,513 @@
+// Paragon WASM Modding ABI (WebAssembly Component Model).
+//
+// Versioned contract between Paragon's Bevy ECS host (`paragon-wasm` / `paragon-engine`)
+// and sandboxed `.wasm` mods compiled with `paragon-mod-sdk` or any Component Model language.
+//
+// Engine ECS components and resources are exposed automatically via Bevy `Reflect` + `AppTypeRegistry`
+// over `host-ecs` (JSON serialization + nested field path patching), while thin hand-curated interfaces
+// cover multi-mod conflict coordinators and non-reflectable capabilities (`host-camera`, `host-hud`,
+// `host-actions`, `host-options`, `host-scaleform`, `host-events`, `host-world-draw`, `host-assets`).
+package paragon:modding@0.1.0;
+
+/// Shared value types across all host and guest interfaces.
+interface types {
+    /// 3D vector in Dragon Age world coordinates (meters, Z-up).
+    record vec3 {
+        x: f32,
+        y: f32,
+        z: f32,
+    }
+
+    /// 2D vector (logical pixels or deltas).
+    record vec2 {
+        x: f32,
+        y: f32,
+    }
+
+    /// Linear/sRGB RGBA colour in `[0.0, 1.0]`.
+    record color-rgba {
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    }
+
+    /// Ordered extension points in Paragon's Bevy `Update` schedule (plus `startup`).
+    enum mod-stage {
+        startup,
+        pre-input,
+        input-dispatch,
+        pre-world-tick,
+        world-tick,
+        post-world-tick,
+        mode-update,
+        frame-step,
+        interface-update,
+        on-save-capture,
+        on-save-restore,
+    }
+
+    /// Structured log severity routed to Bevy's tracing subscriber.
+    enum log-level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// Stage scaling mode for a standalone mod SWF movie.
+    enum scaleform-scale-mode {
+        no-scale,
+        show-all,
+    }
+
+    /// ActionScript 2 value passed across `ExternalInterface` / `fscommand` / `queue-invoke`.
+    variant scaleform-value {
+        undefined,
+        null-val,
+        bool-val(bool),
+        number(f64),
+        str(string),
+        str-list(list<string>),
+        num-list(list<f64>),
+    }
+
+    /// Direct free-camera pose in Dragon Age world coordinates (meters, Z-up).
+    record free-camera-pose {
+        eye: vec3,
+        heading: f32,
+        pitch: f32,
+        fov-degrees: f32,
+        hold-cursor: bool,
+    }
+
+    /// Options tab inside `optionsmenu.swf`.
+    enum options-tab {
+        game,
+        video,
+        paragon,
+    }
+
+    /// Column placement inside an Options tab.
+    enum options-column {
+        left,
+        right,
+    }
+
+    /// Keybinding chord (canonical key name such as `"F8"`, `"W"`, `"Escape"`, `"None"`).
+    record key-chord {
+        key: string,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    }
+
+    /// Choice option payload.
+    record choice-value {
+        selected: u32,
+        labels: list<string>,
+    }
+
+    /// Declarative option value kind.
+    variant option-value {
+        toggle(bool),
+        choice(choice-value),
+        keybind(key-chord),
+    }
+
+    /// One declarative option or keybinding entry patched into `optionsmenu.swf`.
+    record option-entry {
+        key: string,
+        label: string,
+        description: string,
+        value: option-value,
+        dropdown: bool,
+        out-of-combat-only: bool,
+        keymap: option<string>,
+    }
+
+    /// All options declared by this mod.
+    record option-section {
+        title: string,
+        tab: options-tab,
+        column: option<options-column>,
+        entries: list<option-entry>,
+    }
+
+    /// Ground-projected 3D decal sprite kind.
+    enum ground-decal-kind {
+        trail-ring,
+        move-target,
+    }
+
+    /// Host-evaluated run condition gating entry into a registered WASM system.
+    flags system-run-condition {
+        always,
+        explore-or-combat,
+        on-save-capture,
+        on-save-restore,
+    }
+
+    /// Non-reflected host capabilities & multi-mod conflict coordinators requested by a WASM system.
+    flags capability-flags {
+        input,
+        objects,
+        tables,
+        events,
+        camera-director,
+        hud,
+        actions,
+        options-read,
+        options-write,
+        scaleform,
+        world-draw,
+        commands,
+    }
+
+    /// Declarative registration of a named ECS system belonging to this mod.
+    ///
+    /// Type names in `read-*` / `write-*` may be either registered Bevy reflected type paths / unique
+    /// short names (e.g. `"Place"`, `"WorldClock"`, `"State<GameMode>"`, `"GameCamera"`) or namespaced
+    /// dynamic mod types containing a single `:` (e.g. `"photo_cam:state"`, `"photo_cam:active"`).
+    /// Bevy's scheduler builds a non-exclusive `FilteredAccessSet` directly from these declarations.
+    record system-spec {
+        name: string,
+        stage: mod-stage,
+        condition: system-run-condition,
+        read-resources: list<string>,
+        write-resources: list<string>,
+        read-components: list<string>,
+        write-components: list<string>,
+        capabilities: capability-flags,
+    }
+
+    /// Typed gameplay events bridged from `paragon-core` and `paragon-plugin`.
+    record damage-dealt-event {
+        attacker: u32,
+        target: u32,
+        amount: f32,
+        damage-type: s32,
+        ability-id: s32,
+    }
+
+    record spell-cast-event {
+        caster: u32,
+        ability: s32,
+        target: option<u32>,
+        location: option<vec3>,
+    }
+
+    record effect-applied-event {
+        holder: u32,
+        creator: u32,
+        effect-id: s32,
+        effect-type: s32,
+        duration-type: s32,
+        duration: f32,
+        ability-id: s32,
+    }
+
+    record effect-removed-event {
+        holder: u32,
+        creator: u32,
+        effect-id: s32,
+        effect-type: s32,
+        ability-id: s32,
+    }
+
+    record creature-died-event {
+        creature: u32,
+        killer: u32,
+    }
+
+    record command-ended-event {
+        object-id: u32,
+        kind: s32,
+        status: s32,
+        ability: s32,
+        target: u32,
+        player-issued: bool,
+    }
+
+    record cooldown-started-event {
+        creature: u32,
+        ability: s32,
+        item-tag: string,
+        duration: f32,
+    }
+
+    record area-changed-event {
+        previous-area: option<u32>,
+        area: u32,
+        area-tag: string,
+    }
+
+    record combat-state-changed-event {
+        in-combat: bool,
+    }
+
+    record dialogue-line-event {
+        speaker: u32,
+        text: string,
+    }
+}
+
+/// Structured host logging tagged with this mod's ID.
+interface host-log {
+    use types.{log-level};
+
+    log: func(level: log-level, message: string);
+}
+
+/// System scheduling into Paragon's Bevy `ModStage` pipeline.
+interface host-schedule {
+    use types.{system-spec};
+
+    /// Registers a named system exported via `guest::run-system(name)` into the given `ModStage`.
+    register-system: func(spec: system-spec);
+}
+
+/// Reflection-driven Bevy ECS world access, dynamic mod components/resources, input polling, and 2DA tables.
+interface host-ecs {
+    /// Lists all registered reflected Bevy ECS component and resource type paths in `AppTypeRegistry`.
+    list-types: func() -> list<string>;
+
+    /// Returns a JSON schema describing a registered reflected type (kind, fields, variants, component/resource, writable).
+    describe-type: func(type-path: string) -> option<string>;
+
+    /// Resolves a Paragon object ID (`Objects`) to its live Bevy `Entity` bit representation.
+    entity-from-object: func(object-id: u32) -> option<u64>;
+
+    /// Reads a creature's computed numeric property value (`properties.gda` row ID) by Paragon object ID.
+    get-creature-property: func(object-id: u32, property-id: s32) -> option<f32>;
+
+    /// Spawns a new Bevy entity owned by this mod (automatically despawned on unload or fault).
+    spawn-entity: func() -> u64;
+
+    /// Despawns a mod-owned Bevy entity. Returns false if the entity does not exist or is not owned by this mod.
+    despawn-entity: func(entity-id: u64) -> bool;
+
+    /// Queries live Bevy entities having all `with-types` and none of `without-types`.
+    /// Each entry may be a reflected Bevy component type path/short name (e.g. `"Place"`)
+    /// or a namespaced dynamic mod component (e.g. `"my_mod:state"`).
+    query: func(with-types: list<string>, without-types: list<string>) -> list<u64>;
+
+    /// Reads a component from `entity-id` as JSON (reflected Bevy component or `"mod:type"` dynamic component).
+    get-component: func(entity-id: u64, type-path: string) -> option<string>;
+
+    /// Sets or inserts a component on `entity-id` from JSON (writable reflected component or `"mod:type"` component).
+    set-component: func(entity-id: u64, type-path: string, json: string) -> result<_, string>;
+
+    /// Patches a single nested field (e.g. `"position.z"`) on an existing component from JSON.
+    patch-component: func(entity-id: u64, type-path: string, field-path: string, json: string) -> result<_, string>;
+
+    /// Removes a component from `entity-id` (`"mod:type"` component or writable reflected component).
+    remove-component: func(entity-id: u64, type-path: string) -> bool;
+
+    /// Reads a resource from the Bevy `World` as JSON (reflected Bevy resource or `"mod:key"` shared resource).
+    get-resource: func(type-path: string) -> option<string>;
+
+    /// Sets a resource from JSON (`"mod:key"` shared resource or explicitly writable reflected resource).
+    set-resource: func(type-path: string, json: string) -> result<_, string>;
+
+    /// Patches a single nested field on an existing writable resource from JSON.
+    patch-resource: func(type-path: string, field-path: string, json: string) -> result<_, string>;
+
+    /// Removes a `"mod:key"` shared resource.
+    remove-resource: func(type-path: string) -> bool;
+
+    /// True if a canonical key (e.g. `"ShiftLeft"`, `"F8"`, `"W"`) is currently held down.
+    is-key-down: func(key-name: string) -> bool;
+
+    /// True if a mod-registered custom input action (e.g. `"PhotoCamForward"`) is currently held down.
+    is-action-down: func(action: string) -> bool;
+
+    /// Reads an integer cell from a 2DA/M2DA table via `ModTables`.
+    m2da-int: func(table-id: s32, column: string, row: s32, fallback-table: string) -> option<s32>;
+
+    /// Reads a float cell from a 2DA/M2DA table via `ModTables`.
+    m2da-float: func(table-id: s32, column: string, row: s32, fallback-table: string) -> option<f32>;
+
+    /// Reads a string cell from a 2DA/M2DA table via `ModTables`.
+    m2da-string: func(table-id: s32, column: string, row: s32, fallback-table: string) -> option<string>;
+
+    /// Resolves a talk-table string (`StrRef`) via `ModTables`.
+    talk-string: func(strref: u32) -> option<string>;
+}
+
+/// Composable prioritized camera director (`ModCameraDirector`), auto-scoped to this mod's ID.
+interface host-camera {
+    use types.{free-camera-pose, vec3};
+
+    set-free-view: func(priority: s32, pose: free-camera-pose);
+    focus-creature: func(priority: s32, creature-id: u32);
+    pan-to: func(priority: s32, position: vec3);
+    release: func();
+}
+
+/// Composable HUD, pause-key interception, and speed overrides, auto-scoped to this mod's ID.
+interface host-hud {
+    set-hide-hud: func(hide: bool);
+    set-suppress-pause-indicator: func(suppress: bool);
+    set-pause-intercept: func(intercept: bool);
+    set-speed-override: func(priority: s32, multiplier: option<f32>);
+}
+
+/// Buffered engine actions (`ModActions`) and screenshot capture (`ScreenshotRequest`).
+interface host-actions {
+    use types.{vec3};
+
+    set-paused: func(paused: bool, by-player: bool);
+    take-screenshot: func(hide-mod-ui: bool);
+    clear-commands: func(creature: u32, hard: bool);
+    select-controlled: func(creature: u32);
+    poke-ai: func(creature: u32);
+    queue-attack: func(attacker: u32, target: u32);
+    queue-use-ability: func(caster: u32, ability: s32, target: option<u32>, position: option<vec3>, conjure-secs: f32);
+    queue-move-to-object: func(creature: u32, target: u32, within-meters: f32);
+    display-floaty: func(target: u32, text: string, color-rgb: u32);
+    signal-module-event: func(event-id: s32, object-id: option<u32>, int0: s32, int1: s32);
+    set-cooldown: func(creature: u32, ability: s32, item-tag: string, remaining-secs: f32, total-secs: f32);
+    remove-effect-type: func(creature: u32, effect-type: s32);
+    set-animation-frozen: func(creature: u32, frozen: bool);
+    face-target: func(creature: u32, target: u32);
+    spawn-vfx: func(target: u32, vfx-row: s32, duration-secs: option<f32>, location: option<vec3>, tag: s32);
+    remove-vfx: func(target: u32, vfx-row: s32, tag: option<s32>);
+    play-creature-animation: func(creature: u32, animation-id: s32, interruptible: bool);
+}
+
+/// Declarative options/keybindings (`ModOptionsRegistry`) and per-save JSON co-save (`ModCoSave`).
+interface host-options {
+    use types.{option-section};
+
+    register-section: func(section: option-section);
+    get-toggle: func(key: string) -> option<bool>;
+    get-choice: func(key: string) -> option<u32>;
+    set-keymap-active: func(keymap: string, active: bool);
+    cosave-write: func(json: string);
+    cosave-read: func() -> option<string>;
+}
+
+/// Native Scaleform movie hosting, child SWF injection, ActionScript invokes, and GUI audio (`ModScaleform`).
+interface host-scaleform {
+    use types.{scaleform-scale-mode, scaleform-value};
+
+    register-movie: func(
+        name: string,
+        swf: list<u8>,
+        scale-mode: scaleform-scale-mode,
+        visible: bool,
+        is-hud: bool,
+        hide-in-screenshots: bool,
+    );
+    set-movie-visible: func(name: string, visible: bool);
+    register-child-swf: func(filename: string, swf: list<u8>);
+    load-into: func(parent-movie: string, clip-name: string, swf-name: string);
+    queue-invoke: func(movie: string, target: string, method: string, args: list<scaleform-value>);
+    play-gui-sound: func(row: s32, column: string);
+    play-sound-event: func(path: string);
+    register-external-prefix: func(prefix: string, priority: s32);
+    register-fscommand-prefix: func(prefix: string, priority: s32);
+}
+
+/// Per-stage snapshotted typed gameplay events.
+interface host-events {
+    use types.{
+        area-changed-event, combat-state-changed-event, command-ended-event, cooldown-started-event,
+        creature-died-event, damage-dealt-event, dialogue-line-event, effect-applied-event,
+        effect-removed-event, spell-cast-event,
+    };
+
+    damage-dealt: func() -> list<damage-dealt-event>;
+    spell-cast: func() -> list<spell-cast-event>;
+    effect-applied: func() -> list<effect-applied-event>;
+    effect-removed: func() -> list<effect-removed-event>;
+    creature-died: func() -> list<creature-died-event>;
+    command-ended: func() -> list<command-ended-event>;
+    cooldown-started: func() -> list<cooldown-started-event>;
+    area-changed: func() -> list<area-changed-event>;
+    combat-state-changed: func() -> list<combat-state-changed-event>;
+    dialogue-line: func() -> list<dialogue-line-event>;
+    game-loaded: func() -> bool;
+}
+
+/// Declarative 3D ground overlays in Dragon Age coordinates (`ModWorldDraw`).
+interface host-world-draw {
+    use types.{color-rgba, ground-decal-kind, vec3};
+
+    clear: func();
+    draw-path: func(points: list<vec3>, color: color-rgba);
+    draw-ring: func(center: vec3, radius: f32, color: color-rgba);
+    draw-marker: func(center: vec3, radius: f32, color: color-rgba);
+    draw-ground-decal: func(center: vec3, radius: f32, kind: ground-decal-kind, color: color-rgba);
+}
+
+/// Sandboxed access to files inside this mod's own directory and virtual asset overrides on `Install`.
+interface host-assets {
+    /// Reads a relative file path inside `<mod_root>/` (rejects path traversal and escaping symlinks).
+    read-mod-file: func(rel-path: string) -> result<list<u8>, string>;
+
+    /// Registers a virtual override file (e.g. `.gda`, `.ncs`, `.dds`) layered on `Install` under this mod's ID.
+    add-virtual-override: func(filename: string, data: list<u8>);
+}
+
+/// Optional remote / MCP tool registration (exposed via `paragon/mod_tools` and `tools/paragon_mcp.py`).
+interface host-remote {
+    /// Descriptor of a remote/MCP tool exposed by a mod.
+    record tool-spec {
+        /// Unique tool name (`[A-Za-z0-9_-]+`, e.g. `"photocam_pose"`).
+        name: string,
+        /// Human/AI-readable description of what the tool does.
+        description: string,
+        /// JSON Schema object string describing the tool's input arguments.
+        input-schema-json: string,
+        /// True when the tool only inspects state without mutating the game (MCP `readOnlyHint`).
+        read-only: bool,
+    }
+
+    /// Registers (or replaces) an MCP/remote tool owned by this mod. Automatically removed on unload/fault.
+    register-tool: func(spec: tool-spec);
+
+    /// Unregisters a previously registered tool by name.
+    unregister-tool: func(name: string);
+}
+
+/// Exports implemented by every Paragon WASM mod.
+interface guest {
+    use types.{scaleform-value};
+
+    /// Called once on load/reload with live `World` access to register systems, options, movies, and components.
+    init: func();
+
+    /// Called by Paragon's Bevy `ModStage` scheduler for each system registered via `host-schedule::register-system`.
+    run-system: func(name: string);
+
+    /// Called synchronously when a Scaleform movie invokes `ExternalInterface.call` matching a registered prefix.
+    on-external-call: func(movie: string, call-name: string, args: list<scaleform-value>) -> option<scaleform-value>;
+
+    /// Called synchronously when a Scaleform movie invokes `fscommand` matching a registered prefix.
+    on-fscommand: func(movie: string, command: string, args: string) -> option<scaleform-value>;
+
+    /// Called synchronously on the main thread when a remote/MCP client invokes a tool registered via `host-remote`.
+    /// Receives the tool name and JSON arguments string; returns `ok(result-json)` or `err(message)`.
+    on-remote-tool: func(name: string, args-json: string) -> result<string, string>;
+}
+
+/// Top-level Component Model world for a Paragon WASM mod.
+world paragon-mod {
+    import host-log;
+    import host-schedule;
+    import host-ecs;
+    import host-camera;
+    import host-hud;
+    import host-actions;
+    import host-options;
+    import host-scaleform;
+    import host-events;
+    import host-world-draw;
+    import host-assets;
+    import host-remote;
+
+    export guest;
+}

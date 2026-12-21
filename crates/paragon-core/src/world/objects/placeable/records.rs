@@ -41,7 +41,7 @@ crate::record! { Lock {
 
 /// The key that opens a lock: its tag and whether a use takes it from the user. The placeable's and the trigger's
 /// (`CCTrigger` +0x460, +0x47C) are the same pair, each made by its own class.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Key {
     /// KeyName (`CCPlaceable` +0x574, `CCTrigger` +0x460): empty as made.
     pub name: String,

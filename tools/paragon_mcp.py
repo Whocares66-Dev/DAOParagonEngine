@@ -243,6 +243,7 @@ def launch(args):
             return {"launched": False, "why": f"Paragon exited; see {log_path}"}
         try:
             status = rpc("paragon/status", timeout=2.0, port=port)
+            notify_tools_changed()
             return {"launched": True, "instance": name, "pid": process.pid, "port": port, "log": log_path,
                     "logJson": env["PARAGON_LOG_JSON"], "status": status}
         except Exception:
@@ -253,6 +254,64 @@ def launch(args):
         del state["games"][name]
     state["last"] = previous_last if previous_last in state["games"] else None
     return {"launched": False, "why": "no answer from the remote control in time; the window was closed"}
+
+
+def notify_tools_changed():
+    """Notifies the MCP client that mod-registered tools may have been added or removed."""
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}) + "\n")
+    sys.stdout.flush()
+
+
+def active_mod_tools():
+    """Queries live mod-registered tools from the active Paragon instance, if any is running."""
+    name = state.get("last")
+    if not name or name not in state["games"]:
+        return []
+    g = state["games"][name]
+    if g["process"].poll() is not None:
+        return []
+    try:
+        reply = rpc("paragon/mod_tools", {}, timeout=2.0, port=g["port"])
+    except Exception:
+        return []
+    out = []
+    for item in (reply or {}).get("tools", []):
+        tool_name = item.get("name")
+        if not tool_name or tool_name in TOOLS:
+            continue
+        raw_schema = item.get("inputSchema")
+        if isinstance(raw_schema, dict):
+            props = dict(raw_schema.get("properties") or {})
+            props.setdefault("instance", {"type": "string"})
+            input_schema = {**raw_schema, "type": "object", "properties": props}
+        else:
+            input_schema = {"type": "object", "properties": {"instance": {"type": "string"}}}
+        entry = {
+            "name": tool_name,
+            "description": item.get("description", ""),
+            "inputSchema": input_schema,
+        }
+        if item.get("readOnly"):
+            entry["annotations"] = {"readOnlyHint": True}
+        out.append(entry)
+    return out
+
+
+def mods_tool(args):
+    args = dict(args or {})
+    g = game(args)
+    args.pop("instance", None)
+    result = rpc("paragon/mods", args, port=g["port"])
+    if args.get("reload"):
+        notify_tools_changed()
+    return result
+
+
+def call_mod_tool(name, args):
+    args = dict(args or {})
+    g = game(args)
+    args.pop("instance", None)
+    return rpc("paragon/mod_tool", {"name": name, "arguments": args}, port=g["port"])
 
 
 def stop(g):
@@ -839,6 +898,12 @@ TOOLS = {
         "The scripts' events delivered and commands begun and ended since line `after`.",
         {"after": "number"},
     ),
+    "paragon_mods": (
+        mods_tool,
+        "Inspect loaded Paragon WASM/asset mods, registered systems, options, Scaleform hooks, and mod MCP tools. "
+        "Pass `reload: true` to cleanly unload and reload all mods from disk.",
+        {"reload": "boolean"},
+    ),
 }
 
 
@@ -851,8 +916,11 @@ def schema(fields):
 
 
 def call(name, args):
-    handler = TOOLS[name][0]
-    result = handler(args or {})
+    if name in TOOLS:
+        handler = TOOLS[name][0]
+        result = handler(args or {})
+    else:
+        result = call_mod_tool(name, args or {})
     content = [{"type": "text", "text": json.dumps(result, indent=1)}]
     images = []
     if isinstance(result, dict):
@@ -868,17 +936,17 @@ def handle(message):
     if method == "initialize":
         result = {
             "protocolVersion": message.get("params", {}).get("protocolVersion", "2024-11-05"),
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "paragon", "version": "0.1.0"},
             "instructions": "Drives a running Paragon (the Bevy Dragon Age: Origins): paragon_launch first, "
             "paragon_quit after. Positions are the game's (z up), as Eluvian's are.",
         }
     elif method == "tools/list":
-        result = {
-            "tools": [
-                {"name": n, "description": d, "inputSchema": schema(f)} for n, (_, d, f) in TOOLS.items()
-            ]
-        }
+        tools_list = [
+            {"name": n, "description": d, "inputSchema": schema(f)} for n, (_, d, f) in TOOLS.items()
+        ]
+        tools_list.extend(active_mod_tools())
+        result = {"tools": tools_list}
     elif method == "tools/call":
         params = message.get("params", {})
         try:

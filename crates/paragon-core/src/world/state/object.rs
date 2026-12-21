@@ -6,6 +6,7 @@ use crate::world::World;
 use crate::world::state::activity::Activity;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
+use bevy_ecs::reflect::ReflectComponent;
 use std::hash::Hash;
 
 pub mod kind_parts;
@@ -14,7 +15,7 @@ pub mod place;
 pub mod saved;
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, bevy_reflect::Reflect)]
 pub enum ObjectType {
     Module,
     Area,
@@ -114,7 +115,8 @@ impl ObjectType {
 /// ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), a creature's sub-action progress
 /// ([`SubActionProgress`](crate::game::cast::SubActionProgress)) and its loaded shots
 /// ([`LoadedShots`](crate::game::end_shared::LoadedShots)).
-#[derive(Clone, Debug, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Object {
     pub id: u32,
     pub kind: ObjectType,
@@ -134,7 +136,7 @@ pub struct Object {
 /// given in place of it (the wstring at +8), each set or cleared on its own (`ForScript_SetLocName` 0x00699F80 sets
 /// both, SetName 0x0066BA00 the text, SetLocName 0x00664440 the strref). A reader takes the text where there is one,
 /// else the strref's string. Made with neither.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct TlkString {
     /// The strref, none for -1 or never given.
     pub strref: Option<i32>,
@@ -201,7 +203,7 @@ crate::record! { AiLevel {
 } }
 
 /// How an object is set down (`CCObject`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Placement {
     /// Placed by hand (+0x420): off as made (0x00699E8F); a script's manual placement sets it until the controller's
     /// snap takes it.
@@ -215,7 +217,7 @@ crate::record! { Placement {
 /// An object's first entry into an area, the one flag a creature, a placeable and a trigger each hold (`CCCreature`
 /// +0xC54, `CCPlaceable` +0x6D0, `CCTrigger` +0x500) and their add-to-area reads ([`World::add_to_area`]): no other
 /// class has it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Lifecycle {
     /// Whether it has entered an area or was restored from a save (its class's `LoadFromStruct`, vtable +0x88, sets
     /// it), after which it is sent no SPAWN: 0 as each class makes it (0x006B4551, 0x0074ECB0, 0x0079B1F9).
@@ -252,7 +254,7 @@ impl Purse {
 
 /// An object's own conversation (`CCObject` +0x3D8, a `CResRef`): what BeginConversation with no name given opens
 /// (`CCObject::BeginConversation` 0x006976B0) and what HasConversation asks.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Dialog {
     /// The resref, in lower case: empty as made; its template's `Conversation` (`CCObject::ReadFields` 0x0069AAD0,
     /// `CResRef::CopyLowered` at 0x0069B21F) or a creature's `DialogResRef` (`CCCreature::ReadFields` 0x006C06F0, the

@@ -7,3 +7,4 @@ vcpkg_installed/
 /.claude/scheduled_tasks.lock
 /.claude/worktrees/
 __pycache__/
+/mods/*/target/

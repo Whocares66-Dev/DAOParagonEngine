@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_reflect = { version = "=0.20.0", default-features = false, features = ["std"] }
 paragon-math = { workspace = true }
 
 [lints]

@@ -1,82 +1,41 @@
-//! Standard `mod.toml` manifest format, out-of-tree mod directory discovery, and load-order resolution.
+//! Standard `modinfo.json` manifest format, out-of-tree mod directory discovery, and alphabetical load ordering.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{ModError, ModMetadata};
+use crate::ModMetadata;
 
-/// Declarative manifest parsed from `<mod_dir>/mod.toml`.
+/// Standard manifest filename inside each mod directory (`<Mods>/<mod_folder>/modinfo.json`).
+pub const MOD_MANIFEST_FILENAME: &str = "modinfo.json";
+
+/// Declarative manifest parsed from `<mod_dir>/modinfo.json`.
+///
+/// The mod's internal `id` is derived from its folder name (e.g., `Mods/photocam/` -> `"photocam"`),
+/// load order is deterministic case-insensitive alphabetical by `id` (later overrides earlier),
+/// and single `*.wasm` entry points and `override/` asset folders are auto-detected by convention.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModManifest {
+    /// Internal identifier derived from the mod's directory name.
     pub id: String,
     pub name: String,
     pub version: String,
     pub author: String,
+    pub link: String,
+    /// Optional relative path to a preview image inside the mod folder (e.g., `"icon.png"`).
+    pub image: Option<String>,
     pub description: String,
-    pub dependencies: Vec<String>,
-    /// Soft ordering hints: load after these mod IDs if they are present (not an error if absent).
-    pub load_after: Vec<String>,
-    /// Optional relative path to an `override/` asset directory mounted automatically (defaults to `"override"` if present).
-    pub override_dir: Option<String>,
-    /// Optional entry point hint (e.g., `"builtin"`, dynamic library filename, or script path).
-    pub entry_point: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
-struct RawManifestFields {
-    id: Option<String>,
+struct RawModInfo {
     name: Option<String>,
     version: Option<String>,
     author: Option<String>,
+    link: Option<String>,
+    image: Option<String>,
     description: Option<String>,
-    dependencies: Option<Vec<String>>,
-    load_after: Option<Vec<String>>,
-    override_dir: Option<String>,
-    entry_point: Option<String>,
-}
-
-impl RawManifestFields {
-    fn overlay(mut self, higher: Self) -> Self {
-        if higher.id.is_some() {
-            self.id = higher.id;
-        }
-        if higher.name.is_some() {
-            self.name = higher.name;
-        }
-        if higher.version.is_some() {
-            self.version = higher.version;
-        }
-        if higher.author.is_some() {
-            self.author = higher.author;
-        }
-        if higher.description.is_some() {
-            self.description = higher.description;
-        }
-        if higher.dependencies.is_some() {
-            self.dependencies = higher.dependencies;
-        }
-        if higher.load_after.is_some() {
-            self.load_after = higher.load_after;
-        }
-        if higher.override_dir.is_some() {
-            self.override_dir = higher.override_dir;
-        }
-        if higher.entry_point.is_some() {
-            self.entry_point = higher.entry_point;
-        }
-        self
-    }
-}
-
-#[derive(Deserialize)]
-struct RawManifestDoc {
-    #[serde(rename = "mod")]
-    mod_section: Option<RawManifestFields>,
-    package: Option<RawManifestFields>,
-    #[serde(flatten)]
-    root: RawManifestFields,
 }
 
 impl ModManifest {
@@ -88,61 +47,47 @@ impl ModManifest {
             version: self.version.clone(),
             author: self.author.clone(),
             description: self.description.clone(),
-            dependencies: self.dependencies.clone(),
+            dependencies: Vec::new(),
         }
     }
 
-    /// Parses a standard TOML `mod.toml` file (supporting `[mod]`, `[package]`, and root-level fields).
-    pub fn parse(source: &str) -> Result<Self, ManifestError> {
-        let doc: RawManifestDoc = toml::from_str(source).map_err(|err| {
-            let line = err.span().map_or(1, |span| {
-                source[..span.start.min(source.len())]
-                    .bytes()
-                    .filter(|&b| b == b'\n')
-                    .count()
-                    + 1
-            });
-            ManifestError::Parse {
-                line,
-                message: err.message().to_owned(),
-            }
-        })?;
-
-        let mut fields = doc.root;
-        if let Some(pkg) = doc.package {
-            fields = fields.overlay(pkg);
-        }
-        if let Some(mod_sec) = doc.mod_section {
-            fields = fields.overlay(mod_sec);
-        }
-
-        let manifest = Self {
-            id: fields.id.unwrap_or_default(),
-            name: fields.name.unwrap_or_default(),
-            version: fields.version.unwrap_or_default(),
-            author: fields.author.unwrap_or_default(),
-            description: fields.description.unwrap_or_default(),
-            dependencies: fields.dependencies.unwrap_or_default(),
-            load_after: fields.load_after.unwrap_or_default(),
-            override_dir: fields.override_dir,
-            entry_point: fields.entry_point,
-        };
-
-        if manifest.id.trim().is_empty() {
+    /// Parses a JSON `modinfo.json` file for the mod folder identified by `id`.
+    pub fn parse(id: &str, source: &str) -> Result<Self, ManifestError> {
+        let id = id.trim();
+        if id.is_empty() {
             return Err(ManifestError::MissingField("id"));
         }
-        if manifest.version.trim().is_empty() {
-            return Err(ManifestError::MissingField("version"));
+        let raw: RawModInfo = serde_json::from_str(source).map_err(|err| ManifestError::Parse {
+            line: err.line(),
+            message: err.to_string(),
+        })?;
+
+        let name = raw.name.unwrap_or_default().trim().to_owned();
+        if name.is_empty() {
+            return Err(ManifestError::MissingField("name"));
         }
-        Ok(manifest)
+        let image = raw.image.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+
+        Ok(Self {
+            id: id.to_owned(),
+            name,
+            version: raw.version.unwrap_or_default().trim().to_owned(),
+            author: raw.author.unwrap_or_default().trim().to_owned(),
+            link: raw.link.unwrap_or_default().trim().to_owned(),
+            image,
+            description: raw.description.unwrap_or_default(),
+        })
     }
 }
 
-/// One discovered mod directory containing a valid `mod.toml`.
+/// One discovered mod directory containing a valid `modinfo.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredMod {
     pub manifest: ModManifest,
     pub root: PathBuf,
+    /// Auto-detected single `*.wasm` entry point in `root`, or `None` for asset-only mods.
+    pub wasm_path: Option<PathBuf>,
+    /// Auto-detected `override/` asset directory inside `root`, if present.
     pub override_path: Option<PathBuf>,
 }
 
@@ -153,29 +98,67 @@ pub struct ManifestDiscovery {
     pub skipped: Vec<(PathBuf, ManifestError)>,
 }
 
-/// Failure while parsing or resolving discovered `mod.toml` manifests.
+/// Failure while parsing or discovering `modinfo.json` manifests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManifestError {
     Io { path: PathBuf, message: String },
     Parse { line: usize, message: String },
     MissingField(&'static str),
-    Resolve(ModError),
+    MultipleWasmFiles { dir: PathBuf, files: Vec<String> },
 }
 
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, message } => write!(f, "{}: {message}", path.display()),
-            Self::Parse { line, message } => write!(f, "mod.toml line {line}: {message}"),
-            Self::MissingField(field) => write!(f, "mod.toml missing required field {field:?}"),
-            Self::Resolve(err) => err.fmt(f),
+            Self::Parse { line, message } => write!(f, "{MOD_MANIFEST_FILENAME} line {line}: {message}"),
+            Self::MissingField(field) => write!(f, "{MOD_MANIFEST_FILENAME} missing required field {field:?}"),
+            Self::MultipleWasmFiles { dir, files } => write!(
+                f,
+                "{}: found multiple .wasm files ({}); each mod folder may contain at most one",
+                dir.display(),
+                files.join(", ")
+            ),
         }
     }
 }
 
 impl std::error::Error for ManifestError {}
 
-/// Scans immediate subdirectories of `mods_root` for `mod.toml` files, skipping individual unreadable or
+fn detect_wasm_entry_point(dir: &Path) -> Result<Option<PathBuf>, ManifestError> {
+    let entries = std::fs::read_dir(dir).map_err(|e| ManifestError::Io {
+        path: dir.to_path_buf(),
+        message: e.to_string(),
+    })?;
+    let mut wasm_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
+        })
+        .collect();
+    wasm_files.sort();
+    match wasm_files.len() {
+        0 => Ok(None),
+        1 => Ok(wasm_files.into_iter().next()),
+        _ => {
+            let files = wasm_files
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                .collect();
+            Err(ManifestError::MultipleWasmFiles {
+                dir: dir.to_path_buf(),
+                files,
+            })
+        }
+    }
+}
+
+/// Scans immediate subdirectories of `mods_root` for `modinfo.json` files, skipping individual unreadable or
 /// malformed manifests (logged as warnings) so one broken mod does not prevent valid mods from loading.
 pub fn discover_mod_manifests(mods_root: &Path) -> Result<Vec<DiscoveredMod>, ManifestError> {
     let report = discover_mod_manifests_with_errors(mods_root)?;
@@ -185,8 +168,8 @@ pub fn discover_mod_manifests(mods_root: &Path) -> Result<Vec<DiscoveredMod>, Ma
     Ok(report.mods)
 }
 
-/// Scans immediate subdirectories of `mods_root` for `mod.toml` files, returning both the resolved valid mods
-/// and any individual manifests skipped due to I/O or parse errors.
+/// Scans immediate subdirectories of `mods_root` for `modinfo.json` files, returning both the alphabetically
+/// ordered valid mods and any individual manifests skipped due to I/O, parse, or entry-point errors.
 pub fn discover_mod_manifests_with_errors(mods_root: &Path) -> Result<ManifestDiscovery, ManifestError> {
     if !mods_root.is_dir() {
         return Ok(ManifestDiscovery::default());
@@ -205,53 +188,64 @@ pub fn discover_mod_manifests_with_errors(mods_root: &Path) -> Result<ManifestDi
     let mut discovered = Vec::new();
     let mut skipped = Vec::new();
     for dir in dirs {
-        let toml_path = dir.join("mod.toml");
-        if !toml_path.is_file() {
+        let json_path = dir.join(MOD_MANIFEST_FILENAME);
+        if !json_path.is_file() {
             continue;
         }
-        let text = match std::fs::read_to_string(&toml_path) {
+        let Some(folder_id) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let text = match std::fs::read_to_string(&json_path) {
             Ok(text) => text,
             Err(e) => {
                 skipped.push((
-                    toml_path.clone(),
+                    json_path.clone(),
                     ManifestError::Io {
-                        path: toml_path,
+                        path: json_path,
                         message: e.to_string(),
                     },
                 ));
                 continue;
             }
         };
-        let manifest = match ModManifest::parse(&text) {
+        let manifest = match ModManifest::parse(folder_id, &text) {
             Ok(manifest) => manifest,
             Err(err) => {
-                skipped.push((toml_path, err));
+                skipped.push((json_path, err));
                 continue;
             }
         };
-        let override_rel = manifest.override_dir.as_deref().unwrap_or("override");
-        let candidate = dir.join(override_rel);
-        let override_path = candidate.is_dir().then_some(candidate);
+        let wasm_path = match detect_wasm_entry_point(&dir) {
+            Ok(path) => path,
+            Err(err) => {
+                skipped.push((json_path, err));
+                continue;
+            }
+        };
+        let override_candidate = dir.join("override");
+        let override_path = override_candidate.is_dir().then_some(override_candidate);
         discovered.push(DiscoveredMod {
             manifest,
             root: dir,
+            wasm_path,
             override_path,
         });
     }
-    let mods = resolve_discovered_order(discovered)?;
+    let mods = sort_discovered_mods(discovered);
     Ok(ManifestDiscovery { mods, skipped })
 }
 
-/// Topologically orders discovered mods by hard `dependencies` and soft `load_after` hints (lexicographic tie-break).
-pub fn resolve_discovered_order(mods: Vec<DiscoveredMod>) -> Result<Vec<DiscoveredMod>, ManifestError> {
-    let order = crate::resolve_order(std::iter::empty(), &mods, |m| crate::OrderNode {
-        id: &m.manifest.id,
-        dependencies: &m.manifest.dependencies,
-        load_after: &m.manifest.load_after,
-    })
-    .map_err(ManifestError::Resolve)?;
-    let mut slots: Vec<Option<DiscoveredMod>> = mods.into_iter().map(Some).collect();
-    Ok(order.into_iter().filter_map(|idx| slots[idx].take()).collect())
+/// Orders discovered mods deterministically in case-insensitive alphabetical order by folder ID
+/// (later mods override earlier ones).
+pub fn sort_discovered_mods(mut mods: Vec<DiscoveredMod>) -> Vec<DiscoveredMod> {
+    mods.sort_by(|a, b| {
+        a.manifest
+            .id
+            .to_ascii_lowercase()
+            .cmp(&b.manifest.id.to_ascii_lowercase())
+            .then_with(|| a.manifest.id.cmp(&b.manifest.id))
+    });
+    mods
 }
 
 #[cfg(test)]
@@ -259,158 +253,106 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_mod_toml_and_resolves_dependencies_and_load_after() {
-        let a = ModManifest::parse(
-            r#"
-            [mod]
-            id = "mod_a"
-            name = "Mod A"
-            version = "1.0.0"
-            author = "Tester"
-            dependencies = ["mod_b"]
-            load_after = ["optional_missing"]
-            "#,
+    fn parses_modinfo_json_with_all_six_fields_and_defaults() {
+        let full = ModManifest::parse(
+            "photocam",
+            r#"{
+                "name": "Photo Cam",
+                "version": "0.1.0",
+                "author": "Whocares66-Dev",
+                "link": "https://github.com/example/photocam",
+                "image": "icon.png",
+                "description": "Free-fly photo camera."
+            }"#,
         )
         .unwrap();
-        let b = ModManifest::parse(
-            r#"
-            [mod]
-            id = "mod_b"
-            name = "Mod B"
-            version = "0.2.0"
-            load_after = ["mod_z"]
-            "#,
-        )
-        .unwrap();
-        let ordered = resolve_discovered_order(vec![
-            DiscoveredMod {
-                manifest: a,
-                root: PathBuf::from("a"),
-                override_path: None,
-            },
-            DiscoveredMod {
-                manifest: b,
-                root: PathBuf::from("b"),
-                override_path: None,
-            },
-            DiscoveredMod {
-                manifest: ModManifest::parse("id = 'mod_z'\nversion = '1'").unwrap(),
-                root: PathBuf::from("z"),
-                override_path: None,
-            },
-        ])
-        .unwrap();
-        let ids: Vec<&str> = ordered.iter().map(|m| m.manifest.id.as_str()).collect();
-        assert_eq!(ids, ["mod_z", "mod_b", "mod_a"]);
+        assert_eq!(full.id, "photocam");
+        assert_eq!(full.name, "Photo Cam");
+        assert_eq!(full.version, "0.1.0");
+        assert_eq!(full.author, "Whocares66-Dev");
+        assert_eq!(full.link, "https://github.com/example/photocam");
+        assert_eq!(full.image.as_deref(), Some("icon.png"));
+        assert_eq!(full.description, "Free-fly photo camera.");
+
+        let minimal = ModManifest::parse("minimal_mod", r#"{ "name": "Minimal Mod" }"#).unwrap();
+        assert_eq!(minimal.id, "minimal_mod");
+        assert_eq!(minimal.name, "Minimal Mod");
+        assert_eq!(minimal.version, "");
+        assert_eq!(minimal.author, "");
+        assert_eq!(minimal.link, "");
+        assert_eq!(minimal.image, None);
+        assert_eq!(minimal.description, "");
     }
 
     #[test]
-    fn resolve_discovered_order_reports_duplicates_missing_deps_and_load_after_cycles() {
-        let make = |toml: &str| DiscoveredMod {
-            manifest: ModManifest::parse(toml).unwrap(),
-            root: PathBuf::new(),
+    fn rejects_missing_name_or_invalid_json() {
+        assert_eq!(
+            ModManifest::parse("no_name", r#"{ "version": "1.0.0" }"#),
+            Err(ManifestError::MissingField("name"))
+        );
+        assert_eq!(
+            ModManifest::parse("", r#"{ "name": "Empty ID" }"#),
+            Err(ManifestError::MissingField("id"))
+        );
+        let err = ModManifest::parse("bad", "{\n  \"name\": broken\n}").unwrap_err();
+        assert!(matches!(err, ManifestError::Parse { line: 2, .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn sorts_discovered_mods_alphabetically_case_insensitive() {
+        let make = |id: &str| DiscoveredMod {
+            manifest: ModManifest::parse(id, r#"{ "name": "Test" }"#).unwrap(),
+            root: PathBuf::from(id),
+            wasm_path: None,
             override_path: None,
         };
-        assert_eq!(
-            resolve_discovered_order(vec![
-                make("id = 'dup'\nversion = '1'"),
-                make("id = 'dup'\nversion = '1'"),
-            ]),
-            Err(ManifestError::Resolve(ModError::DuplicateId { id: "dup".into() }))
-        );
-        assert_eq!(
-            resolve_discovered_order(vec![make("id = 'a'\nversion = '1'\ndependencies = ['missing']")]),
-            Err(ManifestError::Resolve(ModError::MissingDependency {
-                mod_id: "a".into(),
-                dependency: "missing".into(),
-            }))
-        );
-        assert_eq!(
-            resolve_discovered_order(vec![
-                make("id = 'b'\nversion = '1'\nload_after = ['a']"),
-                make("id = 'a'\nversion = '1'\nload_after = ['b']"),
-            ]),
-            Err(ManifestError::Resolve(ModError::DependencyCycle {
-                ids: vec!["a".into(), "b".into()],
-            }))
-        );
+        let ordered = sort_discovered_mods(vec![make("zeta"), make("Beta"), make("alpha")]);
+        let ids: Vec<&str> = ordered.iter().map(|m| m.manifest.id.as_str()).collect();
+        assert_eq!(ids, ["alpha", "Beta", "zeta"]);
     }
 
     #[test]
-    fn parses_multiline_arrays_unicode_escapes_and_commas_in_strings() {
-        let manifest = ModManifest::parse(
-            r#"
-            [mod]
-            id = "turn_based"
-            name = "Caf\u00E9 & Tactics"
-            version = "1.0.0"
-            description = 'Literal \path, with comma'
-            dependencies = [
-                "dep_a",
-                "dep,with,comma",
-            ]
-            load_after = [
-                "opt_1", # inline comment
-                "opt_2",
-            ]
-            "#,
-        )
-        .unwrap();
-        assert_eq!(manifest.name, "Café & Tactics");
-        assert_eq!(manifest.description, r"Literal \path, with comma");
-        assert_eq!(manifest.dependencies, vec!["dep_a", "dep,with,comma"]);
-        assert_eq!(manifest.load_after, vec!["opt_1", "opt_2"]);
-    }
-
-    #[test]
-    fn rejects_invalid_toml_escape_sequence() {
-        let err = ModManifest::parse(
-            r#"
-            [mod]
-            id = "bad"
-            name = "Bad \q escape"
-            version = "1.0.0"
-            "#,
-        )
-        .unwrap_err();
-        assert!(matches!(err, ManifestError::Parse { line: 4, .. }), "got {err:?}");
-    }
-
-    #[test]
-    fn discovery_keeps_valid_overrides_and_reports_broken_manifests() {
-        let dir = std::env::temp_dir().join(format!("paragon_manifest_partial_test_{}", std::process::id()));
+    fn discovery_detects_single_wasm_override_and_skips_broken_or_ambiguous_mods() {
+        let dir = std::env::temp_dir().join(format!("paragon_manifest_json_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+
         let broken = dir.join("aaa_broken");
-        let valid = dir.join("bbb_valid");
-        std::fs::create_dir_all(&broken).unwrap();
-        std::fs::create_dir_all(&valid).unwrap();
+        let multi = dir.join("bbb_multi");
+        let valid = dir.join("ccc_valid");
+        let asset_only = dir.join("ddd_assets");
+        for d in [&broken, &multi, &valid, &asset_only] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        std::fs::write(broken.join("modinfo.json"), "{ invalid json").unwrap();
+
+        std::fs::write(multi.join("modinfo.json"), r#"{ "name": "Ambiguous" }"#).unwrap();
+        std::fs::write(multi.join("a.wasm"), b"wasm").unwrap();
+        std::fs::write(multi.join("b.wasm"), b"wasm").unwrap();
+
         std::fs::write(
-            valid.join("mod.toml"),
-            "[mod]\nid = \"valid\"\nname = \"Valid\"\nversion = \"1.0.0\"\n",
+            valid.join("modinfo.json"),
+            r#"{ "name": "Valid Mod", "version": "1.2.0" }"#,
         )
         .unwrap();
+        std::fs::write(valid.join("entry.wasm"), b"wasm").unwrap();
+        std::fs::create_dir(valid.join("override")).unwrap();
 
-        for with_override in [false, true] {
-            if with_override {
-                std::fs::create_dir(valid.join("override")).unwrap();
-            }
-            let discovered = discover_mod_manifests(&dir).unwrap();
-            assert_eq!(discovered.len(), 1);
-            assert_eq!(discovered[0].manifest.id, "valid");
-            assert_eq!(
-                discovered[0].override_path,
-                with_override.then(|| valid.join("override"))
-            );
+        std::fs::write(asset_only.join("modinfo.json"), r#"{ "name": "Assets Only" }"#).unwrap();
 
-            std::fs::write(broken.join("mod.toml"), "[mod]\nid = [unclosed\n").unwrap();
-            let report = discover_mod_manifests_with_errors(&dir).unwrap();
-            assert_eq!(report.skipped.len(), 1);
-            assert_eq!(report.skipped[0].0, broken.join("mod.toml"));
-            assert!(matches!(report.skipped[0].1, ManifestError::Parse { .. }));
-            assert_eq!(report.mods, discovered);
-            assert_eq!(discover_mod_manifests(&dir).unwrap(), discovered);
-            std::fs::remove_file(broken.join("mod.toml")).unwrap();
-        }
+        let report = discover_mod_manifests_with_errors(&dir).unwrap();
+        assert_eq!(report.skipped.len(), 2);
+        assert!(matches!(report.skipped[0].1, ManifestError::Parse { .. }));
+        assert!(matches!(report.skipped[1].1, ManifestError::MultipleWasmFiles { .. }));
+
+        assert_eq!(report.mods.len(), 2);
+        assert_eq!(report.mods[0].manifest.id, "ccc_valid");
+        assert_eq!(report.mods[0].wasm_path, Some(valid.join("entry.wasm")));
+        assert_eq!(report.mods[0].override_path, Some(valid.join("override")));
+        assert_eq!(report.mods[1].manifest.id, "ddd_assets");
+        assert_eq!(report.mods[1].wasm_path, None);
+        assert_eq!(report.mods[1].override_path, None);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

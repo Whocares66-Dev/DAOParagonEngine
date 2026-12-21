@@ -13,6 +13,7 @@
 //! - picker_entry.rs, picker_stage.rs: the picker's rows and stage (the party's other half, its screens).
 
 use crate::scripting::value::OBJECT_INVALID;
+use bevy_ecs::reflect::ReflectResource;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod approval;
@@ -46,13 +47,15 @@ pub struct TalkGender(pub bool);
 /// through
 /// [`World::party_state`](crate::world::World::party_state) and
 /// [`World::party_state_mut`](crate::world::World::party_state_mut), a host through `Res<PartyData>`.
-#[derive(Clone, Debug, bevy_ecs::resource::Resource)]
+#[derive(Clone, Debug, bevy_ecs::resource::Resource, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct PartyData {
     /// The pool, the active party, the follower records and the non-party followers (membership.rs).
     pub membership: membership::Membership,
     /// The selection and the controlled creature (selection.rs).
     pub selection: selection::Selection,
     /// The approval records (+0x300) in the order they were made (approval.rs).
+    #[reflect(ignore)]
     pub approval: Vec<approval::ApprovalRecord>,
     /// The party's leader (+0x1E8): the first member to join the empty active party, or whom `SetPartyLeader` named;
     /// apart from control (a switch of control leaves it). OBJECT_INVALID in a new party.
@@ -63,6 +66,7 @@ pub struct PartyData {
     pub talk_female: Option<bool>,
     /// Each pool member's item abilities (the `CreatureAbilities` instance list, +0x168 of its stats;
     /// `item_abilities.rs`).
+    #[reflect(ignore)]
     pub item_abilities: BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
@@ -78,15 +82,19 @@ pub struct PartyData {
     /// dev/PARTY.md, "The run/walk toggle ..." 4d425e0; savegame.rs and capture.rs carry it).
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
+    #[reflect(ignore)]
     pub follow: follow::FollowState,
     /// The hero's names and the dog's (names.rs).
+    #[reflect(ignore)]
     pub names: names::PartyNames,
     /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
     /// ([`World::pack_of`](crate::world::World::pack_of)): each is the change byte (+0x5C) of an Inventory's Money
     /// attribute, which a write sets and the pass clears (0x0062FEB2).
+    #[reflect(ignore)]
     pub money_changed: BTreeSet<u32>,
     /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by
     /// item id.
+    #[reflect(ignore)]
     pub stored_items: BTreeMap<u32, stored_items::StoredItem>,
     /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as
     /// true): what `GetAutoLevelFollowers` answers and a creature joining the pool again takes (0x0063A0C1). False in a

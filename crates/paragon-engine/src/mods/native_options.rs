@@ -41,6 +41,14 @@ pub(crate) struct NativeOptionsHostState {
     last_registry_version: u64,
 }
 
+impl NativeOptionsHostState {
+    /// Forces external mod `.ini` files to be reloaded on the next tick (e.g. after toggling or reloading mods).
+    pub(crate) fn invalidate_external_mods(&mut self) {
+        self.loaded_mods.retain(|id| builtin_paragon_section_name(id).is_some());
+        self.loaded_registry_version = None;
+    }
+}
+
 fn builtin_paragon_section_name(mod_id: &str) -> Option<&'static str> {
     BUILTIN_PARAGON_SECTIONS
         .iter()
@@ -162,6 +170,9 @@ pub(crate) fn load_and_persist_mod_options(
     let mut paragon_text_cache: Option<Option<String>> = None;
 
     if needs_load {
+        state
+            .loaded_mods
+            .retain(|id| registry.sections().iter().any(|s| s.mod_id == *id));
         let unloaded: Vec<String> = registry
             .sections()
             .iter()
@@ -251,6 +262,19 @@ pub(crate) fn apply_pending_mod_options(
     snap_back
 }
 
+/// Appends built-in `DragonAge.ini`-backed client options exposed on the Paragon tab (persisted directly in
+/// `DragonAge.ini` rather than duplicated into `paragon.ini`).
+fn inject_builtin_client_options(sections: &mut [Section]) {
+    let intro_toggle = crate::mods::gameplay_options::intro_movies_toggle();
+    if let Some(interface) = sections
+        .iter_mut()
+        .find(|s| s.tab == Tab::Paragon && s.title == "Interface")
+        && !interface.toggles.iter().any(|t| t.option == intro_toggle.option)
+    {
+        interface.toggles.insert(0, intro_toggle);
+    }
+}
+
 /// Syncs mod options & keybindings into `ModScaleform`'s `optionsmenu` SWF patcher, `ActionKeys`, `InputModes`, and
 /// `SharedTree`.
 pub(crate) fn sync_native_options_and_keys(
@@ -271,7 +295,8 @@ pub(crate) fn sync_native_options_and_keys(
     let version = registry.version();
     if *last_section_version != Some(version) {
         *last_section_version = Some(version);
-        let sections = registry.native_option_sections();
+        let mut sections = registry.native_option_sections();
+        inject_builtin_client_options(&mut sections);
         let key_sections = registry.native_key_sections();
         let changed = state
             .patched_signature

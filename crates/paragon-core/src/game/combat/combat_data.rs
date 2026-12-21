@@ -34,17 +34,20 @@ pub(crate) use state::clear_creatures_target_if_gone;
 pub use weapons::{DrawnHand, WeaponSet, WeaponStyle};
 
 /// The creature's combat record (`CCCombatData`); the module's head says what it holds and who writes it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_reflect::Reflect)]
 pub struct CombatData {
     state: CombatState,
     attack_target: Option<u32>,
     main_hand_drawn: bool,
     off_hand_drawn: bool,
     keeps_weapons_drawn: bool,
+    #[reflect(ignore)]
     threat: ThreatTable,
+    #[reflect(ignore)]
     weapon_set: WeaponSet,
     aim_loop_ms: i32,
     attack_duration_ms: i32,
+    #[reflect(ignore)]
     impact_effects: Vec<(i32, EffectData)>,
 }
 

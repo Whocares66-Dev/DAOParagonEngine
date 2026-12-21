@@ -6,7 +6,7 @@ use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 use super::Vec3;
 
 /// The x and y of one of the exe's vectors. Equality is `Vector3::Equals`'s (0x004D4EB0) float compares.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct Vec2 {
     pub x: f32,
     pub y: f32,

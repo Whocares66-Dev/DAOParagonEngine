@@ -327,6 +327,16 @@ impl ModScaleform {
         s.movies_revision = s.movies_revision.wrapping_add(1);
     }
 
+    /// Removes a previously registered standalone `.swf` movie (used for fault cleanup & hot-reload).
+    pub fn unregister_movie(&self, name: &str) {
+        let mut s = self.lock();
+        let before = s.movies.len();
+        s.movies.retain(|m| m.name != name);
+        if s.movies.len() != before {
+            s.movies_revision = s.movies_revision.wrapping_add(1);
+        }
+    }
+
     /// Monotonic revision bumped whenever standalone mod movie registrations or SWF bytes change.
     pub fn movies_revision(&self) -> u64 {
         self.lock().movies_revision
@@ -403,6 +413,12 @@ impl ModScaleform {
         self.lock().child_swfs.insert(key, Arc::new(swf));
     }
 
+    /// Removes a registered virtual child SWF by filename (case-insensitive).
+    pub fn remove_child_swf(&self, filename: &str) {
+        let key = filename.to_ascii_lowercase();
+        self.lock().child_swfs.remove(&key);
+    }
+
     /// Looks up virtual SWF bytes by filename (case-insensitive).
     pub fn child_swf(&self, filename: &str) -> Option<Arc<Vec<u8>>> {
         let key = filename.to_ascii_lowercase();
@@ -440,6 +456,13 @@ impl ModScaleform {
             .filter(|c| c.parent_movie.eq_ignore_ascii_case(parent_movie))
             .cloned()
             .collect()
+    }
+
+    /// Removes a child-movie load entry matching `(parent_movie, clip_name)`.
+    pub fn remove_child_load(&self, parent_movie: &str, clip_name: &str) {
+        self.lock()
+            .child_loads
+            .retain(|c| !(c.parent_movie.eq_ignore_ascii_case(parent_movie) && c.clip_name == clip_name));
     }
 
     /// Queues an ActionScript call `target.method(args...)` on `movie` (vanilla or mod-hosted).
@@ -563,6 +586,11 @@ impl ModScaleform {
         insert_keyed(&mut self.lock().external_handlers, id, priority, handler);
     }
 
+    /// Removes a composable `ExternalInterface.call` handler by ID.
+    pub fn remove_external_handler(&self, id: &str) {
+        self.lock().external_handlers.retain(|e| e.id != id);
+    }
+
     /// Evaluates registered `ExternalInterface.call` handlers in priority order.
     pub fn handle_external(&self, movie: &str, name: &str, args: &[ScaleformValue]) -> Option<ScaleformValue> {
         let handlers: Vec<ExternalHandlerFn> = self.lock().external_handlers.iter().map(|e| e.value.clone()).collect();
@@ -573,6 +601,11 @@ impl ModScaleform {
     pub fn add_fscommand_handler(&self, id: impl Into<String>, priority: i32, handler: FsCommandHandlerFn) {
         let id = id.into();
         insert_keyed(&mut self.lock().fscommand_handlers, id, priority, handler);
+    }
+
+    /// Removes a composable `fscommand` handler by ID.
+    pub fn remove_fscommand_handler(&self, id: &str) {
+        self.lock().fscommand_handlers.retain(|e| e.id != id);
     }
 
     /// Evaluates registered `fscommand` handlers in priority order.

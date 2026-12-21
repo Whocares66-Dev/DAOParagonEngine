@@ -126,7 +126,7 @@ pub const ANIMATION_STEP_MAX: f32 = 0.1;
 /// when that state changes (its test of the app's +0x100 byte at the head), and character creation's enter unpauses it
 /// with the game paused (`GameModeCharGen::Enter` 0x00719540, the CALL through slot 0x14 at 0x0071966D), so the
 /// creation's figure moves while the world stands, until the clocks next change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct AnimationPause {
     /// The world clocks' state as `SetWorldClocksStopped` last set it (the app's +0x100).
     clocks_stopped: bool,

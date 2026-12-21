@@ -98,7 +98,7 @@ pub struct Behaviour {
 
 /// The rig's collision mode (+0x30, written by `SetCollisionMode` 0x006C2890), which `CameraRig::Update` (0x006C4C60)
 /// runs the pull-in by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_reflect::Reflect)]
 pub enum CollisionMode {
     /// 0: nothing cast (every mode but explore and combat; the tactical end in a level of rooms).
     Off = 0,

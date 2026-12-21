@@ -15,11 +15,14 @@ use crate::world::state::object::Lifecycle;
 use crate::world::state::record;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Trigger {
     /// The class it was made as, with that class's own fields.
+    #[reflect(ignore)]
     pub class: TriggerClass,
     /// The key that opens it (`CCTrigger` +0x460, +0x47C).
     pub key: Key,
@@ -32,7 +35,8 @@ pub struct Trigger {
 /// 0x00799130): what a creature's regions are sought among (aoe.rs `regions_at`), each frame and inside `SetActive`
 /// (`RefreshTriggerMembership` 0x006B2F70). The host gives the area's as it is entered, and a trigger of another area
 /// has none ([`World::set_trigger_outlines`](crate::world::World::set_trigger_outlines)).
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct TriggerOutline {
     points: Vec<Vec2>,
     bounds: [f32; 4],

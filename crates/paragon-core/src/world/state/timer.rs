@@ -3,6 +3,7 @@
 
 use crate::world::World;
 use bevy_ecs::change_detection::DetectChangesMut;
+use bevy_ecs::reflect::ReflectResource;
 
 /// The real minutes a game hour lasts, the only count the world timer is ever given: the constructor's argument to
 /// `SetMinutesPerHour` (`PUSH 0x5` at 0x00A35F5D in `EC::WorldTimer::WorldTimer` 0x00A35F30).
@@ -286,7 +287,8 @@ fn split_world_time(us: i64) -> (i32, i32) {
 /// of the Bevy world under [`World`]. A system that only
 /// reads the time, the pause or the hold takes it alone (`Res<WorldClock>`), and the rules reach it through
 /// [`World::clock`] and [`World::clock_mut`].
-#[derive(Clone, Debug, bevy_ecs::resource::Resource)]
+#[derive(Clone, Debug, bevy_ecs::resource::Resource, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct WorldClock {
     /// The game's time in seconds, which the host moves on.
     pub now: f64,

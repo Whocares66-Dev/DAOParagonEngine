@@ -1,0 +1,135 @@
+//! Mod directory discovery, enabled/disabled state persistence, and sandboxed per-mod file reading.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use paragon_plugin::manifest::{DiscoveredMod, ManifestError, discover_mod_manifests_with_errors};
+use serde::{Deserialize, Serialize};
+
+/// Returns the default ordered list of mod search roots:
+/// 1. `<profile>/Mods/` (`~/Documents/BioWare/Dragon Age/Mods/` on macOS, `<Documents>\BioWare\Dragon Age\Mods\` on Windows)
+/// 2. `<exe_dir>/mods/` (portable mods bundled alongside the binary, if any)
+/// 3. `PARAGON_MODS` environment variable (path-separated list for dev/testing; highest precedence)
+pub fn default_mod_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(profile) = paragon_assets::profile_folder() {
+        dirs.push(profile.join("Mods"));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        dirs.push(exe_dir.join("mods"));
+    }
+    if let Some(env_val) = std::env::var_os("PARAGON_MODS")
+        && !env_val.is_empty()
+    {
+        for dir in std::env::split_paths(&env_val) {
+            if !dir.as_os_str().is_empty() {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
+/// Returns the default path for persisting disabled Paragon mod IDs: `<profile>/Settings/mods.json`.
+pub fn default_mods_state_path() -> Option<PathBuf> {
+    paragon_assets::profile_folder().map(|profile| profile.join("Settings").join("mods.json"))
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct ModsStateFile {
+    #[serde(default)]
+    disabled: Vec<String>,
+}
+
+/// Loads the set of disabled mod IDs (lowercased) from `path`. Missing or unreadable files default to an empty set
+/// so newly installed mods are enabled by default.
+pub fn load_disabled_mods(path: &Path) -> BTreeSet<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return BTreeSet::new();
+    };
+    let parsed: ModsStateFile = match serde_json::from_str(&text) {
+        Ok(file) => file,
+        Err(err) => {
+            bevy_log::warn!("wasm mods: ignoring malformed {}: {err}", path.display());
+            return BTreeSet::new();
+        }
+    };
+    parsed
+        .disabled
+        .into_iter()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// Persists the set of disabled mod IDs (lowercased, sorted) to `path` as JSON.
+pub fn save_disabled_mods(path: &Path, disabled: &BTreeSet<String>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let payload = ModsStateFile {
+        disabled: disabled.iter().cloned().collect(),
+    };
+    let mut json =
+        serde_json::to_string_pretty(&payload).map_err(|e| format!("failed to serialize mods state: {e}"))?;
+    json.push('\n');
+    std::fs::write(path, json).map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+/// Discovers `modinfo.json` manifests across `search_dirs` (later directories override earlier entries with the same
+/// case-insensitive folder ID), returning them in deterministic case-insensitive alphabetical order along with any
+/// skipped manifests.
+pub fn discover_mods_across(
+    search_dirs: &[PathBuf],
+) -> Result<(Vec<DiscoveredMod>, Vec<(PathBuf, ManifestError)>), ManifestError> {
+    let mut by_id: BTreeMap<String, DiscoveredMod> = BTreeMap::new();
+    let mut skipped = Vec::new();
+
+    for root in search_dirs {
+        if !root.is_dir() {
+            continue;
+        }
+        let report = discover_mod_manifests_with_errors(root)?;
+        skipped.extend(report.skipped);
+        for discovered in report.mods {
+            let key = discovered.manifest.id.to_ascii_lowercase();
+            by_id.insert(key, discovered);
+        }
+    }
+
+    Ok((by_id.into_values().collect(), skipped))
+}
+
+/// Resolves a relative file path strictly inside `mod_root`, rejecting absolute paths, `..` traversal,
+/// and symlinks pointing outside `mod_root`.
+pub fn resolve_sandboxed_mod_file(mod_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    if rel_path.is_empty() {
+        return Err("empty mod file path".to_owned());
+    }
+    let rel = Path::new(rel_path);
+    if rel.is_absolute() {
+        return Err(format!("absolute mod file path rejected: {rel_path:?}"));
+    }
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("path traversal rejected: {rel_path:?}"));
+            }
+        }
+    }
+    let canonical_root =
+        std::fs::canonicalize(mod_root).map_err(|e| format!("mod root {} unreadable: {e}", mod_root.display()))?;
+    let candidate = canonical_root.join(rel);
+    let canonical_file =
+        std::fs::canonicalize(&candidate).map_err(|e| format!("mod file {rel_path:?} unreadable: {e}"))?;
+    if !canonical_file.starts_with(&canonical_root) {
+        return Err(format!("mod file {rel_path:?} escapes mod directory"));
+    }
+    if !canonical_file.is_file() {
+        return Err(format!("mod file {rel_path:?} is not a regular file"));
+    }
+    Ok(canonical_file)
+}

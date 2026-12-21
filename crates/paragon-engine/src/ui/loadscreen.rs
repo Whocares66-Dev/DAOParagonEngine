@@ -131,7 +131,7 @@ impl Wait {
 /// or the world map 0x10, which a load shows in their place when the map is usable (0x006C6060, read in the GOG exe:
 /// its scene is up and a travel is under way, `WorldMap` +0xA8 non-zero); it has no outro and is hidden when the load
 /// is over (gui_map.rs's `travel`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub enum Kind {
     #[default]
     Town,
@@ -153,7 +153,8 @@ impl Kind {
 }
 
 /// What the screen is doing. gui.rs reads it to show the movie and writes `closed` when the movie's outro has ended.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 pub struct LoadScreen {
     /// The scene is shown: the backdrop, and the movie if one is played.
     pub up: bool,
@@ -174,6 +175,7 @@ pub struct LoadScreen {
     /// drawn: the backdrop node, which would lie over them, is not shown.
     pub over_frame: bool,
     /// The wait on the area's background work, from the screen up; the Outro's own from when it begins.
+    #[reflect(ignore)]
     wait: Option<Wait>,
     calm: u32,
     pending: bool,

@@ -9,12 +9,16 @@ pub(crate) mod events;
 pub(crate) mod gameplay_options;
 pub(crate) mod native_options;
 pub(crate) mod ui_guard;
+pub(crate) mod wasm_host;
 pub(crate) mod world_draw;
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use paragon_plugin::{ModStage, ParagonModHostPlugin};
+use paragon_wasm::{HostEngineAdapter, WasmModsPlugin};
 
-/// Installs the host systems that power [`paragon_plugin`] mods.
+/// Installs the host systems that power [`paragon_plugin`] and [`paragon_wasm`] mods.
 pub struct ModsHostPlugin;
 
 impl Plugin for ModsHostPlugin {
@@ -22,6 +26,13 @@ impl Plugin for ModsHostPlugin {
         if !app.is_plugin_added::<ParagonModHostPlugin>() {
             app.add_plugins(ParagonModHostPlugin);
         }
+        app.insert_resource(HostEngineAdapter(Arc::new(wasm_host::LiveEngineAdapter)));
+        if !app.is_plugin_added::<WasmModsPlugin>() {
+            app.add_plugins(WasmModsPlugin::default());
+        }
+        app.register_type::<crate::camera::GameCamera>()
+            .register_type::<crate::ui::loadscreen::Kind>()
+            .register_type::<crate::ui::loadscreen::LoadScreen>();
         #[cfg(feature = "gui")]
         app.add_systems(
             Startup,
@@ -91,6 +102,7 @@ impl Plugin for ModsHostPlugin {
                     .run_if(paragon_plugin::hooks::on_save_restore)
                     .after(ModStage::OnSaveRestore),
             )
+            .add_systems(First, crate::ui::content::flush_pending_mod_toggles)
             .add_systems(
                 Update,
                 (

@@ -84,11 +84,13 @@ impl CreateView<'_> {
         let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
         let scale_mode = match movie.mod_movie.as_ref().map(|m| m.scale_mode) {
             Some(ScaleformScaleMode::ShowAll) => MovieScaleMode::ShowAll,
-            _ => MovieScaleMode::NoScale,
+            Some(ScaleformScaleMode::NoScale) => MovieScaleMode::NoScaleScriptAlign,
+            None => MovieScaleMode::NoScale,
         };
         let result = (|| {
             let swf: Arc<[u8]> = if let Some(mod_movie) = &movie.mod_movie {
-                let smooth = smooth_bitmaps && scale_mode == MovieScaleMode::NoScale;
+                let smooth = smooth_bitmaps
+                    && matches!(scale_mode, MovieScaleMode::NoScale | MovieScaleMode::NoScaleScriptAlign);
                 cache.converted_mod_movie(&index, &movie.name, &mod_movie.swf, scaleform, smooth)
             } else {
                 cache.converted_patched(&index, &file, scaleform, smooth_bitmaps)?

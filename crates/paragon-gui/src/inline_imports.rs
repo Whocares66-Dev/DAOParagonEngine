@@ -27,15 +27,18 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     let Ok(parsed) = swf::parse_swf(&swf_buf) else {
         return swf_bytes.to_vec();
     };
-    let has_imports = parsed.tags.iter().any(|t| matches!(t, Tag::ImportAssets { .. }));
+    let has_imports = parsed
+        .tags
+        .iter()
+        .any(|t| matches!(t, Tag::ImportAssets { .. } | Tag::ImportAssets2 { .. }));
     if !has_imports {
         return swf_bytes.to_vec();
     }
 
-    // Load & recursively inline every unique library URL referenced by ImportAssets tags.
+    // Load & recursively inline every unique library URL referenced by ImportAssets / ImportAssets2 tags.
     let mut lib_buffers: HashMap<String, swf::SwfBuf> = HashMap::new();
     for tag in &parsed.tags {
-        if let Tag::ImportAssets { url, .. } = tag {
+        if let Tag::ImportAssets { url, .. } | Tag::ImportAssets2 { url, .. } = tag {
             let url_str = url.to_str_lossy(swf::UTF_8).into_owned();
             if !lib_buffers.contains_key(&url_str)
                 && let Some(raw) = load(&url_str)
@@ -74,84 +77,100 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     let mut any_inlined = false;
 
     for tag in parsed.tags {
-        match tag {
-            Tag::ImportAssets { url, imports } => {
-                let url_str = url.to_str_lossy(swf::UTF_8).into_owned();
-                let Some(lib) = libs.get_mut(&url_str) else {
-                    new_tags.push(Tag::ImportAssets { url, imports });
+        let (is_v2, url, imports) = match tag {
+            Tag::ImportAssets { url, imports } => (false, url, imports),
+            Tag::ImportAssets2 { url, imports } => (true, url, imports),
+            other => {
+                new_tags.push(other);
+                continue;
+            }
+        };
+        {
+            let url_str = url.to_str_lossy(swf::UTF_8).into_owned();
+            let Some(lib) = libs.get_mut(&url_str) else {
+                new_tags.push(if is_v2 {
+                    Tag::ImportAssets2 { url, imports }
+                } else {
+                    Tag::ImportAssets { url, imports }
+                });
+                continue;
+            };
+
+            let mut remaining_imports = Vec::new();
+            let mut exports_to_add = Vec::new();
+
+            // Verify every transitive dependency exists in `lib.emitted` or `lib.defs` before mutating `lib.id_map`
+            // or removing the import; unsupported character tags (e.g. `DefineSound`) stay in `remaining_imports`.
+            let mut plans = Vec::with_capacity(imports.len());
+            for asset in &imports {
+                let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
+                let plan = lib.exports.get(&key).copied().and_then(|src_root| {
+                    let mut order = Vec::new();
+                    let mut visiting = HashSet::new();
+                    lib.collect_postorder(src_root, &mut visiting, &mut order);
+                    let complete = order
+                        .iter()
+                        .all(|id| lib.emitted.contains(id) || lib.defs.contains_key(id));
+                    complete.then_some((src_root, order))
+                });
+                if let Some((src_root, _)) = &plan {
+                    lib.id_map.entry(*src_root).or_insert(asset.id);
+                }
+                plans.push((key, plan));
+            }
+
+            for (asset, (key, plan)) in imports.into_iter().zip(plans) {
+                let Some((src_root, order)) = plan else {
+                    remaining_imports.push(asset);
                     continue;
                 };
-
-                let mut remaining_imports = Vec::new();
-                let mut exports_to_add = Vec::new();
-
-                // Verify every transitive dependency exists in `lib.emitted` or `lib.defs` before mutating `lib.id_map`
-                // or removing the import; unsupported character tags (e.g. `DefineSound`) stay in `remaining_imports`.
-                let mut plans = Vec::with_capacity(imports.len());
-                for asset in &imports {
-                    let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
-                    let plan = lib.exports.get(&key).copied().and_then(|src_root| {
-                        let mut order = Vec::new();
-                        let mut visiting = HashSet::new();
-                        lib.collect_postorder(src_root, &mut visiting, &mut order);
-                        let complete = order
-                            .iter()
-                            .all(|id| lib.emitted.contains(id) || lib.defs.contains_key(id));
-                        complete.then_some((src_root, order))
-                    });
-                    if let Some((src_root, _)) = &plan {
-                        lib.id_map.entry(*src_root).or_insert(asset.id);
-                    }
-                    plans.push((key, plan));
-                }
-
-                for (asset, (key, plan)) in imports.into_iter().zip(plans) {
-                    let Some((src_root, order)) = plan else {
-                        remaining_imports.push(asset);
+                for src_id in order {
+                    if !lib.emitted.insert(src_id) {
                         continue;
-                    };
-                    for src_id in order {
-                        if !lib.emitted.insert(src_id) {
-                            continue;
-                        }
-                        let dst_id = *lib.id_map.entry(src_id).or_insert_with(|| {
-                            let allocated = next_id;
-                            next_id = next_id.saturating_add(1);
-                            allocated
-                        });
-                        if let Some(mut owned) = lib.defs.remove(&src_id) {
-                            remap_tag(&mut owned, dst_id, &mut lib.id_map, &mut next_id);
-                            new_tags.push(owned);
-                        }
-                        // Also copy any companion tags (font zones/names, 9-slice grids, DoInitAction) for this character.
-                        if let Some(extras) = lib.companions.remove(&src_id) {
-                            for mut extra in extras {
-                                remap_tag(&mut extra, dst_id, &mut lib.id_map, &mut next_id);
-                                new_tags.push(extra);
-                            }
+                    }
+                    let dst_id = *lib.id_map.entry(src_id).or_insert_with(|| {
+                        let allocated = next_id;
+                        next_id = next_id.saturating_add(1);
+                        allocated
+                    });
+                    if let Some(mut owned) = lib.defs.remove(&src_id) {
+                        remap_tag(&mut owned, dst_id, &mut lib.id_map, &mut next_id);
+                        new_tags.push(owned);
+                    }
+                    // Also copy any companion tags (font zones/names, 9-slice grids, DoInitAction) for this character.
+                    if let Some(extras) = lib.companions.remove(&src_id) {
+                        for mut extra in extras {
+                            remap_tag(&mut extra, dst_id, &mut lib.id_map, &mut next_id);
+                            new_tags.push(extra);
                         }
                     }
-                    if existing_exports.insert(key) {
-                        let mapped_id = lib.id_map.get(&src_root).copied().unwrap_or(asset.id);
-                        exports_to_add.push(ExportedAsset {
-                            id: mapped_id,
-                            name: asset.name,
-                        });
-                    }
-                    any_inlined = true;
                 }
+                if existing_exports.insert(key) {
+                    let mapped_id = lib.id_map.get(&src_root).copied().unwrap_or(asset.id);
+                    exports_to_add.push(ExportedAsset {
+                        id: mapped_id,
+                        name: asset.name,
+                    });
+                }
+                any_inlined = true;
+            }
 
-                if !exports_to_add.is_empty() {
-                    new_tags.push(Tag::ExportAssets(exports_to_add));
-                }
-                if !remaining_imports.is_empty() {
-                    new_tags.push(Tag::ImportAssets {
+            if !exports_to_add.is_empty() {
+                new_tags.push(Tag::ExportAssets(exports_to_add));
+            }
+            if !remaining_imports.is_empty() {
+                new_tags.push(if is_v2 {
+                    Tag::ImportAssets2 {
                         url,
                         imports: remaining_imports,
-                    });
-                }
+                    }
+                } else {
+                    Tag::ImportAssets {
+                        url,
+                        imports: remaining_imports,
+                    }
+                });
             }
-            other => new_tags.push(other),
         }
     }
 
@@ -255,7 +274,7 @@ fn max_character_id(tags: &[Tag<'_>]) -> CharacterId {
         if let Some(id) = defined_character_id(tag) {
             max_id = max_id.max(id);
         }
-        if let Tag::ImportAssets { imports, .. } = tag {
+        if let Tag::ImportAssets { imports, .. } | Tag::ImportAssets2 { imports, .. } = tag {
             for a in imports {
                 max_id = max_id.max(a.id);
             }
@@ -269,14 +288,21 @@ fn max_character_id(tags: &[Tag<'_>]) -> CharacterId {
     max_id
 }
 
+/// Flash/Scaleform sentinel bitmap ID (`0xFFFF`) used for unbound/placeholder bitmap fills in `DefineShape`.
+const BITMAP_SENTINEL_ID: CharacterId = u16::MAX;
+
 fn collect_fill_and_line_deps(fill_styles: &[FillStyle], line_styles: &[swf::LineStyle], out: &mut Vec<CharacterId>) {
     for fill in fill_styles {
-        if let FillStyle::Bitmap { id, .. } = fill {
+        if let FillStyle::Bitmap { id, .. } = fill
+            && *id != BITMAP_SENTINEL_ID
+        {
             out.push(*id);
         }
     }
     for line in line_styles {
-        if let FillStyle::Bitmap { id, .. } = line.fill_style() {
+        if let FillStyle::Bitmap { id, .. } = line.fill_style()
+            && *id != BITMAP_SENTINEL_ID
+        {
             out.push(*id);
         }
     }
@@ -352,7 +378,9 @@ fn remap_fill_and_line_styles(
     next_id: &mut CharacterId,
 ) {
     for fill in fill_styles {
-        if let FillStyle::Bitmap { id, .. } = fill {
+        if let FillStyle::Bitmap { id, .. } = fill
+            && *id != BITMAP_SENTINEL_ID
+        {
             *id = lookup_or_alloc(*id, map, next_id);
         }
     }
@@ -363,6 +391,7 @@ fn remap_fill_and_line_styles(
             is_smoothed,
             is_repeating,
         } = line.fill_style()
+            && *id != BITMAP_SENTINEL_ID
         {
             let remapped = FillStyle::Bitmap {
                 id: lookup_or_alloc(*id, map, next_id),
@@ -709,5 +738,69 @@ mod tests {
             _ => None,
         });
         assert_eq!(line_bitmap_id, Some(bitmap_id));
+    }
+
+    #[test]
+    fn inlines_import_assets2_and_preserves_ffff_bitmap_sentinel() {
+        let sentinel_fill = FillStyle::Bitmap {
+            id: u16::MAX,
+            matrix: swf::Matrix::IDENTITY,
+            is_smoothed: false,
+            is_repeating: false,
+        };
+        let lib_tags = vec![
+            Tag::DefineShape(Box::new(swf::Shape {
+                version: 4,
+                id: 10,
+                shape_bounds: Rectangle::default(),
+                edge_bounds: Rectangle::default(),
+                flags: swf::ShapeFlag::empty(),
+                styles: ShapeStyles {
+                    fill_styles: vec![sentinel_fill],
+                    line_styles: vec![],
+                },
+                shape: vec![],
+            })),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 10,
+                name: SwfStr::from_utf8_str("slider_m"),
+            }]),
+            Tag::ShowFrame,
+        ];
+        let lib_bytes = build_swf(&lib_tags);
+
+        let mod_tags = vec![
+            Tag::ImportAssets2 {
+                url: SwfStr::from_utf8_str("optionsmenu.swf"),
+                imports: vec![ExportedAsset {
+                    id: 4,
+                    name: SwfStr::from_utf8_str("slider_m"),
+                }],
+            },
+            Tag::ShowFrame,
+        ];
+        let mod_bytes = build_swf(&mod_tags);
+
+        let inlined = inline_imported_assets(&mod_bytes, &mut |url| {
+            (url == "optionsmenu.swf").then(|| lib_bytes.clone())
+        });
+        let buf = swf::decompress_swf(inlined.as_slice()).expect("decompress");
+        let parsed = swf::parse_swf(&buf).expect("parse");
+
+        assert!(
+            !parsed
+                .tags
+                .iter()
+                .any(|t| matches!(t, Tag::ImportAssets { .. } | Tag::ImportAssets2 { .. })),
+            "ImportAssets2 must be fully resolved"
+        );
+        let fill_id = parsed.tags.iter().find_map(|t| match t {
+            Tag::DefineShape(s) if s.id == 4 => match s.styles.fill_styles.first()? {
+                FillStyle::Bitmap { id, .. } => Some(*id),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(fill_id, Some(u16::MAX), "0xFFFF bitmap sentinel must be preserved");
     }
 }

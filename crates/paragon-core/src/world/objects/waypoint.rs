@@ -2,9 +2,11 @@
 //! (a component of its entity, [`World::waypoint`](crate::world::World::waypoint)).
 
 use crate::world::state::record;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// A waypoint's own fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Waypoint {
     /// Its map note.
     pub map_note: MapNote,
@@ -14,7 +16,7 @@ pub struct Waypoint {
 /// `CCWayPoint::Load` (0x007C4520) reads HasMapNote, and the rest only where it is set; SetMapPinState
 /// (`ForScript_SetMapPinState` 0x007C4930) writes the enabled flag whether or not there is a note, and GetMapPinState
 /// reads it so.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct MapNote {
     /// HasMapNote (+0x440): 0 as made (`CCWayPoint::CCWayPoint` 0x007C3A30, at 0x007C3AFB).
     pub has: bool,

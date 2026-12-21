@@ -247,7 +247,13 @@ pub(super) fn update_camera(
             pose.heading.sin() * pose.pitch.cos(),
             pose.pitch.sin(),
         );
-        game.show_looking(pose.eye, fwd, pose.fov_degrees);
+        // Write the rig pose directly instead of calling `show_looking` (whose `set_orientation(..., 0.0, false)`
+        // runs `update_blends(0.0)` and would invoke explore mode's active `LookAt` behaviour, overriding free-look
+        // orientation back onto the selected character).
+        game.rig.place = [pose.eye.x, pose.eye.y, pose.eye.z, 0.0];
+        game.rig.orientation = paragon_core::camera::camera_rig::looking_along(fwd);
+        game.rig.fov = pose.fov_degrees;
+        game.written = true;
         // Drain any explore zoom messages so they don't accumulate while in free-cam.
         for _ in input.zooms.read() {}
         return;
@@ -1018,5 +1024,86 @@ mod tests {
                 "Gui mode must keep PathCamera frozen on frame {i}"
             );
         }
+    }
+
+    #[test]
+    fn mod_free_camera_ignores_active_look_at_and_restores_pose() {
+        let mut app = paused_app();
+        app.init_resource::<paragon_plugin::camera::ModCameraDirector>();
+        // Settle the initial mode entry so `switch_mode` does not clear the seeded behaviours below.
+        app.update();
+
+        let saved_eye = [10.0, 20.0, 3.0, 0.0];
+        let saved_fov = 60.0;
+        let saved_orient =
+            paragon_core::camera::camera_rig::looking_along(paragon_core::math::Vec3::new(0.0, -1.0, 0.0));
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            game.rig.place = saved_eye;
+            game.rig.orientation = saved_orient;
+            game.rig.fov = saved_fov;
+            game.placed = true;
+            // Seed explore mode's active Orbit + LookAt behaviours aimed at a hero at (10, 17, 2).
+            game.rig.start_orbit(
+                u32::MAX,
+                paragon_core::math::Vec3::ZERO,
+                1.0,
+                5.0,
+                0.0,
+                Some(paragon_core::math::Vec3::new(10.0, 17.0, 2.0)),
+            );
+            game.rig.start_look_at(u32::MAX, [0.0; 4], Some([10.0, 17.0, 2.0, 0.0]));
+            assert!(game.rig.has_orbit() && game.rig.has_look_at());
+        }
+
+        // Enter free-camera mode looking along +X (orthogonal to the hero) from a displaced position.
+        let free_eye = paragon_core::math::Vec3::new(15.0, 25.0, 8.0);
+        let free_heading = 0.0_f32; // +X
+        let free_pitch = 0.25_f32;
+        app.world_mut()
+            .resource_mut::<paragon_plugin::camera::ModCameraDirector>()
+            .set_free_view_for(
+                "photo_cam",
+                -100,
+                paragon_plugin::camera::FreeCameraPose {
+                    eye: free_eye,
+                    heading: free_heading,
+                    pitch: free_pitch,
+                    fov_degrees: 45.0,
+                    hold_cursor: false,
+                },
+            );
+        app.update();
+
+        let expected_fwd = paragon_core::math::Vec3::new(
+            free_heading.cos() * free_pitch.cos(),
+            free_heading.sin() * free_pitch.cos(),
+            free_pitch.sin(),
+        );
+        {
+            let game = app.world().resource::<GameCamera>();
+            assert_eq!(game.rig.place, [free_eye.x, free_eye.y, free_eye.z, 0.0]);
+            let actual_fwd = game.rig.orientation.y_axis();
+            assert!(
+                (actual_fwd - expected_fwd).length() < 1e-4,
+                "free-cam orientation must not be overwritten by active LookAt (got {actual_fwd:?}, expected {expected_fwd:?})"
+            );
+            assert_eq!(game.rig.fov, 45.0);
+            assert!(
+                game.rig.has_orbit() && game.rig.has_look_at(),
+                "free-cam must leave explore rig behaviours intact for clean restore"
+            );
+        }
+
+        // Release free-camera mode and confirm the exact pre-session pose is restored.
+        app.world_mut()
+            .resource_mut::<paragon_plugin::camera::ModCameraDirector>()
+            .release_for("photo_cam");
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+        app.update();
+        let game = app.world().resource::<GameCamera>();
+        assert_eq!(game.rig.place, saved_eye);
+        assert_eq!(game.rig.orientation, saved_orient);
+        assert_eq!(game.rig.fov, saved_fov);
     }
 }

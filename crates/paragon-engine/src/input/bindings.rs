@@ -207,12 +207,19 @@ pub struct Inputs {
     floats: Vec<(NumberedInput, f32)>,
     /// Each pair-bound input's `AxisPair` this frame.
     pairs: HashMap<NumberedInput, (i32, i32)>,
+    /// Mod-registered custom action names whose chord is currently held this frame.
+    custom_down: HashSet<String>,
 }
 
 impl Inputs {
     /// `IsDown` (0x00892340).
     pub fn is_down(&self, input: NumberedInput) -> bool {
         self.down.contains(&input)
+    }
+
+    /// Whether a registered custom/mod action (e.g. `"PhotoCamForward"`) is currently held down this frame.
+    pub fn is_custom_down(&self, action: &str) -> bool {
+        self.custom_down.contains(action)
     }
 
     /// `Input::IntValue` (0x008924F0): the input's first binding's value as an int; 0 when the groups on bar the input
@@ -462,27 +469,24 @@ pub fn read(
             pointer.physical().map(|p| (p.x, p.y)),
         ),
     };
+    inputs.custom_down = action_keys
+        .held_custom_actions(|word| {
+            matches!(
+                devices.state(word),
+                Some(paragon_core::input::bindings::Answer::Bool(true))
+            )
+        })
+        .into_iter()
+        .collect();
     let modal_active = action_keys.has_active_keymap();
     let frame = registered.bindings.read(&devices, |input| {
         if modal_active
-            && matches!(
+            && !matches!(
                 input,
-                NumberedInput::AccelerateCharacterLateral
-                    | NumberedInput::AccelerateCharacterForward
-                    | NumberedInput::MoveCharacterForward
-                    | NumberedInput::MoveCharacterBackward
-                    | NumberedInput::MoveCharacterLeft
-                    | NumberedInput::MoveCharacterRight
-                    | NumberedInput::MoveCameraLeft
-                    | NumberedInput::MoveCameraRight
-                    | NumberedInput::ControlCameraUp
-                    | NumberedInput::ControlCameraDown
-                    | NumberedInput::ControlCameraLeft
-                    | NumberedInput::ControlCameraRight
-                    | NumberedInput::ControlCameraZoomIn
-                    | NumberedInput::ControlCameraZoomOut
-                    | NumberedInput::ControlCameraIncreasePitch
-                    | NumberedInput::ControlCameraDecreasePitch
+                NumberedInput::CursorPosition
+                    | NumberedInput::GUILeftCursorButton
+                    | NumberedInput::GUIMiddleCursorButton
+                    | NumberedInput::GUIRightCursorButton
             )
         {
             return false;

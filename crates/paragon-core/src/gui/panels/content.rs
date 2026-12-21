@@ -167,14 +167,46 @@ impl Offer {
     }
 }
 
+/// Starting `UniqueId` for entries in the `Paragon Mods` tab so their IDs never collide with `installed` add-ins
+/// (`0..`), letting `StatusList.BatchUpdate` cleanly swap all rows when switching tabs.
+const PARAGON_MOD_UNIQUE_ID_BASE: i32 = 1_000_000;
+
+/// Active tab of `prccontentmanager.gfx` (`Installed Content` vs `Paragon Mods`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentTab {
+    #[default]
+    Installed,
+    ParagonMods,
+}
+
+/// Metadata + runtime status for one discovered Paragon mod shown on the `Paragon Mods` tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagonModEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub link: String,
+    /// `img://` resource key (without `img://` prefix) or empty string when the mod provides no preview image.
+    pub image: String,
+    pub description: String,
+    pub enabled: bool,
+    pub faulted: Option<String>,
+}
+
 /// The content manager's attributes (`ContentManager`, 0x004AE9B0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentManager {
-    /// `PRCInstalledContentList` (+0x88).
+    /// `PRCInstalledContentList` (+0x88) for the `Installed Content` tab.
     pub installed: Vec<InstalledContent>,
+    /// Entries served via `PRCInstalledContentList` while the `Paragon Mods` tab is active.
+    pub paragon_mods: Vec<InstalledContent>,
+    active_tab: ContentTab,
     offers: Vec<(i32, Offer)>,
     /// `PRCContent::s_nextId`: the next content's `UniqueId`, a static the exe starts at 0.
     next_id: i32,
+    /// Separate ID sequence for `paragon_mods` starting at [`PARAGON_MOD_UNIQUE_ID_BASE`].
+    next_paragon_id: i32,
     /// `WalletBalance` (+0x18C) and `PurchasePrice` (+0x19C).
     pub wallet_balance: i32,
     pub purchase_price: i32,
@@ -207,8 +239,11 @@ impl Default for ContentManager {
     fn default() -> Self {
         Self {
             installed: Vec::new(),
+            paragon_mods: Vec::new(),
+            active_tab: ContentTab::Installed,
             offers: Vec::new(),
             next_id: 0,
+            next_paragon_id: PARAGON_MOD_UNIQUE_ID_BASE,
             wallet_balance: WALLET_BALANCE_DEFAULT,
             purchase_price: 0,
             purchase_offer_id: String::new(),
@@ -309,6 +344,99 @@ impl ContentManager {
         id
     }
 
+    fn allocate_paragon_id(&mut self) -> i32 {
+        let id = self.next_paragon_id;
+        self.next_paragon_id += 1;
+        id
+    }
+
+    /// Which tab currently feeds `ContentManager.PRCInstalledContentList`.
+    pub fn active_tab(&self) -> ContentTab {
+        self.active_tab
+    }
+
+    /// Switches between `Installed Content` and `Paragon Mods`, bumping `DirtyStatusCount` when changed.
+    pub fn select_tab(&mut self, tab: ContentTab) {
+        if self.active_tab != tab {
+            self.active_tab = tab;
+            self.dirty_status_count += 1;
+        }
+    }
+
+    fn active_list(&self) -> &[InstalledContent] {
+        match self.active_tab {
+            ContentTab::Installed => &self.installed,
+            ContentTab::ParagonMods => &self.paragon_mods,
+        }
+    }
+
+    /// Syncs the `Paragon Mods` tab rows from the discovered WASM/asset-only mod list.
+    pub fn update_paragon_mods_list(&mut self, entries: &[ParagonModEntry]) {
+        let mut next = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let existing_id = self
+                .paragon_mods
+                .iter()
+                .find(|existing| existing.uid.eq_ignore_ascii_case(&entry.id))
+                .map(|existing| existing.unique_id);
+            let unique_id = existing_id.unwrap_or_else(|| self.allocate_paragon_id());
+            let description = match &entry.faulted {
+                Some(reason) if entry.description.is_empty() => format!("Error: {reason}"),
+                Some(reason) => format!("{}\n\nError: {reason}", entry.description),
+                None => entry.description.clone(),
+            };
+            next.push(InstalledContent {
+                unique_id,
+                dirty_flags: NEW_CONTENT_DIRTY_FLAGS,
+                details_viewed: true,
+                bioware: false,
+                meets_requirements: entry.faulted.is_none(),
+                // Mapped onto `GameVersionLabel_mc` (relabeled "Link:" on the Paragon Mods tab).
+                game_version: entry
+                    .link
+                    .strip_prefix("https://")
+                    .or_else(|| entry.link.strip_prefix("http://"))
+                    .unwrap_or(&entry.link)
+                    .to_owned(),
+                name: entry.name.clone(),
+                uid: entry.id.clone(),
+                kind: 0,
+                status: entry.enabled,
+                had_authentication_failures: false,
+                requires_authorization: false,
+                authorized: true,
+                // Mapped onto `ReleaseDateLabel_mc` (relabeled "Version:" on the Paragon Mods tab).
+                release_date: entry.version.clone(),
+                version: entry.version.clone(),
+                publisher: entry.author.clone(),
+                rating: String::new(),
+                rating_description: String::new(),
+                description,
+                image: entry.image.clone(),
+                update_available: false,
+            });
+        }
+        if next != self.paragon_mods {
+            self.paragon_mods = next;
+            if self.active_tab == ContentTab::ParagonMods {
+                self.dirty_status_count += 1;
+            }
+        }
+    }
+
+    /// Toggles a Paragon mod entry's UI status in place and returns its mod folder ID.
+    pub fn set_paragon_mod_enabled(&mut self, index: usize, enabled: bool) -> Option<String> {
+        let entry = self.paragon_mods.get_mut(index)?;
+        let id = entry.uid.clone();
+        if entry.status != enabled {
+            entry.status = enabled;
+            if self.active_tab == ContentTab::ParagonMods {
+                self.dirty_status_count += 1;
+            }
+        }
+        Some(id)
+    }
+
     /// `PRCContentManager.AddInEnable` / `AddInDisable`: toggles an installed add-in's enabled status and bumps
     /// `DirtyStatusCount` so `prccontentmanager.gfx`'s `StatusList` refreshes.
     pub fn set_add_in_enabled(&mut self, index: usize, enabled: bool) -> bool {
@@ -324,6 +452,9 @@ impl ContentManager {
 
     /// `PRCGUIShared.SetAddInSeen`: marks an installed add-in's details as viewed.
     pub fn set_add_in_seen(&mut self, index: usize) -> bool {
+        if self.active_tab == ContentTab::ParagonMods {
+            return index < self.paragon_mods.len();
+        }
         let Some(entry) = self.installed.get_mut(index) else {
             return false;
         };
@@ -339,7 +470,14 @@ impl ContentManager {
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         use super::openers::{flag, index};
         match rest {
-            ["PRCInstalledContentList", n, member] => self.installed.get(index(n)?)?.get(member),
+            ["PRCInstalledContentList", n, member] => self.active_list().get(index(n)?)?.get(member),
+            ["ActiveTab"] => Some(
+                match self.active_tab {
+                    ContentTab::Installed => "Installed",
+                    ContentTab::ParagonMods => "ParagonMods",
+                }
+                .to_owned(),
+            ),
             ["PRCOffersList", n, member] => {
                 let (id, offer) = self.offers.get(index(n)?)?;
                 offer.get(*id, member)
@@ -365,7 +503,7 @@ impl ContentManager {
     /// How many members a list below `ContentManager` has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> Option<usize> {
         match path.strip_prefix("ContentManager.")? {
-            "PRCInstalledContentList" => Some(self.installed.len()),
+            "PRCInstalledContentList" => Some(self.active_list().len()),
             "PRCOffersList" => Some(self.offers.len()),
             "PRCDownloadingContentList" => Some(0),
             _ => None,
@@ -501,5 +639,72 @@ mod tests {
         assert_eq!(cm.dirty_status_count, 3);
         assert!(!cm.set_add_in_enabled(9, true));
         assert!(!cm.set_add_in_seen(9));
+    }
+
+    #[test]
+    fn paragon_mods_tab_switches_active_list_with_disjoint_unique_ids() {
+        let mut cm = ContentManager::default();
+        cm.update_installed_content_list(&[record("DAO_PRC_CP_1", "The Stone Prisoner")]);
+        cm.update_paragon_mods_list(&[ParagonModEntry {
+            id: "photocam".into(),
+            name: "Photo Cam".into(),
+            version: "0.1.0".into(),
+            author: "Whocares66-Dev".into(),
+            link: "https://example.com/photocam".into(),
+            image: "paragon_mod_photocam".into(),
+            description: "Free-fly camera.".into(),
+            enabled: true,
+            faulted: None,
+        }]);
+
+        // Default tab is Installed Content; installed list is untouched.
+        assert_eq!(cm.active_tab(), ContentTab::Installed);
+        assert_eq!(cm.get(&["ActiveTab"]).as_deref(), Some("Installed"));
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "Name"]).as_deref(),
+            Some("The Stone Prisoner")
+        );
+        let dlc_uid: i32 = cm
+            .get(&["PRCInstalledContentList", "0", "UniqueId"])
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        // Switching to Paragon Mods bumps DirtyStatusCount and serves mod rows with disjoint UniqueIds.
+        let dirty_before = cm.dirty_status_count;
+        cm.select_tab(ContentTab::ParagonMods);
+        assert_eq!(cm.dirty_status_count, dirty_before + 1);
+        assert_eq!(cm.get(&["ActiveTab"]).as_deref(), Some("ParagonMods"));
+        assert_eq!(cm.count("ContentManager.PRCInstalledContentList"), Some(1));
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "Name"]).as_deref(),
+            Some("Photo Cam")
+        );
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "ReleaseDate"]).as_deref(),
+            Some("0.1.0")
+        );
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "GameVersion"]).as_deref(),
+            Some("example.com/photocam")
+        );
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "BioWareContent"]).as_deref(),
+            Some("0")
+        );
+        let mod_uid: i32 = cm
+            .get(&["PRCInstalledContentList", "0", "UniqueId"])
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(dlc_uid, mod_uid);
+
+        // Toggling a Paragon mod updates only paragon_mods, leaving installed intact.
+        assert_eq!(cm.set_paragon_mod_enabled(0, false).as_deref(), Some("photocam"));
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "Status"]).as_deref(),
+            Some("0")
+        );
+        assert!(cm.installed[0].status);
     }
 }

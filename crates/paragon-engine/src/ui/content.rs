@@ -15,11 +15,21 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{GameDir, Install};
 use bevy::prelude::*;
+use paragon_core::gui::panels::content::{ContentTab, ParagonModEntry};
 use paragon_core::gui::tree::{ModuleInfo, Tree};
+use paragon_plugin::gui::ModScaleform;
+use paragon_wasm::{WasmModManager, WasmModStatus};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Add-in `Type` value for standalone campaigns (`AddInRecord::addInType == 2`).
 const CAMPAIGN_ADD_IN_TYPE: i32 = 2;
+
+/// Provider ID registered on [`ModScaleform`] for serving discovered mods' `modinfo.json` preview images.
+const MOD_PREVIEW_IMAGE_PROVIDER_ID: &str = "paragon_mod_preview_icons";
+/// Prefix for `img://` resource names mapped to discovered mods' preview images.
+const MOD_PREVIEW_IMAGE_PREFIX: &str = "paragon_mod_";
 
 /// Rebuilds `tree.module_infos` (`Client.ModuleInfoList`), matching `CClientExoApp::RefreshModuleInfoList` (`0x005DCD00`):
 /// 1. Non-`"single player"` module folders under `<game>/modules/` and `<profile>/modules/`.
@@ -43,13 +53,146 @@ pub(crate) fn refresh_module_info_list(tree: &mut Tree, game: &Path, profile: Op
     tree.module_infos = list;
 }
 
-/// Refresh the journal’s installed and available content from the profile at startup.
+fn decode_mod_preview_image(mod_root: &Path, rel_path: &str) -> Option<paragon_assets::atlas::Image> {
+    let resolved = paragon_wasm::resolve_sandboxed_mod_file(mod_root, rel_path).ok()?;
+    let bytes = std::fs::read(&resolved).ok()?;
+    if resolved
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dds"))
+    {
+        return paragon_formats::dds::decode(&bytes, 0);
+    }
+    let decoded = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = decoded.dimensions();
+    Some(paragon_assets::atlas::Image {
+        width,
+        height,
+        rgba: decoded.into_raw(),
+    })
+}
+
+/// Syncs discovered Paragon mods (and their optional preview images) into `tree.content.paragon_mods`.
+pub(crate) fn sync_paragon_mods(tree: &SharedTree, wasm: Option<&WasmModManager>, scaleform: Option<&ModScaleform>) {
+    let mods = wasm.map_or_default(WasmModManager::mods_info);
+    let mut icons: HashMap<String, paragon_assets::atlas::Image> = HashMap::new();
+    let mut entries = Vec::with_capacity(mods.len());
+
+    for info in mods {
+        let id_lower = info.manifest.id.to_ascii_lowercase();
+        let image_key = if let Some(ref rel_path) = info.manifest.image {
+            if let Some(img) = decode_mod_preview_image(&info.root, rel_path) {
+                let key = format!("{MOD_PREVIEW_IMAGE_PREFIX}{id_lower}");
+                icons.insert(key.clone(), img);
+                key
+            } else {
+                warn!(
+                    "content manager: failed to load preview image {rel_path:?} for mod {:?}",
+                    info.manifest.id
+                );
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let (enabled, faulted) = match info.status {
+            WasmModStatus::Active | WasmModStatus::AssetOnly => (true, None),
+            WasmModStatus::Disabled => (false, None),
+            WasmModStatus::Faulted(reason) => (false, Some(reason)),
+        };
+
+        entries.push(ParagonModEntry {
+            id: info.manifest.id,
+            name: info.manifest.name,
+            version: info.manifest.version,
+            author: info.manifest.author,
+            link: info.manifest.link,
+            image: image_key,
+            description: info.manifest.description,
+            enabled,
+            faulted,
+        });
+    }
+
+    if let Some(sf) = scaleform {
+        let icons = Arc::new(icons);
+        sf.add_image_provider(
+            MOD_PREVIEW_IMAGE_PROVIDER_ID,
+            0,
+            Arc::new(move |name| {
+                let lower = name.trim().to_ascii_lowercase();
+                let base = lower.split('?').next().unwrap_or(&lower);
+                let stem = base.strip_suffix(".dds").unwrap_or(base);
+                icons.get(stem).cloned()
+            }),
+        );
+    }
+
+    tree.lock().content.update_paragon_mods_list(&entries);
+}
+
+/// Syncs discovered Paragon mods from Bevy resources into `SharedTree` + `ModScaleform`.
+pub(crate) fn sync_paragon_mods_in_world(world: &World) {
+    let Some(tree) = world.get_resource::<SharedTree>() else {
+        return;
+    };
+    sync_paragon_mods(
+        tree,
+        world.get_resource::<WasmModManager>(),
+        world.get_resource::<ModScaleform>(),
+    );
+}
+
+/// Non-exclusive check scheduled in `First` (outside `Update` so `Schedules` contains `Update` when
+/// adding/removing WASM systems): runs [`apply_pending_mod_toggles`] only when the player toggles
+/// a mod checkbox in the Downloadable Content -> `Paragon Mods` tab (zero `&mut World` barrier during gameplay).
+pub(crate) fn flush_pending_mod_toggles(tree: Option<Res<SharedTree>>, mut commands: Commands) {
+    if tree.is_some_and(|t| !t.lock().pending_mod_toggles.is_empty()) {
+        commands.run_system_cached(apply_pending_mod_toggles);
+    }
+}
+
+fn apply_pending_mod_toggles(world: &mut World) {
+    let toggles: Vec<(String, bool)> = {
+        let Some(tree) = world.get_resource::<SharedTree>() else {
+            return;
+        };
+        std::mem::take(&mut tree.lock().pending_mod_toggles)
+    };
+    if toggles.is_empty() {
+        return;
+    }
+
+    for (mod_id, enabled) in toggles {
+        match paragon_wasm::set_discovered_mod_enabled(world, &mod_id, enabled) {
+            Ok(status) => info!("content manager: set Paragon mod {mod_id:?} enabled={enabled} -> {status:?}"),
+            Err(err) => warn!("content manager: failed to set Paragon mod {mod_id:?} enabled={enabled}: {err}"),
+        }
+    }
+
+    if let Some(mut opt_state) = world.get_resource_mut::<crate::mods::native_options::NativeOptionsHostState>() {
+        opt_state.invalidate_external_mods();
+    }
+    if world.contains_resource::<Install>() {
+        crate::world::level::clear_install_caches(world);
+    }
+    if let Some(sf) = world.get_resource::<ModScaleform>() {
+        sf.bump_patch_generation();
+    }
+    sync_paragon_mods_in_world(world);
+}
+
+/// Refresh the journal’s installed and available content (plus discovered Paragon mods) at startup.
 pub(crate) fn start(
     tree: Res<SharedTree>,
     install: Option<Res<Install>>,
     game: Option<Res<GameDir>>,
     talks: Option<Res<Talks>>,
+    wasm: Option<Res<WasmModManager>>,
+    scaleform: Option<Res<ModScaleform>>,
 ) {
+    sync_paragon_mods(&tree, wasm.as_deref(), scaleform.as_deref());
     let (Some(install), Some(game), Some(talks)) = (install, game, talks) else {
         return;
     };
@@ -68,7 +211,8 @@ pub(crate) fn start(
     refresh_module_info_list(&mut tree, &game.0, profile.as_deref(), &locale);
 }
 
-/// Messages sent by `prccontentmanager.gfx` for installed add-ins (`AddInEnable`, `AddInDisable`, `SetAddInSeen`).
+/// Messages sent by `prccontentmanager.gfx` for installed add-ins and Paragon mods
+/// (`SelectTab`, `AddInEnable`, `AddInDisable`, `SetAddInSeen`).
 pub(crate) fn message(message: &str, tree: &SharedTree, game: Option<&Path>) -> bool {
     let profile = paragon_assets::profile_folder();
     message_with_profile(message, tree, game, profile.as_deref())
@@ -84,11 +228,24 @@ pub(crate) fn message_with_profile(
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let index = || args.split_whitespace().next().and_then(|s| s.parse::<usize>().ok());
     match name {
+        "PRCContentManager.SelectTab" => {
+            let tab = if args.trim().eq_ignore_ascii_case("ParagonMods") {
+                ContentTab::ParagonMods
+            } else {
+                ContentTab::Installed
+            };
+            tree.lock().content.select_tab(tab);
+            true
+        }
         "PRCContentManager.AddInEnable" | "PRCContentManager.AddInDisable" => {
             let enabled = name == "PRCContentManager.AddInEnable";
             if let Some(i) = index() {
                 let mut t = tree.lock();
-                if t.content.set_add_in_enabled(i, enabled) {
+                if t.content.active_tab() == ContentTab::ParagonMods {
+                    if let Some(mod_id) = t.content.set_paragon_mod_enabled(i, enabled) {
+                        t.pending_mod_toggles.push((mod_id, enabled));
+                    }
+                } else if t.content.set_add_in_enabled(i, enabled) {
                     // The entry's authorization is the record's, set at the load whatever its `enabled` was
                     // (`AddParsedEntry` 0x005FA590): enabling changes the status alone, and the module list made after
                     // it (`ApplyChanges` 0x005F4610 ends in `RefreshModuleInfoList`) lists a campaign turned back on.
@@ -304,5 +461,165 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paragon_mods_tab_select_and_toggle_queues_pending_without_touching_addins() {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.content.update_paragon_mods_list(&[ParagonModEntry {
+                id: "photocam".into(),
+                name: "Photo Cam".into(),
+                version: "0.1.0".into(),
+                author: "Whocares66-Dev".into(),
+                link: "https://example.com".into(),
+                image: String::new(),
+                description: "Photo mode.".into(),
+                enabled: true,
+                faulted: None,
+            }]);
+        }
+
+        assert!(message_with_profile(
+            "PRCContentManager.SelectTab ParagonMods",
+            &tree,
+            None,
+            None
+        ));
+        assert_eq!(tree.lock().content.active_tab(), ContentTab::ParagonMods);
+
+        assert!(message_with_profile(
+            "PRCContentManager.AddInDisable 0",
+            &tree,
+            None,
+            None
+        ));
+        {
+            let t = tree.lock();
+            assert!(!t.add_ins_dirty);
+            assert!(!t.content.paragon_mods[0].status);
+            assert_eq!(t.pending_mod_toggles, vec![("photocam".to_owned(), false)]);
+        }
+
+        assert!(message_with_profile(
+            "PRCContentManager.SelectTab Installed",
+            &tree,
+            None,
+            None
+        ));
+        assert_eq!(tree.lock().content.active_tab(), ContentTab::Installed);
+    }
+
+    #[test]
+    fn toggling_paragon_mod_off_and_on_in_first_keeps_update_systems_running() {
+        use paragon_core::gui::GameMode;
+        use paragon_plugin::camera::ModCameraDirector;
+        use paragon_plugin::gui::ModScaleform;
+        use paragon_plugin::hooks::ModKeyActionFired;
+        use paragon_wasm::{WasmModConfig, WasmModsPlugin, load_discovered_mods};
+        use std::path::PathBuf;
+
+        let mods_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+        if !mods_dir.join("photocam/photo_cam.wasm").is_file() {
+            return;
+        }
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::state::app::StatesPlugin,
+            crate::frame::FrameOrderPlugin,
+            WasmModsPlugin::with_config(WasmModConfig {
+                search_dirs: vec![mods_dir],
+                state_file: None,
+                fuel_per_call: paragon_wasm::DEFAULT_CALL_FUEL,
+            }),
+        ))
+        .insert_state(GameMode::Explore)
+        .init_resource::<SharedTree>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .init_resource::<paragon_plugin::gui::PointerOverGui>()
+        .init_resource::<Time<Real>>()
+        .add_message::<bevy::input::mouse::MouseWheel>()
+        .add_systems(First, flush_pending_mod_toggles);
+
+        paragon_core::world::World::install(app.world_mut());
+        let mut cam = crate::camera::GameCamera::default();
+        cam.mark_placed_for_test();
+        cam.rig.fov = 55.0;
+        app.insert_resource(cam)
+            .insert_resource(crate::ui::loadscreen::LoadScreen::default())
+            .register_type::<crate::camera::GameCamera>()
+            .register_type::<crate::ui::loadscreen::Kind>()
+            .register_type::<crate::ui::loadscreen::LoadScreen>();
+
+        assert!(load_discovered_mods(app.world_mut()) >= 1);
+        app.update();
+
+        // First verify PhotoCam_Toggle works right after initial load.
+        app.world()
+            .resource::<ModScaleform>()
+            .handle_external("navbar", "PhotoCam_Toggle", &[]);
+        app.update();
+        assert!(
+            app.world().resource::<ModCameraDirector>().is_free_view(),
+            "clicking navbar icon after initial load must run drive_photo_cam in Update"
+        );
+        app.world()
+            .resource::<ModScaleform>()
+            .handle_external("navbar", "PhotoCam_Toggle", &[]);
+        app.update();
+        assert!(
+            app.world().resource::<ModCameraDirector>().target().is_none(),
+            "clicking navbar icon a second time must exit photo cam"
+        );
+
+        // Disable photocam via pending_mod_toggles (as Paragon Mods tab does) and step a full frame.
+        app.world()
+            .resource::<SharedTree>()
+            .lock()
+            .pending_mod_toggles
+            .push(("photocam".to_owned(), false));
+        app.update();
+        assert_eq!(
+            app.world().resource::<WasmModManager>().status_of("photocam"),
+            Some(WasmModStatus::Disabled)
+        );
+
+        // Re-enable photocam via pending_mod_toggles and step a full frame.
+        app.world()
+            .resource::<SharedTree>()
+            .lock()
+            .pending_mod_toggles
+            .push(("photocam".to_owned(), true));
+        app.update();
+        assert_eq!(
+            app.world().resource::<WasmModManager>().status_of("photocam"),
+            Some(WasmModStatus::Active)
+        );
+
+        // Trigger PhotoCam_Toggle (navbar icon) AND verify `drive_photo_cam` runs in Update and takes the camera!
+        app.world()
+            .resource::<ModScaleform>()
+            .handle_external("navbar", "PhotoCam_Toggle", &[]);
+        app.update();
+        assert!(
+            app.world().resource::<ModCameraDirector>().is_free_view(),
+            "clicking navbar icon after re-enabling photocam must run drive_photo_cam in Update"
+        );
+
+        // Trigger F8 (ModKeyActionFired) to exit and verify `drive_photo_cam` handles F8 too.
+        app.world_mut()
+            .resource_mut::<bevy::ecs::message::Messages<ModKeyActionFired>>()
+            .write(ModKeyActionFired {
+                action: "PhotoCamToggle".to_owned(),
+            });
+        app.update();
+        assert!(
+            app.world().resource::<ModCameraDirector>().target().is_none(),
+            "pressing F8 after re-enabling photocam must toggle it back off"
+        );
     }
 }

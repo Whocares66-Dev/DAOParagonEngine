@@ -58,10 +58,11 @@ pub const PARTY_GROUP: i32 = 0;
 /// The party's membership as `CCParty` holds it: the active party (+0x234) and the pool (+0x244), each an ordered list
 /// of ids, the follower records by id (+0x2A8), and the non-party followers (+0x260). Only this module's steps write
 /// them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_reflect::Reflect)]
 pub struct Membership {
     active: Vec<u32>,
     pool: Vec<u32>,
+    #[reflect(ignore)]
     records: std::collections::BTreeMap<u32, FollowerInfo>,
     non_party: Vec<u32>,
 }

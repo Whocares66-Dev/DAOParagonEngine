@@ -102,8 +102,8 @@ pub mod prelude {
         PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture, on_save_restore,
     };
     pub use crate::manifest::{
-        DiscoveredMod, ManifestDiscovery, ManifestError, ModManifest, discover_mod_manifests,
-        discover_mod_manifests_with_errors,
+        DiscoveredMod, MOD_MANIFEST_FILENAME, ManifestDiscovery, ManifestError, ModManifest, discover_mod_manifests,
+        discover_mod_manifests_with_errors, sort_discovered_mods,
     };
     pub use crate::options::{
         KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsRegistry,
@@ -202,6 +202,20 @@ impl ModRegistry {
 
     pub fn get(&self, id: &str) -> Option<&ModMetadata> {
         self.mods.iter().find(|metadata| metadata.id == id)
+    }
+
+    /// Registers or replaces metadata for a dynamically loaded external mod (such as a WASM or asset-only mod).
+    pub fn register_external(&mut self, metadata: ModMetadata) {
+        if let Some(existing) = self.mods.iter_mut().find(|m| m.id == metadata.id) {
+            *existing = metadata;
+        } else {
+            self.mods.push(metadata);
+        }
+    }
+
+    /// Removes metadata for a dynamically unloaded mod.
+    pub fn unregister(&mut self, id: &str) {
+        self.mods.retain(|m| m.id != id);
     }
 
     fn resolve(&self, batch: &[ModMetadata]) -> Result<Vec<usize>, ModError> {

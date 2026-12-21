@@ -9,6 +9,7 @@ use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::Placement;
 use crate::world::state::record;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// Where an object is (`CCObject`'s area id +0x254, position, orientation vector +0x130, placement quaternion +0x140,
 /// manual placement byte +0x420 and interaction radius +0x3CC), a component of the object's entity beside its
@@ -17,7 +18,8 @@ use crate::world::state::record;
 ///
 /// The rules reach it by the object's id ([`World::place`], [`World::place_mut`]); a host through `Query<&Place>` on
 /// the object's entity, which a drawing's `Draws` names. A write marks this component changed, not the object.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Place {
     /// The area it is in; the module's own id for an area, none for the module.
     pub area: u32,

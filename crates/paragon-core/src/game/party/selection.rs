@@ -35,7 +35,7 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The selection and the controlled creature, and what the host is to be told of their changes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, bevy_reflect::Reflect)]
 pub struct Selection {
     /// The selected creatures in the order selected (+0x184).
     ids: Vec<u32>,
@@ -45,6 +45,7 @@ pub struct Selection {
     /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host
     /// takes them: `SetSelection`'s for the creature it selected (after 0x00636B05) and `RefreshPoolMemberState`'s for
     /// a pool member that is the controlled one (0x006BBDCB).
+    #[reflect(ignore)]
     input_group_refreshes: Vec<u32>,
 }
 

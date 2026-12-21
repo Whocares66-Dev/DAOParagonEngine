@@ -144,13 +144,18 @@ impl ActionKeys {
         &self.active_keymaps
     }
 
-    /// Returns all custom action names that are currently held down (global actions or active modal keymaps).
+    /// Returns all custom action names that are currently held down.
+    ///
+    /// When any modal keymap is active, only actions belonging to an active modal keymap are reported.
     pub fn held_custom_actions(&self, is_word_down: impl Fn(InputWord) -> bool) -> Vec<String> {
+        let modal_active = self.has_active_keymap();
         let mut held = Vec::new();
         for c in &self.custom {
-            if let Some(km) = &c.spec.keymap
-                && !self.active_keymaps.contains(km)
-            {
+            let allowed = match &c.spec.keymap {
+                Some(km) => self.active_keymaps.contains(km),
+                None => !modal_active,
+            };
+            if !allowed {
                 continue;
             }
             if c.keys.iter().any(|&w| !w.is_none() && is_word_down(w)) {

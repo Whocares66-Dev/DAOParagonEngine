@@ -1,0 +1,1155 @@
+//! Ergonomic Rust guest SDK for writing sandboxed WebAssembly mods for Paragon.
+//!
+//! Implement [`ParagonWasmMod`] on your mod state struct and invoke [`export_paragon_mod!`] to
+//! export the Component Model entry points. Compile with:
+//!
+//! ```sh
+//! cargo build --target wasm32-wasip2 --release
+//! ```
+
+pub mod engine;
+mod remote_args;
+pub mod types;
+#[cfg(target_arch = "wasm32")]
+pub mod wit_bridge;
+
+pub use serde;
+pub use serde_json;
+pub use types::*;
+
+/// Trait implemented by every Rust WASM mod for Paragon.
+pub trait ParagonWasmMod: Default + 'static {
+    /// Called once when Paragon loads (or reloads) this mod. Register ECS systems, options,
+    /// Scaleform movies, and ExternalInterface prefixes here.
+    fn init(&mut self);
+
+    /// Called by Paragon's Bevy `ModStage` scheduler for each system registered via [`schedule::register_system`].
+    fn run_system(&mut self, name: &str);
+
+    /// Called synchronously when a Scaleform movie invokes `ExternalInterface.call` matching a
+    /// prefix registered with [`scaleform::register_external_prefix`].
+    fn on_external_call(&mut self, _movie: &str, _call_name: &str, _args: &[ScaleformValue]) -> Option<ScaleformValue> {
+        None
+    }
+
+    /// Called synchronously when a Scaleform movie invokes `fscommand` matching a prefix
+    /// registered with [`scaleform::register_fscommand_prefix`].
+    fn on_fscommand(&mut self, _movie: &str, _command: &str, _args: &str) -> Option<ScaleformValue> {
+        None
+    }
+
+    /// Called synchronously on the main thread when a remote/MCP client invokes a tool
+    /// registered via [`remote::register_tool`].
+    fn on_remote_tool(&mut self, name: &str, _args_json: &str) -> Result<String, String> {
+        Err(format!("unknown remote tool {name:?}"))
+    }
+}
+
+/// Exports a [`ParagonWasmMod`] implementation as a WebAssembly Component Model guest.
+/// Expands to a no-op on non-`wasm32` targets so mod crates can run native unit tests with `cargo test`.
+#[macro_export]
+macro_rules! export_paragon_mod {
+    ($mod_ty:ident) => {
+        #[cfg(target_arch = "wasm32")]
+        mod __paragon_wasm_export {
+            use std::cell::RefCell;
+            use super::$mod_ty;
+            use $crate::ParagonWasmMod;
+            use $crate::wit_bridge::{
+                WitGuest, scaleform_value_from_wit, scaleform_value_to_wit, wit_types,
+            };
+
+            std::thread_local! {
+                static INSTANCE: RefCell<$mod_ty> = RefCell::new(<$mod_ty as Default>::default());
+            }
+
+            struct GuestComponent;
+
+            impl WitGuest for GuestComponent {
+                fn init() {
+                    INSTANCE.with(|cell| {
+                        let mut guard = cell.borrow_mut();
+                        *guard = <$mod_ty as Default>::default();
+                        guard.init();
+                    });
+                }
+
+                fn run_system(name: String) {
+                    INSTANCE.with(|cell| cell.borrow_mut().run_system(&name));
+                }
+
+                fn on_external_call(
+                    movie: String,
+                    call_name: String,
+                    args: Vec<wit_types::ScaleformValue>,
+                ) -> Option<wit_types::ScaleformValue> {
+                    let converted: Vec<$crate::ScaleformValue> =
+                        args.into_iter().map(scaleform_value_from_wit).collect();
+                    INSTANCE.with(|cell| {
+                        cell.borrow_mut()
+                            .on_external_call(&movie, &call_name, &converted)
+                            .map(scaleform_value_to_wit)
+                    })
+                }
+
+                fn on_fscommand(
+                    movie: String,
+                    command: String,
+                    args: String,
+                ) -> Option<wit_types::ScaleformValue> {
+                    INSTANCE.with(|cell| {
+                        cell.borrow_mut()
+                            .on_fscommand(&movie, &command, &args)
+                            .map(scaleform_value_to_wit)
+                    })
+                }
+
+                fn on_remote_tool(name: String, args_json: String) -> Result<String, String> {
+                    INSTANCE.with(|cell| cell.borrow_mut().on_remote_tool(&name, &args_json))
+                }
+            }
+
+            $crate::wit_bridge::export_wit_guest!(GuestComponent with_types_in $crate::wit_bridge);
+        }
+    };
+}
+
+/// Structured host logging.
+pub mod log {
+    use crate::types::LogLevel;
+
+    pub fn emit(level: LogLevel, message: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_log::log(crate::wit_bridge::log_level_to_wit(level), message);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (level, message);
+    }
+
+    pub fn trace(message: &str) {
+        emit(LogLevel::Trace, message);
+    }
+    pub fn debug(message: &str) {
+        emit(LogLevel::Debug, message);
+    }
+    pub fn info(message: &str) {
+        emit(LogLevel::Info, message);
+    }
+    pub fn warn(message: &str) {
+        emit(LogLevel::Warn, message);
+    }
+    pub fn error(message: &str) {
+        emit(LogLevel::Error, message);
+    }
+}
+
+/// System registration onto Paragon's Bevy `ModStage` schedule.
+pub mod schedule {
+    use crate::types::SystemSpec;
+
+    pub fn register_system(spec: SystemSpec) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_schedule::register_system(&crate::wit_bridge::wit_types::SystemSpec {
+            name: spec.name,
+            stage: crate::wit_bridge::stage_to_wit(spec.stage),
+            condition: crate::wit_bridge::condition_to_wit(spec.condition),
+            read_resources: spec.read_resources,
+            write_resources: spec.write_resources,
+            read_components: spec.read_components,
+            write_components: spec.write_components,
+            capabilities: crate::wit_bridge::capabilities_to_wit(spec.capabilities),
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = spec;
+    }
+}
+
+/// Reflection-driven Bevy ECS world access, dynamic mod components/resources, input polling, and 2DA tables.
+pub mod ecs {
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+
+    pub fn list_types() -> Vec<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::list_types()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn describe_type(type_path: &str) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::describe_type(type_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = type_path;
+            None
+        }
+    }
+
+    pub fn entity_from_object(object_id: u32) -> Option<u64> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::entity_from_object(object_id)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = object_id;
+            None
+        }
+    }
+
+    pub fn get_creature_property(object_id: u32, property_id: i32) -> Option<f32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::get_creature_property(object_id, property_id)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (object_id, property_id);
+            None
+        }
+    }
+
+    pub fn spawn_entity() -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::spawn_entity()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        0
+    }
+
+    pub fn despawn_entity(entity_id: u64) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::despawn_entity(entity_id)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = entity_id;
+            false
+        }
+    }
+
+    pub fn query(with_types: &[&str], without_types: &[&str]) -> Vec<u64> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let with_vec: Vec<String> = with_types.iter().map(|&s| s.to_owned()).collect();
+            let without_vec: Vec<String> = without_types.iter().map(|&s| s.to_owned()).collect();
+            crate::wit_bridge::host_ecs::query(&with_vec, &without_vec)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (with_types, without_types);
+            Vec::new()
+        }
+    }
+
+    pub fn get_component_json(entity_id: u64, type_path: &str) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::get_component(entity_id, type_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (entity_id, type_path);
+            None
+        }
+    }
+
+    pub fn get_component<T: DeserializeOwned>(entity_id: u64, type_path: &str) -> Option<T> {
+        let json = get_component_json(entity_id, type_path)?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Reads a typed reflected engine component ([`crate::engine::EcsComponent`]) from `entity_id`.
+    pub fn component<T: crate::engine::EcsComponent>(entity_id: u64) -> Option<T> {
+        get_component(entity_id, T::TYPE_PATH)
+    }
+
+    /// Resolves `object_id` and reads a typed reflected engine component from its entity in one call.
+    pub fn object_component<T: crate::engine::EcsComponent>(object_id: u32) -> Option<T> {
+        let entity = entity_from_object(object_id)?;
+        component(entity)
+    }
+
+    pub fn set_component_json(entity_id: u64, type_path: &str, json: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::set_component(entity_id, type_path, json)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (entity_id, type_path, json);
+            Ok(())
+        }
+    }
+
+    pub fn set_component<T: Serialize>(entity_id: u64, type_path: &str, value: &T) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        set_component_json(entity_id, type_path, &json)
+    }
+
+    pub fn patch_component_json(entity_id: u64, type_path: &str, field_path: &str, json: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::patch_component(entity_id, type_path, field_path, json)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (entity_id, type_path, field_path, json);
+            Ok(())
+        }
+    }
+
+    pub fn patch_component<T: Serialize>(
+        entity_id: u64,
+        type_path: &str,
+        field_path: &str,
+        value: &T,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        patch_component_json(entity_id, type_path, field_path, &json)
+    }
+
+    pub fn remove_component(entity_id: u64, type_path: &str) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::remove_component(entity_id, type_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (entity_id, type_path);
+            false
+        }
+    }
+
+    pub fn get_resource_json(type_path: &str) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::get_resource(type_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = type_path;
+            None
+        }
+    }
+
+    pub fn get_resource<T: DeserializeOwned>(type_path: &str) -> Option<T> {
+        let json = get_resource_json(type_path)?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Reads a typed reflected engine resource ([`crate::engine::EcsResource`]).
+    pub fn resource<T: crate::engine::EcsResource>() -> Option<T> {
+        get_resource(T::TYPE_PATH)
+    }
+
+    pub fn set_resource_json(type_path: &str, json: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::set_resource(type_path, json)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (type_path, json);
+            Ok(())
+        }
+    }
+
+    pub fn set_resource<T: Serialize>(type_path: &str, value: &T) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        set_resource_json(type_path, &json)
+    }
+
+    pub fn patch_resource_json(type_path: &str, field_path: &str, json: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::patch_resource(type_path, field_path, json)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (type_path, field_path, json);
+            Ok(())
+        }
+    }
+
+    pub fn patch_resource<T: Serialize>(type_path: &str, field_path: &str, value: &T) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        patch_resource_json(type_path, field_path, &json)
+    }
+
+    pub fn remove_resource(type_path: &str) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::remove_resource(type_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = type_path;
+            false
+        }
+    }
+
+    pub fn is_key_down(key_name: &str) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::is_key_down(key_name)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key_name;
+            false
+        }
+    }
+
+    pub fn is_action_down(action: &str) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::is_action_down(action)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = action;
+            false
+        }
+    }
+
+    pub fn m2da_int(table_id: i32, column: &str, row: i32, fallback_table: &str) -> Option<i32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::m2da_int(table_id, column, row, fallback_table)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (table_id, column, row, fallback_table);
+            None
+        }
+    }
+
+    pub fn m2da_float(table_id: i32, column: &str, row: i32, fallback_table: &str) -> Option<f32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::m2da_float(table_id, column, row, fallback_table)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (table_id, column, row, fallback_table);
+            None
+        }
+    }
+
+    pub fn m2da_string(table_id: i32, column: &str, row: i32, fallback_table: &str) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::m2da_string(table_id, column, row, fallback_table)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (table_id, column, row, fallback_table);
+            None
+        }
+    }
+
+    pub fn talk_string(strref: u32) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::talk_string(strref)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = strref;
+            None
+        }
+    }
+}
+
+/// Composable prioritized camera director (`ModCameraDirector`).
+pub mod camera {
+    use crate::types::{FreeCameraPose, Vec3};
+
+    pub fn set_free_view(priority: i32, pose: FreeCameraPose) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_camera::set_free_view(
+            priority,
+            crate::wit_bridge::wit_types::FreeCameraPose {
+                eye: crate::wit_bridge::vec3_to_wit(pose.eye),
+                heading: pose.heading,
+                pitch: pose.pitch,
+                fov_degrees: pose.fov_degrees,
+                hold_cursor: pose.hold_cursor,
+            },
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (priority, pose);
+    }
+
+    pub fn focus_creature(priority: i32, creature_id: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_camera::focus_creature(priority, creature_id);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (priority, creature_id);
+    }
+
+    pub fn pan_to(priority: i32, position: Vec3) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_camera::pan_to(priority, crate::wit_bridge::vec3_to_wit(position));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (priority, position);
+    }
+
+    pub fn release() {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_camera::release();
+    }
+}
+
+/// Composable HUD, pause-key interception, and speed overrides.
+pub mod hud {
+    pub fn set_hide_hud(hide: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hud::set_hide_hud(hide);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = hide;
+    }
+
+    pub fn set_suppress_pause_indicator(suppress: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hud::set_suppress_pause_indicator(suppress);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = suppress;
+    }
+
+    pub fn set_pause_intercept(intercept: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hud::set_pause_intercept(intercept);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = intercept;
+    }
+
+    pub fn set_speed_override(priority: i32, multiplier: Option<f32>) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hud::set_speed_override(priority, multiplier);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (priority, multiplier);
+    }
+}
+
+/// Buffered engine actions (`ModActions`) and screenshot capture.
+pub mod actions {
+    use crate::types::Vec3;
+
+    pub fn set_paused(paused: bool, by_player: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::set_paused(paused, by_player);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (paused, by_player);
+    }
+
+    pub fn take_screenshot(hide_mod_ui: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::take_screenshot(hide_mod_ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = hide_mod_ui;
+    }
+
+    pub fn clear_commands(creature: u32, hard: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::clear_commands(creature, hard);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, hard);
+    }
+
+    pub fn select_controlled(creature: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::select_controlled(creature);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = creature;
+    }
+
+    pub fn poke_ai(creature: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::poke_ai(creature);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = creature;
+    }
+
+    pub fn queue_attack(attacker: u32, target: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::queue_attack(attacker, target);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (attacker, target);
+    }
+
+    pub fn queue_use_ability(
+        caster: u32,
+        ability: i32,
+        target: Option<u32>,
+        position: Option<Vec3>,
+        conjure_secs: f32,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::queue_use_ability(
+            caster,
+            ability,
+            target,
+            position.map(crate::wit_bridge::vec3_to_wit),
+            conjure_secs,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (caster, ability, target, position, conjure_secs);
+    }
+
+    pub fn queue_move_to_object(creature: u32, target: u32, within_meters: f32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::queue_move_to_object(creature, target, within_meters);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, target, within_meters);
+    }
+
+    pub fn display_floaty(target: u32, text: &str, color_rgb: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::display_floaty(target, text, color_rgb);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (target, text, color_rgb);
+    }
+
+    pub fn signal_module_event(event_id: i32, object_id: Option<u32>, int0: i32, int1: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::signal_module_event(event_id, object_id, int0, int1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (event_id, object_id, int0, int1);
+    }
+
+    pub fn set_cooldown(creature: u32, ability: i32, item_tag: &str, remaining_secs: f32, total_secs: f32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::set_cooldown(creature, ability, item_tag, remaining_secs, total_secs);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, ability, item_tag, remaining_secs, total_secs);
+    }
+
+    pub fn remove_effect_type(creature: u32, effect_type: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::remove_effect_type(creature, effect_type);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, effect_type);
+    }
+
+    pub fn set_animation_frozen(creature: u32, frozen: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::set_animation_frozen(creature, frozen);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, frozen);
+    }
+
+    pub fn face_target(creature: u32, target: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::face_target(creature, target);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, target);
+    }
+
+    pub fn spawn_vfx(target: u32, vfx_row: i32, duration_secs: Option<f32>, location: Option<Vec3>, tag: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::spawn_vfx(
+            target,
+            vfx_row,
+            duration_secs,
+            location.map(crate::wit_bridge::vec3_to_wit),
+            tag,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (target, vfx_row, duration_secs, location, tag);
+    }
+
+    pub fn remove_vfx(target: u32, vfx_row: i32, tag: Option<i32>) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::remove_vfx(target, vfx_row, tag);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (target, vfx_row, tag);
+    }
+
+    pub fn play_creature_animation(creature: u32, animation_id: i32, interruptible: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_actions::play_creature_animation(creature, animation_id, interruptible);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, animation_id, interruptible);
+    }
+}
+
+/// Declarative options/keybindings and per-save JSON co-save.
+pub mod options {
+    use crate::types::OptionSection;
+
+    pub fn register_section(section: OptionSection) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_options::register_section(&crate::wit_bridge::option_section_to_wit(section));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = section;
+    }
+
+    pub fn get_toggle(key: &str) -> Option<bool> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_options::get_toggle(key)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key;
+            None
+        }
+    }
+
+    pub fn get_choice(key: &str) -> Option<u32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_options::get_choice(key)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key;
+            None
+        }
+    }
+
+    pub fn set_keymap_active(keymap: &str, active: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_options::set_keymap_active(keymap, active);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (keymap, active);
+    }
+
+    pub fn cosave_write(json: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_options::cosave_write(json);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = json;
+    }
+
+    pub fn cosave_read() -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_options::cosave_read()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        None
+    }
+}
+
+/// Native Scaleform movie hosting, child SWF injection, ActionScript invokes, and GUI audio.
+pub mod scaleform {
+    use crate::types::{MovieSpec, ScaleformScaleMode, ScaleformValue};
+
+    /// Common vanilla GUI sound table entries (`SoundEvents` row ID, column).
+    pub mod sound {
+        /// `SoundEvents.ST_CLOSE_BOOK` (inventory/journal close sound).
+        pub const CLOSE_BOOK: (i32, &str) = (4, "Click");
+    }
+
+    pub fn register_movie_spec(spec: MovieSpec<'_>) {
+        register_movie(
+            spec.name,
+            spec.swf,
+            spec.scale_mode,
+            spec.visible,
+            spec.is_hud,
+            spec.hide_in_screenshots,
+        );
+    }
+
+    pub fn register_movie(
+        name: &str,
+        swf: &[u8],
+        scale_mode: ScaleformScaleMode,
+        visible: bool,
+        is_hud: bool,
+        hide_in_screenshots: bool,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::register_movie(
+            name,
+            swf,
+            crate::wit_bridge::scale_mode_to_wit(scale_mode),
+            visible,
+            is_hud,
+            hide_in_screenshots,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (name, swf, scale_mode, visible, is_hud, hide_in_screenshots);
+    }
+
+    pub fn set_movie_visible(name: &str, visible: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::set_movie_visible(name, visible);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (name, visible);
+    }
+
+    pub fn register_child_swf(filename: &str, swf: &[u8]) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::register_child_swf(filename, swf);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (filename, swf);
+    }
+
+    pub fn load_into(parent_movie: &str, clip_name: &str, swf_name: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::load_into(parent_movie, clip_name, swf_name);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (parent_movie, clip_name, swf_name);
+    }
+
+    pub fn queue_invoke(movie: &str, target: &str, method: &str, args: Vec<ScaleformValue>) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let converted: Vec<_> = args
+                .into_iter()
+                .map(crate::wit_bridge::scaleform_value_to_wit)
+                .collect();
+            crate::wit_bridge::host_scaleform::queue_invoke(movie, target, method, &converted);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (movie, target, method, args);
+    }
+
+    /// Ergonomic wrapper over [`queue_invoke`] accepting any iterator of `Into<ScaleformValue>` values.
+    pub fn invoke<I, V>(movie: &str, target: &str, method: &str, args: I)
+    where
+        I: IntoIterator<Item = V>,
+        V: Into<ScaleformValue>,
+    {
+        queue_invoke(movie, target, method, args.into_iter().map(Into::into).collect());
+    }
+
+    /// Invokes a method on `_root` of `movie` with no arguments.
+    pub fn invoke_root0(movie: &str, method: &str) {
+        queue_invoke(movie, "_root", method, Vec::new());
+    }
+
+    /// Invokes a method on `_root` of `movie` with one argument.
+    pub fn invoke_root1(movie: &str, method: &str, arg: impl Into<ScaleformValue>) {
+        queue_invoke(movie, "_root", method, vec![arg.into()]);
+    }
+
+    pub fn play_gui_sound(row: i32, column: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::play_gui_sound(row, column);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (row, column);
+    }
+
+    /// Plays a named `(row, column)` sound from [`sound`].
+    pub fn play_sound((row, column): (i32, &str)) {
+        play_gui_sound(row, column);
+    }
+
+    pub fn play_sound_event(path: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::play_sound_event(path);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = path;
+    }
+
+    pub fn register_external_prefix(prefix: &str, priority: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::register_external_prefix(prefix, priority);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (prefix, priority);
+    }
+
+    pub fn register_fscommand_prefix(prefix: &str, priority: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_scaleform::register_fscommand_prefix(prefix, priority);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (prefix, priority);
+    }
+}
+
+/// Per-stage snapshotted typed gameplay events.
+pub mod events {
+    use crate::types::*;
+
+    pub fn damage_dealt() -> Vec<DamageDealtEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::damage_dealt()
+                .into_iter()
+                .map(|e| DamageDealtEvent {
+                    attacker: e.attacker,
+                    target: e.target,
+                    amount: e.amount,
+                    damage_type: e.damage_type,
+                    ability_id: e.ability_id,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn spell_cast() -> Vec<SpellCastEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::spell_cast()
+                .into_iter()
+                .map(|e| SpellCastEvent {
+                    caster: e.caster,
+                    ability: e.ability,
+                    target: e.target,
+                    location: e.location.map(crate::wit_bridge::vec3_from_wit),
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn effect_applied() -> Vec<EffectAppliedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::effect_applied()
+                .into_iter()
+                .map(|e| EffectAppliedEvent {
+                    holder: e.holder,
+                    creator: e.creator,
+                    effect_id: e.effect_id,
+                    effect_type: e.effect_type,
+                    duration_type: e.duration_type,
+                    duration: e.duration,
+                    ability_id: e.ability_id,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn effect_removed() -> Vec<EffectRemovedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::effect_removed()
+                .into_iter()
+                .map(|e| EffectRemovedEvent {
+                    holder: e.holder,
+                    creator: e.creator,
+                    effect_id: e.effect_id,
+                    effect_type: e.effect_type,
+                    ability_id: e.ability_id,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn creature_died() -> Vec<CreatureDiedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::creature_died()
+                .into_iter()
+                .map(|e| CreatureDiedEvent {
+                    creature: e.creature,
+                    killer: e.killer,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn command_ended() -> Vec<CommandEndedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::command_ended()
+                .into_iter()
+                .map(|e| CommandEndedEvent {
+                    object_id: e.object_id,
+                    kind: e.kind,
+                    status: e.status,
+                    ability: e.ability,
+                    target: e.target,
+                    player_issued: e.player_issued,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn cooldown_started() -> Vec<CooldownStartedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::cooldown_started()
+                .into_iter()
+                .map(|e| CooldownStartedEvent {
+                    creature: e.creature,
+                    ability: e.ability,
+                    item_tag: e.item_tag,
+                    duration: e.duration,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn area_changed() -> Vec<AreaChangedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::area_changed()
+                .into_iter()
+                .map(|e| AreaChangedEvent {
+                    previous_area: e.previous_area,
+                    area: e.area,
+                    area_tag: e.area_tag,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn combat_state_changed() -> Vec<CombatStateChangedEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::combat_state_changed()
+                .into_iter()
+                .map(|e| CombatStateChangedEvent { in_combat: e.in_combat })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn dialogue_line() -> Vec<DialogueLineEvent> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::dialogue_line()
+                .into_iter()
+                .map(|e| DialogueLineEvent {
+                    speaker: e.speaker,
+                    text: e.text,
+                })
+                .collect()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Vec::new()
+    }
+
+    pub fn game_loaded() -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_events::game_loaded()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        false
+    }
+}
+
+/// Declarative 3D ground overlays in Dragon Age coordinates.
+pub mod world_draw {
+    use crate::types::{ColorRgba, GroundDecalKind, Vec3};
+
+    pub fn clear() {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_world_draw::clear();
+    }
+
+    pub fn draw_path(points: &[Vec3], color: ColorRgba) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let pts: Vec<_> = points.iter().copied().map(crate::wit_bridge::vec3_to_wit).collect();
+            crate::wit_bridge::host_world_draw::draw_path(&pts, crate::wit_bridge::color_to_wit(color));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (points, color);
+    }
+
+    pub fn draw_ring(center: Vec3, radius: f32, color: ColorRgba) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_world_draw::draw_ring(
+            crate::wit_bridge::vec3_to_wit(center),
+            radius,
+            crate::wit_bridge::color_to_wit(color),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (center, radius, color);
+    }
+
+    pub fn draw_marker(center: Vec3, radius: f32, color: ColorRgba) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_world_draw::draw_marker(
+            crate::wit_bridge::vec3_to_wit(center),
+            radius,
+            crate::wit_bridge::color_to_wit(color),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (center, radius, color);
+    }
+
+    pub fn draw_ground_decal(center: Vec3, radius: f32, kind: GroundDecalKind, color: ColorRgba) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_world_draw::draw_ground_decal(
+            crate::wit_bridge::vec3_to_wit(center),
+            radius,
+            crate::wit_bridge::decal_kind_to_wit(kind),
+            crate::wit_bridge::color_to_wit(color),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (center, radius, kind, color);
+    }
+}
+
+/// Sandboxed access to files inside this mod's own directory and virtual overrides.
+pub mod assets {
+    pub fn read_mod_file(rel_path: &str) -> Result<Vec<u8>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_assets::read_mod_file(rel_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err(format!("read_mod_file({rel_path:?}) requires wasm32 target"))
+        }
+    }
+
+    pub fn add_virtual_override(filename: &str, data: &[u8]) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_assets::add_virtual_override(filename, data);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (filename, data);
+    }
+}
+
+/// Optional remote / MCP tool registration (exposed via `paragon/mod_tools` and `tools/paragon_mcp.py`)
+/// and reusable JSON argument parsers.
+pub mod remote {
+    pub use crate::remote_args::{
+        LookTarget, parse_args_object, parse_bool_switch, parse_finite_f32, parse_look_target, parse_object_id,
+        parse_vec3,
+    };
+    use crate::types::RemoteToolSpec;
+
+    pub fn register_tool(spec: RemoteToolSpec) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_remote::register_tool(&crate::wit_bridge::host_remote::ToolSpec {
+            name: spec.name,
+            description: spec.description,
+            input_schema_json: spec.input_schema_json,
+            read_only: spec.read_only,
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = spec;
+    }
+
+    pub fn unregister_tool(name: &str) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_remote::unregister_tool(name);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = name;
+    }
+}

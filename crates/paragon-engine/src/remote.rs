@@ -15,7 +15,9 @@ use crate::remote::game_control::{
 };
 #[cfg(feature = "gui")]
 use crate::remote::gui_input::{chargen, chargen_options, gui};
-use crate::remote::inspection::{area_objects, creatures, journal, log_lines, mods, object, snapshot, trace, watchdog};
+use crate::remote::inspection::{
+    area_objects, creatures, journal, log_lines, mod_tool, mod_tools, mods, object, snapshot, trace, watchdog,
+};
 use crate::remote::inventory::{equip, gift, give, levelup, loot, quickbar, store, use_item};
 use crate::remote::save_load::{load, save};
 use crate::remote::status::status;
@@ -119,6 +121,8 @@ impl Plugin for ParagonRemotePlugin {
             // The player's keys, mouse and wheel, through the window's own input (remote/input.rs).
             .with_method_main("paragon/input", input::input)
             .with_method_main("paragon/mods", mods)
+            .with_method_main("paragon/mod_tools", mod_tools)
+            .with_method_main("paragon/mod_tool", mod_tool)
             // What a running game holds that can grow, sampled to find a leak.
             .with_method_main("paragon/memory", memory::memory)
             // Diagnostics (FPS, frame time, GPU render passes) and tracing span timings.
