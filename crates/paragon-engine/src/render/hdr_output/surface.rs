@@ -1,7 +1,10 @@
 //! Bevy 0.20 keeps SurfaceData private and always configures sRGB. Own configuration
 //! and acquisition for the primary window once it needs HDR. Keep Bevy's extraction,
 //! camera attachments and presentation, and leave secondary windows alone.
-use super::{DisplayHdrCapabilities, HdrOutputPreference, HdrOutputState, capture, detect_display_hdr, supports_hdr};
+use super::{
+    DisplayHdrCapabilities, HdrOutputPreference, HdrOutputState, capture, detect_display_hdr, display_rejection,
+    surface_rejection,
+};
 use crate::render::enhancements::{GraphicsEnhancements, sync_graphics_options};
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
@@ -9,7 +12,7 @@ use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance};
 use bevy::render::view::window::{ExtractedWindow, SurfaceData, create_surfaces};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::window::{PresentMode, PrimaryWindow, RawHandleWrapper};
+use bevy::window::{Monitor, OnMonitor, PresentMode, PrimaryMonitor, PrimaryWindow, RawHandleWrapper};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration, TextureUsages};
@@ -79,16 +82,30 @@ impl Plugin for SurfacePlugin {
 fn open(handle: &RawHandleWrapper, instance: &RenderInstance, adapter: &RenderAdapter) -> Option<Arc<Surface>> {
     #[cfg(target_os = "linux")]
     if !super::linux::wayland_vulkan(handle, adapter) {
+        info!("HDR surface unavailable: not a Wayland window on Vulkan");
         return None;
     }
     // SAFETY: sample_screen runs on the window thread. wgpu owns the wrapper for
     // the entire surface lifetime, retaining the underlying native window.
-    let window = instance.create_surface(unsafe { handle.get_handle() }).ok()?;
+    let window = instance
+        .create_surface(unsafe { handle.get_handle() })
+        .inspect_err(|error| warn!("HDR surface unavailable: {error}"))
+        .ok()?;
     let caps = window.get_capabilities(adapter);
-    if !supports_hdr(&caps)
-        || !caps.formats.iter().any(wgpu::TextureFormat::is_srgb)
-        || !caps.usages.contains(TextureUsages::COPY_SRC)
-    {
+    let rejection = surface_rejection(&caps);
+    let gpu = adapter.get_info();
+    info!(
+        "HDR surface rejection={rejection:?} gpu={:?} driver={:?} {:?} backend={:?} formats={:?} usages={:?} \
+         display={:?}",
+        gpu.name,
+        gpu.driver,
+        gpu.driver_info,
+        gpu.backend,
+        caps.format_capabilities,
+        caps.usages,
+        window.display_hdr_info(adapter)
+    );
+    if rejection.is_some() {
         return None;
     }
     Some(Arc::new(Surface {
@@ -209,11 +226,17 @@ struct Probe {
     // probe needs no swapchain until the desktop actually enables HDR.
     candidate: Option<Arc<Surface>>,
     state: ProbeState,
+    // The last reading's rejection and the window's monitor. Either can change while the
+    // result stays SDR, which ProbeState does not log.
+    rejection: Option<&'static str>,
+    monitor: Option<Entity>,
 }
 
 fn sample_screen(
     _main: NonSendMarker,
     windows: Query<Ref<RawHandleWrapper>, With<PrimaryWindow>>,
+    on_monitor: Query<&OnMonitor, With<PrimaryWindow>>,
+    monitors: Query<(&Monitor, Has<PrimaryMonitor>)>,
     instance: Res<RenderInstance>,
     adapter: Res<RenderAdapter>,
     settings: Res<GraphicsEnhancements>,
@@ -245,15 +268,23 @@ fn sample_screen(
         }
         return;
     };
+    let mut reading = None;
     let Some(outcome) = probe.state.sample(
         preference,
         &surface.failed,
         std::time::Instant::now(),
         super::POLL_INTERVAL,
-        || detect_display_hdr(&surface.window, &adapter),
+        || detect_display_hdr(reading.insert(surface.window.display_hdr_info(&adapter))),
     ) else {
         return;
     };
+    let monitor = on_monitor.single().ok().map(|on| on.0);
+    let mut display_changed = false;
+    if let Some(info) = &reading {
+        let rejection = display_rejection(info);
+        display_changed = (probe.rejection, probe.monitor) != (rejection, monitor);
+        (probe.rejection, probe.monitor) = (rejection, monitor);
+    }
     let screen = outcome.screen;
     let next = HdrOutputState::resolve(preference, screen, &surface.caps);
     // Metal binds a layer when creating the surface. Keep that layer visible
@@ -261,13 +292,18 @@ fn sample_screen(
     if !presentation.managed() && (screen.supported || cfg!(target_os = "macos")) {
         presentation.surface = Some(surface.clone());
     }
-    if outcome.should_log || output.is_active() != next.is_active() {
+    if outcome.should_log || display_changed || output.is_active() != next.is_active() {
+        let monitor = monitor.and_then(|monitor| monitors.get(monitor).ok());
         info!(
-            "HDR output preference={preference:?} screen={screen:?} active={} peak={} reference_white={} format={:?}",
+            "HDR output preference={preference:?} screen={screen:?} active={} peak={} reference_white={} format={:?} \
+             rejection={:?} monitor={:?} primary={:?} display={reading:?}",
             next.is_active(),
             next.effective_peak(),
             next.sdr_reference_white(),
-            next.surface_format()
+            next.surface_format(),
+            reading.as_ref().and(probe.rejection),
+            monitor.and_then(|(monitor, _)| monitor.name.as_deref()),
+            monitor.map(|(_, primary)| primary)
         );
         probe.state.logged = Some(screen);
     }

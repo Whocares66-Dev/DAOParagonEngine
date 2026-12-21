@@ -101,7 +101,11 @@ fn invalid_live_headroom_never_activates_even_on_a_capable_panel() {
 }
 
 fn dxgi(hdr: bool, peak: f32, white: Option<f32>) -> DisplayHdrCapabilities {
-    windows::detect(DisplayHdrInfo {
+    windows::detect(dxgi_info(hdr, peak, white))
+}
+
+fn dxgi_info(hdr: bool, peak: f32, white: Option<f32>) -> DisplayHdrInfo {
+    DisplayHdrInfo {
         coarse: Some(DisplayCoarseRange {
             high_dynamic_range: Some(hdr),
             ..default()
@@ -112,7 +116,39 @@ fn dxgi(hdr: bool, peak: f32, white: Option<f32>) -> DisplayHdrCapabilities {
             ..default()
         }),
         ..default()
-    })
+    }
+}
+
+#[test]
+fn dxgi_rejection_names_the_check_that_failed() {
+    assert_eq!(windows::rejection(&dxgi_info(true, 600.0, Some(200.0))), None);
+    for (info, reason) in [
+        (default(), "did not describe"),
+        (dxgi_info(false, 600.0, Some(80.0)), "HDR off"),
+        (dxgi_info(true, f32::INFINITY, Some(80.0)), "peak luminance is unknown"),
+        (dxgi_info(true, 600.0, None), "white level is unknown"),
+        (dxgi_info(true, 600.0, Some(0.0)), "white level is unknown"),
+        (dxgi_info(true, 270.0, Some(280.0)), "not above"),
+    ] {
+        let rejection = windows::rejection(&info).expect("rejected");
+        assert!(rejection.contains(reason), "{rejection}");
+        assert_eq!(windows::detect(info), DisplayHdrCapabilities::sdr());
+    }
+}
+
+#[test]
+fn surface_rejection_names_the_missing_capability() {
+    let mut caps = surface();
+    caps.usages = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    assert!(surface_rejection(&caps).expect("rejected").contains("copied from"));
+    caps.usages |= wgpu::TextureUsages::COPY_SRC;
+    assert_eq!(surface_rejection(&caps), None);
+    // A driver that offers HDR10 (PQ) alone has no format this output can use.
+    caps.format_capabilities = vec![SurfaceFormatCapabilities {
+        format: TextureFormat::Rgb10a2Unorm,
+        color_spaces: SurfaceColorSpaces::BT2100_PQ,
+    }];
+    assert!(surface_rejection(&caps).expect("rejected").contains("scRGB"));
 }
 
 #[test]

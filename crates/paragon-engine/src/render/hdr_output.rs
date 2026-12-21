@@ -101,18 +101,27 @@ fn valid_headroom(value: f32) -> f32 {
 
 /// Read the display *hosting this window*. Call on the window thread. The adapter's
 /// presentation capabilities are checked separately when the surface is created.
-pub fn detect_display_hdr(surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter) -> DisplayHdrCapabilities {
+pub fn detect_display_hdr(info: &wgpu::DisplayHdrInfo) -> DisplayHdrCapabilities {
     #[cfg(target_os = "macos")]
-    return macos::detect(surface.display_hdr_info(adapter));
+    return macos::detect(info.clone());
     #[cfg(target_os = "windows")]
-    return windows::detect(surface.display_hdr_info(adapter));
+    return windows::detect(info.clone());
     #[cfg(target_os = "linux")]
-    return linux::detect(surface.display_hdr_info(adapter));
+    return linux::detect(info.clone());
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = (surface, adapter);
+        let _ = info;
         DisplayHdrCapabilities::sdr()
     }
+}
+
+/// Why `detect_display_hdr` calls this display SDR, for the log. None when it accepts the display.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn display_rejection(info: &wgpu::DisplayHdrInfo) -> Option<&'static str> {
+    #[cfg(target_os = "windows")]
+    return windows::rejection(info);
+    #[cfg(not(target_os = "windows"))]
+    return (!detect_display_hdr(info).supported).then_some("the display reports no HDR headroom");
 }
 
 /// Resolved once per display sample, then extracted alongside the frame it describes.
@@ -195,6 +204,20 @@ impl HdrOutputState {
 fn supports_hdr(caps: &wgpu::SurfaceCapabilities) -> bool {
     caps.color_spaces(HDR_FORMAT)
         .contains(SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+}
+
+/// Why a surface with these capabilities cannot carry HDR output. None when it can.
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn surface_rejection(caps: &wgpu::SurfaceCapabilities) -> Option<&'static str> {
+    if !supports_hdr(caps) {
+        Some("the driver offers no Rgba16Float surface in extended linear sRGB (scRGB)")
+    } else if !caps.formats.iter().any(TextureFormat::is_srgb) {
+        Some("the driver offers no sRGB surface format to fall back to")
+    } else if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+        Some("the surface cannot be copied from, which screenshots need")
+    } else {
+        None
+    }
 }
 
 pub(crate) struct HdrOutputPlugin;
