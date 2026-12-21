@@ -68,6 +68,10 @@ if (-not $NoBuild) {
         if ($null -eq $prevRustflags) { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue }
         else { $env:RUSTFLAGS = $prevRustflags }
     }
+
+    Write-Host 'Building bundled WASM mods with scrubbed paths...' -ForegroundColor Cyan
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build_wasm_mod.ps1') -All
+    if ($LASTEXITCODE -ne 0) { throw 'build_wasm_mod.ps1 -All failed' }
 }
 
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
@@ -80,13 +84,27 @@ foreach ($bin in @($gameBin, $launcherBin)) {
     }
 }
 
-# Hardline PII & local-path audit on both release executables before zipping.
+# Collect bundled mod .wasm binaries so they are verified and PII-audited before zipping.
+$modsSrc = Join-Path $repo 'mods'
+$bundledWasmBins = @()
+if (Test-Path $modsSrc) {
+    foreach ($modDir in Get-ChildItem -Path $modsSrc -Directory) {
+        if (-not (Test-Path (Join-Path $modDir.FullName 'modinfo.json'))) { continue }
+        $wasms = @(Get-ChildItem -Path $modDir.FullName -Filter '*.wasm' -File)
+        if ((Test-Path (Join-Path $modDir.FullName 'Cargo.toml')) -and $wasms.Count -eq 0) {
+            throw "Missing compiled .wasm for mod '$($modDir.Name)' (run without -NoBuild or run .\tools\build_wasm_mod.ps1 -All)"
+        }
+        foreach ($w in $wasms) { $bundledWasmBins += $w.FullName }
+    }
+}
+
+# Hardline PII & local-path audit on release executables and bundled WASM mods before zipping.
 $forbidden = @()
 if ($env:USERPROFILE -and $env:USERPROFILE.Length -ge 4) { $forbidden += $env:USERPROFILE }
 if ($env:USERNAME -and $env:USERNAME.Length -ge 4) { $forbidden += $env:USERNAME }
 $utf8 = [Text.Encoding]::UTF8
 $utf16 = [Text.Encoding]::Unicode
-foreach ($bin in @($gameBin, $launcherBin)) {
+foreach ($bin in (@($gameBin, $launcherBin) + $bundledWasmBins)) {
     $raw = [IO.File]::ReadAllBytes($bin)
     $ascii = [Text.Encoding]::Latin1.GetString($raw)
     foreach ($needle in $forbidden) {

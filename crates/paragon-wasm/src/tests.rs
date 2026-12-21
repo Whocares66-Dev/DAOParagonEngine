@@ -86,6 +86,30 @@ fn workspace_mods_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("mods")
 }
 
+/// Ensures `mods/<mod_folder>/<wasm_name>` is compiled up to date via `cargo build --target wasm32-wasip2 --release`
+/// so `cargo test --workspace` works on a fresh checkout with no prebuilt `.wasm` blobs checked into git.
+fn ensure_built_wasm_mod(mod_folder: &str, wasm_name: &str) -> PathBuf {
+    static BUILD_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let mod_dir = workspace_mods_dir().join(mod_folder);
+    let manifest = mod_dir.join("Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(&cargo)
+        .args(["build", "--manifest-path"])
+        .arg(&manifest)
+        .args(["--target", "wasm32-wasip2", "--release"])
+        .status()
+        .expect("failed to invoke cargo for WASM mod build");
+    assert!(status.success(), "cargo build failed for {}", manifest.display());
+
+    let built = mod_dir.join("target/wasm32-wasip2/release").join(wasm_name);
+    assert!(built.is_file(), "expected compiled component at {}", built.display());
+    let wasm_out = mod_dir.join(wasm_name);
+    std::fs::copy(&built, &wasm_out).expect("failed to copy compiled .wasm into mod directory");
+    wasm_out
+}
+
 #[test]
 fn sandboxed_mod_file_rejects_traversal_and_absolute_paths() {
     let dir = std::env::temp_dir().join(format!("paragon_wasm_sandbox_test_{}", std::process::id()));
@@ -178,12 +202,8 @@ fn reflection_introspection_and_field_patching_work_on_core_types() {
 #[test]
 fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
     let mods_dir = workspace_mods_dir();
-    let wasm_file = mods_dir.join("photocam/photo_cam.wasm");
-    assert!(
-        wasm_file.is_file(),
-        "expected compiled photo_cam.wasm at {} (build via ./tools/build_wasm_mod.sh mods/photocam)",
-        wasm_file.display()
-    );
+    let wasm_file = ensure_built_wasm_mod("photocam", "photo_cam.wasm");
+    assert!(wasm_file.is_file());
 
     let mock = MockEngineAdapter::default();
 
@@ -795,12 +815,7 @@ fn turnbased_wasm_mod_runs_end_to_end_in_bevy_ecs() {
     use paragon_core::world::{ActiveHero, ActiveModule};
     use paragon_plugin::gui::PortraitNames;
 
-    let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/turnbased/turn_based.wasm");
-    assert!(
-        wasm_path.is_file(),
-        "expected compiled mods/turnbased/turn_based.wasm at {}; run `./tools/build_wasm_mod.sh mods/turnbased`",
-        wasm_path.display()
-    );
+    let wasm_path = ensure_built_wasm_mod("turnbased", "turn_based.wasm");
 
     let temp_dir = std::env::temp_dir().join(format!(
         "paragon_wasm_turnbased_test_{}_{}",

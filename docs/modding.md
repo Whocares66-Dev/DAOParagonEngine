@@ -98,13 +98,15 @@ export_paragon_mod!(MyMod);
 
 ### Building a Mod
 
-Install the `wasm32-wasip2` target once (`rustup target add wasm32-wasip2`), then build:
+`rust-toolchain.toml` includes the `wasm32-wasip2` target automatically. Build one or all built-in mods:
 
 ```sh
-./tools/build_wasm_mod.sh mods/photocam
+./tools/build_wasm_mod.sh --all          # macOS / Linux (all mods/* crates)
+./tools/build_wasm_mod.sh mods/photocam  # single mod
+.\tools\build_wasm_mod.ps1 -All          # Windows
 ```
 
-This builds `mods/photocam/photo_cam.wasm` using `cargo build --target wasm32-wasip2 --release` and places it next to `modinfo.json`.
+This compiles each mod with `cargo build --target wasm32-wasip2 --release` (with `--remap-path-prefix` path scrubbing) and places the resulting `<pkg>.wasm` next to `modinfo.json` (gitignored). `tools/package_macos.sh`, `tools/package_windows.ps1`, `tools/release.sh`, and `tools/release.ps1` invoke this automatically when packaging releases.
 
 ---
 

@@ -139,7 +139,8 @@ if ($UploadOnly) { Write-Host "  upload-only: attaching Windows artifacts to exi
 if ($DryRun) {
     Write-Host "`n-DryRun: stopping here. Would execute:" -ForegroundColor Yellow
     Write-Host '  - python tools/check_ports.py'
-    if (-not $SkipTests) { Write-Host '  - .\tools\build.ps1 test --workspace' }
+    Write-Host '  - .\tools\build_wasm_mod.ps1 -All'
+    if (-not $SkipTests) { Write-Host '  - .\tools\build.ps1 test --workspace (+ bundled WASM mod crate tests)' }
     Write-Host "  - .\tools\package_windows.ps1 -Version $version -> $zipPath (+ .sha256)"
     if ($UploadOnly) {
         Write-Host "  - gh release upload $tag --repo $github --clobber $zipPath $shaPath"
@@ -157,9 +158,16 @@ if ($DryRun) {
 & python (Join-Path $PSScriptRoot 'check_ports.py')
 if ($LASTEXITCODE -ne 0) { throw 'check_ports.py failed' }
 
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build_wasm_mod.ps1') -All
+if ($LASTEXITCODE -ne 0) { throw 'build_wasm_mod.ps1 -All failed' }
+
 if (-not $SkipTests) {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') test --workspace
     if ($LASTEXITCODE -ne 0) { throw 'cargo test --workspace failed' }
+    foreach ($modManifest in Get-ChildItem -Path (Join-Path $repo 'mods') -Filter 'Cargo.toml' -Recurse -Depth 1 -File -ErrorAction SilentlyContinue) {
+        & cargo test --manifest-path $modManifest.FullName
+        if ($LASTEXITCODE -ne 0) { throw "cargo test failed for $($modManifest.FullName)" }
+    }
 }
 
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'package_windows.ps1') -Version $version

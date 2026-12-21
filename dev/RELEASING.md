@@ -22,16 +22,17 @@ Versions below `1.0.0` (`0.x.y`) are automatically marked `--prerelease` on GitH
 ## What release archives hold (and must never hold)
 
 - **macOS (`.dmg`):**
-  - `DAOParagon.app` (`paragon` binary, stripped, statically linked against CPU PhysX 5.9.1 and Bink-only FFmpeg 7.1.2, verified via `otool -L` to link only Apple system frameworks/libraries)
+  - `DAOParagon.app` (`paragon` binary, stripped, statically linked against CPU PhysX 5.9.1 and Bink-only FFmpeg 7.1.2, verified via `otool -L` to link only Apple system frameworks/libraries; built-in WASM mods freshly compiled with scrubbed paths into `Contents/Resources/mods/`)
   - `DAOParagonLauncher.app` (`paragon-launcher` binary, stripped, zero non-system dylibs)
   - `LICENSE`, `THIRD-PARTY-NOTICES.md`, `PhysX-Apache-2.0.txt`, and `FFmpeg-LGPL-2.1.txt` inside each bundle's `Contents/Resources/Licenses/`
 - **Windows (`.zip`):**
   - `paragon.exe` and `paragon-launcher.exe` (release profile, statically linked PhysX, FFmpeg, and FSR 3.1; no external runtime DLLs)
+  - `mods/` (built-in WASM mods freshly compiled with scrubbed paths alongside `paragon.exe`)
   - `README.txt`, `VERSION.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, and PhysX/FFmpeg license notices
 - **Zero PII or local machine paths:**
-  - Release builds compile with `CARGO_INCREMENTAL=0` and `--remap-path-prefix` scrubbing `CARGO_HOME`, the repo path, and the builder's home directory.
-  - `tools/package_macos.sh` runs `tools/check_pii.sh --artifact` on both `.app` bundles and the final `.dmg`.
-  - `tools/package_windows.ps1` scans staged executables for the builder's username/home path and aborts if any match is found.
+  - Release builds (native binaries and bundled WASM mods) compile with `CARGO_INCREMENTAL=0` and `--remap-path-prefix` scrubbing `CARGO_HOME`, the repo path, and the builder's home directory.
+  - `tools/package_macos.sh` runs `tools/check_pii.sh --artifact` on both `.app` bundles (including bundled `.wasm` mods) and the final `.dmg`.
+  - `tools/package_windows.ps1` scans staged executables and bundled `.wasm` mods for the builder's username/home path and aborts if any match is found.
   - Never include `.pdb` files with unscrubbed paths, developer scratch files, `paragon.ini`, saves, or any copyrighted game files.
 
 ## macOS codesigning & Gatekeeper

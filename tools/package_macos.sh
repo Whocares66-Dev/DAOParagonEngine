@@ -105,6 +105,8 @@ if [[ "$DO_BUILD" -eq 1 ]]; then
         RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
         cargo build --release -p paragon-launcher
     )
+    echo "Building bundled WASM mods with scrubbed paths..."
+    "$SCRIPT_DIR/build_wasm_mod.sh" --all
 fi
 
 LAUNCHER_BIN="$REPO_ROOT/target/release/paragon-launcher"
@@ -152,9 +154,17 @@ stage_bundled_mods() {
         local dst="$dest_mods_dir/$mod_id"
         mkdir -p "$dst"
         cp "$mod_dir/modinfo.json" "$dst/modinfo.json"
+        local wasm_count=0
         for wasm_file in "$mod_dir"/*.wasm; do
-            [[ -f "$wasm_file" ]] && cp "$wasm_file" "$dst/$(basename "$wasm_file")"
+            if [[ -f "$wasm_file" ]]; then
+                cp "$wasm_file" "$dst/$(basename "$wasm_file")"
+                wasm_count=$((wasm_count + 1))
+            fi
         done
+        if [[ -f "$mod_dir/Cargo.toml" && "$wasm_count" -eq 0 ]]; then
+            echo "error: missing compiled .wasm for mod '$mod_id' (run without --no-build or run ./tools/build_wasm_mod.sh --all)" >&2
+            exit 1
+        fi
         local img_rel
         img_rel="$(awk -F'"' '/"image"[[:space:]]*:/ { print $4; exit }' "$mod_dir/modinfo.json" || true)"
         if [[ -n "$img_rel" && -f "$mod_dir/$img_rel" ]]; then

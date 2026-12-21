@@ -188,7 +188,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "--dry-run: stopping here. Would execute:"
     echo "  - ./tools/check_pii.sh --history origin/master..HEAD"
     echo "  - python3 tools/check_ports.py"
-    [[ "$SKIP_TESTS" -eq 0 ]] && echo "  - cargo test --workspace"
+    echo "  - ./tools/build_wasm_mod.sh --all"
+    [[ "$SKIP_TESTS" -eq 0 ]] && echo "  - cargo test --workspace (+ bundled WASM mod crate tests)"
     echo "  - ./tools/package_macos.sh --release -> $DMG_PATH (+ .sha256)"
     if [[ "$UPLOAD_ONLY" -eq 1 ]]; then
         echo "  - gh release upload $TAG --repo $GITHUB_REPO --clobber $DMG_PATH $SHA_PATH"
@@ -204,9 +205,13 @@ fi
 
 "$SCRIPT_DIR/check_pii.sh" --history origin/master..HEAD
 python3 "$SCRIPT_DIR/check_ports.py"
+"$SCRIPT_DIR/build_wasm_mod.sh" --all
 
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
     (cd "$REPO_ROOT" && cargo test --workspace)
+    for mod_manifest in "$REPO_ROOT"/mods/*/Cargo.toml; do
+        [[ -f "$mod_manifest" ]] && cargo test --manifest-path "$mod_manifest"
+    done
 fi
 
 "$SCRIPT_DIR/package_macos.sh" --release

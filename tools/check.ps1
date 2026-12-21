@@ -46,6 +46,21 @@ try {
     $env:RUSTDOCFLAGS = '-D rustdoc::broken_intra_doc_links'
     try { Invoke-Step 'core doc links' @('doc', '-p', 'paragon-core', '--no-deps', '--document-private-items') }
     finally { Remove-Item Env:RUSTDOCFLAGS -ErrorAction SilentlyContinue }
+    Write-Host '== bundled WASM mods' -ForegroundColor Cyan
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build_wasm_mod.ps1') -All
+    if ($LASTEXITCODE -ne 0) { throw 'build_wasm_mod.ps1 -All failed' }
+    foreach ($modManifest in Get-ChildItem -Path 'mods' -Filter 'Cargo.toml' -Recurse -Depth 1 -File -ErrorAction SilentlyContinue) {
+        if ($Check) {
+            & cargo fmt --manifest-path $modManifest.FullName --check
+        } else {
+            & cargo fmt --manifest-path $modManifest.FullName
+        }
+        if ($LASTEXITCODE -ne 0) { throw "cargo fmt failed for $($modManifest.FullName)" }
+        & cargo clippy --manifest-path $modManifest.FullName --target wasm32-wasip2 -- -D warnings
+        if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed for $($modManifest.FullName)" }
+        & cargo test --manifest-path $modManifest.FullName
+        if ($LASTEXITCODE -ne 0) { throw "cargo test failed for $($modManifest.FullName)" }
+    }
     Invoke-Step 'tests' @('test', '--workspace')
     # clippy only checks and the tests build their own binaries: build the app too, so what is run
     # after a check is what was checked.
