@@ -91,6 +91,7 @@ impl Plugin for VfxPlugin {
                         .pipe(selection_rings)
                         .after(crate::scripting::world_pass::world_frame),
                     aim_ring.after(crate::input::aim::AimSystems),
+                    rings::mod_move_targets,
                     land_projectiles,
                     advance_effects.after(crate::frame::FrameStepSet),
                     remote_choices.pipe(remote_materials),

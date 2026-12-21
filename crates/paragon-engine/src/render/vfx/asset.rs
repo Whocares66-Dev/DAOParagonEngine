@@ -52,6 +52,7 @@ fn sized_model(sizes: &[(String, f32)], size: f32) -> Option<(usize, &str, f32)>
 /// How an effect model's mesh node (`mshh`) is shaded: either a VFX shader (`DaoVfxMesh`) or a lit level surface
 /// material (`Static.mat`, `Prop.mat`, `Weapon.mat`, `Character.mat`, or `StandardMaterial`) built in
 /// [`EffectMeshMode::All`], where no level mesh pass runs.
+#[derive(Clone)]
 pub(crate) enum EffectMeshMaterial {
     Vfx {
         material: Handle<DaoVfxMesh>,
@@ -69,6 +70,7 @@ pub(crate) enum EffectMeshMaterial {
 }
 
 /// An effect model's mesh node: the item it hangs from, its chunk, and its VFX or lit surface material.
+#[derive(Clone)]
 pub(crate) struct EffectMesh {
     pub(crate) item: usize,
     pub(crate) mesh: Handle<Mesh>,
@@ -121,6 +123,8 @@ pub struct EffectLibrary {
     rows: HashMap<i64, Option<EffectRow>>,
     /// The rows' effects by row, model slot and tint.
     sized: HashMap<(i64, usize, Option<[u32; 4]>), Option<Arc<EffectAsset>>>,
+    /// Colour-multiplied overlay clones of cached effects (e.g. crimson-tinted movement indicator beyond reach).
+    tinted_overlays: HashMap<(i64, [u32; 4]), Arc<EffectAsset>>,
     /// Each appearance's PerSpace (apr_base), by its row.
     spaces: HashMap<i32, f32>,
     pub(crate) blanks: Option<(Handle<Image>, Handle<Image>)>,
@@ -139,6 +143,7 @@ impl EffectLibrary {
         self.models.clear();
         self.cutscene_models.clear();
         self.sized.clear();
+        self.tinted_overlays.clear();
     }
 
     /// Clears all cached VFX assets, materials, images, table rows, and appearance spaces (for mod reload).
@@ -160,6 +165,116 @@ impl EffectLibrary {
         size: f32,
     ) -> Option<(Arc<EffectAsset>, f32)> {
         self.effect_tinted(install, definitions, assets, id, size, None) // LoadFromRow, CALL 0x0079DBF0
+    }
+
+    /// Loads `id` via [`Self::effect`] and returns a cached clone with every sprite and VFX mesh material's
+    /// `user_colour` multiplied by `multiplier` (independent of `use_variation_tint`), so native VFX such as
+    /// `MOVEMENT_INDICATOR` (row 30000) can be re-used directly in alternate hues (e.g. crimson beyond reach).
+    pub(crate) fn effect_color_multiplied(
+        &mut self,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
+        assets: &mut VfxAssets,
+        id: i64,
+        size: f32,
+        multiplier: Vec4,
+    ) -> Option<(Arc<EffectAsset>, f32)> {
+        let (base, ratio) = self.effect(install, definitions, assets, id, size)?;
+        let key = (id, multiplier.to_array().map(f32::to_bits));
+        if let Some(cached) = self.tinted_overlays.get(&key) {
+            return Some((Arc::clone(cached), ratio));
+        }
+        let materials = base
+            .materials
+            .iter()
+            .map(|mat| {
+                mat.as_ref().map(|m| match m {
+                    VfxMaterial::Sprite { sprite, distortion } => {
+                        if let Some(mut cloned) = assets.materials.get(sprite).cloned() {
+                            cloned.params.user_colour *= multiplier;
+                            VfxMaterial::Sprite {
+                                sprite: assets.materials.add(cloned),
+                                distortion: distortion.clone(),
+                            }
+                        } else {
+                            m.clone()
+                        }
+                    }
+                    VfxMaterial::Mesh(chunks, handle) => {
+                        if let Some(mut cloned) = assets.mesh_materials.get(handle).cloned() {
+                            cloned.params.user_colour *= multiplier;
+                            if (cloned.params.family.y - 1.0).abs() < 0.5 {
+                                // Promote untinted `Reticle.psh` (1.0) to `ReticleTint.psh` (2.0) so `user_colour` applies.
+                                cloned.params.family.y = 2.0;
+                            }
+                            VfxMaterial::Mesh(chunks.clone(), assets.mesh_materials.add(cloned))
+                        } else {
+                            m.clone()
+                        }
+                    }
+                    VfxMaterial::Distortion(_) => m.clone(),
+                })
+            })
+            .collect();
+        let meshes = base
+            .meshes
+            .iter()
+            .map(|mesh| {
+                let material = match &mesh.material {
+                    EffectMeshMaterial::Vfx {
+                        material,
+                        material_colour,
+                    } => {
+                        let new_mat = if let Some(mut cloned) = assets.mesh_materials.get(material).cloned() {
+                            cloned.params.user_colour *= multiplier;
+                            if (cloned.params.family.y - 1.0).abs() < 0.5 {
+                                // Promote untinted `Reticle.psh` (1.0) to `ReticleTint.psh` (2.0) so `user_colour` applies.
+                                cloned.params.family.y = 2.0;
+                            }
+                            assets.mesh_materials.add(cloned)
+                        } else {
+                            material.clone()
+                        };
+                        EffectMeshMaterial::Vfx {
+                            material: new_mat,
+                            material_colour: *material_colour,
+                        }
+                    }
+                    other => other.clone(),
+                };
+                EffectMesh {
+                    item: mesh.item,
+                    mesh: mesh.mesh.clone(),
+                    material,
+                }
+            })
+            .collect();
+        let splat_materials = base
+            .splat_materials
+            .iter()
+            .map(|mat| {
+                mat.as_ref().map(|handle| {
+                    if let Some(mut cloned) = assets.materials.get(handle).cloned() {
+                        cloned.params.user_colour *= multiplier;
+                        assets.materials.add(cloned)
+                    } else {
+                        handle.clone()
+                    }
+                })
+            })
+            .collect();
+        let asset = Arc::new(EffectAsset {
+            row: base.row.clone(),
+            tint: Some(multiplier),
+            effect: base.effect.clone(),
+            phases: base.phases.clone(),
+            materials,
+            splat_materials,
+            meshes,
+            remote_decal: OnceLock::new(),
+        });
+        self.tinted_overlays.insert(key, Arc::clone(&asset));
+        Some((asset, ratio))
     }
 
     /// [`Self::effect`] for an effect that gives its visual a tint of its own (`CGameEffect::GetVisualParams`

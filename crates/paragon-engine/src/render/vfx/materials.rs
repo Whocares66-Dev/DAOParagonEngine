@@ -85,8 +85,8 @@ fn ensure_ext(name: &str, ext: &str) -> String {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct VfxAssets<'w> {
-    materials: ResMut<'w, Assets<DaoVfx>>,
-    mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
+    pub(super) materials: ResMut<'w, Assets<DaoVfx>>,
+    pub(super) mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     distortions: ResMut<'w, Assets<DaoDistortion>>,
     images: ResMut<'w, Assets<Image>>,
     pub(crate) meshes: ResMut<'w, Assets<Mesh>>,

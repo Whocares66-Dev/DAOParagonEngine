@@ -386,6 +386,100 @@ pub(crate) fn aim_ring(
     *placed = Some((entity, anchor, mark.row, mark.generation));
 }
 
+/// Renders mod-requested [`paragon_plugin::world_draw::GroundDecalKind::MoveTarget`] overlays using the
+/// game's own animated Movement Indicator VFX (`vfx_base` row `30000`, `SR_MOV`), untinted gold when
+/// affordable and crimson-multiplied when beyond reach or unreachable.
+pub(crate) fn mod_move_targets(
+    mut commands: Commands,
+    draw: Option<Res<paragon_plugin::world_draw::ModWorldDraw>>,
+    install: Option<Res<Install>>,
+    definitions: Option<Res<MaterialDefinitions>>,
+    mut library: ResMut<EffectLibrary>,
+    mut assets: VfxAssets,
+    effects: Query<&VisualEffect>,
+    mut anchors: Query<&mut Transform, With<LocationAnchor>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut placed: Local<Option<(Entity, Entity, bool)>>,
+) {
+    let wanted = draw.as_deref().and_then(|d| {
+        d.overlays().iter().find_map(|overlay| match overlay {
+            paragon_plugin::world_draw::WorldOverlay::GroundDecal {
+                center,
+                kind: paragon_plugin::world_draw::GroundDecalKind::MoveTarget,
+                color,
+                ..
+            } => {
+                let s = color.to_srgba();
+                let red = s.red > 0.5 && s.green < 0.45;
+                Some((Vec3::new(center.x, center.y, center.z), red))
+            }
+            _ => None,
+        })
+    });
+
+    // Clear when hidden, when tone switches (gold <-> red), or if the spawned VFX entity vanished (area change).
+    let keep = placed
+        .as_ref()
+        .is_some_and(|&(ent, _, was_red)| wanted.is_some_and(|(_, red)| red == was_red) && effects.contains(ent));
+    if !keep && let Some((ent, anchor, _)) = placed.take() {
+        if effects.contains(ent) {
+            end(&mut commands, ent);
+        } else if let Ok(mut e) = commands.get_entity(anchor) {
+            e.try_despawn();
+        }
+    }
+
+    let Some((at, red)) = wanted else { return };
+    if let Some((_, anchor, _)) = *placed {
+        if let Ok(mut place) = anchors.get_mut(anchor)
+            && place.translation != at
+        {
+            place.translation = at;
+        }
+        return;
+    }
+
+    let (Ok(level_root), Some(install), Some(definitions)) = (roots.single(), install, definitions) else {
+        return;
+    };
+    let row = i64::from(paragon_core::game::move_marker::MOVEMENT_INDICATOR);
+    let loaded = if red {
+        library.effect_color_multiplied(
+            &install.0,
+            &definitions.0,
+            &mut assets,
+            row,
+            0.0,
+            Vec4::new(1.0, 0.16, 0.12, 1.0),
+        )
+    } else {
+        library.effect(&install.0, &definitions.0, &mut assets, row, 0.0)
+    };
+    let Some((asset, ratio)) = loaded else { return };
+    let anchor = spawn_location_anchor(
+        &mut commands,
+        "mod move target".to_owned(),
+        at,
+        Quat::IDENTITY,
+        level_root,
+    );
+    let mut effect = spawn_effect(
+        &mut commands,
+        &mut assets.meshes,
+        asset,
+        anchor,
+        &[],
+        level_root,
+        None,
+        ratio,
+        assets.settings.as_deref(),
+    );
+    effect.life = kept_life_of(&effect.asset);
+    effect.anchor = Some(anchor);
+    let entity = spawn_visual(&mut commands, Name::new("vfx mod move target"), effect);
+    *placed = Some((entity, anchor, red));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

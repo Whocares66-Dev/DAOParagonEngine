@@ -1,6 +1,6 @@
-//! Renders 3D ground decals (authentic DAO `vfx_movetarget.dds` destination star and widened
-//! glowing trail rings matching `DAOTurnBased`) plus Gizmo primitives submitted by mods in
-//! [`ModWorldDraw`] in game coordinates.
+//! Renders 3D ground trail rings (`TrailRing`) plus Gizmo primitives submitted by mods in
+//! [`ModWorldDraw`] in game coordinates. (`MoveTarget` destination markers are rendered directly
+//! via the game's native `MOVEMENT_INDICATOR` VFX in [`crate::render::vfx::rings::mod_move_targets`].)
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -29,8 +29,6 @@ fn rgba_image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
 use crate::coords::to_bevy;
 use crate::movement::ground::{Ground, GroundScene};
 use crate::vector::ToGlam;
-use crate::world::level::Install;
-use crate::world::level::pictures::read_image;
 
 /// Vertical lift in game meters along the terrain normal above the ground surface to avoid clipping/z-fighting.
 const GROUND_LIFT_M: f32 = 0.09;
@@ -82,8 +80,6 @@ pub(super) struct ModWorldDecalPool {
     quad_mesh: Option<Handle<Mesh>>,
     ring_gold: Option<Handle<StandardMaterial>>,
     ring_red: Option<Handle<StandardMaterial>>,
-    target_gold: Option<Handle<StandardMaterial>>,
-    target_red: Option<Handle<StandardMaterial>>,
     pool: Vec<Entity>,
     active_count: usize,
     ring_scene: Option<Weak<GroundScene>>,
@@ -120,7 +116,6 @@ pub(super) fn draw_mod_world_overlays(
     draw: Res<ModWorldDraw>,
     mut gizmos: Gizmos,
     mut pool: Local<ModWorldDecalPool>,
-    install: Option<Res<Install>>,
     ground: Option<Res<Ground>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -192,7 +187,11 @@ pub(super) fn draw_mod_world_overlays(
                 kind,
                 color,
             } => {
-                decals.push((center.glam(), *radius, *kind, DecalTone::from_color(*color)));
+                // `MoveTarget` is rendered by `render::vfx::rings::mod_move_targets` using the game's
+                // native animated `MOVEMENT_INDICATOR` (row 30000) VFX.
+                if *kind != GroundDecalKind::MoveTarget {
+                    decals.push((center.glam(), *radius, *kind, DecalTone::from_color(*color)));
+                }
             }
         }
     }
@@ -206,7 +205,7 @@ pub(super) fn draw_mod_world_overlays(
     }
 
     if !decals.is_empty() && !pool.initialized {
-        init_decal_assets(&mut pool, install.as_deref(), &mut meshes, &mut images, &mut materials);
+        init_decal_assets(&mut pool, &mut meshes, &mut images, &mut materials);
     }
 
     if !pool.initialized {
@@ -265,14 +264,12 @@ fn material_for(pool: &ModWorldDecalPool, kind: GroundDecalKind, tone: DecalTone
     match (kind, tone) {
         (GroundDecalKind::TrailRing, DecalTone::Gold) => pool.ring_gold.clone(),
         (GroundDecalKind::TrailRing, DecalTone::Red) => pool.ring_red.clone(),
-        (GroundDecalKind::MoveTarget, DecalTone::Gold) => pool.target_gold.clone(),
-        (GroundDecalKind::MoveTarget, DecalTone::Red) => pool.target_red.clone(),
+        (GroundDecalKind::MoveTarget, _) => None,
     }
 }
 
 fn init_decal_assets(
     pool: &mut ModWorldDecalPool,
-    install: Option<&Install>,
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
     materials: &mut Assets<StandardMaterial>,
@@ -282,11 +279,6 @@ fn init_decal_assets(
     pool.quad_mesh = Some(meshes.add(Plane3d::default().mesh().size(1.0, 1.0)));
 
     let ring_tex = images.add(build_trail_ring_image());
-    // Load Dragon Age's actual Movement Indicator (`vfx_movetarget.dds`) when available.
-    let target_gold_img = install
-        .and_then(|inst| read_image(&inst.0, "vfx_movetarget.dds", true).ok())
-        .unwrap_or_else(build_move_target_fallback);
-    let target_tex = images.add(target_gold_img);
 
     let make_mat = |mats: &mut Assets<StandardMaterial>, tex: Handle<Image>, color: Color| {
         mats.add(StandardMaterial {
@@ -308,14 +300,6 @@ fn init_decal_assets(
     ));
     // Red trail ring: matches `DAOTurnBased`'s crimson enemy ring past remaining budget.
     pool.ring_red = Some(make_mat(materials, ring_tex, Color::srgba(0.95, 0.17, 0.13, 0.95)));
-    // Gold move target: native `vfx_movetarget.dds` is already gold, so white multiplier keeps exact art!
-    pool.target_gold = Some(make_mat(
-        materials,
-        target_tex.clone(),
-        Color::srgba(1.0, 0.96, 0.88, 0.96),
-    ));
-    // Red move target: tint gold `vfx_movetarget.dds` strongly into crimson for unreachable/over-budget!
-    pool.target_red = Some(make_mat(materials, target_tex, Color::srgba(1.0, 0.16, 0.12, 0.98)));
 }
 
 /// Builds a crisp 128×128 widened glowing ring RGBA texture matching `DAOTurnBased`'s
@@ -339,38 +323,6 @@ fn build_trail_ring_image() -> Image {
             rgba[idx] = (lum * 255.0).round() as u8;
             rgba[idx + 1] = (lum * 255.0).round() as u8;
             rgba[idx + 2] = (lum * 255.0).round() as u8;
-            rgba[idx + 3] = (alpha * 255.0).round() as u8;
-        }
-    }
-    rgba_image(size as u32, size as u32, rgba)
-}
-
-/// Procedural fallback compass-star reticle if `vfx_movetarget.dds` cannot be read.
-fn build_move_target_fallback() -> Image {
-    let size = 128usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    let half = (size as f32 - 1.0) * 0.5;
-    for y in 0..size {
-        for x in 0..size {
-            let dx = (x as f32 - half) / half;
-            let dy = (y as f32 - half) / half;
-            let r = dx.hypot(dy);
-            let ring = (1.0 - ((r - 0.76).abs() / 0.10).clamp(0.0, 1.0)).powf(1.4);
-            let inner = (1.0 - ((r - 0.26).abs() / 0.08).clamp(0.0, 1.0)).powf(1.5);
-            let star = if r > 0.22 && r < 0.94 {
-                let ax = dx.abs();
-                let ay = dy.abs();
-                let arm = ax.min(ay);
-                let width = (1.0 - r * 0.75) * 0.14;
-                (1.0 - (arm / width.max(0.02)).clamp(0.0, 1.0)).powf(1.6)
-            } else {
-                0.0
-            };
-            let alpha = (ring + inner * 0.8 + star * 0.95).clamp(0.0, 1.0);
-            let idx = (y * size + x) * 4;
-            rgba[idx] = 248;
-            rgba[idx + 1] = 212;
-            rgba[idx + 2] = 112;
             rgba[idx + 3] = (alpha * 255.0).round() as u8;
         }
     }
