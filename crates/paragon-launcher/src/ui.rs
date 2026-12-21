@@ -156,9 +156,10 @@ fn launcher_window_icon() -> egui::IconData {
         let x0 = (w - side) / 2;
         let y0 = (h - side) / 2;
         let mut rgba = Vec::with_capacity(side * side * 4);
+        let pixels = image.pixels();
         for y in y0..(y0 + side) {
             for x in x0..(x0 + side) {
-                let c = image.pixels[y * w + x];
+                let c = pixels[y * w + x];
                 rgba.extend_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
             }
         }
