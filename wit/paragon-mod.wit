@@ -503,13 +503,16 @@ interface host-world-draw {
     draw-ground-decal: func(center: vec3, radius: f32, kind: ground-decal-kind, color: color-rgba);
 }
 
-/// Sandboxed access to files inside this mod's own directory and virtual asset overrides on `Install`.
+/// Sandboxed access to files inside this mod's own directory, active game locale, and virtual asset overrides on `Install`.
 interface host-assets {
     /// Reads a relative file path inside `<mod_root>/` (rejects path traversal and escaping symlinks).
     read-mod-file: func(rel-path: string) -> result<list<u8>, string>;
 
     /// Registers a virtual override file (e.g. `.gda`, `.ncs`, `.dds`) layered on `Install` under this mod's ID.
     add-virtual-override: func(filename: string, data: list<u8>);
+
+    /// Returns the active game locale tag (e.g. `"en-us"`, `"ru-ru"`, `"fr-fr"`).
+    game-locale: func() -> string;
 }
 
 /// Optional remote / MCP tool registration (exposed via `paragon/mod_tools` and `tools/paragon_mcp.py`).

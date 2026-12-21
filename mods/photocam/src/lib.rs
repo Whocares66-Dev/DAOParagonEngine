@@ -6,9 +6,11 @@
 //! HUD hiding, clean screenshots, native Scaleform UI, and MCP tools run across `paragon:modding@0.1.0`.
 
 pub mod core;
+mod i18n;
 pub mod tools;
 
 use paragon_mod_sdk::engine::{GameCamera, GameMode, InputFrame, LoadScreen, Place, WorldClock};
+use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::{
     FreeCameraPose, KeyChord, ModStage, MovieSpec, OptionEntry, OptionSection, OptionsTab, ParagonWasmMod,
     ScaleformScaleMode, ScaleformValue, SystemSpec, actions, assets, camera, ecs, export_paragon_mod, hud, log,
@@ -16,6 +18,9 @@ use paragon_mod_sdk::{
 };
 
 use crate::core::{FlyInput, FlyPose, GameCameraSnapshot, LockedResult, Session, ToggledResult};
+
+const PANEL_SWF_EMBEDDED: &[u8] = include_bytes!("../ui/photocam.swf");
+const NAVBAR_SWF_EMBEDDED: &[u8] = include_bytes!("../ui/photocam_navbar.swf");
 
 const KEYMAP_PHOTO_CAM: &str = "photo_cam";
 
@@ -52,6 +57,8 @@ enum PanelCommand {
 
 #[derive(Default)]
 pub struct PhotoCamMod {
+    catalog: Catalog,
+    words_payload: String,
     session: Session,
     prior_pause: Option<(bool, bool)>,
     looking: bool,
@@ -60,19 +67,20 @@ pub struct PhotoCamMod {
 }
 
 impl PhotoCamMod {
-    fn register_options() {
+    fn register_options(catalog: &Catalog) {
+        let tr = |english| catalog.tr(english);
         let modal = |key, label, desc, chord| {
-            OptionEntry::keybind_in_keymap(key, label, desc, KeyChord::key(chord), KEYMAP_PHOTO_CAM)
+            OptionEntry::keybind_in_keymap(key, tr(label), tr(desc), KeyChord::key(chord), KEYMAP_PHOTO_CAM)
         };
         options::register_section(OptionSection {
-            title: "Photo Cam".to_owned(),
+            title: tr("Photo Cam").to_owned(),
             tab: OptionsTab::Game,
             column: None,
             entries: vec![
                 OptionEntry::keybind(
                     ACTION_TOGGLE,
-                    "Photo Cam",
-                    "Toggle free-fly Photo Cam on or off.",
+                    tr("Photo Cam"),
+                    tr("Toggle free-fly Photo Cam on or off."),
                     KeyChord::key("F8"),
                 ),
                 modal(
@@ -98,22 +106,17 @@ impl PhotoCamMod {
     }
 
     fn install_scaleform() {
-        match assets::read_mod_file("ui/photocam.swf") {
-            Ok(panel_swf) => scaleform::register_movie_spec(
-                MovieSpec::new(MOVIE_PHOTOCAM, &panel_swf)
-                    .scale_mode(ScaleformScaleMode::NoScale)
-                    .hide_in_screenshots(),
-            ),
-            Err(err) => log::error(&format!("photo_cam: failed to load ui/photocam.swf: {err}")),
-        }
+        let panel_swf = assets::read_mod_file("ui/photocam.swf").unwrap_or_else(|_| PANEL_SWF_EMBEDDED.to_vec());
+        scaleform::register_movie_spec(
+            MovieSpec::new(MOVIE_PHOTOCAM, &panel_swf)
+                .scale_mode(ScaleformScaleMode::NoScale)
+                .hide_in_screenshots(),
+        );
 
-        match assets::read_mod_file("ui/photocam_navbar.swf") {
-            Ok(navbar_swf) => {
-                scaleform::register_child_swf(SWF_NAVBAR_CHILD, &navbar_swf);
-                scaleform::load_into(MOVIE_NAVBAR, CLIP_NAVBAR_HOST, SWF_NAVBAR_CHILD);
-            }
-            Err(err) => log::error(&format!("photo_cam: failed to load ui/photocam_navbar.swf: {err}")),
-        }
+        let navbar_swf =
+            assets::read_mod_file("ui/photocam_navbar.swf").unwrap_or_else(|_| NAVBAR_SWF_EMBEDDED.to_vec());
+        scaleform::register_child_swf(SWF_NAVBAR_CHILD, &navbar_swf);
+        scaleform::load_into(MOVIE_NAVBAR, CLIP_NAVBAR_HOST, SWF_NAVBAR_CHILD);
 
         scaleform::register_external_prefix("PhotoCam_", 0);
     }
@@ -425,7 +428,10 @@ impl PhotoCamMod {
 
 impl ParagonWasmMod for PhotoCamMod {
     fn init(&mut self) {
-        Self::register_options();
+        self.catalog = i18n::load_for_game();
+        self.words_payload = self.catalog.encode_scaleform_words();
+
+        Self::register_options(&self.catalog);
         Self::install_scaleform();
         for spec in tools::tool_specs() {
             remote::register_tool(spec);
@@ -458,6 +464,7 @@ impl ParagonWasmMod for PhotoCamMod {
     fn on_external_call(&mut self, _movie: &str, call_name: &str, args: &[ScaleformValue]) -> Option<ScaleformValue> {
         let cmd = match call_name {
             "PhotoCam_GetState" => return Some(ScaleformValue::String(self.session.panel_state_string())),
+            "PhotoCam_GetWords" => return Some(ScaleformValue::String(self.words_payload.clone())),
             "PhotoCam_Toggle" => PanelCommand::Toggle,
             "PhotoCam_Exit" => PanelCommand::Exit,
             "PhotoCam_Capture" => PanelCommand::Capture,

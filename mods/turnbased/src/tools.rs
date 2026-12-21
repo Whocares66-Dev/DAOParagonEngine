@@ -1,5 +1,6 @@
 //! MCP / remote tool definitions and handlers for Turn-Based Combat.
 
+use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::remote::{self, parse_bool_switch};
 use paragon_mod_sdk::serde_json::{self, json};
 use paragon_mod_sdk::{RemoteToolSpec, options};
@@ -40,7 +41,12 @@ pub fn register_tools() {
     ));
 }
 
-pub fn handle_remote_tool(machine: &mut TurnMachine, name: &str, args_json: &str) -> Result<String, String> {
+pub fn handle_remote_tool(
+    machine: &mut TurnMachine,
+    catalog: &Catalog,
+    name: &str,
+    args_json: &str,
+) -> Result<String, String> {
     match name {
         "turnbased_state" => Ok(state_json(machine)),
         "turnbased_toggle" => {
@@ -53,7 +59,7 @@ pub fn handle_remote_tool(machine: &mut TurnMachine, name: &str, args_json: &str
             next.enabled = target;
             machine.apply_settings(next);
             let dirs = machine.take_directives();
-            apply_directives(&dirs);
+            apply_directives(&dirs, catalog);
             Ok(state_json(machine))
         }
         "turnbased_end_turn" => {
@@ -62,7 +68,7 @@ pub fn handle_remote_tool(machine: &mut TurnMachine, name: &str, args_json: &str
             }
             machine.request_end_turn();
             let dirs = machine.take_directives();
-            apply_directives(&dirs);
+            apply_directives(&dirs, catalog);
             Ok(state_json(machine))
         }
         "turnbased_delay" => {
@@ -71,7 +77,7 @@ pub fn handle_remote_tool(machine: &mut TurnMachine, name: &str, args_json: &str
             }
             machine.request_delay_turn();
             let dirs = machine.take_directives();
-            apply_directives(&dirs);
+            apply_directives(&dirs, catalog);
             Ok(state_json(machine))
         }
         "turnbased_pause" => {
@@ -80,7 +86,7 @@ pub fn handle_remote_tool(machine: &mut TurnMachine, name: &str, args_json: &str
             }
             machine.toggle_player_pause();
             let dirs = machine.take_directives();
-            apply_directives(&dirs);
+            apply_directives(&dirs, catalog);
             Ok(state_json(machine))
         }
         other => Err(format!("unknown turnbased tool {other:?}")),

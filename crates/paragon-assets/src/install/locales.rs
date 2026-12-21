@@ -159,7 +159,7 @@ impl InstallIndex {
         stems
     }
 
-    pub(crate) fn language(&self) -> &str {
+    pub fn language(&self) -> &str {
         &self.options.language
     }
 

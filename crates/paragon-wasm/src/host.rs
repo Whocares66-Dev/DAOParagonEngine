@@ -115,6 +115,7 @@ pub(crate) enum ScopedExecution {
 pub struct WasmModStoreData {
     pub mod_id: String,
     pub mod_root: PathBuf,
+    pub game_locale: String,
     pub wasi: WasiCtx,
     pub table: ResourceTable,
     pub(crate) execution: Option<ScopedExecution>,
@@ -130,11 +131,12 @@ pub struct WasmModStoreData {
 unsafe impl Send for WasmModStoreData {}
 
 impl WasmModStoreData {
-    pub fn new(mod_id: String, mod_root: PathBuf) -> Self {
+    pub fn new(mod_id: String, mod_root: PathBuf, game_locale: String) -> Self {
         let wasi = WasiCtxBuilder::new().build();
         Self {
             mod_id,
             mod_root,
+            game_locale,
             wasi,
             table: ResourceTable::new(),
             execution: None,
@@ -1989,6 +1991,10 @@ impl host_assets::Host for WasmModStoreData {
                 install.0.add_virtual_file(&mod_id, &filename, data);
             }
         });
+    }
+
+    fn game_locale(&mut self) -> String {
+        self.game_locale.clone()
     }
 }
 

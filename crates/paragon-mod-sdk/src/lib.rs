@@ -8,6 +8,7 @@
 //! ```
 
 pub mod engine;
+pub mod i18n;
 mod remote_args;
 pub mod types;
 #[cfg(target_arch = "wasm32")]
@@ -1248,6 +1249,18 @@ pub mod assets {
         crate::wit_bridge::host_assets::add_virtual_override(filename, data);
         #[cfg(not(target_arch = "wasm32"))]
         let _ = (filename, data);
+    }
+
+    /// Returns the active game locale tag (e.g. `"en-us"`, `"ru-ru"`, `"fr-fr"`).
+    pub fn game_locale() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_assets::game_locale()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            "en-us".to_owned()
+        }
     }
 }
 

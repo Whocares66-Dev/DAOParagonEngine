@@ -6,6 +6,7 @@
 //! native Scaleform UI (`turnorder.swf` + `turnbased_tactics.swf`), and MCP tools.
 
 pub mod core;
+mod i18n;
 mod preview;
 mod scaleform;
 mod tools;
@@ -15,6 +16,7 @@ use paragon_mod_sdk::engine::{
     Abilities, ActiveHero, ActiveModule, Activity, CreatureData, EffectClockControl, Effects, Holdings, InputFrame,
     ItemData, ModelState, Object, Orders, PartyData, Place, PortraitNames,
 };
+use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::{
     AbilityInfo, CommandDecision, CommandSource, KeyChord, ModStage, OptionEntry, OptionSection, OptionsColumn,
     OptionsTab, ParagonWasmMod, ScaleformValue, SystemRunCondition, SystemSpec, actions, camera, combat, ecs, events,
@@ -39,6 +41,7 @@ pub const KEY_END_TURN: &str = "TurnBasedEndTurn";
 
 #[derive(Default)]
 pub struct TurnBasedMod {
+    catalog: Catalog,
     machine: TurnMachine,
     ui: TurnScaleformUi,
     preview: HoverPreview,
@@ -111,7 +114,7 @@ impl TurnBasedMod {
                 _ => {}
             }
         }
-        apply_directives(&directives);
+        apply_directives(&directives, &self.catalog);
         (focused, selected)
     }
 
@@ -220,6 +223,7 @@ impl TurnBasedMod {
             &mut self.sheet_tables,
             &input,
             &self.preview,
+            &self.catalog,
         );
         let (mut focused_this_tick, mut selected_this_tick) = self.flush_directives();
 
@@ -284,48 +288,52 @@ impl TurnBasedMod {
 
 impl ParagonWasmMod for TurnBasedMod {
     fn init(&mut self) {
+        self.catalog = i18n::load_for_game();
+        self.ui.set_words_payload(self.catalog.encode_scaleform_words());
+
+        let tr = |english| self.catalog.tr(english);
         options::register_section(OptionSection {
-            title: "Turn-based".to_owned(),
+            title: tr("Turn-based").to_owned(),
             tab: OptionsTab::Game,
             column: Some(OptionsColumn::Left),
             entries: vec![
                 OptionEntry::toggle(
                     KEY_ENABLED,
-                    "Turn-based combat",
-                    "Play fights in turns. Changes outside a fight only.",
+                    tr("Turn-based combat"),
+                    tr("Play fights in turns. Changes outside a fight only."),
                     true,
                 )
                 .out_of_combat_only(),
                 OptionEntry::choice(
                     KEY_DAMAGE_SCALE,
-                    "Damage scaling",
-                    "Damage to your party and enemies during turn-based fights",
+                    tr("Damage scaling"),
+                    tr("Damage to your party and enemies during turn-based fights"),
                     DAMAGE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                     0,
                 ),
                 OptionEntry::choice(
                     KEY_FIGHT_SPEED,
-                    "Fight speed",
-                    "How fast a turn-based fight runs",
+                    tr("Fight speed"),
+                    tr("How fast a turn-based fight runs"),
                     SPEED_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                     1,
                 ),
                 OptionEntry::keybind(
                     KEY_TOGGLE_MODE,
-                    "Toggle turn-based combat",
-                    "Toggles turn-based combat on or off while out of combat.",
+                    tr("Toggle turn-based combat"),
+                    tr("Toggles turn-based combat on or off while out of combat."),
                     KeyChord::key("None"),
                 ),
                 OptionEntry::keybind(
                     KEY_DELAY_TURN,
-                    "Delay turn",
-                    "Moves the active fighter to the end of the current round.",
+                    tr("Delay turn"),
+                    tr("Moves the active fighter to the end of the current round."),
                     KeyChord::key("None"),
                 ),
                 OptionEntry::keybind(
                     KEY_END_TURN,
-                    "End turn",
-                    "Ends the active fighter's turn and banks unused rollover time.",
+                    tr("End turn"),
+                    tr("Ends the active fighter's turn and banks unused rollover time."),
                     KeyChord::key("Enter"),
                 ),
             ],
@@ -412,7 +420,7 @@ impl ParagonWasmMod for TurnBasedMod {
     }
 
     fn on_remote_tool(&mut self, name: &str, args_json: &str) -> Result<String, String> {
-        tools::handle_remote_tool(&mut self.machine, name, args_json)
+        tools::handle_remote_tool(&mut self.machine, &self.catalog, name, args_json)
     }
 
     fn on_command_gate(
@@ -429,7 +437,7 @@ impl ParagonWasmMod for TurnBasedMod {
     }
 }
 
-pub(crate) fn apply_directives(directives: &[MachineDirective]) {
+pub(crate) fn apply_directives(directives: &[MachineDirective], catalog: &Catalog) {
     for dir in directives {
         match dir {
             MachineDirective::SetPaused { paused } => actions::set_paused(*paused, false),
@@ -446,7 +454,10 @@ pub(crate) fn apply_directives(directives: &[MachineDirective]) {
                 hooks::advance_creature_effects_ms(*creature, *ms)
             }
             MachineDirective::ReleaseConjure { creature } => hooks::release_conjure(*creature),
-            MachineDirective::DisplayFloaty { target, text, color } => actions::display_floaty(*target, text, *color),
+            MachineDirective::DisplayFloaty { target, text, color } => {
+                let localized = i18n::translate_floaty(catalog, text);
+                actions::display_floaty(*target, &localized, *color);
+            }
             MachineDirective::SetSpeedMultiplier { speed } => hud::set_speed_override(0, *speed),
             MachineDirective::SetDamageMultiplier { mult } => hooks::set_damage_scale(*mult),
             MachineDirective::InterceptPauseKey { intercept } => hud::set_pause_intercept(*intercept),

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use paragon_mod_sdk::engine::{CursorTarget, InputFrame};
+use paragon_mod_sdk::i18n::Catalog;
 use paragon_mod_sdk::{MovieSpec, ScaleformValue, log, property, scaleform};
 
 use crate::core::machine::TurnMachine;
@@ -36,6 +37,7 @@ pub struct TurnScaleformUi {
     view_payload: String,
     preview_payload: String,
     sheet_payload: String,
+    words_payload: String,
     /// Per-creature tactics checkbox state (`-1` hidden/hero, `0` manual, `1` use tactics).
     tactics_boxes: HashMap<u32, i32>,
     last_tactics_boxes: HashMap<u32, i32>,
@@ -64,6 +66,10 @@ impl TurnScaleformUi {
         scaleform::register_fscommand_prefix("TurnBased_", 0);
     }
 
+    pub fn set_words_payload(&mut self, payload: String) {
+        self.words_payload = payload;
+    }
+
     pub fn reset_for_load(&mut self) {
         self.scroll_offset = 0;
         self.hovered_fighter = None;
@@ -75,7 +81,8 @@ impl TurnScaleformUi {
             "TB_GetView" => Some(ScaleformValue::String(self.view_payload.clone())),
             "TB_GetPreview" => Some(ScaleformValue::String(self.preview_payload.clone())),
             "TB_GetSheet" => Some(ScaleformValue::String(self.sheet_payload.clone())),
-            "TB_GetWords" | "TB_GetShow" => Some(ScaleformValue::String(String::new())),
+            "TB_GetWords" => Some(ScaleformValue::String(self.words_payload.clone())),
+            "TB_GetShow" => Some(ScaleformValue::String(String::new())),
             "TurnBased_TacticsBox" => {
                 let id = args.first().and_then(parse_id_arg);
                 let state = id.and_then(|id| self.tactics_boxes.get(&id).copied()).unwrap_or(-1);
@@ -151,6 +158,7 @@ impl TurnScaleformUi {
         sheet_tables: &mut SheetTableCache,
         input: &InputFrame,
         preview: &HoverPreview,
+        catalog: &Catalog,
     ) -> Option<u32> {
         let end_turn = std::mem::replace(&mut self.end_turn, false);
         let delay_turn = std::mem::replace(&mut self.delay_turn, false);
@@ -196,7 +204,7 @@ impl TurnScaleformUi {
         {
             sheet_tables
                 .read_creature_sheet(id)
-                .map_or_default(|facts| encode_sheet(&facts))
+                .map_or_default(|facts| encode_sheet(&facts, catalog))
         } else {
             String::new()
         };
@@ -551,10 +559,10 @@ fn append_record(out: &mut String, fields: &[String]) {
     }
 }
 
-fn encode_sheet(facts: &CreatureSheetFacts) -> String {
+fn encode_sheet(facts: &CreatureSheetFacts, catalog: &Catalog) -> String {
     let prop = |id: i32| facts.properties.iter().find(|p| p.id == id);
 
-    let level_label = prop(property::LEVEL).map_or_else(|| "Level".to_owned(), |p| clean_label(&p.label));
+    let level_label = prop(property::LEVEL).map_or_else(|| catalog.tr("Level").to_owned(), |p| clean_label(&p.label));
     let level_str = format!("{level_label} {}", facts.level);
 
     let mut out = String::new();
@@ -615,7 +623,7 @@ fn encode_sheet(facts: &CreatureSheetFacts) -> String {
             0,
         ));
     }
-    push_section(&mut out, "Stats", stats_rows.len(), &stats_rows);
+    push_section(&mut out, catalog.tr("Stats"), stats_rows.len(), &stats_rows);
 
     // 2. Attributes (Strength, Dexterity, Magic | Constitution, Cunning, Willpower)
     let mut attr_rows = Vec::new();
@@ -635,7 +643,7 @@ fn encode_sheet(facts: &CreatureSheetFacts) -> String {
             ));
         }
     }
-    push_section(&mut out, "Attributes", 3, &attr_rows);
+    push_section(&mut out, catalog.tr("Attributes"), 3, &attr_rows);
 
     // 3. Offense
     let dual = facts.off_hand_kind != WeaponKind::None;
@@ -708,7 +716,7 @@ fn encode_sheet(facts: &CreatureSheetFacts) -> String {
     }
     let offense_left = main_rows.len();
     main_rows.extend(off_rows);
-    push_section(&mut out, "Offense", offense_left, &main_rows);
+    push_section(&mut out, catalog.tr("Offense"), offense_left, &main_rows);
 
     // 4. Defense
     let mut def_rows = Vec::new();
@@ -721,7 +729,7 @@ fn encode_sheet(facts: &CreatureSheetFacts) -> String {
             ));
         }
     }
-    push_section(&mut out, "Defense", def_rows.len(), &def_rows);
+    push_section(&mut out, catalog.tr("Defense"), def_rows.len(), &def_rows);
 
     // 5. Resistances
     let mut res_rows = Vec::new();
@@ -744,7 +752,7 @@ fn encode_sheet(facts: &CreatureSheetFacts) -> String {
             tone_of(p.total, p.precision),
         ));
     }
-    push_section(&mut out, "Resistances", res_left, &res_rows);
+    push_section(&mut out, catalog.tr("Resistances"), res_left, &res_rows);
 
     out
 }

@@ -102,6 +102,48 @@ function ask(name, value)
     return flash.external.ExternalInterface.call(name, value);
 }
 
+var WORDS = null;
+function loadWords()
+{
+    WORDS = {};
+    if (!flash.external.ExternalInterface.available)
+    {
+        return;
+    }
+    var all = flash.external.ExternalInterface.call("PhotoCam_GetWords");
+    if (all == undefined || all == null)
+    {
+        return;
+    }
+    var lines = String(all).split(String.fromCharCode(30));
+    for (var i = 0; i < lines.length; i++)
+    {
+        var pair = lines[i].split(String.fromCharCode(31));
+        if (pair.length == 2 && pair[1].length > 0)
+        {
+            WORDS["w_" + pair[0]] = pair[1];
+        }
+    }
+}
+function tr(english)
+{
+    if (WORDS == null)
+    {
+        loadWords();
+    }
+    var said = WORDS["w_" + english];
+    return said == undefined ? english : said;
+}
+function trf(english)
+{
+    var out = tr(english);
+    for (var i = 1; i < arguments.length; i++)
+    {
+        out = out.split("{" + (i - 1) + "}").join(String(arguments[i]));
+    }
+    return out;
+}
+
 function click()
 {
     fscommand("PlayGUISound", "1 Click"); // SoundEvents.ST_BUTTON, ET_CLICK, as the game's buttons
@@ -171,7 +213,7 @@ function lockBox(panel, y)
     stopAll(box);
     box._x = PAD;
     box._y = y;
-    box.Label_mc.TextField.text = "Lock camera";
+    box.Label_mc.TextField.text = tr("Lock camera");
     // The tick is Down_mc's second frame. A paused movie does not go to a frame (seen 2026-10-15:
     // the tick did not come while paused, a thumb's place did), so it stands on that frame from
     // the start and is shown or hidden.
@@ -314,7 +356,7 @@ function degrees(v)
 
 function metres(v)
 {
-    return (Math.round(v * 10) / 10) + " m/s";
+    return trf("{0} m/s", Math.round(v * 10) / 10);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -468,7 +510,7 @@ function build()
 {
     var panel = _root.createEmptyMovieClip("panel", 10);
     var y = PAD - 2;
-    title(panel, PAD, y + TITLE_MIDDLE, WIDTH - 2 * PAD, "Photo Cam");
+    title(panel, PAD, y + TITLE_MIDDLE, WIDTH - 2 * PAD, tr("Photo Cam"));
     // The user, 2026-10-15: "a top right button to minimize the ui, retaining only a small box w/ a
     // maximize button".
     squareButton(panel, "minimize", 60, false, WIDTH - PAD + 4, y + TITLE_MIDDLE, function()
@@ -478,16 +520,16 @@ function build()
     y += 34;
     panel.lock = lockBox(panel, y);
     y += 40;
-    panel.fov = slider(panel, "fov", 30, y, "Field of view", fovFraction, fovOf, fovStep, degrees, "PhotoCam_SetFov");
+    panel.fov = slider(panel, "fov", 30, y, tr("Field of view"), fovFraction, fovOf, fovStep, degrees, "PhotoCam_SetFov");
     y += 54;
-    panel.speed = slider(panel, "speed", 40, y, "Move speed", speedFraction, speedOf, speedStep, metres,
+    panel.speed = slider(panel, "speed", 40, y, tr("Move speed"), speedFraction, speedOf, speedStep, metres,
                          "PhotoCam_SetSpeed");
     y += 58;
     // Capture and Exit side by side, Exit at the right (the user: "add button left of exit,
     // capture, to take screenshot").
     var half = (WIDTH - 2 * PAD - BUTTON_GAP) / 2;
-    menuButton(panel, "capture", 51, "Capture", PAD, y, half, "PhotoCam_Capture");
-    var exit = menuButton(panel, "exit", 50, "Exit", PAD + half + BUTTON_GAP, y, half, "PhotoCam_Exit");
+    menuButton(panel, "capture", 51, tr("Capture"), PAD, y, half, "PhotoCam_Capture");
+    var exit = menuButton(panel, "exit", 50, tr("Exit"), PAD + half + BUTTON_GAP, y, half, "PhotoCam_Exit");
     y += exit._height;
     var back = panel.createEmptyMovieClip("back", 0);
     tooltipBox(back, WIDTH, y + PAD - 4);
@@ -496,7 +538,7 @@ function build()
 
     var small = _root.createEmptyMovieClip("small", 11);
     // Centred in what the square leaves of the small box.
-    title(small, PAD, SMALL_HEIGHT / 2, SMALL_WIDTH - 2 * PAD - SQUARE, "Photo Cam");
+    title(small, PAD, SMALL_HEIGHT / 2, SMALL_WIDTH - 2 * PAD - SQUARE, tr("Photo Cam"));
     squareButton(small, "maximize", 60, true, SMALL_WIDTH - PAD + 4, SMALL_HEIGHT / 2, function()
     {
         showSmall(false);

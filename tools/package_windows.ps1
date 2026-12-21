@@ -155,6 +155,10 @@ try {
             if (Test-Path $overrideSrc) {
                 Copy-Item -Recurse $overrideSrc (Join-Path $dstMod 'override')
             }
+            $translationsSrc = Join-Path $modDir.FullName 'translations'
+            if (Test-Path $translationsSrc) {
+                Copy-Item -Recurse $translationsSrc (Join-Path $dstMod 'translations')
+            }
         }
     }
 

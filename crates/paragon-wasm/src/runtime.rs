@@ -117,6 +117,7 @@ pub struct WasmModManager {
     fuel_per_call: u64,
     search_dirs: Vec<PathBuf>,
     state_file: Option<PathBuf>,
+    locale_override: Option<String>,
     disabled_ids: BTreeSet<String>,
     mods: Vec<LoadedModEntry>,
 }
@@ -139,9 +140,15 @@ impl WasmModManager {
             fuel_per_call: config.fuel_per_call,
             search_dirs: config.search_dirs,
             state_file: config.state_file,
+            locale_override: None,
             disabled_ids: BTreeSet::new(),
             mods: Vec::new(),
         })
+    }
+
+    /// Overrides the game locale reported by `host-assets::game-locale` (used in tests).
+    pub fn set_locale_override(&mut self, locale: Option<String>) {
+        self.locale_override = locale;
     }
 
     pub fn search_dirs(&self) -> &[PathBuf] {
@@ -560,9 +567,18 @@ impl WasmModManager {
         let component = Component::from_file(&self.engine, wasm_path)
             .map_err(|e| format!("failed to compile {}: {e}", wasm_path.display()))?;
 
+        let game_locale = self
+            .locale_override
+            .clone()
+            .or_else(|| {
+                world
+                    .get_resource::<Install>()
+                    .map(|install| install.0.language().to_owned())
+            })
+            .unwrap_or_else(paragon_assets::language);
         let mut store = Store::new(
             &self.engine,
-            WasmModStoreData::new(mod_id.clone(), discovered.root.clone()),
+            WasmModStoreData::new(mod_id.clone(), discovered.root.clone(), game_locale),
         );
         store
             .set_fuel(self.fuel_per_call)

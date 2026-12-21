@@ -174,6 +174,9 @@ stage_bundled_mods() {
         if [[ -d "$mod_dir/override" ]]; then
             cp -R "$mod_dir/override" "$dst/override"
         fi
+        if [[ -d "$mod_dir/translations" ]]; then
+            cp -R "$mod_dir/translations" "$dst/translations"
+        fi
     done
 }
 

@@ -1024,3 +1024,96 @@ fn turnbased_wasm_mod_runs_end_to_end_in_bevy_ecs() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn built_in_wasm_mods_localize_options_and_scaleform_words_for_ru_ru() {
+    let photo_wasm = ensure_built_wasm_mod("photocam", "photo_cam.wasm");
+    let turn_wasm = ensure_built_wasm_mod("turnbased", "turn_based.wasm");
+    let mods_src = workspace_mods_dir();
+
+    let temp_dir = std::env::temp_dir().join(format!("paragon_wasm_i18n_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    for (id, wasm_path) in [("photocam", &photo_wasm), ("turnbased", &turn_wasm)] {
+        let dst = temp_dir.join(id);
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::copy(mods_src.join(id).join("modinfo.json"), dst.join("modinfo.json")).unwrap();
+        std::fs::copy(wasm_path, dst.join(wasm_path.file_name().unwrap())).unwrap();
+    }
+
+    let mut app = App::new();
+    app.add_plugins(WasmModsPlugin::with_config(WasmModConfig {
+        search_dirs: vec![temp_dir.clone()],
+        state_file: None,
+        ..Default::default()
+    }))
+    .insert_resource(ModOptionsRegistry::default())
+    .insert_resource(ModScaleform::default())
+    .insert_resource(ModCameraDirector::default())
+    .insert_resource(ModActions::default())
+    .insert_resource(ModHudOverrides::default())
+    .insert_resource(ModPauseGate::default())
+    .insert_resource(paragon_core::modding::ModHooks::default())
+    .insert_resource(paragon_core::modding::EffectClockControl::default())
+    .insert_resource(paragon_plugin::hooks::ModSpeedOverride::default())
+    .insert_resource(paragon_plugin::world_draw::ModWorldDraw::default())
+    .insert_resource(paragon_plugin::combat::ModTables::default())
+    .insert_resource(HostEngineAdapter(Arc::new(MockEngineAdapter::default())));
+
+    app.world_mut()
+        .resource_mut::<WasmModManager>()
+        .set_locale_override(Some("ru-ru".to_owned()));
+
+    let loaded = load_discovered_mods(app.world_mut());
+    assert_eq!(loaded, 2, "expected both photocam and turnbased WASM mods to load");
+
+    // Verify localized option titles & entries registered into ModOptionsRegistry.
+    {
+        let opts = app.world().resource::<ModOptionsRegistry>();
+        let sections = opts.sections();
+        let photo = sections
+            .iter()
+            .find(|s| s.mod_id == "photocam")
+            .expect("photocam section");
+        assert_eq!(photo.title, "Фоторежим");
+        assert_eq!(
+            photo.entries.iter().find(|e| e.key == "PhotoCamLock").unwrap().label,
+            "Закрепить камеру"
+        );
+
+        let tb = sections
+            .iter()
+            .find(|s| s.mod_id == "turnbased")
+            .expect("turnbased section");
+        assert_eq!(tb.title, "Пошаговый");
+        assert_eq!(
+            tb.entries.iter().find(|e| e.key == "TurnBasedCombat").unwrap().label,
+            "Пошаговый бой"
+        );
+    }
+
+    // Verify Scaleform ExternalInterface word tables for both mods.
+    {
+        let sf = app.world().resource::<ModScaleform>();
+        let photo_words = sf
+            .handle_external("photocam", "PhotoCam_GetWords", &[])
+            .expect("PhotoCam_GetWords reply");
+        let photo_str = photo_words.as_str().expect("PhotoCam_GetWords returns string");
+        assert!(photo_str.contains("Photo Cam\u{001F}Фоторежим"), "got: {photo_str:?}");
+        assert!(photo_str.contains("Capture\u{001F}Снимок"), "got: {photo_str:?}");
+        assert!(photo_str.contains("{0} m/s\u{001F}{0} м/с"), "got: {photo_str:?}");
+
+        let tb_words = sf
+            .handle_external("turnorder", "TB_GetWords", &[])
+            .expect("TB_GetWords reply");
+        let tb_str = tb_words.as_str().expect("TB_GetWords returns string");
+        assert!(tb_str.contains("Delay\u{001F}Отложить"), "got: {tb_str:?}");
+        assert!(tb_str.contains("End\u{001F}Конец"), "got: {tb_str:?}");
+        assert!(
+            tb_str.contains("Use when turn-based\u{001F}Использовать в пошаговом бою"),
+            "got: {tb_str:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

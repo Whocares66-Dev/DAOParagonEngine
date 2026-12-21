@@ -24,6 +24,39 @@ function ask(name, value)
     return flash.external.ExternalInterface.call(name, value);
 }
 
+var WORDS = null;
+function loadWords()
+{
+    WORDS = {};
+    if (!flash.external.ExternalInterface.available)
+    {
+        return;
+    }
+    var all = flash.external.ExternalInterface.call("PhotoCam_GetWords");
+    if (all == undefined || all == null)
+    {
+        return;
+    }
+    var lines = String(all).split(String.fromCharCode(30));
+    for (var i = 0; i < lines.length; i++)
+    {
+        var pair = lines[i].split(String.fromCharCode(31));
+        if (pair.length == 2 && pair[1].length > 0)
+        {
+            WORDS["w_" + pair[0]] = pair[1];
+        }
+    }
+}
+function tr(english)
+{
+    if (WORDS == null)
+    {
+        loadWords();
+    }
+    var said = WORDS["w_" + english];
+    return said == undefined ? english : said;
+}
+
 function look(button, which)
 {
     button.normal._visible = which == 0;
@@ -41,7 +74,7 @@ function tooltipText()
                                                      "InputMappings.Mappings.PhotoCamToggle.PrimaryMappedKey");
     var valid = key != undefined && key != null && String(key).length > 0
                 && String(key).lastIndexOf("?") != String(key).length - 1;
-    return "Photo Cam" + (valid ? "  <b>(" + key + ") </b>" : "");
+    return tr("Photo Cam") + (valid ? "  <b>(" + key + ") </b>" : "");
 }
 
 function setValue(name, value)
