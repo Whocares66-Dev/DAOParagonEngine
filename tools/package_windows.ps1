@@ -111,6 +111,35 @@ try {
     Copy-Item $gameBin (Join-Path $stage 'paragon.exe')
     Copy-Item $launcherBin (Join-Path $stage 'paragon-launcher.exe')
 
+    # Bundle built-in mods (`mods/*` containing `modinfo.json`) alongside paragon.exe so they work
+    # out of the box with zero Documents setup (user mods in Documents\BioWare\Dragon Age\Mods\ override).
+    $modsSrc = Join-Path $repo 'mods'
+    if (Test-Path $modsSrc) {
+        foreach ($modDir in Get-ChildItem -Path $modsSrc -Directory) {
+            $manifestPath = Join-Path $modDir.FullName 'modinfo.json'
+            if (-not (Test-Path $manifestPath)) { continue }
+            $dstMod = Join-Path (Join-Path $stage 'mods') $modDir.Name
+            New-Item -ItemType Directory -Force $dstMod | Out-Null
+            Copy-Item $manifestPath (Join-Path $dstMod 'modinfo.json')
+            foreach ($wasm in Get-ChildItem -Path $modDir.FullName -Filter '*.wasm' -File) {
+                Copy-Item $wasm.FullName (Join-Path $dstMod $wasm.Name)
+            }
+            $meta = Get-Content $manifestPath -Raw | ConvertFrom-Json
+            if ($meta.image) {
+                $imgSrc = Join-Path $modDir.FullName $meta.image
+                if (Test-Path $imgSrc) {
+                    $imgDst = Join-Path $dstMod $meta.image
+                    New-Item -ItemType Directory -Force (Split-Path -Parent $imgDst) | Out-Null
+                    Copy-Item $imgSrc $imgDst
+                }
+            }
+            $overrideSrc = Join-Path $modDir.FullName 'override'
+            if (Test-Path $overrideSrc) {
+                Copy-Item -Recurse $overrideSrc (Join-Path $dstMod 'override')
+            }
+        }
+    }
+
     foreach ($notice in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
         $src = Join-Path $repo $notice
         if (Test-Path $src) { Copy-Item $src (Join-Path $licensesDir $notice) }

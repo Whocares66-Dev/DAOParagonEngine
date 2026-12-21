@@ -13,6 +13,7 @@ pub mod types;
 #[cfg(target_arch = "wasm32")]
 pub mod wit_bridge;
 
+pub use paragon_types::constants::{self, ability, class, command, effect, property, table};
 pub use serde;
 pub use serde_json;
 pub use types::*;
@@ -43,9 +44,28 @@ pub trait ParagonWasmMod: Default + 'static {
     fn on_remote_tool(&mut self, name: &str, _args_json: &str) -> Result<String, String> {
         Err(format!("unknown remote tool {name:?}"))
     }
+
+    /// Called synchronously when a creature attempts to queue a command (if [`hooks::register_command_gate`]
+    /// was called during [`Self::init`]).
+    fn on_command_gate(
+        &mut self,
+        _object: u32,
+        _command_kind: i32,
+        _source: CommandSource,
+        _ability: Option<&AbilityInfo>,
+        _ranged: bool,
+        _target: u32,
+    ) -> CommandDecision {
+        CommandDecision::Allow
+    }
 }
 
 /// Exports a [`ParagonWasmMod`] implementation as a WebAssembly Component Model guest.
+///
+/// - `export_paragon_mod!(MyMod);` exports the core `paragon-mod` world (`guest` only).
+/// - `export_paragon_mod!(MyMod, command_gate);` additionally exports the optional `command-gate-guest`
+///   interface (`command-gate-mod` world) for mods that call [`hooks::register_command_gate`].
+///
 /// Expands to a no-op on non-`wasm32` targets so mod crates can run native unit tests with `cargo test`.
 #[macro_export]
 macro_rules! export_paragon_mod {
@@ -110,6 +130,92 @@ macro_rules! export_paragon_mod {
             }
 
             $crate::wit_bridge::export_wit_guest!(GuestComponent with_types_in $crate::wit_bridge);
+        }
+    };
+    ($mod_ty:ident, command_gate) => {
+        #[cfg(target_arch = "wasm32")]
+        mod __paragon_wasm_export {
+            use std::cell::RefCell;
+            use super::$mod_ty;
+            use $crate::ParagonWasmMod;
+            use $crate::wit_bridge::{
+                WitCommandGateGuest, WitGuest, ability_info_from_wit, command_decision_to_wit,
+                command_source_from_wit, scaleform_value_from_wit, scaleform_value_to_wit, wit_types,
+            };
+
+            std::thread_local! {
+                static INSTANCE: RefCell<$mod_ty> = RefCell::new(<$mod_ty as Default>::default());
+            }
+
+            struct GuestComponent;
+
+            impl WitGuest for GuestComponent {
+                fn init() {
+                    INSTANCE.with(|cell| {
+                        let mut guard = cell.borrow_mut();
+                        *guard = <$mod_ty as Default>::default();
+                        guard.init();
+                    });
+                }
+
+                fn run_system(name: String) {
+                    INSTANCE.with(|cell| cell.borrow_mut().run_system(&name));
+                }
+
+                fn on_external_call(
+                    movie: String,
+                    call_name: String,
+                    args: Vec<wit_types::ScaleformValue>,
+                ) -> Option<wit_types::ScaleformValue> {
+                    let converted: Vec<$crate::ScaleformValue> =
+                        args.into_iter().map(scaleform_value_from_wit).collect();
+                    INSTANCE.with(|cell| {
+                        cell.borrow_mut()
+                            .on_external_call(&movie, &call_name, &converted)
+                            .map(scaleform_value_to_wit)
+                    })
+                }
+
+                fn on_fscommand(
+                    movie: String,
+                    command: String,
+                    args: String,
+                ) -> Option<wit_types::ScaleformValue> {
+                    INSTANCE.with(|cell| {
+                        cell.borrow_mut()
+                            .on_fscommand(&movie, &command, &args)
+                            .map(scaleform_value_to_wit)
+                    })
+                }
+
+                fn on_remote_tool(name: String, args_json: String) -> Result<String, String> {
+                    INSTANCE.with(|cell| cell.borrow_mut().on_remote_tool(&name, &args_json))
+                }
+            }
+
+            impl WitCommandGateGuest for GuestComponent {
+                fn on_command_gate(
+                    object: u32,
+                    command_kind: i32,
+                    source: wit_types::CommandSource,
+                    ability: Option<wit_types::AbilityInfo>,
+                    ranged: bool,
+                    target: u32,
+                ) -> wit_types::CommandDecision {
+                    let src = command_source_from_wit(source);
+                    let abi = ability.map(ability_info_from_wit);
+                    let decision = INSTANCE.with(|cell| {
+                        cell.borrow_mut()
+                            .on_command_gate(object, command_kind, src, abi.as_ref(), ranged, target)
+                    });
+                    command_decision_to_wit(decision)
+                }
+            }
+
+            $crate::wit_bridge::export_wit_guest!(GuestComponent with_types_in $crate::wit_bridge);
+            $crate::wit_bridge::command_gate_world::export_wit_command_gate!(
+                GuestComponent with_types_in $crate::wit_bridge::command_gate_world
+            );
         }
     };
 }
@@ -201,10 +307,11 @@ pub mod ecs {
         }
     }
 
-    pub fn get_creature_property(object_id: u32, property_id: i32) -> Option<f32> {
+    pub fn get_creature_property(object_id: u32, property_id: i32) -> Option<crate::types::PropertyValues> {
         #[cfg(target_arch = "wasm32")]
         {
             crate::wit_bridge::host_ecs::get_creature_property(object_id, property_id)
+                .map(crate::wit_bridge::property_values_from_wit)
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -455,6 +562,18 @@ pub mod ecs {
         }
     }
 
+    pub fn m2da_row_ids(table_id: i32) -> Vec<i32> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_ecs::m2da_row_ids(table_id)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = table_id;
+            Vec::new()
+        }
+    }
+
     pub fn talk_string(strref: u32) -> Option<String> {
         #[cfg(target_arch = "wasm32")]
         {
@@ -702,6 +821,13 @@ pub mod options {
             let _ = key;
             None
         }
+    }
+
+    pub fn set_toggle(key: &str, value: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_options::set_toggle(key, value);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (key, value);
     }
 
     pub fn get_choice(key: &str) -> Option<u32> {
@@ -1151,5 +1277,137 @@ pub mod remote {
         crate::wit_bridge::host_remote::unregister_tool(name);
         #[cfg(not(target_arch = "wasm32"))]
         let _ = name;
+    }
+}
+
+/// Synchronous command gating, combat hooks (`ModHooks`), and effect clock control (`EffectClockControl`).
+pub mod hooks {
+    pub fn register_command_gate(priority: i32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::register_command_gate(priority);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = priority;
+    }
+
+    /// Enables or disables command-gate dispatch with zero WASM overhead when disabled (e.g. out of combat).
+    pub fn set_command_gate_enabled(enabled: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::set_command_gate_enabled(enabled);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = enabled;
+    }
+
+    pub fn set_damage_scale(multiplier: f32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::set_damage_scale(multiplier);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = multiplier;
+    }
+
+    pub fn set_suppress_script_pause(suppress: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::set_suppress_script_pause(suppress);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = suppress;
+    }
+
+    pub fn set_effects_held(held: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::set_effects_held(held);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = held;
+    }
+
+    pub fn set_creature_own_clock(creature: u32, own: bool) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::set_creature_own_clock(creature, own);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, own);
+    }
+
+    pub fn advance_shared_effects_ms(ms: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::advance_shared_effects_ms(ms);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = ms;
+    }
+
+    pub fn advance_creature_effects_ms(creature: u32, ms: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::advance_creature_effects_ms(creature, ms);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (creature, ms);
+    }
+
+    pub fn release_conjure(creature: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_hooks::release_conjure(creature);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = creature;
+    }
+}
+
+/// Minimal spatial, faction, navmesh, visibility, and portrait-studio engine services (requires `COMBAT_QUERY`).
+pub mod combat {
+    use crate::types::{AttackApproach, PathResult, Vec3};
+
+    pub fn is_hostile(a: u32, b: u32) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_combat::is_hostile(a, b)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (a, b);
+            false
+        }
+    }
+
+    pub fn attack_approach(attacker: u32, target: u32) -> AttackApproach {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::attack_approach_from_wit(crate::wit_bridge::host_combat::query_attack_approach(
+                attacker, target,
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (attacker, target);
+            AttackApproach::default()
+        }
+    }
+
+    pub fn find_path(from: Vec3, to: Vec3) -> PathResult {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::path_result_from_wit(crate::wit_bridge::host_combat::find_path(
+                crate::wit_bridge::vec3_to_wit(from),
+                crate::wit_bridge::vec3_to_wit(to),
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (from, to);
+            PathResult::default()
+        }
+    }
+
+    pub fn request_portrait(creature: u32) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wit_bridge::host_combat::request_portrait(creature);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = creature;
+    }
+
+    pub fn room_shown(creature: u32) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wit_bridge::host_combat::room_shown(creature)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = creature;
+            true
+        }
     }
 }

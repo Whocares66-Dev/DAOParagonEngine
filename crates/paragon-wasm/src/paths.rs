@@ -6,19 +6,25 @@ use std::path::{Component, Path, PathBuf};
 use paragon_plugin::manifest::{DiscoveredMod, ManifestError, discover_mod_manifests_with_errors};
 use serde::{Deserialize, Serialize};
 
-/// Returns the default ordered list of mod search roots:
-/// 1. `<profile>/Mods/` (`~/Documents/BioWare/Dragon Age/Mods/` on macOS, `<Documents>\BioWare\Dragon Age\Mods\` on Windows)
-/// 2. `<exe_dir>/mods/` (portable mods bundled alongside the binary, if any)
-/// 3. `PARAGON_MODS` environment variable (path-separated list for dev/testing; highest precedence)
+/// Returns the default ordered list of mod search roots (lowest to highest precedence; later roots
+/// override earlier entries with the same case-insensitive folder ID):
+/// 1. `<exe_dir>/../Resources/mods/` (macOS `.app` bundled mods, if present)
+/// 2. `<exe_dir>/mods/` (portable/Windows mods bundled alongside the binary, if any)
+/// 3. `<profile>/Mods/` (`~/Documents/BioWare/Dragon Age/Mods/` on macOS, `<Documents>\BioWare\Dragon Age\Mods\` on Windows)
+/// 4. `PARAGON_MODS` environment variable (path-separated list for dev/testing; highest precedence)
 pub fn default_mod_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(profile) = paragon_assets::profile_folder() {
-        dirs.push(profile.join("Mods"));
-    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
+        #[cfg(target_os = "macos")]
+        if let Some(contents_dir) = exe_dir.parent() {
+            dirs.push(contents_dir.join("Resources").join("mods"));
+        }
         dirs.push(exe_dir.join("mods"));
+    }
+    if let Some(profile) = paragon_assets::profile_folder() {
+        dirs.push(profile.join("Mods"));
     }
     if let Some(env_val) = std::env::var_os("PARAGON_MODS")
         && !env_val.is_empty()

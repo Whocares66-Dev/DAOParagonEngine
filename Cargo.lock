@@ -6001,6 +6001,7 @@ dependencies = [
 name = "paragon-mod-sdk"
 version = "0.1.0"
 dependencies = [
+ "paragon-types",
  "serde",
  "serde_json",
  "wit-bindgen 0.64.1",
@@ -6040,6 +6041,7 @@ dependencies = [
  "bevy_image",
  "bevy_input",
  "bevy_log",
+ "bevy_reflect",
  "bevy_state",
  "bevy_text",
  "bevy_time",

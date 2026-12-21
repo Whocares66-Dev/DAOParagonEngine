@@ -16,7 +16,7 @@
 
 /// Where a timer stands: whether the creature still holds the ability it is for (the manager's known list) and whether
 /// it runs (the running list). A timer neither known nor running is gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_reflect::Reflect)]
 pub enum Standing {
     /// Held and stopped: time left 0.
     Idle,
@@ -27,7 +27,7 @@ pub enum Standing {
 }
 
 /// One timer (`CooldownEntry`, 0x44 bytes).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_reflect::Reflect)]
 pub struct CooldownEntry {
     ability: i32,
     /// Empty, or the tag of the item an item ability came from; compared without case.
@@ -73,7 +73,7 @@ impl CooldownEntry {
 }
 
 /// A creature's timers (`CooldownManager`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct Cooldowns {
     entries: Vec<CooldownEntry>,
     /// Running and orphaned timers; both keep ticking until they reach zero.

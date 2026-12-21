@@ -7,6 +7,7 @@ use crate::game::party::membership;
 use crate::world::World;
 use crate::world::state::object::{ObjectType, Purse};
 use crate::world::state::record;
+use bevy_ecs::reflect::ReflectComponent;
 use std::collections::BTreeMap;
 
 /// What an object holds and wears: a creature's equipment (`CCCreature` +0xBE0, the slots of its active weapon set and
@@ -19,11 +20,13 @@ use std::collections::BTreeMap;
 /// The rules reach it by the object's id ([`World::holdings`], [`World::holdings_mut`]); a host through
 /// `Query<&Holdings>` on the object's entity, which a drawing's `Draws` names. A write marks this component changed,
 /// not the object.
-#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Holdings {
     /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
     pub equipped: BTreeMap<i32, u32>,
     /// The weapons of its weapon sets not active, by (set, slot).
+    #[reflect(ignore)]
     pub weapon_sets: BTreeMap<(i32, i32), u32>,
     /// What it holds and has not equipped: a creature's backpack, a placeable's or a store's contents, in the order
     /// they came. A member of the party pool has none of its own: its backpack is the party object's
@@ -34,6 +37,7 @@ pub struct Holdings {
     /// `Inventory` has none.
     pub recipes: Vec<i32>,
     /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
+    #[reflect(ignore)]
     pub purse: Purse,
 }
 

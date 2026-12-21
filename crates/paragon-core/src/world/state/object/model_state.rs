@@ -12,6 +12,8 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::posed::Posed;
 use crate::world::state::record;
 
+use bevy_ecs::reflect::ReflectComponent;
+
 /// An object's model as the rules keep it (`CCObject`'s appearance, LOD class +0x240, kept LOD state +0x424 and +0x428,
 /// visible byte and fade, shown-in-room bytes +0x23C and +0x23D, highlighted byte +0x42D, the effects holder's alpha
 /// scale +0x104, its appearance's gore, and the model holder's unavailable levels, `AnimBase` +0x15C), a component of
@@ -21,7 +23,8 @@ use crate::world::state::record;
 /// The rules reach it by the object's id ([`World::model_state`], [`World::model_state_mut`]); a host through
 /// `Query<&ModelState>` on the object's entity, which a drawing's `Draws` names. A write marks this component changed,
 /// not the object: a reader that redraws on an appearance changed waits on `Changed<ModelState>`.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct ModelState {
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
@@ -47,6 +50,7 @@ pub struct ModelState {
     pub saved_model_level: i32,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
+    #[reflect(ignore)]
     pub scene: Scene,
     /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
     pub gore: f32,
@@ -72,6 +76,7 @@ pub struct ModelState {
     pub highlighted: bool,
     /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for
     /// the rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
+    #[reflect(ignore)]
     pub posed: Posed,
 }
 

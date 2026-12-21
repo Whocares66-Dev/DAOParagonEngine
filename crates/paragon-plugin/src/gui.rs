@@ -41,8 +41,11 @@ impl SharedTree {
 #[derive(Resource, Clone, Default)]
 pub struct RegisteredPortraits(pub Arc<Mutex<HashMap<String, GuiImage>>>);
 
+use bevy_ecs::reflect::ReflectResource;
+
 /// Map from creature object ID to its active `Portrait` token name (rendered or static override).
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct PortraitNames(pub HashMap<u32, String>);
 
 /// The pointer and the game's interface this frame: whether the pointer rests over any visible Scaleform movie or

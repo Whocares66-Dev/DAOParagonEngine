@@ -3,6 +3,7 @@ use crate::game::commands::{CommandData, DRIVE, MOVE_TO_LOCATION, MOVE_TO_OBJECT
 use crate::game::party::membership;
 use crate::world::World;
 use crate::world::game::Data;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// An object's commands: the part of `CCObject` its command handler keeps, a component of the object's entity beside
 /// its [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with an
@@ -11,7 +12,8 @@ use crate::world::game::Data;
 /// The rules reach it by the object's id ([`World::orders`], [`World::orders_mut`]); a host through `Query<&Orders>` on
 /// the object's entity, which a drawing's `Draws` names. A write marks this component changed, not the object. Named
 /// apart from Bevy's `Commands`: these are the game's.
-#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Orders {
     /// Its commands waiting, the next first (`CCObject` +0x2CC, their count +0x2D4).
     pub commands: std::collections::VecDeque<CommandData>,
@@ -24,6 +26,7 @@ pub struct Orders {
     /// The steps of `current` still to run ([`crate::game::carry_out::SubActionList`], the `CurrentActionQueue` at
     /// +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's next
     /// step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
+    #[reflect(ignore)]
     pub sub_actions: crate::game::carry_out::SubActionList,
 }
 

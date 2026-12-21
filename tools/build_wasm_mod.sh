@@ -19,8 +19,19 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
 export PATH="$HOME/.cargo/bin:$PATH"
 
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+REMAP_FLAGS="--remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${REPO_ROOT}=/paragon"
+if [[ -n "${HOME:-}" ]]; then
+  REMAP_FLAGS="${REMAP_FLAGS} --remap-path-prefix=${HOME}=/build"
+fi
+
+CARGO_INCREMENTAL=0 \
+RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
 cargo build --manifest-path "$MANIFEST" --target wasm32-wasip2 --release
 
 PKG_NAME=$(awk -F'"' '/^name[[:space:]]*=/{print $2; exit}' "$MANIFEST")

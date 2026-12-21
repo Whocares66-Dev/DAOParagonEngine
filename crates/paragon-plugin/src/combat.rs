@@ -21,17 +21,12 @@ pub use paragon_core::tables::{
 };
 
 /// Effect types frequently inspected by combat mods (`effect_constants_h.nss` / `effects.gda`).
-pub use paragon_core::game::effects::animation::{
-    EFFECT_KNOCKDOWN as EFFECT_TYPE_KNOCKDOWN, TYPE_PARALYZE as EFFECT_TYPE_PARALYZE,
+pub use paragon_types::constants::effect::{
+    DAZE as EFFECT_TYPE_DAZE, KNOCKDOWN as EFFECT_TYPE_KNOCKDOWN, MOVEMENT_RATE as EFFECT_TYPE_MOVEMENT_RATE,
+    MOVEMENT_RATE_DEBUFF as EFFECT_TYPE_MOVEMENT_RATE_DEBUFF, PARALYZE as EFFECT_TYPE_PARALYZE,
+    ROOT as EFFECT_TYPE_ROOT, SLEEP as EFFECT_TYPE_SLEEP, STEALTH as EFFECT_TYPE_STEALTH, STUN as EFFECT_TYPE_STUN,
+    UPKEEP as EFFECT_TYPE_UPKEEP,
 };
-pub const EFFECT_TYPE_MOVEMENT_RATE: i32 = 9;
-pub const EFFECT_TYPE_MOVEMENT_RATE_DEBUFF: i32 = 11;
-pub const EFFECT_TYPE_ROOT: i32 = 1003;
-pub const EFFECT_TYPE_UPKEEP: i32 = 1016;
-pub const EFFECT_TYPE_DAZE: i32 = 1020;
-pub const EFFECT_TYPE_STEALTH: i32 = 1021;
-pub const EFFECT_TYPE_STUN: i32 = 1027;
-pub const EFFECT_TYPE_SLEEP: i32 = 1033;
 
 /// Property metadata from `properties.gda` (table 98).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +51,10 @@ pub struct ClassMeta {
 pub trait ModTableProvider: Send + Sync {
     fn as_data(&self) -> &dyn Data;
     fn talk_string(&self, strref: u32) -> Option<String>;
+    fn worksheet_rows(&self, table: i32) -> Vec<i32> {
+        let _ = table;
+        Vec::new()
+    }
     fn property_table(&self) -> Vec<PropertyMeta>;
     fn class_table(&self) -> Vec<ClassMeta>;
 }
@@ -91,6 +90,12 @@ impl ModTables {
 
     pub fn talk_string(&self, strref: u32) -> Option<String> {
         self.provider.as_deref()?.talk_string(strref)
+    }
+
+    pub fn worksheet_rows(&self, table: i32) -> Vec<i32> {
+        self.provider
+            .as_deref()
+            .map_or_else(Vec::new, |p| p.worksheet_rows(table))
     }
 
     pub fn property_table(&self) -> Vec<PropertyMeta> {

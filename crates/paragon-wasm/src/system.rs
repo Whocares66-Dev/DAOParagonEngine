@@ -22,6 +22,7 @@ use bevy_ecs::world::{CommandQueue, DeferredWorld, World};
 use bevy_input::ButtonInput;
 use bevy_input::keyboard::KeyCode;
 use bevy_state::state::State;
+use paragon_core::modding::{EffectClockControl, ModHooks};
 use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::object_table::Objects;
 use paragon_plugin::actions::ModActions;
@@ -58,6 +59,9 @@ pub struct ResolvedSystemAccess {
     pub read_custom_components: BTreeSet<String>,
     pub write_custom_components: BTreeSet<String>,
     pub capabilities: types::CapabilityFlags,
+    /// True when the system declared `CapabilityFlags::COMBAT_QUERY`, granting non-exclusive read-only
+    /// `&World` access (`set.read_all()`) while routing all host writes through deferred `CommandQueue`.
+    pub world_read_all: bool,
 }
 
 impl ResolvedSystemAccess {
@@ -162,11 +166,71 @@ pub(crate) fn resolve_and_build_access(
     mod_id: &str,
     spec: &RegisteredWasmSystem,
 ) -> (ResolvedSystemAccess, FilteredAccessSet) {
+    let world_read_all = spec.capabilities.contains(Cap::COMBAT_QUERY);
     let mut resolved = ResolvedSystemAccess {
         capabilities: spec.capabilities,
+        world_read_all,
         ..ResolvedSystemAccess::default()
     };
     let mut set = FilteredAccessSet::default();
+    if world_read_all {
+        // Non-exclusive read-only access to the full World (runs in parallel with all other readers).
+        // All writes during this system execute via deferred `CommandQueue` so no mutable World borrow occurs.
+        set.read_all();
+        // Still resolve declared read-only reflected resource/component IDs for host validation.
+        // Direct in-place writes (`write_resources`/`write_components`) are disallowed under `set.read_all()`;
+        // capability writes (`ACTIONS`, `HOOKS`, `SCALEFORM`, etc.) automatically defer through `CommandQueue`.
+        let registry_arc = world.get_resource_or_init::<AppTypeRegistry>().0.clone();
+        for path in &spec.read_resources {
+            if is_custom_mod_type(path) {
+                resolved.read_custom_resources.insert(path.clone());
+                continue;
+            }
+            let lookup = {
+                let registry = registry_arc.read();
+                resolve_type_registration(&registry, path).and_then(|reg| {
+                    reg.data::<ReflectResource>()?;
+                    reg.data::<ReflectComponent>().cloned().map(|rc| (reg.type_id(), rc))
+                })
+            };
+            if let Some((type_id, reflect_comp)) = lookup {
+                let comp_id = reflect_comp.register_component(world);
+                resolved.read_resources.insert(type_id, comp_id);
+            }
+        }
+        for path in &spec.write_resources {
+            bevy_log::warn!(
+                "[mod:{mod_id}] system {:?} declared write_resource({path:?}) alongside COMBAT_QUERY; direct ECS writes are disabled in read-all systems",
+                spec.name
+            );
+        }
+        for path in &spec.read_components {
+            if is_custom_mod_type(path) {
+                resolved.read_custom_components.insert(path.clone());
+                continue;
+            }
+            let lookup = {
+                let registry = registry_arc.read();
+                resolve_type_registration(&registry, path)
+                    .and_then(|reg| reg.data::<ReflectComponent>().cloned().map(|rc| (reg.type_id(), rc)))
+            };
+            if let Some((type_id, reflect_comp)) = lookup {
+                let comp_id = reflect_comp.register_component(world);
+                resolved.read_components.insert(type_id, comp_id);
+            }
+        }
+        for path in &spec.write_components {
+            bevy_log::warn!(
+                "[mod:{mod_id}] system {:?} declared write_component({path:?}) alongside COMBAT_QUERY; direct ECS writes are disabled in read-all systems",
+                spec.name
+            );
+        }
+        if spec.capabilities.contains(Cap::INPUT) {
+            let frame_id = world.register_component::<WasmInputFrame>();
+            resolved.read_resources.insert(TypeId::of::<WasmInputFrame>(), frame_id);
+        }
+        return (resolved, set);
+    }
     let mut comp_filter = FilteredAccess::default();
     let mut has_comp_access = false;
 
@@ -386,6 +450,12 @@ pub(crate) fn resolve_and_build_access(
         // `ModScaleform` uses internal `Arc<Mutex<...>>`, so shared `Res` read suffices.
         let id = world.register_component::<ModScaleform>();
         set.add_resource_read(id);
+    }
+    if caps.contains(Cap::HOOKS) {
+        let hooks_id = world.register_component::<ModHooks>();
+        set.add_resource_write(hooks_id);
+        let clocks_id = world.register_component::<EffectClockControl>();
+        set.add_resource_write(clocks_id);
     }
 
     if has_comp_access {

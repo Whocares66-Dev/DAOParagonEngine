@@ -6,6 +6,7 @@ use crate::world::World;
 use crate::world::state::object::AiLevel;
 use crate::world::state::record;
 use crate::world::state::timer::ObjectTimer;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// What decides whether and when an object is updated (`CCObject`): its active byte, a deactivation pending, its
 /// destroy flag, its AI level and its own update timer; a component of the object's entity beside its
@@ -15,7 +16,8 @@ use crate::world::state::timer::ObjectTimer;
 /// The rules reach it by the object's id ([`World::activity`], [`World::activity_mut`]); a host through
 /// `Query<&Activity>` on the object's entity, which a drawing's `Draws` names. A write marks this component changed,
 /// not the object.
-#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Activity {
     /// The active byte (+0x2C5): on as made; `CCObject::SetActive` (0x00698CD0) writes it
     /// ([`crate::world::state::object::set_object_active`]), a load gives it the saved one
@@ -31,9 +33,11 @@ pub struct Activity {
     /// ([`destroy`](crate::world::destroy)).
     pub destroy_pending: bool,
     /// Its AI level and the script's pin on it.
+    #[reflect(ignore)]
     pub ai_level: AiLevel,
     /// Its update timer (`CCObject` +0x2B8; an area's own): the world time of its last update and the step that update
     /// took, which is the time its effects count ([`crate::world::World::update_object_timer`]).
+    #[reflect(ignore)]
     pub timer: ObjectTimer,
 }
 

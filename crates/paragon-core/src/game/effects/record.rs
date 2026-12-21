@@ -31,7 +31,7 @@ pub const EFFECT: u8 = 0x13;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
 pub const DURATION_INSTANT: i32 = 1;
-pub const DURATION_TEMPORARY: i32 = 2;
+pub use paragon_types::constants::effect::DURATION_TEMPORARY;
 pub const DURATION_DEATH: i32 = 6;
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` and `_EQUIPPED`: what `Prepare` makes a duration type the scripts may
 /// not give, and the kind (with DEATH and INNATE) the removals leave be.
@@ -73,7 +73,7 @@ pub(crate) const TYPE_DECREASE_PROPERTY: i32 = 1058;
 /// walks with the matcher `InvalidWordIs` 0 (0x006953E0) and its collections with includeInvalid 0
 /// (`CollectMatchingEffects` 0x00A64950) do, or [`Self::with_invalid`], every effect listed, for the few of the exe's
 /// readers that ask no validity. The list itself is the effects code's alone.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct EffectList {
     pub(crate) list: Vec<EffectData>,
 }
@@ -155,7 +155,7 @@ impl PartialEq<Vec<EffectData>> for EffectList {
 }
 
 /// One effect (`CGameEffect`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct EffectData {
     /// Which effect this is (`GetEffectID`, `RemoveEffect`, +0x20): given when it is made, from one counter for the
     /// game ([`effect_counter`]), 0 for a type-0 effect; a copy keeps it, so every copy of one effect, applied or not,
@@ -201,6 +201,7 @@ pub struct EffectData {
     /// found again ([`super::animation::remove_effect`], `EffectList::RemoveEffect` 0x00A64840 of the top).
     pub top_skipped: bool,
     /// The visual it shows now ([`Visual`]): made, or none.
+    #[reflect(ignore)]
     pub visual: Visual,
     /// Whether its holder's update has started it (+0x50): clear on a new effect and after a load (the byte is not
     /// saved), cleared again where its visual is made (0x007A00A0), set by the holder's first update of it unless its

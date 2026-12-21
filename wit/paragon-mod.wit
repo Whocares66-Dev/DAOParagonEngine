@@ -163,6 +163,8 @@ interface types {
         scaleform,
         world-draw,
         commands,
+        combat-query,
+        hooks,
     }
 
     /// Declarative registration of a named ECS system belonging to this mod.
@@ -251,6 +253,58 @@ interface types {
         speaker: u32,
         text: string,
     }
+
+    /// Where a queued command originated.
+    enum command-source {
+        player,
+        script,
+        engine,
+    }
+
+    /// Decision returned by a synchronous command gate.
+    enum command-decision {
+        allow,
+        block,
+        hold-conjure,
+    }
+
+    /// Ability metadata resolved from `abi_base.gda` + creature state.
+    record ability-info {
+        id: s32,
+        name: string,
+        ability-type: s32,
+        use-type: s32,
+        is-sustained: bool,
+        is-modal-active: bool,
+        conjure-anim: s32,
+        conjure-loops: s32,
+        ability-flags: s32,
+    }
+
+    /// All four Dragon Age property values for one `properties.gda` row (`base`, `modifier`, `total`, `current`).
+    record property-values {
+        base: f32,
+        modifier: f32,
+        total: f32,
+        current: f32,
+    }
+
+    /// Evaluates melee or ranged approach reach for an attacker against a target.
+    record attack-approach {
+        ranged: bool,
+        in-reach: bool,
+        line-of-sight: bool,
+        strike-distance: f32,
+        straight-distance: f32,
+        walk-needed: f32,
+    }
+
+    /// Navmesh pathfinding result in Dragon Age world coordinates.
+    record path-result {
+        reachable: bool,
+        waypoints: list<vec3>,
+        length: f32,
+    }
 }
 
 /// Structured host logging tagged with this mod's ID.
@@ -270,6 +324,8 @@ interface host-schedule {
 
 /// Reflection-driven Bevy ECS world access, dynamic mod components/resources, input polling, and 2DA tables.
 interface host-ecs {
+    use types.{property-values};
+
     /// Lists all registered reflected Bevy ECS component and resource type paths in `AppTypeRegistry`.
     list-types: func() -> list<string>;
 
@@ -279,8 +335,8 @@ interface host-ecs {
     /// Resolves a Paragon object ID (`Objects`) to its live Bevy `Entity` bit representation.
     entity-from-object: func(object-id: u32) -> option<u64>;
 
-    /// Reads a creature's computed numeric property value (`properties.gda` row ID) by Paragon object ID.
-    get-creature-property: func(object-id: u32, property-id: s32) -> option<f32>;
+    /// Reads a creature's computed property values (`base`, `modifier`, `total`, `current`) for a `properties.gda` row ID.
+    get-creature-property: func(object-id: u32, property-id: s32) -> option<property-values>;
 
     /// Spawns a new Bevy entity owned by this mod (automatically despawned on unload or fault).
     spawn-entity: func() -> u64;
@@ -331,6 +387,9 @@ interface host-ecs {
 
     /// Reads a string cell from a 2DA/M2DA table via `ModTables`.
     m2da-string: func(table-id: s32, column: string, row: s32, fallback-table: string) -> option<string>;
+
+    /// Lists all row IDs present in a 2DA/M2DA worksheet via `ModTables`.
+    m2da-row-ids: func(table-id: s32) -> list<s32>;
 
     /// Resolves a talk-table string (`StrRef`) via `ModTables`.
     talk-string: func(strref: u32) -> option<string>;
@@ -383,6 +442,7 @@ interface host-options {
 
     register-section: func(section: option-section);
     get-toggle: func(key: string) -> option<bool>;
+    set-toggle: func(key: string, value: bool);
     get-choice: func(key: string) -> option<u32>;
     set-keymap-active: func(keymap: string, active: bool);
     cosave-write: func(json: string);
@@ -473,7 +533,49 @@ interface host-remote {
     unregister-tool: func(name: string);
 }
 
-/// Exports implemented by every Paragon WASM mod.
+/// Synchronous command gating, combat hooks (`ModHooks`), and effect clock control (`EffectClockControl`),
+/// auto-scoped to this mod's ID and cleaned up automatically on unload or fault.
+interface host-hooks {
+    /// Registers (or replaces) a synchronous command gate that calls optional `command-gate-guest::on-command-gate`.
+    register-command-gate: func(priority: s32);
+
+    /// Enables or disables command-gate dispatch with zero WASM overhead when disabled (e.g. out of combat).
+    set-command-gate-enabled: func(enabled: bool);
+
+    /// Sets this mod's multiplicative damage scale factor (`1.0` = neutral).
+    set-damage-scale: func(multiplier: f32);
+
+    /// Suppresses or restores script-initiated pauses for this mod.
+    set-suppress-script-pause: func(suppress: bool);
+
+    /// Holds or releases temporary effect aging and creature regeneration (`EffectClockControl`).
+    set-effects-held: func(held: bool);
+
+    /// Assigns a creature to its own effect/regen clock (`enabled = true`) or returns it to the shared clock.
+    set-creature-own-clock: func(creature: u32, enabled: bool);
+
+    /// Advances the shared clock (areas, bystanders, objects without an own clock) by `ms`.
+    advance-shared-effects-ms: func(ms: u32);
+
+    /// Advances one creature's own effect/regen clock by `ms`.
+    advance-creature-effects-ms: func(creature: u32, ms: u32);
+
+    /// Releases a spell conjure sub-action previously held by returning `command-decision::hold-conjure`.
+    release-conjure: func(creature: u32);
+}
+
+/// Minimal spatial, faction, navmesh, visibility, and portrait-studio engine services that cannot be read from plain ECS fields.
+interface host-combat {
+    use types.{attack-approach, path-result, vec3};
+
+    is-hostile: func(a: u32, b: u32) -> bool;
+    query-attack-approach: func(attacker: u32, target: u32) -> attack-approach;
+    find-path: func(start: vec3, goal: vec3) -> path-result;
+    room-shown: func(creature: u32) -> bool;
+    request-portrait: func(creature: u32);
+}
+
+/// Core exports implemented by every Paragon WASM mod.
 interface guest {
     use types.{scaleform-value};
 
@@ -494,7 +596,23 @@ interface guest {
     on-remote-tool: func(name: string, args-json: string) -> result<string, string>;
 }
 
-/// Top-level Component Model world for a Paragon WASM mod.
+/// Optional synchronous command-gate export implemented only by mods that call `host-hooks::register-command-gate`.
+/// Keeping optional hooks in separate interfaces ensures adding future hooks never breaks existing `.wasm` mods.
+interface command-gate-guest {
+    use types.{ability-info, command-decision, command-source};
+
+    /// Called synchronously when a creature attempts to queue a command (if registered and enabled).
+    on-command-gate: func(
+        object: u32,
+        command-kind: s32,
+        source: command-source,
+        ability: option<ability-info>,
+        ranged: bool,
+        target: u32,
+    ) -> command-decision;
+}
+
+/// Core Component Model world for a Paragon WASM mod.
 world paragon-mod {
     import host-log;
     import host-schedule;
@@ -508,6 +626,13 @@ world paragon-mod {
     import host-world-draw;
     import host-assets;
     import host-remote;
+    import host-hooks;
+    import host-combat;
 
     export guest;
+}
+
+/// Optional hook world exporting `command-gate-guest`, composable alongside `paragon-mod`.
+world command-gate-hook {
+    export command-gate-guest;
 }

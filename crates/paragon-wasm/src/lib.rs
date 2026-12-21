@@ -21,8 +21,8 @@ use bevy_ecs::world::World;
 use paragon_plugin::ParagonModHostPlugin;
 
 pub use ecs::{
-    EngineHostAdapter, HeadlessEngineAdapter, HostEngineAdapter, ModComponents, ModOwnedEntity, ModSharedResources,
-    WasmEventInbox, WasmInputFrame,
+    EngineHostAdapter, HeadlessEngineAdapter, HostEngineAdapter, HostPathResult, ModComponents, ModOwnedEntity,
+    ModSharedResources, WasmEventInbox, WasmInputFrame,
 };
 pub use host::{RegisteredWasmSystem, RemoteToolDescriptor};
 pub use paths::{
@@ -33,9 +33,10 @@ pub use reflect_ecs::ModReflectPolicy;
 pub use runtime::{DEFAULT_CALL_FUEL, WasmModConfig, WasmModInfo, WasmModManager, WasmModStatus};
 pub use system::{ResolvedSystemAccess, WasmBevySystem, WasmModSystemsSet};
 
-/// Registers all reflected `paragon-core` and `paragon-wasm` ECS types into `registry`.
+/// Registers all reflected `paragon-core`, `paragon-plugin`, and `paragon-wasm` ECS types into `registry`.
 pub fn register_default_reflect_types(registry: &mut bevy_reflect::TypeRegistry) {
     paragon_core::reflect::register_types(registry);
+    registry.register::<paragon_plugin::gui::PortraitNames>();
     registry.register::<WasmInputFrame>();
 }
 

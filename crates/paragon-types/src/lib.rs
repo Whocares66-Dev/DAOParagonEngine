@@ -1,5 +1,6 @@
 //! Shared game state, effect blueprints and lighting types.
 
+pub mod constants;
 pub mod emitter;
 
 #[cfg(feature = "ecs")]

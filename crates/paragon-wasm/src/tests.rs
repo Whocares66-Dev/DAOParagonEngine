@@ -485,7 +485,11 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
     // Verify remote / MCP tool registration and live execution (photocam_state, toggle, pose, move, lock).
     {
         let tools = app.world().resource::<WasmModManager>().remote_tools();
-        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<&str> = tools
+            .iter()
+            .filter(|t| t.mod_id == "photocam")
+            .map(|t| t.name.as_str())
+            .collect();
         assert_eq!(
             names,
             [
@@ -543,7 +547,13 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
         set_discovered_mod_enabled(app.world_mut(), "photocam", false),
         Ok(WasmModStatus::Disabled)
     );
-    assert!(app.world().resource::<WasmModManager>().remote_tools().is_empty());
+    assert!(
+        !app.world()
+            .resource::<WasmModManager>()
+            .remote_tools()
+            .iter()
+            .any(|t| t.mod_id == "photocam")
+    );
     assert!(app.world().resource::<ModRegistry>().get("photocam").is_none());
     assert!(
         app.world()
@@ -551,7 +561,13 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
             .get_keybind("photocam", "PhotoCamToggle")
             .is_none()
     );
-    assert!(app.world().resource::<ModScaleform>().movies_snapshot().is_empty());
+    assert!(
+        !app.world()
+            .resource::<ModScaleform>()
+            .movies_snapshot()
+            .iter()
+            .any(|m| m.name == "photocam")
+    );
 
     assert_eq!(
         set_discovered_mod_enabled(app.world_mut(), "photocam", true),
@@ -564,7 +580,13 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
             .get_keybind("photocam", "PhotoCamToggle")
             .is_some()
     );
-    assert!(!app.world().resource::<ModScaleform>().movies_snapshot().is_empty());
+    assert!(
+        app.world()
+            .resource::<ModScaleform>()
+            .movies_snapshot()
+            .iter()
+            .any(|m| m.name == "photocam")
+    );
 }
 
 #[test]
@@ -763,4 +785,227 @@ fn bevy_math_vec2(x: f32, y: f32) -> bevy_input::mouse::AccumulatedMouseMotion {
     m.delta.x = x;
     m.delta.y = y;
     m
+}
+
+#[test]
+fn turnbased_wasm_mod_runs_end_to_end_in_bevy_ecs() {
+    use paragon_core::game::commands::CommandData;
+    use paragon_core::modding::{CommandDecision, CommandSource, EffectClockControl, ModHooks};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::{ActiveHero, ActiveModule};
+    use paragon_plugin::gui::PortraitNames;
+
+    let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/turnbased/turn_based.wasm");
+    assert!(
+        wasm_path.is_file(),
+        "expected compiled mods/turnbased/turn_based.wasm at {}; run `./tools/build_wasm_mod.sh mods/turnbased`",
+        wasm_path.display()
+    );
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "paragon_wasm_turnbased_test_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mod_dir = temp_dir.join("turnbased");
+    std::fs::create_dir_all(&mod_dir).unwrap();
+    std::fs::copy(&wasm_path, mod_dir.join("turn_based.wasm")).unwrap();
+    std::fs::write(
+        mod_dir.join("modinfo.json"),
+        r#"{
+            "name": "Turn-Based Combat",
+            "version": "0.1.0",
+            "author": "Whocares66-Dev",
+            "link": "https://github.com/Whocares66-Dev/DAOParagonEngine/mods/turnbased",
+            "image": "icon.png",
+            "description": "Play Dragon Age: Origins fights in tactical turns."
+        }"#,
+    )
+    .unwrap();
+
+    let mut app = App::new();
+    app.add_plugins((
+        StatesPlugin,
+        WasmModsPlugin::with_config(WasmModConfig {
+            search_dirs: vec![temp_dir.clone()],
+            state_file: None,
+            fuel_per_call: crate::DEFAULT_CALL_FUEL,
+        }),
+    ))
+    .init_state::<GameMode>()
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .init_resource::<AccumulatedMouseMotion>()
+    .init_resource::<PointerOverGui>()
+    .init_resource::<PortraitNames>()
+    .init_resource::<Time<Real>>()
+    .add_message::<MouseWheel>();
+    ParagonWorld::install(app.world_mut());
+
+    // Dynamically discover & initialize turn_based.wasm from disk.
+    let loaded = load_discovered_mods(app.world_mut());
+    assert_eq!(loaded, 1, "expected turn_based.wasm to load");
+    assert_eq!(
+        app.world().resource::<WasmModManager>().status_of("turnbased"),
+        Some(WasmModStatus::Active)
+    );
+    assert!(
+        app.world().resource::<ModHooks>().has_command_gates(),
+        "turnbased WASM mod must install its synchronous CommandGate"
+    );
+
+    // Verify options, Scaleform movies, and MCP tools registered cleanly.
+    {
+        let opts = app.world().resource::<ModOptionsRegistry>();
+        assert_eq!(opts.get_bool("turnbased", "TurnBasedCombat"), Some(true));
+        assert!(opts.get_keybind("turnbased", "TurnBasedEndTurn").is_some());
+
+        let sf = app.world().resource::<ModScaleform>();
+        assert!(sf.movies_snapshot().iter().any(|m| m.name == "turnorder"));
+        assert!(sf.child_swf("turnbased_tactics.swf").is_some());
+        assert!(!sf.child_loads_for("tactics").is_empty());
+
+        let tools = app.world().resource::<WasmModManager>().remote_tools();
+        for expected in [
+            "turnbased_state",
+            "turnbased_toggle",
+            "turnbased_end_turn",
+            "turnbased_delay",
+            "turnbased_pause",
+        ] {
+            assert!(
+                tools.iter().any(|t| t.name == expected),
+                "expected MCP tool {expected:?} to be registered"
+            );
+        }
+    }
+
+    // Exercise MCP turnbased_toggle out of combat.
+    {
+        let toggled = call_discovered_mod_tool(app.world_mut(), "turnbased_toggle", r#"{"enabled":false}"#)
+            .expect("turnbased_toggle(false) succeeds out of combat");
+        assert_eq!(toggled["enabled"], false);
+        assert_eq!(
+            app.world()
+                .resource::<ModOptionsRegistry>()
+                .get_bool("turnbased", "TurnBasedCombat"),
+            Some(false)
+        );
+        let reenabled = call_discovered_mod_tool(app.world_mut(), "turnbased_toggle", r#"{"enabled":true}"#)
+            .expect("turnbased_toggle(true) succeeds out of combat");
+        assert_eq!(reenabled["enabled"], true);
+    }
+
+    // Build a live combat encounter in ParagonWorld (hero + hostile darkspawn within combat radius).
+    let (hero, foe) = {
+        use paragon_core::game::combat::combat_data::CombatState;
+        use paragon_core::game::party::membership;
+        let rules = ParagonWorld::from_ecs_mut(app.world_mut());
+        let area = rules.add(ObjectType::Area, "test_area", "test_area", 0, Vec3::ZERO);
+        let hero = rules.add(ObjectType::Creature, "player", "player", area, Vec3::ZERO);
+        let foe = rules.add(
+            ObjectType::Creature,
+            "darkspawn",
+            "darkspawn",
+            area,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        rules.set_group_id(hero, 0);
+        rules.set_group_id(foe, 1);
+        membership::set_follower_state(rules, hero, membership::ACTIVE);
+        if let Some(a) = rules.activity_mut(hero) {
+            a.active = true;
+        }
+        if let Some(a) = rules.activity_mut(foe) {
+            a.active = true;
+        }
+        if let Some(c) = rules.creature_mut(hero) {
+            c.combat.set_state(CombatState::InCombat);
+        }
+        if let Some(c) = rules.creature_mut(foe) {
+            c.combat.set_state(CombatState::InCombat);
+        }
+        app.world_mut().resource_mut::<ActiveModule>().0 = 999;
+        app.world_mut().resource_mut::<ActiveHero>().0 = hero;
+        (hero, foe)
+    };
+    app.world_mut()
+        .resource_mut::<PortraitNames>()
+        .0
+        .insert(hero, "po_hero".to_owned());
+
+    // Step frame: turn-based combat starts, holds effects, populates Scaleform TB_GetView.
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(16));
+    app.update();
+
+    let state = call_discovered_mod_tool(app.world_mut(), "turnbased_state", "{}").expect("turnbased_state succeeds");
+    assert_eq!(state["in_combat"], true, "expected combat to start: {state}");
+    let active_id = state["budget"]["active_id"].as_u64().expect("active_id present") as u32;
+    assert!(active_id == hero || active_id == foe);
+    let inactive_id = if active_id == hero { foe } else { hero };
+
+    assert!(
+        app.world().resource::<EffectClockControl>().is_held(),
+        "turn-based combat must hold shared effect clocks"
+    );
+    assert!(
+        app.world().resource::<ModScaleform>().is_movie_visible("turnorder"),
+        "turnorder.swf must become visible in combat"
+    );
+
+    let view = app
+        .world()
+        .resource::<ModScaleform>()
+        .handle_external("turnorder", "TB_GetView", &[])
+        .expect("TB_GetView reply");
+    let view_str = view.as_str().expect("TB_GetView returns string");
+    assert!(
+        view_str.starts_with("14\u{001F}1\u{001F}"),
+        "unexpected TB_GetView: {view_str:?}"
+    );
+    assert!(view_str.contains("po_hero.dds"), "expected portrait name in TB_GetView");
+
+    // Verify synchronous CommandGate blocks the non-active fighter.
+    {
+        let rules = ParagonWorld::from_ecs(app.world());
+        let attack_cmd = CommandData {
+            kind: 1,
+            objects: vec![active_id],
+            ..Default::default()
+        };
+        let blocked_decision = rules.evaluate_command_gates(
+            &paragon_core::world::game::NoTables,
+            inactive_id,
+            &attack_cmd,
+            CommandSource::Script,
+        );
+        assert_eq!(
+            blocked_decision,
+            CommandDecision::Block,
+            "non-active fighter must be blocked by WASM on-command-gate"
+        );
+    }
+
+    // Disabling the mod cleanly removes command gate, releases EffectClockControl, and hides turnorder.swf.
+    assert_eq!(
+        set_discovered_mod_enabled(app.world_mut(), "turnbased", false).unwrap(),
+        WasmModStatus::Disabled
+    );
+    assert!(!app.world().resource::<ModHooks>().has_command_gates());
+    assert!(!app.world().resource::<EffectClockControl>().is_held());
+    assert!(
+        !app.world()
+            .resource::<ModScaleform>()
+            .movies_snapshot()
+            .iter()
+            .any(|m| m.name == "turnorder")
+    );
+    assert!(app.world().resource::<WasmModManager>().remote_tools().is_empty());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

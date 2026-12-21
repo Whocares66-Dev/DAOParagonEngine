@@ -96,8 +96,11 @@ pub struct TemplateItems {
     pub backpack: Vec<TemplateItem>,
 }
 
+use bevy_ecs::reflect::ReflectComponent;
+
 /// An item's own values.
-#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct ItemData {
     pub base_item: i32,
     /// Its row of its base item's Variation_Worksheet (the item's +0x466).
@@ -124,6 +127,7 @@ pub struct ItemData {
     /// (`GUIInventory::ClearNewlyAcquiredFlag` 0x00731B70). Not saved [I: no field of a save was found].
     pub newly_acquired: bool,
     /// What a store visit has done to it (item +0x5C0, `StoreFlag`): kept on the item, not per store, and not saved.
+    #[reflect(ignore)]
     pub store_mark: crate::game::store::StoreMark,
     /// Its Cost (+0x5A8, per unit): counted by `recalculate_cost` (0x00755430) from `base_cost`, the material, the
     /// properties and the runes, and kept as it is by a save's load.
@@ -135,6 +139,7 @@ pub struct ItemData {
     pub sub_group: i32,
     pub ability: i32,
     /// What a save keeps of the item beyond its template: kept as saved, not yet interpreted (issue #20).
+    #[reflect(ignore)]
     pub props: ItemProps,
     /// Its rune slots (the exe's +0x4BC, `RuneSlots` to the interface): each the id of the rune attached there, or
     /// OBJECT_INVALID for an empty one (the exe's -1); sized by the material's setter (runes.rs).
@@ -145,6 +150,7 @@ pub struct ItemData {
     pub reservations: Vec<u32>,
     /// The visual effects its properties put on it (effects/property_vfx.rs); saved as ItemPropertyVFXID (1018) and the
     /// current property (16233, 16234).
+    #[reflect(ignore)]
     pub property_vfx: PropertyVfx,
 }
 

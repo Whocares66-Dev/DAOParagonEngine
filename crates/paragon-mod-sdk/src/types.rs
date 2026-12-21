@@ -471,6 +471,16 @@ impl OptionEntry {
         entry.keymap = Some(keymap.into());
         entry
     }
+
+    pub fn dropdown(mut self) -> Self {
+        self.dropdown = true;
+        self
+    }
+
+    pub fn out_of_combat_only(mut self) -> Self {
+        self.out_of_combat_only = true;
+        self
+    }
 }
 
 /// All options declared by this mod.
@@ -518,6 +528,8 @@ impl CapabilityFlags {
     pub const SCALEFORM: Self = Self(1 << 9);
     pub const WORLD_DRAW: Self = Self(1 << 10);
     pub const COMMANDS: Self = Self(1 << 11);
+    pub const COMBAT_QUERY: Self = Self(1 << 12);
+    pub const HOOKS: Self = Self(1 << 13);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -662,6 +674,14 @@ impl SystemSpec {
     pub fn with_commands(self) -> Self {
         self.with_capabilities(CapabilityFlags::COMMANDS)
     }
+
+    pub fn with_combat_query(self) -> Self {
+        self.with_capabilities(CapabilityFlags::COMBAT_QUERY)
+    }
+
+    pub fn with_hooks(self) -> Self {
+        self.with_capabilities(CapabilityFlags::HOOKS)
+    }
 }
 
 /// Typed gameplay events bridged from `paragon-core` and `paragon-plugin`.
@@ -742,4 +762,63 @@ pub struct CombatStateChangedEvent {
 pub struct DialogueLineEvent {
     pub speaker: u32,
     pub text: String,
+}
+
+/// Where a queued command originated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommandSource {
+    Player,
+    Script,
+    Engine,
+}
+
+/// Decision returned by a synchronous command gate ([`crate::ParagonWasmMod::on_command_gate`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CommandDecision {
+    #[default]
+    Allow,
+    Block,
+    HoldConjure,
+}
+
+/// Ability metadata resolved from `abi_base.gda` + creature state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityInfo {
+    pub id: i32,
+    pub name: String,
+    pub ability_type: i32,
+    pub use_type: i32,
+    pub is_sustained: bool,
+    pub is_modal_active: bool,
+    pub conjure_anim: i32,
+    pub conjure_loops: i32,
+    pub flags: i32,
+}
+
+/// All four Dragon Age property values for one `properties.gda` row (`base`, `modifier`, `total`, `current`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PropertyValues {
+    pub base: f32,
+    pub modifier: f32,
+    pub total: f32,
+    pub current: f32,
+}
+
+/// Evaluates melee or ranged approach reach for an attacker against a target.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AttackApproach {
+    pub ranged: bool,
+    pub in_reach: bool,
+    pub line_of_sight: bool,
+    pub strike_distance: f32,
+    pub straight_distance: f32,
+    pub walk_needed: f32,
+}
+
+/// Navmesh pathfinding result in Dragon Age world coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PathResult {
+    pub reachable: bool,
+    pub waypoints: Vec<Vec3>,
+    pub length: f32,
 }

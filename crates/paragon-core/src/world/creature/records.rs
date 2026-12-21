@@ -9,7 +9,7 @@ use crate::world::state::record;
 
 /// What its template made a creature (`CCCreature`): its rank, its loot, its combatant type, its packages, its kind and
 /// its importance, read by the scripts' getters and the update.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Profile {
     /// Its rank (+0x4B0, an `Attribute<int>`): 0 as made (0x006B9FE4); the template's Rank and SetCreatureRank write
     /// it.
@@ -63,7 +63,7 @@ crate::record! { Profile {
 
 /// Who a creature is (its appearance's gender, `CAppearance` at +0x7B0, and its stats' race, `CCCreatureStats` at
 /// +0x7C4): what its model, its name and its voice are chosen by.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Identity {
     /// Its gender (the appearance's byte +0x50): 0 as made ([`crate::world::creature::appearance::GENDER_CONSTRUCTED`],
     /// 0x0074A497); written only through `CAppearance::SetGender` (0x00747B50), which stores 1 to 3
@@ -80,7 +80,7 @@ crate::record! { Identity {
 } }
 
 /// How a creature hides (`CCCreature`): its stealth mode and whether the Survival skill can track it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_reflect::Reflect)]
 pub struct Concealment {
     /// Its stealth mode (+0x7F0, an int stored as given by `SetStealthEnabled` 0x006A2400): 0 as made (0x006B4545).
     pub stealth_mode: i32,

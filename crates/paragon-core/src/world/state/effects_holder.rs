@@ -3,6 +3,7 @@
 
 use crate::game::effects::EffectList;
 use crate::world::World;
+use bevy_ecs::reflect::ReflectComponent;
 
 /// The effects an object holds: the exe's `EffectList` its `SEffectsHolder` keeps (an object's at +0x158, an area's
 /// behind its holder at +0xCC), a component of the object's entity beside its
@@ -11,7 +12,8 @@ use crate::world::World;
 ///
 /// The rules reach it by the holder's id ([`World::effects`], [`World::effects_mut`]); a host through `Query<&Effects>`
 /// on the object's entity, which a drawing's `Draws` names. A write marks this component changed, not the object.
-#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Effects(pub EffectList);
 
 impl std::ops::Deref for Effects {

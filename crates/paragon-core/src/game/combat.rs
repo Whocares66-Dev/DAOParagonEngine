@@ -310,13 +310,10 @@ pub struct CreatureData {
     /// (0x006AE2B0) and `GetCreaturesInAOE` (0x007E5E60) read.
     pub regions: Vec<u32>,
     /// What its template made it: rank, loot, combatant type, packages, kind, importance.
-    #[reflect(ignore)]
     pub profile: crate::world::creature::records::Profile,
     /// Its gender and race.
-    #[reflect(ignore)]
     pub identity: crate::world::creature::records::Identity,
     /// How it hides.
-    #[reflect(ignore)]
     pub concealment: crate::world::creature::records::Concealment,
     /// How its movement controller meets other bodies.
     #[reflect(ignore)]

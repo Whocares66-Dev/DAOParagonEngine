@@ -17,8 +17,8 @@ use super::passives::WeaponStyle;
 use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
+use bevy_ecs::reflect::ReflectComponent;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 /// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
 /// `_ITEM`).
@@ -83,12 +83,14 @@ impl AbilityType {
 /// empty one ([`World::add_as`]), as every object held it while it was a field of `Object`. The rules reach it by the
 /// object's id ([`World::abilities`], [`World::abilities_mut`]); a host through `Query<&Abilities>` on the object's
 /// entity, which a drawing's `Draws` names. A write marks this component changed, not the object.
-#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component, bevy_reflect::Reflect)]
+#[reflect(Component)]
 pub struct Abilities {
-    lists: Option<Arc<[Vec<i32>; 4]>>,
+    lists: Option<[Vec<i32>; 4]>,
     /// The cooldowns' timers (stats +0xF4).
     pub(super) cooldowns: Cooldowns,
     /// The weapon style the passives stand put on for (stats +0x1B8; the constructor's 0xFF, no style, at 0x0071EA8F).
+    #[reflect(ignore)]
     pub(super) style: WeaponStyle,
     /// How many held abilities ask for each animation tree, by the tree's name, an empty name counted like any other
     /// (stats +0x108, a hash map; kept here in name order, [`reapply_animation_trees`]).
@@ -127,17 +129,15 @@ impl Abilities {
 
     /// One type's list, in the order given.
     pub fn of_type(&self, kind: AbilityType) -> &[i32] {
-        self.lists
-            .as_deref()
-            .map_or(&[], |lists| lists[kind as usize].as_slice())
+        self.lists.as_ref().map_or(&[], |lists| lists[kind as usize].as_slice())
     }
 
     fn of_type_mut(&mut self, kind: AbilityType) -> &mut Vec<i32> {
-        &mut Arc::make_mut(self.lists.get_or_insert_with(Default::default))[kind as usize]
+        &mut self.lists.get_or_insert_with(Default::default)[kind as usize]
     }
 
     /// Keep the original lists while a passive update can call back into the world.
-    pub(super) fn snapshot(&self) -> Option<Arc<[Vec<i32>; 4]>> {
+    pub(super) fn snapshot(&self) -> Option<[Vec<i32>; 4]> {
         self.lists.clone()
     }
 

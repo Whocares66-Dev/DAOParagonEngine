@@ -140,8 +140,35 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 NATIVE_BUILD_DIR="$(cd "$REPO_ROOT/.." && pwd)/native-build"
 
+# Copy runtime files for built-in mods (`mods/*` containing `modinfo.json`) into a target `mods/` dir.
+stage_bundled_mods() {
+    local dest_mods_dir="$1"
+    local mods_src="$REPO_ROOT/mods"
+    [[ -d "$mods_src" ]] || return 0
+    for mod_dir in "$mods_src"/*; do
+        [[ -d "$mod_dir" && -f "$mod_dir/modinfo.json" ]] || continue
+        local mod_id
+        mod_id="$(basename "$mod_dir")"
+        local dst="$dest_mods_dir/$mod_id"
+        mkdir -p "$dst"
+        cp "$mod_dir/modinfo.json" "$dst/modinfo.json"
+        for wasm_file in "$mod_dir"/*.wasm; do
+            [[ -f "$wasm_file" ]] && cp "$wasm_file" "$dst/$(basename "$wasm_file")"
+        done
+        local img_rel
+        img_rel="$(awk -F'"' '/"image"[[:space:]]*:/ { print $4; exit }' "$mod_dir/modinfo.json" || true)"
+        if [[ -n "$img_rel" && -f "$mod_dir/$img_rel" ]]; then
+            mkdir -p "$dst/$(dirname "$img_rel")"
+            cp "$mod_dir/$img_rel" "$dst/$img_rel"
+        fi
+        if [[ -d "$mod_dir/override" ]]; then
+            cp -R "$mod_dir/override" "$dst/override"
+        fi
+    done
+}
+
 # Build an .app bundle from an executable, icon source, and plist identity.
-# Args: <app_dir> <bin_path> <exec_name> <bundle_id> <bundle_name> <display_name> <icon_src> <crop_side_or_0>
+# Args: <app_dir> <bin_path> <exec_name> <bundle_id> <bundle_name> <display_name> <icon_src> <crop_side_or_0> <bundle_mods_0_or_1>
 build_app_bundle() {
     local app_dir="$1"
     local bin_path="$2"
@@ -151,6 +178,7 @@ build_app_bundle() {
     local display_name="$6"
     local icon_src="$7"
     local crop_side="$8"
+    local bundle_mods="$9"
 
     rm -rf "$app_dir"
     mkdir -p \
@@ -238,6 +266,10 @@ ${icon_plist_entry}
 </plist>
 EOF
 
+    if [[ "$bundle_mods" -eq 1 ]]; then
+        stage_bundled_mods "$app_dir/Contents/Resources/mods"
+    fi
+
     if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
         echo "Developer ID signing $app_dir with $MACOS_SIGN_IDENTITY..."
         codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$app_dir"
@@ -263,7 +295,8 @@ build_app_bundle \
     "DAOParagon" \
     "DAOParagon" \
     "$REPO_ROOT/crates/paragon/assets/paragon_icon.png" \
-    0
+    0 \
+    1
 
 build_app_bundle \
     "$LAUNCHER_APP_DIR" \
@@ -273,7 +306,8 @@ build_app_bundle \
     "DAOParagonLauncher" \
     "DAOParagonLauncher" \
     "$REPO_ROOT/crates/paragon-launcher/assets/orzammar.png" \
-    700
+    700 \
+    0
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
     if [[ -n "$VERSION_LABEL" ]]; then

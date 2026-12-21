@@ -24,12 +24,12 @@ use crate::math::{Quat, Vec3};
 
 /// The exe's `CDataArrays`: seven lists read and written by index, each empty until written; its [`Lists`] private, so
 /// every write goes through the setters' rule.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct DataArrays(Lists);
 
 /// The block as a save holds it, list by list: to build one whole (a load, a maker that fills a list in one go) and to
 /// take one apart (the save).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct Lists {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,

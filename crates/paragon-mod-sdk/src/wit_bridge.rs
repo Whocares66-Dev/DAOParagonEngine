@@ -9,10 +9,24 @@ wit_bindgen::generate!({
     export_macro_name: "export_wit_guest",
 });
 
+/// Composable hook world bindings for mods that also export optional `paragon:modding/command-gate-guest`.
+pub mod command_gate_world {
+    wit_bindgen::generate!({
+        path: "../../wit",
+        world: "command-gate-hook",
+        pub_export_macro: true,
+        export_macro_name: "export_wit_command_gate",
+        with: {
+            "paragon:modding/types@0.1.0": crate::wit_bridge::wit_types,
+        },
+    });
+}
+
+pub use command_gate_world::exports::paragon::modding::command_gate_guest::Guest as WitCommandGateGuest;
 pub use exports::paragon::modding::guest::Guest as WitGuest;
 pub use paragon::modding::{
-    host_actions, host_assets, host_camera, host_ecs, host_events, host_hud, host_log, host_options, host_remote,
-    host_scaleform, host_schedule, host_world_draw, types as wit_types,
+    host_actions, host_assets, host_camera, host_combat, host_ecs, host_events, host_hooks, host_hud, host_log,
+    host_options, host_remote, host_scaleform, host_schedule, host_world_draw, types as wit_types,
 };
 
 use crate::types::*;
@@ -125,6 +139,8 @@ pub(crate) fn capabilities_to_wit(c: CapabilityFlags) -> wit_types::CapabilityFl
         (C::SCALEFORM, W::SCALEFORM),
         (C::WORLD_DRAW, W::WORLD_DRAW),
         (C::COMMANDS, W::COMMANDS),
+        (C::COMBAT_QUERY, W::COMBAT_QUERY),
+        (C::HOOKS, W::HOOKS),
     ];
     for (sdk, wit) in pairs {
         if (c.0 & sdk.0) != 0 {
@@ -177,5 +193,63 @@ pub(crate) fn option_section_to_wit(sec: OptionSection) -> wit_types::OptionSect
                 keymap: e.keymap,
             })
             .collect(),
+    }
+}
+
+pub fn command_source_from_wit(src: wit_types::CommandSource) -> CommandSource {
+    match src {
+        wit_types::CommandSource::Player => CommandSource::Player,
+        wit_types::CommandSource::Script => CommandSource::Script,
+        wit_types::CommandSource::Engine => CommandSource::Engine,
+    }
+}
+
+pub fn command_decision_to_wit(dec: CommandDecision) -> wit_types::CommandDecision {
+    match dec {
+        CommandDecision::Allow => wit_types::CommandDecision::Allow,
+        CommandDecision::Block => wit_types::CommandDecision::Block,
+        CommandDecision::HoldConjure => wit_types::CommandDecision::HoldConjure,
+    }
+}
+
+pub fn ability_info_from_wit(info: wit_types::AbilityInfo) -> AbilityInfo {
+    AbilityInfo {
+        id: info.id,
+        name: info.name,
+        ability_type: info.ability_type,
+        use_type: info.use_type,
+        is_sustained: info.is_sustained,
+        is_modal_active: info.is_modal_active,
+        conjure_anim: info.conjure_anim,
+        conjure_loops: info.conjure_loops,
+        flags: info.ability_flags,
+    }
+}
+
+pub(crate) fn property_values_from_wit(v: wit_types::PropertyValues) -> PropertyValues {
+    PropertyValues {
+        base: v.base,
+        modifier: v.modifier,
+        total: v.total,
+        current: v.current,
+    }
+}
+
+pub(crate) fn attack_approach_from_wit(a: wit_types::AttackApproach) -> AttackApproach {
+    AttackApproach {
+        ranged: a.ranged,
+        in_reach: a.in_reach,
+        line_of_sight: a.line_of_sight,
+        strike_distance: a.strike_distance,
+        straight_distance: a.straight_distance,
+        walk_needed: a.walk_needed,
+    }
+}
+
+pub(crate) fn path_result_from_wit(p: wit_types::PathResult) -> PathResult {
+    PathResult {
+        reachable: p.reachable,
+        waypoints: p.waypoints.into_iter().map(vec3_from_wit).collect(),
+        length: p.length,
     }
 }

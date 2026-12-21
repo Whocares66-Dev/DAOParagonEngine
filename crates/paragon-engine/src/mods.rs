@@ -57,10 +57,13 @@ impl Plugin for ModsHostPlugin {
             .add_systems(PostStartup, cosave::migrate_capture_systems)
             .add_systems(
                 PreUpdate,
-                ui_guard::update_mod_ui_pointer
-                    .after(crate::input::InputSet::Read)
-                    .before(crate::input::clicks::ClickMessages)
-                    .before(crate::input::controls::Pick),
+                (
+                    ui_guard::update_mod_ui_pointer
+                        .after(crate::input::InputSet::Read)
+                        .before(crate::input::clicks::ClickMessages)
+                        .before(crate::input::controls::Pick),
+                    wasm_host::sync_wasm_viewport_and_cursor.after(crate::input::controls::Pick),
+                ),
             )
             .add_systems(
                 Update,

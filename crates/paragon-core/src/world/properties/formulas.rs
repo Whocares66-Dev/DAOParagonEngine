@@ -8,12 +8,7 @@
 //! (`Evaluate`'s owner test, 0x0079C5B9). The re-entry guard (0x0079C5CD) never trips: the formulas read the
 //! attributes, whose rows have no link.
 
-const STRENGTH: i32 = 1;
-const DEXTERITY: i32 = 2;
-const WILLPOWER: i32 = 3;
-const MAGIC: i32 = 4;
-const CUNNING: i32 = 5;
-const CONSTITUTION: i32 = 6;
+use paragon_types::constants::property::{CONSTITUTION, CUNNING, DEXTERITY, MAGIC, STRENGTH, WILLPOWER};
 
 /// The attribute total the formulas count from.
 const BASELINE: f32 = 10.0;

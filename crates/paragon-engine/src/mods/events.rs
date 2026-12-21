@@ -42,6 +42,10 @@ impl ModTableProvider for OwnedTableProvider {
         self.talks.string(strref)
     }
 
+    fn worksheet_rows(&self, table: i32) -> Vec<i32> {
+        self.install.worksheet_rows(table).unwrap_or_default()
+    }
+
     fn property_table(&self) -> Vec<PropertyMeta> {
         let data = self.reader();
         let mut out = Vec::new();

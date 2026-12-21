@@ -26,38 +26,12 @@ use crate::scripting::value::OBJECT_INVALID;
 pub(crate) const LOCATION: u8 = 0x11;
 pub(crate) const COMMAND: u8 = 0x12;
 
-/// script.ldf's `COMMAND_TYPE_*` of the commands made here.
-pub(crate) const JUMP_TO_OBJECT: i32 = 9;
-pub const JUMP_TO_LOCATION: i32 = 10;
-pub const WAIT: i32 = 13;
-pub const PLAY_ANIMATION: i32 = 14;
-pub const MOVE_TO_LOCATION: i32 = 20;
-pub const MOVE_TO_OBJECT: i32 = 21;
-/// More of commands.gda's rows, which script.ldf leaves unnamed.
-pub const ATTACK: i32 = 1;
-pub const START_CONVERSATION: i32 = 18;
-pub(crate) const MOVE_TO_POINTS: i32 = 22;
-pub const USE_ABILITY: i32 = 25;
-pub const USE_OBJECT: i32 = 31;
-pub const INTERACT: i32 = 37;
-/// `CCObject::IsNotDeathblowing` (0x006953C0) is the current command's type not being this.
-pub const DEATHBLOW: i32 = 38;
-pub const SHEATHING: i32 = 39;
-pub(crate) const SWITCH_WEAPON_SETS: i32 = 40;
-pub(crate) const TURN: i32 = 41;
-/// commands.gda's `Drive` (33, `CCObject::QueueDriveCommand` 0x006A21C0): its end is the move-to-object end
-/// (0x00746DD0).
-pub const DRIVE: i32 = 33;
-pub(crate) const FLY: i32 = 42;
-/// commands.gda's `ExecuteEffect` (32): the engine's own command that shows a creature's top effect, queued by the
-/// effects' `CCObject::QueueEffectAnimation` (0x006977C0) through `CCObject::QueueExecuteEffect` (0x00695F20): at the
-/// front, static. Its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) for a
-/// creature alone; its end is `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's
-/// performer).
-pub const EXECUTE_EFFECT: i32 = 32;
-/// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
-pub(crate) const EQUIP_ITEM: i32 = 29;
-pub(crate) const UNEQUIP_ITEM: i32 = 30;
+/// script.ldf's `COMMAND_TYPE_*` / `commands.gda` rows (canonical source of truth in `paragon_types::constants::command`).
+pub use paragon_types::constants::command::{
+    ATTACK, DEATHBLOW, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
+    SWITCH_WEAPON_SETS, TURN, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
+};
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
 pub const COMMAND_COMPLETE: i32 = crate::scripting::event_types::command_complete::KIND;
@@ -221,7 +195,7 @@ pub(crate) fn current_command_type(world: &World, o: u32) -> i32 {
 
 /// A command: its type and its arguments, each kind by index as the constructor took them (an
 /// animation's id, loops, play-next and blend-in; a wait's milliseconds; a move's place and run).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, bevy_reflect::Reflect)]
 pub struct CommandData {
     /// Which command this is, so `RemoveCommand` finds it in a queue: its sequence number, 1 to 65535
     /// (`World::next_command_id`), 0 for none.

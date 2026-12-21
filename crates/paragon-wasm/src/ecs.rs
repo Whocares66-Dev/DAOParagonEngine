@@ -17,7 +17,7 @@ use bevy_input::keyboard::KeyCode;
 use bevy_input::mouse::{AccumulatedMouseMotion, MouseButton, MouseScrollUnit, MouseWheel};
 use bevy_reflect::Reflect;
 use bevy_time::{Real, Time};
-use paragon_plugin::gui::PointerOverGui;
+use paragon_plugin::gui::{PointerOverGui, SharedTree};
 use paragon_plugin::hooks::{
     AreaChanged, CombatStateChanged, CommandEnded, CooldownStarted, CreatureDied, DamageDealt, DialogueLine,
     EffectApplied, EffectRemoved, GameLoaded, ModKeyActionFired, PauseKeyPressed, SpellCast,
@@ -80,9 +80,18 @@ impl ModSharedResources {
     }
 }
 
+/// Pathfinding result returned by [`EngineHostAdapter::find_path`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HostPathResult {
+    pub reachable: bool,
+    pub waypoints: Vec<paragon_math::math::Vec3>,
+    pub length: f32,
+}
+
 /// Minimal parallel-safe adapter implemented by `paragon-engine` (and stubbed in headless tests)
-/// for the two engine-only operations that are not plain reflected ECS data:
-/// polling custom keymap actions (`Inputs`) and queueing a renderer screenshot (`ScreenshotRequest`).
+/// for engine-only operations that are not plain reflected ECS data:
+/// polling custom keymap actions (`Inputs`), queueing renderer screenshots (`ScreenshotRequest`),
+/// navmesh pathfinding, line-of-sight checks, and portrait studio requests.
 pub trait EngineHostAdapter: Send + Sync {
     fn declare_input_access(&self, _world: &mut World, _access: &mut FilteredAccessSet) {}
 
@@ -92,6 +101,38 @@ pub trait EngineHostAdapter: Send + Sync {
 
     /// Enqueues a screenshot request as a deferred command so no exclusive `World` borrow is needed.
     fn queue_screenshot(&self, commands: &mut CommandQueue, hide_mod_ui: bool);
+
+    /// Computes a navmesh path between `from` and `to` in Dragon Age world coordinates.
+    fn find_path(
+        &self,
+        _world: &World,
+        from: paragon_math::math::Vec3,
+        to: paragon_math::math::Vec3,
+    ) -> HostPathResult {
+        HostPathResult {
+            reachable: true,
+            waypoints: vec![from, to],
+            length: (to.x - from.x).hypot(to.y - from.y),
+        }
+    }
+
+    /// Checks line-of-sight between `attacker` and `target` positions (defaults to `true` when headless).
+    fn has_line_of_sight(
+        &self,
+        _world: &World,
+        _from: paragon_math::math::Vec3,
+        _to: paragon_math::math::Vec3,
+    ) -> bool {
+        true
+    }
+
+    /// Enqueues a portrait studio render request for `creature` as a deferred command.
+    fn request_portrait(&self, _commands: &mut CommandQueue, _creature: u32) {}
+
+    /// Whether `object`'s room is currently visible from the hero's room (defaults to `true` when headless).
+    fn room_shown(&self, _world: &World, _object: u32) -> bool {
+        true
+    }
 }
 
 /// Default headless adapter; tests can swap in a custom adapter.
@@ -135,6 +176,22 @@ pub struct WasmInputFrame {
     pub middle_mouse_down: bool,
     pub pause_key_pressed: bool,
     pub fired_actions: Vec<String>,
+    /// True when a fullscreen game screen (inventory, options, journal, etc.) is open.
+    pub any_screen_open: bool,
+    /// Physical window dimensions `[width, height]` in pixels (populated by host window sync).
+    pub viewport_physical: [u32; 2],
+    /// UI-scaled virtual HUD stage dimensions `[width, height]` (`UiScale::stage_size_for`).
+    pub viewport_ui: [u32; 2],
+    /// Active UI scale factor (`UiScale::factor_for(viewport_physical)`): ratio of physical pixels to logical UI stage pixels.
+    pub ui_scale: f32,
+    /// Cursor hover target kind: `"Nothing"`, `"Ground"`, or `"Object"`.
+    pub cursor_kind: String,
+    /// Ground hover position `[x, y, z]` in Dragon Age world coordinates when `cursor_kind == "Ground"`.
+    pub cursor_ground: [f32; 3],
+    /// True if hovered ground point is walkable when `cursor_kind == "Ground"`.
+    pub cursor_walkable: bool,
+    /// Hovered object ID when `cursor_kind == "Object"`.
+    pub cursor_object: u32,
     #[reflect(ignore)]
     wheel_cursor: MessageCursor<MouseWheel>,
     #[reflect(ignore)]
@@ -149,6 +206,7 @@ pub(crate) fn refresh_input_frame_start(
     time: Option<Res<Time<Real>>>,
     pointer: Option<Res<PointerOverGui>>,
     mod_ui: Option<Res<ModUiState>>,
+    tree: Option<Res<SharedTree>>,
     motion: Option<Res<AccumulatedMouseMotion>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
@@ -164,6 +222,7 @@ pub(crate) fn refresh_input_frame_start(
         time.as_deref(),
         pointer.as_deref(),
         mod_ui.as_deref(),
+        tree.as_deref(),
         motion.as_deref(),
         keys.as_deref(),
         mouse.as_deref(),
@@ -180,6 +239,7 @@ pub(crate) fn refresh_input_frame_accumulate(
     time: Option<Res<Time<Real>>>,
     pointer: Option<Res<PointerOverGui>>,
     mod_ui: Option<Res<ModUiState>>,
+    tree: Option<Res<SharedTree>>,
     motion: Option<Res<AccumulatedMouseMotion>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
@@ -192,6 +252,7 @@ pub(crate) fn refresh_input_frame_accumulate(
         time.as_deref(),
         pointer.as_deref(),
         mod_ui.as_deref(),
+        tree.as_deref(),
         motion.as_deref(),
         keys.as_deref(),
         mouse.as_deref(),
@@ -206,6 +267,7 @@ fn update_input_frame(
     time: Option<&Time<Real>>,
     pointer: Option<&PointerOverGui>,
     mod_ui: Option<&ModUiState>,
+    tree: Option<&SharedTree>,
     motion: Option<&AccumulatedMouseMotion>,
     keys: Option<&ButtonInput<KeyCode>>,
     mouse: Option<&ButtonInput<MouseButton>>,
@@ -216,6 +278,7 @@ fn update_input_frame(
     frame.real_delta_secs = time.map_or(0.0, Time::delta_secs);
     frame.pointer_over_gui = pointer.is_some_and(|p| p.over) || mod_ui.is_some_and(ModUiState::over_any_ui);
     frame.text_input_focused = mod_ui.is_some_and(|u| u.text_input_focused);
+    frame.any_screen_open = tree.is_some_and(|t| t.lock().any_screen());
     frame.mouse_delta = motion.map_or([0.0, 0.0], |m| [m.delta.x, m.delta.y]);
     (frame.shift_down, frame.ctrl_down, frame.alt_down) = keys.map_or((false, false, false), |k| {
         (

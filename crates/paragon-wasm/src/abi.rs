@@ -8,15 +8,29 @@ wasmtime::component::bindgen!({
     world: "paragon-mod",
 });
 
+/// Optional `command-gate-hook` export bindings sharing `types` with [`ParagonMod`].
+pub mod command_gate_abi {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "command-gate-hook",
+        with: {
+            "paragon:modding/types": crate::abi::types,
+        },
+    });
+}
+
+pub use command_gate_abi::CommandGateHook;
 pub use exports::paragon::modding::guest;
 pub use paragon::modding::{
-    host_actions, host_assets, host_camera, host_ecs, host_events, host_hud, host_log, host_options, host_remote,
-    host_scaleform, host_schedule, host_world_draw, types,
+    host_actions, host_assets, host_camera, host_combat, host_ecs, host_events, host_hooks, host_hud, host_log,
+    host_options, host_remote, host_scaleform, host_schedule, host_world_draw, types,
 };
 
 use bevy_color::Color;
+use paragon_core::modding::{CommandDecision, CommandSource};
 use paragon_math::math::Vec3;
 use paragon_plugin::ModStage;
+use paragon_plugin::combat::{AbilityInfo, AttackApproach};
 use paragon_plugin::gui::{ScaleformScaleMode, ScaleformValue};
 use paragon_plugin::options::{
     KeyChord, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsTab, parse_key_code,
@@ -113,6 +127,47 @@ pub(crate) fn decal_kind_from_wit(kind: types::GroundDecalKind) -> GroundDecalKi
     match kind {
         types::GroundDecalKind::TrailRing => GroundDecalKind::TrailRing,
         types::GroundDecalKind::MoveTarget => GroundDecalKind::MoveTarget,
+    }
+}
+
+pub(crate) fn command_source_to_wit(source: CommandSource) -> types::CommandSource {
+    match source {
+        CommandSource::Player => types::CommandSource::Player,
+        CommandSource::Script => types::CommandSource::Script,
+        CommandSource::Engine => types::CommandSource::Engine,
+    }
+}
+
+pub(crate) fn command_decision_from_wit(decision: types::CommandDecision) -> CommandDecision {
+    match decision {
+        types::CommandDecision::Allow => CommandDecision::Allow,
+        types::CommandDecision::Block => CommandDecision::Block,
+        types::CommandDecision::HoldConjure => CommandDecision::HoldConjure,
+    }
+}
+
+pub(crate) fn ability_info_to_wit(info: &AbilityInfo) -> types::AbilityInfo {
+    types::AbilityInfo {
+        id: info.id,
+        name: info.name.clone(),
+        ability_type: info.ability_type,
+        use_type: info.use_type,
+        is_sustained: info.is_sustained,
+        is_modal_active: info.is_modal_active,
+        conjure_anim: info.conjure_anim,
+        conjure_loops: info.conjure_loops,
+        ability_flags: info.flags,
+    }
+}
+
+pub(crate) fn attack_approach_to_wit(approach: AttackApproach) -> types::AttackApproach {
+    types::AttackApproach {
+        ranged: approach.ranged,
+        in_reach: approach.in_reach,
+        line_of_sight: approach.line_of_sight,
+        strike_distance: approach.strike_distance,
+        straight_distance: approach.straight_distance,
+        walk_needed: approach.walk_needed,
     }
 }
 

@@ -13,7 +13,12 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{ScheduleCleanupPolicy, Schedules, SystemSet};
 use bevy_ecs::system::ScheduleSystem;
 use bevy_ecs::world::World;
+use paragon_core::game::commands::CommandData;
+use paragon_core::modding::{CommandDecision, CommandGate, CommandSource, EffectClockControl, ModHooks};
+use paragon_core::world::World as ParagonWorld;
+use paragon_core::world::game::Data;
 use paragon_plugin::camera::ModCameraDirector;
+use paragon_plugin::combat::ability_info_with_data;
 use paragon_plugin::gui::{Install, ModScaleform, ScaleformReply};
 use paragon_plugin::hooks::{ModHudOverrides, ModPauseGate, ModSpeedOverride, on_save_capture, on_save_restore};
 use paragon_plugin::manifest::{DiscoveredMod, ModManifest};
@@ -22,7 +27,10 @@ use paragon_plugin::{ModRegistry, ModStage};
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
 
-use crate::abi::{ParagonMod, scaleform_value_from_wit, scaleform_value_to_wit, stage_from_wit, types};
+use crate::abi::{
+    CommandGateHook, ParagonMod, ability_info_to_wit, command_decision_from_wit, command_source_to_wit,
+    scaleform_value_from_wit, scaleform_value_to_wit, stage_from_wit, types,
+};
 use crate::ecs::{ModOwnedEntity, refresh_event_inbox, refresh_input_frame_accumulate, refresh_input_frame_start};
 use crate::host::{OwnedModHandles, RegisteredWasmSystem, RemoteToolDescriptor, WasmModStoreData, with_scoped_world};
 use crate::paths::{
@@ -75,6 +83,8 @@ pub enum WasmModStatus {
 pub(crate) struct WasmInstanceInner {
     pub(crate) store: Store<WasmModStoreData>,
     pub(crate) bindings: ParagonMod,
+    /// Optional `paragon:modding/command-gate-guest` export, present only for mods that export it.
+    pub(crate) command_gate: Option<CommandGateHook>,
     pub(crate) faulted: Option<String>,
 }
 
@@ -472,6 +482,14 @@ impl WasmModManager {
                         .in_set(WasmSnapshotSet(ModStage::InputDispatch))
                         .in_set(WasmModSystemsSet),
                     refresh_input_frame_accumulate
+                        .in_set(ModStage::PreWorldTick)
+                        .in_set(WasmSnapshotSet(ModStage::PreWorldTick))
+                        .in_set(WasmModSystemsSet),
+                    refresh_input_frame_accumulate
+                        .in_set(ModStage::PostWorldTick)
+                        .in_set(WasmSnapshotSet(ModStage::PostWorldTick))
+                        .in_set(WasmModSystemsSet),
+                    refresh_input_frame_accumulate
                         .in_set(ModStage::FrameStep)
                         .in_set(WasmSnapshotSet(ModStage::FrameStep))
                         .in_set(WasmModSystemsSet),
@@ -499,7 +517,11 @@ impl WasmModManager {
             if needs_input
                 && matches!(
                     stage,
-                    ModStage::PreInput | ModStage::InputDispatch | ModStage::FrameStep
+                    ModStage::PreInput
+                        | ModStage::InputDispatch
+                        | ModStage::PreWorldTick
+                        | ModStage::PostWorldTick
+                        | ModStage::FrameStep
                 )
             {
                 cfg = cfg.after(WasmSnapshotSet(stage));
@@ -546,8 +568,13 @@ impl WasmModManager {
             .set_fuel(self.fuel_per_call)
             .map_err(|e| format!("failed to set fuel: {e}"))?;
 
-        let bindings = ParagonMod::instantiate(&mut store, &component, &self.linker)
+        let instance = self
+            .linker
+            .instantiate(&mut store, &component)
             .map_err(|e| format!("failed to instantiate component: {e}"))?;
+        let bindings = ParagonMod::new(&mut store, &instance)
+            .map_err(|e| format!("component does not export paragon:modding/guest: {e}"))?;
+        let command_gate = CommandGateHook::new(&mut store, &instance).ok();
 
         let init_result = with_scoped_world(&mut store, world, |store| {
             bindings.paragon_modding_guest().call_init(store)
@@ -581,12 +608,36 @@ impl WasmModManager {
         let remote_tools = store.data().remote_tools.clone();
         let external_subs = store.data().owned.external_subscriptions.clone();
         let fscommand_subs = store.data().owned.fscommand_subscriptions.clone();
+        let command_gate_priority = store.data().owned.command_gate_priority;
+        let command_gate_enabled = Arc::clone(&store.data().command_gate_enabled);
+        let has_command_gate_export = command_gate.is_some();
 
         let shared = Arc::new(Mutex::new(WasmInstanceInner {
             store,
             bindings,
+            command_gate,
             faulted: None,
         }));
+
+        if let Some(priority) = command_gate_priority {
+            if has_command_gate_export {
+                let gate = Arc::new(WasmCommandGate {
+                    mod_id: mod_id.clone(),
+                    instance: Arc::clone(&shared),
+                    enabled: command_gate_enabled,
+                    fuel_per_call: self.fuel_per_call,
+                });
+                world
+                    .get_resource_or_init::<ModHooks>()
+                    .add_command_gate_keyed(mod_id.clone(), priority, gate);
+                let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.store.data_mut().owned.has_command_gate = true;
+            } else {
+                bevy_log::warn!(
+                    "[mod:{mod_id}] called register_command_gate({priority}) but does not export paragon:modding/command-gate-guest"
+                );
+            }
+        }
 
         if let Some(scaleform) = world.get_resource::<ModScaleform>().cloned() {
             let fuel = self.fuel_per_call;
@@ -711,8 +762,93 @@ impl WasmModManager {
     }
 }
 
-/// Releases every host override, Scaleform movie/handler, modal keymap, option section, and spawned entity owned by `mod_id`.
+/// Synchronous [`CommandGate`] bridge forwarding command enqueue checks to a WASM mod's optional
+/// `paragon:modding/command-gate-guest::on-command-gate` export.
+struct WasmCommandGate {
+    mod_id: String,
+    instance: Arc<Mutex<WasmInstanceInner>>,
+    enabled: Arc<AtomicBool>,
+    fuel_per_call: u64,
+}
+
+impl CommandGate for WasmCommandGate {
+    fn on_command(
+        &self,
+        world: &ParagonWorld,
+        tables: &dyn Data,
+        object: u32,
+        command: &CommandData,
+        source: CommandSource,
+    ) -> CommandDecision {
+        // Fast atomic exit: zero 2DA lookups, zero mutex locks, and zero WASM calls when idle/disabled.
+        if !self.enabled.load(Ordering::Relaxed) {
+            return CommandDecision::Allow;
+        }
+        let ability = if command.kind == paragon_types::constants::command::USE_ABILITY {
+            command
+                .ints
+                .first()
+                .copied()
+                .map(|ab| ability_info_to_wit(&ability_info_with_data(world, tables, object, ab)))
+        } else {
+            None
+        };
+        let ranged = if command.kind == paragon_types::constants::command::ATTACK {
+            paragon_core::game::items::equipment::has_ranged_weapon(world, tables, object)
+        } else {
+            false
+        };
+        let target = command.objects.first().copied().unwrap_or(0);
+
+        let mut guard = self.instance.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.faulted.is_some() {
+            return CommandDecision::Allow;
+        }
+        let _ = guard.store.set_fuel(self.fuel_per_call);
+        let WasmInstanceInner {
+            store, command_gate, ..
+        } = &mut *guard;
+        let Some(gate_bindings) = command_gate.as_ref() else {
+            return CommandDecision::Allow;
+        };
+        match gate_bindings.paragon_modding_command_gate_guest().call_on_command_gate(
+            store,
+            object,
+            command.kind,
+            command_source_to_wit(source),
+            ability.as_ref(),
+            ranged,
+            target,
+        ) {
+            Ok(decision) => command_decision_from_wit(decision),
+            Err(err) => {
+                let msg = format!("trap during on_command_gate: {err:#}");
+                bevy_log::error!("[mod:{}] {msg}", self.mod_id);
+                guard.faulted = Some(msg);
+                CommandDecision::Allow
+            }
+        }
+    }
+}
+
+/// Releases every host override, Scaleform movie/handler, modal keymap, option section, hook, and spawned entity owned by `mod_id`.
 pub(crate) fn cleanup_mod_resources(world: &mut World, mod_id: &str, owned: &OwnedModHandles) {
+    if let Some(mut hooks) = world.get_resource_mut::<ModHooks>() {
+        if owned.has_command_gate {
+            hooks.remove_command_gate(mod_id);
+        }
+        if owned.set_damage_scale {
+            hooks.set_damage_scale_factor(mod_id, 1.0);
+        }
+        if owned.suppressed_script_pause {
+            hooks.set_suppress_script_pause(mod_id, false);
+        }
+    }
+    if owned.held_effects
+        && let Some(mut clocks) = world.get_resource_mut::<EffectClockControl>()
+    {
+        clocks.set_held(false);
+    }
     if let Some(mut cam) = world.get_resource_mut::<ModCameraDirector>() {
         cam.release_for(mod_id);
     }

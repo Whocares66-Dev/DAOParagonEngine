@@ -239,7 +239,7 @@ impl CreatureProperties {
     }
 
     /// One value of a property, as `GetCreatureProperty` answers it: 0 for an id the set holds no property for.
-    pub(crate) fn value(&self, id: i32, value: PropertyValue) -> f32 {
+    pub fn value(&self, id: i32, value: PropertyValue) -> f32 {
         const MISSING: f32 = 0.0;
         let Some(p) = self.property(id) else { return MISSING };
         match value {

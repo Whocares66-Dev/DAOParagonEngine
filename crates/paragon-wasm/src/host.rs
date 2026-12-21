@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy_ecs::component::Mutable;
 use bevy_ecs::entity::Entity;
@@ -15,11 +16,14 @@ use bevy_ecs::world::{CommandQueue, World};
 use bevy_input::ButtonInput;
 use bevy_input::keyboard::KeyCode;
 use bevy_reflect::ReflectFromPtr;
+use paragon_core::modding::{EffectClockControl, ModHooks};
+use paragon_core::world::World as ParagonWorld;
+use paragon_core::world::properties::PropertyValue;
 use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::object_table::Objects;
 use paragon_plugin::actions::ModActions;
 use paragon_plugin::camera::{FreeCameraPose, ModCameraDirector};
-use paragon_plugin::combat::ModTables;
+use paragon_plugin::combat::{self as plugin_combat, ModTables};
 use paragon_plugin::gui::{Install, ModMovieSpec, ModScaleform};
 use paragon_plugin::hooks::{ModHudOverrides, ModPauseGate, ModSpeedOverride};
 use paragon_plugin::options::{ModCoSave, ModOptionsRegistry, parse_key_code};
@@ -27,9 +31,10 @@ use paragon_plugin::world_draw::ModWorldDraw;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::abi::{
-    color_from_wit, decal_kind_from_wit, host_actions, host_assets, host_camera, host_ecs, host_events, host_hud,
-    host_log, host_options, host_remote, host_scaleform, host_schedule, host_world_draw, option_section_from_wit,
-    scaleform_scale_mode_from_wit, scaleform_value_from_wit, types, vec3_from_wit, vec3_to_wit,
+    attack_approach_to_wit, color_from_wit, decal_kind_from_wit, host_actions, host_assets, host_camera, host_combat,
+    host_ecs, host_events, host_hooks, host_hud, host_log, host_options, host_remote, host_scaleform, host_schedule,
+    host_world_draw, option_section_from_wit, scaleform_scale_mode_from_wit, scaleform_value_from_wit, types,
+    vec3_from_wit, vec3_to_wit,
 };
 use crate::ecs::{HostEngineAdapter, ModComponents, ModOwnedEntity, ModSharedResources, WasmEventInbox};
 use crate::paths::resolve_sandboxed_mod_file;
@@ -83,6 +88,11 @@ pub struct OwnedModHandles {
     pub registered_options: bool,
     pub external_subscriptions: Vec<PrefixSubscription>,
     pub fscommand_subscriptions: Vec<PrefixSubscription>,
+    pub command_gate_priority: Option<i32>,
+    pub has_command_gate: bool,
+    pub set_damage_scale: bool,
+    pub suppressed_script_pause: bool,
+    pub held_effects: bool,
 }
 
 /// Active world-access context bound onto [`WasmModStoreData`] for the duration of one synchronous host-to-guest call.
@@ -111,6 +121,7 @@ pub struct WasmModStoreData {
     pub(crate) registered_systems: Vec<RegisteredWasmSystem>,
     pub(crate) remote_tools: Vec<RemoteToolDescriptor>,
     pub(crate) owned: OwnedModHandles,
+    pub(crate) command_gate_enabled: Arc<AtomicBool>,
 }
 
 // SAFETY: `WasmModStoreData` is owned inside a `Mutex<WasmInstanceInner>` and `execution` is only
@@ -130,6 +141,7 @@ impl WasmModStoreData {
             registered_systems: Vec::new(),
             remote_tools: Vec::new(),
             owned: OwnedModHandles::default(),
+            command_gate_enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -176,31 +188,70 @@ impl WasmModStoreData {
         }
     }
 
-    #[allow(
-        clippy::needless_pass_by_ref_mut,
-        reason = "exclusive &mut self enforces Rust aliasing rules for the mutable resource borrow"
-    )]
-    fn write_capability_resource<R: Resource<Mutability = Mutable>, T>(
+    fn write_capability_resource<R: Resource<Mutability = Mutable>>(
         &mut self,
         required: types::CapabilityFlags,
         op: &str,
-        f: impl FnOnce(&mut R) -> T,
-    ) -> Option<T> {
+        f: impl FnOnce(&mut R) + Send + 'static,
+    ) {
         if !self.require_capability(required, op) {
-            return None;
+            return;
         }
         match &mut self.execution {
             Some(ScopedExecution::Exclusive(ptr)) => {
                 // SAFETY: Exclusive borrow held for the synchronous duration of `with_scoped_world`.
                 let world = unsafe { ptr.as_mut() };
-                world.get_resource_mut::<R>().map(|mut r| f(&mut r))
+                if let Some(mut r) = world.get_resource_mut::<R>() {
+                    f(&mut r);
+                }
             }
-            Some(ScopedExecution::Parallel { world_cell, .. }) => {
-                // SAFETY: `required` was verified in `resolved.capabilities`, which registered a write
-                // access in `WasmBevySystem::initialize`, and single-threaded WASM prevents re-entrancy.
-                unsafe { world_cell.get_resource_mut::<R>() }.map(|mut r| f(&mut r))
+            Some(ScopedExecution::Parallel {
+                world_cell,
+                resolved,
+                commands,
+                ..
+            }) => {
+                if resolved.world_read_all {
+                    // System declared `COMBAT_QUERY` (`set.read_all()`); route mutations through `CommandQueue`
+                    // so we never create a mutable alias alongside `&World`.
+                    // SAFETY: `commands` points to this system's private `CommandQueue`.
+                    let queue = unsafe { commands.as_mut() };
+                    queue.push(move |world: &mut World| {
+                        if let Some(mut r) = world.get_resource_mut::<R>() {
+                            f(&mut r);
+                        }
+                    });
+                } else {
+                    // SAFETY: `required` was verified in `resolved.capabilities`, which registered a write
+                    // access in `WasmBevySystem::initialize`, and single-threaded WASM prevents re-entrancy.
+                    if let Some(mut r) = unsafe { world_cell.get_resource_mut::<R>() } {
+                        f(&mut r);
+                    }
+                }
             }
-            None => None,
+            None => {}
+        }
+    }
+
+    /// Runs a read-only closure against `&World` when executing exclusively or inside a `COMBAT_QUERY`
+    /// system (`set.read_all()`).
+    fn read_world<T>(&self, required: types::CapabilityFlags, op: &str, f: impl FnOnce(&World) -> T) -> Option<T> {
+        if !self.require_capability(required, op) {
+            return None;
+        }
+        match &self.execution {
+            Some(ScopedExecution::Exclusive(ptr)) => {
+                // SAFETY: Exclusive borrow held for the synchronous duration of `with_scoped_world`.
+                Some(f(unsafe { ptr.as_ref() }))
+            }
+            Some(ScopedExecution::Parallel {
+                world_cell, resolved, ..
+            }) if resolved.world_read_all => {
+                // SAFETY: `resolved.world_read_all` means `FilteredAccessSet::read_all()` was registered
+                // and all writes are deferred to `CommandQueue`, so read-only `&World` is sound.
+                Some(f(unsafe { world_cell.world() }))
+            }
+            _ => None,
         }
     }
 
@@ -376,13 +427,18 @@ impl host_ecs::Host for WasmModStoreData {
         .flatten()
     }
 
-    fn get_creature_property(&mut self, object_id: u32, property_id: i32) -> Option<f32> {
+    fn get_creature_property(&mut self, object_id: u32, property_id: i32) -> Option<types::PropertyValues> {
         let cell = self.world_cell_with_cap(Cap::OBJECTS, "get_creature_property")?;
         // SAFETY: `Cap::OBJECTS` registers `Objects` resource read and `CreatureProperties` component read.
         let entity = unsafe { cell.get_resource::<Objects>() }?.entity(object_id)?;
         let entity_cell = cell.get_entity(entity).ok()?;
         let props = unsafe { entity_cell.get::<CreatureProperties>() }?;
-        Some(props.total(property_id))
+        Some(types::PropertyValues {
+            base: props.value(property_id, PropertyValue::Base),
+            modifier: props.value(property_id, PropertyValue::Modifier),
+            total: props.value(property_id, PropertyValue::Total),
+            current: props.value(property_id, PropertyValue::Current),
+        })
     }
 
     fn spawn_entity(&mut self) -> u64 {
@@ -1333,6 +1389,11 @@ impl host_ecs::Host for WasmModStoreData {
         .flatten()
     }
 
+    fn m2da_row_ids(&mut self, table_id: i32) -> Vec<i32> {
+        self.read_capability_resource::<ModTables, _>(Cap::TABLES, "m2da_row_ids", |t| t.worksheet_rows(table_id))
+            .unwrap_or_default()
+    }
+
     fn talk_string(&mut self, strref: u32) -> Option<String> {
         self.read_capability_resource::<ModTables, _>(Cap::TABLES, "talk_string", |t| t.talk_string(strref))
             .flatten()
@@ -1342,7 +1403,7 @@ impl host_ecs::Host for WasmModStoreData {
 impl host_camera::Host for WasmModStoreData {
     fn set_free_view(&mut self, priority: i32, pose: types::FreeCameraPose) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModCameraDirector, _>(Cap::CAMERA_DIRECTOR, "set_free_view", |director| {
+        self.write_capability_resource::<ModCameraDirector>(Cap::CAMERA_DIRECTOR, "set_free_view", move |director| {
             director.set_free_view_for(
                 mod_id,
                 priority,
@@ -1359,21 +1420,21 @@ impl host_camera::Host for WasmModStoreData {
 
     fn focus_creature(&mut self, priority: i32, creature_id: u32) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModCameraDirector, _>(Cap::CAMERA_DIRECTOR, "focus_creature", |director| {
+        self.write_capability_resource::<ModCameraDirector>(Cap::CAMERA_DIRECTOR, "focus_creature", move |director| {
             director.focus_creature_for(mod_id, priority, creature_id);
         });
     }
 
     fn pan_to(&mut self, priority: i32, position: types::Vec3) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModCameraDirector, _>(Cap::CAMERA_DIRECTOR, "pan_to", |director| {
+        self.write_capability_resource::<ModCameraDirector>(Cap::CAMERA_DIRECTOR, "pan_to", move |director| {
             director.pan_to_for(mod_id, priority, vec3_from_wit(position));
         });
     }
 
     fn release(&mut self) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModCameraDirector, _>(Cap::CAMERA_DIRECTOR, "release", |director| {
+        self.write_capability_resource::<ModCameraDirector>(Cap::CAMERA_DIRECTOR, "release", move |director| {
             director.release_for(&mod_id);
         });
     }
@@ -1382,28 +1443,28 @@ impl host_camera::Host for WasmModStoreData {
 impl host_hud::Host for WasmModStoreData {
     fn set_hide_hud(&mut self, hide: bool) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModHudOverrides, _>(Cap::HUD, "set_hide_hud", |hud| {
+        self.write_capability_resource::<ModHudOverrides>(Cap::HUD, "set_hide_hud", move |hud| {
             hud.set_hide_hud(mod_id, hide);
         });
     }
 
     fn set_suppress_pause_indicator(&mut self, suppress: bool) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModHudOverrides, _>(Cap::HUD, "set_suppress_pause_indicator", |hud| {
+        self.write_capability_resource::<ModHudOverrides>(Cap::HUD, "set_suppress_pause_indicator", move |hud| {
             hud.set_suppress_pause_indicator(mod_id, suppress);
         });
     }
 
     fn set_pause_intercept(&mut self, intercept: bool) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModPauseGate, _>(Cap::HUD, "set_pause_intercept", |gate| {
+        self.write_capability_resource::<ModPauseGate>(Cap::HUD, "set_pause_intercept", move |gate| {
             gate.set_intercept(mod_id, intercept);
         });
     }
 
     fn set_speed_override(&mut self, priority: i32, multiplier: Option<f32>) {
         let mod_id = self.mod_id.clone();
-        self.write_capability_resource::<ModSpeedOverride, _>(Cap::HUD, "set_speed_override", |speed| {
+        self.write_capability_resource::<ModSpeedOverride>(Cap::HUD, "set_speed_override", move |speed| {
             speed.set_for(mod_id, priority, multiplier);
         });
     }
@@ -1411,7 +1472,7 @@ impl host_hud::Host for WasmModStoreData {
 
 impl host_actions::Host for WasmModStoreData {
     fn set_paused(&mut self, paused: bool, by_player: bool) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "set_paused", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_paused", move |actions| {
             actions.set_paused(paused, by_player);
         });
     }
@@ -1427,25 +1488,25 @@ impl host_actions::Host for WasmModStoreData {
     }
 
     fn clear_commands(&mut self, creature: u32, hard: bool) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "clear_commands", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "clear_commands", move |actions| {
             actions.clear_commands(creature, hard);
         });
     }
 
     fn select_controlled(&mut self, creature: u32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "select_controlled", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "select_controlled", move |actions| {
             actions.select_controlled(creature);
         });
     }
 
     fn poke_ai(&mut self, creature: u32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "poke_ai", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "poke_ai", move |actions| {
             actions.poke_ai(creature);
         });
     }
 
     fn queue_attack(&mut self, attacker: u32, target: u32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "queue_attack", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "queue_attack", move |actions| {
             actions.queue_attack(attacker, target);
         });
     }
@@ -1458,49 +1519,49 @@ impl host_actions::Host for WasmModStoreData {
         position: Option<types::Vec3>,
         conjure_secs: f32,
     ) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "queue_use_ability", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "queue_use_ability", move |actions| {
             actions.queue_use_ability(caster, ability, target, position.map(vec3_from_wit), conjure_secs);
         });
     }
 
     fn queue_move_to_object(&mut self, creature: u32, target: u32, within_meters: f32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "queue_move_to_object", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "queue_move_to_object", move |actions| {
             actions.queue_move_to_object(creature, target, within_meters);
         });
     }
 
     fn display_floaty(&mut self, target: u32, text: String, color_rgb: u32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "display_floaty", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "display_floaty", move |actions| {
             actions.display_floaty(target, text, color_rgb);
         });
     }
 
     fn signal_module_event(&mut self, event_id: i32, object_id: Option<u32>, int0: i32, int1: i32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "signal_module_event", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "signal_module_event", move |actions| {
             actions.signal_module_event(event_id, object_id, int0, int1);
         });
     }
 
     fn set_cooldown(&mut self, creature: u32, ability: i32, item_tag: String, remaining_secs: f32, total_secs: f32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "set_cooldown", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_cooldown", move |actions| {
             actions.set_cooldown(creature, ability, item_tag, remaining_secs, total_secs);
         });
     }
 
     fn remove_effect_type(&mut self, creature: u32, effect_type: i32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "remove_effect_type", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "remove_effect_type", move |actions| {
             actions.remove_effect_type(creature, effect_type);
         });
     }
 
     fn set_animation_frozen(&mut self, creature: u32, frozen: bool) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "set_animation_frozen", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "set_animation_frozen", move |actions| {
             actions.set_animation_frozen(creature, frozen);
         });
     }
 
     fn face_target(&mut self, creature: u32, target: u32) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "face_target", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "face_target", move |actions| {
             actions.face_target(creature, target);
         });
     }
@@ -1513,19 +1574,19 @@ impl host_actions::Host for WasmModStoreData {
         location: Option<types::Vec3>,
         tag: i32,
     ) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "spawn_vfx", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "spawn_vfx", move |actions| {
             actions.spawn_vfx(target, vfx_row, duration_secs, location.map(vec3_from_wit), tag);
         });
     }
 
     fn remove_vfx(&mut self, target: u32, vfx_row: i32, tag: Option<i32>) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "remove_vfx", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "remove_vfx", move |actions| {
             actions.remove_vfx(target, vfx_row, tag);
         });
     }
 
     fn play_creature_animation(&mut self, creature: u32, animation_id: i32, interruptible: bool) {
-        self.write_capability_resource::<ModActions, _>(Cap::ACTIONS, "play_creature_animation", |actions| {
+        self.write_capability_resource::<ModActions>(Cap::ACTIONS, "play_creature_animation", move |actions| {
             actions.play_creature_animation(creature, animation_id, interruptible);
         });
     }
@@ -1535,7 +1596,7 @@ impl host_options::Host for WasmModStoreData {
     fn register_section(&mut self, section: types::OptionSection) {
         let converted = option_section_from_wit(&self.mod_id, section);
         self.owned.registered_options = true;
-        self.write_capability_resource::<ModOptionsRegistry, _>(Cap::OPTIONS_WRITE, "register_section", |reg| {
+        self.write_capability_resource::<ModOptionsRegistry>(Cap::OPTIONS_WRITE, "register_section", move |reg| {
             reg.register_section(converted);
         });
     }
@@ -1552,6 +1613,13 @@ impl host_options::Host for WasmModStoreData {
         };
         self.read_capability_resource::<ModOptionsRegistry, _>(req, "get_toggle", |reg| reg.get_bool(&mod_id, &key))
             .flatten()
+    }
+
+    fn set_toggle(&mut self, key: String, value: bool) {
+        let mod_id = self.mod_id.clone();
+        self.write_capability_resource::<ModOptionsRegistry>(Cap::OPTIONS_WRITE, "set_toggle", move |reg| {
+            reg.set_bool(&mod_id, &key, value);
+        });
     }
 
     fn get_choice(&mut self, key: String) -> Option<u32> {
@@ -1576,7 +1644,7 @@ impl host_options::Host for WasmModStoreData {
         } else {
             self.owned.active_keymaps.remove(&keymap);
         }
-        self.write_capability_resource::<ModOptionsRegistry, _>(Cap::OPTIONS_WRITE, "set_keymap_active", |reg| {
+        self.write_capability_resource::<ModOptionsRegistry>(Cap::OPTIONS_WRITE, "set_keymap_active", move |reg| {
             reg.set_keymap_active(keymap, active);
         });
     }
@@ -1587,7 +1655,7 @@ impl host_options::Host for WasmModStoreData {
             bevy_log::warn!("[mod:{mod_id}] cosave_write ignored invalid JSON payload");
             return;
         };
-        self.write_capability_resource::<ModCoSave, _>(Cap::OPTIONS_WRITE, "cosave_write", |cosave| {
+        self.write_capability_resource::<ModCoSave>(Cap::OPTIONS_WRITE, "cosave_write", move |cosave| {
             cosave.write_value(mod_id, value);
         });
     }
@@ -1868,24 +1936,24 @@ impl host_events::Host for WasmModStoreData {
 
 impl host_world_draw::Host for WasmModStoreData {
     fn clear(&mut self) {
-        self.write_capability_resource::<ModWorldDraw, _>(Cap::WORLD_DRAW, "clear", ModWorldDraw::clear);
+        self.write_capability_resource::<ModWorldDraw>(Cap::WORLD_DRAW, "clear", ModWorldDraw::clear);
     }
 
     fn draw_path(&mut self, points: Vec<types::Vec3>, color: types::ColorRgba) {
         let pts = points.into_iter().map(vec3_from_wit).collect();
-        self.write_capability_resource::<ModWorldDraw, _>(Cap::WORLD_DRAW, "draw_path", |draw| {
+        self.write_capability_resource::<ModWorldDraw>(Cap::WORLD_DRAW, "draw_path", move |draw| {
             draw.path(pts, color_from_wit(color));
         });
     }
 
     fn draw_ring(&mut self, center: types::Vec3, radius: f32, color: types::ColorRgba) {
-        self.write_capability_resource::<ModWorldDraw, _>(Cap::WORLD_DRAW, "draw_ring", |draw| {
+        self.write_capability_resource::<ModWorldDraw>(Cap::WORLD_DRAW, "draw_ring", move |draw| {
             draw.ring(vec3_from_wit(center), radius, color_from_wit(color));
         });
     }
 
     fn draw_marker(&mut self, center: types::Vec3, radius: f32, color: types::ColorRgba) {
-        self.write_capability_resource::<ModWorldDraw, _>(Cap::WORLD_DRAW, "draw_marker", |draw| {
+        self.write_capability_resource::<ModWorldDraw>(Cap::WORLD_DRAW, "draw_marker", move |draw| {
             draw.marker(vec3_from_wit(center), radius, color_from_wit(color));
         });
     }
@@ -1897,7 +1965,7 @@ impl host_world_draw::Host for WasmModStoreData {
         kind: types::GroundDecalKind,
         color: types::ColorRgba,
     ) {
-        self.write_capability_resource::<ModWorldDraw, _>(Cap::WORLD_DRAW, "draw_ground_decal", |draw| {
+        self.write_capability_resource::<ModWorldDraw>(Cap::WORLD_DRAW, "draw_ground_decal", move |draw| {
             draw.ground_decal(
                 vec3_from_wit(center),
                 radius,
@@ -1977,5 +2045,145 @@ impl host_remote::Host for WasmModStoreData {
 
     fn unregister_tool(&mut self, name: String) {
         self.remote_tools.retain(|t| t.name != name);
+    }
+}
+
+impl host_hooks::Host for WasmModStoreData {
+    fn register_command_gate(&mut self, priority: i32) {
+        self.owned.command_gate_priority = Some(priority);
+    }
+
+    fn set_command_gate_enabled(&mut self, enabled: bool) {
+        self.command_gate_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn set_damage_scale(&mut self, multiplier: f32) {
+        let mod_id = self.mod_id.clone();
+        self.owned.set_damage_scale = true;
+        self.write_capability_resource::<ModHooks>(Cap::HOOKS, "set_damage_scale", move |hooks| {
+            hooks.set_damage_scale_factor(mod_id, multiplier);
+        });
+    }
+
+    fn set_suppress_script_pause(&mut self, suppress: bool) {
+        let mod_id = self.mod_id.clone();
+        self.owned.suppressed_script_pause = suppress;
+        self.write_capability_resource::<ModHooks>(Cap::HOOKS, "set_suppress_script_pause", move |hooks| {
+            hooks.set_suppress_script_pause(mod_id, suppress);
+        });
+    }
+
+    fn set_effects_held(&mut self, held: bool) {
+        self.owned.held_effects = held;
+        self.write_capability_resource::<EffectClockControl>(Cap::HOOKS, "set_effects_held", move |clocks| {
+            clocks.set_held(held);
+        });
+    }
+
+    fn set_creature_own_clock(&mut self, creature: u32, own: bool) {
+        self.write_capability_resource::<EffectClockControl>(Cap::HOOKS, "set_creature_own_clock", move |clocks| {
+            clocks.set_own_clock(creature, own);
+        });
+    }
+
+    fn advance_shared_effects_ms(&mut self, ms: u32) {
+        self.write_capability_resource::<EffectClockControl>(Cap::HOOKS, "advance_shared_effects_ms", move |clocks| {
+            clocks.advance_shared_ms(ms);
+        });
+    }
+
+    fn advance_creature_effects_ms(&mut self, creature: u32, ms: u32) {
+        self.write_capability_resource::<EffectClockControl>(
+            Cap::HOOKS,
+            "advance_creature_effects_ms",
+            move |clocks| {
+                clocks.advance_object_ms(creature, ms);
+            },
+        );
+    }
+
+    fn release_conjure(&mut self, creature: u32) {
+        self.write_capability_resource::<EffectClockControl>(Cap::HOOKS, "release_conjure", move |clocks| {
+            clocks.release_conjure(creature);
+        });
+    }
+}
+
+impl host_combat::Host for WasmModStoreData {
+    fn is_hostile(&mut self, a: u32, b: u32) -> bool {
+        self.read_world(Cap::COMBAT_QUERY, "is_hostile", |world| {
+            plugin_combat::is_hostile(ParagonWorld::from_ecs(world), a, b)
+        })
+        .unwrap_or(false)
+    }
+
+    fn query_attack_approach(&mut self, attacker: u32, target: u32) -> types::AttackApproach {
+        self.read_world(Cap::COMBAT_QUERY, "attack_approach", |world| {
+            let default_tables = ModTables::default();
+            let tables = world.get_resource::<ModTables>().unwrap_or(&default_tables);
+            let rules = ParagonWorld::from_ecs(world);
+            let los = match (
+                rules.place(attacker).map(|p| p.position),
+                rules.place(target).map(|p| p.position),
+                world.get_resource::<HostEngineAdapter>(),
+            ) {
+                (Some(from), Some(to), Some(adapter)) => adapter.0.has_line_of_sight(world, from, to),
+                _ => true,
+            };
+            attack_approach_to_wit(plugin_combat::attack_approach(rules, tables, los, attacker, target))
+        })
+        .unwrap_or(types::AttackApproach {
+            ranged: false,
+            in_reach: false,
+            line_of_sight: false,
+            strike_distance: 0.0,
+            straight_distance: f32::INFINITY,
+            walk_needed: f32::INFINITY,
+        })
+    }
+
+    fn find_path(&mut self, from: types::Vec3, to: types::Vec3) -> types::PathResult {
+        let from_v = vec3_from_wit(from);
+        let to_v = vec3_from_wit(to);
+        self.read_world(Cap::COMBAT_QUERY, "find_path", |world| {
+            if let Some(adapter) = world.get_resource::<HostEngineAdapter>() {
+                let res = adapter.0.find_path(world, from_v, to_v);
+                types::PathResult {
+                    reachable: res.reachable,
+                    waypoints: res.waypoints.into_iter().map(vec3_to_wit).collect(),
+                    length: res.length,
+                }
+            } else {
+                types::PathResult {
+                    reachable: true,
+                    waypoints: vec![from, to],
+                    length: (to_v.x - from_v.x).hypot(to_v.y - from_v.y),
+                }
+            }
+        })
+        .unwrap_or(types::PathResult {
+            reachable: false,
+            waypoints: Vec::new(),
+            length: 0.0,
+        })
+    }
+
+    fn request_portrait(&mut self, creature: u32) {
+        self.push_command(Cap::COMBAT_QUERY, "request_portrait", move |world| {
+            if let Some(adapter) = world.get_resource::<HostEngineAdapter>().cloned() {
+                let mut q = CommandQueue::default();
+                adapter.0.request_portrait(&mut q, creature);
+                q.apply(world);
+            }
+        });
+    }
+
+    fn room_shown(&mut self, creature: u32) -> bool {
+        self.read_world(Cap::COMBAT_QUERY, "room_shown", |world| {
+            world
+                .get_resource::<HostEngineAdapter>()
+                .is_none_or(|adapter| adapter.0.room_shown(world, creature))
+        })
+        .unwrap_or(true)
     }
 }

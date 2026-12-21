@@ -419,19 +419,28 @@ impl ModCoreEvents {
     }
 }
 
+use bevy_ecs::reflect::ReflectResource;
+
 /// Controls temporary effect aging, creature regeneration, and held spell conjures for mods that
 /// manage combat time (such as turn-based combat).
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, bevy_reflect::Reflect)]
+#[reflect(Resource)]
 pub struct EffectClockControl {
     held: bool,
     own_clocks: HashSet<u32>,
     shared_total_ms: u64,
+    #[reflect(ignore)]
     shared_seen_effects: HashMap<u32, u64>,
+    #[reflect(ignore)]
     shared_seen_regen: HashMap<u32, u64>,
+    #[reflect(ignore)]
     own_effect_ms: HashMap<u32, u32>,
+    #[reflect(ignore)]
     own_regen_ms: HashMap<u32, u32>,
+    #[reflect(ignore)]
     active_effect_step: Option<(u32, u32)>,
     held_conjures: HashSet<u32>,
+    #[reflect(ignore)]
     release_conjures: HashSet<u32>,
 }
 
@@ -612,7 +621,7 @@ impl World {
 
     /// Evaluates all registered command gates for an incoming command, then notifies every gate
     /// via [`CommandGate::on_command_accepted`] only if no gate vetoed the command.
-    pub(crate) fn evaluate_command_gates(
+    pub fn evaluate_command_gates(
         &self,
         tables: &dyn Data,
         object: u32,
