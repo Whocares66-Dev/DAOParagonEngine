@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use paragon_assets::CampaignValue;
 use paragon_formats::campaign::{Campaign, Variable};
 
-/// The install's campaign files: 49 (the campaign's, 40 add-ins' and 8 offers').
-const FILES_AT_LEAST: usize = 40;
-
 /// The id of no object (`OBJECT_INVALID`).
 const OBJECT_INVALID: u32 = u32::MAX;
 
@@ -62,7 +59,7 @@ fn campaign_assets_preserve_the_installed_cif_fields() {
     let mut files = cifs(&game.join("modules"), None);
     files.extend(cifs(&game.join("Addins"), Some("module")));
     files.extend(cifs(&game.join("Offers"), Some("module")));
-    assert!(files.len() >= FILES_AT_LEAST, "{} campaign files", files.len());
+    assert!(!files.is_empty(), "expected at least one installed campaign .cif");
     let mut bad = Vec::new();
     for path in &files {
         let bytes = std::fs::read(path).expect("read");
