@@ -182,6 +182,28 @@ pub(crate) fn row_file_with_tree(
     played_file_with_tree(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
 }
 
+/// Search the active trees for `row` directly without `CCObject::Play`'s `Replacement` fallback
+/// (`AnimBase::PlayAnimationById` 0x00A5E670). Used by overlay lookups such as `body_overlay` (row 99)
+/// so creatures whose trees lack the overlay row do not fall back to `PAUSE_ROW` (row 1) and overwrite
+/// their own idle clip's weight.
+fn exact_file_with_tree(
+    install: &paragon_assets::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    borrowed: Option<&str>,
+    row: i32,
+) -> Option<(String, Tree, String)> {
+    if row == 0 {
+        return None;
+    }
+    borrowed
+        .and_then(|name| {
+            install
+                .anim_clip_in_tree(name, row)
+                .map(|file| (file, Tree::Lent, normalize_tree_name(name)))
+        })
+        .or_else(|| tree_clip_with_tree(install, trees, row).map(|(file, tree)| (file, Tree::Own, tree)))
+}
+
 /// Search the active trees both for the requested row and for its single Replacement. A tree lent by an effect
 /// comes first (ApplyAnimationTree kind 1, MoveTreeToPosition at 0x006B5CB4) in each search.
 fn played_file_with_tree(
@@ -191,16 +213,7 @@ fn played_file_with_tree(
     row: i32,
 ) -> Option<(String, Tree, String)> {
     paragon_core::animation::rows::play_lookup(&InstallData::new(install, None), row, true, |id| {
-        if id == 0 {
-            return None;
-        }
-        borrowed
-            .and_then(|name| {
-                install
-                    .anim_clip_in_tree(name, id)
-                    .map(|file| (file, Tree::Lent, normalize_tree_name(name)))
-            })
-            .or_else(|| tree_clip_with_tree(install, trees, id).map(|(file, tree)| (file, Tree::Own, tree)))
+        exact_file_with_tree(install, trees, borrowed, id)
     })
 }
 
@@ -274,11 +287,17 @@ fn load_row_inner(
     rest: &crate::world::level::ClipRest,
     performer: &mut Performer,
     row: i32,
+    use_replacement: bool,
 ) -> Option<(AnimationNodeIndex, f32, Option<String>)> {
-    let Some((file, from, tree_name)) =
+    let resolved = if use_replacement {
         played_file_with_tree(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
-    else {
-        return performer.clips.get(&row).map(|&(node, len)| (node, len, None));
+    } else {
+        exact_file_with_tree(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
+    };
+    let Some((file, from, tree_name)) = resolved else {
+        return use_replacement
+            .then(|| performer.clips.get(&row).map(|&(node, len)| (node, len, None)))
+            .flatten();
     };
     // Resolve strictly by `.ani` filename for `Tree::Own` so a row can never return a stale clip from another tree
     // order. `borrowed_clips` is cleared whenever `performer.borrowed` changes.
@@ -360,6 +379,30 @@ impl RowAssets<'_> {
             .map(|(node, len, _)| (node, len))
     }
 
+    /// Loads `row` directly from the creature's trees without `anim_base.gda` `Replacement` fallback
+    /// (`AnimBase::PlayAnimationById` 0x00A5E670).
+    pub(crate) fn load_exact_row(
+        &mut self,
+        install: &paragon_assets::Index,
+        graph: &mut Mut<'_, AnimationGraphHandle>,
+        rest: &crate::world::level::ClipRest,
+        _tree: crate::world::level::ClipTree,
+        performer: &mut Performer,
+        row: i32,
+    ) -> Option<(AnimationNodeIndex, f32)> {
+        load_row_inner(
+            Some(&mut self.graphs),
+            Some(&mut self.clip_assets),
+            install,
+            graph,
+            rest,
+            performer,
+            row,
+            false,
+        )
+        .map(|(node, len, _)| (node, len))
+    }
+
     /// Loads `row` into the creature's graph and returns `(node, length, root_tree_name)`.
     pub(crate) fn load_row_with_tree(
         &mut self,
@@ -377,6 +420,7 @@ impl RowAssets<'_> {
             rest,
             performer,
             row,
+            true,
         )
     }
 
@@ -422,6 +466,7 @@ impl OptionalRowAssets<'_> {
             rest,
             performer,
             row,
+            true,
         )
     }
 

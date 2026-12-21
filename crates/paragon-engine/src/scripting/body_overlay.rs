@@ -159,9 +159,12 @@ pub(super) fn overlay(
         }
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
         if let Step::Make { blend, .. } = step {
+            // `AnimWeightRequests::Apply` (0x007F4A50) calls `AnimBase::PlayAnimationById(99)` (0x00A5E670)
+            // directly without `CCObject::Play`'s `Replacement` fallback, so creatures without row 99
+            // (e.g. wolves) do not alias the overlay onto `PAUSE_ROW` (row 1) and zero out their own idle.
             let made = bodies
                 .assets
-                .load_row(install, &mut graph, rest, *tree, &mut performer, ROW);
+                .load_exact_row(install, &mut graph, rest, *tree, &mut performer, ROW);
             overlay.clip_made(made.map(|(node, _)| node), blend);
             if let Some((node, _)) = made {
                 player.play(node).repeat().set_weight(0.0);
