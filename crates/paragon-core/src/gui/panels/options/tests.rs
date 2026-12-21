@@ -91,10 +91,23 @@ fn the_resolution_is_a_list_with_the_configured_size_in_it() {
         o.get(&["ScreenResList", &uhd_16_10]).as_deref(),
         Some("3840 x 2400 (16:10)")
     );
+    for (size, expected) in [
+        ((2560, 1080), "2560 x 1080 (21:9)"),
+        ((3440, 1440), "3440 x 1440 (21:9)"),
+        ((3840, 1080), "3840 x 1080 (32:9)"),
+        ((3840, 1200), "3840 x 1200 (32:10)"),
+        ((3840, 1600), "3840 x 1600 (21:9)"),
+        ((5120, 1440), "5120 x 1440 (32:9)"),
+        ((5120, 2160), "5120 x 2160 (21:9)"),
+        ((7680, 2160), "7680 x 2160 (32:9)"),
+    ] {
+        let idx = place_of(&o, size);
+        assert_eq!(o.get(&["ScreenResList", &idx]).as_deref(), Some(expected));
+    }
     o.set("ScreenResIndex", "1");
     // The choice is made the resolution by OK (`ApplyVideoSelections` 0x005DEE10, from the save).
     o.commit();
-    assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1024"));
+    assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1920"));
     assert_eq!(o.count("ScreenResList"), Some(n));
 }
 
@@ -981,6 +994,9 @@ fn screen_res_list_formats_aspect_ratio_suffixes_and_adapter_modes() {
         (1920, 1080),
         (1366, 768),
         (1920, 1080),
+        (3440, 1440),
+        (3840, 1200),
+        (5120, 1440),
     ]);
     let labels: Vec<String> = (0..o.count("ScreenResList").unwrap())
         .map(|i| o.get(&["ScreenResList", &i.to_string()]).unwrap())
@@ -993,6 +1009,9 @@ fn screen_res_list_formats_aspect_ratio_suffixes_and_adapter_modes() {
             "1366 x 768",
             "1920 x 1080 (16:9)",
             "1920 x 1200 (16:10)",
+            "3440 x 1440 (21:9)",
+            "3840 x 1200 (32:10)",
+            "5120 x 1440 (32:9)",
         ]
     );
 }

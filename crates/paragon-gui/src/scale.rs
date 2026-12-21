@@ -75,8 +75,9 @@ mod tests {
             ((2560, 1440), 1.0, 1.5, (1707, 960)),
             ((3840, 2160), 1.0, 2.25, (1707, 960)),
             ((5120, 2880), 1.0, 3.0, (1707, 960)),
-            // Ultrawide and its pillarboxed dialogue at 2560 by 1440 share a scale.
+            // Ultrawide and super-ultrawide share the 1440p scale with their pillarboxed dialogue.
             ((3440, 1440), 1.0, 1.5, (2293, 960)),
+            ((5120, 1440), 1.0, 1.5, (3413, 960)),
             ((1024, 768), 1.0, 0.8, (1280, 960)),
             // Portrait reaches the minimum width, maximum user scale the minimum height.
             ((1000, 1200), 1.0, 0.9765625, (1024, 1229)),

@@ -442,27 +442,25 @@ fn camera_split_blend_mode_precedence_and_no_clamping() {
     }
 }
 
-/// UpdateAspectCorrection 0x0086A500 early exits; 0x0086A6DB uses a
-/// DOUBLE 0.05 tolerance. Back-buffer dimensions are guarded by the host too.
+/// Intentional improvement over vanilla `UpdateAspectCorrection` (`0x0086A500`, documented in
+/// `docs/DIFFERENCES.md`, #626): always returns `1.0` so modern square-pixel displays never distort 3D
+/// aspect ratio in non-native exclusive full-screen modes (e.g. 16:9 full screen on a 32:9 ultrawide desktop).
 #[test]
-fn camera_pixel_aspect_gates_and_threshold() {
-    assert_eq!(camera::pixel_aspect((1920, 1080), (1280, 1024), false, false), 1.0);
-    assert_eq!(camera::pixel_aspect((1920, 1080), (1280, 1024), true, true), 1.0);
-    for (display, back) in [
-        ((0, 1080), (1280, 720)),
-        ((1920, 0), (1280, 720)),
-        ((1920, 1080), (0, 720)),
-        ((1920, 1080), (1280, 0)),
+fn camera_pixel_aspect_keeps_square_pixels() {
+    for (display, back, fullscreen, disabled) in [
+        ((1920, 1080), (1280, 1024), false, false),
+        ((1920, 1080), (1280, 1024), true, true),
+        ((1920, 1080), (1280, 1024), true, false),
+        ((7680, 2160), (3840, 2160), true, false),
+        ((5120, 1440), (2560, 1440), true, false),
+        ((0, 1080), (1280, 720), true, false),
+        ((1920, 0), (1280, 720), true, false),
+        ((1920, 1080), (0, 720), true, false),
+        ((1920, 1080), (1280, 0), true, false),
+        ((95, 100), (100, 100), true, false),
     ] {
-        assert_eq!(camera::pixel_aspect(display, back, true, false), 1.0);
+        assert_eq!(camera::pixel_aspect(display, back, fullscreen, disabled), 1.0);
     }
-    assert_eq!(camera::pixel_aspect((104, 100), (100, 100), true, false), 1.0);
-    assert_eq!(camera::pixel_aspect((105, 100), (100, 100), true, false), 1.0); // float 1.05-1 < double 0.05
-    assert_eq!(camera::pixel_aspect((95, 100), (100, 100), true, false), 0.95); // float 1-0.95 > double 0.05
-    close(
-        camera::pixel_aspect((1920, 1080), (1280, 1024), true, false),
-        64.0 / 45.0,
-    );
 }
 
 /// Plane zero substitution 0x00A2635B-0x00A26395 treats either signed

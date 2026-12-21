@@ -2,18 +2,21 @@ use super::{Options, option_text};
 use crate::gui::panels::openers::index;
 
 /// The modes the resolution picker lists (a stand-in for the device's), and the anti-aliasing sample counts.
-const RESOLUTIONS: [(u32, u32); 11] = [
-    (800, 600),
-    (1024, 768),
+const RESOLUTIONS: [(u32, u32); 14] = [
     (1280, 720),
-    (1280, 1024),
-    (1366, 768),
-    (1600, 900),
     (1920, 1080),
     (1920, 1200),
+    (2560, 1080),
     (2560, 1440),
+    (3440, 1440),
+    (3840, 1080),
+    (3840, 1200),
+    (3840, 1600),
     (3840, 2160),
     (3840, 2400),
+    (5120, 1440),
+    (5120, 2160),
+    (7680, 2160),
 ];
 pub(super) const SAMPLES: [i32; 4] = [0, 2, 4, 8];
 
@@ -386,7 +389,7 @@ impl Options {
 }
 
 /// Aspect-ratio label suffix matching `CClientOptions::BuildResolutionChoices` (0x005E40F0, `MatchesAspectRatio`
-/// with tolerance `1e-6f`).
+/// with tolerance `1e-6f`), extended with common ultrawide (`21:9`, `32:10`, `32:9`) ratios.
 fn aspect_ratio_suffix(w: u32, h: u32) -> &'static str {
     if h == 0 {
         return "";
@@ -404,6 +407,16 @@ fn aspect_ratio_suffix(w: u32, h: u32) -> &'static str {
         " (16:10)"
     } else if matches(1.777_777_8_f32) {
         " (16:9)"
+    } else if matches(21.0_f32 / 9.0_f32)
+        || matches(64.0_f32 / 27.0_f32)
+        || matches(43.0_f32 / 18.0_f32)
+        || matches(12.0_f32 / 5.0_f32)
+    {
+        " (21:9)"
+    } else if matches(32.0_f32 / 10.0_f32) {
+        " (32:10)"
+    } else if matches(32.0_f32 / 9.0_f32) {
+        " (32:9)"
     } else {
         ""
     }

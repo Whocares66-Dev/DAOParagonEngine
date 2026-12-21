@@ -337,7 +337,7 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
                 }
             }
         }
-        apply_display_change(&mut primary, change, t.options.vsync(), monitor);
+        apply_display_change(&mut commands, &mut primary, change, t.options.vsync(), monitor);
     }
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:
     // `EnableShadows` -> `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
@@ -372,14 +372,17 @@ fn game_toggle(options: &Options, path: &str, key: &str) -> bool {
 ///
 /// - The device's reset (`ResetDevice` 0x00865B40, where both cases end) takes the vsync from the options each time it
 ///   runs (`g_useVSync`, PresentationInterval DEFAULT or IMMEDIATE, 0x00865B83: Fifo or AutoNoVsync).
-/// - `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0): the window core's `device_window` answers with
-///   `WindowedSize::Nearest` (main.rs `set_device_window`): windowed at the display's mode nearest the options' size,
-///   at least 200 by 200, the window centred on the desktop (`SetWindowPos`); full screen, the device made exclusive at
-///   the display mode `FindClosestDisplayResolution` (0x00866250) picks from the primary display's list (the default
-///   adapter is the primary display). With no mode of the format listed, the window is left as it is.
-fn apply_display_change(window: &mut Mut<Window>, change: DisplayChange, vsync: bool, monitor: &bevy::window::Monitor) {
-    use bevy::window::{MonitorSelection, WindowPosition};
-    use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
+/// - `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0): delegates to [`crate::apply_window_mode`] — the exact same
+///   path startup uses (`start_device_window`) — keeping the requested windowed size (`WindowedSize::Kept`, an
+///   intentional improvement over vanilla's `WindowedSize::Nearest` documented in `docs/DIFFERENCES.md`) and
+///   re-centering the window via `make_window_position` after winit applies the resize.
+fn apply_display_change(
+    commands: &mut Commands,
+    window: &mut Mut<Window>,
+    change: DisplayChange,
+    vsync: bool,
+    monitor: &bevy::window::Monitor,
+) {
     let present_mode = if vsync {
         bevy::window::PresentMode::Fifo
     } else {
@@ -391,24 +394,7 @@ fn apply_display_change(window: &mut Mut<Window>, change: DisplayChange, vsync: 
     let DisplayChange::Mode(mode) = change else {
         return;
     };
-    let device = device_window(
-        mode,
-        WindowedSize::Nearest,
-        &crate::listed_modes(monitor),
-        monitor.refresh_rate_millihertz,
-    );
-    if device.is_none() {
-        // The missing mode logs a warning without writing to the window.
-        crate::set_device_window(window.bypass_change_detection(), device, mode);
-    } else {
-        crate::set_device_window(window, device, mode);
-    }
-    if matches!(device, Some(DeviceWindow::Windowed { .. })) {
-        let centered = WindowPosition::Centered(MonitorSelection::Primary);
-        if window.position != centered {
-            window.position = centered;
-        }
-    }
+    crate::apply_window_mode(commands, window, mode, monitor);
 }
 
 /// Alt+Enter (`Eclipse::PlatformWin32::OnWindowMessage` 0x00414970: WM_SYSKEYUP of VK_RETURN, 0x00414E76, which Windows
@@ -1113,6 +1099,67 @@ mod tests {
         assert_eq!(
             app.world().get::<CursorOptions>(window_entity).unwrap().grab_mode,
             CursorGrabMode::Confined
+        );
+    }
+
+    /// Switching to an ultrawide windowed resolution (e.g. 32:9 `5120x1440` or `3840x1080`) in-game must resize
+    /// the primary window to the exact requested dimensions instead of snapping to the monitor's 16:10/16:9
+    /// hardware video modes (matching startup's `WindowedSize::Kept`).
+    #[test]
+    fn apply_display_change_keeps_exact_ultrawide_windowed_size() {
+        use bevy::window::{Monitor, VideoMode, WindowResolution};
+        use paragon_core::gui::panels::options::DisplayMode;
+
+        let mut app = App::new();
+        let window_entity = app
+            .world_mut()
+            .spawn(Window {
+                resolution: WindowResolution::new(1920, 1080),
+                ..default()
+            })
+            .id();
+        let monitor = Monitor {
+            name: None,
+            physical_width: 3456,
+            physical_height: 2234,
+            physical_position: IVec2::ZERO,
+            refresh_rate_millihertz: Some(60_000),
+            scale_factor: 2.0,
+            video_modes: vec![
+                VideoMode {
+                    physical_size: UVec2::new(3456, 2234),
+                    bit_depth: 32,
+                    refresh_rate_millihertz: 60_000,
+                },
+                VideoMode {
+                    physical_size: UVec2::new(1920, 1200),
+                    bit_depth: 32,
+                    refresh_rate_millihertz: 60_000,
+                },
+            ],
+        };
+
+        let mut system = IntoSystem::into_system(move |mut commands: Commands, mut windows: Query<&mut Window>| {
+            let mut window = windows.get_mut(window_entity).unwrap();
+            apply_display_change(
+                &mut commands,
+                &mut window,
+                DisplayChange::Mode(DisplayMode {
+                    width: 5120,
+                    height: 1440,
+                    windowed: true,
+                }),
+                false,
+                &monitor,
+            );
+        });
+        system.initialize(app.world_mut());
+        system.run((), app.world_mut()).unwrap();
+        system.apply_deferred(app.world_mut());
+        let window = app.world().get::<Window>(window_entity).unwrap();
+        assert_eq!(
+            (window.resolution.physical_width(), window.resolution.physical_height()),
+            (5120, 1440)
         );
     }
 

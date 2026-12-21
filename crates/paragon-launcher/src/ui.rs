@@ -2154,9 +2154,11 @@ mod tests {
         state.step_setting(SettingId::Upscaling, 1);
         assert_eq!(state.setting_value_text(SettingId::Upscaling), "2x");
 
-        // Resolution includes 4K 16:10 formatted with its aspect ratio.
+        // Resolution includes 4K 16:10 and ultrawide presets formatted with their aspect ratios.
         state.draft.options.resolution = (3840, 2400);
         assert_eq!(state.setting_value_text(SettingId::Resolution), "3840 x 2400 (16:10)");
+        state.draft.options.resolution = (5120, 1440);
+        assert_eq!(state.setting_value_text(SettingId::Resolution), "5120 x 1440 (32:9)");
     }
 
     #[test]

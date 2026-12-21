@@ -205,63 +205,58 @@ mod aspect_projection_tests {
         }
     }
 
-    /// `BuildProjection` (`0x00A25AD0`) + `GetAspectCorrection` (`0x00A25AA0`): multiplies the area camera's
-    /// `aspect_ratio` by `PixelAspect` in exclusive fullscreen 1024x768 on 1920x1080 desktop (= 16/9), leaves
-    /// non-area cameras untouched, survives subsequent frames without `camera_system` overwriting it, and keeps
-    /// `cursor_segment` consistent with `camera.clip_from_view()`.
+    /// Regression test for #626 (intentional improvement over vanilla `UpdateAspectCorrection` `0x0086A500`):
+    /// exclusive fullscreen `3840x2160` on a `7680x2160` ultrawide desktop keeps `PixelAspect == 1.0` and a true
+    /// `16:9` scene camera aspect ratio (not `32:9`), stays stable across frames, and keeps `cursor_segment`
+    /// consistent with `camera.clip_from_view()`.
     #[test]
-    fn exclusive_fullscreen_multiplies_scene_camera_aspect_only_and_stays_stable() {
+    fn exclusive_fullscreen_keeps_viewport_aspect_on_ultrawide_desktop() {
         let (mut app, window, scene_cam, portrait_cam) = projection_app();
+        {
+            let mut win = app.world_mut().get_mut::<Window>(window).unwrap();
+            win.resolution = WindowResolution::new(3840, 2160);
+        }
+        for mut mon in app.world_mut().query::<&mut Monitor>().iter_mut(app.world_mut()) {
+            mon.physical_width = 7680;
+            mon.physical_height = 2160;
+        }
 
-        // Windowed 1024x768: both cameras have plain 4/3 aspect.
+        // Windowed 3840x2160 on 7680x2160 desktop: both cameras have plain 16/9 aspect.
         app.update();
-        let plain = 1024.0_f32 / 768.0;
+        let plain = 3840.0_f32 / 2160.0;
         assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
         assert!((aspect_of(&app, scene_cam) - plain).abs() < 1e-6);
         assert!((aspect_of(&app, portrait_cam) - plain).abs() < 1e-6);
 
-        // Switch to exclusive fullscreen 1024x768 on 1920x1080 desktop -> PixelAspect = 4/3, scene aspect = 16/9.
+        // Switch to exclusive fullscreen 3840x2160 on 7680x2160 desktop -> PixelAspect stays 1.0, scene aspect 16/9.
         app.world_mut().get_mut::<Window>(window).unwrap().mode = WindowMode::Fullscreen(
             MonitorSelection::Primary,
             VideoModeSelection::Specific(VideoMode {
-                physical_size: UVec2::new(1024, 768),
+                physical_size: UVec2::new(3840, 2160),
                 bit_depth: 32,
                 refresh_rate_millihertz: 60_000,
             }),
         );
         app.update();
-        let factor = (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0);
-        let wide = plain * factor;
-        assert!((app.world().resource::<PixelAspect>().0 - factor).abs() < 1e-6);
-        assert!((aspect_of(&app, scene_cam) - wide).abs() < 1e-5);
-        assert!(
-            (aspect_of(&app, portrait_cam) - plain).abs() < 1e-6,
-            "portrait camera must not apply PixelAspect"
-        );
+        assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
+        assert!((aspect_of(&app, scene_cam) - plain).abs() < 1e-5);
+        assert!((aspect_of(&app, portrait_cam) - plain).abs() < 1e-6);
 
-        // Verify clip_from_view carries the corrected aspect and cursor_segment round-trips to the exact NDC pixel.
+        // Verify clip_from_view carries the true 16/9 aspect and cursor_segment round-trips to the exact NDC pixel.
         let camera = app.world().get::<Camera>(scene_cam).unwrap();
         let eye = app.world().get::<GlobalTransform>(scene_cam).unwrap();
         let clip = camera.clip_from_view();
-        assert!((clip.y_axis.y / clip.x_axis.x - wide).abs() < 1e-5);
-        let pixel = Vec2::new(768.0, 192.0);
+        assert!((clip.y_axis.y / clip.x_axis.x - plain).abs() < 1e-5);
+        let pixel = Vec2::new(2880.0, 540.0);
         let ndc = camera.viewport_to_ndc(pixel).unwrap();
-        let seg = cursor_segment(camera, eye, pixel, factor, SceneClip::default()).unwrap();
+        let seg = cursor_segment(camera, eye, pixel, 1.0, SceneClip::default()).unwrap();
         let projected = clip * seg.from.extend(1.0);
         assert!((projected.x / projected.w - ndc.x).abs() < 1e-4);
         assert!((projected.y / projected.w - ndc.y).abs() < 1e-4);
 
-        // Second frame with no changes: Bevy's `camera_system` must not overwrite `aspect_ratio`.
+        // Second frame with no changes stays stable.
         app.update();
-        assert!((aspect_of(&app, scene_cam) - wide).abs() < 1e-5);
+        assert!((aspect_of(&app, scene_cam) - plain).abs() < 1e-5);
         assert!((app.world().get::<Camera>(scene_cam).unwrap().clip_from_view() - clip).abs_diff_eq(Mat4::ZERO, 1e-6));
-
-        // Disabling aspect ratio correction restores 4/3 on the scene camera.
-        app.world_mut().resource_mut::<AspectCorrectionOption>().disabled = true;
-        app.update();
-        assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
-        assert!((aspect_of(&app, scene_cam) - plain).abs() < 1e-6);
-        let restored = app.world().get::<Camera>(scene_cam).unwrap().clip_from_view();
-        assert!((restored.y_axis.y / restored.x_axis.x - plain).abs() < 1e-5);
     }
 }

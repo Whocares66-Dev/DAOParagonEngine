@@ -23,9 +23,9 @@ use start::{Start, area_grade, read_area, read_install, read_materials, script_w
 use std::sync::Arc;
 use viewer::spawn_camera;
 
-pub use window::{Platform, create_main_window};
 #[cfg(feature = "gui")]
-pub(crate) use window::{listed_modes, set_device_window};
+pub(crate) use window::apply_window_mode;
+pub use window::{Platform, create_main_window};
 
 /// The game's app: the start's files read (a save asked for, the install, the area, the materials, the talk tables,
 /// the script world), then the engine's plugins and the game's, the level's resources and the start's own, in that

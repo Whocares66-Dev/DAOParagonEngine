@@ -28,7 +28,7 @@ pub(super) fn add_window_systems(
         .add_systems(
             Update,
             (
-                position_primary_window,
+                position_primary_window.run_if(resource_exists::<PendingWindowCenter>),
                 camera::projection::capture_desktop_display_size,
                 start_device_window.run_if(resource_exists::<StartupWindowSize>),
             )
@@ -112,23 +112,39 @@ pub(super) fn background_window(window: Window) -> Window {
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 struct StartupWindowSize(UVec2);
 
-/// Apply [`paragon_core::app::platform::make_window_position`] to the primary window,
-/// set once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
+/// Pending post-resize centering of the primary window via [`paragon_core::app::platform::make_window_position`].
+///
+/// Scheduled by [`apply_window_mode`] whenever a windowed resolution is applied (both at startup and from in-game
+/// Video Options / Alt+Enter). Waits for `bevy_winit` to apply `request_inner_size` before reading `outer_size()`
+/// so macOS/Windows `set_outer_position` uses the new frame dimensions rather than the previous ones.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingWindowCenter {
+    wait_frames: u8,
+}
+
+/// Apply [`paragon_core::app::platform::make_window_position`] to the primary window once winit has applied the
+/// requested windowed size: its outer size (the client and the frame and title bar winit gave it, as
 /// `AdjustWindowRectEx` gives the exe's) centred on the primary monitor, the desktop window's client rectangle. Bevy's
 /// `Centered` centres the client area alone and stops at the monitor's corner, so a window of the desktop's size had
 /// its frame on the screen's left edge and its last columns off the right, where the screen's edge pan (`ReadInput`
 /// 0x007EE515) could not reach them (#496).
 fn position_primary_window(
-    mut positioned: Local<bool>,
+    mut commands: Commands,
+    mut pending: ResMut<PendingWindowCenter>,
     mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    if *positioned {
+    if pending.wait_frames > 0 {
+        pending.wait_frames -= 1;
         return;
     }
     let Ok((entity, mut window)) = primary.single_mut() else {
         return;
     };
+    if window.mode != bevy::window::WindowMode::Windowed {
+        commands.remove_resource::<PendingWindowCenter>();
+        return;
+    }
     let sizes = bevy::winit::WINIT_WINDOWS.with_borrow(|winit| {
         let made = winit.get_window(entity)?;
         let desktop = made.primary_monitor()?.size().cast::<i32>();
@@ -140,7 +156,7 @@ fn position_primary_window(
     };
     let origin = paragon_core::app::platform::make_window_position(desktop, outer);
     window.position = bevy::window::WindowPosition::At(IVec2::from_array(origin));
-    *positioned = true;
+    commands.remove_resource::<PendingWindowCenter>();
 }
 
 /// Applies Win32 executable icon resource ID 1 (embedded by `crates/paragon/build.rs`) to the primary window's
@@ -226,17 +242,44 @@ fn start_device_window(
         height: startup_size.0.y,
         windowed: !platform.0.full_screen,
     };
-    let device = paragon_core::app::platform::device_window(
-        asked,
-        paragon_core::app::platform::WindowedSize::Kept,
+    apply_window_mode(&mut commands, &mut window, asked, monitor);
+}
+
+/// Applies `mode` to the primary window via core's `device_window` (`WindowedSize::Kept`) and [`set_device_window`],
+/// scheduling [`PendingWindowCenter`] for windowed modes so [`position_primary_window`] centers the resized frame
+/// with `make_window_position`.
+///
+/// Shared by both startup ([`start_device_window`]) and runtime Video Options / Alt+Enter changes
+/// (`ui::options_menu::apply_display_change`) so initial launch and live resolution switches follow the exact same
+/// code path.
+pub(crate) fn apply_window_mode(
+    commands: &mut Commands,
+    window: &mut Mut<Window>,
+    mode: paragon_core::gui::panels::options::DisplayMode,
+    monitor: &bevy::window::Monitor,
+) {
+    use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
+    let device = device_window(
+        mode,
+        WindowedSize::Kept,
         &listed_modes(monitor),
         monitor.refresh_rate_millihertz,
     );
-    set_device_window(&mut window, device, asked);
+    if device.is_none() {
+        // The missing mode logs a warning without writing to the window.
+        set_device_window(window.bypass_change_detection(), device, mode);
+    } else {
+        set_device_window(window, device, mode);
+    }
+    if matches!(device, Some(DeviceWindow::Windowed { .. })) {
+        commands.insert_resource(PendingWindowCenter { wait_frames: 1 });
+    } else {
+        commands.remove_resource::<PendingWindowCenter>();
+    }
 }
 
 /// The display's modes as winit lists them, for core's `device_window`.
-pub(crate) fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core::gui::panels::options::ListedMode> {
+fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core::gui::panels::options::ListedMode> {
     monitor
         .video_modes
         .iter()
@@ -253,7 +296,7 @@ pub(crate) fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core:
 /// size in pixels, or Bevy's exclusive full screen (`WindowMode::Fullscreen`) on the primary display at the listed
 /// mode, which winit finds among the display's modes by its size, depth and rate. None (the display lists no mode of
 /// the format) leaves the window as it is.
-pub(crate) fn set_device_window(
+fn set_device_window(
     window: &mut Window,
     device: Option<paragon_core::app::platform::DeviceWindow>,
     asked: paragon_core::gui::panels::options::DisplayMode,

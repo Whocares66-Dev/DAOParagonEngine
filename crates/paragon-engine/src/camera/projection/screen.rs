@@ -211,11 +211,11 @@ mod pixel_aspect_tests {
         }
     }
 
-    /// `D3DGraphicsDriver::UpdateAspectCorrection` (`0x0086A500`): computes `(1920/1024)/(1080/768) = 4/3` in
-    /// exclusive fullscreen 1024x768 on a 1920x1080 desktop, stays 1.0 when windowed or borderless fullscreen, and
-    /// stays 1.0 when `VideoOptions.DisableAspectRatioCorrection` is set (either at startup or live in `SharedTree`).
+    /// Intentional improvement over vanilla `D3DGraphicsDriver::UpdateAspectCorrection` (`0x0086A500`, #626):
+    /// captures the desktop display size while windowed, and keeps `PixelAspect` at `1.0` (square pixels) in
+    /// exclusive full screen on non-native / ultrawide desktops even when `DisableAspectRatioCorrection=0`.
     #[test]
-    fn update_pixel_aspect_follows_exclusive_fullscreen_and_disable_option() {
+    fn update_pixel_aspect_keeps_square_pixels_in_exclusive_fullscreen() {
         let mut app = App::new();
         app.init_resource::<DesktopDisplaySize>()
             .init_resource::<AspectCorrectionOption>()
@@ -227,37 +227,31 @@ mod pixel_aspect_tests {
             .spawn((
                 Window {
                     mode: WindowMode::Windowed,
-                    resolution: WindowResolution::new(1024, 768),
+                    resolution: WindowResolution::new(3840, 2160),
                     ..default()
                 },
                 PrimaryWindow,
             ))
             .id();
-        let mon = app.world_mut().spawn((monitor(1920, 1080), PrimaryMonitor)).id();
+        let mon = app.world_mut().spawn((monitor(7680, 2160), PrimaryMonitor)).id();
 
-        // Windowed: captures 1920x1080 desktop and keeps PixelAspect at 1.0.
+        // Windowed: captures 7680x2160 desktop and keeps PixelAspect at 1.0.
         app.update();
-        assert_eq!(app.world().resource::<DesktopDisplaySize>().0, UVec2::new(1920, 1080));
+        assert_eq!(app.world().resource::<DesktopDisplaySize>().0, UVec2::new(7680, 2160));
         assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
 
-        // Exclusive fullscreen 1024x768 (even after OS reports monitor mode as 1024x768): keeps desktop 1920x1080.
-        app.world_mut().get_mut::<Window>(window).unwrap().mode = fullscreen_mode(1024, 768);
+        // Exclusive fullscreen 3840x2160 on a 7680x2160 desktop (#626): keeps desktop 7680x2160 and PixelAspect 1.0.
+        app.world_mut().get_mut::<Window>(window).unwrap().mode = fullscreen_mode(3840, 2160);
         {
             let mut m = app.world_mut().get_mut::<Monitor>(mon).unwrap();
-            m.physical_width = 1024;
-            m.physical_height = 768;
+            m.physical_width = 3840;
+            m.physical_height = 2160;
         }
         app.update();
-        let expected = (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0);
-        assert_eq!(app.world().resource::<DesktopDisplaySize>().0, UVec2::new(1920, 1080));
-        assert!((app.world().resource::<PixelAspect>().0 - expected).abs() < 1e-6);
-
-        // DisableAspectRatioCorrection via startup option forces 1.0.
-        app.world_mut().resource_mut::<AspectCorrectionOption>().disabled = true;
-        app.update();
+        assert_eq!(app.world().resource::<DesktopDisplaySize>().0, UVec2::new(7680, 2160));
         assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
 
-        // Live SharedTree options override startup option: 0 restores 4/3, 1 forces 1.0.
+        // Even with vanilla DragonAge.ini's `DisableAspectRatioCorrection=0`, PixelAspect stays 1.0.
         let tree = paragon_plugin::gui::SharedTree::default();
         tree.lock().options = paragon_core::gui::panels::options::Options::from_texts(
             Some("[VideoOptions]\nDisableAspectRatioCorrection=0\n"),
@@ -265,7 +259,7 @@ mod pixel_aspect_tests {
         );
         app.insert_resource(tree.clone());
         app.update();
-        assert!((app.world().resource::<PixelAspect>().0 - expected).abs() < 1e-6);
+        assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
 
         tree.lock()
             .options
@@ -273,7 +267,7 @@ mod pixel_aspect_tests {
         app.update();
         assert_eq!(app.world().resource::<PixelAspect>().0, 1.0);
 
-        // Borderless fullscreen is not exclusive fullscreen: stays 1.0 even when re-enabled.
+        // Borderless fullscreen stays 1.0 as well.
         tree.lock()
             .options
             .set("VideoOptions.DisableAspectRatioCorrection", "0");

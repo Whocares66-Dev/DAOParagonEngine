@@ -225,24 +225,24 @@ fn unproject_scales_x_by_the_aspect_and_the_correction_factor() {
     assert_eq!((stretched.to.y, stretched.to.z), (plain.to.y, plain.to.z));
 }
 
-/// `GetAspectCorrection` (0x00A25AA0) on the area camera (+0x148 set): the factor is the driver's as
-/// `UpdateAspectCorrection` (0x0086A500) left it, unchanged: 1.0 in a window (the resource's start), and the
-/// stretched mode's display over back-buffer ratio otherwise, which the pick's x is then widened by.
+/// `GetAspectCorrection` (0x00A25AA0) on the area camera (+0x148 set): the driver's factor stays `1.0` in both
+/// windowed and full-screen modes (intentional improvement over vanilla `UpdateAspectCorrection` `0x0086A500`, #626),
+/// while `unprojected` still scales x by any explicit factor passed to it.
 #[test]
 fn get_aspect_correction_on_the_area_camera_is_the_drivers_factor() {
     assert_eq!(PixelAspect::default().0, 1.0);
     let windowed = paragon_core::rendering::scene_camera::pixel_aspect((1920, 1080), (1024, 768), false, false);
     assert_eq!(windowed, PixelAspect::default().0);
-    let stretched = PixelAspect(paragon_core::rendering::scene_camera::pixel_aspect(
-        (1000, 1000),
-        (1000, 1250),
+    let fullscreen = PixelAspect(paragon_core::rendering::scene_camera::pixel_aspect(
+        (7680, 2160),
+        (3840, 2160),
         true,
         false,
     ));
-    assert_eq!(stretched.0, 1.25);
+    assert_eq!(fullscreen.0, 1.0);
     let corner = Vec2::new(800.0, 0.0);
     let plain = unprojected(corner, PixelAspect::default().0, PICK_PLANES);
-    let wide = unprojected(corner, stretched.0, PICK_PLANES);
+    let wide = unprojected(corner, 1.25, PICK_PLANES);
     assert!((wide.from.x - plain.from.x * 1.25).abs() < 1e-5);
     assert_eq!(wide.from.y, plain.from.y);
 }

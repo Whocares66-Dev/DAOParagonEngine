@@ -8,18 +8,21 @@ use crate::i18n::LocaleOption;
 use crate::ini::{IniDocument, unquote_profile_value};
 
 /// Standard desktop resolutions matching the game's built-in `ScreenResList` (`options/video.rs`).
-pub const STANDARD_RESOLUTIONS: [(u32, u32); 11] = [
-    (800, 600),
-    (1024, 768),
+pub const STANDARD_RESOLUTIONS: [(u32, u32); 14] = [
     (1280, 720),
-    (1280, 1024),
-    (1366, 768),
-    (1600, 900),
     (1920, 1080),
     (1920, 1200),
+    (2560, 1080),
     (2560, 1440),
+    (3440, 1440),
+    (3840, 1080),
+    (3840, 1200),
+    (3840, 1600),
     (3840, 2160),
     (3840, 2400),
+    (5120, 1440),
+    (5120, 2160),
+    (7680, 2160),
 ];
 
 /// Formats a resolution with the same standard aspect-ratio suffix as the in-game Options screen.
@@ -28,14 +31,21 @@ pub fn format_resolution(w: u32, h: u32) -> String {
         ""
     } else {
         let ratio = (w as f32) / (h as f32);
-        if (ratio - 5.0 / 4.0).abs() < 1e-3 {
+        let matches = |target: f32| (ratio - target).abs() < 1e-3;
+        if matches(5.0 / 4.0) {
             " (5:4)"
-        } else if (ratio - 4.0 / 3.0).abs() < 1e-3 {
+        } else if matches(4.0 / 3.0) {
             " (4:3)"
-        } else if (ratio - 16.0 / 10.0).abs() < 1e-3 {
+        } else if matches(16.0 / 10.0) {
             " (16:10)"
-        } else if (ratio - 16.0 / 9.0).abs() < 1e-3 {
+        } else if matches(16.0 / 9.0) {
             " (16:9)"
+        } else if matches(21.0 / 9.0) || matches(64.0 / 27.0) || matches(43.0 / 18.0) || matches(12.0 / 5.0) {
+            " (21:9)"
+        } else if matches(32.0 / 10.0) {
+            " (32:10)"
+        } else if matches(32.0 / 9.0) {
+            " (32:9)"
         } else {
             ""
         }
@@ -1067,8 +1077,18 @@ CustomFlag = enabled
         assert_eq!(standard, STANDARD_RESOLUTIONS.to_vec());
         assert!(standard.windows(2).all(|w| w[0] < w[1]));
         assert!(standard.contains(&(1920, 1200)));
+        assert!(standard.contains(&(2560, 1080)));
+        assert!(standard.contains(&(3440, 1440)));
+        assert!(standard.contains(&(3840, 1080)));
+        assert!(standard.contains(&(3840, 1200)));
+        assert!(standard.contains(&(3840, 1600)));
         assert!(standard.contains(&(3840, 2160)));
         assert!(standard.contains(&(3840, 2400)));
+        assert!(standard.contains(&(5120, 1440)));
+        assert!(standard.contains(&(5120, 2160)));
+        assert!(standard.contains(&(7680, 2160)));
+        assert!(!standard.contains(&(800, 600)));
+        assert!(!standard.contains(&(1366, 768)));
 
         let with_custom = build_resolution_list(Some((3024, 1964)));
         assert!(with_custom.windows(2).all(|w| w[0] < w[1]));
@@ -1076,7 +1096,7 @@ CustomFlag = enabled
         assert!(with_custom.contains(&(3024, 1964)));
 
         // Duplicate standard resolution does not add a second entry.
-        assert_eq!(build_resolution_list(Some((3840, 2400))), STANDARD_RESOLUTIONS.to_vec());
+        assert_eq!(build_resolution_list(Some((5120, 1440))), STANDARD_RESOLUTIONS.to_vec());
         // Bogus tiny resolution is ignored.
         assert_eq!(build_resolution_list(Some((100, 100))), STANDARD_RESOLUTIONS.to_vec());
     }
@@ -1088,6 +1108,14 @@ CustomFlag = enabled
         assert_eq!(format_resolution(1920, 1200), "1920 x 1200 (16:10)");
         assert_eq!(format_resolution(3840, 2400), "3840 x 2400 (16:10)");
         assert_eq!(format_resolution(3840, 2160), "3840 x 2160 (16:9)");
+        assert_eq!(format_resolution(2560, 1080), "2560 x 1080 (21:9)");
+        assert_eq!(format_resolution(3440, 1440), "3440 x 1440 (21:9)");
+        assert_eq!(format_resolution(3840, 1600), "3840 x 1600 (21:9)");
+        assert_eq!(format_resolution(5120, 2160), "5120 x 2160 (21:9)");
+        assert_eq!(format_resolution(3840, 1200), "3840 x 1200 (32:10)");
+        assert_eq!(format_resolution(3840, 1080), "3840 x 1080 (32:9)");
+        assert_eq!(format_resolution(5120, 1440), "5120 x 1440 (32:9)");
+        assert_eq!(format_resolution(7680, 2160), "7680 x 2160 (32:9)");
         assert_eq!(format_resolution(3024, 1964), "3024 x 1964");
     }
 

@@ -34,9 +34,9 @@ pub mod world;
 use paragon_convert as convert;
 
 pub use bevy;
-pub use main_setup::{Platform, build_app, create_main_window};
 #[cfg(feature = "gui")]
-pub(crate) use main_setup::{listed_modes, set_device_window};
+pub(crate) use main_setup::apply_window_mode;
+pub use main_setup::{Platform, build_app, create_main_window};
 pub use paragon_assets;
 pub use paragon_core;
 pub use paragon_plugin;

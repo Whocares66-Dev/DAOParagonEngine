@@ -9,11 +9,10 @@
 //! - **The pixel-aspect factor** (`GetAspectCorrection` 0x00A25AA0, the driver's +0x7368, set by
 //!   `UpdateAspectCorrection` 0x0086A500): multiplies the aspect only, never the angle, in the projection (0x00A25AF7),
 //!   the frustum corners (0x00A25D77) and the screen ray (0x00A263C5); the area's camera only (the portraits' and the
-//!   paperdoll's have it off). 1.0 in a window and at the native mode; (display w/h) / (back buffer w/h) in a
-//!   fullscreen mode the display stretches, when that is over 5 per cent from 1 and `DisableAspectRatioCorrection`
-//!   is 0. [`update_pixel_aspect`] maintains [`PixelAspect`] from the primary monitor desktop mode
-//!   ([`DesktopDisplaySize`]), the primary window's mode and physical size, and
-//!   `VideoOptions.DisableAspectRatioCorrection`; [`apply_pixel_aspect`] multiplies only the area camera's
+//!   paperdoll's have it off). As an intentional improvement over vanilla (`docs/DIFFERENCES.md`, #626), Paragon keeps
+//!   `pixel_aspect` at `1.0` across windowed and full-screen modes so modern square-pixel displays do not distort the
+//!   3D camera when playing a non-native full-screen resolution on an ultrawide desktop. [`update_pixel_aspect`]
+//!   maintains [`PixelAspect`]; [`apply_pixel_aspect`] multiplies only the area camera's
 //!   `PerspectiveProjection::aspect_ratio` after Bevy's `camera_system` and before frustum updates, and
 //!   [`cursor_segment`] applies it once over the viewport's plain aspect. The tree culler (which reads the plain
 //!   aspect, 0x00A24404) needs none.

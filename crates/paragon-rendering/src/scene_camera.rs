@@ -39,27 +39,20 @@ pub fn frame_update_split_blend(mode: paragon_types::GameMode, orbit_zoom: Optio
 /// it, so the nearest float is the first distance to keep.
 pub const PIXEL_ASPECT_BAND: f32 = 0.05;
 
-/// `UpdateAspectCorrection` (0x0086A500): the factor for the primary display's registry mode of `display` pixels (w, h)
-/// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance
-/// from 1 is below [`PIXEL_ASPECT_BAND`] or NaN. Else (display w / back w) /
-/// (display h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives
-/// 1.0.
+/// `UpdateAspectCorrection` (0x0086A500): the pixel-aspect correction factor for the primary display's desktop mode
+/// `display` under a back buffer of `back`.
 ///
-/// Not ported: the inverted quotient at 0x0086A5C0. With `DM_DISPLAYORIENTATION` set the exe reads the word at the
-/// `DEVMODEW`'s +0x4C (0x0086A5B0), which for a display is the low half of `dmPosition.x`, not `dmDisplayOrientation`
-/// (+0x54), and inverts when it is neither 0 nor 2. The mode asked for is the primary display's (a null device name,
-/// 0x0086A561), whose desktop position is always (0, 0): the word is 0 and the branch is never taken, however the
-/// display is turned.
-pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool) -> f32 {
-    if !fullscreen || disabled || display.0 == 0 || display.1 == 0 || back.0 == 0 || back.1 == 0 {
-        return 1.0;
-    }
-    let ratio = (display.0 as f32 / back.0 as f32) / (display.1 as f32 / back.1 as f32);
-    if (1.0 - ratio).abs() >= PIXEL_ASPECT_BAND {
-        ratio
-    } else {
-        1.0
-    }
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (documented in `docs/DIFFERENCES.md` — do not revert for vanilla parity,
+/// #626): vanilla DAO computed `(display.0 / back.0) / (display.1 / back.1)` in exclusive full screen whenever
+/// `DisableAspectRatioCorrection` was `0` and the ratio differed from `1.0` by at least [`PIXEL_ASPECT_BAND`] (0.05),
+/// assuming legacy monitors stretched non-native full-screen modes across the whole panel. Modern GPUs and displays
+/// preserve square pixels (pillarboxing or letterboxing non-native modes), so vanilla's pre-distortion squishes the
+/// 3D scene while leaving the UI untouched (for example, rendering a 32:9 3D projection inside a 16:9 `3840x2160`
+/// full-screen frame on a `7680x2160` ultrawide desktop, even when an existing vanilla `DragonAge.ini` has
+/// `DisableAspectRatioCorrection=0`). Always return `1.0` so the 3D scene camera matches the back buffer's true
+/// square-pixel aspect ratio.
+pub fn pixel_aspect(_display: (u32, u32), _back: (u32, u32), _fullscreen: bool, _disabled: bool) -> f32 {
+    1.0
 }
 
 /// A plane distance as the camera takes it: a zero is 0.1 (0x00A2635B-0x00A26395).
@@ -116,45 +109,29 @@ mod tests {
         }
     }
 
+    /// Intentional improvement over vanilla `UpdateAspectCorrection` (`0x0086A500`, #626): always returns `1.0`
+    /// (square pixels) even in exclusive full screen on an ultrawide desktop with `DisableAspectRatioCorrection=0`.
     #[test]
     fn update_aspect_correction_0x0086a500() {
-        let stretched = (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0);
-        let upright = (1080.0_f32 / 768.0) / (1920.0_f32 / 1024.0);
-        for (display, back, fullscreen, disabled, factor) in [
-            // 0x0086A548: windowed, the factor is 1.0 however the display would stretch.
-            ((1920, 1080), (1024, 768), false, false, 1.0),
-            // 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching
-            // display.
-            ((1920, 1080), (1024, 768), true, true, 1.0),
-            // 0x0086A579-0x0086A593: no display mode (the enumeration failing or lacking its sizes) leaves the factor
-            // 1.0.
-            ((0, 0), (1024, 768), true, false, 1.0),
-            // 0x0086A613-0x0086A6BB: fullscreen, (display w / back w) / (display h / back h), in floats. A display
-            // taller than wide is divided the same way: the inverted quotient at 0x0086A5C0 is never taken on the
-            // primary display.
-            ((1920, 1080), (1024, 768), true, false, stretched),
-            ((1080, 1920), (768, 1024), true, false, upright),
-            // 0x0086A6E3: a ratio less than [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
-            // mode: 1280x1024 (1.25) against 1200x1000 (1.2) is 1.0417, within the band; 0.96 below 1 too.
-            ((1280, 1024), (1200, 1000), true, false, 1.0),
-            ((960, 1000), (1000, 1000), true, false, 1.0),
-            // The native mode: no stretch.
-            ((1920, 1080), (1920, 1080), true, false, 1.0),
-            // 0x0086A6DB: the band is the double 0.05 (0x00AF70B0), the ratio kept only strictly over it: a ratio of
-            // 0.95 as a float is 0.0500000119 from 1, a hair over, and is kept; 0.951 is under it.
-            ((950, 1000), (1000, 1000), true, false, 0.95),
-            ((951, 1000), (1000, 1000), true, false, 1.0),
-            // 0x0086A6C7: ratios on either side of 1 are kept alike once out of the band.
-            ((1000, 1000), (1000, 1250), true, false, 1.25),
-            ((1000, 1250), (1000, 1000), true, false, 0.8),
+        for (display, back, fullscreen, disabled) in [
+            ((1920, 1080), (1024, 768), false, false),
+            ((1920, 1080), (1024, 768), true, true),
+            ((1920, 1080), (1024, 768), true, false),
+            ((7680, 2160), (3840, 2160), true, false),
+            ((5120, 1440), (2560, 1440), true, false),
+            ((3440, 1440), (2560, 1440), true, false),
+            ((0, 0), (1024, 768), true, false),
+            ((1080, 1920), (768, 1024), true, false),
+            ((1920, 1080), (1920, 1080), true, false),
+            ((950, 1000), (1000, 1000), true, false),
+            ((1000, 1000), (1000, 1250), true, false),
         ] {
             assert_eq!(
                 pixel_aspect(display, back, fullscreen, disabled),
-                factor,
-                "{display:?} on {back:?}"
+                1.0,
+                "{display:?} on {back:?} (fullscreen={fullscreen}, disabled={disabled})"
             );
         }
-        assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
         assert_eq!(PIXEL_ASPECT_BAND, 0.05);
     }
 }
