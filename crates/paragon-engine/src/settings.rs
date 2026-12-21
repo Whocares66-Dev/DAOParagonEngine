@@ -303,11 +303,12 @@ mod tests {
 
     #[test]
     fn hdr_override_takes_precedence_over_the_legacy_switch() {
-        use crate::render::hdr_output::HdrOutputPreference::{Auto, Off};
+        use crate::render::hdr_output::HdrOutputPreference::{Auto, Hdr10, Off};
         let hdr = |vars: &[(&str, &str)]| settings(vars).graphics.enhancements.hdr_output;
         assert_eq!(hdr(&[]), None);
         assert_eq!(hdr(&[("PARAGON_MACOS_EDR", "1")]), Some(Auto));
         assert_eq!(hdr(&[("PARAGON_HDR_OUTPUT", " auto ")]), Some(Auto));
+        assert_eq!(hdr(&[("PARAGON_HDR_OUTPUT", "hdr10")]), Some(Hdr10));
         assert_eq!(hdr(&[("PARAGON_HDR_OUTPUT", "bad")]), None);
         assert_eq!(
             hdr(&[("PARAGON_MACOS_EDR", "1"), ("PARAGON_HDR_OUTPUT", "OFF")]),

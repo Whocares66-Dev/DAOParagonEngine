@@ -1,6 +1,6 @@
 //! Bevy's primary-window screenshot pass requires its private SurfaceData. Read the actual
 //! drawable after the camera submissions, before present, including the HUD and display ramp.
-use super::{HdrOutputState, surface::Presentation};
+use super::{HdrOutputState, hdr10::Hdr10, surface::Presentation};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
@@ -102,6 +102,7 @@ fn capture(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     completed: Res<Completed>,
+    hdr10: Res<Hdr10>,
 ) {
     if pending.0.is_empty() {
         return;
@@ -114,7 +115,7 @@ fn capture(
     let Some(frame) = &window.swap_chain_texture else {
         return;
     };
-    let texture = &frame.texture;
+    let texture = hdr10.drawn(&frame.texture);
     let size = texture.size();
     let format = output.surface_format();
     debug_assert_eq!(texture.format(), format);
