@@ -484,6 +484,7 @@ mod tests {
                 ));
             }
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
+            assert!(reg.set_bool(DEBUG_MOD_ID, crate::ui::stats_overlay::KEY_ENABLE_CONSOLE, true));
             assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
         }
         app.update();
@@ -533,6 +534,8 @@ EnhancedSharpening = Crisp
 [Debug]
 # Show performance stats, e.g. FPS
 ShowStats = true
+# Open the developer console with ~ (tilde) to run console commands
+EnableConsole = true
 
 [UI]
 # Keep the interface the same visual size regardless of game resolution.
@@ -568,6 +571,10 @@ ui_scale = Large (115%)
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS), Some(false));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
+        assert_eq!(
+            reg2.get_bool(DEBUG_MOD_ID, crate::ui::stats_overlay::KEY_ENABLE_CONSOLE),
+            Some(true)
+        );
         assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));
     }
 

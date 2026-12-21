@@ -26,32 +26,34 @@ use metrics::{MetricsSnapshot, SystemMetricsSampler};
 pub const DEBUG_MOD_ID: &str = "paragon_debug";
 /// Option key for toggling the performance stats overlay HUD.
 pub const KEY_SHOW_STATS: &str = "ShowStats";
+/// Option key for enabling the interactive developer console (`~`).
+pub const KEY_ENABLE_CONSOLE: &str = "EnableConsole";
 
-const FONT_FILE: &str = "nogard_text.ttf";
+pub(super) const FONT_FILE: &str = "nogard_text.ttf";
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 const FPS_EMA_ALPHA: f64 = 0.1;
 
 /// Above Scaleform HUD/menus (`1000..2000`) and below fullscreen pre-rendered video (`i32::MAX - 10`).
-const OVERLAY_Z_INDEX: i32 = 20_000;
+pub(super) const OVERLAY_Z_INDEX: i32 = 20_000;
 /// Dedicated high-order 2D camera so the stats card composites strictly above Core3d's `interface_over_frame`
 /// (Scaleform HUD/menus/letterboxes/loading covers) and any lower-order UI cameras.
-const OVERLAY_CAMERA_ORDER: isize = 100;
+pub(super) const OVERLAY_CAMERA_ORDER: isize = 100;
 
 /// Classic Dragon Age info-box palette: dark translucent charcoal card with warm parchment gold text.
-const CARD_BG: Color = Color::srgba(0.04, 0.03, 0.025, 0.82);
-const CARD_BORDER: Color = Color::srgba(0.71, 0.61, 0.39, 0.22);
-const TEXT_GOLD: Color = Color::srgb(0.875, 0.808, 0.608);
-const DIVIDER_COLOR: Color = Color::srgba(0.875, 0.808, 0.608, 0.42);
+pub(super) const CARD_BG: Color = Color::srgba(0.04, 0.03, 0.025, 0.82);
+pub(super) const CARD_BORDER: Color = Color::srgba(0.71, 0.61, 0.39, 0.22);
+pub(super) const TEXT_GOLD: Color = Color::srgb(0.875, 0.808, 0.608);
+pub(super) const DIVIDER_COLOR: Color = Color::srgba(0.875, 0.808, 0.608, 0.42);
 
 const BASE_MARGIN: f32 = 16.0;
-const BASE_PAD_X: f32 = 16.0;
-const BASE_PAD_Y: f32 = 12.0;
-const BASE_RADIUS: f32 = 10.0;
+pub(super) const BASE_PAD_X: f32 = 16.0;
+pub(super) const BASE_PAD_Y: f32 = 12.0;
+pub(super) const BASE_RADIUS: f32 = 10.0;
 const BASE_MIN_WIDTH: f32 = 232.0;
-const BASE_TITLE_SIZE: f32 = 18.0;
-const BASE_BODY_SIZE: f32 = 14.0;
-const BASE_DIVIDER_TOP: f32 = 6.0;
-const BASE_DIVIDER_BOTTOM: f32 = 8.0;
+pub(super) const BASE_TITLE_SIZE: f32 = 18.0;
+pub(super) const BASE_BODY_SIZE: f32 = 14.0;
+pub(super) const BASE_DIVIDER_TOP: f32 = 6.0;
+pub(super) const BASE_DIVIDER_BOTTOM: f32 = 8.0;
 
 /// Controls whether Paragon's performance stats overlay HUD is displayed.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +72,8 @@ impl Plugin for StatsOverlayPlugin {
     }
 }
 
-/// Registers the native **Debug → Show stats** checkbox in the left column of the Paragon options tab.
+/// Registers the native **Debug** checkboxes (**Show stats** and **Enable console commands**)
+/// in the left column of the Paragon options tab.
 pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     let Some(mut registry) = registry else {
         return;
@@ -80,25 +83,38 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
         title: "Debug".to_owned(),
         tab: ModOptionsTab::Paragon,
         column: Some(ModOptionsColumn::Left),
-        entries: vec![ModOptionEntry::toggle(
-            KEY_SHOW_STATS,
-            "Show stats",
-            "Show performance stats, e.g. FPS",
-            false,
-        )],
+        entries: vec![
+            ModOptionEntry::toggle(KEY_SHOW_STATS, "Show stats", "Show performance stats, e.g. FPS", false),
+            ModOptionEntry::toggle(
+                KEY_ENABLE_CONSOLE,
+                "Enable console commands",
+                "Open the developer console with ~ (tilde) to run console commands",
+                false,
+            ),
+        ],
     });
 }
 
-/// Synchronizes **Debug → Show stats** from [`ModOptionsRegistry`] into [`StatsOverlayConfig`] live.
-pub(crate) fn sync_option(registry: Option<Res<ModOptionsRegistry>>, config: Option<ResMut<StatsOverlayConfig>>) {
-    let (Some(registry), Some(mut config)) = (registry, config) else {
+/// Synchronizes **Debug** options from [`ModOptionsRegistry`] into [`StatsOverlayConfig`] and
+/// [`crate::ui::console::DeveloperConsoleConfig`] live.
+pub(crate) fn sync_option(
+    registry: Option<Res<ModOptionsRegistry>>,
+    config: Option<ResMut<StatsOverlayConfig>>,
+    console_config: Option<ResMut<crate::ui::console::DeveloperConsoleConfig>>,
+) {
+    let Some(registry) = registry else {
         return;
     };
-    let Some(enabled) = registry.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS) else {
-        return;
-    };
-    if config.enabled != enabled {
+    if let (Some(mut config), Some(enabled)) = (config, registry.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS))
+        && config.enabled != enabled
+    {
         config.enabled = enabled;
+    }
+    if let (Some(mut console_config), Some(enabled)) =
+        (console_config, registry.get_bool(DEBUG_MOD_ID, KEY_ENABLE_CONSOLE))
+        && console_config.enabled != enabled
+    {
+        console_config.enabled = enabled;
     }
 }
 
@@ -169,7 +185,7 @@ struct StatsDisplay {
     entities: u32,
 }
 
-fn compute_overlay_scale(window: Option<&Window>, ui_scale: Option<&paragon_plugin::gui::UiScale>) -> f32 {
+pub(super) fn compute_overlay_scale(window: Option<&Window>, ui_scale: Option<&paragon_plugin::gui::UiScale>) -> f32 {
     let Some(window) = window else {
         return 1.0;
     };
@@ -614,11 +630,17 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .init_resource::<StatsOverlayConfig>()
+            .init_resource::<crate::ui::console::DeveloperConsoleConfig>()
             .add_systems(Startup, register_options)
             .add_systems(Update, sync_option);
 
         app.update();
         assert!(!app.world().resource::<StatsOverlayConfig>().enabled);
+        assert!(
+            !app.world()
+                .resource::<crate::ui::console::DeveloperConsoleConfig>()
+                .enabled
+        );
 
         let registry = app.world().resource::<ModOptionsRegistry>();
         let section = registry
@@ -630,15 +652,24 @@ mod tests {
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Left));
         assert_eq!(registry.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(false));
+        assert_eq!(registry.get_bool(DEBUG_MOD_ID, KEY_ENABLE_CONSOLE), Some(false));
 
-        // Toggle on and verify live sync.
+        // Toggle both on and verify live sync.
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
             .set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true);
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(DEBUG_MOD_ID, KEY_ENABLE_CONSOLE, true);
         app.update();
         assert!(app.world().resource::<StatsOverlayConfig>().enabled);
+        assert!(
+            app.world()
+                .resource::<crate::ui::console::DeveloperConsoleConfig>()
+                .enabled
+        );
 
-        // Restore Defaults on Paragon tab resets Show stats back to false.
+        // Restore Defaults on Paragon tab resets both back to false.
         let retained = app
             .world_mut()
             .resource_mut::<ModOptionsRegistry>()
@@ -646,6 +677,11 @@ mod tests {
         assert!(retained.is_empty());
         app.update();
         assert!(!app.world().resource::<StatsOverlayConfig>().enabled);
+        assert!(
+            !app.world()
+                .resource::<crate::ui::console::DeveloperConsoleConfig>()
+                .enabled
+        );
     }
 
     #[test]

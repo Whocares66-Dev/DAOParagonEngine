@@ -1178,6 +1178,8 @@ mod tests {
             paragon_gui::patch::find_instance(&patched, "Optui_scale_mc").expect("Interface UI Scale dropdown placed");
         let show_stats =
             paragon_gui::patch::find_instance(&patched, "OptShowStats_mc").expect("Debug Show stats checkbox placed");
+        let enable_console = paragon_gui::patch::find_instance(&patched, "OptEnableConsole_mc")
+            .expect("Debug Enable console commands checkbox placed");
         assert_eq!(
             gameplay.sprite, ui_scale.sprite,
             "Gameplay and Interface should share the Paragon left column"
@@ -1186,12 +1188,17 @@ mod tests {
             gameplay.sprite, show_stats.sprite,
             "Gameplay, Interface, and Debug should share the Paragon left column"
         );
+        assert_eq!(
+            show_stats.sprite, enable_console.sprite,
+            "Debug Show stats and Enable console commands should share the Paragon left column"
+        );
         assert!(
-            ui_scale.y > gameplay.y && show_stats.y > ui_scale.y,
-            "Interface ({}) should sit below Gameplay ({}) and above Debug ({})",
+            ui_scale.y > gameplay.y && show_stats.y > ui_scale.y && enable_console.y > show_stats.y,
+            "Interface ({}) should sit below Gameplay ({}) and above Debug ({}, {})",
             ui_scale.y,
             gameplay.y,
-            show_stats.y
+            show_stats.y,
+            enable_console.y
         );
 
         let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR toggle placed");

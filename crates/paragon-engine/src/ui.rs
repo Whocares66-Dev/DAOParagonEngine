@@ -11,6 +11,7 @@ pub mod approval;
 pub mod army;
 #[cfg(feature = "gui")]
 pub mod chanters;
+pub mod console;
 #[cfg(feature = "gui")]
 pub mod content;
 #[cfg(feature = "gui")]
@@ -91,6 +92,7 @@ impl Plugin for UiPlugin {
             video::VideoPlugin,
             loadscreen::LoadScreenPlugin,
             stats_overlay::StatsOverlayPlugin,
+            console::DeveloperConsolePlugin,
         ));
     }
 }

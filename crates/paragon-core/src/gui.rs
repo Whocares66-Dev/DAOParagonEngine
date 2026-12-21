@@ -8,7 +8,7 @@
 //! What a player would read on screen goes to the log, as `DEBUG_PrintToScreen` does.
 
 pub mod chains;
-pub(crate) mod console;
+pub mod console;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;
@@ -48,6 +48,7 @@ pub mod tutorials;
 mod interface;
 mod notifications;
 
+pub use console::console_command;
 pub use game_mode::{
     ConversationRequest, ExploreOrCombat, GameMode, ModeData, ModeRequest, ModeSlots, MovieMode, PregameData,
     may_autosave,

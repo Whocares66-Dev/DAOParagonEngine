@@ -6,7 +6,7 @@ use crate::scripting::machine::Machine;
 
 /// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
 /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2) with the flag 0 (0x0064E990): `console_execute`.
-pub(crate) fn console_command(game: &mut Game<'_>, line: &str) -> Result<String, String> {
+pub fn console_command(game: &mut Game<'_>, line: &str) -> Result<String, String> {
     console_execute(game, line, false)
 }
 
