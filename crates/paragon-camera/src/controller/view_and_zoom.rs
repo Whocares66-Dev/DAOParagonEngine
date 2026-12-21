@@ -80,6 +80,7 @@ impl CameraController {
         }
         self.update_target_height(frame.target.as_ref().map_or(0.0, |t| t.height), dt);
         let read = self.read_input(rig, frame, dt, false);
+        self.step_yaw_ease(rig, frame, read.yaw, dt);
         let pitch = if self.pitch_lock { 0.0 } else { read.pitch };
         rig.set_input(self.pitch_lock, -read.yaw, -pitch);
         match self.script_zoom {
@@ -169,6 +170,7 @@ impl CameraController {
         if let Some(target) = &frame.target {
             rig.set_yaw(turn_behind(target.forward));
         }
+        self.yaw_ease.stop();
         let n = self.normalized_zoom();
         rig.set_pitch(degrees_to_radians(
             (1.0 - n) * TACTICAL_PITCH + n * self.close_pitch_degrees,
@@ -190,5 +192,19 @@ impl CameraController {
         }
         let step = (gap / TARGET_HEIGHT_EASE_SECONDS * dt).min(gap);
         self.height += if self.height > tall { -step } else { step };
+    }
+
+    fn step_yaw_ease(&mut self, rig: &mut CameraRig, frame: &Frame, input_yaw: f32, dt: f32) {
+        if !self.yaw_ease.active {
+            return;
+        }
+        if self.tactical || input_yaw.abs() > 1e-4 || frame.input.pan || dt == SETTLE_STEP {
+            self.yaw_ease.stop();
+            return;
+        }
+        if let Some(yaw) = self.yaw_ease.advance(dt) {
+            rig.set_yaw(yaw);
+            rig.trail.clear();
+        }
     }
 }

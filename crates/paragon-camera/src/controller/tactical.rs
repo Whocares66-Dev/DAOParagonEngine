@@ -63,6 +63,16 @@ impl CameraController {
             return false;
         }
         if self.setting <= -1.0 {
+            if self.pan_ease.active {
+                let read = self.read_input(rig, frame, dt, true);
+                if !frame.input.look && (frame.input.pan || read.pan_key) {
+                    self.pan_ease.active = false;
+                } else {
+                    self.pan_ease.update(dt);
+                    self.pan = self.pan_ease.current;
+                    return false;
+                }
+            }
             let projector = ScreenProjector::new(rig, frame);
             let in_view = self.party_in_view_with(&projector, frame, target, None);
             self.pull_to_party(frame, in_view, dt);

@@ -28,7 +28,7 @@ mod tactical;
 mod tests;
 mod view_and_zoom;
 
-use ease::{HeightRamp, VectorEase};
+use ease::{HeightRamp, VectorEase, YawEase};
 #[cfg(test)]
 use input::Read;
 
@@ -100,8 +100,15 @@ pub struct CameraController {
     pan: Vec3,
     #[reflect(ignore)]
     focus_ease: VectorEase,
+    /// Horizontal pan slide (`self.pan -> ZERO`) used by [`Self::focus_on`] in tactical view so
+    /// `update_focus` keeps `focus.z` on `party_height` and manual player panning yields smoothly
+    /// without converting offsets.
+    #[reflect(ignore)]
+    pan_ease: VectorEase,
     #[reflect(ignore)]
     height_ramp: HeightRamp,
+    #[reflect(ignore)]
+    yaw_ease: YawEase,
 }
 
 /// The constructors (0x007EE9B0, 0x0076F890): the setting at the close end, the close pitch 85 degrees, no kept pitch,
@@ -131,7 +138,9 @@ impl Default for CameraController {
             drag: Vec3::ZERO,
             pan: Vec3::ZERO,
             focus_ease: VectorEase::default(),
+            pan_ease: VectorEase::default(),
             height_ramp: HeightRamp::default(),
+            yaw_ease: YawEase::default(),
         }
     }
 }
@@ -191,6 +200,7 @@ impl CameraController {
     fn clear_pan(&mut self) {
         self.pan = Vec3::ZERO;
         self.drag = Vec3::ZERO;
+        self.pan_ease.active = false;
     }
 
     /// `SyncZoomToScene` (0x0076FD70, slot 5, over the base's 0x007EE980), on entering explore or combat
@@ -210,6 +220,7 @@ impl CameraController {
     /// becomes the focus less the new creature's place, flat, so the picture stays; in the close view the focus eases
     /// from the old creature ([`Self::begin_focus_ease`]).
     pub fn target_changed(&mut self, new: &Target, old: Option<Vec3>) {
+        self.pan_ease.active = false;
         if self.tactical {
             let off = self.focus - new.place;
             self.pan = Vec3::new(off.x, off.y, 0.0);
@@ -217,6 +228,17 @@ impl CameraController {
             self.begin_focus_ease(new, old);
         }
         self.target_was = new.place;
+    }
+
+    /// Starts the close-view 3D focus ease and paired pivot-height ramp from `from` to `new`.
+    fn start_focus_ease(&mut self, from: Vec3, new: &Target, seconds: f32) {
+        let height = if self.focus_ease.active || self.height_ramp.active {
+            self.height_ramp.current
+        } else {
+            self.height
+        };
+        self.focus_ease.start(from, new.place, seconds);
+        self.height_ramp.begin(height, new.height, seconds);
     }
 
     /// `BeginFocusEase` (0x007707D0), the close view's: from the ease's value if one runs, else from the old creature's
@@ -228,9 +250,7 @@ impl CameraController {
         let d = from.distance(new.place);
         if d <= FOCUS_EASE_MAX_DISTANCE {
             let seconds = ((1.0 - d / FOCUS_EASE_MAX_DISTANCE) * FOCUS_EASE_SECONDS).max(FOCUS_EASE_MIN_SECONDS);
-            self.focus_ease.start(from, new.place, seconds);
-            let height = if running { self.height_ramp.current } else { self.height };
-            self.height_ramp.begin(height, new.height, seconds);
+            self.start_focus_ease(from, new, seconds);
         } else if running {
             self.focus_ease.active = false;
             self.height_ramp.active = false;
@@ -244,29 +264,53 @@ impl CameraController {
         self.clear_pan();
     }
 
-    /// Smoothly pans and locks the camera onto `new` (both in close and tactical views), clearing any
-    /// tactical pan offset so the camera continues tracking `new.place` as the target moves.
+    /// Smoothly pans and locks the camera onto `new` (both in close and tactical views).
+    /// - In tactical view: slides horizontally by easing `self.pan` toward zero (matching `DAOLib`'s
+    ///   `PanTo`), maintaining `party_height` and yaw with zero Z dip or snap.
+    /// - In close view: eases focus and pivot height in 3D via [`Self::start_focus_ease`].
     pub fn focus_on(&mut self, new: &Target, duration_secs: f32) {
-        let from = if self.focus_ease.active {
-            self.focus_ease.current
-        } else {
-            self.focus
-        };
         let duration = duration_secs.max(0.05);
-        self.clear_pan();
-        if from.distance(new.place) > 0.05 {
-            self.focus_ease.start(from, new.place, duration);
-            let height = if self.height_ramp.active {
-                self.height_ramp.current
-            } else {
-                self.height
-            };
-            self.height_ramp.begin(height, new.height, duration);
-        } else {
+        if self.tactical {
+            let off = self.focus - new.place;
+            let flat = Vec3::new(off.x, off.y, 0.0);
             self.focus_ease.active = false;
             self.height_ramp.active = false;
+            self.drag = Vec3::ZERO;
+            if flat.length() > 0.05 {
+                self.pan = flat;
+                self.pan_ease.start(flat, Vec3::ZERO, duration);
+            } else {
+                self.clear_pan();
+            }
+        } else {
+            let from = if self.focus_ease.active {
+                self.focus_ease.current
+            } else {
+                self.focus
+            };
+            self.clear_pan();
+            if from.distance(new.place) > 0.05 {
+                self.start_focus_ease(from, new, duration);
+            } else {
+                self.focus_ease.active = false;
+                self.height_ramp.active = false;
+            }
         }
         self.target_was = new.place;
+    }
+
+    /// Smoothly swings the orbit yaw the shortest way round to `target_yaw` (radians, from `+X` toward `+Y`)
+    /// over `duration_secs` using cubic smoothstep. Does nothing in tactical view, and yields immediately
+    /// when the player rotates or pans the camera.
+    pub fn ease_yaw(&mut self, rig: &mut CameraRig, target_yaw: f32, duration_secs: f32) {
+        if self.tactical || !target_yaw.is_finite() {
+            self.yaw_ease.stop();
+            return;
+        }
+        rig.trail.clear();
+        if let Some(immediate) = self.yaw_ease.start(rig.yaw(), target_yaw, duration_secs) {
+            rig.set_yaw(immediate);
+        }
     }
 
     /// `CameraControllerExplore::Update` (0x007714B0), in the exe's order: the view's switch with the pitch and the
@@ -356,5 +400,168 @@ impl CameraController {
             CollisionMode::Tactical
         };
         rig.set_collision_mode(mode, false);
+    }
+}
+
+#[cfg(test)]
+mod mod_focus_tests {
+    use super::ease::shortest_angle_delta;
+    use super::*;
+    use crate::{Around, Input, Options, Party};
+
+    fn test_frame<'a>(
+        party: &'a Party,
+        ground: &'a dyn Fn([i32; 2], f32) -> Option<paragon_math::math::Vec2>,
+        input: Input,
+    ) -> Frame<'a> {
+        Frame {
+            input,
+            options: Options {
+                sensitivity: 1.0,
+                zoom_sensitivity: 1.0,
+                invert_x: false,
+                invert_y: false,
+                edge_panning: false,
+            },
+            target: Some(Target {
+                place: Vec3::ZERO,
+                forward: Vec3::new(0.0, 1.0, 0.0),
+                height: 1.7,
+                space: 0.5,
+            }),
+            party,
+            near: 0.1,
+            client: [1920.0, 1080.0],
+            around: Around {
+                scene: None,
+                find: &|_| None,
+            },
+            ground_under: ground,
+        }
+    }
+
+    #[test]
+    fn ease_yaw_takes_shortest_arc_and_settles_at_target() {
+        let mut controller = CameraController::default();
+        let mut rig = CameraRig::default();
+        let start = 350.0_f32.to_radians();
+        let target = 10.0_f32.to_radians();
+        rig.set_yaw(start);
+        controller.ease_yaw(&mut rig, target, 0.6);
+
+        let party = Party::default();
+        let ground = |_: [i32; 2], _: f32| None;
+        let frame = test_frame(&party, &ground, Input::default());
+
+        // Halfway through 0.6s smoothstep (t=0.5 -> s=0.5): yaw should advance +10 deg to 360 deg (0 deg).
+        controller.base_update(&mut rig, &frame, 0.3);
+        let mid_delta = shortest_angle_delta(rig.yaw(), 0.0).abs();
+        assert!(mid_delta < 1e-4, "expected midpoint at 0 rad, got {}", rig.yaw());
+
+        // After completing 0.6s, yaw lands on target and ease deactivates.
+        controller.base_update(&mut rig, &frame, 0.3);
+        let end_delta = shortest_angle_delta(rig.yaw(), target).abs();
+        assert!(end_delta < 1e-4, "expected target {target}, got {}", rig.yaw());
+        assert!(!controller.yaw_ease.active);
+    }
+
+    #[test]
+    fn ease_yaw_cancels_immediately_on_player_turn_and_ignores_tactical() {
+        let mut controller = CameraController::default();
+        let mut rig = CameraRig::default();
+        rig.set_yaw(0.0);
+        controller.ease_yaw(&mut rig, 1.5, 0.6);
+
+        let party = Party::default();
+        let ground = |_: [i32; 2], _: f32| None;
+        let turning = test_frame(
+            &party,
+            &ground,
+            Input {
+                turn_left: true,
+                ..Input::default()
+            },
+        );
+        controller.base_update(&mut rig, &turning, 0.1);
+        assert!(!controller.yaw_ease.active, "player turn input must cancel yaw ease");
+
+        // In tactical view, ease_yaw does not rotate the camera.
+        controller.tactical = true;
+        rig.set_yaw(0.2);
+        controller.ease_yaw(&mut rig, 2.0, 0.6);
+        assert!(!controller.yaw_ease.active);
+        assert!((rig.yaw() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tactical_focus_on_maintains_party_height_without_dip_or_snap() {
+        let mut controller = CameraController {
+            setting: -1.0,
+            tactical: true,
+            party_height: 12.0,
+            focus: Vec3::new(0.0, 0.0, 12.0),
+            ..CameraController::default()
+        };
+        let mut rig = CameraRig::default();
+        rig.set_zoom(0.0); // setting -1.0 -> full tactical view
+
+        // Target is far lower than party_height (e.g. a wolf down a slope at z = 4.0).
+        let target = Target {
+            place: Vec3::new(10.0, 0.0, 4.0),
+            forward: Vec3::new(0.0, 1.0, 0.0),
+            height: 1.7,
+            space: 0.5,
+        };
+        controller.focus_on(&target, 0.6);
+        assert!(controller.pan_ease.active);
+        assert!(!controller.focus_ease.active);
+
+        let party = Party {
+            members: vec![crate::Member {
+                place: Vec3::new(0.0, 0.0, 12.0),
+                selected: true,
+                space: 0.5,
+            }],
+            hostile_targets: Vec::new(),
+        };
+        let ground = |_: [i32; 2], _: f32| None;
+        let mut frame = test_frame(&party, &ground, Input::default());
+        frame.target = Some(target);
+
+        // Step across the entire pan and slightly past its end: z must stay at 12.0 on every frame.
+        for step in 0..8 {
+            controller.update_focus(&mut rig, &frame, 0.1);
+            assert!(
+                (controller.focus.z - 12.0).abs() < 1e-4,
+                "step {step}: focus.z dipped or jumped to {}",
+                controller.focus.z
+            );
+        }
+        assert!(!controller.pan_ease.active);
+        assert!(controller.pan.length() < 1e-4);
+        assert!((controller.focus.x - 10.0).abs() < 1e-4);
+        assert!((controller.focus.z - 12.0).abs() < 1e-4);
+
+        // Starting another tactical slide and pressing a pan key midway stops pan_ease cleanly
+        // without snapping focus back to either endpoint.
+        let second = Target {
+            place: Vec3::new(0.0, 0.0, 12.0),
+            ..target
+        };
+        controller.focus_on(&second, 0.6);
+        assert!(controller.pan_ease.active);
+        frame.target = Some(second);
+        controller.update_focus(&mut rig, &frame, 0.3);
+        let mid_x = controller.focus.x;
+        assert!(mid_x > 1.0 && mid_x < 9.0, "expected mid-slide x, got {mid_x}");
+
+        frame.input.pan_right = true;
+        controller.update_focus(&mut rig, &frame, 0.016);
+        assert!(!controller.pan_ease.active, "manual pan must cancel tactical pan_ease");
+        assert!(
+            (controller.focus.x - mid_x).abs() < 1.0,
+            "cancelling mid-slide must not jump (was {mid_x}, now {})",
+            controller.focus.x
+        );
     }
 }

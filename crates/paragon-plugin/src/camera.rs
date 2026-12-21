@@ -49,8 +49,13 @@ pub struct ModCameraDirector {
 
 impl ModCameraDirector {
     /// Smoothly focuses the explore/combat camera on `creature_id` for `mod_id` at `priority`.
+    /// Always marks the focus changed so clicking a card (or re-focusing the active creature after
+    /// manually orbiting away) re-triggers the smooth pan and orbit yaw swing.
     pub fn focus_creature_for(&mut self, mod_id: impl Into<String>, priority: i32, creature_id: u32) {
         self.set_layer(mod_id.into(), priority, CameraFocusTarget::Creature(creature_id), None);
+        if self.target() == Some(CameraFocusTarget::Creature(creature_id)) {
+            self.changed = true;
+        }
     }
 
     /// Smoothly focuses the explore/combat camera on `creature_id` using the default layer.

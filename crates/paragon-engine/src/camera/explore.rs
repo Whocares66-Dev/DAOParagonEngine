@@ -311,39 +311,52 @@ pub(super) fn update_camera(
                     .map_or(0, |o| o.appearance),
             )
         };
-        let mod_pan_input = explore
-            && (input.inputs.is_down(NumberedInput::CameraPanMode)
-                || input.inputs.is_down(NumberedInput::ControlCameraUp)
-                || input.inputs.is_down(NumberedInput::ControlCameraDown)
-                || input.inputs.is_down(NumberedInput::ControlCameraLeft)
-                || input.inputs.is_down(NumberedInput::ControlCameraRight));
-        let mut mod_camera_changed = false;
-        let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
-            if mod_pan_input {
+        let pan = explore && input.inputs.is_down(NumberedInput::CameraPanMode);
+        let pan_up = input.inputs.is_down(NumberedInput::ControlCameraUp);
+        let pan_down = input.inputs.is_down(NumberedInput::ControlCameraDown);
+        let pan_left = input.inputs.is_down(NumberedInput::ControlCameraLeft);
+        let pan_right = input.inputs.is_down(NumberedInput::ControlCameraRight);
+        let pan_input = explore && (pan || pan_up || pan_down || pan_left || pan_right);
+        let mut mod_released = false;
+        let mod_focus = followed.mod_camera.as_deref_mut().and_then(|director| {
+            if pan_input && director.target().is_some() {
                 director.release();
+                mod_released = true;
             }
-            mod_camera_changed = director.take_changed();
-            let focus = director.target()?;
-            match focus {
+            let changed = director.take_changed();
+            let desired_yaw = director.desired_yaw();
+            let (target, creature) = match director.target()? {
                 paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
                     let place = place_of(id)?;
-                    Some(Target {
-                        place: place.position,
-                        forward: paragon_core::math::Vec3::from_angle(place.facing()),
-                        height: 1.7,
-                        space: space_of(id),
-                    })
+                    (
+                        Target {
+                            place: place.position,
+                            forward: paragon_core::math::Vec3::from_angle(place.facing()),
+                            height: 1.7,
+                            space: space_of(id),
+                        },
+                        Some(id),
+                    )
                 }
-                paragon_plugin::camera::CameraFocusTarget::Point(pos) => Some(Target {
-                    place: pos,
-                    forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
-                    height: 1.2,
-                    space: 0.5,
-                }),
-                paragon_plugin::camera::CameraFocusTarget::Free(_) => None,
-            }
+                paragon_plugin::camera::CameraFocusTarget::Point(pos) => (
+                    Target {
+                        place: pos,
+                        forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
+                        height: 1.2,
+                        space: 0.5,
+                    },
+                    None,
+                ),
+                paragon_plugin::camera::CameraFocusTarget::Free(_) => return None,
+            };
+            Some(ModFocus {
+                target,
+                changed,
+                creature,
+                desired_yaw,
+            })
         });
-        let target = mod_focus_target.or_else(|| {
+        let target = mod_focus.map(|m| m.target).or_else(|| {
             followed.walkers.single().ok().map(|(walker, at, object, tree)| {
                 // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
                 // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
@@ -401,7 +414,7 @@ pub(super) fn update_camera(
         let frame = Frame {
             input: Input {
                 look,
-                pan: explore && input.inputs.is_down(NumberedInput::CameraPanMode),
+                pan,
                 latched: input.orbit.latched,
                 mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
                 wheel,
@@ -411,10 +424,10 @@ pub(super) fn update_camera(
                 turn_right: input.inputs.is_down(NumberedInput::MoveCameraRight),
                 pitch_up: input.inputs.is_down(NumberedInput::ControlCameraIncreasePitch),
                 pitch_down: input.inputs.is_down(NumberedInput::ControlCameraDecreasePitch),
-                pan_up: input.inputs.is_down(NumberedInput::ControlCameraUp),
-                pan_down: input.inputs.is_down(NumberedInput::ControlCameraDown),
-                pan_left: input.inputs.is_down(NumberedInput::ControlCameraLeft),
-                pan_right: input.inputs.is_down(NumberedInput::ControlCameraRight),
+                pan_up,
+                pan_down,
+                pan_left,
+                pan_right,
                 cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
                 // The cursor against the client rectangle in logical pixels so `EDGE_PIXELS` works identically on HiDPI
                 // displays (on 2x Retina, the rightmost logical cursor `width - 1` maps to `physical_width - 2`, which
@@ -441,13 +454,28 @@ pub(super) fn update_camera(
             ground_under: &under,
         };
         if let Some(target) = &frame.target {
-            if mod_camera_changed {
-                game.controller.focus_on(target, 0.5);
+            if mod_released {
+                // Returning from a mod focus target (e.g. an enemy) to the controlled creature on
+                // manual pan: re-anchor `self.pan` to the new target so the view holds steady.
+                game.controller.target_changed(target, None);
+            }
+            if let Some(focus) = mod_focus.filter(|f| f.changed) {
+                const MOD_FOCUS_SECS: f32 = 0.6;
+                game.controller.focus_on(target, MOD_FOCUS_SECS);
+                if let Some(yaw) = focus.resolve_yaw(party_data.membership.active(), &game.rig, frame.around.scene) {
+                    game.controller.ease_yaw(&mut game.rig, yaw, MOD_FOCUS_SECS);
+                }
             }
             for message in waiting.drain(..) {
                 match message {
                     // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
-                    CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
+                    // Skip while a mod owns camera focus so vanilla's tactical `pan` write does not fight
+                    // or snap back after the mod's `focus_on` slide.
+                    CameraTarget::Switched { from } => {
+                        if mod_focus.is_none() {
+                            game.controller.target_changed(target, Some(from.core()));
+                        }
+                    }
                     // `SnapToTarget` (0x0076FCE0), the centring messages'.
                     CameraTarget::Snap => game.controller.snap_to_target(target.place),
                     // Made as they were read, above: they never wait.
@@ -495,6 +523,77 @@ pub(super) fn update_camera(
             game.written = true;
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct ModFocus {
+    target: Target,
+    changed: bool,
+    creature: Option<u32>,
+    desired_yaw: Option<f32>,
+}
+
+impl ModFocus {
+    fn resolve_yaw(
+        &self,
+        active_party: &[u32],
+        rig: &paragon_core::camera::CameraRig,
+        scene: Option<&dyn paragon_core::camera::Sweeps>,
+    ) -> Option<f32> {
+        if let Some(yaw) = self.desired_yaw {
+            return Some(yaw);
+        }
+        let creature_id = self.creature?;
+        let is_party = active_party.contains(&creature_id);
+        Some(choose_focus_yaw(&self.target, is_party, rig, scene))
+    }
+}
+
+/// Computes the orbit yaw (radians from `+X` toward `+Y`) when a mod focuses on a creature in close
+/// view, matching `DAOTurnBased/src/game/Camera.cpp`:
+/// - Party members: straight behind (`turn_behind(target.forward)`) so the player looks where their character faces.
+/// - Enemies: behind offset by `0.70 rad` (~40 deg) to the enemy's right so its body does not hide its target,
+///   probing the 6 `DAOTurnBased` candidate angles (behind-right, behind-left, behind, front-right, front-left, front)
+///   against level/placeable geometry (`ray_clear` with mask `0x2C`) and picking the first unobstructed side.
+fn choose_focus_yaw(
+    target: &Target,
+    is_party: bool,
+    rig: &paragon_core::camera::CameraRig,
+    scene: Option<&dyn paragon_core::camera::Sweeps>,
+) -> f32 {
+    use paragon_core::camera::{CLOSE_RADIUS, FAR_RADIUS, from_spherical, turn_behind};
+
+    const VIEW_OFFSET: f32 = 0.70; // ~40 degrees (`DAOTurnBased` `kViewOffset`)
+    const VIEW_GROUPS: u32 = 0x2C; // walkable/unwalkable ground + placeables (`kViewGroups`)
+
+    let behind = turn_behind(target.forward);
+    if is_party {
+        return behind;
+    }
+
+    let pi = std::f32::consts::PI;
+    let candidates = [
+        behind + VIEW_OFFSET,      // behind-right
+        behind - VIEW_OFFSET,      // behind-left
+        behind,                    // straight behind
+        behind + pi - VIEW_OFFSET, // front-right
+        behind + pi + VIEW_OFFSET, // front-left
+        behind + pi,               // straight in front
+    ];
+    let Some(scene) = scene else {
+        return candidates[0];
+    };
+    let zoom = rig.zoom().clamp(0.0, 1.0);
+    let radius = (zoom * CLOSE_RADIUS + (1.0 - zoom) * FAR_RADIUS).max(CLOSE_RADIUS);
+    let pitch = rig.measured_pitch().clamp(0.25, 1.45);
+    let head = target.place + paragon_core::math::Vec3::new(0.0, 0.0, target.height.max(1.2));
+    for &yaw in &candidates {
+        let eye = target.place + from_spherical(radius, yaw, pitch);
+        if scene.ray_clear(head, eye, VIEW_GROUPS) {
+            return yaw;
+        }
+    }
+    candidates[0]
 }
 
 /// The roof cutoff's tests a controller's update made (`UpdateRoofFade` 0x0076F5A0), in its order: a reset's
