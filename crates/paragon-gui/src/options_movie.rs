@@ -9,6 +9,9 @@ use crate::patch::{self, Call, Instance, MemberSet, Op, Placement, Value};
 const ROW_PITCH: i32 = 35;
 const CONTROL_HEIGHT: i32 = 30;
 const DROPDOWN_PITCH: i32 = 2 * ROW_PITCH;
+/// Vertical origin offset so a native picker (`OptDifficulty_mc`) label aligns with the same gap below a checkbox or
+/// heading as a native slider (`OptTextureQuality_mc`).
+const DROPDOWN_DOWN: i32 = 9;
 const SLIDER_PITCH: i32 = 41;
 const DROPDOWN_HEIGHT: i32 = DROPDOWN_PITCH - (ROW_PITCH - CONTROL_HEIGHT);
 const BUTTON_PITCH: i32 = 52;
@@ -260,9 +263,11 @@ fn layout_of(tab: Tab) -> &'static [ColumnLayout; 2] {
     }
 }
 
-/// Instance name for a mod option control placed in `optionsmenu`.
+/// Instance name for a mod or client option control placed in `optionsmenu`.
+/// Dots (e.g. `Movies.DisableIntroMovies`) are replaced with underscores so the clip name is a valid ActionScript
+/// identifier.
 pub fn control_instance(option: &str) -> String {
-    format!("Opt{option}_mc")
+    format!("Opt{}_mc", option.replace('.', "_"))
 }
 
 /// Instance name for a section heading text clip.
@@ -975,12 +980,13 @@ fn place_section(
             } else {
                 symbols.slider.unwrap_or(0)
             };
+            let down = if choice.dropdown { DROPDOWN_DOWN } else { 0 };
             placements.push(Placement {
                 name: control_instance(&choice.option),
                 character: symbol,
                 depth: 0,
                 x: top.x + right,
-                y,
+                y: y + down,
             });
             y += if choice.dropdown { DROPDOWN_PITCH } else { SLIDER_PITCH };
         }
@@ -1235,7 +1241,7 @@ mod tests {
             }
         }
 
-        // Place Gameplay -> Controlled character tactics in the left column of Tab::Paragon.
+        // Place Gameplay -> Controlled character tactics and Interface -> Skip intro movies + UI Scale in the left column.
         let gameplay = Section {
             title: "Gameplay".to_owned(),
             tab: Tab::Paragon,
@@ -1249,8 +1255,34 @@ mod tests {
             choices: Vec::new(),
             buttons: Vec::new(),
         };
-        let (patched, shown) = add_sections(&prepared, &[gameplay]).expect("patch Paragon tab");
-        assert_eq!(shown, vec![true]);
+        let interface = Section {
+            title: "Interface".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "Movies.DisableIntroMovies".to_owned(),
+                label: "Skip intro movies".to_owned(),
+                tooltip: "Skip the EA and BioWare logo movies before the Start Menu.".to_owned(),
+            }],
+            choices: vec![Choice {
+                option: "ui_scale".to_owned(),
+                label: "UI Scale".to_owned(),
+                tooltip: "Keep the interface the same visual size regardless of game resolution.".to_owned(),
+                values: vec!["Auto (100%)".to_owned(), "Original (1:1)".to_owned()],
+                dropdown: true,
+            }],
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay, interface]).expect("patch Paragon tab");
+        assert_eq!(shown, vec![true, true]);
+        let skip_intro = patch::find_instance(&patched, "OptMovies_DisableIntroMovies_mc")
+            .expect("Skip intro movies placed in Interface");
+        let ui_scale = patch::find_instance(&patched, "Optui_scale_mc").expect("UI Scale placed in Interface");
+        assert_eq!(
+            ui_scale.y - skip_intro.y,
+            ROW_PITCH + DROPDOWN_DOWN,
+            "UI Scale dropdown must sit ROW_PITCH + DROPDOWN_DOWN below Skip intro movies to match slider label spacing"
+        );
 
         let toggle = patch::find_instance(&patched, "OptControlledCharacterTactics_mc").expect("toggle placed");
         // The Online frame's left column starts at (87, 222), so the checkbox
@@ -1330,8 +1362,26 @@ mod tests {
             choices: Vec::new(),
             buttons: Vec::new(),
         };
-        let (patched, shown) = add_sections(&prepared, &[gameplay]).expect("add Gameplay section");
-        assert_eq!(shown, vec![true]);
+        let interface = Section {
+            title: "Interface".to_owned(),
+            tab: Tab::Paragon,
+            column: Some(Column::Left),
+            toggles: vec![Toggle {
+                option: "Movies.DisableIntroMovies".to_owned(),
+                label: "Skip intro movies".to_owned(),
+                tooltip: "Skip the EA and BioWare logo movies before the Start Menu.".to_owned(),
+            }],
+            choices: vec![Choice {
+                option: "ui_scale".to_owned(),
+                label: "UI Scale".to_owned(),
+                tooltip: "Keep the interface the same visual size regardless of game resolution.".to_owned(),
+                values: vec!["Auto (100%)".to_owned(), "Original (1:1)".to_owned()],
+                dropdown: true,
+            }],
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay, interface]).expect("add Gameplay + Interface");
+        assert_eq!(shown, vec![true, true]);
 
         let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let files: crate::player::Files = Box::new(move |url| {
@@ -1456,6 +1506,10 @@ mod tests {
             tokens.iter().any(|t| t == "ClientOptions.ControlledCharacterTactics"),
             "ControlledCharacterTactics token observer must register: {tokens:?}"
         );
+        assert!(
+            tokens.iter().any(|t| t == "ClientOptions.Movies.DisableIntroMovies"),
+            "Movies.DisableIntroMovies token observer must register: {tokens:?}"
+        );
 
         // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 195 + 15)
         // and verify it sends `ClientOptions.SetClientOptionMessage ControlledCharacterTactics 1`, then back to `0`.
@@ -1487,6 +1541,23 @@ mod tests {
                 .iter()
                 .any(|(_, args)| args == "ClientOptions.SetClientOptionMessage ControlledCharacterTactics 0"),
             "clicking OptControlledCharacterTactics_mc again must send SetClientOptionMessage 0: {toggle_off:?}"
+        );
+
+        // Click Interface -> Skip intro movies (3 rows for Gameplay + 2 heading rows for Interface = 5 * 35 below top:
+        // y = 210 + 3 * 35 = 315) and verify dotted client option key.
+        messages.lock().unwrap().clear();
+        gui.mouse_move(105.0, 315.0);
+        gui.tick(33.0);
+        gui.mouse_button(105.0, 315.0, 0, true);
+        gui.tick(33.0);
+        gui.mouse_button(105.0, 315.0, 0, false);
+        gui.tick(33.0);
+        let skip_intro = messages.lock().unwrap().clone();
+        assert!(
+            skip_intro
+                .iter()
+                .any(|(_, args)| args == "ClientOptions.SetClientOptionMessage Movies.DisableIntroMovies 1"),
+            "clicking OptMovies_DisableIntroMovies_mc must send SetClientOptionMessage 1: {skip_intro:?}"
         );
 
         // Click Restore Defaults (`(558, 628)`) on tab 1 and verify it sends `ClientOptions.RestoreDefaults 1`.

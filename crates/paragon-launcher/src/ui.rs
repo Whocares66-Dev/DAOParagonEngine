@@ -300,11 +300,11 @@ impl LauncherState {
         self.modal_notice = None;
         self.main_notice = match (saved_options, saved_paragon) {
             (true, true) => Some(Notice {
-                text: "Settings saved to options.ini & paragon.ini".to_owned(),
+                text: "Settings saved to DragonAge.ini & paragon.ini".to_owned(),
                 kind: NoticeKind::Info,
             }),
             (true, false) => Some(Notice {
-                text: "Settings saved to options.ini".to_owned(),
+                text: "Settings saved to DragonAge.ini".to_owned(),
                 kind: NoticeKind::Info,
             }),
             (false, true) => Some(Notice {
@@ -910,7 +910,7 @@ impl LauncherApp {
             painter.text(
                 pos2(header_rect.right(), header_rect.top() + 7.0),
                 Align2::RIGHT_TOP,
-                "Saved to options.ini & paragon.ini",
+                "Saved to DragonAge.ini & paragon.ini",
                 FontId::proportional(11.0),
                 TEXT_MUTED,
             );
@@ -941,7 +941,7 @@ impl LauncherApp {
                 ui,
                 left_rect,
                 "DISPLAY & AUDIO",
-                "options.ini",
+                "DragonAge.ini",
                 &DISPLAY_AUDIO_ROWS,
                 &mut dropdown_anchor,
                 &mut dropdown_toggled,

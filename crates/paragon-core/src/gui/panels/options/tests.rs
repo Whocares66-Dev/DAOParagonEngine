@@ -306,28 +306,30 @@ fn keys_match_without_case_and_the_first_copy_is_read() {
 /// 0x006DC861): no list to play.
 #[test]
 fn startup_movies_are_the_inis_names_in_index_order_without_the_empty_ones() {
-    let o = game("[Movies]\n2=c.bik\n0=a.bik\n1=b.bik\n");
+    let o = game("[Movies]\nDisableIntroMovies=0\n2=c.bik\n0=a.bik\n1=b.bik\n");
     assert_eq!(o.startup_movies(), ["a.bik", "b.bik", "c.bik"]);
-    let o = game("[Movies]\n0=a.bik\n10=x.bik\n");
+    let o = game("[Movies]\nDisableIntroMovies=0\n0=a.bik\n10=x.bik\n");
     assert_eq!(o.startup_movies(), ["a.bik", "dragon_age_main.bik"]);
     // `CClientOptions::CClientOptions` (0x005E7DD0) defaults `Movies.0` and `Movies.1`.
+    // With DisableIntroMovies=0, default list plays; omitting DisableIntroMovies skips intro movies by default.
     assert_eq!(
-        game("[GameOptions]\nDifficultyLevel=2\n").startup_movies(),
+        game("[GameOptions]\nDifficultyLevel=2\n[Movies]\nDisableIntroMovies=0\n").startup_movies(),
         ["dragon_age_ea_logo.bik", "dragon_age_main.bik"]
     );
+    assert!(game("[GameOptions]\nDifficultyLevel=2\n").startup_movies().is_empty());
     // An empty value (`0=`) fails `ReadIniString` and keeps the default; `(UNASSIGNED)` clears it to `""`.
-    let o = game("[Movies]\n0=\n1=(UNASSIGNED)\n3=d.bik\n9=e.bik\n");
+    let o = game("[Movies]\nDisableIntroMovies=0\n0=\n1=(UNASSIGNED)\n3=d.bik\n9=e.bik\n");
     assert_eq!(o.startup_movies(), ["dragon_age_ea_logo.bik", "d.bik", "e.bik"]);
-    let o = game("[Movies]\n0=(UNASSIGNED)\n1=(UNASSIGNED)\n2=\n");
+    let o = game("[Movies]\nDisableIntroMovies=0\n0=(UNASSIGNED)\n1=(UNASSIGNED)\n2=\n");
     assert!(o.startup_movies().is_empty());
     // A name, then an unassigned one, then a name, then an empty last entry; and the same with the intro disabled.
-    let ini = "[Movies]\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\n";
+    let ini = "[Movies]\nDisableIntroMovies=0\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\n";
     assert_eq!(
         Options::from_texts(Some(ini), None).startup_movies(),
         ["a.bik", "b.bik"]
     );
-    let off = format!("{ini}DisableIntroMovies=1\n");
-    assert!(Options::from_texts(Some(&off), None).startup_movies().is_empty());
+    let off = "[Movies]\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\nDisableIntroMovies=1\n";
+    assert!(Options::from_texts(Some(off), None).startup_movies().is_empty());
 }
 
 /// `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60): `[DebugOptions] DisableMovies` is read whatever its key's
@@ -353,8 +355,8 @@ fn disable_movies_is_the_debug_options_bool() {
     );
 }
 
-/// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set,
-/// nothing is queued whatever the list holds (0x006DC76C to 0x006DC861); 0 or absent, the list plays.
+/// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set (or
+/// absent, since Paragon defaults `DisableIntroMovies` to `1`), nothing is queued; explicit `0` plays the list.
 #[test]
 fn disable_intro_movies_queues_nothing_and_zero_plays_the_list() {
     let list = "[Movies]\n0=a.bik\n1=b.bik\n";
@@ -367,7 +369,28 @@ fn disable_intro_movies_queues_nothing_and_zero_plays_the_list() {
         game(&format!("{list}DisableIntroMovies=0\n")).startup_movies(),
         ["a.bik", "b.bik"]
     );
-    assert_eq!(game(list).startup_movies(), ["a.bik", "b.bik"]);
+    assert!(
+        game(list).startup_movies().is_empty(),
+        "absent DisableIntroMovies defaults to skipping intro movies in Paragon"
+    );
+}
+
+#[test]
+fn commit_into_updates_dragon_age_ini_in_place_and_preserves_other_keys() {
+    let existing = "[Settings]\nIniVersion=1040\n\n[Movies]\nDisableIntroMovies=0\n0=dragon_age_ea_logo.bik\n1=dragon_age_main.bik\n";
+    let mut o = Options::from_texts(Some(existing), None);
+    o.set("Movies.DisableIntroMovies", "1");
+    let merged = o.commit_into(Some(existing));
+    assert!(merged.contains("IniVersion=1040"), "{merged}");
+    assert!(merged.contains("DisableIntroMovies=1"), "{merged}");
+    assert!(!merged.contains("DisableIntroMovies=0"), "{merged}");
+    assert!(merged.contains("0=dragon_age_ea_logo.bik"), "{merged}");
+
+    // Toggling back to 0 in the same session writes 0 back into the updated file.
+    o.set("Movies.DisableIntroMovies", "0");
+    let merged2 = o.commit_into(Some(&merged));
+    assert!(merged2.contains("DisableIntroMovies=0"), "{merged2}");
+    assert!(!merged2.contains("DisableIntroMovies=1"), "{merged2}");
 }
 
 /// `GUIOptions::OnShow` (0x0072EBE0, `CopyToSaved` 0x005E4880): the options as they are at the show are what a

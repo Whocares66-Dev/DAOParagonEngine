@@ -42,7 +42,7 @@ pub fn format_resolution(w: u32, h: u32) -> String {
     format!("{w} x {h}{suffix}")
 }
 
-/// Paths to Paragon's real config files (`options.ini` and sibling `paragon.ini`).
+/// Paths to Paragon's real config files (`DragonAge.ini` and `paragon.ini`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigPaths {
     pub options_ini: PathBuf,
@@ -50,13 +50,22 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// Resolves `options.ini` and `paragon.ini` respecting an explicit `PARAGON_OPTIONS` override when provided.
+    /// Resolves `DragonAge.ini` and `paragon.ini`, respecting an explicit `PARAGON_OPTIONS` override when provided.
     pub fn resolve(options_override: Option<&Path>) -> Option<Self> {
-        let options_ini = options_override
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .or_else(|| paragon_assets::save::app_data_dir().map(|dir| dir.join("options.ini")))?;
-        let paragon_ini = options_ini.parent()?.join("paragon.ini");
+        if let Some(override_path) = options_override.filter(|p| !p.as_os_str().is_empty()) {
+            let options_ini = override_path.to_path_buf();
+            let paragon_ini = options_ini.parent()?.join("paragon.ini");
+            return Some(Self {
+                options_ini,
+                paragon_ini,
+            });
+        }
+        let options_ini = paragon_assets::profile_folder()
+            .map(|dir| dir.join("Settings").join("DragonAge.ini"))
+            .or_else(|| paragon_assets::save::app_data_dir().map(|dir| dir.join("DragonAge.ini")))?;
+        let paragon_ini = paragon_assets::save::app_data_dir()
+            .map(|dir| dir.join("paragon.ini"))
+            .or_else(|| options_ini.parent().map(|dir| dir.join("paragon.ini")))?;
         Some(Self {
             options_ini,
             paragon_ini,
@@ -616,13 +625,16 @@ impl LauncherConfig {
         config
     }
 
-    /// Loads config from disk (`DragonAge.ini` read-only base + `options.ini` + `paragon.ini`), applying an
-    /// optional `PARAGON_GAME` override or auto-detected install folder when `GameDir` is unset.
+    /// Loads config from disk (`DragonAge.ini` + `paragon.ini`), applying an optional `PARAGON_GAME` override or
+    /// auto-detected install folder when `GameDir` is unset.
     pub fn load_from_disk(paths: Option<&ConfigPaths>, env_game: Option<&Path>) -> Self {
-        let game_ini = paragon_assets::profile_folder()
-            .map(|dir| dir.join("Settings").join("DragonAge.ini"))
+        let default_game_ini = paragon_assets::profile_folder().map(|dir| dir.join("Settings").join("DragonAge.ini"));
+        let game_ini = default_game_ini
+            .as_deref()
             .and_then(|p| std::fs::read_to_string(p).ok());
-        let options_ini = paths.and_then(|p| std::fs::read_to_string(&p.options_ini).ok());
+        let options_ini = paths
+            .filter(|p| default_game_ini.as_deref() != Some(p.options_ini.as_path()))
+            .and_then(|p| std::fs::read_to_string(&p.options_ini).ok());
         let paragon_ini = paths.and_then(|p| std::fs::read_to_string(&p.paragon_ini).ok());
 
         let mut config = Self::load_from_texts(game_ini.as_deref(), options_ini.as_deref(), paragon_ini.as_deref());

@@ -115,4 +115,110 @@ impl Options {
         }
         text
     }
+
+    /// Merges changed options in-place into an existing `DragonAge.ini` text while preserving all unrelated sections,
+    /// unknown keys, comments, and formatting. When `existing` is `None`, emits a fresh INI containing only the
+    /// changed keys (equivalent to [`Self::ini_text`]).
+    pub(super) fn merge_into_ini(&self, existing: Option<&str>) -> String {
+        struct SectionBlock {
+            header: String,
+            name: String,
+            lines: Vec<String>,
+        }
+
+        let Some(existing) = existing else {
+            return self.ini_text();
+        };
+
+        let mut preamble: Vec<String> = Vec::new();
+        let mut sections: Vec<SectionBlock> = Vec::new();
+        for raw_line in existing.trim_start_matches('\u{feff}').lines() {
+            let line = raw_line.trim_end_matches('\r');
+            let trimmed = line.trim();
+            if let Some(name) = trimmed
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                sections.push(SectionBlock {
+                    header: line.to_owned(),
+                    name: name.to_owned(),
+                    lines: Vec::new(),
+                });
+            } else if let Some(sec) = sections.last_mut() {
+                sec.lines.push(line.to_owned());
+            } else {
+                preamble.push(line.to_owned());
+            }
+        }
+
+        let updates = self.values.iter().filter(|(k, v)| {
+            self.game.get(*k) != Some(*v)
+                && (DEFAULTS.iter().any(|d| d.1 == k.as_str()) || KEPT_EXTRA.contains(&k.as_str()))
+        });
+        for (k, v) in updates {
+            let Some((sec_name, key_name)) = k.split_once('.') else {
+                continue;
+            };
+            let written = if v.is_empty() { UNASSIGNED } else { v.as_str() };
+            let formatted = format!("{key_name}={written}");
+            if let Some(sec) = sections.iter_mut().find(|s| s.name.eq_ignore_ascii_case(sec_name)) {
+                let mut replaced = false;
+                for line in &mut sec.lines {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+                        continue;
+                    }
+                    if let Some((existing_key, _)) = trimmed.split_once('=')
+                        && existing_key.trim().eq_ignore_ascii_case(key_name)
+                    {
+                        *line = formatted.clone();
+                        replaced = true;
+                        break;
+                    }
+                }
+                if !replaced {
+                    let mut insert_at = sec.lines.len();
+                    while insert_at > 0 && sec.lines[insert_at - 1].trim().is_empty() {
+                        insert_at -= 1;
+                    }
+                    sec.lines.insert(insert_at, formatted);
+                }
+            } else {
+                if let Some(last) = sections.last_mut() {
+                    if last.lines.last().is_none_or(|l| !l.trim().is_empty()) {
+                        last.lines.push(String::new());
+                    }
+                } else if !preamble.is_empty() && preamble.last().is_none_or(|l| !l.trim().is_empty()) {
+                    preamble.push(String::new());
+                }
+                sections.push(SectionBlock {
+                    header: format!("[{sec_name}]"),
+                    name: sec_name.to_owned(),
+                    lines: vec![formatted],
+                });
+            }
+        }
+
+        let mut out_lines: Vec<&str> = Vec::new();
+        for line in &preamble {
+            out_lines.push(line.as_str());
+        }
+        for sec in &sections {
+            out_lines.push(sec.header.as_str());
+            for line in &sec.lines {
+                out_lines.push(line.as_str());
+            }
+        }
+        while out_lines.last().is_some_and(|l| l.trim().is_empty()) {
+            out_lines.pop();
+        }
+        if out_lines.is_empty() {
+            return String::new();
+        }
+        let mut out = out_lines.join("\n");
+        out.push('\n');
+        out
+    }
 }

@@ -79,6 +79,10 @@ pub(crate) fn message_with_options(
             let group = args.trim().parse().unwrap_or(-1);
             let mut t = tree.lock();
             t.options.restore(group);
+            if group == 1 {
+                t.options
+                    .set(crate::mods::gameplay_options::KEY_DISABLE_INTRO_MOVIES, "1");
+            }
             t.mod_option_restores.push(group);
             if group == CONTROLS_GROUP {
                 t.key_edits.push(KeyEdit::Reset);

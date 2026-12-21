@@ -111,7 +111,8 @@ const DEFAULTS: &[(i32, &str, &str)] = &[
     (1, "OnlineOptions.EnableOnlineFeatures", "0"),
     (1, "OnlineOptions.AutoDownloadOffers", "0"),
     // Group 5: Movies (`CClientOptions::CClientOptions` 0x005E7DD0).
-    (5, "Movies.DisableIntroMovies", "0"),
+    // Paragon defaults `DisableIntroMovies` to `1` (skip logo movies on startup) unless `DragonAge.ini` sets `0`.
+    (5, "Movies.DisableIntroMovies", "1"),
     (5, "Movies.FirstRun", "1"),
     (5, "Movies.0", "dragon_age_ea_logo.bik"),
     (5, "Movies.1", "dragon_age_main.bik"),
@@ -216,13 +217,24 @@ impl Options {
         self.kept_generation
     }
 
-    /// The values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
+    /// The values are kept, and the changed keys are formatted as INI text (`ini_text`).
     /// The save (`SaveToDragonAgeIni` 0x005E6280) first applies the screen's choices (`apply_video_selections`).
     /// A save alone (the training modes', `SetTrainingMode` 0x00692E90) applies no changed option; OK is
     /// [`Self::commit_options_message`].
     pub fn commit(&mut self) -> String {
         self.apply_video_selections();
         let text = self.ini_text();
+        self.kept = self.values.clone();
+        self.kept_generation = next_kept_generation();
+        text
+    }
+
+    /// Like [`Self::commit`], merging changed keys in-place into an existing `DragonAge.ini` text while preserving
+    /// unrelated sections, keys, and comments, and advancing the on-disk baseline (`self.game`) to match.
+    pub fn commit_into(&mut self, existing: Option<&str>) -> String {
+        self.apply_video_selections();
+        let text = self.merge_into_ini(existing);
+        self.game = self.values.clone();
         self.kept = self.values.clone();
         self.kept_generation = next_kept_generation();
         text
@@ -246,7 +258,7 @@ impl Options {
     /// `ApplyChangedOptions` (0x005E1370, called at 0x005E6B90) against the options as last kept, whose display part is
     /// [`Self::changed_display`] (the change it asks for is held for the app, [`Self::take_display_change`]), then
     /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). The host calls
-    /// [`raise_options_changed`] after applying these values. Paragon's file's text is answered.
+    /// [`raise_options_changed`] after applying these values.
     pub fn commit_options_message(&mut self) -> String {
         self.apply_video_selections();
         let text = self.ini_text();
@@ -256,6 +268,21 @@ impl Options {
         // The module's OPTIONS_CHANGED event (0x005E6B9A to 0x005E6C08), which needs the world: held for the app
         // ([`Self::take_options_changed`], [`raise_options_changed`]).
         self.options_changed = true;
+        self.kept = self.values.clone();
+        self.kept_generation = next_kept_generation();
+        text
+    }
+
+    /// Like [`Self::commit_options_message`], merging changed keys in-place into an existing `DragonAge.ini` text
+    /// while preserving unrelated sections, keys, and comments, and advancing the on-disk baseline (`self.game`).
+    pub fn commit_options_message_into(&mut self, existing: Option<&str>) -> String {
+        self.apply_video_selections();
+        let text = self.merge_into_ini(existing);
+        if let Some(change) = self.changed_display() {
+            self.display_change = Some(change);
+        }
+        self.options_changed = true;
+        self.game = self.values.clone();
         self.kept = self.values.clone();
         self.kept_generation = next_kept_generation();
         text

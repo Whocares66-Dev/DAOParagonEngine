@@ -42,22 +42,25 @@ pub fn settings_file(name: &str) -> Option<PathBuf> {
     Some(paragon_assets::profile_folder()?.join("Settings").join(name)).filter(|p| p.is_file())
 }
 
-/// The game's own DragonAge.ini, read now; the file is never written.
-fn game_ini() -> Option<String> {
-    std::fs::read_to_string(settings_file("DragonAge.ini")?).ok()
+/// The game's own `DragonAge.ini` path (`<profile>/Settings/DragonAge.ini`, falling back to `app_data_dir`),
+/// or `override_path` when `PARAGON_OPTIONS` is set.
+fn dragon_age_ini_file(override_path: Option<&Path>) -> Option<PathBuf> {
+    override_path
+        .map(Path::to_path_buf)
+        .or_else(|| paragon_assets::profile_folder().map(|dir| dir.join("Settings").join("DragonAge.ini")))
+        .or_else(|| paragon_assets::save::app_data_dir().map(|dir| dir.join("DragonAge.ini")))
 }
 
-/// Paragon's own options file.
+/// The game's own DragonAge.ini, read now.
+fn game_ini() -> Option<String> {
+    std::fs::read_to_string(dragon_age_ini_file(None)?).ok()
+}
+
+/// Explicit `PARAGON_OPTIONS` override path, when configured for tests or automation.
 pub(crate) fn env_options_file() -> Option<PathBuf> {
     std::env::var_os("PARAGON_OPTIONS")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-}
-
-fn own_file(override_path: Option<&Path>) -> Option<PathBuf> {
-    override_path
-        .map(Path::to_path_buf)
-        .or_else(|| paragon_assets::save::app_data_dir().map(|dir| dir.join("options.ini")))
 }
 
 /// A value of the game's own DragonAge.ini (`Section.Key`), read now.
@@ -75,17 +78,21 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
         .map(|(_, v)| profile_value(&v))
 }
 
-/// The game's file with Paragon's kept changes over it, as the renderer's start leaves them: `SetLowEndHardwareMode`
-/// (0x004591C0, from `StartRenderer` 0x00529D44) with Paragon's device, which has the capability the game asks for.
+/// Loads `DragonAge.ini` directly (or overlays an explicit `PARAGON_OPTIONS` file over it when set), as the
+/// renderer's start leaves it (`SetLowEndHardwareMode` 0x004591C0 with Paragon's capable device).
 pub(crate) fn load_from(override_path: Option<&Path>) -> Options {
     let game = game_ini();
-    let own = own_file(override_path).and_then(|p| std::fs::read_to_string(p).ok());
-    let mut options = Options::from_texts(game.as_deref(), own.as_deref());
+    let mut options = if let Some(path) = override_path {
+        let overlay = std::fs::read_to_string(path).ok();
+        Options::from_texts(game.as_deref(), overlay.as_deref())
+    } else {
+        Options::from_texts(game.as_deref(), None)
+    };
     options.set_low_end_hardware_mode(false);
     options
 }
 
-/// A save: the values are kept, in Paragon's file (the keys that differ from the game's).
+/// Saves changed options in-place to `DragonAge.ini` (or `override_path` when set).
 pub(crate) fn commit_to(options: &mut Options, override_path: Option<&Path>) {
     if let Err(err) = try_commit_to(options, override_path) {
         warn!("options: failed to persist options: {err}");
@@ -93,11 +100,22 @@ pub(crate) fn commit_to(options: &mut Options, override_path: Option<&Path>) {
 }
 
 pub(crate) fn try_commit_to(options: &mut Options, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
-    write_own(&options.commit(), override_path)
+    let path = dragon_age_ini_file(override_path).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no persistent per-user options directory available",
+        )
+    })?;
+    let existing = std::fs::read_to_string(&path).ok();
+    let mut staged = options.clone();
+    let text = staged.commit_into(existing.as_deref());
+    try_write_file(&path, &text)?;
+    *options = staged;
+    Ok(path)
 }
 
-/// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save,
-/// and the display change it asks for held for options_menu.rs's apply.
+/// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message_into`]):
+/// updates `DragonAge.ini` in-place and holds any pending display change for options_menu.rs's apply.
 pub(crate) fn commit_message_to(options: &mut Options, override_path: Option<&Path>) {
     if let Err(err) = try_commit_message_to(options, override_path) {
         warn!("options: failed to persist options: {err}");
@@ -105,25 +123,27 @@ pub(crate) fn commit_message_to(options: &mut Options, override_path: Option<&Pa
 }
 
 pub(crate) fn try_commit_message_to(options: &mut Options, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
-    write_own(&options.commit_options_message(), override_path)
-}
-
-/// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon
-/// writes in place of the game's.
-pub(crate) fn own_settings_file_at(name: &str, override_path: Option<&Path>) -> Option<PathBuf> {
-    own_file(override_path).and_then(|p| p.parent().map(|dir| dir.join(name)))
-}
-
-/// Paragon's file written with `text`.
-fn write_own(text: &str, override_path: Option<&Path>) -> std::io::Result<PathBuf> {
-    let path = own_file(override_path).ok_or_else(|| {
+    let path = dragon_age_ini_file(override_path).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "no persistent per-user options directory available",
         )
     })?;
-    try_write_file(&path, text)?;
+    let existing = std::fs::read_to_string(&path).ok();
+    let mut staged = options.clone();
+    let text = staged.commit_options_message_into(existing.as_deref());
+    try_write_file(&path, &text)?;
+    *options = staged;
     Ok(path)
+}
+
+/// Paragon's settings file (`paragon.ini`, `KeyBindings.ini`), beside `override_path` when set or inside
+/// `app_data_dir()` otherwise.
+pub(crate) fn own_settings_file_at(name: &str, override_path: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = override_path {
+        return path.parent().map(|dir| dir.join(name));
+    }
+    paragon_assets::save::app_data_dir().map(|dir| dir.join(name))
 }
 
 /// One of Paragon's own files written atomically with `text`, its folder made where there is none, returning
@@ -179,10 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn default_options_file_resolves_to_persistent_user_dir_and_propagates_write_errors() {
-        if paragon_assets::save::app_data_dir().is_some() {
-            let resolved = own_file(None).expect("persistent per-user options.ini path");
-            assert!(resolved.ends_with("options.ini"));
+    fn default_options_file_resolves_to_dragon_age_ini_and_propagates_write_errors() {
+        if paragon_assets::profile_folder().is_some() || paragon_assets::save::app_data_dir().is_some() {
+            let resolved = dragon_age_ini_file(None).expect("persistent DragonAge.ini path");
+            assert!(resolved.ends_with("DragonAge.ini"));
             assert!(!resolved.starts_with(std::env::temp_dir()));
         }
 
@@ -195,14 +215,22 @@ mod tests {
         let mut opts = options();
         opts.set("GameOptions.DifficultyLevel", "3");
         // Writing under a file-as-directory must return an error instead of silently succeeding.
-        let blocked_path = blocker.join("options.ini");
+        let blocked_path = blocker.join("DragonAge.ini");
         assert!(try_commit_to(&mut opts, Some(&blocked_path)).is_err());
 
-        // Writing to a valid path succeeds and persists the updated option.
-        let ok_path = dir.join("nested").join("options.ini");
+        // Writing to an existing DragonAge.ini updates the key in-place and preserves unrelated keys.
+        let ok_path = dir.join("nested").join("DragonAge.ini");
+        std::fs::create_dir_all(ok_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &ok_path,
+            "[Settings]\nIniVersion=1040\n\n[GameOptions]\nDifficultyLevel=2\n",
+        )
+        .unwrap();
         assert_eq!(try_commit_to(&mut opts, Some(&ok_path)).unwrap(), ok_path);
         let text = std::fs::read_to_string(&ok_path).unwrap();
+        assert!(text.contains("IniVersion=1040"), "got: {text}");
         assert!(text.contains("DifficultyLevel=3"), "got: {text}");
+        assert!(!text.contains("DifficultyLevel=2"), "got: {text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
