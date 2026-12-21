@@ -1,0 +1,20 @@
+[package]
+name = "photo_cam"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Sandboxed WebAssembly free-fly photo camera mod for Paragon (port of DAOPhotoCam)"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+paragon-mod-sdk = { path = "../../crates/paragon-mod-sdk" }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
