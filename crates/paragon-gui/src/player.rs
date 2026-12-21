@@ -492,6 +492,22 @@ impl Gui {
         }
     }
 
+    /// Registers every embedded `DefineFont2`/`DefineFont3` from a localized font library SWF (such as converted
+    /// `fonts_ru-ru.gfx` or `fonts_en-us.gfx`) into Ruffle's `Library::global_fonts`, along with `$TitleFont` and
+    /// `$BodyFont` aliases, mirroring Scaleform's `GFxFontLib` + `GFxFontMap` so embedded-font text fields (including
+    /// movies with inline ASCII-only font subsets) resolve full locale glyphs.
+    pub fn register_global_font_library(&mut self, swf: &[u8]) -> usize {
+        let mut player = self.player.lock().unwrap();
+        crate::fonts::register_global_fonts(&mut player, swf)
+    }
+
+    /// Sets the locale reported by `UiBackend::language` (e.g. `"ru-ru"` -> `"ru-RU"`).
+    pub fn set_language(&mut self, locale: &str) {
+        if let Ok(lang) = locale.parse::<ruffle_core::backend::ui::LanguageIdentifier>() {
+            *self.shared.language.borrow_mut() = Some(lang);
+        }
+    }
+
     /// Gives the movie's picture exported as `name` the texture `texture` (Rgba8Unorm, on the movie's device) in place
     /// of its own, as the engine gives a movie's image resource a render target of its own (0x0051A5D0): the movie's
     /// shapes draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded

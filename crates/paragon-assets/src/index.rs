@@ -591,7 +591,8 @@ impl Index {
         self.0.fallback_talk_table_stems()
     }
 
-    pub(crate) fn language(&self) -> &str {
+    /// The text locale this index was built for (e.g. `"en-us"`, `"ru-ru"`), ASCII lower-case.
+    pub fn language(&self) -> &str {
         self.0.language()
     }
 

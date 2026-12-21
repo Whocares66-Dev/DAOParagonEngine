@@ -16,7 +16,8 @@ use crate::config::{
     format_resolution,
 };
 use crate::folder_picker::{FolderPickerHandle, spawn_folder_picker};
-use crate::install::{InstallStatus, LaunchPlan, prepare_launch, validate_install};
+use crate::i18n::{Catalog, LocaleOption};
+use crate::install::{InstallStatus, LaunchPlan, prepare_launch_in, validate_install};
 
 /// Launcher window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 880;
@@ -88,7 +89,8 @@ const BADGE_VALID: Color32 = Color32::from_rgb(115, 219, 148);
 const BADGE_WARN: Color32 = Color32::from_rgb(242, 184, 71);
 const BADGE_ERROR: Color32 = Color32::from_rgb(245, 115, 97);
 
-const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 7] = [
+const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 8] = [
+    ("Language", SettingId::Language),
     ("Resolution", SettingId::Resolution),
     ("Display Mode", SettingId::DisplayMode),
     ("V-Sync", SettingId::VSync),
@@ -209,6 +211,7 @@ impl NoticeKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum DropdownKind {
+    Language,
     Resolution,
     DisplayMode,
     Bloom,
@@ -221,9 +224,11 @@ struct LauncherState {
     draft: LauncherConfig,
     draft_status: InstallStatus,
     draft_game_dir_edited: bool,
+    catalog: Catalog,
     resolutions: Vec<(u32, u32)>,
     configure_open: bool,
     about_open: bool,
+    main_locale_open: bool,
     open_dropdown: Option<DropdownKind>,
     main_notice: Option<Notice>,
     modal_notice: Option<Notice>,
@@ -237,6 +242,7 @@ impl LauncherState {
         let initial = LauncherConfig::load_from_disk(paths.as_ref(), env_game.as_deref());
         let status = validate_install(&initial.paragon.game_dir);
         let resolutions = build_resolution_list(Some(initial.options.resolution));
+        let catalog = Catalog::load(initial.options.locale);
         Self {
             paths,
             committed: initial.clone(),
@@ -244,9 +250,11 @@ impl LauncherState {
             draft: initial,
             draft_status: status,
             draft_game_dir_edited: false,
+            catalog,
             resolutions,
             configure_open: false,
             about_open: false,
+            main_locale_open: false,
             open_dropdown: None,
             main_notice: None,
             modal_notice: None,
@@ -254,10 +262,41 @@ impl LauncherState {
         }
     }
 
+    fn set_active_catalog(&mut self, locale: LocaleOption) {
+        if self.catalog.locale() != locale {
+            self.catalog = Catalog::load(locale);
+        }
+    }
+
+    fn select_main_locale(&mut self, locale: LocaleOption) {
+        self.main_locale_open = false;
+        if self.committed.options.locale == locale {
+            return;
+        }
+        let mut updated = self.committed.clone();
+        updated.options.locale = locale;
+        if let Some(paths) = self.paths.as_ref()
+            && let Err(err) = updated.save_changes_to_disk(&self.committed, false, paths)
+        {
+            self.set_active_catalog(locale);
+            let err_str = err.to_string();
+            self.main_notice = Some(Notice {
+                text: self.catalog.trf("Failed to save settings: {0}", &[&err_str]),
+                kind: NoticeKind::Error,
+            });
+            return;
+        }
+        self.committed.options.locale = locale;
+        self.draft.options.locale = locale;
+        self.set_active_catalog(locale);
+        self.main_notice = None;
+    }
+
     fn open_configure(&mut self) {
         self.draft = self.committed.clone();
         self.draft_status = validate_install(&self.draft.paragon.game_dir);
         self.draft_game_dir_edited = false;
+        self.main_locale_open = false;
         self.open_dropdown = None;
         self.modal_notice = None;
         self.about_open = false;
@@ -265,6 +304,7 @@ impl LauncherState {
     }
 
     fn open_about(&mut self) {
+        self.main_locale_open = false;
         self.open_dropdown = None;
         self.configure_open = false;
         self.about_open = true;
@@ -278,6 +318,7 @@ impl LauncherState {
         self.draft = self.committed.clone();
         self.draft_status = self.committed_status.clone();
         self.draft_game_dir_edited = false;
+        self.set_active_catalog(self.committed.options.locale);
         self.open_dropdown = None;
         self.modal_notice = None;
         self.configure_open = false;
@@ -285,30 +326,40 @@ impl LauncherState {
 
     fn save_configure(&mut self) -> Result<(), String> {
         let Some(paths) = self.paths.as_ref() else {
-            return Err("Could not determine Paragon settings directory.".to_owned());
+            return Err(self
+                .catalog
+                .tr("Could not determine Paragon settings directory.")
+                .to_owned());
         };
         let (saved_options, saved_paragon) = self
             .draft
             .save_changes_to_disk(&self.committed, self.draft_game_dir_edited, paths)
-            .map_err(|err| format!("Failed to save settings: {err}"))?;
+            .map_err(|err| {
+                let msg = err.to_string();
+                self.catalog.trf("Failed to save settings: {0}", &[&msg])
+            })?;
         self.committed = self.draft.clone();
         self.committed_status = validate_install(&self.committed.paragon.game_dir);
         self.draft_status = self.committed_status.clone();
         self.draft_game_dir_edited = false;
+        self.set_active_catalog(self.committed.options.locale);
         self.open_dropdown = None;
         self.configure_open = false;
         self.modal_notice = None;
         self.main_notice = match (saved_options, saved_paragon) {
             (true, true) => Some(Notice {
-                text: "Settings saved to DragonAge.ini & paragon.ini".to_owned(),
+                text: self
+                    .catalog
+                    .tr("Settings saved to DragonAge.ini & paragon.ini")
+                    .to_owned(),
                 kind: NoticeKind::Info,
             }),
             (true, false) => Some(Notice {
-                text: "Settings saved to DragonAge.ini".to_owned(),
+                text: self.catalog.tr("Settings saved to DragonAge.ini").to_owned(),
                 kind: NoticeKind::Info,
             }),
             (false, true) => Some(Notice {
-                text: "Settings saved to paragon.ini".to_owned(),
+                text: self.catalog.tr("Settings saved to paragon.ini").to_owned(),
                 kind: NoticeKind::Info,
             }),
             (false, false) => None,
@@ -322,7 +373,10 @@ impl LauncherState {
         self.committed_status = validate_install(&self.committed.paragon.game_dir);
         if !self.committed_status.is_valid() {
             self.main_notice = Some(Notice {
-                text: "Select a valid Dragon Age: Origins install folder in Configure first.".to_owned(),
+                text: self
+                    .catalog
+                    .tr("Select a valid Dragon Age: Origins install folder in Configure first.")
+                    .to_owned(),
                 kind: NoticeKind::Warning,
             });
             return None;
@@ -362,6 +416,15 @@ impl LauncherState {
 
     fn step_setting(&mut self, setting: SettingId, delta: isize) {
         match setting {
+            SettingId::Language => {
+                let all = LocaleOption::ALL;
+                let max = (all.len() - 1) as isize;
+                let idx = all.iter().position(|&l| l == self.draft.options.locale).unwrap_or(0) as isize;
+                let next = (idx + delta).clamp(0, max) as usize;
+                let locale = all[next];
+                self.draft.options.locale = locale;
+                self.set_active_catalog(locale);
+            }
             SettingId::Resolution => {
                 if !self.resolutions.is_empty() {
                     let max = (self.resolutions.len() - 1) as isize;
@@ -452,23 +515,27 @@ impl LauncherState {
 
     fn setting_value_text(&self, setting: SettingId) -> String {
         match setting {
+            SettingId::Language => self.draft.options.locale.native_name().to_owned(),
             SettingId::Resolution => {
                 let (w, h) = self.draft.options.resolution;
                 format_resolution(w, h)
             }
-            SettingId::DisplayMode => self.draft.options.display_mode.label().to_owned(),
-            SettingId::VSync => on_off(self.draft.options.vsync).to_owned(),
-            SettingId::Msaa => self.draft.options.msaa.label().to_owned(),
-            SettingId::GraphicsDetail => self.draft.options.graphics_detail.label().to_owned(),
-            SettingId::TextureDetail => self.draft.options.texture_detail.label().to_owned(),
-            SettingId::Sound => on_off(self.draft.options.sound_enabled).to_owned(),
-            SettingId::LodDistance => self.draft.paragon.lod_distance.label().to_owned(),
-            SettingId::Upscaling => self.draft.paragon.upscaling.label().to_owned(),
-            SettingId::Smaa => on_off(self.draft.paragon.smaa).to_owned(),
-            SettingId::Ao => self.draft.paragon.ao.label().to_owned(),
-            SettingId::Bloom => self.draft.paragon.bloom.label().to_owned(),
-            SettingId::ControlledTactics => on_off(self.draft.paragon.controlled_tactics).to_owned(),
-            SettingId::ShowStats => on_off(self.draft.paragon.show_stats).to_owned(),
+            SettingId::DisplayMode => self.catalog.tr(self.draft.options.display_mode.label()).to_owned(),
+            SettingId::VSync => self.catalog.tr(on_off(self.draft.options.vsync)).to_owned(),
+            SettingId::Msaa => self.catalog.tr(self.draft.options.msaa.label()).to_owned(),
+            SettingId::GraphicsDetail => self.catalog.tr(self.draft.options.graphics_detail.label()).to_owned(),
+            SettingId::TextureDetail => self.catalog.tr(self.draft.options.texture_detail.label()).to_owned(),
+            SettingId::Sound => self.catalog.tr(on_off(self.draft.options.sound_enabled)).to_owned(),
+            SettingId::LodDistance => self.catalog.tr(self.draft.paragon.lod_distance.label()).to_owned(),
+            SettingId::Upscaling => self.catalog.tr(self.draft.paragon.upscaling.label()).to_owned(),
+            SettingId::Smaa => self.catalog.tr(on_off(self.draft.paragon.smaa)).to_owned(),
+            SettingId::Ao => self.catalog.tr(self.draft.paragon.ao.label()).to_owned(),
+            SettingId::Bloom => self.catalog.tr(self.draft.paragon.bloom.label()).to_owned(),
+            SettingId::ControlledTactics => self
+                .catalog
+                .tr(on_off(self.draft.paragon.controlled_tactics))
+                .to_owned(),
+            SettingId::ShowStats => self.catalog.tr(on_off(self.draft.paragon.show_stats)).to_owned(),
         }
     }
 }
@@ -479,6 +546,7 @@ const fn on_off(value: bool) -> &'static str {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum SettingId {
+    Language,
     Resolution,
     DisplayMode,
     VSync,
@@ -568,6 +636,7 @@ struct LauncherApp {
     state: LauncherState,
     pending_launch: PendingLaunch,
     background: Option<TextureHandle>,
+    applied_title_locale: Option<LocaleOption>,
 }
 
 impl LauncherApp {
@@ -587,11 +656,18 @@ impl LauncherApp {
             state,
             pending_launch,
             background,
+            applied_title_locale: None,
         }
     }
 
     fn render(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let active_locale = self.state.catalog.locale();
+        if self.applied_title_locale != Some(active_locale) {
+            self.applied_title_locale = Some(active_locale);
+            ctx.send_viewport_cmd(ViewportCommand::Title(self.state.catalog.tr(WINDOW_TITLE).to_owned()));
+        }
+
         self.state.poll_folder_picker();
         if self.state.picker.is_some() {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -606,6 +682,8 @@ impl LauncherApp {
                 }
             } else if self.state.about_open {
                 self.state.close_about();
+            } else if self.state.main_locale_open {
+                self.state.main_locale_open = false;
             }
         }
 
@@ -620,6 +698,7 @@ impl LauncherApp {
             self.paint_about_modal(ui, full_rect);
         } else {
             self.paint_main_buttons(ui, full_rect);
+            self.paint_main_locale_switcher(ui, full_rect);
         }
     }
 
@@ -671,21 +750,26 @@ impl LauncherApp {
             pos2(rect.right() - 34.0 - 224.0, rect.top() + 156.0),
             vec2(224.0, rect.height() - 210.0),
         );
+        let play_label = self.state.catalog.tr("PLAY").to_owned();
+        let configure_label = self.state.catalog.tr("CONFIGURE").to_owned();
+        let about_label = self.state.catalog.tr("ABOUT").to_owned();
+        let quit_label = self.state.catalog.tr("QUIT").to_owned();
         ui.scope_builder(UiBuilder::new().max_rect(col_rect), |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
-            if styled_button(ui, "PLAY", ButtonStyle::PrimaryGold, vec2(224.0, 50.0), 17.0, None).clicked()
-                && let Some(plan) = self.state.request_play_with(prepare_launch)
-            {
-                self.pending_launch.set(plan);
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            if styled_button(ui, &play_label, ButtonStyle::PrimaryGold, vec2(224.0, 50.0), 17.0, None).clicked() {
+                let catalog = self.state.catalog.clone();
+                if let Some(plan) = self.state.request_play_with(|dir| prepare_launch_in(dir, &catalog)) {
+                    self.pending_launch.set(plan);
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                }
             }
-            if styled_button(ui, "CONFIGURE", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+            if styled_button(ui, &configure_label, ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
                 self.state.open_configure();
             }
-            if styled_button(ui, "ABOUT", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+            if styled_button(ui, &about_label, ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
                 self.state.open_about();
             }
-            if styled_button(ui, "QUIT", ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
+            if styled_button(ui, &quit_label, ButtonStyle::Stone, vec2(224.0, 44.0), 14.5, None).clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
 
@@ -708,6 +792,70 @@ impl LauncherApp {
         });
     }
 
+    fn paint_main_locale_switcher(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let trigger_w = 168.0;
+        let trigger_h = 32.0;
+        let trigger_rect = Rect::from_min_size(
+            pos2(rect.right() - 34.0 - trigger_w, rect.top() + 28.0),
+            vec2(trigger_w, trigger_h),
+        );
+        let is_open = self.state.main_locale_open;
+        let current = self.state.committed.options.locale;
+        let mut toggled = false;
+        let anchor = ui
+            .scope_builder(
+                UiBuilder::new().id_salt("main_locale_switcher").max_rect(trigger_rect),
+                |ui| {
+                    let resp = locale_dropdown_trigger(ui, current, is_open, vec2(trigger_w, trigger_h));
+                    if resp.clicked() {
+                        self.state.main_locale_open = !is_open;
+                        toggled = true;
+                    }
+                    resp.rect
+                },
+            )
+            .inner;
+
+        if !self.state.main_locale_open {
+            return;
+        }
+
+        let item_h = 26.0;
+        let pad = 4.0;
+        let popup_pos = pos2(anchor.left(), anchor.bottom() + 4.0);
+        let area_resp = Area::new(ui.make_persistent_id("main_locale_dropdown"))
+            .order(Order::Foreground)
+            .fixed_pos(popup_pos)
+            .show(ui.ctx(), |ui| {
+                Frame::NONE
+                    .fill(DROPDOWN_BG)
+                    .stroke(Stroke::new(1.0, GOLD_BORDER))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::same(pad as i8))
+                    .show(ui, |ui| {
+                        let inner_w = trigger_w - pad * 2.0;
+                        ui.set_min_width(inner_w);
+                        ui.set_max_width(inner_w);
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        for locale in LocaleOption::ALL {
+                            if locale_dropdown_item(ui, locale, locale == current, vec2(inner_w, item_h)).clicked() {
+                                self.state.select_main_locale(locale);
+                            }
+                        }
+                    });
+            });
+
+        if !toggled
+            && self.state.main_locale_open
+            && ui.ctx().input(|i| i.pointer.any_pressed())
+            && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+            && !area_resp.response.rect.contains(pos)
+            && !anchor.contains(pos)
+        {
+            self.state.main_locale_open = false;
+        }
+    }
+
     fn paint_bottom_status_bar(&self, ui: &egui::Ui, rect: Rect) {
         let painter = ui.painter();
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);
@@ -718,7 +866,11 @@ impl LauncherApp {
         );
 
         let cy = bar.center().y;
-        let install_galley = painter.layout_no_wrap("INSTALL".to_owned(), FontId::proportional(10.5), GOLD_SUBTITLE);
+        let install_galley = painter.layout_no_wrap(
+            self.state.catalog.tr("INSTALL").to_owned(),
+            FontId::proportional(10.5),
+            GOLD_SUBTITLE,
+        );
         let install_x = bar.left() + 20.0;
         let path_x = install_x + install_galley.size().x + 10.0;
         painter.galley(
@@ -727,7 +879,7 @@ impl LauncherApp {
             GOLD_SUBTITLE,
         );
 
-        let path_text = display_install_path(&self.state.committed.paragon.game_dir, 54);
+        let path_text = display_install_path(&self.state.committed.paragon.game_dir, 54, &self.state.catalog);
         painter.text(
             pos2(path_x, cy),
             Align2::LEFT_CENTER,
@@ -737,7 +889,7 @@ impl LauncherApp {
         );
 
         let badge_color = status_color(&self.state.committed_status);
-        let summary = self.state.committed_status.summary();
+        let summary = self.state.committed_status.summary_in(&self.state.catalog);
         let badge_galley = painter.layout_no_wrap(summary, FontId::proportional(11.5), badge_color);
         let badge_x = bar.right() - 20.0 - badge_galley.size().x;
         painter.galley(
@@ -763,6 +915,11 @@ impl LauncherApp {
         );
 
         let inner = modal_rect.shrink2(vec2(24.0, 18.0));
+        let about_title = self.state.catalog.tr("ABOUT PARAGON").to_owned();
+        let credits_label = self.state.catalog.tr("CREDITS").to_owned();
+        let github_label = self.state.catalog.tr("GITHUB").to_owned();
+        let esc_close = self.state.catalog.tr("Press Esc to close").to_owned();
+        let close_label = self.state.catalog.tr("CLOSE").to_owned();
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
             // Header
             let header_h = 30.0;
@@ -771,7 +928,7 @@ impl LauncherApp {
             painter.text(
                 pos2(header_rect.left(), header_rect.top() + 2.0),
                 Align2::LEFT_TOP,
-                "ABOUT PARAGON",
+                &about_title,
                 FontId::proportional(18.0),
                 GOLD_TITLE,
             );
@@ -791,14 +948,14 @@ impl LauncherApp {
             );
 
             ui.add_space(16.0);
-            let label_w = 78.0;
+            let label_w = 88.0;
             let row_h = 24.0;
 
             let (credits_row, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
             ui.painter().text(
                 pos2(credits_row.left(), credits_row.center().y),
                 Align2::LEFT_CENTER,
-                "CREDITS",
+                &credits_label,
                 FontId::proportional(11.0),
                 GOLD_SUBTITLE,
             );
@@ -815,7 +972,7 @@ impl LauncherApp {
             ui.painter().text(
                 pos2(github_row.left(), github_row.center().y),
                 Align2::LEFT_CENTER,
-                "GITHUB",
+                &github_label,
                 FontId::proportional(11.0),
                 GOLD_SUBTITLE,
             );
@@ -864,7 +1021,7 @@ impl LauncherApp {
             ui.painter().text(
                 pos2(footer_rect.left(), footer_rect.center().y + 2.0),
                 Align2::LEFT_CENTER,
-                "Press Esc to close",
+                &esc_close,
                 FontId::proportional(11.5),
                 TEXT_MUTED,
             );
@@ -873,7 +1030,16 @@ impl LauncherApp {
                 vec2(108.0, 32.0),
             );
             ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
-                if styled_button(ui, "CLOSE", ButtonStyle::PrimaryGold, vec2(108.0, 32.0), 12.5, None).clicked() {
+                if styled_button(
+                    ui,
+                    &close_label,
+                    ButtonStyle::PrimaryGold,
+                    vec2(108.0, 32.0),
+                    12.5,
+                    None,
+                )
+                .clicked()
+                {
                     self.state.close_about();
                 }
             });
@@ -895,6 +1061,13 @@ impl LauncherApp {
         );
 
         let inner = modal_rect.shrink2(vec2(24.0, 18.0));
+        let configure_title = self.state.catalog.tr("CONFIGURE PARAGON").to_owned();
+        let saved_hint = self.state.catalog.tr("Saved to DragonAge.ini & paragon.ini").to_owned();
+        let display_audio_title = self.state.catalog.tr("DISPLAY & AUDIO").to_owned();
+        let paragon_options_title = self.state.catalog.tr("PARAGON OPTIONS").to_owned();
+        let esc_cancel = self.state.catalog.tr("Press Esc to cancel").to_owned();
+        let cancel_label = self.state.catalog.tr("CANCEL").to_owned();
+        let save_label = self.state.catalog.tr("SAVE").to_owned();
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
             // Header
             let header_h = 30.0;
@@ -903,14 +1076,14 @@ impl LauncherApp {
             painter.text(
                 pos2(header_rect.left(), header_rect.top() + 2.0),
                 Align2::LEFT_TOP,
-                "CONFIGURE PARAGON",
+                &configure_title,
                 FontId::proportional(18.0),
                 GOLD_TITLE,
             );
             painter.text(
                 pos2(header_rect.right(), header_rect.top() + 7.0),
                 Align2::RIGHT_TOP,
-                "Saved to DragonAge.ini & paragon.ini",
+                &saved_hint,
                 FontId::proportional(11.0),
                 TEXT_MUTED,
             );
@@ -940,7 +1113,7 @@ impl LauncherApp {
             self.paint_settings_column(
                 ui,
                 left_rect,
-                "DISPLAY & AUDIO",
+                &display_audio_title,
                 "DragonAge.ini",
                 &DISPLAY_AUDIO_ROWS,
                 &mut dropdown_anchor,
@@ -949,7 +1122,7 @@ impl LauncherApp {
             self.paint_settings_column(
                 ui,
                 right_rect,
-                "PARAGON OPTIONS",
+                &paragon_options_title,
                 "paragon.ini",
                 &PARAGON_OPTION_ROWS,
                 &mut dropdown_anchor,
@@ -967,7 +1140,7 @@ impl LauncherApp {
             );
 
             let (notice_text, notice_color) = self.state.modal_notice.as_ref().map_or_else(
-                || ("Press Esc to cancel".to_owned(), TEXT_MUTED),
+                || (esc_cancel.clone(), TEXT_MUTED),
                 |n| (n.text.clone(), n.kind.color()),
             );
             ui.painter().text(
@@ -985,10 +1158,10 @@ impl LauncherApp {
             ui.scope_builder(UiBuilder::new().max_rect(btns_rect), |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
-                    if styled_button(ui, "CANCEL", ButtonStyle::Stone, vec2(112.0, 36.0), 13.0, None).clicked() {
+                    if styled_button(ui, &cancel_label, ButtonStyle::Stone, vec2(112.0, 36.0), 13.0, None).clicked() {
                         self.state.cancel_configure();
                     }
-                    if styled_button(ui, "SAVE", ButtonStyle::PrimaryGold, vec2(124.0, 36.0), 13.0, None).clicked()
+                    if styled_button(ui, &save_label, ButtonStyle::PrimaryGold, vec2(124.0, 36.0), 13.0, None).clicked()
                         && let Err(err) = self.state.save_configure()
                     {
                         self.state.modal_notice = Some(Notice {
@@ -1021,13 +1194,13 @@ impl LauncherApp {
         painter.text(
             pos2(inner.left(), inner.top() + 6.0),
             Align2::LEFT_CENTER,
-            "GAME INSTALL PATH",
+            self.state.catalog.tr("GAME INSTALL PATH"),
             FontId::proportional(11.5),
             GOLD_SUBTITLE,
         );
 
         let status_col = status_color(&self.state.draft_status);
-        let summary = self.state.draft_status.summary();
+        let summary = self.state.draft_status.summary_in(&self.state.catalog);
         let summary_galley = painter.layout_no_wrap(summary, FontId::proportional(11.5), status_col);
         let badge_x = inner.right() - summary_galley.size().x;
         painter.galley(
@@ -1051,21 +1224,21 @@ impl LauncherApp {
         path_clip.text(
             pos2(path_rect.left() + 10.0, path_rect.center().y),
             Align2::LEFT_CENTER,
-            display_install_path(&self.state.draft.paragon.game_dir, 72),
+            display_install_path(&self.state.draft.paragon.game_dir, 72, &self.state.catalog),
             FontId::monospace(12.0),
             TEXT_PARCHMENT,
         );
 
         let browse_rect = Rect::from_min_size(pos2(inner.right() - browse_w, row_y), vec2(browse_w, 32.0));
         let browse_label = if self.state.picker.is_some() {
-            "Browsing..."
+            self.state.catalog.tr("Browsing...").to_owned()
         } else {
-            "Browse..."
+            self.state.catalog.tr("Browse...").to_owned()
         };
         ui.scope_builder(UiBuilder::new().max_rect(browse_rect), |ui| {
             if styled_button(
                 ui,
-                browse_label,
+                &browse_label,
                 ButtonStyle::Stone,
                 vec2(browse_w, 32.0),
                 12.0,
@@ -1119,11 +1292,14 @@ impl LauncherApp {
             Stroke::new(1.0, GOLD_RULE_SUBTLE),
         );
 
-        let row_step = 40.0;
+        let row_step = 35.0;
         let ctrl_w = 184.0;
-        let mut y = sep_y + 10.0;
-        for &(label, setting) in rows {
-            let row_rect = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 32.0));
+        let off_label = self.state.catalog.tr("Off").to_owned();
+        let on_label = self.state.catalog.tr("On").to_owned();
+        let mut y = sep_y + 8.0;
+        for &(label_key, setting) in rows {
+            let label = self.state.catalog.tr(label_key);
+            let row_rect = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 30.0));
             ui.painter().text(
                 pos2(row_rect.left(), row_rect.center().y),
                 Align2::LEFT_CENTER,
@@ -1140,7 +1316,11 @@ impl LauncherApp {
             ui.scope_builder(UiBuilder::new().id_salt(setting).max_rect(ctrl_rect), |ui| {
                 if let Some(kind) = dropdown_kind(setting) {
                     let is_open = self.state.open_dropdown == Some(kind);
-                    let resp = dropdown_trigger(ui, &value_text, is_open, vec2(ctrl_w, 26.0));
+                    let resp = if kind == DropdownKind::Language {
+                        locale_dropdown_trigger(ui, self.state.draft.options.locale, is_open, vec2(ctrl_w, 26.0))
+                    } else {
+                        dropdown_trigger(ui, &value_text, is_open, vec2(ctrl_w, 26.0))
+                    };
                     if resp.clicked() {
                         self.state.open_dropdown = if is_open { None } else { Some(kind) };
                         *dropdown_toggled = true;
@@ -1149,7 +1329,7 @@ impl LauncherApp {
                         *dropdown_anchor = Some((kind, resp.rect));
                     }
                 } else if let Some(current) = self.state.setting_bool(setting) {
-                    if let Some(next) = segmented_toggle(ui, current, vec2(ctrl_w, 26.0)) {
+                    if let Some(next) = segmented_toggle(ui, current, &off_label, &on_label, vec2(ctrl_w, 26.0)) {
                         self.state.set_setting_bool(setting, next);
                     }
                 } else {
@@ -1181,9 +1361,10 @@ impl LauncherApp {
     ) {
         let item_h = 26.0;
         let pad = 4.0;
-        let max_list_h = 216.0;
+        let max_list_h = 240.0;
 
         let item_count = match kind {
+            DropdownKind::Language => LocaleOption::ALL.len(),
             DropdownKind::Resolution => self.state.resolutions.len(),
             DropdownKind::DisplayMode => DisplayModeOption::ALL.len(),
             DropdownKind::Bloom => BloomOption::ALL.len(),
@@ -1218,6 +1399,22 @@ impl LauncherApp {
                             .max_height(max_list_h)
                             .auto_shrink([false, true])
                             .show(ui, |ui| match kind {
+                                DropdownKind::Language => {
+                                    let current = self.state.draft.options.locale;
+                                    let mut chosen = None;
+                                    for locale in LocaleOption::ALL {
+                                        if locale_dropdown_item(ui, locale, locale == current, vec2(inner_w, item_h))
+                                            .clicked()
+                                        {
+                                            chosen = Some(locale);
+                                        }
+                                    }
+                                    if let Some(locale) = chosen {
+                                        self.state.draft.options.locale = locale;
+                                        self.state.set_active_catalog(locale);
+                                        self.state.open_dropdown = None;
+                                    }
+                                }
                                 DropdownKind::Resolution => {
                                     let current = self.state.draft.options.resolution;
                                     let mut chosen = None;
@@ -1236,9 +1433,8 @@ impl LauncherApp {
                                 DropdownKind::DisplayMode => {
                                     let current = self.state.draft.options.display_mode;
                                     for mode in DisplayModeOption::ALL {
-                                        if dropdown_item(ui, mode.label(), mode == current, vec2(inner_w, item_h))
-                                            .clicked()
-                                        {
+                                        let label = self.state.catalog.tr(mode.label()).to_owned();
+                                        if dropdown_item(ui, &label, mode == current, vec2(inner_w, item_h)).clicked() {
                                             self.state.draft.options.display_mode = mode;
                                             self.state.open_dropdown = None;
                                         }
@@ -1247,8 +1443,8 @@ impl LauncherApp {
                                 DropdownKind::Bloom => {
                                     let current = self.state.draft.paragon.bloom;
                                     for bloom in BloomOption::ALL {
-                                        if dropdown_item(ui, bloom.label(), bloom == current, vec2(inner_w, item_h))
-                                            .clicked()
+                                        let label = self.state.catalog.tr(bloom.label()).to_owned();
+                                        if dropdown_item(ui, &label, bloom == current, vec2(inner_w, item_h)).clicked()
                                         {
                                             self.state.draft.paragon.bloom = bloom;
                                             self.state.open_dropdown = None;
@@ -1273,6 +1469,7 @@ impl LauncherApp {
 
 const fn dropdown_kind(setting: SettingId) -> Option<DropdownKind> {
     match setting {
+        SettingId::Language => Some(DropdownKind::Language),
         SettingId::Resolution => Some(DropdownKind::Resolution),
         SettingId::DisplayMode => Some(DropdownKind::DisplayMode),
         SettingId::Bloom => Some(DropdownKind::Bloom),
@@ -1444,7 +1641,179 @@ fn paint_chevron(painter: &egui::Painter, center: egui::Pos2, point_up: bool, co
     painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
-fn segmented_toggle(ui: &mut egui::Ui, value: bool, size: Vec2) -> Option<bool> {
+fn locale_dropdown_trigger(ui: &mut egui::Ui, locale: LocaleOption, is_open: bool, size: Vec2) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    let pressed = response.is_pointer_button_down_on();
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let bg = if pressed {
+        STEPPER_BG_PRESS
+    } else if hovered || is_open {
+        STEPPER_BG_HOVER
+    } else {
+        STEPPER_BG
+    };
+    let border = if hovered || is_open || pressed {
+        GOLD_BORDER_HOVER
+    } else {
+        STEPPER_BORDER
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(3),
+        bg,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    let flag_rect = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(18.0, 12.0));
+    paint_locale_flag(painter, flag_rect, locale);
+    let text_clip = painter.with_clip_rect(Rect::from_min_max(
+        pos2(flag_rect.right() + 6.0, rect.top()),
+        pos2(rect.right() - 22.0, rect.bottom()),
+    ));
+    text_clip.text(
+        pos2(flag_rect.right() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        locale.native_name(),
+        FontId::proportional(12.0),
+        if is_open { GOLD_TITLE } else { TEXT_PARCHMENT },
+    );
+    paint_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), is_open, GOLD_TITLE);
+    response
+}
+
+fn locale_dropdown_item(ui: &mut egui::Ui, locale: LocaleOption, selected: bool, size: Vec2) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let bg = if hovered {
+        DROPDOWN_ITEM_HOVER
+    } else if selected {
+        DROPDOWN_ITEM_SELECTED
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(2), bg);
+    }
+    let flag_rect = Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(18.0, 12.0));
+    paint_locale_flag(painter, flag_rect, locale);
+    painter.text(
+        pos2(flag_rect.right() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        locale.native_name(),
+        FontId::proportional(12.0),
+        if selected { GOLD_TITLE } else { TEXT_PARCHMENT },
+    );
+    response
+}
+
+/// Paints a crisp miniature color flag for `locale` inside `rect` (egui's default monochrome glyph atlas cannot
+/// render regional-indicator color flag ligatures, so vector flags guarantee clear recognition on every OS).
+fn paint_locale_flag(painter: &egui::Painter, rect: Rect, locale: LocaleOption) {
+    let w = rect.width();
+    let h = rect.height();
+    let l = rect.left();
+    let t = rect.top();
+    let r = rect.right();
+    let b = rect.bottom();
+
+    let hband = |idx: usize, count: usize, color: Color32| {
+        let y0 = t + h * (idx as f32 / count as f32);
+        let y1 = t + h * ((idx + 1) as f32 / count as f32);
+        painter.rect_filled(Rect::from_min_max(pos2(l, y0), pos2(r, y1)), 0.0, color);
+    };
+    let vband = |idx: usize, count: usize, color: Color32| {
+        let x0 = l + w * (idx as f32 / count as f32);
+        let x1 = l + w * ((idx + 1) as f32 / count as f32);
+        painter.rect_filled(Rect::from_min_max(pos2(x0, t), pos2(x1, b)), 0.0, color);
+    };
+
+    match locale {
+        LocaleOption::EnUs => {
+            let red = Color32::from_rgb(178, 34, 52);
+            let white = Color32::from_rgb(245, 245, 245);
+            let navy = Color32::from_rgb(60, 59, 110);
+            for i in 0..7 {
+                hband(i, 7, if i % 2 == 0 { red } else { white });
+            }
+            let canton = Rect::from_min_max(pos2(l, t), pos2(l + w * 0.44, t + h * (4.0 / 7.0)));
+            painter.rect_filled(canton, 0.0, navy);
+            for row in 0..2 {
+                for col in 0..3 {
+                    let sx = canton.left() + canton.width() * ((col as f32 + 0.5) / 3.0);
+                    let sy = canton.top() + canton.height() * ((row as f32 + 0.5) / 2.0);
+                    painter.circle_filled(pos2(sx, sy), 0.75, white);
+                }
+            }
+        }
+        LocaleOption::FrFr => {
+            vband(0, 3, Color32::from_rgb(0, 85, 164));
+            vband(1, 3, Color32::from_rgb(245, 245, 245));
+            vband(2, 3, Color32::from_rgb(239, 65, 53));
+        }
+        LocaleOption::DeDe => {
+            hband(0, 3, Color32::from_rgb(18, 18, 18));
+            hband(1, 3, Color32::from_rgb(221, 0, 0));
+            hband(2, 3, Color32::from_rgb(255, 206, 0));
+        }
+        LocaleOption::ItIt => {
+            vband(0, 3, Color32::from_rgb(0, 146, 70));
+            vband(1, 3, Color32::from_rgb(245, 245, 245));
+            vband(2, 3, Color32::from_rgb(206, 43, 55));
+        }
+        LocaleOption::EsEs => {
+            let red = Color32::from_rgb(170, 21, 27);
+            let gold = Color32::from_rgb(241, 191, 0);
+            painter.rect_filled(Rect::from_min_max(pos2(l, t), pos2(r, t + h * 0.25)), 0.0, red);
+            painter.rect_filled(
+                Rect::from_min_max(pos2(l, t + h * 0.25), pos2(r, t + h * 0.75)),
+                0.0,
+                gold,
+            );
+            painter.rect_filled(Rect::from_min_max(pos2(l, t + h * 0.75), pos2(r, b)), 0.0, red);
+            let crest = Rect::from_center_size(pos2(l + w * 0.30, rect.center().y), vec2(2.6, 3.6));
+            painter.rect_filled(crest, 0.5, Color32::from_rgb(160, 32, 32));
+        }
+        LocaleOption::CsCz => {
+            hband(0, 2, Color32::from_rgb(245, 245, 245));
+            hband(1, 2, Color32::from_rgb(215, 20, 26));
+            painter.add(Shape::convex_polygon(
+                vec![pos2(l, t), pos2(l + w * 0.48, rect.center().y), pos2(l, b)],
+                Color32::from_rgb(17, 69, 126),
+                Stroke::NONE,
+            ));
+        }
+        LocaleOption::HuHu => {
+            hband(0, 3, Color32::from_rgb(206, 41, 57));
+            hband(1, 3, Color32::from_rgb(245, 245, 245));
+            hband(2, 3, Color32::from_rgb(71, 112, 80));
+        }
+        LocaleOption::PlPl => {
+            hband(0, 2, Color32::from_rgb(245, 245, 245));
+            hband(1, 2, Color32::from_rgb(220, 20, 60));
+        }
+        LocaleOption::RuRu => {
+            hband(0, 3, Color32::from_rgb(245, 245, 245));
+            hband(1, 3, Color32::from_rgb(0, 57, 166));
+            hband(2, 3, Color32::from_rgb(213, 43, 30));
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(0.75, rgba(255, 255, 255, 72)),
+        StrokeKind::Inside,
+    );
+}
+
+fn segmented_toggle(ui: &mut egui::Ui, value: bool, off_label: &str, on_label: &str, size: Vec2) -> Option<bool> {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let half_w = (rect.width() - 4.0) * 0.5;
     let off_rect = Rect::from_min_size(rect.min, vec2(half_w, rect.height()));
@@ -1454,7 +1823,7 @@ fn segmented_toggle(ui: &mut egui::Ui, value: bool, size: Vec2) -> Option<bool> 
     );
 
     let mut result = None;
-    for (seg_rect, label, target_val) in [(off_rect, "Off", false), (on_rect, "On", true)] {
+    for (seg_rect, label, target_val) in [(off_rect, off_label, false), (on_rect, on_label, true)] {
         let resp = ui.interact(seg_rect, ui.scope_id().with(target_val), Sense::click());
         let active = value == target_val;
         let hovered = resp.hovered();
@@ -1576,9 +1945,9 @@ fn status_color(status: &InstallStatus) -> Color32 {
     if status.is_valid() { BADGE_VALID } else { BADGE_WARN }
 }
 
-fn display_install_path(path: &Path, max_chars: usize) -> String {
+fn display_install_path(path: &Path, max_chars: usize, catalog: &Catalog) -> String {
     if path.as_os_str().is_empty() {
-        return "Not configured".to_owned();
+        return catalog.tr("Not configured").to_owned();
     }
     let text = path.to_string_lossy();
     let count = text.chars().count();
@@ -1597,6 +1966,7 @@ mod tests {
     use super::*;
 
     fn test_state(paths: Option<ConfigPaths>, initial: LauncherConfig, status: InstallStatus) -> LauncherState {
+        let catalog = Catalog::load_with_dir(initial.options.locale, None);
         LauncherState {
             paths,
             committed: initial.clone(),
@@ -1604,9 +1974,11 @@ mod tests {
             draft: initial,
             draft_status: status,
             draft_game_dir_edited: false,
+            catalog,
             resolutions: build_resolution_list(Some((1024, 768))),
             configure_open: false,
             about_open: false,
+            main_locale_open: false,
             open_dropdown: None,
             main_notice: None,
             modal_notice: None,
@@ -1641,24 +2013,25 @@ mod tests {
     }
 
     #[test]
-    fn settings_columns_cover_all_fourteen_settings_uniquely() {
+    fn settings_columns_cover_all_fifteen_settings_uniquely() {
         let all: Vec<SettingId> = DISPLAY_AUDIO_ROWS
             .iter()
             .chain(PARAGON_OPTION_ROWS.iter())
             .map(|&(_, id)| id)
             .collect();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 15);
         let unique: HashSet<SettingId> = all.into_iter().collect();
-        assert_eq!(unique.len(), 14);
+        assert_eq!(unique.len(), 15);
     }
 
     #[test]
-    fn headless_egui_renders_main_and_configure_views_without_panicking() {
+    fn headless_egui_renders_main_and_configure_views_across_all_locales() {
         let ctx = egui::Context::default();
         let mut app = LauncherApp {
             state: test_state(None, LauncherConfig::default(), InstallStatus::Unset),
             pending_launch: PendingLaunch::default(),
             background: None,
+            applied_title_locale: None,
         };
         let mut raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -1668,9 +2041,14 @@ mod tests {
             ..Default::default()
         };
 
-        let mut main_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
-        assert!(!main_out.shapes.is_empty());
-        main_out.textures_delta.clear();
+        for locale in LocaleOption::ALL {
+            app.state.select_main_locale(locale);
+            app.state.main_locale_open = true;
+            let mut main_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
+            assert!(!main_out.shapes.is_empty(), "{locale:?} main view");
+            main_out.textures_delta.clear();
+            app.state.main_locale_open = false;
+        }
 
         app.state.open_about();
         assert!(app.state.about_open);
@@ -1691,12 +2069,58 @@ mod tests {
         modal_out.textures_delta.clear();
 
         // Also render with each dropdown open so popup areas & scroll layouts are exercised.
-        for kind in [DropdownKind::Resolution, DropdownKind::DisplayMode, DropdownKind::Bloom] {
+        for kind in [
+            DropdownKind::Language,
+            DropdownKind::Resolution,
+            DropdownKind::DisplayMode,
+            DropdownKind::Bloom,
+        ] {
             app.state.open_dropdown = Some(kind);
             let mut drop_out = ctx.run_ui(raw.clone(), |ui| app.render(ui));
             assert!(!drop_out.shapes.is_empty());
             drop_out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn locale_selection_updates_catalog_and_persists_game_options_locale() {
+        let dir = std::env::temp_dir().join(format!("paragon-launcher-locale-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = ConfigPaths::resolve(Some(&dir.join("DragonAge.ini"))).unwrap();
+
+        let mut state = test_state(Some(paths.clone()), LauncherConfig::default(), InstallStatus::Unset);
+        assert_eq!(state.catalog.tr("PLAY"), "PLAY");
+
+        // Main screen locale selection switches launcher UI to Russian and persists `[GameOptions] Locale=ru-ru`.
+        state.select_main_locale(LocaleOption::RuRu);
+        assert_eq!(state.committed.options.locale, LocaleOption::RuRu);
+        assert_eq!(state.catalog.tr("PLAY"), "ИГРАТЬ");
+        let saved = std::fs::read_to_string(&paths.options_ini).unwrap();
+        assert!(saved.contains("[GameOptions]"));
+        assert!(saved.contains("Locale=ru-ru"));
+        assert!(!paths.paragon_ini.exists());
+
+        // Previewing another locale in Configure and clicking Cancel reverts both draft and catalog.
+        state.open_configure();
+        state.draft.options.locale = LocaleOption::PlPl;
+        state.set_active_catalog(LocaleOption::PlPl);
+        assert_eq!(state.catalog.tr("PLAY"), "GRAJ");
+        state.cancel_configure();
+        assert_eq!(state.committed.options.locale, LocaleOption::RuRu);
+        assert_eq!(state.catalog.tr("PLAY"), "ИГРАТЬ");
+
+        // Changing locale in Configure and saving persists the new locale.
+        state.open_configure();
+        state.draft.options.locale = LocaleOption::CsCz;
+        state.set_active_catalog(LocaleOption::CsCz);
+        state.save_configure().expect("save locale");
+        assert_eq!(state.committed.options.locale, LocaleOption::CsCz);
+        assert_eq!(state.catalog.tr("PLAY"), "HRÁT");
+        let saved = std::fs::read_to_string(&paths.options_ini).unwrap();
+        assert!(saved.contains("Locale=cs-cz"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

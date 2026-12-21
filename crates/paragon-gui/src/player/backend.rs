@@ -47,6 +47,8 @@ pub(super) struct Shared {
     /// `GuiFSCommand::AdvanceFrame` 0x0051CCC0; `GuiMovie::Step` 0x0051ADA0 sets it to 0 after its advance, 0x0051AE48).
     /// The one count: the host's `AdvanceFrame` fscommand does nothing.
     pub(super) advance_frame_count: Cell<i32>,
+    /// Active UI locale reported to ActionScript (`System.capabilities.language`), defaulting to `en-US`.
+    pub(super) language: RefCell<Option<LanguageIdentifier>>,
 }
 
 impl Default for Shared {
@@ -65,6 +67,7 @@ impl Default for Shared {
             mouse_cursor: Cell::new(None),
             sticky: RefCell::default(),
             advance_frame_count: Cell::new(0),
+            language: RefCell::new(None),
         }
     }
 }
@@ -206,7 +209,11 @@ impl UiBackend for Ui {
     }
 
     fn language(&self) -> LanguageIdentifier {
-        self.inner.language()
+        self.shared
+            .language
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| self.inner.language())
     }
 
     fn display_unsupported_video(&self, url: Url) {

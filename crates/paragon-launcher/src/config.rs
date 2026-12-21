@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::i18n::LocaleOption;
 use crate::ini::{IniDocument, unquote_profile_value};
 
 /// Standard desktop resolutions matching the game's built-in `ScreenResList` (`options/video.rs`).
@@ -462,9 +463,10 @@ fn can_step_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> b
     next != idx
 }
 
-/// Display and audio settings backed by `options.ini` (`[VideoOptions]` and `[AudioOptions]`).
+/// Display, audio, and language settings backed by `DragonAge.ini` (`[GameOptions]`, `[VideoOptions]`, `[AudioOptions]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionsConfig {
+    pub locale: LocaleOption,
     pub resolution: (u32, u32),
     pub display_mode: DisplayModeOption,
     pub vsync: bool,
@@ -477,6 +479,7 @@ pub struct OptionsConfig {
 impl Default for OptionsConfig {
     fn default() -> Self {
         Self {
+            locale: LocaleOption::EnUs,
             resolution: (1024, 768),
             display_mode: DisplayModeOption::FullScreen,
             vsync: false,
@@ -540,6 +543,11 @@ impl LauncherConfig {
                 .filter(|s| !s.is_empty())
         };
 
+        if let Some(raw) = read_opt("GameOptions", "Locale")
+            && let Some(locale) = LocaleOption::from_ini(&raw)
+        {
+            config.options.locale = locale;
+        }
         let width = read_opt("VideoOptions", "ResolutionWidth")
             .and_then(|s| s.parse::<u32>().ok())
             .filter(|&w| w >= 200);
@@ -638,6 +646,15 @@ impl LauncherConfig {
         let paragon_ini = paths.and_then(|p| std::fs::read_to_string(&p.paragon_ini).ok());
 
         let mut config = Self::load_from_texts(game_ini.as_deref(), options_ini.as_deref(), paragon_ini.as_deref());
+        let has_ini_locale = [&options_ini, &game_ini].into_iter().flatten().any(|text| {
+            IniDocument::parse(text)
+                .get("GameOptions", "Locale")
+                .map(|raw| unquote_profile_value(raw).trim().to_owned())
+                .is_some_and(|v| LocaleOption::from_ini(&v).is_some())
+        });
+        if !has_ini_locale && let Some(installed_locale) = LocaleOption::from_installed_registry() {
+            config.options.locale = installed_locale;
+        }
         if let Some(override_dir) = env_game.filter(|p| !p.as_os_str().is_empty()) {
             config.paragon.game_dir = override_dir.to_path_buf();
         } else if config.paragon.game_dir.as_os_str().is_empty()
@@ -651,6 +668,7 @@ impl LauncherConfig {
     /// Produces updated `options.ini` content while preserving all unrelated sections, keys, and comments.
     pub fn apply_to_options_ini(&self, existing: Option<&str>) -> String {
         let mut doc = existing.map_or_default(IniDocument::parse);
+        doc.set("GameOptions", "Locale", self.options.locale.ini_value(), false);
         let (width, height) = self.options.resolution;
         doc.set("VideoOptions", "ResolutionWidth", &width.to_string(), false);
         doc.set("VideoOptions", "ResolutionHeight", &height.to_string(), false);
@@ -726,6 +744,9 @@ impl LauncherConfig {
             return None;
         }
         let mut doc = existing.map_or_default(IniDocument::parse);
+        if self.options.locale != baseline.locale {
+            doc.set("GameOptions", "Locale", self.options.locale.ini_value(), false);
+        }
         if self.options.resolution != baseline.resolution {
             let (width, height) = self.options.resolution;
             doc.set("VideoOptions", "ResolutionWidth", &width.to_string(), false);
@@ -962,6 +983,7 @@ KeepMe=yes
 ";
         let config = LauncherConfig {
             options: OptionsConfig {
+                locale: LocaleOption::RuRu,
                 resolution: (2560, 1440),
                 display_mode: DisplayModeOption::Windowed,
                 vsync: true,
@@ -975,7 +997,7 @@ KeepMe=yes
 
         let rendered = config.apply_to_options_ini(Some(existing));
         assert!(rendered.contains("# Existing player overrides\n"));
-        assert!(rendered.contains("[GameOptions]\nDifficultyLevel=2\nShowGore=1\n"));
+        assert!(rendered.contains("[GameOptions]\nDifficultyLevel=2\nShowGore=1\nLocale=ru-ru\n"));
         assert!(rendered.contains("Gamma=0.65\n"));
         assert!(rendered.contains("EnableShadows=1\n"));
         assert!(rendered.contains("MusicVolume=8\n"));
@@ -1152,6 +1174,7 @@ AntialiasingLevel=4
 
         let config = LauncherConfig {
             options: OptionsConfig {
+                locale: LocaleOption::PlPl,
                 resolution: (1920, 1200),
                 display_mode: DisplayModeOption::Windowed,
                 vsync: true,
@@ -1175,7 +1198,7 @@ AntialiasingLevel=4
 
         let saved_options = std::fs::read_to_string(&paths.options_ini).unwrap();
         let saved_paragon = std::fs::read_to_string(&paths.paragon_ini).unwrap();
-        assert!(saved_options.contains("[GameOptions]\nDifficultyLevel=3\n"));
+        assert!(saved_options.contains("[GameOptions]\nDifficultyLevel=3\nLocale=pl-pl\n"));
         assert!(saved_paragon.contains("[UI]\nui_scale = Compact (85%)\n"));
 
         let reloaded = LauncherConfig::load_from_texts(None, Some(&saved_options), Some(&saved_paragon));

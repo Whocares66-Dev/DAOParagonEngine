@@ -3,6 +3,8 @@
 
 pub mod bridge;
 pub mod content_movie;
+#[cfg(feature = "ruffle")]
+pub mod fonts;
 pub mod gfx;
 pub mod ime;
 #[cfg(feature = "ruffle")]

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::i18n::Catalog;
+
 /// Details discovered inside a valid Dragon Age: Origins install directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallDetails {
@@ -32,46 +34,60 @@ impl InstallStatus {
         matches!(self, Self::Valid(_))
     }
 
-    /// Human-readable status badge text for the launcher footer and Configure panel.
+    /// Human-readable status badge text in English.
     pub fn summary(&self) -> String {
+        self.summary_in(&Catalog::english())
+    }
+
+    /// Human-readable status badge text localized via `catalog`.
+    pub fn summary_in(&self, catalog: &Catalog) -> String {
         match self {
-            Self::Unset => "Select your Dragon Age: Origins install folder in Configure".to_owned(),
-            Self::MissingDir => {
-                "Install folder not found — select your Dragon Age: Origins folder in Configure".to_owned()
-            }
-            Self::InvalidDir => "Missing packages/core — select a valid Dragon Age: Origins install folder".to_owned(),
-            Self::Valid(details) => format_valid_summary(details),
+            Self::Unset => catalog
+                .tr("Select your Dragon Age: Origins install folder in Configure")
+                .to_owned(),
+            Self::MissingDir => catalog
+                .tr("Install folder not found — select your Dragon Age: Origins folder in Configure")
+                .to_owned(),
+            Self::InvalidDir => catalog
+                .tr("Missing packages/core — select a valid Dragon Age: Origins install folder")
+                .to_owned(),
+            Self::Valid(details) => format_valid_summary(details, catalog),
         }
     }
 }
 
-fn format_valid_summary(details: &InstallDetails) -> String {
-    let prefix = "Install Ready";
+fn format_valid_summary(details: &InstallDetails, catalog: &Catalog) -> String {
+    let addin_text = |count: usize| -> String {
+        let num = count.to_string();
+        if count == 1 {
+            catalog.trf("{0} add-in", &[&num])
+        } else {
+            catalog.trf("{0} add-ins", &[&num])
+        }
+    };
+    if details.has_awakening && details.other_addins > 0 {
+        let addins = addin_text(details.other_addins);
+        return if details.has_exe {
+            catalog.trf("Install Ready (Awakening + {0})", &[&addins])
+        } else {
+            catalog.trf("Install Ready (Awakening + {0}, no DAOrigins.exe)", &[&addins])
+        };
+    }
     let mut parts: Vec<String> = Vec::new();
     if details.has_awakening {
-        parts.push("Awakening".to_owned());
+        parts.push(catalog.tr("Awakening").to_owned());
     }
     if details.other_addins > 0 {
-        let noun = if details.other_addins == 1 { "add-in" } else { "add-ins" };
-        parts.push(format!("{} {noun}", details.other_addins));
+        parts.push(addin_text(details.other_addins));
     }
     if !details.has_exe {
-        parts.push("no DAOrigins.exe".to_owned());
+        parts.push(catalog.tr("no DAOrigins.exe").to_owned());
     }
     if parts.is_empty() {
-        prefix.to_owned()
-    } else if details.has_awakening && details.other_addins > 0 {
-        let noun = if details.other_addins == 1 { "add-in" } else { "add-ins" };
-        if details.has_exe {
-            format!("{prefix} (Awakening + {} {noun})", details.other_addins)
-        } else {
-            format!(
-                "{prefix} (Awakening + {} {noun}, no DAOrigins.exe)",
-                details.other_addins
-            )
-        }
+        catalog.tr("Install Ready").to_owned()
     } else {
-        format!("{prefix} ({})", parts.join(", "))
+        let joined = parts.join(", ");
+        catalog.trf("Install Ready ({0})", &[&joined])
     }
 }
 
@@ -162,6 +178,11 @@ fn resolve_paragon_binary_with_fallback(current_exe: Option<&Path>, installed_ap
 
 /// Resolves and verifies that the `paragon` executable can be located before closing the launcher window.
 pub fn prepare_launch(game_dir: &Path) -> Result<LaunchPlan, String> {
+    prepare_launch_in(game_dir, &Catalog::english())
+}
+
+/// Like [`prepare_launch`], localizing error text via `catalog`.
+pub fn prepare_launch_in(game_dir: &Path, catalog: &Catalog) -> Result<LaunchPlan, String> {
     let current_exe = std::env::current_exe().ok();
     let binary = resolve_paragon_binary(current_exe.as_deref());
     let found = if binary.components().count() > 1 {
@@ -171,10 +192,8 @@ pub fn prepare_launch(game_dir: &Path) -> Result<LaunchPlan, String> {
             .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(&binary).is_file()))
     };
     if !found {
-        return Err(format!(
-            "Could not find {} next to the launcher or on PATH",
-            binary.display()
-        ));
+        let display = binary.display().to_string();
+        return Err(catalog.trf("Could not find {0} next to the launcher or on PATH", &[&display]));
     }
     Ok(LaunchPlan {
         binary,

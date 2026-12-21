@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod folder_picker;
+pub mod i18n;
 pub mod ini;
 pub mod install;
 pub mod ui;

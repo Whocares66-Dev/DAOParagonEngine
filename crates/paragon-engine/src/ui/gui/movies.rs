@@ -54,6 +54,9 @@ struct MovieCacheState {
     mod_swf: HashMap<(String, u64, usize, bool), Arc<OnceLock<Arc<[u8]>>>>,
     atlases: Option<Atlases>,
     fonts: Option<Option<(Arc<[u8]>, Arc<[u8]>)>>,
+    /// Cached localized Scaleform font library (`fonts_<locale>.gfx` -> fallback `fonts_en-us.gfx`) converted to SWF
+    /// with `$TitleFont` / `$BodyFont` `ExportAssets`, keyed by active locale and invalidated on overlay reload.
+    font_lib: Option<(String, Option<Arc<[u8]>>)>,
 }
 
 #[derive(Default)]
@@ -71,6 +74,7 @@ impl MovieCache {
             state.mod_swf.clear();
             state.atlases = None;
             state.fonts = None;
+            state.font_lib = None;
         }
     }
 
@@ -106,6 +110,40 @@ impl MovieCache {
         let mut state = self.0.state.lock().unwrap();
         if state.overlay_generation == Some(generation) {
             state.fonts = Some(loaded.clone());
+        }
+        loaded
+    }
+
+    /// Reads, converts, and caches the active locale's Scaleform font library (`fonts_<locale>.gfx`, falling back to
+    /// `fonts_en-us.gfx`, matching `ScaleformManager::Initialize` 0x00515FE0) with `$TitleFont` and `$BodyFont`
+    /// `ExportAssets` synthesized so it can back both `gfxfontlib.swf` imports and Ruffle's `Library::global_fonts`.
+    pub(super) fn font_library(&self, index: &Arc<paragon_assets::Index>) -> Option<Arc<[u8]>> {
+        let locale = index.language().to_ascii_lowercase();
+        let generation = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_overlay(index, &mut state);
+            if let Some((cached_locale, cached)) = &state.font_lib
+                && *cached_locale == locale
+            {
+                return cached.clone();
+            }
+            index.overlay_generation()
+        };
+        let candidates = [format!("fonts_{locale}.gfx"), "fonts_en-us.gfx".to_owned()];
+        let loaded: Option<Arc<[u8]>> = candidates.iter().find_map(|candidate| {
+            let resolved = Self::resolve_movie_file(index, candidate);
+            let bytes = index.read(&resolved).ok()?;
+            let (swf, _) = gfx::to_swf(&bytes, &mut |_| None).ok()?;
+            let exported = paragon_gui::fonts::with_font_lib_exports(&swf)?;
+            info!(
+                "gui: loaded localized font library {resolved} ({} bytes)",
+                exported.len()
+            );
+            Some(Arc::from(exported))
+        });
+        let mut state = self.0.state.lock().unwrap();
+        if state.overlay_generation == Some(generation) {
+            state.font_lib = Some((locale, loaded.clone()));
         }
         loaded
     }
@@ -179,6 +217,12 @@ impl MovieCache {
         {
             let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
             return Ok(Arc::from(swf));
+        }
+        let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
+        if stem.eq_ignore_ascii_case("gfxfontlib")
+            && let Some(font_lib) = self.font_library(index)
+        {
+            return Ok(font_lib);
         }
         let patch_generation = scaleform.map_or(0, paragon_plugin::gui::ModScaleform::patch_generation);
         let cell = {
@@ -1580,6 +1624,60 @@ mod tests {
         assert_eq!(&*t2, b"FONT_TEXT_V2");
         assert_eq!(&*h2, b"FONT_TITLE_V2");
         assert!(!Arc::ptr_eq(&t1, &t2));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn movie_cache_serves_localized_font_library_for_gfxfontlib_with_exports() {
+        // Minimal valid GFX v8 carrying two empty-glyph DefineFont3 tags ("Nogard" id=1, "Dragon Text" id=3).
+        fn push_tag(out: &mut Vec<u8>, code: u16, payload: &[u8]) {
+            if payload.len() < 63 {
+                out.extend_from_slice(&((code << 6) | payload.len() as u16).to_le_bytes());
+            } else {
+                out.extend_from_slice(&((code << 6) | 63).to_le_bytes());
+                out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            }
+            out.extend_from_slice(payload);
+        }
+        fn define_font3_empty(id: u16, name: &str) -> Vec<u8> {
+            let mut p = Vec::new();
+            p.extend_from_slice(&id.to_le_bytes());
+            p.push(0x04); // HAS_WIDE_CODES, no layout, 0 glyphs
+            p.push(1); // Latin
+            p.push(name.len() as u8);
+            p.extend_from_slice(name.as_bytes());
+            p.extend_from_slice(&0u16.to_le_bytes()); // num_glyphs = 0
+            p
+        }
+
+        let mut body = vec![0u8, 0, 30, 1, 0]; // empty RECT, 30 fps, 1 frame
+        push_tag(&mut body, 75, &define_font3_empty(1, "Nogard\0"));
+        push_tag(&mut body, 75, &define_font3_empty(3, "Dragon Text\0"));
+        push_tag(&mut body, 1, &[]); // ShowFrame
+        push_tag(&mut body, 0, &[]); // End
+        let mut fonts_gfx = Vec::with_capacity(body.len() + 8);
+        fonts_gfx.extend_from_slice(b"GFX\x08");
+        fonts_gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        fonts_gfx.extend_from_slice(&body);
+
+        let root = std::env::temp_dir().join(format!("paragon_movie_cache_fontlib_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let overrides = root.join("mod_override");
+        std::fs::create_dir_all(&overrides).unwrap();
+        std::fs::write(overrides.join("fonts_en-us.gfx"), &fonts_gfx).unwrap();
+
+        let index = Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+        index.add_override_folder("fonts", &overrides);
+
+        let cache = MovieCache::default();
+        let lib = cache.font_library(&index).expect("localized font_library");
+        let via_gfxfontlib = cache
+            .converted_patched(&index, "gfxfontlib.swf", None, false)
+            .expect("gfxfontlib.swf resolves via localized font library");
+        assert!(Arc::ptr_eq(&lib, &via_gfxfontlib));
+        assert!(lib.windows(b"$TitleFont".len()).any(|w| w == b"$TitleFont"));
+        assert!(lib.windows(b"$BodyFont".len()).any(|w| w == b"$BodyFont"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

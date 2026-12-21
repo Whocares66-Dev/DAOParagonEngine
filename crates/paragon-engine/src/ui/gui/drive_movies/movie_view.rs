@@ -209,7 +209,14 @@ impl CreateView<'_> {
             if movie.name == "minimap" {
                 gui.set_keep_own_blends(true);
             }
-            // The game's two fonts, as its GFxFontMap names them (cached once per overlay generation).
+            gui.set_language(index.language());
+            // Localized embedded vector fonts (`fonts_<locale>.gfx` -> fallback `fonts_en-us.gfx`) registered in
+            // Ruffle's `global_fonts` so both `gfxfontlib.swf` imports and inline ASCII-only `DefineFont3` subsets
+            // resolve full Cyrillic and Latin-Extended glyphs (issue #622).
+            if let Some(font_lib) = cache.font_library(&index) {
+                gui.register_global_font_library(&font_lib);
+            }
+            // The game's two TTF device fonts, as its GFxFontMap names them (cached once per overlay generation).
             if let Some((text, title)) = cache.fonts(&index) {
                 gui.register_font_shared(&["$BodyFont", "Dragon Text"], text);
                 gui.register_font_shared(&["$TitleFont", "Nogard"], title);
