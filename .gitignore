@@ -1,5 +1,6 @@
 /target/
 /build/
+/dist/
 /scratch/
 vcpkg_installed/
 /.claude/settings.local.json

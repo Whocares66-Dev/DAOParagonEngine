@@ -9,7 +9,11 @@
 # requires any Homebrew runtime dylibs.
 #
 # Usage:
-#   ./tools/package_macos.sh [--out <dir>] [--no-build] [--app-only]
+#   ./tools/package_macos.sh [--out <dir>] [--release] [--version <label>] [--no-build] [--app-only]
+#
+# Optional codesigning / notarization environment variables:
+#   MACOS_SIGN_IDENTITY   Developer ID Application identity (defaults to ad-hoc `-`)
+#   MACOS_NOTARY_PROFILE  Keychain profile for `xcrun notarytool submit` (requires MACOS_SIGN_IDENTITY)
 
 set -euo pipefail
 
@@ -18,17 +22,21 @@ usage() {
 Usage: ./tools/package_macos.sh [options]
 
 Options:
-  --out <dir>   Output directory (default: <repo>/target/macos)
-  --no-build    Reuse existing target/release/{paragon,paragon-launcher} binaries
-  --app-only    Create .app bundles only (skip creating the .dmg)
-  -h, --help    Show this help
+  --out <dir>        Output directory (default: <repo>/target/macos, or <repo>/dist with --release)
+  --release          Release mode: output to <repo>/dist and name DMG with Cargo.toml version
+  --version <label>  Override version label used in the DMG filename
+  --no-build         Reuse existing target/release/{paragon,paragon-launcher} binaries
+  --app-only         Create .app bundles only (skip creating the .dmg)
+  -h, --help         Show this help
 EOF
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-OUT_DIR="$REPO_ROOT/target/macos"
+OUT_DIR=""
+RELEASE_MODE=0
+VERSION_LABEL=""
 DO_BUILD=1
 MAKE_DMG=1
 
@@ -37,6 +45,15 @@ while [[ $# -gt 0 ]]; do
         --out)
             [[ $# -ge 2 ]] || { echo "error: --out requires a directory argument" >&2; exit 2; }
             OUT_DIR="$2"
+            shift 2
+            ;;
+        --release)
+            RELEASE_MODE=1
+            shift
+            ;;
+        --version)
+            [[ $# -ge 2 ]] || { echo "error: --version requires a label argument" >&2; exit 2; }
+            VERSION_LABEL="$2"
             shift 2
             ;;
         --no-build)
@@ -58,6 +75,14 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ -z "$OUT_DIR" ]]; then
+    if [[ "$RELEASE_MODE" -eq 1 ]]; then
+        OUT_DIR="$REPO_ROOT/dist"
+    else
+        OUT_DIR="$REPO_ROOT/target/macos"
+    fi
+fi
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "error: tools/package_macos.sh must be run on macOS." >&2
@@ -213,8 +238,13 @@ ${icon_plist_entry}
 </plist>
 EOF
 
-    echo "Ad-hoc signing $app_dir..."
-    codesign --force --deep --sign - "$app_dir"
+    if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+        echo "Developer ID signing $app_dir with $MACOS_SIGN_IDENTITY..."
+        codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$app_dir"
+    else
+        echo "Ad-hoc signing $app_dir..."
+        codesign --force --deep --sign - "$app_dir"
+    fi
 
     # Hardline PII & local-path audit of the signed app bundle before creating the DMG.
     "$SCRIPT_DIR/check_pii.sh" --artifact "$app_dir"
@@ -246,13 +276,20 @@ build_app_bundle \
     700
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
-    DMG_PATH="$OUT_DIR/DAOParagon-${GIT_HASH}-macos-${ARCH}.dmg"
+    if [[ -n "$VERSION_LABEL" ]]; then
+        DMG_LABEL="$VERSION_LABEL"
+    elif [[ "$RELEASE_MODE" -eq 1 ]]; then
+        DMG_LABEL="$VERSION"
+    else
+        DMG_LABEL="$GIT_HASH"
+    fi
+    DMG_PATH="$OUT_DIR/DAOParagon-${DMG_LABEL}-macos-${ARCH}.dmg"
     DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/paragon-dmg.XXXXXX")"
     trap 'rm -rf "$DMG_STAGE"' EXIT
     cp -R "$APP_DIR" "$DMG_STAGE/DAOParagon.app"
     cp -R "$LAUNCHER_APP_DIR" "$DMG_STAGE/DAOParagonLauncher.app"
     ln -s /Applications "$DMG_STAGE/Applications"
-    rm -f "$DMG_PATH"
+    rm -f "$DMG_PATH" "${DMG_PATH}.sha256"
     echo "Creating disk image: $DMG_PATH..."
     hdiutil create \
         -volname "DAOParagon" \
@@ -260,11 +297,22 @@ if [[ "$MAKE_DMG" -eq 1 ]]; then
         -ov \
         -format UDZO \
         "$DMG_PATH" >/dev/null
+    if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+        echo "Signing disk image with $MACOS_SIGN_IDENTITY..."
+        codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG_PATH"
+        if [[ -n "${MACOS_NOTARY_PROFILE:-}" ]]; then
+            echo "Submitting disk image for Apple notarization (profile: $MACOS_NOTARY_PROFILE)..."
+            xcrun notarytool submit "$DMG_PATH" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+            xcrun stapler staple "$DMG_PATH"
+        fi
+    fi
     # Clear local APFS checksum/quarantine xattrs attached by hdiutil.
     xattr -c "$DMG_PATH" 2>/dev/null || true
     if ! "$SCRIPT_DIR/check_pii.sh" --artifact "$DMG_PATH"; then
         rm -f "$DMG_PATH"
         exit 1
     fi
+    (cd "$OUT_DIR" && shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256")
     echo "Built disk image: $DMG_PATH ($(du -h "$DMG_PATH" | awk '{print $1}'))"
+    echo "SHA-256: $(cat "${DMG_PATH}.sha256")"
 fi

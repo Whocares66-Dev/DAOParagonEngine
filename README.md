@@ -50,6 +50,10 @@ Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup h
      ```
    - **From an existing Windows install:** copy your *Dragon Age: Origins* install folder directly to `~/Games/Dragon Age Origins`.
 2. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings. No Wine or pre-baking step is required — SpeedTree foliage and wind are generated natively in memory as areas load.
+   - *First-launch Gatekeeper note (downloaded `.dmg`):* Prebuilt macOS releases are currently ad-hoc signed rather than Apple-notarized. If macOS blocks the first launch, allow it via **System Settings → Privacy & Security → Open Anyway**, or run:
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/DAOParagon.app /Applications/DAOParagonLauncher.app
+     ```
 
 ## Building
 
