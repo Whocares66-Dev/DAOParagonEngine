@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// override earlier entries with the same case-insensitive folder ID):
 /// 1. `<exe_dir>/../Resources/mods/` (macOS `.app` bundled mods, if present)
 /// 2. `<exe_dir>/mods/` (portable/Windows mods bundled alongside the binary, if any)
-/// 3. `<profile>/Mods/` (`~/Documents/BioWare/Dragon Age/Mods/` on macOS, `<Documents>\BioWare\Dragon Age\Mods\` on Windows)
+/// 3. [`profile_mods_dir`], where players install mods
 /// 4. `PARAGON_MODS` environment variable (path-separated list for dev/testing; highest precedence)
 pub fn default_mod_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -24,7 +24,7 @@ pub fn default_mod_search_dirs() -> Vec<PathBuf> {
         dirs.push(exe_dir.join("mods"));
     }
     if let Some(profile) = paragon_assets::profile_folder() {
-        dirs.push(profile.join("Mods"));
+        dirs.push(profile_mods_dir(&profile));
     }
     if let Some(env_val) = std::env::var_os("PARAGON_MODS")
         && !env_val.is_empty()
@@ -36,6 +36,12 @@ pub fn default_mod_search_dirs() -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// The folder players install mods in: `<profile>/Paragon/Mods/` (`~/Documents/BioWare/Dragon Age/Paragon/Mods/` on
+/// macOS, `<Documents>\BioWare\Dragon Age\Paragon\Mods\` on Windows).
+pub fn profile_mods_dir(profile: &Path) -> PathBuf {
+    profile.join("Paragon").join("Mods")
 }
 
 /// Returns the default path for persisting disabled Paragon mod IDs: `<profile>/Settings/mods.json`.

@@ -10,8 +10,8 @@ A single compiled `.wasm` mod runs identically on macOS (Apple Silicon / Intel),
 
 Paragon discovers mods automatically from immediate subdirectories containing a `modinfo.json` across these roots (in precedence order—later roots override earlier mods with the same folder name):
 
-1. `<profile>/Mods/` (`~/Documents/BioWare/Dragon Age/Mods/` on macOS; `<Documents>\BioWare\Dragon Age\Mods\` on Windows)
-2. `<exe_dir>/mods/` (portable mods alongside the `paragon` executable)
+1. `<exe_dir>/mods/` (the mods that come with Paragon, or portable ones; `Contents/Resources/mods/` in the macOS app)
+2. `<profile>/Paragon/Mods/` (`~/Documents/BioWare/Dragon Age/Paragon/Mods/` on macOS; `<Documents>\BioWare\Dragon Age\Paragon\Mods\` on Windows)
 3. `PARAGON_MODS` environment variable (path-separated list of directories for local development and testing)
 
 Set `PARAGON_NO_MODS=1` to disable all external and built-in mods for clean vanilla parity comparisons.
@@ -28,6 +28,21 @@ Set `PARAGON_NO_MODS=1` to disable all external and built-in mods for clean vani
 │   └── photocam_navbar.swf
 └── override/                 # Optional DAO overrides (.gda, .ncs, .dds, .erf) auto-mounted on Install
 ```
+
+### Asset-only mods
+
+Textures, models, tables and scripts need no code: put `modinfo.json` beside an `override/` folder that holds the files. [`PBR.md`](PBR.md) lists the names of PBR textures.
+
+```text
+<mods_dir>/dark_ice_blade/
+├── modinfo.json
+└── override/
+    ├── gen_im_wep_mel_lsw_rev_pbr_base.dds
+    ├── gen_im_wep_mel_lsw_rev_pbr_orm.dds
+    └── gen_im_wep_mel_lsw_rev_pbr_normal.dds
+```
+
+Paragon takes each file from the first place that has it: the player's own `packages/core/override/`, then the enabled mods, then add-ins and the game's files.
 
 ### `modinfo.json`
 
