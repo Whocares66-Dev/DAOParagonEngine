@@ -58,9 +58,10 @@ Paragon takes each file from the first place that has it: the player's own `pack
 ```
 
 - **Folder name as ID**: The mod folder's name (e.g. `photocam/`) is the mod's internal ID.
+- **On or off by default**: A mod is on as soon as it is installed, unless its `modinfo.json` has `"disabled_default": true`. The mods that come with Paragon have it, so the game plays as the original until you turn them on.
 - **Alphabetical load order**: Mods load in case-insensitive alphabetical order by folder name—later mods override earlier ones (matching DAOLib's plugin order, with no dependency graph or cycles).
 - **Convention over config**: Place at most one `*.wasm` component in the mod root (omit for asset-only mods) and an optional `override/` directory; both are detected automatically. WIT ABI compatibility (`paragon:modding@0.1.0`) is enforced by Wasmtime at instantiation.
-- **In-game management**: Open **Downloadable Content -> Paragon Mods** from the Start Menu to inspect mod details and toggle mods on/off live. Enabled/disabled state is persisted in `<profile>/Settings/mods.json` (newly installed mods default to enabled).
+- **In-game management**: Open **Downloadable Content -> Paragon Mods** from the Start Menu to inspect mod details and toggle mods on/off live. Your choices are kept in `<profile>/Settings/mods.json` (`{"disabled": ["my_textures"], "enabled": ["photocam"]}`): `disabled` holds the mods you turned off, `enabled` only those with `disabled_default` that you turned on. A mod in neither list follows its `disabled_default`.
 
 ---
 

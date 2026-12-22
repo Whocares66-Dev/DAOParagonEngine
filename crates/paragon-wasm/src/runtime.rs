@@ -1,7 +1,7 @@
 //! Wasmtime engine lifecycle, mod loading/reloading, dynamic parallel Bevy system registration,
 //! Scaleform callbacks, and fault cleanup.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,7 @@ use crate::abi::{
 use crate::ecs::{ModOwnedEntity, refresh_event_inbox, refresh_input_frame_accumulate, refresh_input_frame_start};
 use crate::host::{OwnedModHandles, RegisteredWasmSystem, RemoteToolDescriptor, WasmModStoreData, with_scoped_world};
 use crate::paths::{
-    default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_disabled_mods, save_disabled_mods,
+    default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_mod_choices, save_mod_choices,
 };
 use crate::system::{WasmBevySystem, WasmModSystemsSet};
 
@@ -45,7 +45,7 @@ pub const DEFAULT_CALL_FUEL: u64 = 50_000_000;
 #[derive(Resource, Clone, Debug)]
 pub struct WasmModConfig {
     pub search_dirs: Vec<PathBuf>,
-    /// Optional path to `mods.json` storing disabled mod IDs (`<profile>/Settings/mods.json` by default).
+    /// Optional path to `mods.json` storing the player's on/off choices (`<profile>/Settings/mods.json` by default).
     pub state_file: Option<PathBuf>,
     pub fuel_per_call: u64,
 }
@@ -72,7 +72,7 @@ pub enum WasmModStatus {
     Active,
     /// Asset-only mod (`override/` mounted, no `.wasm` entry point).
     AssetOnly,
-    /// Discovered mod disabled by the user in `mods.json` / Paragon Mods tab.
+    /// Discovered mod that is off: by the player's choice (`mods.json` / Paragon Mods tab) or its `disabled_default`.
     Disabled,
     /// Load failure or runtime trap; all host overrides were automatically released.
     Faulted(String),
@@ -118,7 +118,7 @@ pub struct WasmModManager {
     search_dirs: Vec<PathBuf>,
     state_file: Option<PathBuf>,
     locale_override: Option<String>,
-    disabled_ids: BTreeSet<String>,
+    choices: BTreeMap<String, bool>,
     mods: Vec<LoadedModEntry>,
 }
 
@@ -141,7 +141,7 @@ impl WasmModManager {
             search_dirs: config.search_dirs,
             state_file: config.state_file,
             locale_override: None,
-            disabled_ids: BTreeSet::new(),
+            choices: BTreeMap::new(),
             mods: Vec::new(),
         })
     }
@@ -159,9 +159,10 @@ impl WasmModManager {
         self.fuel_per_call
     }
 
-    /// Returns true unless `mod_id` is disabled in `mods.json`.
-    pub fn is_enabled(&self, mod_id: &str) -> bool {
-        !self.disabled_ids.contains(&mod_id.to_ascii_lowercase())
+    /// The player's choice for the mod (`mods.json`), or its manifest's `disabled_default` where there is none.
+    pub fn is_enabled(&self, manifest: &ModManifest) -> bool {
+        let choice = self.choices.get(&manifest.id.to_ascii_lowercase());
+        choice.copied().unwrap_or(!manifest.disabled_default)
     }
 
     /// Snapshot of all discovered external mods (active, asset-only, disabled, or faulted).
@@ -273,16 +274,16 @@ impl WasmModManager {
             .map(|info| info.status)
     }
 
-    /// Reads disabled state from `state_file` (if configured), discovers mods in alphabetical order,
+    /// Reads the player's on/off choices from `state_file` (if configured), discovers mods in alphabetical order,
     /// loads enabled mods, tracks disabled mods for the UI, and installs non-exclusive [`WasmBevySystem`]s.
     pub fn load_all(&mut self, world: &mut World) -> usize {
         if let Some(ref path) = self.state_file {
-            self.disabled_ids = load_disabled_mods(path);
+            self.choices = load_mod_choices(path);
         }
-        self.load_all_with_current_disabled(world)
+        self.load_all_with_current_choices(world)
     }
 
-    fn load_all_with_current_disabled(&mut self, world: &mut World) -> usize {
+    fn load_all_with_current_choices(&mut self, world: &mut World) -> usize {
         let dirs = self.search_dirs.clone();
         let (discovered, skipped) = match discover_mods_across(&dirs) {
             Ok(res) => res,
@@ -296,8 +297,8 @@ impl WasmModManager {
         }
         let mut loaded_count = 0;
         for disc in discovered {
-            if !self.is_enabled(&disc.manifest.id) {
-                bevy_log::info!("wasm mods: {:?} is disabled in mods.json", disc.manifest.id);
+            if !self.is_enabled(&disc.manifest) {
+                bevy_log::info!("wasm mods: {:?} is off", disc.manifest.id);
                 self.mods.push(LoadedModEntry {
                     info: WasmModInfo {
                         manifest: disc.manifest,
@@ -325,23 +326,24 @@ impl WasmModManager {
     /// in strict alphabetical order so `override/` precedence and Bevy `Update` systems stay consistent.
     pub fn set_mod_enabled(&mut self, world: &mut World, mod_id: &str, enabled: bool) -> Result<WasmModStatus, String> {
         let key = mod_id.to_ascii_lowercase();
-        if !self
+        let Some(entry) = self
             .mods
             .iter()
-            .any(|m| m.info.manifest.id.eq_ignore_ascii_case(mod_id))
-        {
+            .find(|m| m.info.manifest.id.eq_ignore_ascii_case(mod_id))
+        else {
             return Err(format!("unknown mod {mod_id:?}"));
-        }
-        if enabled {
-            self.disabled_ids.remove(&key);
+        };
+        if enabled && !entry.info.manifest.disabled_default {
+            // On is this mod's default: nothing to remember.
+            self.choices.remove(&key);
         } else {
-            self.disabled_ids.insert(key);
+            self.choices.insert(key, enabled);
         }
         if let Some(ref path) = self.state_file {
-            save_disabled_mods(path, &self.disabled_ids)?;
+            save_mod_choices(path, &self.choices)?;
         }
         self.unload_all(world);
-        self.load_all_with_current_disabled(world);
+        self.load_all_with_current_choices(world);
         self.status_of(mod_id)
             .ok_or_else(|| format!("mod {mod_id:?} disappeared after reload"))
     }

@@ -555,7 +555,11 @@ mod tests {
             .register_type::<crate::ui::loadscreen::Kind>()
             .register_type::<crate::ui::loadscreen::LoadScreen>();
 
-        assert!(load_discovered_mods(app.world_mut()) >= 1);
+        load_discovered_mods(app.world_mut());
+        assert_eq!(
+            paragon_wasm::set_discovered_mod_enabled(app.world_mut(), "photocam", true),
+            Ok(WasmModStatus::Active)
+        );
         app.update();
 
         // First verify PhotoCam_Toggle works right after initial load.

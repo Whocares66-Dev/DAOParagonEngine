@@ -4,5 +4,6 @@
   "author": "Whocares66-Dev",
   "link": "https://github.com/Whocares66-Dev/DAOParagonEngine/mods/turnbased",
   "image": "icon.png",
+  "disabled_default": true,
   "description": "Play Dragon Age: Origins fights in tactical turns with initiative order, time budgets, 3D path previews, and per-companion tactics control."
 }

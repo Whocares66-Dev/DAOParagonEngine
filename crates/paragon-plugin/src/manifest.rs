@@ -26,6 +26,8 @@ pub struct ModManifest {
     /// Optional relative path to a preview image inside the mod folder (e.g., `"icon.png"`).
     pub image: Option<String>,
     pub description: String,
+    /// Whether the mod stays off until the player turns it on (`false` when the file does not say).
+    pub disabled_default: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -36,6 +38,7 @@ struct RawModInfo {
     link: Option<String>,
     image: Option<String>,
     description: Option<String>,
+    disabled_default: Option<bool>,
 }
 
 impl ModManifest {
@@ -76,6 +79,7 @@ impl ModManifest {
             link: raw.link.unwrap_or_default().trim().to_owned(),
             image,
             description: raw.description.unwrap_or_default(),
+            disabled_default: raw.disabled_default.unwrap_or_default(),
         })
     }
 }

@@ -1,6 +1,6 @@
-//! Mod directory discovery, enabled/disabled state persistence, and sandboxed per-mod file reading.
+//! Mod directory discovery, the player's on/off choices, and sandboxed per-mod file reading.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use paragon_plugin::manifest::{DiscoveredMod, ManifestError, discover_mod_manifests_with_errors};
@@ -44,7 +44,7 @@ pub fn profile_mods_dir(profile: &Path) -> PathBuf {
     profile.join("Paragon").join("Mods")
 }
 
-/// Returns the default path for persisting disabled Paragon mod IDs: `<profile>/Settings/mods.json`.
+/// Returns the default path for the player's on/off choices of Paragon mods: `<profile>/Settings/mods.json`.
 pub fn default_mods_state_path() -> Option<PathBuf> {
     paragon_assets::profile_folder().map(|profile| profile.join("Settings").join("mods.json"))
 }
@@ -53,36 +53,42 @@ pub fn default_mods_state_path() -> Option<PathBuf> {
 struct ModsStateFile {
     #[serde(default)]
     disabled: Vec<String>,
+    /// Only mods with `disabled_default` that the player turned on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    enabled: Vec<String>,
 }
 
-/// Loads the set of disabled mod IDs (lowercased) from `path`. Missing or unreadable files default to an empty set
-/// so newly installed mods are enabled by default.
-pub fn load_disabled_mods(path: &Path) -> BTreeSet<String> {
+/// Loads the mods the player has turned on (`true`) or off (`false`) from `path`, by lowercased ID. A mod in neither
+/// list follows its manifest's `disabled_default`; one in both is off. A missing or unreadable file holds no choices.
+pub fn load_mod_choices(path: &Path) -> BTreeMap<String, bool> {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     let parsed: ModsStateFile = match serde_json::from_str(&text) {
         Ok(file) => file,
         Err(err) => {
             bevy_log::warn!("wasm mods: ignoring malformed {}: {err}", path.display());
-            return BTreeSet::new();
+            return BTreeMap::new();
         }
     };
-    parsed
-        .disabled
-        .into_iter()
-        .map(|id| id.trim().to_ascii_lowercase())
-        .filter(|id| !id.is_empty())
+    let enabled = parsed.enabled.into_iter().map(|id| (id, true));
+    let disabled = parsed.disabled.into_iter().map(|id| (id, false));
+    enabled
+        .chain(disabled)
+        .map(|(id, on)| (id.trim().to_ascii_lowercase(), on))
+        .filter(|(id, _)| !id.is_empty())
         .collect()
 }
 
-/// Persists the set of disabled mod IDs (lowercased, sorted) to `path` as JSON.
-pub fn save_disabled_mods(path: &Path, disabled: &BTreeSet<String>) -> Result<(), String> {
+/// Persists the player's on/off choices (lowercased IDs, sorted) to `path` as JSON.
+pub fn save_mod_choices(path: &Path, choices: &BTreeMap<String, bool>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
+    let chosen = |on: bool| choices.iter().filter(|c| *c.1 == on).map(|c| c.0.clone()).collect();
     let payload = ModsStateFile {
-        disabled: disabled.iter().cloned().collect(),
+        disabled: chosen(false),
+        enabled: chosen(true),
     };
     let mut json =
         serde_json::to_string_pretty(&payload).map_err(|e| format!("failed to serialize mods state: {e}"))?;

@@ -129,8 +129,9 @@ try {
     Copy-Item $gameBin (Join-Path $stage 'paragon.exe')
     Copy-Item $launcherBin (Join-Path $stage 'paragon-launcher.exe')
 
-    # Bundle built-in mods (`mods/*` containing `modinfo.json`) alongside paragon.exe so they work
-    # out of the box with zero Documents setup (user mods in Documents\BioWare\Dragon Age\Paragon\Mods\ override).
+    # Bundle built-in mods (`mods/*` containing `modinfo.json`) alongside paragon.exe so they need
+    # no Documents setup; players turn them on under Downloadable Content -> Paragon Mods (user mods in
+    # Documents\BioWare\Dragon Age\Paragon\Mods\ override).
     $modsSrc = Join-Path $repo 'mods'
     if (Test-Path $modsSrc) {
         foreach ($modDir in Get-ChildItem -Path $modsSrc -Directory) {

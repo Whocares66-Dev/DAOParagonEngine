@@ -26,8 +26,8 @@ pub use ecs::{
 };
 pub use host::{RegisteredWasmSystem, RemoteToolDescriptor};
 pub use paths::{
-    default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_disabled_mods,
-    resolve_sandboxed_mod_file, save_disabled_mods,
+    default_mod_search_dirs, default_mods_state_path, discover_mods_across, load_mod_choices,
+    resolve_sandboxed_mod_file, save_mod_choices,
 };
 pub use reflect_ecs::ModReflectPolicy;
 pub use runtime::{DEFAULT_CALL_FUEL, WasmModConfig, WasmModInfo, WasmModManager, WasmModStatus};

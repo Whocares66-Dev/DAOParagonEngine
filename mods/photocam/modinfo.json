@@ -4,5 +4,6 @@
   "author": "Whocares66-Dev",
   "link": "https://github.com/Whocares66-Dev/DAOParagonEngine/mods/photocam",
   "image": "icon.png",
+  "disabled_default": true,
   "description": "Free-flying camera for Dragon Age: Origins"
 }

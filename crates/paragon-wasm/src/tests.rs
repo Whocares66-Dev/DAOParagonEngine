@@ -110,6 +110,88 @@ fn ensure_built_wasm_mod(mod_folder: &str, wasm_name: &str) -> PathBuf {
     wasm_out
 }
 
+/// Discovers the shipped mods, which start off, and turns on `mod_ids`.
+fn load_and_enable(app: &mut App, mod_ids: &[&str]) {
+    assert_eq!(
+        load_discovered_mods(app.world_mut()),
+        0,
+        "shipped mods must be off by default"
+    );
+    for mod_id in mod_ids {
+        assert_eq!(
+            set_discovered_mod_enabled(app.world_mut(), mod_id, true),
+            Ok(WasmModStatus::Active),
+            "expected {mod_id} to load"
+        );
+    }
+}
+
+#[test]
+fn mods_follow_disabled_default_until_the_player_chooses() {
+    let dir = std::env::temp_dir().join(format!("paragon_wasm_choices_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mods_dir = dir.join("mods");
+    for (id, info) in [
+        ("Shipped", r#"{"name": "Shipped", "disabled_default": true}"#),
+        ("Installed", r#"{"name": "Installed"}"#),
+        ("Explicit", r#"{"name": "Explicit", "disabled_default": false}"#),
+    ] {
+        std::fs::create_dir_all(mods_dir.join(id)).unwrap();
+        std::fs::write(mods_dir.join(id).join("modinfo.json"), info).unwrap();
+    }
+    let state_file = dir.join("Settings/mods.json");
+    let start = || {
+        let mut app = App::new();
+        app.add_plugins(WasmModsPlugin::with_config(WasmModConfig {
+            search_dirs: vec![mods_dir.clone()],
+            state_file: Some(state_file.clone()),
+            fuel_per_call: crate::DEFAULT_CALL_FUEL,
+        }));
+        load_discovered_mods(app.world_mut());
+        app
+    };
+    let on = |app: &App| {
+        // An explicit `false` is the same as no value.
+        let status = app.world().resource::<WasmModManager>().status_of("Explicit");
+        assert_eq!(status, Some(WasmModStatus::AssetOnly));
+        ["Shipped", "Installed"].map(|id| {
+            let status = app.world().resource::<WasmModManager>().status_of(id).unwrap();
+            status == WasmModStatus::AssetOnly
+        })
+    };
+
+    // No mods.json: each mod's own default.
+    let mut app = start();
+    assert_eq!(on(&app), [false, true]);
+
+    // The player's choices override both defaults and are remembered at the next start.
+    set_discovered_mod_enabled(app.world_mut(), "Shipped", true).unwrap();
+    set_discovered_mod_enabled(app.world_mut(), "Installed", false).unwrap();
+    assert_eq!(on(&app), [true, false]);
+    let saved =
+        || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap() };
+    assert_eq!(
+        saved(),
+        serde_json::json!({"disabled": ["installed"], "enabled": ["shipped"]})
+    );
+    let mut app = start();
+    assert_eq!(on(&app), [true, false]);
+
+    // And they can be reversed. A mod that is on by default needs no `enabled` entry.
+    set_discovered_mod_enabled(app.world_mut(), "Shipped", false).unwrap();
+    set_discovered_mod_enabled(app.world_mut(), "Installed", true).unwrap();
+    assert_eq!(saved(), serde_json::json!({"disabled": ["shipped"]}));
+    assert_eq!(on(&start()), [false, true]);
+
+    // A mods.json written before there was an `enabled` list still turns its mods off, and no others.
+    std::fs::write(&state_file, r#"{"disabled": ["installed"]}"#).unwrap();
+    assert_eq!(on(&start()), [false, false]);
+    std::fs::write(&state_file, r#"{"disabled": ["shipped"]}"#).unwrap();
+    assert_eq!(on(&start()), [false, true]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn sandboxed_mod_file_rejects_traversal_and_absolute_paths() {
     let dir = std::env::temp_dir().join(format!("paragon_wasm_sandbox_test_{}", std::process::id()));
@@ -254,8 +336,7 @@ fn photocam_wasm_mod_runs_end_to_end_in_bevy_ecs() {
     }
 
     // Dynamically discover & initialize photo_cam.wasm from disk.
-    let loaded = load_discovered_mods(app.world_mut());
-    assert!(loaded >= 1, "expected photo_cam.wasm to load");
+    load_and_enable(&mut app, &["photocam"]);
 
     assert_eq!(
         app.world().resource::<WasmModManager>().status_of("photocam"),
@@ -1064,8 +1145,7 @@ fn built_in_wasm_mods_localize_options_and_scaleform_words_for_ru_ru() {
         .resource_mut::<WasmModManager>()
         .set_locale_override(Some("ru-ru".to_owned()));
 
-    let loaded = load_discovered_mods(app.world_mut());
-    assert_eq!(loaded, 2, "expected both photocam and turnbased WASM mods to load");
+    load_and_enable(&mut app, &["photocam", "turnbased"]);
 
     // Verify localized option titles & entries registered into ModOptionsRegistry.
     {
