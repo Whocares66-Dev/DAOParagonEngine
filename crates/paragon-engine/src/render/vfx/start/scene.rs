@@ -1,10 +1,10 @@
 //! Start scene, object, and location effects from loaded models and frame plans.
 use super::OwnerParts;
 use super::bindings::bind_emitter_attachments;
-use super::hooks::{bind_effect_root, collect_owner_hooks};
+use super::hooks::{bind_effect_root, collect_effect_hooks};
 use super::spawn::{EmitterFilter, spawn_effect};
 use super::{EffectPlan, PictureStart};
-use crate::creature::model_parts::CrustHook;
+use crate::creature::model_parts::EffectHooks;
 use crate::render::vfx::asset::{EffectLibrary, EffectMeshMode};
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, kept_life_of, spawn_visual, stop};
@@ -92,7 +92,7 @@ fn apply_effect_plan(
     (objects, children, hooks, physics): (
         &Query<(), With<Draws>>,
         &Query<&Children>,
-        &Query<&CrustHook>,
+        &Query<EffectHooks>,
         &OwnerParts,
     ),
     playing: &mut Query<(Entity, &mut VisualEffect)>,
@@ -177,7 +177,7 @@ fn apply_effect_plan(
         };
         owner_hooks.clear();
         if asset.row.crust {
-            collect_owner_hooks(owner_hooks, owner, children, hooks, &physics.weapon_holders);
+            collect_effect_hooks(owner_hooks, owner, children, hooks, &physics.weapon_holders);
         }
         // A crust row is made only on an owner with crust hooks (0x00579EB0): a weapon model without one keeps its
         // remote material and no particles.
@@ -248,7 +248,7 @@ pub(crate) fn start_effects(
     mut assets: VfxAssets,
     objects: Query<(), With<Draws>>,
     children: Query<&Children>,
-    hooks: Query<&CrustHook>,
+    hooks: Query<EffectHooks>,
     physics: OwnerParts,
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
@@ -336,7 +336,7 @@ pub(crate) fn start_effects(
         let owner = cut.crust_target.unwrap_or(actor);
         owner_hooks.clear();
         if crust {
-            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
+            collect_effect_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
         }
         // For standalone cutscene actors, `actor` already carries `Transform::scale = Vec3::splat(cut.scale)`
         // (from `draw_figures`), so keep `effect.root` local scale at 1.0 and pass `cut.scale` to particle sizing.
@@ -383,7 +383,7 @@ pub(crate) fn start_effects(
         };
         owner_hooks.clear();
         if asset.row.crust {
-            collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
+            collect_effect_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
         }
         if asset.row.crust && owner_hooks.is_empty() {
             continue;

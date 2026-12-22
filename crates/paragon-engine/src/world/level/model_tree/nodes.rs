@@ -1,4 +1,5 @@
 use super::{Assembly, SharedNode};
+use crate::creature::model_parts::HiddenFaceHook;
 use crate::world::level::quat;
 use bevy::prelude::*;
 use paragon_assets::NodeKind;
@@ -70,6 +71,50 @@ fn compute_needed_nodes(nodes: &[paragon_assets::Node], assembly: &Assembly, ske
         }
     }
     needed
+}
+
+/// Spawns the crust hooks of a face model hidden by a full-face helmet (`nodes`) that the figure lacks (`has_hook`),
+/// each under the skeleton's bone it hangs from, as [`HiddenFaceHook`]s: an improvement over the exe, told there. A hook
+/// another part has is left out, so an effect on it keeps the copies the exe makes.
+pub(in crate::world::level) fn spawn_hidden_face_hooks(
+    commands: &mut Commands,
+    body: Entity,
+    assembly: &Assembly,
+    nodes: &[paragon_assets::Node],
+    mut has_hook: impl FnMut(u8) -> bool,
+) {
+    for hook in nodes {
+        let Some(id) = hook.crust_hook.filter(|&id| !has_hook(id)) else {
+            continue;
+        };
+        // The nodes between the hook and the bone are the face's own, which nothing moves while it is hidden.
+        let mut place = Transform::IDENTITY;
+        let mut parent = body;
+        let mut next = Some(hook);
+        while let Some(node) = next {
+            let key = node.name.to_ascii_lowercase();
+            if node.bone.is_some()
+                && let Some(&bone) = assembly.bones.get(&key)
+            {
+                parent = bone;
+                break;
+            }
+            let offset = assembly.offsets.get(&key).copied().unwrap_or_default();
+            place = Transform {
+                translation: Vec3::from_array(node.translation) + offset,
+                rotation: quat(node.rotation),
+                scale: Vec3::splat(node.scale),
+            } * place;
+            next = node.parent.map(|p| &nodes[p]);
+        }
+        commands.spawn((
+            Name::new(hook.name.clone()),
+            HiddenFaceHook(id),
+            place,
+            Visibility::default(),
+            ChildOf(parent),
+        ));
+    }
 }
 
 pub(super) fn spawn_nodes(
@@ -219,6 +264,7 @@ pub(super) fn spawn_nodes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::creature::model_parts::CrustHook;
     use paragon_assets::{MeshRef, Node, WeaponTrail};
 
     fn structural_node(name: &str, parent: Option<usize>, translation: [f32; 3], bone: Option<u32>) -> Node {
@@ -487,6 +533,45 @@ mod tests {
         assert_eq!(lod2_spawned[0].0, lod0_spawned[0].0, "GOB should be shared");
         assert_eq!(lod2_spawned[1].0, lod0_spawned[1].0, "Jaw face bone should be shared");
         assert_ne!(lod2_spawned[2].0, lod0_spawned[2].0, "LOD2 mesh must be distinct");
+    }
+
+    /// Improvement over the exe (#628): a hidden face gives the figure the hooks it lacks, on the skeleton's own bone,
+    /// and nothing else of the face.
+    #[test]
+    fn a_hidden_face_leaves_its_missing_hooks_on_the_skeletons_bone() {
+        let mut world = World::new();
+        let body = world.spawn_empty().id();
+        let head = world.spawn(ChildOf(body)).id();
+        let assembly = Assembly {
+            bones: [("head".to_owned(), head)].into_iter().collect(),
+            offsets: [("headbase".to_owned(), Vec3::new(0.0, 0.5, 0.0))]
+                .into_iter()
+                .collect(),
+            ..Assembly::default()
+        };
+        let hook = |name: &str, parent, translation, id| Node {
+            kind: NodeKind::Crust,
+            crust_hook: Some(id),
+            ..structural_node(name, Some(parent), translation, None)
+        };
+        let nodes = [
+            structural_node("GOB", None, [9.0, 9.0, 9.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("headBase", Some(1), [0.0, 0.0, 0.1], None),
+            mesh_node("FaceM1", Some(2)),
+            hook("CrustHook5", 2, [0.2, 0.0, 0.0], 5),
+            hook("CrustHook6", 1, [0.0; 3], 6),
+        ];
+        spawn_hidden_face_hooks(&mut world.commands(), body, &assembly, &nodes, |id| id == 6);
+        world.flush();
+        let made: Vec<_> = world
+            .query::<(&HiddenFaceHook, &Transform, &ChildOf)>()
+            .iter(&world)
+            .map(|(hook, place, parent)| (hook.0, place.translation, parent.parent()))
+            .collect();
+        assert_eq!(made, [(5, Vec3::new(0.2, 0.5, 0.1), head)]);
+        assert_eq!(world.query::<&Name>().iter(&world).count(), 1);
+        assert_eq!(world.query::<&CrustHook>().iter(&world).count(), 0);
     }
 
     #[test]

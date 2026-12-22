@@ -148,6 +148,7 @@ pub(crate) fn copy_of(
             ),
             (
                 crate::creature::model_parts::CrustHook,
+                crate::creature::model_parts::HiddenFaceHook,
                 crate::creature::model_parts::WeaponHolder,
                 crate::creature::model_parts::PhysicsPart,
             ),

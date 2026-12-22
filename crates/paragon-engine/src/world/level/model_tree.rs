@@ -7,6 +7,7 @@ mod morph;
 mod nodes;
 
 pub(super) use morph::{MorphNodeParameters, MorphValue, morph_node_parameters};
+pub(super) use nodes::spawn_hidden_face_hooks;
 
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::{DrawModel, Loader};

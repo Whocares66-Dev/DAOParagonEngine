@@ -42,6 +42,9 @@ pub struct CharacterParts {
     pub weapons: Vec<WeaponPart>,
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
+    /// The face model a full-face helmet leaves off the figure, whose crust hooks visual effects still attach to
+    /// ([`HiddenFaceHook`](crate::creature::model_parts::HiddenFaceHook), an improvement over the exe).
+    pub hidden_face: Option<String>,
     /// The tint files `CAppearance::SetupHeadParts` (0x006BFCD0) reads, from the template's rows of the tint tables
     /// (core's Character::tints, DAOLib #172): the skin's, the hair's, the eyes', the tattoo's, the tattoo mask, the
     /// body's and the body tint mask; empty for none.

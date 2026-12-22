@@ -498,6 +498,30 @@ fn lelianas_song_default_player_assembles_leliana_head_morph() {
 /// Alistair's template, which starts him in his armour and sword.
 const ALISTAIR: &str = "gen00fl_alistair";
 
+/// Improvement over the exe (#628): a full-face helmet still leaves the eyes alone of the head's models, and names the
+/// face it hides, whose hook 5 (Head) the effects attach to. An open helmet hides none.
+#[test]
+fn a_full_face_helmet_names_the_face_it_hides() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let wearing = |helmet: &str| {
+        let worn = vec![LookItem::of_template(5, helmet)];
+        let look = template_look(&install, ALISTAIR, Some(worn)).expect("his look");
+        assemble_look(&install, &look, None).expect("assembled")
+    };
+    let closed = wearing("gen_im_arm_hel_mas_com");
+    assert_eq!(closed.head.expect("his head").parts.len(), 1, "the eyes alone");
+    let face = closed.hidden_face.expect("the hidden face");
+    let bytes = install.read(&format!("{face}.mmh")).expect("the face's model");
+    let model = paragon_assets::Model::parse(&bytes).expect("a model");
+    assert!(model.nodes().iter().any(|node| node.crust_hook == Some(5)), "{face}");
+
+    let open = wearing("gen_im_arm_hel_mag_app");
+    assert!(open.head.expect("his head").parts.len() > 1);
+    assert_eq!(open.hidden_face, None);
+}
+
 /// An area is drawn from the save before its creature is restored. Its shield
 /// should show the same heraldry that SetItemHeraldry put on it before saving.
 #[test]

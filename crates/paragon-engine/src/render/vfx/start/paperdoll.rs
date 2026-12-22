@@ -1,9 +1,9 @@
 //! Duplicate attached effects onto character creation and party picker figures.
 use super::OwnerParts;
 use super::bindings::bind_emitter_attachments;
-use super::hooks::{bind_effect_root, collect_owner_hooks};
+use super::hooks::{bind_effect_root, collect_effect_hooks};
 use super::spawn::{EmitterFilter, spawn_effect};
-use crate::creature::model_parts::CrustHook;
+use crate::creature::model_parts::EffectHooks;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{kept_life_of, spawn_visual};
@@ -43,7 +43,7 @@ pub(crate) fn start_paperdoll_effects(
     >,
     objects: Query<(), With<Draws>>,
     children: Query<&Children>,
-    hooks: Query<&CrustHook>,
+    hooks: Query<EffectHooks>,
     physics: OwnerParts,
     roots: Query<Entity, With<LevelRoot>>,
     mut owner_hooks: Local<Vec<(u8, Entity)>>,
@@ -60,7 +60,7 @@ pub(crate) fn start_paperdoll_effects(
         };
         commands.entity(owner).insert(super::PaperEffectsStarted);
         let size = library.appearance_size(&install.0, appearance);
-        collect_owner_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
+        collect_effect_hooks(&mut owner_hooks, owner, &children, &hooks, &physics.weapon_holders);
         for &row in &rows.0 {
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
                 continue;

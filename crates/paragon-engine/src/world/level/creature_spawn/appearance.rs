@@ -124,6 +124,8 @@ pub(super) struct Appearance {
     pub(super) weapons: Vec<WeaponPart>,
     pub(super) body: usize,
     pub(super) lod_undrawn: LodUndrawn,
+    /// [`CharacterParts::hidden_face`](crate::creature::character::CharacterParts::hidden_face).
+    pub(super) hidden_face: Option<String>,
     pub(super) animation_scale: Vec3,
 }
 
@@ -148,6 +150,7 @@ pub(super) fn load_appearance(
     // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder
     // has none.
     let mut lod_undrawn = LodUndrawn::default();
+    let mut hidden_face = None;
     // Or, given its looks as the scripts left them, from those.
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
@@ -176,6 +179,7 @@ pub(super) fn load_appearance(
                     parts.head.as_ref().map_or(0, |head| head.parts.len()),
                 );
                 lod_undrawn = parts.lod_undrawn;
+                hidden_face = parts.hidden_face;
                 for (mut model, tint, slot) in parts.tints {
                     if let Ok(read) = install.read(&tint).and_then(|b| convert::tint(&b)) {
                         model.make_ascii_lowercase();
@@ -295,6 +299,7 @@ pub(super) fn load_appearance(
         weapons,
         body,
         lod_undrawn,
+        hidden_face,
         animation_scale,
     }
 }

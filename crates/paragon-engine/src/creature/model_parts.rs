@@ -9,6 +9,20 @@ use bevy::prelude::*;
 #[component(storage = "SparseSet")]
 pub struct CrustHook(pub u8);
 
+/// A crust hook of the face model a full-face helmet took off the figure, which nothing else on the figure has (5,
+/// Head). Kept apart from [`CrustHook`] because only visual effects may see it: the look-at, the projectiles and the
+/// posed model read the hooks the exe's model has.
+///
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (documented in `docs/DIFFERENCES.md`, #628 -- do not revert for vanilla parity):
+/// `CAppearance::HeadModels` (0x0074B010) loads only the eyes under such a helmet, so the exe's model has no hook 5 and
+/// an effect on it (War Cry's ring) makes no copy (`ObjectNodeCrustBlueprint::Instantiate` 0x005B3080).
+#[derive(Component, Clone, Copy, Debug)]
+#[component(storage = "SparseSet")]
+pub struct HiddenFaceHook(pub u8);
+
+/// The hooks a visual effect attaches to: the model's own and those of a face hidden by a full-face helmet.
+pub type EffectHooks = AnyOf<(&'static CrustHook, &'static HiddenFaceHook)>;
+
 /// Root entity of a held weapon or shield attached to a creature's bone (`AttachWeaponToNode`
 /// 0x00A66B70). A weapon is an `Object` of its own with its own `CrustHookMap`: its crust hooks
 /// belong only to effects placed on the weapon itself (where the effect's `owner` is this holder),
@@ -27,6 +41,32 @@ pub fn collect_owner_hooks(
     hooks: &Query<&CrustHook>,
     weapon_holders: &Query<(), With<WeaponHolder>>,
 ) {
+    collect_hooks(collected, owner, children, weapon_holders, |entity| {
+        hooks.get(entity).ok().map(|hook| hook.0)
+    });
+}
+
+/// [`collect_owner_hooks`] for a visual effect, which also attaches to a [`HiddenFaceHook`].
+pub fn collect_effect_hooks(
+    collected: &mut Vec<(u8, Entity)>,
+    owner: Entity,
+    children: &Query<&Children>,
+    hooks: &Query<EffectHooks>,
+    weapon_holders: &Query<(), With<WeaponHolder>>,
+) {
+    collect_hooks(collected, owner, children, weapon_holders, |entity| {
+        let (own, hidden) = hooks.get(entity).ok()?;
+        own.map(|hook| hook.0).or(hidden.map(|hook| hook.0))
+    });
+}
+
+fn collect_hooks(
+    collected: &mut Vec<(u8, Entity)>,
+    owner: Entity,
+    children: &Query<&Children>,
+    weapon_holders: &Query<(), With<WeaponHolder>>,
+    hook_of: impl Fn(Entity) -> Option<u8>,
+) {
     collected.clear();
     let mut stack = Vec::new();
     if let Ok(direct) = children.get(owner) {
@@ -36,8 +76,8 @@ pub fn collect_owner_hooks(
         if weapon_holders.contains(entity) {
             continue;
         }
-        if let Ok(hook) = hooks.get(entity) {
-            collected.push((hook.0, entity));
+        if let Some(hook) = hook_of(entity) {
+            collected.push((hook, entity));
         }
         if let Ok(kids) = children.get(entity) {
             stack.extend(kids.iter().rev());
@@ -90,5 +130,29 @@ mod tests {
         let mut weapon_hooks = Vec::new();
         collect_owner_hooks(&mut weapon_hooks, weapon, &children, &hooks, &weapon_holders);
         assert_eq!(weapon_hooks, vec![(1, staff_hook)]);
+    }
+
+    /// Improvement over the exe (#628): effects find the hook of a face hidden by a full-face helmet; the other
+    /// readers of the figure's hooks do not.
+    #[test]
+    fn only_effects_see_a_hidden_faces_hook() {
+        let mut world = World::new();
+        let wearer = world.spawn_empty().id();
+        let neck = world.spawn((CrustHook(6), ChildOf(wearer))).id();
+        let face = world.spawn((HiddenFaceHook(5), ChildOf(wearer))).id();
+
+        let mut system_state: bevy::ecs::system::SystemState<(
+            Query<&Children>,
+            Query<&CrustHook>,
+            Query<EffectHooks>,
+            Query<(), With<WeaponHolder>>,
+        )> = bevy::ecs::system::SystemState::new(&mut world);
+        let (children, own, effect, weapon_holders) = system_state.get(&world).unwrap();
+
+        let mut hooks = Vec::new();
+        collect_owner_hooks(&mut hooks, wearer, &children, &own, &weapon_holders);
+        assert_eq!(hooks, vec![(6, neck)]);
+        collect_effect_hooks(&mut hooks, wearer, &children, &effect, &weapon_holders);
+        assert_eq!(hooks, vec![(6, neck), (5, face)]);
     }
 }

@@ -435,7 +435,7 @@ pub(super) fn crust(
     mut assets: crate::render::vfx::materials::VfxAssets,
     roots: Query<Entity, With<LevelRoot>>,
     children: Query<&Children>,
-    hooks: Query<&crate::creature::model_parts::CrustHook>,
+    hooks: Query<crate::creature::model_parts::EffectHooks>,
     weapon_holders: Query<(), With<crate::creature::model_parts::WeaponHolder>>,
     objects: Query<(), With<crate::scripting::Draws>>,
     physics: crate::render::vfx::start::OwnerParts,
@@ -478,7 +478,7 @@ pub(super) fn crust(
                 library.effect(&install.0, &definitions.0, &mut assets, i64::from(pose.row.vfx), size)
             {
                 let mut owner_hooks = Vec::new();
-                crate::creature::model_parts::collect_owner_hooks(
+                crate::creature::model_parts::collect_effect_hooks(
                     &mut owner_hooks,
                     figure,
                     &children,

@@ -348,6 +348,9 @@ fn parts_of(
     // A creature without a head morph: its head's parts from its template (core's Head, from
     // the PartList), each the helmet leaves: face, eyes, hair, beard.
     if parts.head.is_none() {
+        if resolved.full_face {
+            parts.hidden_face = resolved.head_models.first().and_then(|face| model(face));
+        }
         let kept = [
             resolved.face && !resolved.full_face,
             true,
@@ -427,6 +430,9 @@ fn head_morph(install: &Index, resolved: &Resolved, morphs: Option<&HeroMorphs>,
                         return false;
                     }
                     if resolved.full_face {
+                        if slot == 0 {
+                            parts.hidden_face = Some(std::mem::take(part));
+                        }
                         if slot != 1 {
                             return false;
                         }

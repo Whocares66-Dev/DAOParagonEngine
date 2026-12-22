@@ -16,7 +16,7 @@ use self::equipment::draw_weapons;
 use self::lod::draw_lower_lods;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
-use crate::world::level::model_tree::{Assembly, spawn_draw_model, spawn_model_tree};
+use crate::world::level::model_tree::{Assembly, spawn_draw_model, spawn_hidden_face_hooks, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -143,6 +143,7 @@ pub(super) fn spawn_creature_with(
         weapons,
         body,
         lod_undrawn,
+        hidden_face,
         animation_scale,
     } = load_appearance(loader, file, look, &mut assembly);
     let body_node = commands
@@ -230,6 +231,17 @@ pub(super) fn spawn_creature_with(
                 lods.extend(assembly.meshes.drain(..).map(|mesh| (mesh, 0)));
             },
         );
+    }
+    // Improvement over the exe (#628): the hooks a full-face helmet takes away with the face, for effects alone.
+    if let Some(face) = hidden_face.and_then(|face| loader.model(&face)) {
+        let has_hook = |id| {
+            models.iter().any(|model| {
+                loader
+                    .model(model)
+                    .is_some_and(|model| model.nodes().iter().any(|node| node.crust_hook == Some(id)))
+            })
+        };
+        spawn_hidden_face_hooks(commands, body_node, &assembly, &face.nodes(), has_hook);
     }
     // The body's one Object: the skeleton's model with every other part merged into it, the head's among them (the head
     // base node is the Object's own, `Object::RegisterBoneNode` 0x00546D10), lit as one figure (render/lights.rs).

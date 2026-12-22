@@ -108,4 +108,4 @@ pub(super) fn copy_counts(
         .collect()
 }
 
-pub(super) use crate::creature::model_parts::collect_owner_hooks;
+pub(super) use crate::creature::model_parts::collect_effect_hooks;
