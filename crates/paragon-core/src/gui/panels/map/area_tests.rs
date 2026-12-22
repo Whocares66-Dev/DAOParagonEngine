@@ -52,7 +52,8 @@ fn mmi_fields_and_placeholder_choose_the_map_without_reading_layout_bounds() {
 }
 
 /// Without an MMI, CCArea::Load (0x0068B94E..0x0068BA91) uses the full layout and sets Area.ResRef
-/// from the 32-byte CResRef (0x00A29F40). Only its first six characters name the minimap.
+/// from the CResRef (0x00A29F40), whole past the exe's 32 characters: an intentional improvement over vanilla
+/// (`docs/DIFFERENCES.md`). Only its first six characters name the minimap.
 #[test]
 fn missing_mmi_uses_layout_bounds_and_the_area_resref() {
     for (area, resref, texture) in [
@@ -62,7 +63,7 @@ fn missing_mmi_uses_layout_bounds_and_the_area_resref() {
         ("ab", "ab", "minimap_ab"),
         (
             "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678901",
-            "abcdefghijklmnopqrstuvwxyz123456",
+            "abcdefghijklmnopqrstuvwxyz12345678901",
             "minimap_abcdef",
         ),
     ] {

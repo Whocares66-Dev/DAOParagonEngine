@@ -185,18 +185,19 @@ impl<'a> Struct<'a> {
         self.counted(label, Type::String)
     }
 
-    /// A ResRef field's bytes: a resource's name as `CResGFF::ReadFieldCResRef` (0x00A37130) makes it, the field's up
-    /// to 255 letters kept to the 32 a `ResRef` holds (`ResRef::Set` 0x00A29E70).
+    /// A ResRef field's bytes: a resource's name, as `CResGFF::ReadFieldCResRef` (0x00A37130) reads it.
+    ///
+    /// INTENTIONAL IMPROVEMENT OVER VANILLA (documented in `docs/DIFFERENCES.md` — do not revert for vanilla parity):
+    /// the name is whole. The exe keeps the first 32 of the field's up to 255 letters (`ResRef::Set` 0x00A29E70),
+    /// which names another resource.
     pub fn resref(&self, label: &str) -> Option<&'a [u8]> {
         let offset = self.typed(label, Type::ResRef)?.data as usize;
         self.resref_at(offset)
     }
 
     fn resref_at(&self, offset: usize) -> Option<&'a [u8]> {
-        const RESREF_LENGTH: usize = 32;
         let length = usize::from(*self.data_of(offset, 1)?.first()?);
-        self.data_of(offset, length + 1)
-            .map(|all| &all[1..][..length.min(RESREF_LENGTH)])
+        self.data_of(offset, length + 1).map(|all| &all[1..])
     }
 
     /// A String's or a ResRef's bytes as text, a byte that is not UTF-8 replaced: for the names and tags, which are

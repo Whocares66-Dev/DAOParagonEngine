@@ -122,7 +122,7 @@ pub const DEFAULT_PLAYER: &str = "default_player";
 /// The resref of the template `CCPlayer::CreateHero` (0x0069D910) makes the hero from. With no record it is
 /// [`DEFAULT_PLAYER`] (0x0069D968 taken). With a record it is the record's string field 3, empty included, made a
 /// `CResRef` and lowered (`GetStringById` at 0x0069D97C, `CResRef::FromWString` 0x00A2A2B0, `CopyLowered` 0x00A2A090):
-/// lower case, at most 32 characters, as [`crate::world::pool::pool_key`] makes it.
+/// lower case, as [`crate::world::pool::pool_key`] makes it.
 pub fn hero_template(record_template: Option<&str>) -> String {
     match record_template {
         None => DEFAULT_PLAYER.to_owned(),

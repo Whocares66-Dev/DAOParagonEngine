@@ -19,8 +19,10 @@
 //!   for a name whose length is 0, and the walk goes on to the next source. A folder's `DirectorySource::Find`
 //!   (0x004CF010) has no such test: an empty file in an override folder shadows the copies after it.
 //! - **A loose file's name must be a resource name** (`DirectorySource::Add` 0x004D01E0 asks `IsValidResourceName`
-//!   0x004C55F0 first): 1 to 32 characters, each of `A-Z a-z 0-9 _ - ( )`, space or dot, the last dot at index 1 or
-//!   later with at most three characters after it. A file of another name is in no folder's index.
+//!   0x004C55F0 first): characters of `A-Z a-z 0-9 _ - ( )`, space or dot, the last dot at index 1 or later with at
+//!   most three characters after it. A file of another name is in no folder's index. The exe takes at most 32
+//!   characters. Paragon has no limit, here or where a file or a script names a resource: an intentional improvement
+//!   ([`is_valid_resource_name`], `docs/DIFFERENCES.md`).
 //! - **A listing** (`ResMan::ListNames` 0x004C56B0 with `ResourceSource::ListNames` 0x004E6A90): the sources in their
 //!   order, each giving its names of the type that no earlier source gave; a source whose name contains the exclusion
 //!   text is passed over. A resource of no bytes is listed: only the walk for one name tests the length.
@@ -128,8 +130,6 @@ pub struct Found {
     pub resource: usize,
 }
 
-/// The longest resource name `IsValidResourceName` takes.
-const LONGEST_NAME: usize = 32;
 /// The most characters after a name's last dot.
 const LONGEST_EXTENSION: usize = 3;
 /// How many of a lowered name's last characters are its type (`lowered.Right(3)`, 0x004C5C80).
@@ -137,11 +137,12 @@ const TYPE_CHARACTERS: usize = 3;
 
 /// `ECResMan::IsValidResourceName` (0x004C55F0) as a folder's scan asks it (its second argument false): whether a
 /// loose file's name is one the manager indexes.
+///
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (documented in `docs/DIFFERENCES.md` — do not revert for vanilla parity): a
+/// name may have any length. The exe refuses one over 32 characters (0x004C5604), which hides a mod's file without a
+/// word.
 pub fn is_valid_resource_name(name: &str) -> bool {
     let length = name.chars().count();
-    if length == 0 || length > LONGEST_NAME {
-        return false;
-    }
     let mut last_dot = None;
     for (i, c) in name.chars().enumerate() {
         if c == '.' {
@@ -445,20 +446,19 @@ mod tests {
         assert_eq!(taken(&index, "empty.gda"), Some("loose"));
     }
 
-    /// A folder shall index only the files whose names are resource names: 1 to 32 characters of letters, digits,
+    /// A folder shall index only the files whose names are resource names: of any length, of letters, digits,
     /// underscore, hyphen, parentheses, space and dot, the last dot not first and with at most three characters after
     /// it. An archive's entries are indexed whatever their names.
     #[test]
     fn a_folder_indexes_only_resource_names() {
-        let longest = "a".repeat(28) + ".gda";
-        let too_long = "a".repeat(29) + ".gda";
+        // Intentional improvement over vanilla's 32 characters (`docs/DIFFERENCES.md`).
+        let past_the_exes_limit = "a".repeat(200) + ".gda";
         for (name, valid) in [
             ("abi_base.gda", true),
             ("a.b", true),
             ("My File (2)-x.dds", true),
             ("two.dots.gda", true),
-            (longest.as_str(), true),
-            (too_long.as_str(), false),
+            (past_the_exes_limit.as_str(), true),
             ("", false),
             ("noextension", false),
             (".gda", false),

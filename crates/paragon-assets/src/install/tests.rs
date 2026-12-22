@@ -199,10 +199,8 @@ fn only_valid_loose_names_can_shadow_an_archive() {
     let game = temp_dir("loose_names");
     let loose = game.join("packages/core/override");
     let long = format!("λ{}.gda", "X".repeat(160));
-    let too_long = format!("{}.gda", "x".repeat(29));
     let invalid = [
         long.as_str(),
-        &too_long,
         "noextension",
         ".gda",
         "notes.json",
@@ -224,6 +222,20 @@ fn only_valid_loose_names_can_shadow_an_archive() {
     fs::remove_dir_all(game).unwrap();
     assert!(found.is_empty(), "invalid loose names: {found:?}");
     assert_eq!(picked, b"archive");
+}
+
+/// Intentional improvement over vanilla (`docs/DIFFERENCES.md`): a loose file whose name is over 32 characters
+/// (`IsValidResourceName` 0x004C55F0 refuses it) is found.
+#[test]
+fn a_loose_file_with_a_long_name_is_found() {
+    let game = temp_dir("long_loose_name");
+    let name = "p_darkspawn_barricade_01d_pbr_normalgl_p_darkspawn_barricade_01n.dds";
+    write(&game.join("packages/core/override").join(name), b"loose");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read(name);
+    drop(index);
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(found.unwrap(), b"loose");
 }
 
 /// ListNames (0x004E6A90) lists zero-length entries. FindResource (0x004C5C80) keeps

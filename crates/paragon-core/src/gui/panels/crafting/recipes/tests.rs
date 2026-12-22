@@ -19,7 +19,7 @@ fn display(known: &str) -> impl FnOnce(&str) -> ItemDisplay + '_ {
 }
 
 /// `GUI::Ingredient::Ingredient` 0x00725E70 copies the tag as given (+0x58), the CResRef being only the lookup's,
-/// which is the tag lower-cased and cut to the first RESREF_LEN characters (0x00A2A220); Need is the count passed
+/// which is the tag lower-cased (0x00A2A220); Need is the count passed
 /// in (+0xC4); Have starts at 0 (+0xD4), only `CountIngredientsMessage` (0x007262D0) counts it; Name and Icon are
 /// the template's, from `ReadDisplay` (0x007532E0), and empty where no template loads.
 #[test]
@@ -28,11 +28,10 @@ fn ingredient_0x00725e70_copies_the_tag_and_count_and_reads_the_template_by_its_
     assert_eq!((i.tag.as_str(), i.need, i.have), ("GEN_IM_ElfRoot", 3, 0));
     assert_eq!((i.name.as_str(), i.icon.as_str()), ("Elfroot", "it_elfroot"));
 
-    let long = "A".repeat(crate::world::pool::RESREF_LEN + 5);
-    let cut = "a".repeat(crate::world::pool::RESREF_LEN);
-    let i = IngredientView::ingredient(long, 1, display(&cut));
+    let lowered = "a".repeat(40);
+    let i = IngredientView::ingredient("A".repeat(40), 1, display(&lowered));
     assert_eq!(i.name, "Elfroot");
-    assert_eq!(i.tag, "A".repeat(RESREF_LEN + 5));
+    assert_eq!(i.tag, "A".repeat(40));
 
     let i = IngredientView::ingredient("flask".into(), 1, display("elfroot"));
     assert_eq!((i.name.as_str(), i.icon.as_str()), ("", ""));

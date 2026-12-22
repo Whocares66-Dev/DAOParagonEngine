@@ -60,8 +60,8 @@ pub struct MiniMapInfo<'a> {
 /// - `Area.ResRef` (+0x480) is set to the area's resref (0x0068B9DD to 0x0068BA14); with the file it stays empty.
 /// - The texture is `minimap_` and the first six characters of the area's resref (`Left(6)`, 0x0068BA2A to 0x0068BA91).
 ///
-/// `resref` is the area's own (+0x80), read as a `CResRef` gives its text (`ResRef::ToCString` 0x00A29F40): lower case,
-/// at most 32 characters ([`crate::world::pool::pool_key`]).
+/// `resref` is the area's own (+0x80), read as a `CResRef` gives its text (`ResRef::ToCString` 0x00A29F40): lower case
+/// ([`crate::world::pool::pool_key`]).
 ///
 /// The map's attributes are, by the names `CCArea::CCArea` (0x00688CB0) gives them: +0x50C MinimapBottom, +0x51C
 /// MinimapLeft, +0x52C MinimapTop, +0x53C MinimapRight, +0x54C MinimapWidth, +0x55C MinimapHeight, +0x4D0 Minimap.

@@ -3,13 +3,13 @@ use crate::game::crafting::{RecipeRow, recipe_row};
 use crate::scripting::strings::string_left;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::pool::{RESREF_LEN, pool_key};
+use crate::world::pool::pool_key;
 use std::borrow::Cow;
 
 impl IngredientView {
     /// `GUI::Ingredient::Ingredient` (0x00725E70): an ingredient of tag `tag` and Need `need`, its Have 0 until counted
     /// (0x007262D0), its Name and Icon empty unless `read_display` (`ItemTemplate::ReadDisplay` 0x007532E0) finds the
-    /// template whose resref is the tag made a `CResRef` (0x00A2A2B0: lower case, at most 32 characters) and gives
+    /// template whose resref is the tag made a `CResRef` (0x00A2A2B0: lower case) and gives
     /// them.
     fn ingredient(tag: String, need: i32, display: impl FnOnce(&str) -> ItemDisplay) -> Self {
         let ItemDisplay { name, icon, .. } = display(&template_key(&tag));
@@ -24,10 +24,10 @@ impl IngredientView {
 }
 
 fn template_key(name: &str) -> Cow<'_, str> {
-    if name.len() <= RESREF_LEN && !name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        Cow::Borrowed(name)
-    } else {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
         Cow::Owned(pool_key(name))
+    } else {
+        Cow::Borrowed(name)
     }
 }
 

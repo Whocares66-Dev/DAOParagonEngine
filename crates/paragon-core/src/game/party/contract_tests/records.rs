@@ -888,18 +888,18 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
     assert_eq!(order, [1, ENTER, DEATH]);
 }
 
-/// When the hero is made, the player shall immediately make it from its record's template lowered and cut to 32
-/// characters, or from `default_player` with no record. [CreateHero 0x0069D910: 0x0069D953, 0x0069D968, 0x0069D97C;
+/// When the hero is made, the player shall immediately make it from its record's template lowered, or
+/// from `default_player` with no record. [CreateHero 0x0069D910: 0x0069D953, 0x0069D968, 0x0069D97C;
 /// CResRef::FromWString 0x00A2A2B0; CopyLowered 0x00A2A090]
 #[test]
 fn the_hero_is_made_from_its_records_template_or_default_player() {
     // (case, the record's template, the template made from)
     let long = "A".repeat(40);
-    let cut = "a".repeat(crate::world::pool::RESREF_LEN);
+    let lowered = "a".repeat(40);
     let cases = [
         ("no record", None, "default_player"),
         ("lowered", Some("My_Hero"), "my_hero"),
-        ("cut to 32", Some(long.as_str()), cut.as_str()),
+        ("long, kept whole", Some(long.as_str()), lowered.as_str()),
         ("empty stays empty", Some(""), ""),
     ];
     assert_eq!(DEFAULT_PLAYER, "default_player");

@@ -47,16 +47,15 @@ pub(crate) struct AreaPool {
     slots: Vec<u32>,
 }
 
-/// The longest a resource name is kept (`CResRef::SetFromWString` 0x00A2A220 copies at most 0x20 characters).
-pub const RESREF_LEN: usize = 0x20;
-
 /// A template's name as the pools key it: the script's string made a `CResRef` (`CResRef::FromWString` 0x00A2A2B0,
 /// called by `CREATEPOOL` 0x006598D0 and the script's CreateObject) and turned back to text (`ResRef::ToString`
-/// 0x00A29EE0): lower case, at most [`RESREF_LEN`] characters, its extension kept. The pool map (+0x1D0) keys that
-/// exact text (`CCArea::CreatePool` 0x00687410 at 0x0068749B, and `CreateObject`'s lookup), so `wolf` and `wolf.utc`
-/// are two pools.
+/// 0x00A29EE0): lower case, its extension kept. The pool map (+0x1D0) keys that exact text (`CCArea::CreatePool`
+/// 0x00687410 at 0x0068749B, and `CreateObject`'s lookup), so `wolf` and `wolf.utc` are two pools.
+///
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (documented in `docs/DIFFERENCES.md` — do not revert for vanilla parity): the
+/// name is whole. The exe cuts it to 32 characters (`CResRef::SetFromWString` 0x00A2A220).
 pub fn pool_key(name: &str) -> String {
-    name.chars().take(RESREF_LEN).map(|c| c.to_ascii_lowercase()).collect()
+    name.to_ascii_lowercase()
 }
 
 /// An insert grows the map when `maxidx <= size / 4` (0x004C6A5B: `maxidx <= (size) >> 2`).
@@ -253,11 +252,8 @@ mod tests {
 
     /// `CResRef::FromWString` (0x00A2A2B0) as the pools key a name.
     #[test]
-    fn from_wstring_0x00a2a2b0_lowers_and_cuts_the_name() {
-        // SetFromWString (0x00A2A220) has a 32-character limit.
-        let long = format!("{}XYZ", "B".repeat(32));
-        let exact = "c".repeat(32);
-        let one_short = "d".repeat(31);
+    fn from_wstring_0x00a2a2b0_lowers_the_name() {
+        let long = "B".repeat(40);
         // (case, the name, its key)
         let cases = [
             // It lowers each character it copies (`tolower` at 0x00A2A283), so names that differ only in case are one
@@ -265,11 +261,9 @@ mod tests {
             ("lowered", "Arl101Cr_Undead", "arl101cr_undead".to_owned()),
             ("lowered, all capitals", "WOLF", "wolf".to_owned()),
             ("lowered, other characters kept", "a_B-9", "a_b-9".to_owned()),
-            // It copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E): a longer name is cut to
-            // its first [`RESREF_LEN`], and one of exactly that length is kept whole.
-            ("cut to RESREF_LEN", long.as_str(), "b".repeat(32)),
-            ("RESREF_LEN kept whole", exact.as_str(), exact.clone()),
-            ("one short kept whole", one_short.as_str(), one_short.clone()),
+            // The exe copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E). A long name is kept:
+            // an intentional improvement over vanilla (`docs/DIFFERENCES.md`).
+            ("long, kept whole", long.as_str(), "b".repeat(40)),
             // Of an empty string it is the empty resref: the name is zeroed (0x00A2A230..0x00A2A246) and no character
             // copied (JBE 0x00A2A249).
             ("empty", "", String::new()),

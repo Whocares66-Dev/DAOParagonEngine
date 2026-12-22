@@ -842,7 +842,8 @@ fn event_resource(name: &str) -> Value {
 }
 
 /// When a script asks an event's resource, GetEventResource shall immediately answer the name held where it is a
-/// resource's name (the table's rows: its length, its characters, its last `.`), else the empty name. [GetEventResource
+/// resource's name (the table's rows: its characters, its last `.`), else the empty name. A name over 32
+/// characters, which the exe refuses, is taken: an intentional improvement over vanilla (`docs/DIFFERENCES.md`). [GetEventResource
 /// 0x00659090: `ECResMan::IsValidResourceName` 0x004C55F0 non-strict (the PUSH 0 at 0x00659137), 0x0065914F;
 /// 0x004C55FE, 0x004C5604, 0x004C563C..0x004C569C]
 #[test]
@@ -853,13 +854,11 @@ fn get_event_resource_answers_a_valid_resource_name_or_empty() {
         taken: bool,
     }
 
-    let at_most = format!("{}.nss", "a".repeat(28));
-    let over = format!("{}.nss", "a".repeat(29));
+    let long = format!("{}.nss", "a".repeat(29));
     #[rustfmt::skip]
     let rows = [
         Row { case: "empty", name: "", taken: false },
-        Row { case: "32 characters", name: at_most.as_str(), taken: true },
-        Row { case: "33 characters", name: over.as_str(), taken: false },
+        Row { case: "33 characters", name: long.as_str(), taken: true },
         Row { case: "letters, digits and the punctuation", name: "Az09_-() x.nss", taken: true },
         Row { case: "lower and upper case", name: "abcxyz.ABC", taken: true },
         Row { case: "a digit extension", name: "ZZ.019", taken: true },
