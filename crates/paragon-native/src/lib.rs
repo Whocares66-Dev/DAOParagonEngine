@@ -10,7 +10,7 @@ pub use fsr3::{
     Fsr3Context, Fsr3CreateDesc, Fsr3DispatchDesc, Fsr3ImageDesc, Fsr3QualityMode, fsr3_is_compiled,
     fsr3_jitter_offset, fsr3_jitter_phase_count, fsr3_mip_bias, fsr3_render_resolution,
 };
-pub use video::{Decoded, Video, VideoInfo};
+pub use video::{Decoded, Planes, Video, VideoInfo};
 
 /// A failure reported by the native PhysX backend.
 #[derive(Debug, Clone)]

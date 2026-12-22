@@ -1,6 +1,6 @@
 //! Movie playback opens files by path and logs errors before skipping unreadable movies.
 
-use paragon_native::{Decoded, Video};
+use paragon_native::{Decoded, Planes, Video};
 use std::fs;
 
 #[test]
@@ -61,21 +61,20 @@ fn bink_decodes_valid_frames_before_reporting_a_terminal_error() {
 
     let info = video.info();
     assert_eq!((info.width, info.height, info.fps), (2, 2, 30.0));
-    // BinkVideo::DrawFrame (0x004D6C50) binds Y, Cr, Cb to binkNoAlpha.psh.
     // The second frame distinguishes the two chroma planes.
-    for (expected_time, rgb) in [(0.0, [255u8; 3]), (1.0 / 30.0, [255, 0, 0])] {
-        let Decoded::Frame { time, rgba } = video.step().expect("valid Bink packet") else {
+    assert!(!info.alpha);
+    for (expected_time, [y, u, v]) in [(0.0, [235, 128, 128]), (1.0 / 30.0, [81, 90, 240])] {
+        let Decoded::Frame { time, planes } = video.step().expect("valid Bink packet") else {
             panic!("expected a video frame");
         };
         assert!((time - expected_time).abs() < 1e-6);
-        assert_eq!(rgba.len(), 2 * 2 * 4);
-        for pixel in rgba.as_chunks::<4>().0 {
-            assert!(
-                pixel.iter().zip(rgb).all(|(c, expected)| c.abs_diff(expected) <= 2),
-                "{pixel:?}"
-            );
-            assert_eq!(pixel[3], 255);
-        }
+        let expected = Planes {
+            y: vec![y; 4],
+            u: vec![u],
+            v: vec![v],
+            alpha: None,
+        };
+        assert_eq!(planes, expected);
     }
     for _ in 0..2 {
         let err = video.step().expect_err("corrupt frame must never yield clean EOF");

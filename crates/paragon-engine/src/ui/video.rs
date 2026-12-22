@@ -1,7 +1,8 @@
 //! The game's pre-rendered movies (Bink, `.bik`; issue #94): drawn full-screen over everything, their sound through
 //! Bevy's audio, Space or Escape to skip. FFmpeg's Bink decoders run in the shim (native/video.cpp, paragon-assets's
 //! `Video`) on a thread of their own that hands the frames and the sound over; the frame is shown when the movie's own
-//! clock reaches its time, and the sound is a stream the audio device pulls from what the thread has decoded.
+//! clock reaches its time, its colours made of the decoder's planes on the GPU ([`crate::render::bink_picture`]), and the
+//! sound is a stream the audio device pulls from what the thread has decoded.
 //!
 //! As the engine plays them (lib-agent-2's readings, DAOLib dev/ on the movie's path and player):
 //! - the script command PlayMovie (173, ForScript_PlayMovie 0x006DC680) queues the name as given, extension and all, (a

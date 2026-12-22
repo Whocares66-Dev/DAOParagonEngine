@@ -21,8 +21,11 @@ fn a_movie_is_found_by_its_name_and_read_as_frames_and_sound() {
     let (mut frames, mut sound) = (0, 0usize);
     while frames < 10 {
         match video.step().expect("decode") {
-            Decoded::Frame { time, rgba } => {
-                assert_eq!(rgba.len(), 1280 * 720 * 4);
+            Decoded::Frame { time, planes } => {
+                assert_eq!(
+                    (planes.y.len(), planes.u.len(), planes.v.len()),
+                    (1280 * 720, 640 * 360, 640 * 360)
+                );
                 // game_intro_head.bik gives 10,000,000 / 333,333 frames per second.
                 let expected_time = f64::from(frames) * 333_333.0 / 10_000_000.0;
                 assert!((time - expected_time).abs() < 1e-6, "frame {frames} at {time}");

@@ -2,6 +2,7 @@
 //! sky, trees, visual effects and the objects' glow.
 
 pub mod arrows;
+pub(crate) mod bink_picture;
 pub mod cloth;
 pub mod display_gamma;
 pub(crate) mod distortion_mask;

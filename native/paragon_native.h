@@ -281,6 +281,7 @@ extern "C"
         double fps;                          // 0 if unknown
         double duration;                     // seconds, 0 if unknown
         uint32_t audio_rate, audio_channels; // 0 without sound
+        uint32_t alpha;                      // 1 where the frames have an alpha plane
     } dl_video_info_t;
 
     const char *dl_video_last_error(void);
@@ -289,7 +290,9 @@ extern "C"
     int dl_video_info(const dl_video *video, dl_video_info_t *out);
     int dl_video_step(dl_video *video);
     double dl_video_time(const dl_video *video);                                // seconds; -1 for a frame with none
-    int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity);    // width * height * 4
+    // The frame's plane 0 Y, 1 U, 2 V, 3 alpha, a byte a pixel with tight rows, U and V half the size (rounded up) each
+    // way; 0 where it has none or `size` is not its size.
+    int dl_video_plane(const dl_video *video, int plane, uint8_t *out, size_t size);
     size_t dl_video_audio(const dl_video *video, float *out, size_t capacity); // samples; the count alone for null
 
     // -- AMD FidelityFX FSR 3.1.4 Upscaler (native/fsr3.cpp, Vulkan backend).

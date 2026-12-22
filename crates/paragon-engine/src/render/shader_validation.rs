@@ -64,6 +64,7 @@ struct Lights {
 const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.wesl";
 
 const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
+    ("dao_bink.wesl", include_str!("shaders/dao_bink.wesl")),
     ("dao_display_gamma.wesl", include_str!("shaders/dao_display_gamma.wesl")),
     ("dao_distortion.wesl", include_str!("shaders/dao_distortion.wesl")),
     (
@@ -687,6 +688,17 @@ impl LinkedShaderCache {
                 "struct Globals { time: f32, delta_time: f32, frame_count: u32 };",
             ),
             (
+                "embedded://bevy_ui_render/ui_vertex_output.wesl",
+                r#"struct UiVertexOutput {
+    @location(0) uv: vec2<f32>,
+    @location(1) border_widths: vec4<f32>,
+    @location(2) border_radius_x: vec4<f32>,
+    @location(3) border_radius_y: vec4<f32>,
+    @location(4) @interpolate(flat) size: vec2<f32>,
+    @builtin(position) position: vec4<f32>,
+};"#,
+            ),
+            (
                 "embedded://bevy_render/bindless.wesl",
                 r#"enable wgpu_binding_array;
 @group(3) @binding(1) var bindless_samplers_filtering: binding_array<sampler>;
@@ -1001,7 +1013,7 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
     for &(name, source) in FULLSCREEN_POSTPROCESS_SHADERS {
         let id = harness.register_shader(name, source);
         match name {
-            "dao_display_gamma.wesl" | "dao_distortion_composite.wesl" => {
+            "dao_bink.wesl" | "dao_display_gamma.wesl" | "dao_distortion_composite.wesl" => {
                 validate_and_lower(name, &harness.link(id, &[], name));
             }
             "dao_frame.wesl" => {

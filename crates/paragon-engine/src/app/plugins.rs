@@ -191,6 +191,7 @@ impl PluginGroup for RenderPlugins {
             .add(render::glow::GlowPlugin)
             .add(render::vfx::VfxPlugin)
             .add(render::display_gamma::DisplayGammaPlugin)
+            .add(render::bink_picture::BinkPicturePlugin)
             .add(render::cloth::ClothPlugin)
             .add(render::trees::TreesPlugin)
             .add(render::lights::SceneLightsPlugin)

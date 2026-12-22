@@ -533,8 +533,8 @@ gog,decision,note
 0x00468250,replaced,Renderer::MoviePlayerInternal::SetDirectSound: Gives Bink the DirectSound device: the movie's sound is a Bevy audio stream (ui/video.rs MovieSound).
 0x00468270,replaced,Renderer::MoviePlayerInternal::ApplyVolume: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004682d0,replaced,"Renderer::MoviePlayerInternal::SetCropToFill: Sets cover-the-screen (crop to fill, default off, +0x40): Paragon's player always fits the movie's aspect (ui/video.rs); no caller of the game's sets it."
-0x00468300,not-needed,"Renderer::MoviePlayerInternal::CreateFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
-0x004683c0,not-needed,"Renderer::MoviePlayerInternal::DestroyFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x00468300,not-needed,"Renderer::MoviePlayerInternal::CreateFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
+0x004683c0,not-needed,"Renderer::MoviePlayerInternal::DestroyFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
 0x00468450,not-needed,Graphics::IMoviePlayer::IMoviePlayer: Interface base constructor.
 0x00468460,not-needed,Graphics::IMoviePlayer::`scalar deleting destructor': Destructor: Rust drops it.
 0x00468480,replaced,"Renderer::MoviePlayerInternal::IsPlaying: The player's playing flag (+0x41, cleared at the movie's end or Close): ui/video.rs Movies::busy."
@@ -542,7 +542,7 @@ gog,decision,note
 0x004684e0,replaced,"Renderer::MoviePlayerInternal::Pause: BinkPause of the open movie: the game does not pause a movie (GameModeMovie freezes the world, not the movie); the clock in ui/video.rs runs on."
 0x00468520,replaced,"Renderer::MoviePlayerInternal::Close: Close and Stop (BinkClose, frame buffers destroyed, flags cleared): ui/video.rs stop()."
 0x004687a0,replaced,Renderer::MoviePlayerInternal::Draw: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
-0x004688a0,not-needed,"Renderer::MoviePlayerInternal::OnDeviceReset: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004688a0,not-needed,"Renderer::MoviePlayerInternal::OnDeviceReset: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
 0x004689f0,replaced,Renderer::MoviePlayerInternal::SetElapsedTime: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x00468a20,replaced,"Renderer::MoviePlayerInternal::Stop: Close and Stop (BinkClose, frame buffers destroyed, flags cleared): ui/video.rs stop()."
 0x00468a90,replaced,Renderer::MoviePlayerInternal::OpenBink: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
@@ -1890,18 +1890,18 @@ gog,decision,note
 0x004d68a0,replaced,"WorldDatabase::ReleaseObject: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
 0x004d68d0,replaced,BinkVideo::DestroyPlaneTextures: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
-0x004d6960,not-needed,"BinkVideo::CreatePlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
-0x004d6a50,not-needed,"BinkVideo::LockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
-0x004d6bd0,not-needed,"BinkVideo::UnlockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
-0x004d6c50,replaced,BinkVideo::DrawFrame: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x004d6960,not-needed,"BinkVideo::CreatePlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
+0x004d6a50,not-needed,"BinkVideo::LockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
+0x004d6bd0,not-needed,"BinkVideo::UnlockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
+0x004d6c50,replaced,BinkVideo::DrawFrame: the Bink planes drawn by a Bevy UI material (render/bink_picture.rs) with binkAlpha.psh's colours (render/shaders/dao_bink.wesl).
 0x004d7220,not-needed,"Multithreading::SynchSafePointerListBase::RemoveHolder: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7310,not-needed,"Multithreading::SynchSafePointer<?>::Release: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7360,not-needed,"Multithreading::SynchSafePointerListBase::AddHolder: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7420,not-needed,"Multithreading::SynchSafePointer<?>::SynchSafePointer: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7450,not-needed,"Multithreading::SynchSafePointer<?>::operator=: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d74a0,not-needed,"Multithreading::SynchSafePointer<?>::operator=_copy: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
-0x004d74f0,not-needed,"BinkVideo::ReleaseDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
-0x004d7540,not-needed,"BinkVideo::CreateDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004d74f0,not-needed,"BinkVideo::ReleaseDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
+0x004d7540,not-needed,"BinkVideo::CreateDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes the planes in the shim (native/video.cpp) and Bevy owns the textures and the device (render/bink_picture.rs)."
 0x004d7ae0,not-needed,"Multithreading::SynchSafePointerListBase::ReleaseStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7ba0,not-needed,"Multithreading::SynchSafePointerListBase::AcquireStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7c20,not-needed,"Stub::GetVectorByteSize_0x8: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."

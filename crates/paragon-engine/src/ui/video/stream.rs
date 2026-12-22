@@ -1,6 +1,6 @@
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
-use paragon_assets::{Decoded, Video};
+use paragon_assets::{Decoded, Planes, Video};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -161,7 +161,7 @@ pub(super) struct Frame {
     pub(super) time: f64,
     /// Its number in the movie, 1-based as Bink counts them.
     pub(super) number: u32,
-    pub(super) rgba: Vec<u8>,
+    pub(super) planes: Planes,
 }
 
 /// The decoder thread: frames and sound until the movie ends or is let go.
@@ -189,9 +189,9 @@ pub(super) fn decode_loop(
             return;
         }
         match step() {
-            Ok(Decoded::Frame { time, rgba }) => {
+            Ok(Decoded::Frame { time, planes }) => {
                 number += 1;
-                let mut frame = Frame { time, number, rgba };
+                let mut frame = Frame { time, number, planes };
                 loop {
                     match frames.try_send(frame) {
                         Ok(()) => break,

@@ -189,6 +189,7 @@ fn decode_does_not_block_when_audio_output_is_unavailable() {
         duration: 5.0,
         audio_rate: 1000,
         audio_channels: 2,
+        alpha: false,
     };
     let (tx, rx) = mpsc::sync_channel(16);
     let stream = Arc::new(stream::Stream::new(info.audio_rate, info.audio_channels as u16, false));
@@ -214,7 +215,7 @@ fn decode_does_not_block_when_audio_output_is_unavailable() {
                 } else {
                     Ok(Decoded::Frame {
                         time: f64::from(idx / 2) * 0.5,
-                        rgba: vec![idx as u8; 16],
+                        planes: planes(idx as u8),
                     })
                 }
             },
@@ -250,6 +251,7 @@ fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
         duration: 4.0,
         audio_rate: 1000,
         audio_channels: 1,
+        alpha: false,
     };
     let (tx, rx) = mpsc::sync_channel(8);
     let stream = Arc::new(stream::Stream::new(info.audio_rate, 1, true));
@@ -275,7 +277,7 @@ fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
                     }),
                     2 => Ok(Decoded::Frame {
                         time: 2.0,
-                        rgba: vec![9, 8, 7, 255],
+                        planes: planes(9),
                     }),
                     _ => Ok(Decoded::End),
                 }
@@ -296,7 +298,7 @@ fn decode_unblocks_when_audio_output_is_lost_mid_movie() {
     let frame = rx
         .recv_timeout(Duration::from_secs(2))
         .expect("video frame must arrive once audio output drops");
-    assert_eq!(frame.rgba, vec![9, 8, 7, 255]);
+    assert_eq!(frame.planes, planes(9));
     handle.join().expect("decoder finishes cleanly");
     assert!(stream.done.load(Ordering::Relaxed));
     assert!(stream.samples.lock().unwrap().is_empty());
@@ -449,18 +451,14 @@ fn present_app() -> App {
     app
 }
 
-fn blank_test_image(app: &mut App) -> Handle<Image> {
-    app.world_mut().resource_mut::<Assets<Image>>().add(Image::new_fill(
-        bevy::render::render_resource::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        bevy::render::render_resource::TextureDimension::D2,
-        &[0, 0, 0, 255],
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        default(),
-    ))
+/// A frame of one pixel, each plane its own value from `y` on.
+fn planes(y: u8) -> paragon_assets::Planes {
+    paragon_assets::Planes {
+        y: vec![y],
+        u: vec![y + 1],
+        v: vec![y + 2],
+        alpha: None,
+    }
 }
 
 #[test]
@@ -471,14 +469,13 @@ fn short_movie_with_unconsumed_audio_ends_when_audio_output_is_unavailable() {
     use std::time::Duration;
 
     let mut app = present_app();
-    let image = blank_test_image(&mut app);
     let node = app.world_mut().spawn(Node::default()).id();
     let picture = app.world_mut().spawn(Node::default()).id();
     let (tx, rx) = mpsc::sync_channel(4);
     tx.send(stream::Frame {
         time: 0.0,
         number: 1,
-        rgba: vec![10, 20, 30, 255],
+        planes: planes(10),
     })
     .unwrap();
     drop(tx);
@@ -493,12 +490,15 @@ fn short_movie_with_unconsumed_audio_ends_when_audio_output_is_unavailable() {
         duration: 0.1,
         audio_rate: 44100,
         audio_channels: 2,
+        alpha: false,
     };
+    let shown =
+        crate::render::bink_picture::BinkPicture::blank(&info, &mut app.world_mut().resource_mut::<Assets<Image>>());
     app.world_mut().resource_mut::<Movies>().active = Some(Active::for_test(
         info,
         rx,
         Some(stream.clone()),
-        image.clone(),
+        shown.clone(),
         node,
         picture,
     ));
@@ -507,15 +507,10 @@ fn short_movie_with_unconsumed_audio_ends_when_audio_output_is_unavailable() {
     app.update();
     assert!(!app.world().resource::<Movies>().active.as_ref().unwrap().ended());
     assert!(stream.samples.lock().unwrap().is_empty());
-    assert_eq!(
-        app.world()
-            .resource::<Assets<Image>>()
-            .get(&image)
-            .unwrap()
-            .data
-            .as_deref(),
-        Some([10, 20, 30, 255].as_slice())
-    );
+    // The shader's cR is the V plane and its cB the U plane; with no alpha plane the picture is opaque.
+    let images = app.world().resource::<Assets<Image>>();
+    let bytes = shown.planes().map(|h| images.get(h).unwrap().data.clone().unwrap());
+    assert_eq!(bytes, [vec![10], vec![12], vec![11], vec![255]]);
 
     // Tick 2 advances clock past the frame step (0.1 s); movie must end even with no audio output.
     app.world_mut()
@@ -532,7 +527,6 @@ fn eof_probe_preserves_newly_arrived_video_frame_instead_of_dropping_it() {
     use std::sync::mpsc;
 
     let mut app = present_app();
-    let image = blank_test_image(&mut app);
     let node = app.world_mut().spawn(Node::default()).id();
     let picture = app.world_mut().spawn(Node::default()).id();
     let (tx, rx) = mpsc::sync_channel(4);
@@ -543,8 +537,9 @@ fn eof_probe_preserves_newly_arrived_video_frame_instead_of_dropping_it() {
         duration: 0.1,
         audio_rate: 0,
         audio_channels: 0,
+        alpha: false,
     };
-    let mut active = Active::for_test(info, rx, None, image, node, picture);
+    let mut active = Active::for_test(info, rx, None, default(), node, picture);
 
     // Probing an empty live channel leaves ahead empty and does not disconnect.
     active.poll_frame();
@@ -555,7 +550,7 @@ fn eof_probe_preserves_newly_arrived_video_frame_instead_of_dropping_it() {
     tx.send(stream::Frame {
         time: 0.05,
         number: 2,
-        rgba: vec![42, 43, 44, 255],
+        planes: planes(42),
     })
     .unwrap();
     active.poll_frame();
@@ -575,7 +570,6 @@ fn movie_reaching_eof_before_first_picture_ends_immediately() {
     use std::sync::{Arc, mpsc};
 
     let mut app = present_app();
-    let image = blank_test_image(&mut app);
     let node = app.world_mut().spawn(Node::default()).id();
     let picture = app.world_mut().spawn(Node::default()).id();
     let (tx, rx) = mpsc::sync_channel::<stream::Frame>(4);
@@ -592,9 +586,10 @@ fn movie_reaching_eof_before_first_picture_ends_immediately() {
         duration: 1.0,
         audio_rate: 44100,
         audio_channels: 2,
+        alpha: false,
     };
     app.world_mut().resource_mut::<Movies>().active =
-        Some(Active::for_test(info, rx, Some(stream), image, node, picture));
+        Some(Active::for_test(info, rx, Some(stream), default(), node, picture));
 
     app.update();
     assert!(
@@ -627,6 +622,7 @@ fn space_skips_active_script_movie_in_one_preupdate() {
             duration: 1.0,
             audio_rate: 44100,
             audio_channels: 2,
+            alpha: false,
         },
         std::sync::mpsc::channel().1,
         None,

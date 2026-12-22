@@ -1,9 +1,8 @@
 use super::stream::{Frame, MovieSound, Stream, decode, read_header};
 use super::{Movies, Origin, Request, movie_playback, quad};
+use crate::render::bink_picture::BinkPicture;
 use crate::world::level::Install;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use paragon_assets::{Video, VideoInfo};
 use paragon_core::gui::{GameMode, Interface};
@@ -24,7 +23,7 @@ pub(super) struct Active {
     stream: Option<Arc<Stream>>,
     /// Set by the thread when the movie could not be read on.
     failed: Arc<Mutex<Option<String>>>,
-    image: Handle<Image>,
+    planes: BinkPicture,
     node: Entity,
     picture: Entity,
     sound: Option<Entity>,
@@ -65,7 +64,7 @@ impl Active {
         info: VideoInfo,
         frames: Receiver<Frame>,
         stream: Option<Arc<Stream>>,
-        image: Handle<Image>,
+        planes: BinkPicture,
         node: Entity,
         picture: Entity,
     ) -> Self {
@@ -80,7 +79,7 @@ impl Active {
             ahead: None,
             stream,
             failed: Arc::new(Mutex::new(None)),
-            image,
+            planes,
             node,
             picture,
             sound: None,
@@ -164,22 +163,6 @@ pub(super) fn take(mut movies: ResMut<Movies>, mut interface: ResMut<Interface>)
     }
 }
 
-fn blank(info: &VideoInfo) -> Image {
-    let mut image = Image::new_fill(
-        Extent3d {
-            width: info.width.max(1),
-            height: info.height.max(1),
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        &[0, 0, 0, 255],
-        TextureFormat::Rgba8UnormSrgb,
-        default(),
-    );
-    image.sampler = ImageSampler::linear();
-    image
-}
-
 /// Ends the movie playing: its thread told, its sound and picture gone.
 fn stop(commands: &mut Commands, done: Active) -> String {
     if let Some(stream) = &done.stream {
@@ -199,6 +182,7 @@ pub(super) struct PlayFrame<'w, 's> {
     install: Res<'w, Install>,
     movies: ResMut<'w, Movies>,
     images: ResMut<'w, Assets<Image>>,
+    pictures: ResMut<'w, Assets<BinkPicture>>,
     cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
     audio_output: Option<Res<'w, crate::audio::audio_device::AudioOutput>>,
 }
@@ -222,6 +206,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
         install,
         movies,
         images,
+        pictures,
         cutscenes,
         audio_output,
     } = frame;
@@ -304,7 +289,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             warn!("movie {}: no thread", next.name);
             continue;
         }
-        let image = images.add(blank(&info));
+        let planes = BinkPicture::blank(&info, images);
         // Over the world, under the interface's movies, as the game draws them (0x0052A600); black round the picture.
         let mut picture = Entity::PLACEHOLDER;
         let node = commands
@@ -323,7 +308,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             .with_children(|parent| {
                 picture = parent
                     .spawn((
-                        ImageNode::new(image.clone()),
+                        MaterialNode(pictures.add(planes.clone())),
                         Node {
                             width: Val::Px(1.0),
                             height: Val::Px(1.0),
@@ -346,7 +331,7 @@ fn play_movies(frame: &mut PlayFrame, movie_mode: bool) -> bool {
             ahead: None,
             stream: Some(stream),
             failed,
-            image,
+            planes,
             node,
             picture,
             sound: None,
@@ -478,9 +463,7 @@ pub(super) fn present(
             active.next = key; // BinkGoto (0x0046874A)
             active.clock = active.clock.max(at);
         }
-        if let Some(mut image) = images.get_mut(&active.image) {
-            image.data = Some(frame.rgba);
-        }
+        active.planes.show(frame.planes, &mut images);
     }
     // Check once more for disconnection without dropping a newly arrived frame.
     active.poll_frame();

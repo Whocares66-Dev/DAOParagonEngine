@@ -147,7 +147,8 @@ fn game_app() -> App {
             .disable::<crate::render::gtao::GtaoPlugin>()
             .disable::<crate::render::occlusion::CreatureOcclusionPlugin>()
             .disable::<crate::render::material::DaoMaterialPlugin>()
-            .disable::<crate::render::display_gamma::DisplayGammaPlugin>(),
+            .disable::<crate::render::display_gamma::DisplayGammaPlugin>()
+            .disable::<crate::render::bink_picture::BinkPicturePlugin>(),
         crate::modes::ModesPlugin,
     ));
     app

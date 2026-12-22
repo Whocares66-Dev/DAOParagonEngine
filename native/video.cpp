@@ -1,8 +1,8 @@
 // Bink video for Paragon: FFmpeg's Bink 1 demuxer and its video and audio decoders (libavformat's
 // bink, libavcodec's bink, binkaudio_dct and binkaudio_rdft; LGPL, statically linked from vcpkg,
 // whose ffmpeg is built with avcodec and avformat alone). The game's movies (.bik) are read here
-// and handed to Rust as RGBA frames and interleaved float samples, each with its time; the player
-// (crates/paragon/src/video.rs) does the rest.
+// and handed to Rust as the decoder's own planes and interleaved float samples, each with its time; the player
+// (crates/paragon-engine/src/ui/video.rs) does the rest, its shader (dao_bink.wesl) the colours, as the game's does.
 #include "paragon_native.h"
 
 extern "C"
@@ -15,7 +15,7 @@ extern "C"
 }
 
 #include <algorithm>
-#include <cmath>
+#include <array>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -89,80 +89,36 @@ struct Item
 {
     int kind = 0; // 1 video, 2 audio
     double time = 0;
-    std::vector<uint8_t> rgba;
+    std::array<std::vector<uint8_t>, 4> planes; // Y, U, V and the alpha, their rows tight; no alpha where the movie has none
     std::vector<float> samples;
 };
 
-// One output channel of binkAlpha.psh / binkNoAlpha.psh (shaders.erf; `fxc /dumpbin`: ps_2_0, `dp4 c, (Y, cR, cB, 1)` with the
-// rows c1, c2 and c3 the listing defines), and the 8-bit back buffer's clamp and round of what the pixel shader writes.
-uint8_t Channel(float y, float cr, float cb, float kY, float kCr, float kCb, float k1)
-{
-    float v = kY * y + kCr * cr + kCb * cb + k1;
-    v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-    return static_cast<uint8_t>(v * 255.0f + 0.5f);
-}
-
-// A chroma plane's value at a luma pixel, as the sampler gives it: the half-size plane read bilinearly at the pixel's centre
-// (DrawFrame 0x004D6C50 sets every plane's min, mag and mip filters to the engine's 2, linear, and its addressing to 7), clamped
-// at the edges.
-float ChromaAt(const uint8_t *plane, ptrdiff_t stride, int cw, int ch, int x, int y)
-{
-    const float fx = (static_cast<float>(x) + 0.5f) * 0.5f - 0.5f;
-    const float fy = (static_cast<float>(y) + 0.5f) * 0.5f - 0.5f;
-    const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
-    const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
-    auto at = [&](int xx, int yy) {
-        xx = xx < 0 ? 0 : (xx >= cw ? cw - 1 : xx);
-        yy = yy < 0 ? 0 : (yy >= ch ? ch - 1 : yy);
-        return static_cast<float>(plane[static_cast<ptrdiff_t>(yy) * stride + xx]) / 255.0f;
-    };
-    const float top = at(x0, y0) * (1.0f - tx) + at(x0 + 1, y0) * tx;
-    const float bottom = at(x0, y0 + 1) * (1.0f - tx) + at(x0 + 1, y0 + 1) * tx;
-    return top * (1.0f - ty) + bottom * ty;
-}
-
+// Bink's two: planar 4:2:0, with an alpha plane or without.
 bool SupportedPixelFormat(int fmt)
 {
-    return fmt == AV_PIX_FMT_YUV420P || fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVA420P ||
-           fmt == AV_PIX_FMT_GRAY8;
+    return fmt == AV_PIX_FMT_YUV420P || fmt == AV_PIX_FMT_YUVA420P;
 }
 
-// A planar 4:2:0 frame (with or without alpha) or 8-bit grayscale frame as RGBA, as the game's Bink pixel shaders make
-// it (binkAlpha.psh, binkNoAlpha.psh): the one matrix and offsets their listings define whatever range the frame says,
-// the chroma read bilinearly, and the alpha the alpha plane's (at the draw alpha of 1.0 `MoviePlayerInternal::Draw`
-// gives), 1 where there is none. Returns false and records an error for unsupported formats or missing planes.
-bool ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
+// The frame's planes with their rows tight, as the textures take them. Returns false and records an error for unsupported
+// formats or missing planes.
+bool CopyPlanes(const AVFrame *f, std::array<std::vector<uint8_t>, 4> &out)
 {
     if (!f || f->width <= 0 || f->height <= 0)
         return Fail("invalid video frame dimensions");
     if (!SupportedPixelFormat(f->format))
         return Fail("unsupported video pixel format");
-    const bool alpha = f->format == AV_PIX_FMT_YUVA420P;
-    const bool gray = f->format == AV_PIX_FMT_GRAY8;
-    if (!f->data[0] || (!gray && (!f->data[1] || !f->data[2])) || (alpha && !f->data[3]))
-        return Fail("video frame is missing required image planes");
-    const int w = f->width, h = f->height;
-    out.resize(static_cast<size_t>(w) * h * 4);
-    const int cw = (w + 1) / 2, ch = (h + 1) / 2;
-    // The neutral chroma a frame without planes gives.
-    const float neutral = 128.0f / 255.0f;
-    for (int y = 0; y < h; ++y)
+    const size_t planes = f->format == AV_PIX_FMT_YUVA420P ? 4 : 3;
+    for (size_t p = 0; p < planes; ++p)
     {
-        const uint8_t *py = f->data[0] + static_cast<ptrdiff_t>(y) * f->linesize[0];
-        const uint8_t *pa = alpha ? f->data[3] + static_cast<ptrdiff_t>(y) * f->linesize[3] : nullptr;
-        uint8_t *o = out.data() + static_cast<size_t>(y) * w * 4;
-        for (int x = 0; x < w; ++x)
-        {
-            const float lum = static_cast<float>(py[x]) / 255.0f;
-            // The shader's cR (sampler 1) is the frame's V plane and its cB (sampler 2) the U plane.
-            const float cr = gray ? neutral : ChromaAt(f->data[2], f->linesize[2], cw, ch, x, y);
-            const float cb = gray ? neutral : ChromaAt(f->data[1], f->linesize[1], cw, ch, x, y);
-            o[0] = Channel(lum, cr, cb, 1.16412354f, 1.59579468f, 0.0f, -0.87065506f);
-            o[1] = Channel(lum, cr, cb, 1.16412354f, -0.813476562f, -0.391448975f, 0.529705048f);
-            o[2] = Channel(lum, cr, cb, 1.16412354f, 0.0f, 2.01782227f, -1.08166885f);
-            o[3] = pa ? pa[x] : 255;
-            o += 4;
-        }
+        if (!f->data[p])
+            return Fail("video frame is missing required image planes");
+        const bool chroma = p == 1 || p == 2;
+        const size_t w = static_cast<size_t>(chroma ? (f->width + 1) / 2 : f->width);
+        const int h = chroma ? (f->height + 1) / 2 : f->height;
+        out[p].resize(w * static_cast<size_t>(h));
+        for (int y = 0; y < h; ++y)
+            std::memcpy(out[p].data() + static_cast<size_t>(y) * w,
+                        f->data[p] + static_cast<ptrdiff_t>(y) * f->linesize[p], w);
     }
     return true;
 }
@@ -317,7 +273,7 @@ struct dl_video
                 item.kind = 1;
                 const int64_t pts = frame->best_effort_timestamp;
                 item.time = pts == AV_NOPTS_VALUE ? -1.0 : pts * av_q2d(format->streams[videoStream]->time_base);
-                if (!ToRgba(frame, item.rgba))
+                if (!CopyPlanes(frame, item.planes))
                 {
                     RecordError(lastError);
                     av_frame_unref(frame);
@@ -478,6 +434,7 @@ extern "C"
                 const AVRational rate =
                     av_guess_frame_rate(video->format, video->format->streams[video->videoStream], nullptr);
                 out->fps = rate.den ? av_q2d(rate) : 0.0;
+                out->alpha = video->video->pix_fmt == AV_PIX_FMT_YUVA420P;
                 out->duration =
                     video->format->duration > 0 ? video->format->duration / static_cast<double>(AV_TIME_BASE) : 0.0;
                 out->audio_rate = (video->audio && video->audio->sample_rate > 0)
@@ -510,16 +467,16 @@ extern "C"
         return VideoGuard([&]() -> double { return video ? video->current.time : -1.0; }, -1.0);
     }
 
-    int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity)
+    int dl_video_plane(const dl_video *video, int plane, uint8_t *out, size_t size)
     {
         return VideoGuard(
             [&]() -> int {
-                if (!video || !out)
+                if (!video || !out || plane < 0 || plane > 3)
                     return 0;
-                const auto &rgba = video->current.rgba;
-                if (rgba.empty() || capacity < rgba.size())
+                const auto &bytes = video->current.planes[static_cast<size_t>(plane)];
+                if (bytes.empty() || size != bytes.size())
                     return 0;
-                std::memcpy(out, rgba.data(), rgba.size());
+                std::memcpy(out, bytes.data(), bytes.size());
                 return 1;
             },
             0);
