@@ -86,6 +86,7 @@ pub(crate) struct Graphics {
     pub shadow_compute: Option<OsString>,
     pub gpu_cloth: Option<OsString>,
     pub gpu_vfx: Option<OsString>,
+    pub no_bindless: bool,
     pub no_occlusion_culling: bool,
     pub no_lightmaps: bool,
     pub no_sun_shadows: bool,
@@ -135,6 +136,7 @@ impl Settings {
     fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Self {
         let present = |key| lookup(key).is_some();
         let text = |key: &str| lookup(key)?.into_string().ok();
+        let disabled = |key| text(key).is_some_and(|s| s == "0" || s.eq_ignore_ascii_case("false"));
         let path = |key| lookup(key).map(PathBuf::from);
         let ambient =
             lookup("PARAGON_AMBIENT").map(|raw| raw.to_str().and_then(float_list).map_or(Vec3::ZERO, Vec3::from_array));
@@ -187,8 +189,8 @@ impl Settings {
                 shadow_compute: lookup("PARAGON_SHADOW_COMPUTE"),
                 gpu_cloth: lookup("PARAGON_GPU_CLOTH"),
                 gpu_vfx: lookup("PARAGON_GPU_VFX"),
-                no_occlusion_culling: text("PARAGON_OCCLUSION_CULLING")
-                    .is_some_and(|s| s == "0" || s.eq_ignore_ascii_case("false")),
+                no_bindless: disabled("PARAGON_BINDLESS"),
+                no_occlusion_culling: disabled("PARAGON_OCCLUSION_CULLING"),
                 no_lightmaps: present("PARAGON_NO_LIGHTMAPS"),
                 no_sun_shadows: present("PARAGON_NO_SUN_SHADOWS"),
                 ambient,
@@ -313,6 +315,17 @@ mod tests {
             hdr(&[("PARAGON_MACOS_EDR", "1"), ("PARAGON_HDR_OUTPUT", "OFF")]),
             Some(Off)
         );
+    }
+
+    #[test]
+    fn bindless_materials_follow_the_device_unless_explicitly_disabled() {
+        assert!(!settings(&[]).graphics.no_bindless);
+        for value in ["0", "FaLsE"] {
+            assert!(settings(&[("PARAGON_BINDLESS", value)]).graphics.no_bindless);
+        }
+        for value in ["", "1", "true", "invalid"] {
+            assert_eq!(settings(&[("PARAGON_BINDLESS", value)]), Settings::default());
+        }
     }
 
     #[test]

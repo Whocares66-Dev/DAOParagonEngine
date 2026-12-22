@@ -272,7 +272,8 @@ macro_rules! character_material {
             }
 
             fn bindless_supported(render_device: &RenderDevice) -> bool {
-                DaoCharacterBindings::bindless_supported(render_device)
+                !super::bindless::force_individual(render_device)
+                    && DaoCharacterBindings::bindless_supported(render_device)
             }
 
             fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
@@ -294,11 +295,20 @@ macro_rules! character_material {
                     light_slices: CHARACTER_LIGHT_SLICES,
                     scene_fog: crate::render::material::scene_fog::SCENE_FOG,
                 }
-                .build_bind_group(layout, render_device, param, force_no_bindless, output)
+                .build_bind_group(
+                    layout,
+                    render_device,
+                    param,
+                    force_no_bindless || super::bindless::force_individual(render_device),
+                    output,
+                )
             }
 
             fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-                DaoCharacterBindings::bind_group_layout_entries(render_device, force_no_bindless)
+                DaoCharacterBindings::bind_group_layout_entries(
+                    render_device,
+                    force_no_bindless || super::bindless::force_individual(render_device),
+                )
             }
         }
     };

@@ -1,7 +1,7 @@
 //! Dragon Age: Origins — Paragon Launcher.
 //!
 //! Lightweight standalone `eframe`/`egui` desktop launcher inspired by vanilla `DAOriginsLauncher.exe`,
-//! managing real `options.ini` and `paragon.ini` configuration files and launching the sibling `paragon` binary.
+//! managing real `DragonAge.ini` and `paragon.ini` configuration files and launching the sibling `paragon` binary.
 
 pub mod config;
 pub mod folder_picker;

@@ -1,4 +1,4 @@
-//! Comment- and section-preserving INI document reader/writer used for `options.ini` and `paragon.ini`.
+//! Comment- and section-preserving INI document reader/writer used for `DragonAge.ini` and `paragon.ini`.
 
 /// A parsed INI document that preserves section order, unknown sections, unknown keys, comments, and blank lines.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,7 +52,7 @@ impl IniDocument {
     /// Sets `[section] key` to `value`, updating the existing line in place or inserting into the section.
     ///
     /// When `spaced_equals` is `true`, formats as `Key = Value` (`paragon.ini` style); otherwise `Key=Value`
-    /// (`options.ini` style).
+    /// (`DragonAge.ini` style).
     pub fn set(&mut self, section: &str, key: &str, value: &str, spaced_equals: bool) {
         let formatted = if spaced_equals {
             format!("{key} = {value}")

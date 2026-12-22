@@ -112,7 +112,7 @@ Paragon follows the classic Mac Dragon Age: Origins user profile paths for confi
 | Purpose | Path |
 |---|---|
 | Game install (default) | `~/Games/Dragon Age Origins/` |
-| Game & Paragon configs (`DragonAge.ini`, `KeyBindings.ini`, `options.ini`, `paragon.ini`, `Profile.json`) | `~/Documents/BioWare/Dragon Age/Settings/` |
+| Game & Paragon configs (`DragonAge.ini`, `KeyBindings.ini`, `paragon.ini`, `Profile.json`) | `~/Documents/BioWare/Dragon Age/Settings/` |
 | Mod overrides (loose `.erf`, `.gda`, `.ncs` files) | `~/Documents/BioWare/Dragon Age/packages/core/override/` |
 | Installed `.dazip` DLC / add-ons & manifest | `~/Documents/BioWare/Dragon Age/AddIns/` and `~/Documents/BioWare/Dragon Age/Settings/AddIns.xml` |
 | Character saves & portraits | `~/Documents/BioWare/Dragon Age/Characters/` |
@@ -199,7 +199,7 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 | `PARAGON_DOCUMENTS` | Overrides the BioWare profile folder (`BioWare/Dragon Age` under Documents: `DragonAge.ini`, `AddIns.xml`, `override/`, the original's saves). |
 | `PARAGON_ADDINS` | Points to the player's own decrypted copies of the add-in archives (by default `%LOCALAPPDATA%\Paragon\addins` if present). |
 | `PARAGON_SAVES` | Overrides Paragon's save and profile directory (by default `<Documents>/BioWare/Dragon Age` on Windows, macOS, and Linux, sharing `Characters/` with vanilla DAO). |
-| `PARAGON_OPTIONS` | Overrides the path to Paragon's `options.ini` (with sibling `paragon.ini` and `KeyBindings.ini`). |
+| `PARAGON_OPTIONS` | Redirects `DragonAge.ini` changes to an overlay file, with `paragon.ini` and `KeyBindings.ini` beside it. |
 | `PARAGON_MODS` | Extra path-separated mod search directory (in addition to `<profile>/Mods/` and `<exe_dir>/mods/`) for discovering `mod.toml` + `.wasm` mods. |
 | `PARAGON_MOD_FUEL` | Per-call Wasmtime fuel budget for sandboxed WASM mods (default `50000000`). |
 
@@ -208,6 +208,20 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 For [Windows profiling and interpretation](PERF_WINDOWS.md), build with `.\tools\build.ps1 build --locked --release -p paragon --features 'remote,trace'`. Quote the feature list in PowerShell. Set `PARAGON_REMOTE=<port>`, `PARAGON_FPS=1` and `PARAGON_TRACE_SPANS=1` to sample CPU spans through `paragon/perf`. For GPU timings use `PARAGON_GPU=1`. The pass log separates the non-overlapping sum of instrumented passes from the elapsed span including gaps. Neither measures the entire frame.
 
 Windows uses Vulkan and ignores `WGPU_BACKEND`. macOS still defaults to Metal.
+
+#### Bindless rendering
+
+In the launcher, go to **Configure → Paragon Options → Bindless Rendering**. The setting takes effect at startup, including when starting the game directly. It leaves Graphics Detail unchanged.
+
+- **Auto** (default) uses individual bindings for static and character materials on AMD Vulkan adapters to avoid [#621](https://github.com/Whocares66-Dev/DAOParagonEngine/issues/621). Other adapters follow Bevy's capability checks.
+- **Enabled** requests bindless materials on any supported adapter. This may reproduce the Radeon crash.
+- **Disabled** uses individual bindings on any adapter. This can increase draw calls.
+
+The launcher saves `Bindless = Enabled` or `Bindless = Disabled` under `[Launcher]` in `paragon.ini`. Auto removes the key. Missing or unknown values use Auto. For a single diagnostic run, `PARAGON_BINDLESS=0` forces individual bindings even when the launcher is set to Enabled. Unset it to follow the launcher again.
+
+To compare the two modes, restart with the same save and Graphics Detail and repeat the same camera movement. Check the `AdapterInfo` and `bindless materials` log lines. See [the Radeon test results and shader reproduction](RADEON_621.md).
+
+#### Other development switches
 
 - **Startup, gameplay, and remote**: `PARAGON_NO_MODS` (set to anything but `0`, `false` or `off`) starts the game with none of its mods registered: the unmodded game, for every comparison with the original. `PARAGON_NEW_GAME="race,gender,class,background[,name]"` starts a new game directly without the chargen screen (race 1 dwarf, 2 elf, 3 human; class 1 warrior, 2 mage, 3 rogue; background 1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble). `PARAGON_LOAD=<character>/<slot>` loads an original save (e.g. `Hero/Slot_4`) or a Paragon `.das` save (`own:<character>/<slot>`) at startup. `PARAGON_CHARACTER` spawns a model or creature template (e.g. `gen00fl_alistair`) in standalone level mode; `PARAGON_APPEARANCE` overrides its `apr_base` row; `PARAGON_WALK`, `PARAGON_START="x,y"`, and `PARAGON_FACING` configure its walk clip, position, and facing degrees; `PARAGON_NO_CHARACTER` skips spawning the hero. `PARAGON_MOVE="tag,x,y"` issues a move command to a tagged creature after startup. `PARAGON_TALK="tag"` starts a conversation with a tagged creature after startup. `PARAGON_NO_GROUND` disables PhysX ground collision in favour of walk-grid heights. `PARAGON_OVERLAY` draws the walk-grid overlay, and `PARAGON_ROUTE="x1,y1,x2,y2"` computes a route at startup. `PARAGON_REMOTE=<port>` starts the local remote-control server (requires `--features remote`) and makes the launch a background one: the window is made without the system's focus, the app is not activated over the one in use and is kept out of the Dock and the application switcher (the taskbar on Windows), so it is not picked there by mistake for the player's own game, and the window stays a window whatever `FullScreen` says (so does `PARAGON_SCREENSHOT`; a launch with neither is the player's, focused as ever). The remote's input (`paragon/input`, `paragon/gui`) needs no focus and never asks for it: the interface's movies take it as a focused window's.
 - **Window, camera, and capture**: `PARAGON_SIZE="w,h"` overrides window dimensions (defaults to `DragonAge.ini`). `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy coordinates. `PARAGON_FOV` overrides vertical field of view in degrees (default 60°). `PARAGON_FOLLOW` enables the explore follow camera; `PARAGON_DEBUG_CAMERA` allows `F` to toggle free camera. `PARAGON_SCREENSHOT=<png>` captures a frame after `PARAGON_SCREENSHOT_DELAY` seconds (default 8 s) and exits; its launch is a background one, as `PARAGON_REMOTE`'s is.

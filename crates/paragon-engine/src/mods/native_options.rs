@@ -5,7 +5,7 @@
 //! `ActionKeys` and `InputModes`.
 //!
 //! Built-in Paragon sections (`[Gameplay]`, `[Graphics]`, `[Debug]`, `[UI]`) persist to a single `paragon.ini`
-//! alongside `options.ini` (with one-time fallback loading from legacy `mods/paragon_*.ini` files when `paragon.ini`
+//! in the Paragon settings directory (with one-time fallback loading from legacy `mods/paragon_*.ini` files when `paragon.ini`
 //! is absent or missing a section). Third-party mods continue persisting to `mods/<mod_id>.ini`.
 
 use std::collections::HashSet;
@@ -59,15 +59,14 @@ fn paragon_ini_path(options_file: Option<&Path>) -> Option<PathBuf> {
     crate::ui::options::own_settings_file_at(PARAGON_INI_FILE, options_file)
 }
 
-/// Reads `[Launcher] GameDir` from `paragon.ini` (alongside `options.ini`, respecting `PARAGON_OPTIONS`),
+/// Reads `[Launcher] GameDir` from `paragon.ini` (respecting `PARAGON_OPTIONS`),
 /// returning `None` when the file, section, or key is absent or empty.
 pub fn read_launcher_game_dir(options_file: Option<&Path>) -> Option<PathBuf> {
-    let path = paragon_ini_path(options_file)?;
-    let text = std::fs::read_to_string(path).ok()?;
-    parse_launcher_game_dir(&text)
+    read_launcher_value(options_file, "GameDir").map(PathBuf::from)
 }
 
-fn parse_launcher_game_dir(ini_text: &str) -> Option<PathBuf> {
+pub(crate) fn read_launcher_value(options_file: Option<&Path>, name: &str) -> Option<String> {
+    let ini_text = std::fs::read_to_string(paragon_ini_path(options_file)?).ok()?;
     let mut in_launcher = false;
     for raw_line in ini_text.trim_start_matches('\u{feff}').lines() {
         let line = raw_line.trim();
@@ -80,13 +79,10 @@ fn parse_launcher_game_dir(ini_text: &str) -> Option<PathBuf> {
         }
         if in_launcher
             && let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("GameDir")
+            && key.trim().eq_ignore_ascii_case(name)
         {
             let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(PathBuf::from(trimmed));
-            }
-            return None;
+            return (!trimmed.is_empty()).then(|| trimmed.to_owned());
         }
     }
     None
@@ -778,7 +774,7 @@ ui_scale = Large (115%)
         let dir = TempSettingsDir::new("preserve-launcher");
         std::fs::write(
             dir.paragon_ini(),
-            "[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\n\n[Gameplay]\nControlledCharacterTactics = false\n",
+            "[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\nBindless = Enabled\n\n[Gameplay]\nControlledCharacterTactics = false\n",
         )
         .unwrap();
 
@@ -799,12 +795,16 @@ ui_scale = Large (115%)
         assert!(saved.contains("ShowStats = true\n"));
         assert!(
             saved
-                .contains("[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\n"),
+                .contains("[Launcher]\n# Dragon Age: Origins install directory\nGameDir = /Games/Dragon Age Origins\nBindless = Enabled\n"),
             "saved paragon.ini must preserve [Launcher] untouched, got:\n{saved}"
         );
         assert_eq!(
             read_launcher_game_dir(Some(&dir.options_file())),
             Some(PathBuf::from("/Games/Dragon Age Origins"))
+        );
+        assert_eq!(
+            read_launcher_value(Some(&dir.options_file()), "Bindless").as_deref(),
+            Some("Enabled")
         );
     }
 

@@ -452,7 +452,7 @@ pub fn spawn_level(
     );
     let mut definitions: Vec<_> = cache.definitions.iter().collect();
     definitions.sort_by(|a, b| b.1.cmp(a.1));
-    info!("material definitions: {definitions:?}");
+    info!("material definitions at graphics detail {detail}: {definitions:?}");
     let mut shaders: Vec<_> = cache.pixel_shaders.iter().collect();
     shaders.sort_by(|a, b| b.1.cmp(a.1));
     info!("the game's pixel shaders the level needs (material objects): {shaders:?}");

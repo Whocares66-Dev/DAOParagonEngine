@@ -54,7 +54,7 @@ pub use index::{AddInRecord, Index};
 pub use install::locate::{default_install, detect_install, game_install, is_install};
 pub(crate) use settings::skipped_side;
 pub use settings::{
-    Languages, campaign, language, mip_skip, set_campaign, set_language, set_texture_quality, set_voice,
+    BindlessMode, Languages, campaign, language, mip_skip, set_campaign, set_language, set_texture_quality, set_voice,
     settled_languages, setup_language, texture_folder, texture_quality, voice,
 };
 

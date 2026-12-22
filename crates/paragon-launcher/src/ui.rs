@@ -11,6 +11,8 @@ use eframe::egui::{
     Vec2, ViewportBuilder, ViewportCommand, pos2, vec2,
 };
 
+use paragon_assets::BindlessMode;
+
 use crate::config::{
     BloomOption, ConfigPaths, DisplayModeOption, LauncherConfig, build_resolution_list, env_game_dir, env_options_file,
     format_resolution,
@@ -100,12 +102,15 @@ const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 8] = [
     ("Sound", SettingId::Sound),
 ];
 
-const PARAGON_OPTION_ROWS: [(&str, SettingId); 7] = [
+const BINDLESS_MODES: [BindlessMode; 3] = [BindlessMode::Disabled, BindlessMode::Auto, BindlessMode::Enabled];
+
+const PARAGON_OPTION_ROWS: [(&str, SettingId); 8] = [
     ("LOD Distance", SettingId::LodDistance),
     ("Upscaling", SettingId::Upscaling),
     ("SMAA Anti-Aliasing", SettingId::Smaa),
     ("Ambient Occlusion", SettingId::Ao),
     ("Bloom", SettingId::Bloom),
+    ("Bindless Rendering", SettingId::Bindless),
     ("Controlled Tactics", SettingId::ControlledTactics),
     ("Show Stats", SettingId::ShowStats),
 ];
@@ -368,7 +373,7 @@ impl LauncherState {
     }
 
     /// Validates the committed install folder and prepares a launch plan without rewriting
-    /// `options.ini` or `paragon.ini` (Configure -> Save already persists user-edited settings).
+    /// `DragonAge.ini` or `paragon.ini` (Configure -> Save already persists user-edited settings).
     fn request_play_with(&mut self, prepare: impl FnOnce(&Path) -> Result<LaunchPlan, String>) -> Option<LaunchPlan> {
         self.committed_status = validate_install(&self.committed.paragon.game_dir);
         if !self.committed_status.is_valid() {
@@ -470,6 +475,10 @@ impl LauncherState {
             SettingId::Bloom => {
                 self.draft.paragon.bloom = self.draft.paragon.bloom.step(delta);
             }
+            SettingId::Bindless => {
+                self.draft.paragon.bindless =
+                    crate::config::step_clamped(&BINDLESS_MODES, self.draft.paragon.bindless, delta);
+            }
             SettingId::ControlledTactics => {
                 self.draft.paragon.controlled_tactics = !self.draft.paragon.controlled_tactics;
             }
@@ -487,6 +496,7 @@ impl LauncherState {
             SettingId::LodDistance => self.draft.paragon.lod_distance.can_step(delta),
             SettingId::Upscaling => self.draft.paragon.upscaling.can_step(delta),
             SettingId::Ao => self.draft.paragon.ao.can_step(delta),
+            SettingId::Bindless => crate::config::can_step_slice(&BINDLESS_MODES, self.draft.paragon.bindless, delta),
             _ => true,
         }
     }
@@ -531,6 +541,7 @@ impl LauncherState {
             SettingId::Smaa => self.catalog.tr(on_off(self.draft.paragon.smaa)).to_owned(),
             SettingId::Ao => self.catalog.tr(self.draft.paragon.ao.label()).to_owned(),
             SettingId::Bloom => self.catalog.tr(self.draft.paragon.bloom.label()).to_owned(),
+            SettingId::Bindless => self.catalog.tr(self.draft.paragon.bindless.label()).to_owned(),
             SettingId::ControlledTactics => self
                 .catalog
                 .tr(on_off(self.draft.paragon.controlled_tactics))
@@ -559,6 +570,7 @@ enum SettingId {
     Smaa,
     Ao,
     Bloom,
+    Bindless,
     ControlledTactics,
     ShowStats,
 }
@@ -1312,6 +1324,13 @@ impl LauncherApp {
                 pos2(row_rect.right() - ctrl_w, row_rect.center().y - 13.0),
                 vec2(ctrl_w, 26.0),
             );
+            if setting == SettingId::Bindless {
+                ui.interact(row_rect, ui.scope_id().with("bindless_help"), Sense::hover()).on_hover_text(
+                    self.state.catalog.tr(
+                        "Auto disables bindless rendering on AMD Vulkan GPUs to avoid crashes. Enabled requires GPU support.",
+                    ),
+                );
+            }
             let value_text = self.state.setting_value_text(setting);
             ui.scope_builder(UiBuilder::new().id_salt(setting).max_rect(ctrl_rect), |ui| {
                 if let Some(kind) = dropdown_kind(setting) {
@@ -2013,15 +2032,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_columns_cover_all_fifteen_settings_uniquely() {
+    fn settings_columns_cover_all_sixteen_settings_uniquely() {
         let all: Vec<SettingId> = DISPLAY_AUDIO_ROWS
             .iter()
             .chain(PARAGON_OPTION_ROWS.iter())
             .map(|&(_, id)| id)
             .collect();
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 16);
         let unique: HashSet<SettingId> = all.into_iter().collect();
-        assert_eq!(unique.len(), 15);
+        assert_eq!(unique.len(), 16);
     }
 
     #[test]
@@ -2128,6 +2147,16 @@ mod tests {
         let mut state = test_state(None, LauncherConfig::default(), InstallStatus::Unset);
         state.open_configure();
 
+        let bindless = SettingId::Bindless;
+        assert_eq!(state.setting_value_text(bindless), "Auto");
+        state.step_setting(bindless, 1);
+        assert_eq!(state.setting_value_text(bindless), "Enabled");
+        assert!(!state.can_step_setting(bindless, 1));
+        state.step_setting(bindless, -1);
+        state.step_setting(bindless, -1);
+        assert_eq!(state.setting_value_text(bindless), "Disabled");
+        assert!(!state.can_step_setting(bindless, -1));
+
         // MSAA starts at Off; stepping down stays at Off, stepping past max stays at max.
         assert!(!state.can_step_setting(SettingId::Msaa, -1));
         state.step_setting(SettingId::Msaa, -1);
@@ -2166,7 +2195,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("paragon-launcher-ui-state-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let paths = ConfigPaths::resolve(Some(&dir.join("options.ini"))).unwrap();
+        let paths = ConfigPaths::resolve(Some(&dir.join("DragonAge.ini"))).unwrap();
 
         let mut state = test_state(Some(paths.clone()), LauncherConfig::default(), InstallStatus::Unset);
 
@@ -2191,6 +2220,10 @@ mod tests {
         assert!(!state.configure_open);
         assert!(state.committed.options.vsync);
         assert!(state.committed.paragon.controlled_tactics);
+        assert_eq!(
+            state.main_notice.as_ref().unwrap().text,
+            "Settings saved to DragonAge.ini & paragon.ini"
+        );
 
         let disk_options = std::fs::read_to_string(&paths.options_ini).unwrap();
         let disk_paragon = std::fs::read_to_string(&paths.paragon_ini).unwrap();

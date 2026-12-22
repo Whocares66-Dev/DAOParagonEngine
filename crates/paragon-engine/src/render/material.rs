@@ -256,6 +256,7 @@ fn is_shadow_pass(
             != MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD
 }
 
+mod bindless;
 pub(crate) mod character;
 pub(crate) mod distortion;
 pub(crate) mod effects;
@@ -322,6 +323,7 @@ pub struct DaoMaterialPlugin;
 
 impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
+        bindless::configure(crate::settings::Settings::in_world(app.world()));
         embedded_asset!(app, "shaders/dao_common.wesl");
         embedded_asset!(app, "shaders/dao_static.wesl");
         embedded_asset!(app, "shaders/dao_static_prepass.wesl");
@@ -410,6 +412,7 @@ impl Plugin for DaoMaterialPlugin {
             // referencing newly inserted textures (such as character creation face bakes or armor) can randomly lose
             // the race, return `RetryNextUpdate`, and vanish for one frame.
             order_materials_after_textures(render);
+            render.add_systems(bevy::render::RenderStartup, log_material_bindings);
             render.add_systems(
                 ExtractSchedule,
                 (
@@ -423,6 +426,16 @@ impl Plugin for DaoMaterialPlugin {
             );
         }
     }
+}
+
+fn log_material_bindings(device: Res<bevy::render::renderer::RenderDevice>) {
+    use bevy::render::material_bind_groups::material_uses_bindless_resources;
+    bindless::log_policy(&device);
+    info!(
+        "bindless materials: static={}, character={}",
+        material_uses_bindless_resources::<DaoStatic>(&device),
+        material_uses_bindless_resources::<DaoCharacter>(&device),
+    );
 }
 
 fn wait_for_material_assets() {}

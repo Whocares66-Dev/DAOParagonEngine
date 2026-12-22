@@ -7,8 +7,8 @@
 //! "Changing one of the game's movies": `OptionsUtils.MakeOptionToggleInit("GameOptions.ShowGore", ...)`, and the
 //! clicks as `ClientOptions.SetClientOptionMessage <option> <value>`, OK as `ClientOptions.CommitOptions`, Restore
 //! Defaults as `ClientOptions.RestoreDefaults <tab>`, the tabs numbered Game 0, Online 1, Controls 2, Audio 3, Video
-//! 4). That file is never written. What the player changes here is kept in Paragon's own file,
-//! `%LOCALAPPDATA%\Paragon\options.ini` (the keys that differ from the game's), and read over the game's values.
+//! 4). The launcher and game both update the changed keys in this file. An explicit `PARAGON_OPTIONS`
+//! redirects writes to a separate file and overlays its values on the profile at startup.
 //!
 //! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, the damage numbers (floaty.rs), the
 //! options the scripts' getters read (the pause at a fight's start, the plot assist, the special moves' floaties, the
@@ -154,7 +154,7 @@ pub fn try_write_file(path: &std::path::Path, text: &str) -> std::io::Result<()>
         std::fs::create_dir_all(dir)?;
     }
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("options.ini");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("DragonAge.ini");
     // Written whole beside the file under a unique temp name and renamed over it, so a failed write leaves the old one.
     let temp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
     if let Err(err) = std::fs::write(&temp, text) {

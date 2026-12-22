@@ -1,4 +1,4 @@
-//! Persistent configuration model for `options.ini` and `paragon.ini`, plus resolution list assembly.
+//! Persistent configuration model for `DragonAge.ini` and `paragon.ini`, plus resolution list assembly.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::i18n::LocaleOption;
 use crate::ini::{IniDocument, unquote_profile_value};
+use paragon_assets::BindlessMode;
 
 /// Standard desktop resolutions matching the game's built-in `ScreenResList` (`options/video.rs`).
 pub const STANDARD_RESOLUTIONS: [(u32, u32); 14] = [
@@ -459,14 +460,14 @@ impl BloomOption {
     }
 }
 
-fn step_clamped<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
+pub(crate) fn step_clamped<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> T {
     let max = (all.len() - 1) as isize;
     let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
     let next = (idx + delta).clamp(0, max) as usize;
     all[next]
 }
 
-fn can_step_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> bool {
+pub(crate) fn can_step_slice<T: Copy + PartialEq>(all: &[T], current: T, delta: isize) -> bool {
     let max = (all.len() - 1) as isize;
     let idx = all.iter().position(|&item| item == current).unwrap_or(0) as isize;
     let next = (idx + delta).clamp(0, max);
@@ -510,8 +511,19 @@ pub struct ParagonConfig {
     pub smaa: bool,
     pub ao: AoLevel,
     pub bloom: BloomOption,
+    pub bindless: BindlessMode,
     pub controlled_tactics: bool,
     pub show_stats: bool,
+}
+
+impl ParagonConfig {
+    fn write_bindless(&self, doc: &mut IniDocument) {
+        if self.bindless == BindlessMode::Auto {
+            doc.remove("Launcher", "Bindless");
+        } else {
+            doc.set("Launcher", "Bindless", self.bindless.label(), true);
+        }
+    }
 }
 
 impl Default for ParagonConfig {
@@ -523,13 +535,14 @@ impl Default for ParagonConfig {
             smaa: true,
             ao: AoLevel::default(),
             bloom: BloomOption::default(),
+            bindless: BindlessMode::Auto,
             controlled_tactics: false,
             show_stats: false,
         }
     }
 }
 
-/// Full launcher configuration spanning `options.ini` and `paragon.ini`.
+/// Full launcher configuration spanning `DragonAge.ini` and `paragon.ini`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LauncherConfig {
     pub options: OptionsConfig,
@@ -538,7 +551,7 @@ pub struct LauncherConfig {
 
 impl LauncherConfig {
     /// Parses configuration from raw INI text sources: optional vanilla `DragonAge.ini` base,
-    /// Paragon's `options.ini` overlay, and `paragon.ini`.
+    /// an optional `PARAGON_OPTIONS` overlay, and `paragon.ini`.
     pub fn load_from_texts(game_ini: Option<&str>, options_ini: Option<&str>, paragon_ini: Option<&str>) -> Self {
         let mut config = Self::default();
 
@@ -602,6 +615,9 @@ impl LauncherConfig {
             let doc = IniDocument::parse(paragon_text);
             if let Some(dir) = doc.get("Launcher", "GameDir").map(str::trim).filter(|s| !s.is_empty()) {
                 config.paragon.game_dir = PathBuf::from(dir);
+            }
+            if let Some(raw) = doc.get("Launcher", "Bindless") {
+                config.paragon.bindless = BindlessMode::from_ini(raw);
             }
             if let Some(raw) = doc.get("Graphics", "LodDistance")
                 && let Some(lod) = LodDistance::from_ini(raw)
@@ -675,7 +691,7 @@ impl LauncherConfig {
         config
     }
 
-    /// Produces updated `options.ini` content while preserving all unrelated sections, keys, and comments.
+    /// Produces updated `DragonAge.ini` content while preserving all unrelated sections, keys, and comments.
     pub fn apply_to_options_ini(&self, existing: Option<&str>) -> String {
         let mut doc = existing.map_or_default(IniDocument::parse);
         doc.set("GameOptions", "Locale", self.options.locale.ini_value(), false);
@@ -742,13 +758,13 @@ impl LauncherConfig {
         doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
         doc.set("Graphics", "EnhancedAo", self.paragon.ao.label(), true);
         doc.set("Graphics", "EnhancedBloom", self.paragon.bloom.label(), true);
+        self.paragon.write_bindless(&mut doc);
         doc.set("Debug", "ShowStats", bool_str(self.paragon.show_stats), true);
         doc.render()
     }
 
-    /// Produces updated `options.ini` content with only the keys that differ from `baseline`,
-    /// preserving all unrelated sections, keys, and comments (and leaving unedited keys free to
-    /// inherit from `DragonAge.ini`). Returns `None` when no display/audio option changed.
+    /// Produces updated `DragonAge.ini` content with only the keys that differ from `baseline`,
+    /// preserving all unrelated sections, keys, and comments. Returns `None` when no display/audio option changed.
     pub fn apply_options_changes(&self, baseline: &OptionsConfig, existing: Option<&str>) -> Option<String> {
         if self.options == *baseline {
             return None;
@@ -836,6 +852,9 @@ impl LauncherConfig {
                 doc.set("Launcher", "GameDir", trimmed_dir, true);
             }
         }
+        if self.paragon.bindless != baseline.bindless {
+            self.paragon.write_bindless(&mut doc);
+        }
         if self.paragon.controlled_tactics != baseline.controlled_tactics {
             doc.set(
                 "Gameplay",
@@ -896,7 +915,7 @@ impl LauncherConfig {
         Ok((wrote_options, wrote_paragon))
     }
 
-    /// Atomically writes `options.ini` and `paragon.ini`, preserving unrelated content in both files.
+    /// Atomically writes `DragonAge.ini` and `paragon.ini`, preserving unrelated content in both files.
     pub fn save_to_disk(&self, paths: &ConfigPaths) -> std::io::Result<()> {
         let existing_options = std::fs::read_to_string(&paths.options_ini).ok();
         let updated_options = self.apply_to_options_ini(existing_options.as_deref());
@@ -971,6 +990,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_display_and_audio_path_is_dragon_age_ini() {
+        if let Some(profile) = paragon_assets::profile_folder() {
+            let paths = ConfigPaths::resolve(None).unwrap();
+            assert_eq!(paths.options_ini, profile.join("Settings").join("DragonAge.ini"));
+        }
+    }
+
+    #[test]
     fn options_ini_roundtrips_and_preserves_unrelated_sections_and_keys() {
         let existing = "\
 # Existing player overrides
@@ -1018,6 +1045,26 @@ KeepMe=yes
     }
 
     #[test]
+    fn bindless_defaults_to_auto_and_only_edits_the_launcher_key() {
+        let load = |ini: &str| LauncherConfig::load_from_texts(None, None, Some(ini));
+        let mut ini =
+            "[Launcher]\nGameDir = /Games/DAO\nBindless = invalid\n[Graphics]\nEnhancedAo = High\n".to_owned();
+        assert_eq!(load("").paragon.bindless, BindlessMode::Auto);
+        assert_eq!(load(&ini).paragon.bindless, BindlessMode::Auto);
+        for mode in [BindlessMode::Enabled, BindlessMode::Disabled, BindlessMode::Auto] {
+            let mut config = load(&ini);
+            let baseline = config.paragon.clone();
+            config.paragon.bindless = mode;
+            ini = config.apply_paragon_changes(&baseline, false, Some(&ini)).unwrap();
+            assert_eq!(load(&ini).paragon, config.paragon);
+            assert!(ini.contains("GameDir = /Games/DAO"));
+            assert!(ini.contains("EnhancedAo = High"));
+            assert_eq!(ini.matches("Bindless").count(), usize::from(mode != BindlessMode::Auto));
+            assert_eq!(config.apply_paragon_changes(&config.paragon, false, Some(&ini)), None);
+        }
+    }
+
+    #[test]
     fn paragon_ini_roundtrips_and_preserves_ui_comments_and_unknown_sections() {
         let existing = "\
 # Top comment
@@ -1037,6 +1084,7 @@ CustomFlag = enabled
                 smaa: false,
                 ao: AoLevel::High,
                 bloom: BloomOption::Highlights,
+                bindless: BindlessMode::Enabled,
                 controlled_tactics: true,
                 show_stats: true,
             },
@@ -1218,6 +1266,7 @@ AntialiasingLevel=4
                 smaa: true,
                 ao: AoLevel::Medium,
                 bloom: BloomOption::Natural,
+                bindless: BindlessMode::Disabled,
                 controlled_tactics: true,
                 show_stats: false,
             },
