@@ -19,8 +19,7 @@ pub(super) fn configure(settings: &Settings) {
         }
         read_launcher_value(settings.options_file.as_deref(), "Bindless")
             .as_deref()
-            .map(BindlessMode::from_ini)
-            .unwrap_or_default()
+            .map_or_default(BindlessMode::from_ini)
     });
 }
 
