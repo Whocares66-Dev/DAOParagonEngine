@@ -30,7 +30,10 @@ pub use opacity::{
 pub use parameters::{ParameterKind, Parameters, apply_pass_parameters, has_float_parameter, vector};
 pub use shaders::{
     CLOTH_VARIANT, EYE_VARIANT, EYELASH_VARIANT, GROUP_STEP, HAIR_VARIANT, HAIR2_VARIANT, StaticModel, StaticShader,
-    StaticVariant, TerrainModel, character_ch2, character_emissive, character_variant, family_shader, order_bias,
-    writes_decal_alpha,
+    StaticVariant, TerrainModel, character_ch2, character_emissive, character_supports_pbr, character_variant,
+    family_shader, order_bias, writes_decal_alpha,
 };
-pub use textures::{DEFAULT_BLACK, LIGHTMAP_PARAMETER, TextureRequest, add_texture_request, apply_declared_textures};
+pub use textures::{
+    DEFAULT_BLACK, LIGHTMAP_PARAMETER, NormalLayout, PbrTexturePair, TextureRequest, add_texture_request,
+    apply_declared_textures, pbr_normals, pbr_stem, pbr_texture_pair,
+};

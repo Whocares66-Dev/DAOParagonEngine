@@ -27,6 +27,7 @@ fn static_material(variant: f32, opacity: f32, state: Draw) -> DaoStatic {
         emissive_mask: Handle::default(),
         reflection: Handle::default(),
         relief_map: Handle::default(),
+        pbr_mask: Handle::default(),
         state,
         order: 0.0,
         orders: default(),

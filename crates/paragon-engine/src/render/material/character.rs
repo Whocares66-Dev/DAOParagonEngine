@@ -86,8 +86,9 @@ macro_rules! character_params {
 
 character_params! {
     falloff: Vec4,
-    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; w is unused (g_vCameraPosition.w, the split blend, is
-    /// read from the scene's fog row). CPU callers also use z for the number of directly assigned light rows.
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, w the PBR normal map's
+    /// [`NormalLayout`](paragon_core::rendering::material_instance::NormalLayout) (g_vCameraPosition.w, the split
+    /// blend, is read from the scene's fog row). CPU callers also use z for the number of directly assigned light rows.
     misc: Vec4,
     /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
     /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to
@@ -120,7 +121,8 @@ character_params! {
     /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for
     /// Face2.psh (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth
     /// (variant 9) has a heraldry map (bound in the noise slot). z 1 for Weapon1.psh, whose gore is read at the UV
-    /// times two without the model-space mirroring of the Ch1, Ch2 and Cloth families.
+    /// times two without the model-space mirroring of the Ch1, Ch2 and Cloth families. w 1 for authored PBR, or 2
+    /// if the age normal binding provides the authored PBR material mask.
     family: Vec4,
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where tested.
@@ -326,6 +328,7 @@ character_material! {
     normal_map: Handle<Image>,
     #[texture(7)]
     #[sampler(8)]
+    /// Also holds the eye's cornea normal map or a PBR material's linear occlusion/roughness/metallic map.
     specular_mask: Handle<Image>,
     /// A hair card's noise texture (mml_tTintNoise); unused by the other variants.
     #[texture(9)]
@@ -341,7 +344,9 @@ character_material! {
     #[sampler(14)]
     emissive: Handle<Image>,
     /// Face0.psh's smpEmotionsMask0 and smpEmotionsMask1 (s11, s14) and smpEmotionsNormalMap (s12): a face's
-    /// regions for the emotion weights and its creases (variant 4).
+    /// regions for the emotion weights and its creases (variant 4). PBR passes can use the original specular and
+    /// diffuse for tier palettes or native reflectance. ArmourSkinTint also uses the original normal on exposed skin. Alpha PBR
+    /// passes keep the original diffuse in the decal binding and use `emotions_mask1` for the authored base color.
     /// All six face maps share `emotions_mask0`'s sampler (binding 16) so the fragment stage stays within Metal's
     /// 16-sampler hardware limit.
     #[texture(15)]
@@ -352,7 +357,10 @@ character_material! {
     #[texture(19)]
     emotions_normal: Handle<Image>,
     /// Face0.psh's smpAgeNormalMap (s9), smpBrowStubble (s3) and smpBrowStubbleNormalMap (s4): the age's normal map,
-    /// the brows' and stubble's cover and their normal map (variant 4).
+    /// the brows' and stubble's cover and their normal map (variant 4). PBR variants can bind the material mask
+    /// in the age normal slot, with exposed skin in red, DAO's replacement palette weight in green and a
+    /// floor for the native material's diffuse and highlight in blue. For ArmourSkinTint, alpha is the
+    /// uncoated fraction of the surface (1 for an RGB-only mask).
     #[texture(21)]
     age_normal: Handle<Image>,
     #[texture(23)]

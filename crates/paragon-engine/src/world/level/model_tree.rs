@@ -58,6 +58,8 @@ pub(super) struct Assembly<'a> {
     pub(super) item_tints: HashMap<String, ItemTint>,
     /// A weapon's heraldry texture, mml_tHeraldryMap on its materials (ApplyHeraldry 0x006A1290 -> 0x00A675D0).
     pub(super) heraldry: Option<&'a str>,
+    /// A held item's `.uti` name, for PBR maps of its own.
+    pub(super) held_item: Option<&'a str>,
     /// A held item's tint applies across each of its model variants.
     pub(super) weapon_tint: Option<[Vec4; 10]>,
     /// The skin of a body of parts, whose alpha slot every part's tint takes: its Character.mat colours the skin the

@@ -292,6 +292,8 @@ pub struct ResolvedWeapon {
     pub slot: i32,
     /// Its item's heraldry, a row of the heraldry table; 0 for none.
     pub heraldry: i32,
+    /// Its item's `.uti` name in lower case, without its extension; empty for one made without a template.
+    pub template: String,
 }
 
 /// An item a creature wears as its looks take it: its inventory slot (INVENTORY_SLOT_*), its .uti name without its
@@ -496,7 +498,10 @@ impl Resolved {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => entry.insert(read_item(index, name)?),
                 };
-                cached.clone()
+                cached.clone().map(|item| Item {
+                    template: name.to_ascii_lowercase(),
+                    ..item
+                })
             };
 
             // SetSlotFromItem (0x00748DA0) takes the live item's fields even when it
@@ -629,6 +634,7 @@ impl Resolved {
                     tint_override: weapon.item.tint_override,
                     slot: weapon.slot as i32,
                     heraldry: weapon.item.heraldry,
+                    template: weapon.item.template,
                 })
                 .collect(),
         })

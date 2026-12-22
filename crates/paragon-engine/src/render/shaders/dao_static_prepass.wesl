@@ -49,6 +49,7 @@ struct DaoStaticBindings {
     light_indices: u32,      // 17
     dynamic_lights: u32,     // 18
     scene_fog: u32,          // 19
+    pbr_mask_texture: u32,   // 20
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage> material_indices: array<DaoStaticBindings>;

@@ -32,10 +32,11 @@ pub struct DaoStaticParams {
     pub sun_color: Vec4,
     pub tint: Vec4,
     pub falloff: Vec4,
-    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; z and w are unused (g_vCameraPosition.w, the split
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z PBR mask active, w the PBR normal map's
+    /// [`NormalLayout`](paragon_core::rendering::material_instance::NormalLayout) (g_vCameraPosition.w, the split
     /// blend, is read from the scene's fog row).
     pub misc: Vec4,
-    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief); z: [`StaticModel`].
+    /// x the game's [`StaticVariant`], y mml_fReliefAspect, z [`StaticModel`], w PBR mode (0 off, 1 baked, 2 native diffuse).
     pub variant: Vec4,
     /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
     pub fog_scene: UVec4,
@@ -902,7 +903,7 @@ macro_rules! static_material {
 
         #[derive(AsBindGroup)]
         #[data(0, DaoStaticUniform, binding_array(10))]
-        #[bindless(index_table(range(0..20)))]
+        #[bindless(index_table(range(0..21)))]
         pub struct DaoStaticBindings {
             $($(#[$binding])* $field: $ty,)+
             #[storage(16, read_only, visibility(fragment), binding_array(16))]
@@ -990,6 +991,7 @@ static_material! {
     #[texture(1)]
     #[sampler(2)]
     decal: Handle<Image>,
+    /// Holds the native highlight for masked PBR props, whose lighting has no lightmap.
     #[texture(3)]
     #[sampler(4)]
     lightmap: Handle<Image>,
@@ -999,15 +1001,19 @@ static_material! {
     #[texture(7)]
     #[sampler(8)]
     specular_mask: Handle<Image>,
+    /// Holds the native highlight for masked PBR opaque scenery, which has no emissive contribution.
     #[texture(9)]
     #[sampler(10)]
     emissive_mask: Handle<Image>,
     #[texture(11, dimension = "cube")]
     #[sampler(12)]
     reflection: Handle<Image>,
+    /// Also holds replacement base color on alpha and punch variants.
     #[texture(13)]
     #[sampler(14)]
     relief_map: Handle<Image>,
+    #[texture(20)]
+    pbr_mask: Handle<Image>,
 }
 
 draw_state!(DaoStatic);
@@ -1051,6 +1057,24 @@ impl Material for DaoStatic {
 #[cfg(test)]
 mod static_instance_tests {
     use super::*;
+
+    #[test]
+    fn static_bindless_slots_match_in_both_passes() {
+        fn slots(source: &str) -> Vec<&str> {
+            let (_, fields) = source.split_once("struct DaoStaticBindings {").unwrap();
+            let (fields, _) = fields.split_once("};").unwrap();
+            fields
+                .lines()
+                .filter_map(|line| line.split_once(':').map(|(slot, _)| slot.trim()))
+                .collect()
+        }
+
+        let main = slots(include_str!("../shaders/dao_static.wesl"));
+        let prepass = slots(include_str!("../shaders/dao_static_prepass.wesl"));
+        assert_eq!(main, prepass);
+        assert_eq!(main.len(), 21);
+        assert_eq!(main[20], "pbr_mask_texture");
+    }
 
     fn word(bytes: &[u8], at: usize) -> u32 {
         u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap())
@@ -1354,6 +1378,7 @@ mod static_instance_tests {
             emissive_mask: Handle::default(),
             reflection: Handle::default(),
             relief_map: Handle::default(),
+            pbr_mask: Handle::default(),
             state: Draw::opaque(),
             order: 0.0,
             orders: default(),

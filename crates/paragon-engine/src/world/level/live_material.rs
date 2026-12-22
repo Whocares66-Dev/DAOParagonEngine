@@ -23,6 +23,8 @@ pub(super) struct FigureOverrides {
     pub(super) tint: Option<[Vec4; 10]>,
     pub(super) skin: Option<[[f32; 4]; 4]>,
     pub(super) heraldry: Option<String>,
+    /// The held item whose own PBR maps are drawn instead of its texture's.
+    pub(super) held_item: Option<String>,
 }
 
 /// Shared by meshes built in the same area or portrait stage. Lamp and probe indices are local to that scene.
@@ -227,7 +229,7 @@ fn inherit_vector(live: &mut Vec4, old: Vec4, new: Vec4) {
 
 impl DaoStatic {
     fn rebind(&mut self, old: &Self, new: &Self) {
-        inherit!(self, old, new; decal, lightmap, normal_map, specular_mask, emissive_mask, reflection, relief_map);
+        inherit!(self, old, new; decal, lightmap, normal_map, specular_mask, emissive_mask, reflection, relief_map, pbr_mask);
         self.state.rebind(old.state, new.state);
         let (p, a, b) = (&mut self.params, &old.params, &new.params);
         inherit!(p,a,b; tint, falloff, ambient, alpha_test);

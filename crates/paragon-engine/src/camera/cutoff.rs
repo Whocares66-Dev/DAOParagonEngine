@@ -308,6 +308,7 @@ mod tests {
             emissive_mask: default(),
             reflection: default(),
             relief_map: default(),
+            pbr_mask: default(),
             state: Draw::opaque(),
             order: 0.0,
             orders: default(),

@@ -68,6 +68,7 @@ pub fn item_of(uti: &gff3::File<'_>) -> Option<Item> {
         })
         .collect();
     Some(Item {
+        template: String::new(),
         base_item: whole(&root, "BaseItem"),
         variation: whole(&root, "ModelVariation"),
         material: whole(&root, "Material"),

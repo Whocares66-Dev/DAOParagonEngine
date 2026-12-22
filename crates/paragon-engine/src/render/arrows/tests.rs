@@ -477,6 +477,7 @@ fn fade_arrows_fades_static_ballista_bolts() {
         emissive_mask: default(),
         reflection: default(),
         relief_map: default(),
+        pbr_mask: default(),
         state: Draw::opaque(),
         order: -26_000.0,
         orders: GroupOrders {

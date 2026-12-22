@@ -120,6 +120,12 @@ pub fn writes_decal_alpha(pixel_shader: &str) -> bool {
     pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
 }
 
+/// Character passes whose color can come from an authored metallic-roughness bake.
+/// Alpha variants still sample coverage from the original diffuse atlas.
+pub fn character_supports_pbr(pixel_shader: &str) -> bool {
+    matches!(character_variant(pixel_shader), Some(0 | 1 | 5 | CLOTH_VARIANT))
+}
+
 /// Whether a character pixel shader is of the Ch2 family, which Char2.vsh feeds (Character.mat's L2 and L3 semantics, a
 /// part's lower models: model_lod.rs). Each is its Ch1 twin with the normal map's lines taken out and the vertex's
 /// normal, normalised, in their place (DAOElgaraShaders build/scratch/materials/listings: ch2armtnt.psh.asm against
@@ -192,9 +198,47 @@ impl StaticShader {
         };
         Some(Self { variant, model })
     }
+
+    /// Static passes that sample the diffuse, normal and specular atlases in the shared pixel lighting path.
+    pub fn supports_pbr(self) -> bool {
+        self.model != StaticModel::Sm2
+            && matches!(
+                self.variant,
+                StaticVariant::Opaque
+                    | StaticVariant::Alpha
+                    | StaticVariant::Punch
+                    | StaticVariant::Prop
+                    | StaticVariant::PropAlpha
+                    | StaticVariant::PropPunch
+                    | StaticVariant::Relief
+            )
+    }
+
+    /// Whether a PBR mask can preserve the authored lighting. For alpha variants, the mask describes
+    /// the native diffuse, which supplies both color and coverage.
+    pub fn supports_pbr_mask(self, uses_native_diffuse: bool) -> bool {
+        self.supports_pbr()
+            && (matches!(
+                self.variant,
+                StaticVariant::Opaque | StaticVariant::Prop | StaticVariant::Relief
+            ) || (uses_native_diffuse && self.variant.writes_decal_alpha()))
+    }
 }
 
 impl StaticVariant {
+    /// Whether the shader uses a probe instead of a lightmap and samples an emissive texture.
+    pub fn is_prop(self) -> bool {
+        matches!(self, Self::Prop | Self::PropAlpha | Self::PropPunch)
+    }
+
+    /// Whether the shader uses the diffuse texture's alpha for its output coverage.
+    pub fn writes_decal_alpha(self) -> bool {
+        matches!(
+            self,
+            Self::Alpha | Self::Punch | Self::PropAlpha | Self::PropPunch | Self::Static3Alpha
+        )
+    }
+
     /// The variant drawing with a pixel shader of the game's, by its name in lower case.
     pub fn of(pixel_shader: &str) -> Option<Self> {
         match pixel_shader {
@@ -280,5 +324,64 @@ mod tests {
         }
         assert_eq!(character_variant("ch1multnt_vl.psh"), None);
         assert_eq!(character_variant("eye0.psh"), None);
+    }
+
+    #[test]
+    fn authored_bakes_only_replace_compatible_pixel_lighting_passes() {
+        for shader in [
+            "ch2notnt.psh",
+            "ch1emarmtnt.psh",
+            "ch1alpharmtnt.psh",
+            "weapon1.psh",
+            "cloth1.psh",
+        ] {
+            assert!(character_supports_pbr(shader), "{shader}");
+        }
+        for shader in ["ch1alphmultnt.psh", "ch1multnt.psh", "hair0.psh"] {
+            assert!(!character_supports_pbr(shader), "{shader}");
+        }
+    }
+
+    #[test]
+    fn static_pbr_masks_preserve_native_coverage_and_relief() {
+        for (shader, replacement, native) in [
+            ("static1.psh", true, true),
+            ("prop1.psh", true, true),
+            ("static1_alpha.psh", false, true),
+            ("static1_punch.psh", false, true),
+            ("propalpha1.psh", false, true),
+            ("prop1_punch.psh", false, true),
+            ("static1_relief.psh", true, true),
+            ("sm2_prop1_punch.psh", false, false),
+            ("static3_alpha.psh", false, false),
+        ] {
+            let shader = StaticShader::of(shader).unwrap();
+            assert_eq!(shader.supports_pbr_mask(false), replacement);
+            assert_eq!(shader.supports_pbr_mask(true), native);
+        }
+    }
+
+    #[test]
+    fn static_pbr_supports_pixel_lighting_with_original_decal_coverage() {
+        for (name, pbr, coverage) in [
+            ("static1.psh", true, false),
+            ("static1_fast.psh", true, false),
+            ("static1_alpha.psh", true, true),
+            ("static1_punch.psh", true, true),
+            ("prop1.psh", true, false),
+            ("propalpha1.psh", true, true),
+            ("prop1_punch.psh", true, true),
+            ("static1_relief.psh", true, false),
+            ("sm2_static1_alpha.psh", false, true),
+            ("sm2_prop1_punch.psh", false, true),
+            ("sm2_static1_relief.psh", false, false),
+            ("static3.psh", false, false),
+            ("static3_alpha.psh", false, true),
+            ("black.psh", false, false),
+        ] {
+            let shader = StaticShader::of(name).unwrap();
+            assert_eq!(shader.supports_pbr(), pbr, "{name}");
+            assert_eq!(shader.variant.writes_decal_alpha(), coverage, "{name}");
+        }
     }
 }

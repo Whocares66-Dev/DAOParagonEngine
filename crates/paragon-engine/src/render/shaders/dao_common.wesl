@@ -21,6 +21,60 @@ fn blinn_phong_light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>
     return out;
 }
 
+struct PbrSurface {
+    diffuse: vec3<f32>,
+    f0: vec3<f32>,
+    roughness: f32,
+};
+
+fn metallic_roughness(color: vec3<f32>, metallic: f32, roughness: f32) -> PbrSurface {
+    return PbrSurface(color * (1.0 - metallic), mix(vec3<f32>(0.04), color, metallic), clamp(roughness, 0.12, 1.0));
+}
+
+// The linear irradiance of a light register. Authored registers hold gamma-encoded root amplitudes, negative for a light
+// that darkens; the extra figure lights are already linear. The game's light is what a white matte surface facing it
+// sends back, which is the irradiance over pi.
+fn pbr_incident(color: vec3<f32>, linear: bool) -> vec3<f32> {
+    return PI * select(sign(color) * srgb_to_linear_extended(abs(color)), color, linear);
+}
+
+// The glTF metallic-roughness highlight of a light: GGX, height-correlated Smith visibility and Schlick Fresnel. The
+// diffuse is not worked out by light: the game adds its lights' roots before the transfer, where they strengthen each
+// other, so a surface lit one light at a time comes out darker than its neighbours. The callers use the game's sum.
+fn pbr_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, color: vec3<f32>, surface: PbrSurface) -> vec3<f32> {
+    let nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let h = (v + l) * inverseSqrt(max(dot(v + l, v + l), 0.000001));
+    let nv = max(dot(n, v), 0.0001);
+    let nh = saturate(dot(n, h));
+    let vh = saturate(dot(v, h));
+    let alpha = surface.roughness * surface.roughness;
+    let a2 = alpha * alpha;
+    let denom = (1.0 - nh * nh) + nh * nh * a2;
+    let distribution = a2 / (PI * denom * denom);
+    let visibility = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
+    let fresnel = mix(surface.f0, vec3<f32>(1.0), pow(1.0 - vh, 5.0));
+    return color * nl * fresnel * distribution * visibility;
+}
+
+// The mip of the room probe's authored chain that stands for a roughness.
+fn pbr_reflection_mip(roughness: f32, levels: u32) -> f32 {
+    return roughness * (2.0 - roughness) * f32(levels - 1u);
+}
+
+// Ambient and reflected light. `env` is linear. The caller samples it, as SPIR-V cannot pass a bindless texture on.
+fn pbr_indirect(surface: PbrSurface, ao: f32, nv: f32, ambient: vec3<f32>, env: vec3<f32>) -> vec3<f32> {
+    let roughness = surface.roughness;
+    // Karis's analytic fit of the integrated GGX BRDF, returning the scale and bias on F0.
+    let r = mix(vec4<f32>(1.0, 0.0425, 1.04, -0.04), vec4<f32>(0.0, 0.015, 0.468, -0.018), roughness);
+    let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+    let specular = clamp(surface.f0 * ab.x + ab.y, vec3<f32>(0.0), vec3<f32>(1.0));
+    return ao * (ambient * surface.diffuse * (1.0 - specular) + env * specular);
+}
+
 fn half_lambert_squared(n_dot_l: f32) -> f32 {
     let h = n_dot_l * 0.5 + 0.5;
     return saturate(h * h);
@@ -167,6 +221,14 @@ fn unpack_dx9_normal(texel: vec4<f32>) -> vec3<f32> {
     let x = texel.a * 2.0 - 1.0;
     let y = texel.g * 2.0 - 1.0;
     return vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
+}
+
+// A PBR normal map's texel in the game's layout (NormalLayout): 0 the game's own, 1 and 2 X in red, 1 with green up.
+fn pbr_normal_texel(texel: vec4<f32>, stored: f32) -> vec4<f32> {
+    if (stored < 0.5) {
+        return texel;
+    }
+    return vec4<f32>(0.0, select(texel.g, 1.0 - texel.g, stored < 1.5), 0.0, texel.r);
 }
 
 fn frame_colour(colour: vec3<f32>) -> vec3<f32> {

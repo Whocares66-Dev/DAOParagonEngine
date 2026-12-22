@@ -574,6 +574,7 @@ pub(crate) mod tests {
             emissive_mask: default(),
             reflection: default(),
             relief_map: default(),
+            pbr_mask: default(),
             state: Draw::opaque(),
             order: -26_000.0,
             orders: crate::render::state::GroupOrders {

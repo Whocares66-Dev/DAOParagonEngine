@@ -150,3 +150,82 @@ fn apply_declared_textures_0x004f6310_visits_every_declaration_in_order() {
     assert_eq!(apply_declared_textures(&[], "V"), vec![]);
     assert_eq!(apply_declared_textures(&[], ""), vec![]);
 }
+
+#[test]
+fn authored_pbr_with_stock_color_requires_the_explicit_static_orm() {
+    let diffuse = Some("plaster");
+    let files = ["plaster_pbr_orm.dds"];
+    let standard = PbrTexturePair {
+        base: "plaster_pbr_base.dds".to_owned(),
+        orm: "plaster_pbr_orm.dds".to_owned(),
+        uses_native_diffuse: false,
+    };
+    assert_eq!(
+        super::pbr_texture_pair("plaster", diffuse, |name| files.contains(&name)),
+        standard
+    );
+
+    let native = ["plaster_pbr_native_orm.dds", "plaster_pbr_base.dds"];
+    assert_eq!(
+        super::pbr_texture_pair("plaster", diffuse, |name| native.contains(&name)),
+        PbrTexturePair {
+            base: "plaster.dds".to_owned(),
+            orm: "plaster_pbr_native_orm.dds".to_owned(),
+            uses_native_diffuse: true,
+        }
+    );
+    assert_eq!(
+        super::pbr_texture_pair("plaster", None, |name| native.contains(&name)),
+        standard
+    );
+
+    assert_eq!(
+        super::pbr_texture_pair("plaster", diffuse, |name| native.contains(&name)
+            || files.contains(&name)),
+        standard
+    );
+}
+
+#[test]
+fn pbr_normals_name_the_stock_normal_first_in_each_layout() {
+    use super::NormalLayout::{Dao, DirectX, OpenGl};
+    let named = |names: [&str; 3]| {
+        let [dao, gl, dx] = names.map(str::to_owned);
+        [(dao, Dao), (gl, OpenGl), (dx, DirectX)]
+    };
+    let own = named([
+        "fci_ewood1_d_pbr_normal.dds",
+        "fci_ewood1_d_pbr_normalgl.dds",
+        "fci_ewood1_d_pbr_normaldx.dds",
+    ]);
+    assert_eq!(
+        super::pbr_normals("fci_ewood1_d", Some("FCI_IWOOD1S_N.DDS")),
+        [
+            named([
+                "fci_ewood1_d_pbr_normal_fci_iwood1s_n.dds",
+                "fci_ewood1_d_pbr_normalgl_fci_iwood1s_n.dds",
+                "fci_ewood1_d_pbr_normaldx_fci_iwood1s_n.dds",
+            ]),
+            own.clone()
+        ]
+    );
+    for stock in [Some("../incorrect.dds"), None] {
+        assert_eq!(super::pbr_normals("fci_ewood1_d", stock), std::slice::from_ref(&own));
+    }
+}
+
+#[test]
+fn pbr_files_are_named_after_the_diffuse_texture() {
+    for (key, diffuse) in [
+        ("pm_arm_hvye", "pm_arm_hvye_0d.dds"),
+        ("pm_arm_hvye_l2", "pm_arm_hvye_0dl2.dds"),
+        ("pm_arm_hvye_l3.mao", "pm_arm_hvye_0dl3.dds"),
+    ] {
+        assert_eq!(super::pbr_stem(key, diffuse), "pm_arm_hvye_0d");
+    }
+    // The Sentinel's material and texture have different names.
+    assert_eq!(super::pbr_stem("arm_masg_l2", "pn_arm_mash_0dl2.dds"), "pn_arm_mash_0d");
+    // A lower model on the full texture, and a full model whose texture's name only looks like a copy's.
+    assert_eq!(super::pbr_stem("wall_l2", "wall_d.dds"), "wall_d");
+    assert_eq!(super::pbr_stem("wall", "wall_dl2"), "wall_dl2");
+}

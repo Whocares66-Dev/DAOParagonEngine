@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, PI, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -272,6 +272,17 @@ fn sample_noise_level(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleLevel(bindless_textures_2d[b.noise_texture], bindless_samplers_filtering[b.noise_sampler], uv, lod); }
     @else { return textureSampleLevel(noise_texture, noise_sampler, uv, lod); }
 }
+fn reflection_levels() -> u32 {
+    @if(BINDLESS) { return textureNumLevels(bindless_textures_cube[material_indices[g_slot].reflection_texture]); }
+    @else { return textureNumLevels(reflection_texture); }
+}
+
+fn indirect_light(surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3<f32>, ambient: vec3<f32>, strength: f32) -> vec3<f32> {
+    let mip = pbr_reflection_mip(surface.roughness, reflection_levels());
+    let env = srgb_to_linear_extended(sample_reflection_level(game_axes(reflect(-v, n)), mip).rgb) * strength;
+    return pbr_indirect(surface, ao, saturate(dot(n, v)), ambient, env);
+}
+
 fn sample_reflection_level(dir: vec3<f32>, lod: f32) -> vec4<f32> {
     @if(BINDLESS) { let b = material_indices[g_slot]; return textureSampleLevel(bindless_textures_cube[b.reflection_texture], bindless_samplers_filtering[b.reflection_sampler], dir, lod); }
     @else { return textureSampleLevel(reflection_texture, reflection_sampler, dir, lod); }
@@ -852,6 +863,129 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     return character_output(colour, packed.b * mat_misc().x);
 }
 
+// Transfer the palette's change from the native atlas to the authored reflectance.
+// A soft limit in stops keeps a dark source texel or an HDR palette entry from overpowering the bake.
+fn transfer_palette(baked: vec3<f32>, original: vec3<f32>, tinted: vec3<f32>) -> vec3<f32> {
+    let source = srgb_to_linear_extended(max(original, vec3<f32>(0.0)));
+    let dyed = srgb_to_linear_extended(max(tinted, vec3<f32>(0.0)));
+    let stops = log2((dyed + 0.04) / (source + 0.04));
+    return baked * exp2(stops / (1.0 + abs(stops) * 0.5));
+}
+
+struct CharacterPbrSurface {
+    surface: PbrSurface,
+    palette_diffuse: vec3<f32>,
+    palette_highlight: vec3<f32>,
+    metal_tint: f32,
+}
+
+fn pbr_surface(
+    base_color: vec3<f32>, native_base: vec3<f32>, native_highlight: vec3<f32>, orm: vec3<f32>,
+    tint_sample: vec4<f32>, heraldry: vec4<f32>, palette_weight: f32,
+) -> CharacterPbrSurface {
+    let weapon = mat_family().z > 0.5;
+    let cloth = mat_variant().x > 8.5 && mat_variant().x < 9.5;
+    let lerped_tint = (mat_variant().x > 4.5 && mat_variant().x < 5.5) || cloth;
+    let armour_tint = mat_variant().x < 0.5;
+    let authored_weapon_heraldry = weapon && lerped_tint && !cloth && palette_weight > 0.0;
+    let baked = srgb_to_linear_extended(base_color);
+    var albedo = baked;
+    var metal_color = baked;
+    var palette_diffuse = vec3<f32>(0.0);
+    var palette_highlight = vec3<f32>(0.0);
+    var metal_tint = 0.0;
+    if (armour_tint || lerped_tint) {
+        let tm = mat_tint_mask();
+        let w = tint_sample * tm[0];
+        let tint = vec4<f32>(w.rgb, select(0.0, w.a, lerped_tint));
+        let tint_weight = dot(tint, vec4<f32>(1.0));
+        let palette = tm[2].rgb * tint.r + tm[4].rgb * tint.g + tm[6].rgb * tint.b + tm[8].rgb * tint.a;
+        let skin = mix(vec3<f32>(1.0), tm[8].rgb, select(0.0, w.a, armour_tint));
+        let dyed_srgb = mix(native_base * skin, palette, tint_weight);
+        palette_diffuse = srgb_to_linear_extended(max(dyed_srgb, vec3<f32>(0.0)));
+        albedo = transfer_palette(baked, native_base, dyed_srgb);
+        if (palette_weight > 0.0) {
+            let dyed_bake = mix(base_color * skin, palette, tint_weight);
+            albedo = mix(albedo, srgb_to_linear_extended(max(dyed_bake, vec3<f32>(0.0))), palette_weight);
+        }
+
+        let s = tint_sample * tm[1];
+        let highlight_weights = vec4<f32>(s.rgb, select(0.0, s.a, lerped_tint));
+        let highlights = tm[3].rgb * highlight_weights.r + tm[5].rgb * highlight_weights.g
+            + tm[7].rgb * highlight_weights.b + tm[9].rgb * highlight_weights.a;
+        let highlight_weight = dot(highlight_weights, vec4<f32>(1.0));
+        let dyed_highlight = mix(native_highlight, highlights, highlight_weight);
+        palette_highlight = srgb_to_linear_extended(max(dyed_highlight, vec3<f32>(0.0)));
+        if (cloth) {
+            // Cloth's dyes and heraldry composite in authored color space, including the fourth tint channel.
+            let dyed_bake = mix(base_color, palette, tint_weight);
+            albedo = srgb_to_linear_extended(max(mix(heraldry.rgb, dyed_bake, heraldry.a), vec3<f32>(0.0)));
+            palette_diffuse = srgb_to_linear_extended(max(mix(heraldry.rgb, dyed_srgb, heraldry.a), vec3<f32>(0.0)));
+            palette_highlight = srgb_to_linear_extended(max(dyed_highlight * heraldry.a, vec3<f32>(0.0)));
+        }
+        if (authored_weapon_heraldry) {
+            // Apply the printed crest to the native reflection floor as well
+            // as the PBR diffuse. Opaque paint covers the metal highlights.
+            palette_diffuse = srgb_to_linear_extended(max(mix(heraldry.rgb, dyed_srgb, heraldry.a), vec3<f32>(0.0)));
+            palette_highlight = srgb_to_linear_extended(max(dyed_highlight * heraldry.a, vec3<f32>(0.0)));
+        }
+        metal_color = transfer_palette(baked, native_highlight, dyed_highlight);
+        metal_tint = saturate(2.0 * max(tint_weight, highlight_weight));
+    }
+    albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
+    metal_color = clamp(metal_color, vec3<f32>(0.0), vec3<f32>(1.0));
+    var metallic = orm.b;
+    if (weapon) {
+        // Heraldry covers both the underlying color and the exposed metal.
+        albedo = mix(srgb_to_linear_extended(heraldry.rgb), albedo, heraldry.a);
+        metallic *= heraldry.a;
+    }
+    let crest_reflectance = select(1.0, heraldry.a, authored_weapon_heraldry);
+    return CharacterPbrSurface(
+        PbrSurface(albedo * (1.0 - metallic), mix(vec3<f32>(0.04), metal_color, metallic) * crest_reflectance, clamp(orm.g, 0.12, 1.0)),
+        palette_diffuse,
+        palette_highlight,
+        metal_tint * metallic,
+    );
+}
+
+// The simulated sheet has no UV-aligned vertex tangents. Reconstruct its local frame from the deformed surface.
+fn cloth_surface_normal(position: vec3<f32>, uv: vec2<f32>, geometric: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
+    let px = dpdx(position);
+    let py = dpdy(position);
+    let ux = dpdx(uv);
+    let uy = dpdy(uv);
+    let determinant = ux.x * uy.y - ux.y * uy.x;
+    let along_u = (px * uy.y - py * ux.y) * sign(determinant);
+    let along_v = (py * ux.x - px * uy.x) * sign(determinant);
+    let projected = along_u - geometric * dot(geometric, along_u);
+    if (abs(determinant) < 1e-12 || dot(projected, projected) < 1e-16) {
+        return geometric;
+    }
+    let tangent = normalize(projected);
+    let cross_axis = cross(geometric, tangent);
+    let bitangent = select(-cross_axis, cross_axis, dot(cross_axis, along_v) >= 0.0);
+    return normalize(geometric * detail.z + tangent * detail.x + bitangent * detail.y);
+}
+
+struct EquipmentLight {
+    specular: vec3<f32>,
+    coat: vec3<f32>,
+}
+
+// Keep the wax lobe separate so the clearcoat attenuates the underlying hide once.
+fn add_equipment_light(
+    sum: EquipmentLight, surface: PbrSurface, coat: f32, n: vec3<f32>, v: vec3<f32>,
+    l: vec3<f32>, incident: vec3<f32>,
+) -> EquipmentLight {
+    var result = EquipmentLight(sum.specular + pbr_specular(n, v, l, incident, surface), sum.coat);
+    if (coat > 0.0) {
+        let wax = PbrSurface(vec3<f32>(0.0), vec3<f32>(0.04), 0.29 + surface.roughness * 0.35);
+        result.coat += pbr_specular(n, v, l, incident, wax);
+    }
+    return result;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(BINDLESS) {
@@ -860,6 +994,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let variant = mat_variant();
     let misc = mat_misc();
+    let family = mat_family();
     if (variant.x > 7.5 && variant.x < 8.5) {
         return hair2(in);
     }
@@ -892,7 +1027,55 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // the binormal.
     let t = normalize(in.world_tangent.xyz);
     let b = cross(geometric, t) * in.world_tangent.w;
-    let nm = sample_normal(in.uv);
+    let pbr_enabled = family.w > 0.5;
+    var use_pbr = pbr_enabled;
+    var pbr_tint = vec4<f32>(0.0);
+    if (pbr_enabled) {
+        pbr_tint = sample_tint(in.uv);
+    }
+    var nm = pbr_normal_texel(sample_normal(in.uv), misc.w);
+    // The specular slot holds ORM on upgraded materials. Keep the native highlight
+    // separate for exposed skin, palette matching, and the original probe mip.
+    let specular_sample = sample_specular(in.uv);
+    let orm = specular_sample.rgb;
+    let source_decal = sample_decal(in.uv);
+    let native_alpha = pbr_enabled && variant.z > 0.5;
+    let authored_mask = family.w > 1.5;
+    let no_tint = variant.x > 0.5 && variant.x < 1.5;
+    let cloth = variant.x > 8.5 && variant.x < 9.5;
+    let uses_palette = cloth || variant.x < 0.5 || (variant.x > 4.5 && variant.x < 5.5);
+    let native_floor = authored_mask && no_tint;
+    var native_base = source_decal;
+    var mask = specular_sample;
+    if (pbr_enabled && (uses_palette || native_floor)) {
+        if (!native_alpha) {
+            native_base = sample_emotions_mask1(in.uv);
+        }
+        mask = sample_emotions_mask0(in.uv);
+    }
+    var decal = source_decal;
+    if (native_alpha) {
+        let base = sample_emotions_mask1(in.uv);
+        decal = vec4<f32>(base.rgb, source_decal.a);
+    }
+    var material_mask = vec3<f32>(0.0);
+    var coat = 0.0;
+    if (authored_mask) {
+        let weights = sample_age_normal(in.uv);
+        material_mask = weights.rgb;
+        // ArmourSkinTint masks store uncoated coverage in A. Existing RGB masks read as fully uncoated.
+        coat = select(0.0, 1.0 - weights.a, variant.x < 0.5);
+    }
+    if (pbr_enabled && variant.x < 0.5) {
+        let skin_normal = sample_emotions_normal(in.uv);
+        // Some armour tint atlases use alpha over cloth as well as skin.
+        let skin_coverage = select(pbr_tint.a, material_mask.r, authored_mask);
+        if (skin_coverage >= 0.5) {
+            use_pbr = false;
+            nm = skin_normal;
+            decal = native_base;
+        }
+    }
     var raw = nm.ag;
     // Face0.psh (variant 4; face0.psh.asm lines 103-116), before the pair is widened to -1 to 1: the face's own
     // lerped to the age normal map by min(mask0 . age[3] + mask1 . age[4] + age[5].w, 1) (mml_fAgeBlendWeight); the
@@ -921,11 +1104,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
     // takes it as it was interpolated.
     let lower = select(geometric, in.world_normal, face);
-    let cloth = variant.x > 8.5 && variant.x < 9.5;
-    let family = mat_family();
-    let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, family.x > 0.5 || cloth);
+    let has_heraldry = cloth || (variant.x > 4.5 && variant.w > 0.5);
+    var heraldry = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (has_heraldry && pbr_enabled) {
+        heraldry = sample_noise(in.uv * vec2<f32>(1.0, 2.0));
+    }
+    var n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, family.x > 0.5 || cloth);
+    if (cloth && pbr_enabled) {
+        n = cloth_surface_normal(p, in.uv, geometric, normal);
+    }
 
-    let mask = sample_specular(in.uv);
+    var pbr: CharacterPbrSurface;
+    if (use_pbr) {
+        pbr = pbr_surface(decal.rgb, native_base.rgb, mask.rgb, orm, pbr_tint, heraldry, material_mask.g);
+    }
+    let surface = pbr.surface;
+    var lights: EquipmentLight;
     // The mask selects a probe mip. Only direct lights see the screen-space AA filter.
     let authored_exponent = mask.a * 255.0 + 1.0;
     let direct_exponent = dao_calmed_exponent(authored_exponent, n);
@@ -940,6 +1134,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
+        if (use_pbr) {
+            lights = add_equipment_light(lights, surface, coat, n, v, to_light / d, pbr_incident(light.color.rgb, light.color.w >= 0.5) * fall);
+        }
         if (light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, direct_exponent);
             diffuse_linear += fall * lit.diffuse;
@@ -958,6 +1155,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (dot(n, l) > 0.0) {
             sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
         }
+        if (use_pbr) {
+            lights = add_equipment_light(lights, surface, coat, n, v, l, pbr_incident(mat_sun_color().rgb, false) * sun_sh);
+        }
         diffuse_authored += lit.diffuse * sun_sh;
         specular_authored += lit.specular * sun_sh;
     }
@@ -975,7 +1175,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient_authored = probe * (1.0 + raise) * authored_relief(char_relief) + mat_ambient().rgb;
     let falloff = rim(edge, fo.z) * fo.w;
 
-    let decal = sample_decal(in.uv);
     // A baked colour (a face's, a hair card's) cut out where its alpha is under a half.
     var a2c_cov = 1.0;
     @if(ALPHA_TO_COVERAGE) {
@@ -998,7 +1197,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let mask_srgb = mask.rgb;
     var albedo_authored = decal_srgb;
     var highlight_authored = mask_srgb;
-    if (variant.x < 0.5) {
+    if (use_pbr) {
+        // pbr_surface has composited the tints over the authored maps.
+    } else if (variant.x < 0.5) {
         // Ch1ArmTnt: composite authored sRGB albedo & tint colours (including .tnt values > 1.0 scaled by w^2),
         // keeping the scalar tint weights and highlight in the same domain as the DX9 lighting.
         let tm = mat_tint_mask();
@@ -1078,7 +1279,53 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let gore = gore_factor(in, face, family.z > 0.5);
     var colour: vec3<f32>;
     var active_irradiance = vec3<f32>(0.0);
-    if (face) {
+    if (use_pbr) {
+        active_irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
+        let authored_floor_weight = select(0.0, material_mask.b, native_floor || uses_palette);
+        let broad_floor_weight = max(0.84 * pbr.metal_tint, authored_floor_weight);
+        let ambient = srgb_to_linear_extended(probe * authored_relief(char_relief) + mat_ambient().rgb);
+        // The game's own light sum, less its ambient part, which the baked AO shades. The green mask keeps the native
+        // weight of the ambient for the replacement palettes, which were authored for it.
+        let ambient_irradiance = srgb_to_linear_extended(ambient_authored);
+        let direct_irradiance = active_irradiance - ambient_irradiance;
+        let diffuse = (direct_irradiance + ambient_irradiance * orm.r * material_mask.g) * surface.diffuse;
+        let pbr_ambient = ambient * (1.0 - material_mask.g);
+        // NoTint can damp GGX on painted cloth without losing the native highlight or the authored diffuse.
+        // ArmourSkinTint uses the same mask channel for its native skin path.
+        let specular_weight = select(1.0, 1.0 - material_mask.r, native_floor || (cloth && authored_mask));
+        let direct_highlight = lights.specular * specular_weight;
+        let indirect = indirect_light(surface, orm.r, n, v, pbr_ambient, specular_weight);
+        let broad_light = max(diffuse + indirect, vec3<f32>(0.0));
+        colour = broad_light + direct_highlight;
+        if (broad_floor_weight > 0.0) {
+            // Keep the native material's broad value where the prefiltered probe is too dark.
+            // Direct highlights can still come from the authored GGX finish.
+            let native_specular = srgb_to_linear_extended(specular_authored * 3.0 + reflection_authored) + specular_linear * 1.5;
+            var native_diffuse_color = pbr.palette_diffuse;
+            var native_highlight_color = pbr.palette_highlight;
+            if (native_floor) {
+                native_diffuse_color = srgb_to_linear_extended(native_base.rgb);
+                native_highlight_color = srgb_to_linear_extended(mask.rgb);
+            }
+            let native = active_irradiance * native_diffuse_color + native_specular * native_highlight_color * falloff;
+            let delta = max(native - direct_highlight, vec3<f32>(0.0)) - broad_light;
+            colour += max(delta, vec3<f32>(0.0)) * broad_floor_weight;
+            // An author can match the tier's broad color on a particular dyed region as well as its light level.
+            // Direct GGX glints still come from the new finish.
+            colour += min(delta, vec3<f32>(0.0)) * (material_mask.g * saturate(2.0 * pbr.metal_tint));
+        }
+        if (coat > 0.0) {
+            let fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(n, v)), 5.0);
+            let transmission = 1.0 - coat * fresnel;
+            // Near the authored highlight's exposure (3x before gamma conversion): nine times the game's light, of which
+            // `pbr_incident` gives pi times.
+            // Use the sharper outer reflection for intact wax, including at grazing angles.
+            let glossy = PbrSurface(vec3<f32>(0.0), vec3<f32>(0.04), max(0.13, surface.roughness * 0.6));
+            let reflected = indirect_light(glossy, orm.r, n, v, vec3<f32>(0.0), 1.0);
+            colour = colour * transmission * transmission + coat * (9.0 / PI * lights.coat + reflected);
+        }
+        colour += srgb_to_linear_extended(emissive_authored);
+    } else if (face) {
         // Face0.psh: the baked diffuse's alpha is the highlight's strength (convert.rs).
         // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
         // region's g_vSpecularExponents, and what none covers the last: sat(e0 . m0 + e1 . m1 + red e2.x +

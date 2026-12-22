@@ -210,6 +210,7 @@ pub(in crate::world::level) fn spawn_weapon_holders(
             owner_flags,
             weapon_tint,
             heraldry: weapon.heraldry.as_deref(),
+            held_item: Some(weapon.item.as_str()).filter(|item| !item.is_empty()),
             meshes: std::mem::take(&mut weapon_meshes),
             ..Assembly::default()
         };

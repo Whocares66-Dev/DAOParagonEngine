@@ -632,6 +632,9 @@ fn read_image_sampled(
 ) -> Result<Image, String> {
     let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
+    if (file.contains("_pbr_normal.") || file.contains("_pbr_normal_")) && lacks_alpha(&bytes) {
+        warn!("{file} has no X in its alpha: a standard normal map is named _pbr_normalgl or _pbr_normaldx");
+    }
     if let Some(volume) = read_volume(&bytes) {
         return Ok(volume);
     }
@@ -676,6 +679,27 @@ fn read_image_sampled(
         trim_bc_mips(&mut image, mip_skip);
     }
     Ok(image)
+}
+
+/// Whether a DDS file is a two-channel BC5, or its alpha is solid. A BC7 file, which core does not decode, passes.
+fn lacks_alpha(dds: &[u8]) -> bool {
+    /// The side of the picture looked at: enough to tell a solid alpha from a normal map's X.
+    const SIDE: u32 = 64;
+    /// Where the extended header of a `DX10` file starts, with its DXGI_FORMAT.
+    const DXGI_FORMAT: std::ops::Range<usize> = 128..132;
+    /// DXGI_FORMAT_BC5_TYPELESS, _UNORM and _SNORM.
+    const BC5: std::ops::RangeInclusive<u32> = 82..=84;
+    let two_channel = paragon_formats::dds::describe(dds).is_some_and(|file| match file.format.as_str() {
+        "BC5U" => true,
+        "DX10" => dds
+            .get(DXGI_FORMAT)
+            .and_then(|format| format.try_into().ok())
+            .is_some_and(|format| BC5.contains(&u32::from_le_bytes(format))),
+        _ => false,
+    });
+    two_channel
+        || paragon_formats::dds::decode(dds, SIDE)
+            .is_some_and(|picture| picture.rgba.as_chunks::<4>().0.iter().all(|texel| texel[3] == u8::MAX))
 }
 
 /// Drops up to `mip_skip` top mip levels from a 2D single-layer block-compressed image in place while the halved
@@ -1127,5 +1151,46 @@ mod picture_sampler_tests {
             assert_eq!(sampler.address_mode_u, mode);
             assert_eq!(sampler.address_mode_v, mode);
         }
+    }
+}
+
+#[cfg(test)]
+mod pbr_normal_tests {
+    use super::lacks_alpha;
+
+    const BC5_UNORM: u32 = 83;
+    const BC7_UNORM: u32 = 98;
+
+    /// A DDS header with its fields set by their offsets, then `pixels`.
+    fn dds(fields: &[(usize, u32)], pixels: &[u8]) -> Vec<u8> {
+        let mut file = vec![0; 128];
+        file[..4].copy_from_slice(b"DDS ");
+        for &(at, value) in fields {
+            file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        file.extend_from_slice(pixels);
+        file
+    }
+
+    #[test]
+    fn a_standard_normal_map_under_the_game_layouts_name_is_noticed() {
+        let plain = |alphas: [u8; 2]| {
+            let [a, b] = alphas;
+            let masks = [(92, 0xFF_0000), (96, 0xFF00), (100, 0xFF), (104, 0xFF00_0000)];
+            // The size, height, width, and a 32-bit pixel format with alpha.
+            let size = [(4, 124), (12, 1), (16, 2), (76, 32), (80, 0x41), (88, 32)];
+            dds(&[&size[..], &masks[..]].concat(), &[255, 128, 128, a, 255, 128, 128, b])
+        };
+        assert!(lacks_alpha(&plain([255, 255])));
+        assert!(!lacks_alpha(&plain([255, 128])));
+
+        let packed = |code: &[u8; 4], format: u32| {
+            let code = u32::from_le_bytes(*code);
+            let size = [(4, 124), (12, 4), (16, 4), (76, 32), (80, 4), (84, code)];
+            dds(&size, &[&format.to_le_bytes()[..], &[0; 32]].concat())
+        };
+        assert!(lacks_alpha(&packed(b"ATI2", 0)));
+        assert!(lacks_alpha(&packed(b"DX10", BC5_UNORM)));
+        assert!(!lacks_alpha(&packed(b"DX10", BC7_UNORM)));
     }
 }

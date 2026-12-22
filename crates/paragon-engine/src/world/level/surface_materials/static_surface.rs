@@ -1,4 +1,4 @@
-use super::sun_uniforms;
+use super::{PbrMaps, sun_uniforms};
 use crate::render::frame_space::{sanitize_authored_rgb, sanitize_authored_scalar};
 use crate::render::material::{
     DefaultTextures,
@@ -11,7 +11,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
-use paragon_core::rendering::material_instance::StaticShader;
+use paragon_core::rendering::material_instance::{StaticShader, StaticVariant, pbr_stem};
 
 /// Effective sun share for a static material (`LightManagerDefault::SetSunOf` 0x00462470): normalized to `1.0` when
 /// the area has no outdoor sun so indoor materials never split their `StaticKey` cache.
@@ -89,13 +89,15 @@ pub(super) fn build_static_params(
 }
 
 /// Assembles a [`DaoStatic`] from a resolved [`MaterialObject`] and its prepared uniforms, loading its five surface
-/// texture slots through `load_texture` with pass defaults and `defaults` fallbacks.
+/// texture slots through `load_texture` with pass defaults and `defaults` fallbacks. The maps of `pbr`, where the
+/// player has them, take the stock ones' bindings.
 pub(super) fn build_static_material(
     object: &MaterialObject,
-    params: DaoStaticParams,
-    lightmap: Handle<Image>,
+    mut params: DaoStaticParams,
+    mut lightmap: Handle<Image>,
     reflection: Handle<Image>,
     defaults: &DefaultTextures,
+    pbr: Option<PbrMaps>,
     mut load_texture: impl FnMut(&MaterialObject, &str, &str) -> Option<Handle<Image>>,
 ) -> DaoStatic {
     let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -104,12 +106,39 @@ pub(super) fn build_static_material(
             .and_then(|name| load_texture(object, slot, name))
             .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
     };
-    let decal = texture("mml_tdiffuse", &defaults.missing);
-    let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
-    let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
-    let emissive_mask = texture("mml_temissivemask", &defaults.black);
+    let mut decal = texture("mml_tdiffuse", &defaults.missing);
+    let mut normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
+    let mut specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+    let mut emissive_mask = texture("mml_temissivemask", &defaults.black);
     // static.mat's default for smpReliefMap is Default_Gray50.
-    let relief_map = texture("mml_treliefmap", &defaults.gray50);
+    let mut relief_map = texture("mml_treliefmap", &defaults.gray50);
+    let mut pbr_mask = defaults.black.clone();
+    if let Some(maps) = pbr {
+        let variant = object.static_shader().map(|shader| shader.variant);
+        params.variant.w = if maps.uses_native_diffuse { 2.0 } else { 1.0 };
+        if maps.uses_native_diffuse || !variant.is_some_and(StaticVariant::writes_decal_alpha) {
+            decal = maps.base;
+        } else {
+            // The stock diffuse stays bound for its coverage. These variants have no parallax, so the relief slot
+            // carries the replacement color.
+            relief_map = maps.base;
+        }
+        if let Some((normal, layout)) = maps.normal {
+            normal_map = normal;
+            params.misc.w = f32::from(layout as u8);
+        }
+        let native_highlight = std::mem::replace(&mut specular_mask, maps.orm);
+        if let Some(mask) = maps.mask {
+            params.misc.z = 1.0;
+            pbr_mask = mask;
+            // Props have no lightmap and scenery does not emit, so each has a free slot for the stock highlight.
+            if variant.is_some_and(StaticVariant::is_prop) {
+                lightmap = native_highlight;
+            } else {
+                emissive_mask = native_highlight;
+            }
+        }
+    }
     DaoStatic {
         origin: None,
         params,
@@ -121,6 +150,7 @@ pub(super) fn build_static_material(
         emissive_mask,
         reflection,
         relief_map,
+        pbr_mask,
         state: object.draw,
         order: object.orders.base,
         orders: object.orders,
@@ -154,6 +184,21 @@ impl Loader<'_> {
                 offset_scale: DEFAULT_LIGHTMAP_OFFSET_SCALE,
             }),
         }
+    }
+
+    /// The authored maps for a static material's diffuse atlas. Placeables and their lightmapped scenery copies can
+    /// share one atlas.
+    fn static_pbr(&mut self, key: &str, object: &MaterialObject, shader: StaticShader) -> Option<PbrMaps> {
+        if !shader.supports_pbr() || (object.is_cut_out() && !shader.variant.writes_decal_alpha()) {
+            return None;
+        }
+        let diffuse = object.texture("mml_tdiffuse")?.to_ascii_lowercase();
+        let stem = pbr_stem(key, &diffuse);
+        let mut maps = self.pbr_maps(stem, object, Some(&diffuse))?;
+        if shader.supports_pbr_mask(maps.uses_native_diffuse) {
+            maps.mask = self.pbr_mask(stem, object, "mml_tdiffuse");
+        }
+        Some(maps)
     }
 
     pub(super) fn static_material(
@@ -222,9 +267,16 @@ impl Loader<'_> {
         .unwrap_or_else(|| defaults.black.clone());
         let reflection = self.probe_cube(lighting);
         let params = build_static_params(object, shader, ambient, &self.look, sun_scale);
-        let material = build_static_material(object, params, lightmap, reflection, defaults, |object, slot, name| {
-            self.object_image(object, slot, name)
-        });
+        let pbr = self.static_pbr(key, object, shader);
+        let material = build_static_material(
+            object,
+            params,
+            lightmap,
+            reflection,
+            defaults,
+            pbr,
+            |object, slot, name| self.object_image(object, slot, name),
+        );
         let handle = self.statics.add(material);
         self.cache.statics.insert(cache_key, handle.clone());
         (handle, tag)

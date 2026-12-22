@@ -147,6 +147,7 @@ fn fallback_weapon_part(
         heraldry: apply_heraldry(heraldry as u8, |table, row| {
             text_cell(install, table, row, "HeraldryFile")
         }),
+        item: item.map_or_else(String::new, |i| i.template.to_ascii_lowercase()),
     })
 }
 
@@ -301,6 +302,7 @@ fn parts_of(
                 heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
                     text_cell(install, table, row, "HeraldryFile")
                 }),
+                item: weapon.template,
             });
         }
     }

@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -61,12 +61,12 @@ struct DaoStatic {
     sun_color: vec4<f32>,             // g_vLightParams[3]
     tint: vec4<f32>,                  // mml_vTintColor
     falloff: vec4<f32>,               // mml_vFalloffParams
-    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult; z and w unused (g_vCameraPosition.w, how far the
-    // dynamic shadow darkens the lightmap, is the scene fog row's params.z)
+    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z PBR mask active, w the PBR normal layout (g_vCameraPosition.w, how
+    // far the dynamic shadow darkens the lightmap, is the scene fog row's params.z)
     misc: vec4<f32>,
     // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
     // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect;
-    // z: the model, 0 the SM3 listings, 1 Static1_Fast.psh, 2 the SM2 shaders
+    // z: the model, 0 the SM3 listings, 1 Static1_Fast.psh, 2 the SM2 shaders; w PBR mode (0 off, 1 baked, 2 native diffuse)
     variant: vec4<f32>,
     fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
     // The pass state's alpha test (ALPHATESTENABLE, ALPHAFUNC, ALPHAREF): x the function's code (26 never, 27 less,
@@ -117,6 +117,7 @@ struct DaoStaticBindings {
     light_indices: u32,      // 17
     dynamic_lights: u32,     // 18
     scene_fog: u32,          // 19
+    pbr_mask_texture: u32,   // 20
 };
 
 struct StaticInstancesBuffer {
@@ -164,6 +165,7 @@ struct SceneFogBuffer {
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> light_indices: array<u32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(18) var<storage, read> dynamic_lights: DynamicLights;
 @group(constants::MATERIAL_BIND_GROUP) @binding(19) var<storage, read> scene_fog: array<SceneFog>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(20) var pbr_mask_texture: texture_2d<f32>;
 }
 
 fn load_material(slot: u32) -> DaoStatic {
@@ -309,6 +311,39 @@ fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     }
 }
 
+// On alpha-tested materials keep the original decal for coverage in both passes.
+// The replacement color occupies the otherwise unused relief binding.
+fn sample_replacement(slot: u32, uv: vec2<f32>) -> vec3<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSampleBias(bindless_textures_2d[b.relief_texture], bindless_samplers_filtering[b.decal_sampler], uv, -0.5).rgb;
+    }
+    @else {
+        return textureSampleBias(relief_texture, decal_sampler, uv, -0.5).rgb;
+    }
+}
+
+fn sample_pbr_mask(slot: u32, uv: vec2<f32>) -> vec3<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.pbr_mask_texture], bindless_samplers_filtering[b.decal_sampler], uv).rgb;
+    }
+    @else {
+        return textureSample(pbr_mask_texture, decal_sampler, uv).rgb;
+    }
+}
+
+// Props have no baked lightmap. The binding carries their original highlight atlas.
+fn sample_prop_highlight(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        return textureSample(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], uv);
+    }
+    @else {
+        return textureSample(lightmap_texture, lightmap_sampler, uv);
+    }
+}
+
 fn sample_emissive(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -327,6 +362,17 @@ fn sample_reflection_bias(slot: u32, dir: vec3<f32>, bias: f32) -> vec4<f32> {
     @else {
         return textureSampleBias(reflection_texture, reflection_sampler, dir, bias);
     }
+}
+
+fn reflection_levels(slot: u32) -> u32 {
+    @if(BINDLESS) { return textureNumLevels(bindless_textures_cube[material_indices[slot].reflection_texture]); }
+    @else { return textureNumLevels(reflection_texture); }
+}
+
+fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3<f32>, ambient: vec3<f32>, strength: f32) -> vec3<f32> {
+    let mip = pbr_reflection_mip(surface.roughness, reflection_levels(slot));
+    let env = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(reflect(-v, n)), mip).rgb) * strength;
+    return pbr_indirect(surface, ao, saturate(dot(n, v)), ambient, env);
 }
 
 fn sample_reflection_level(slot: u32, dir: vec3<f32>, lod: f32) -> vec4<f32> {
@@ -699,7 +745,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
     let decal_raw = sample_decal_bias(slot, uv, -0.5);
-    let decal = vec4<f32>(srgb_to_linear_extended(decal_raw.rgb), decal_raw.a);
+    let use_pbr = material.variant.w > 0.5;
+    var base = decal_raw.rgb;
+    if (use_pbr && material.variant.w < 1.5 && (alpha_blended || variant == 2u || variant == 6u)) {
+        base = sample_replacement(slot, uv);
+    }
+    let decal = vec4<f32>(srgb_to_linear_extended(base), decal_raw.a);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
     let alpha = decal.a * material.misc.x;
@@ -818,13 +869,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
-    let nm = sample_normal(slot, uv);
+    let nm = pbr_normal_texel(sample_normal(slot, uv), material.misc.w);
     let normal = unpack_dx9_normal(nm);
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
     let mask_raw = sample_specular(slot, uv);
-    let mask = vec4<f32>(srgb_to_linear_extended(mask_raw.rgb), mask_raw.a);
+    let surface = metallic_roughness(decal.rgb, mask_raw.b, mask_raw.g);
+    var weights = vec3<f32>(0.0);
+    var highlight = mask_raw;
+    if (use_pbr && material.misc.z > 0.5) {
+        weights = sample_pbr_mask(slot, uv);
+        if (prop) {
+            highlight = sample_prop_highlight(slot, uv);
+        } else {
+            highlight = sample_emissive(slot, uv);
+        }
+    }
+    let mask = vec4<f32>(srgb_to_linear_extended(highlight.rgb), highlight.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
+    var pbr_lamps = vec3<f32>(0.0);
+    var pbr_sun = vec3<f32>(0.0);
+    var pbr_dynamic = vec3<f32>(0.0);
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and GGX/Blinn highlight.
     // Keep static point lamps separate from the directional sun so outdoor real-time sun/moon
@@ -839,6 +904,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
+        if (use_pbr) {
+            pbr_lamps += pbr_specular(n, v, to_light / d, pbr_incident(light.color.rgb, moving && light.color.w >= 0.5) * fall, surface);
+        }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
             lamp_diffuse_linear += fall * lit.diffuse;
@@ -858,6 +926,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var sun_specular = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         let lit = dao_specular_light_authored(n, v, -material.sun_direction.xyz, sun_authored, exponent);
+        if (use_pbr) {
+            pbr_sun = pbr_specular(n, v, -material.sun_direction.xyz, pbr_incident(sun_authored, false), surface);
+        }
         sun_diffuse = lit.diffuse;
         sun_specular = lit.specular;
     }
@@ -876,6 +947,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
+        if (use_pbr) {
+            pbr_dynamic += pbr_specular(n, v, to_light / d, pbr_incident(light.color.rgb, moving && light.color.w >= 0.5) * fall, surface);
+        }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
             dynamic_diffuse_linear += fall * lit.diffuse;
@@ -1011,6 +1085,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     );
 
     var colour = total_specular * mask.rgb + total_diffuse * decal.rgb;
+    if (use_pbr) {
+        // Keep the same lightmap, local-light visibility and parallax shadows as the stock shader.
+        let ao = mask_raw.r;
+        let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
+        let ambient_irradiance = srgb_to_linear_extended(root);
+        let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
+        let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), material.misc.y * specular_weight);
+        // The game's own light sum, less its indirect part, which the baked AO shades.
+        let direct_irradiance = total_diffuse - ambient_irradiance;
+        let specular = (pbr_sun * sun_spec_shadow + pbr_lamps * lamp_spec_shadow + pbr_dynamic) * specular_weight;
+        // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
+        let reflected = indirect + specular;
+        let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
+        let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
+        colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
+    }
     if (prop) {
         colour += srgb_to_linear_extended(sample_emissive(slot, in.uv).rgb);
     }

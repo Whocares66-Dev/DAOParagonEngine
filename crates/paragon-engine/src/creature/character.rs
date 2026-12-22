@@ -75,4 +75,7 @@ pub struct WeaponPart {
     /// leaves the material's own (core's `apply_heraldry`, ApplyHeraldry 0x006A1290; the map set by 0x00A675D0 on a
     /// weapon's every material).
     pub heraldry: Option<String>,
+    /// Its item's `.uti` name in lower case, without its extension, which the item's own PBR maps are named after;
+    /// empty for one made without a template.
+    pub item: String,
 }

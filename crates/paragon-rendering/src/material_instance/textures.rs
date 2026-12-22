@@ -100,5 +100,98 @@ pub fn apply_declared_textures<'a>(requests: &'a [TextureRequest], infix: &str) 
         .collect()
 }
 
+/// The name a material's PBR files start with: its diffuse texture's, less the extension. An equipment material's lower
+/// models (`_l2`, `_l3`) have smaller copies of the texture (`_0dl2`, `_0dl3`) on the same UVs, and take the files of
+/// the full one. `key` and `diffuse` are in lower case.
+pub fn pbr_stem<'a>(key: &str, diffuse: &'a str) -> &'a str {
+    let key = key.strip_suffix(".mao").unwrap_or(key);
+    let stem = diffuse.strip_suffix(".dds").unwrap_or(diffuse);
+    [("_l2", "l2"), ("_l3", "l3")]
+        .into_iter()
+        .find_map(|(model, copy)| key.ends_with(model).then(|| stem.strip_suffix(copy))?)
+        .unwrap_or(stem)
+}
+
+/// The selected diffuse and ORM resources of a PBR material.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PbrTexturePair {
+    pub base: String,
+    pub orm: String,
+    pub uses_native_diffuse: bool,
+}
+
+/// A static material can opt into its original diffuse and mip chain with a `_pbr_native_orm.dds` file.
+/// A complete conventional override takes precedence.
+pub fn pbr_texture_pair(stem: &str, native_diffuse: Option<&str>, exists: impl Fn(&str) -> bool) -> PbrTexturePair {
+    let base = format!("{stem}_pbr_base.dds");
+    let orm = format!("{stem}_pbr_orm.dds");
+    if let Some(diffuse) = native_diffuse
+        && !(exists(&orm) && exists(&base))
+    {
+        let native_orm = format!("{stem}_pbr_native_orm.dds");
+        if exists(&native_orm) {
+            let diffuse = if diffuse.ends_with(".dds") {
+                diffuse.to_owned()
+            } else {
+                format!("{diffuse}.dds")
+            };
+            return PbrTexturePair {
+                base: diffuse,
+                orm: native_orm,
+                uses_native_diffuse: true,
+            };
+        }
+    }
+    PbrTexturePair {
+        base,
+        orm,
+        uses_native_diffuse: false,
+    }
+}
+
+/// How a PBR normal map stores its tangent-space X and Y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NormalLayout {
+    /// The game's own: X in alpha, Y in green, green down.
+    Dao = 0,
+    /// X in red, Y in green, green up.
+    OpenGl = 1,
+    /// X in red, Y in green, green down.
+    DirectX = 2,
+}
+
+impl NormalLayout {
+    const ALL: [Self; 3] = [Self::Dao, Self::OpenGl, Self::DirectX];
+
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Dao => "normal",
+            Self::OpenGl => "normalgl",
+            Self::DirectX => "normaldx",
+        }
+    }
+}
+
+/// The names a PBR normal map may have, a group for each choice, the first choice first: one made for the stock normal
+/// where several share the diffuse, then the diffuse's own. A group's names differ only in layout.
+pub fn pbr_normals(stem: &str, stock_normal: Option<&str>) -> Vec<[(String, NormalLayout); 3]> {
+    let stock = stock_normal.map(str::to_ascii_lowercase);
+    let stock = stock
+        .as_deref()
+        .map(|name| name.strip_suffix(".dds").unwrap_or(name))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        })
+        .map(|name| format!("_{name}"));
+    stock
+        .into_iter()
+        .chain([String::new()])
+        .map(|variant| NormalLayout::ALL.map(|layout| (format!("{stem}_pbr_{}{variant}.dds", layout.kind()), layout)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;

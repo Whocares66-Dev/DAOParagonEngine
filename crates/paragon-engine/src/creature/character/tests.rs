@@ -713,6 +713,7 @@ fn item_model_falls_back_to_bitm_base_default_model_when_missing() {
     let real = assemble_look(&install, &make_look(2, 1), None).expect("real weapon");
     assert_eq!(real.weapons.len(), 1);
     assert_eq!(real.weapons[0].model, "w_lsw_real_0");
+    assert_eq!(real.weapons[0].item, "", "an item made without a template has no name");
 
     // Case 2: variation model names a missing .mmh -> falls back to bitm_base.DefaultModel.
     let missing_mmh = assemble_look(&install, &make_look(2, 2), None).expect("missing mmh fallback");
@@ -731,4 +732,26 @@ fn item_model_falls_back_to_bitm_base_default_model_when_missing() {
     // Case 4: base item with empty DefaultModel -> no weapon model emitted.
     let no_default = assemble_look(&install, &make_look(3, 2), None).expect("no default");
     assert!(no_default.weapons.is_empty());
+}
+
+/// The Keening Blade and the Hero's longsword share a model and its texture. Each is drawn knowing its own item, which
+/// its own PBR maps are named after.
+#[test]
+fn weapons_that_share_a_model_keep_their_own_item() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut look = template_look(&install, ALISTAIR, None).expect("his template");
+    let mut wielded = |item: &str| {
+        look.equipment = vec![LookItem::of_template(0, item)];
+        let parts = assemble_look(&install, &look, None).unwrap();
+        (parts.weapons[0].model.clone(), parts.weapons[0].item.clone())
+    };
+    let (blade, own) = wielded("GEN_im_wep_mel_lsw_rev");
+    let (shared, other) = wielded("gen_im_wep_mel_lsw_hro");
+    assert_eq!(blade, shared);
+    assert_eq!(
+        (own.as_str(), other.as_str()),
+        ("gen_im_wep_mel_lsw_rev", "gen_im_wep_mel_lsw_hro")
+    );
 }

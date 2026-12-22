@@ -29,6 +29,7 @@ pub(super) struct ModelMaterials<'a> {
     morph_skin: Option<[Vec4; 10]>,
     weapon_tint: Option<&'a [Vec4; 10]>,
     heraldry: Option<&'a str>,
+    held_item: Option<&'a str>,
 }
 
 impl<'a> ModelMaterials<'a> {
@@ -78,6 +79,7 @@ impl<'a> ModelMaterials<'a> {
             morph_skin: assembly.morph_skin,
             weapon_tint: assembly.weapon_tint.as_ref(),
             heraldry: assembly.heraldry,
+            held_item: assembly.held_item,
         }
     }
 
@@ -88,13 +90,15 @@ impl<'a> ModelMaterials<'a> {
         node: &str,
         node_key: &str,
     ) -> Option<Box<FigureOverrides>> {
-        self.for_mesh_with(node, node_key, || loader.object_tint(material))
+        let held_item = self.held_item.filter(|item| loader.has_item_maps(item));
+        self.for_mesh_with(node, node_key, held_item, || loader.object_tint(material))
     }
 
     fn for_mesh_with(
         &self,
         node: &str,
         node_key: &str,
+        held_item: Option<&str>,
         object_tint: impl FnOnce() -> Option<[Vec4; 10]>,
     ) -> Option<Box<FigureOverrides>> {
         let has_node = |name: &str| self.nodes.iter().any(|x| x.name.eq_ignore_ascii_case(name));
@@ -192,7 +196,13 @@ impl<'a> ModelMaterials<'a> {
                     .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
             });
         let tint = tint.filter(|_| setup_colours.is_some()).or(item.copied());
-        if face.is_none() && setup_mask.is_none() && tint.is_none() && skin.is_none() && self.heraldry.is_none() {
+        if face.is_none()
+            && setup_mask.is_none()
+            && tint.is_none()
+            && skin.is_none()
+            && self.heraldry.is_none()
+            && held_item.is_none()
+        {
             return None;
         }
         Some(Box::new(FigureOverrides {
@@ -202,6 +212,7 @@ impl<'a> ModelMaterials<'a> {
             tint,
             skin,
             heraldry: self.heraldry.map(str::to_owned),
+            held_item: held_item.map(str::to_owned),
         }))
     }
 }
@@ -214,6 +225,12 @@ impl FigureOverrides {
         lighting: &ObjectLighting,
         mut materials: PathMaterials,
     ) -> PathMaterials {
+        if let Some(item) = &self.held_item
+            && let Vanilla::Character(_) = &materials.vanilla
+            && let Some(own) = loader.item_material(material, item, lighting)
+        {
+            materials.vanilla = Vanilla::Character(own);
+        }
         if let Some(face) = &self.face
             && let Some(tinted) = loader.tinted_material(material, face, &self.own, lighting)
         {
@@ -413,21 +430,21 @@ mod tint_block_tests {
         let materials = ModelMaterials::new(&assembly, "hero_head", &nodes);
 
         let face = materials
-            .for_mesh_with("FaceM1", "facem1", || None)
+            .for_mesh_with("FaceM1", "facem1", None, || None)
             .expect("FaceM1 overrides");
         assert_eq!(face.face.as_ref().unwrap().tint[0], Vec4::new(0.3, 0.4, 0.31, 0.88));
         assert_eq!(face.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
 
         for (mesh_node, key) in [("HairM1", "hairm1"), ("HairM2", "hairm2")] {
             let hair = materials
-                .for_mesh_with(mesh_node, key, || None)
+                .for_mesh_with(mesh_node, key, None, || None)
                 .expect("Hair overrides");
             assert_eq!(hair.face.as_ref().unwrap().tint[2], Vec4::new(0.6, 0.2, 0.1, 1.0));
             assert_eq!(hair.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
         }
 
         let beard = materials
-            .for_mesh_with("BeardM1", "beardm1", || None)
+            .for_mesh_with("BeardM1", "beardm1", None, || None)
             .expect("BeardM1 overrides");
         assert!(
             !beard
@@ -453,7 +470,7 @@ mod tint_block_tests {
         assert_eq!(beard.face.as_ref().unwrap().tint[8], Vec4::from_array(new_skin));
 
         let neck = materials
-            .for_mesh_with("NeckM1", "neckm1", || None)
+            .for_mesh_with("NeckM1", "neckm1", None, || None)
             .expect("NeckM1 overrides");
         assert_eq!(neck.tint.unwrap()[8], Vec4::from_array(new_skin));
         assert_eq!(

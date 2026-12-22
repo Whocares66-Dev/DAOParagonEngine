@@ -13,8 +13,9 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use crate::world::level::pictures::FaceBake;
-use crate::world::level::surface_materials::sun_uniforms;
+use crate::world::level::surface_materials::{PbrMaps, sun_uniforms};
 use bevy::prelude::*;
+use paragon_core::rendering::material_instance::{CLOTH_VARIANT, character_supports_pbr, character_variant, pbr_stem};
 use std::borrow::Cow;
 
 struct CharacterTextures {
@@ -139,13 +140,16 @@ fn assemble_character(
 }
 
 /// Assembles a [`DaoCharacter`] for a Character / Cloth / Weapon shader from a resolved [`MaterialObject`], shared by
-/// [`Loader::character_material`] and standalone surface-material callers (`EffectMeshMode::All`).
+/// [`Loader::character_material`] and standalone surface-material callers (`EffectMeshMode::All`). The maps of `pbr`,
+/// where the player has them, take the stock ones' bindings, and the face's unused slots keep what the shader still
+/// needs of the stock maps.
 pub(super) fn build_character_material(
     object: &MaterialObject,
     mut params: DaoCharacterParams,
     reflection: Handle<Image>,
     gore: Handle<Image>,
     defaults: &DefaultTextures,
+    pbr: Option<PbrMaps>,
     mut load_texture: impl FnMut(&MaterialObject, &str, &str) -> Option<Handle<Image>>,
 ) -> DaoCharacter {
     let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -154,10 +158,10 @@ pub(super) fn build_character_material(
             .and_then(|name| load_texture(object, slot, name))
             .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
     };
-    let decal = texture("mml_tdiffuse", &defaults.missing);
+    let mut decal = texture("mml_tdiffuse", &defaults.missing);
     let tint_mask = texture("mml_ttintmask", &defaults.black);
-    let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
-    let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+    let mut normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
+    let mut specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
     let emissive = if paragon_core::rendering::material_instance::character_emissive(&object.pixel_shader) {
         texture("mml_temissivemask", &defaults.black)
     } else {
@@ -182,6 +186,41 @@ pub(super) fn build_character_material(
     {
         params.tint_mask = tint;
     }
+    let mut face_maps = FaceMaps::none(defaults);
+    if let Some(maps) = pbr {
+        let variant = character_variant(&object.pixel_shader);
+        params.family.w = if maps.mask.is_some() { 2.0 } else { 1.0 };
+        let native_highlight = std::mem::replace(&mut specular_mask, maps.orm);
+        let native_normal = match maps.normal {
+            Some((normal, layout)) => {
+                params.misc.w = f32::from(layout as u8);
+                std::mem::replace(&mut normal_map, normal)
+            }
+            None => normal_map.clone(),
+        };
+        let native_alpha = object.writes_decal_alpha();
+        let native_diffuse = if native_alpha {
+            // The stock diffuse and its mips stay bound for coverage, which the prepass and shadows read too.
+            face_maps.mask1 = maps.base;
+            None
+        } else {
+            Some(std::mem::replace(&mut decal, maps.base))
+        };
+        let native_floor = variant == Some(1) && maps.mask.is_some();
+        if matches!(variant, Some(0 | 5 | CLOTH_VARIANT)) || native_floor {
+            // The tint and the authored reflectance floor use the stock diffuse and highlight.
+            face_maps.mask0 = native_highlight;
+            if let Some(diffuse) = native_diffuse {
+                face_maps.mask1 = diffuse;
+            }
+            if variant == Some(0) {
+                face_maps.normal = native_normal;
+            }
+        }
+        if let Some(mask) = maps.mask {
+            face_maps.age_normal = mask;
+        }
+    }
     assemble_character(
         object,
         params,
@@ -194,7 +233,7 @@ pub(super) fn build_character_material(
             reflection,
             emissive,
         },
-        FaceMaps::none(defaults),
+        face_maps,
         gore,
         defaults,
     )
@@ -272,24 +311,73 @@ pub(super) fn build_eye_material<'a>(
 }
 
 impl Loader<'_> {
+    /// The authored maps for a figure's part. Cloth can also keep its stock diffuse.
+    fn character_pbr(&mut self, key: &str, object: &MaterialObject) -> Option<PbrMaps> {
+        if !character_supports_pbr(&object.pixel_shader) {
+            return None;
+        }
+        let diffuse = object.texture("mml_tdiffuse")?.to_ascii_lowercase();
+        let cloth = character_variant(&object.pixel_shader) == Some(CLOTH_VARIANT);
+        let stem = pbr_stem(key, &diffuse);
+        let mut maps = self.pbr_maps(stem, object, cloth.then_some(diffuse.as_str()))?;
+        maps.mask = self.pbr_mask(stem, object, "mml_ttintmask");
+        Some(maps)
+    }
+
     /// The game's character shader for a figure's part (material.rs's DaoCharacter): its textures
     /// as stored, the figure's lights (`lighting`'s lamps are its fills), its probe and ambient,
     /// the area's sun and fog, the object's parameters over Character.mat's defaults.
     pub(super) fn character_material(
         &mut self,
-        _key: &str,
+        key: &str,
         object: &MaterialObject,
         lighting: &ObjectLighting,
     ) -> Handle<DaoCharacter> {
         let _phase = paragon_assets::profile::phase("character_material");
+        let pbr = self.character_pbr(key, object);
+        let material = self.lit_character(object, lighting, pbr);
+        self.characters.add(material)
+    }
+
+    /// Whether the install has PBR maps for the held item `item` itself.
+    pub(super) fn has_item_maps(&self, item: &str) -> bool {
+        self.install.has(&format!("{item}_pbr_base.dds")) && self.install.has(&format!("{item}_pbr_orm.dds"))
+    }
+
+    /// The material of the mesh material `name` with the PBR maps of the held item `item`, in place of those of its
+    /// diffuse texture, which other items may share. Every weapon and shield of the game has one texture, so the
+    /// item's name says which maps are meant. The maps hold the item's final colours: no material tier dyes them.
+    pub(super) fn item_material(
+        &mut self,
+        name: &str,
+        item: &str,
+        lighting: &ObjectLighting,
+    ) -> Option<Handle<DaoCharacter>> {
+        let lower = name.to_ascii_lowercase();
+        let object = self.object(lower.strip_suffix(".mao").unwrap_or(&lower))?;
+        if !character_supports_pbr(&object.pixel_shader) {
+            return None;
+        }
+        let mut maps = self.pbr_maps(item, &object, None)?;
+        maps.mask = self.pbr_mask(item, &object, "mml_ttintmask");
+        let mut material = self.lit_character(&object, lighting, Some(maps));
+        material.tint_mask = self.defaults.black_zero.clone();
+        Some(self.characters.add(material))
+    }
+
+    fn lit_character(
+        &mut self,
+        object: &MaterialObject,
+        lighting: &ObjectLighting,
+        pbr: Option<PbrMaps>,
+    ) -> DaoCharacter {
         let params = self.character_params(object, lighting);
         let reflection = self.probe_cube(lighting);
         let gore = self.gore_map();
         let defaults = self.defaults;
-        let material = build_character_material(object, params, reflection, gore, defaults, |object, slot, name| {
+        build_character_material(object, params, reflection, gore, defaults, pbr, |object, slot, name| {
             self.object_image(object, slot, name)
-        });
-        self.characters.add(material)
+        })
     }
 
     /// Eye.mat's two semantics (`shaders/dao_character.wesl`'s `eye` and `eyelash`): the eyeball (Default: Eye0.psh,
@@ -665,6 +753,74 @@ mod tests {
                         assert_eq!(material.params.falloff, Vec4::new(0.6, 11., 1.5, 1.5));
                         assert_eq!(material.reflection == defaults.black_cube, index.is_none());
                     }
+                },
+            )
+            .unwrap();
+    }
+
+    /// An item's own maps are drawn in their final colours, and an item without them has no material of its own.
+    #[test]
+    fn a_held_item_with_its_own_maps_is_not_dyed() {
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let cache = std::env::temp_dir().join("paragon-index");
+        let install = Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).unwrap());
+        // One RGBA texel under a DDS header: its size, flags, height and width, then the pixel format.
+        let mut texel = b"DDS ".to_vec();
+        texel.resize(128, 0);
+        for (at, value) in [
+            (4, 124_u32),
+            (8, 0x1007),
+            (12, 1),
+            (16, 1),
+            (76, 32),
+            (80, 0x41),
+            (88, 32),
+            (92, 0xff),
+            (96, 0xff00),
+            (100, 0x00ff_0000),
+            (104, 0xff00_0000),
+            (108, 0x1000),
+        ] {
+            texel[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        texel.extend([40, 80, 120, 255]);
+        for map in ["base", "orm"] {
+            install.add_virtual_file("test", &format!("gen_im_wep_mel_lsw_rev_pbr_{map}.dds"), texel.clone());
+        }
+        let definitions = Arc::new(paragon_assets::Materials::open(&game).unwrap());
+        let mut world = loader_world(install, definitions);
+        world.insert_resource(crate::world::level::pictures::PictureStats::new(Some(0), true));
+        let undyed = world.resource_mut::<Assets<Image>>().add(Image::default());
+        world.resource_mut::<DefaultTextures>().black_zero = undyed.clone();
+        world
+            .run_system_once(
+                move |install: Res<Install>,
+                      definitions: Res<MaterialDefinitions>,
+                      defaults: Res<DefaultTextures>,
+                      mut assets: DrawAssets| {
+                    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, default());
+                    let lighting = ObjectLighting::default();
+                    let name = "W_LSW_LS05a_0.mao";
+                    let object = loader.object("w_lsw_ls05a_0").unwrap();
+                    let shared = loader.character_material("w_lsw_ls05a_0", &object, &lighting);
+                    let shared = loader.characters.get(&shared).unwrap();
+                    assert_eq!(shared.params.family.w, 0.0);
+                    assert_ne!(shared.tint_mask, undyed);
+
+                    assert!(loader.has_item_maps("gen_im_wep_mel_lsw_rev"));
+                    let own = loader.item_material(name, "gen_im_wep_mel_lsw_rev", &lighting).unwrap();
+                    let own = loader.characters.get(&own).unwrap();
+                    assert_eq!(own.params.family.w, 1.0);
+                    assert_eq!(own.tint_mask, undyed);
+
+                    assert!(!loader.has_item_maps("gen_im_wep_mel_lsw_hro"));
+                    assert!(
+                        loader
+                            .item_material(name, "gen_im_wep_mel_lsw_hro", &lighting)
+                            .is_none()
+                    );
                 },
             )
             .unwrap();

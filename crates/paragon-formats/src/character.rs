@@ -143,6 +143,8 @@ pub struct Property {
 /// What an item template (`.uti`) says of how the item looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
+    /// The `.uti`'s name in lower case, without its extension. Empty for an item made without a template.
+    pub template: String,
     /// Its row of `bitm_base` (table 6).
     pub base_item: i32,
     /// Its row of its base type's variation worksheet.

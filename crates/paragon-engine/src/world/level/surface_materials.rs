@@ -16,6 +16,7 @@ use crate::world::level::material_object::{MaterialObject, resolve_material_obje
 use crate::world::level::pictures::slot_is_color_texture;
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
+use paragon_core::rendering::material_instance::{NormalLayout, pbr_normals, pbr_texture_pair};
 
 /// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its
 /// colour.
@@ -93,6 +94,7 @@ fn build_standalone_for_object(
             defaults.black.clone(),
             defaults.black_cube.clone(),
             defaults,
+            None,
             &mut load_dao_texture,
         );
         return Some((Vanilla::Static(statics.add(material)), supports_shadow));
@@ -108,6 +110,7 @@ fn build_standalone_for_object(
             defaults.black_cube.clone(),
             defaults.gore.clone(),
             defaults,
+            None,
             &mut load_dao_texture,
         );
         return Some((Vanilla::Character(characters.add(material)), supports_shadow));
@@ -184,7 +187,71 @@ fn build_standard_material(
     material
 }
 
+/// The authored metallic-roughness maps found for a material, bound over its stock diffuse, specular and normal.
+pub(super) struct PbrMaps {
+    pub base: Handle<Image>,
+    pub orm: Handle<Image>,
+    pub normal: Option<(Handle<Image>, NormalLayout)>,
+    pub mask: Option<Handle<Image>>,
+    pub uses_native_diffuse: bool,
+}
+
 impl Loader<'_> {
+    /// The authored maps of `stem`, or none where the base color and ORM pair is incomplete. All are bound as stored:
+    /// the shader decodes the base color as it does the stock diffuse.
+    pub(super) fn pbr_maps(
+        &mut self,
+        stem: &str,
+        object: &MaterialObject,
+        native_diffuse: Option<&str>,
+    ) -> Option<PbrMaps> {
+        let textures = pbr_texture_pair(stem, native_diffuse, |name| self.install.has(name));
+        if !self.install.has(&textures.base) || !self.install.has(&textures.orm) {
+            return None;
+        }
+        let sampler = object.sampler("mml_tdiffuse");
+        let base = self.image_or_none(&textures.base, false, sampler)?;
+        let orm = self.image_or_none(&textures.orm, false, sampler)?;
+        let normal = self.pbr_normal(stem, object);
+        Some(PbrMaps {
+            base,
+            orm,
+            normal,
+            mask: None,
+            uses_native_diffuse: textures.uses_native_diffuse,
+        })
+    }
+
+    /// The normal map of `stem` and its layout. Copies in other layouts are named in the log, once a level.
+    fn pbr_normal(&mut self, stem: &str, object: &MaterialObject) -> Option<(Handle<Image>, NormalLayout)> {
+        let found: Vec<_> = pbr_normals(stem, object.texture("mml_tnormalmap"))
+            .into_iter()
+            .map(|names| {
+                names
+                    .into_iter()
+                    .filter(|(name, _)| self.install.has(name))
+                    .collect::<Vec<_>>()
+            })
+            .find(|names| !names.is_empty())?;
+        let (name, layout) = &found[0];
+        let loaded = self.cache.images.len();
+        let image = self.image_or_none(name, false, object.sampler("mml_tnormalmap"))?;
+        if self.cache.images.len() > loaded {
+            for (unused, _) in &found[1..] {
+                warn!("{unused} is not used: {name} is there too");
+            }
+        }
+        Some((image, *layout))
+    }
+
+    pub(super) fn pbr_mask(&mut self, stem: &str, object: &MaterialObject, sampler: &str) -> Option<Handle<Image>> {
+        let name = format!("{stem}_pbr_mask.dds");
+        if !self.install.has(&name) {
+            return None;
+        }
+        self.image_or_none(&name, false, object.sampler(sampler))
+    }
+
     /// A mesh node's material.
     pub(super) fn build_materials(
         &mut self,
@@ -282,6 +349,7 @@ impl Loader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::material::character::FaceMaps;
     use bevy::platform::collections::HashMap;
 
     fn defaults() -> DefaultTextures {
@@ -434,5 +502,130 @@ mod tests {
         let mut undrawn = object.clone();
         undrawn.drawn = false;
         assert!(build_standalone_for_object(&undrawn, 3, &mut surface_assets, |_, _, _| None).is_none());
+    }
+
+    fn handles<const N: usize>(images: &mut Assets<Image>) -> [Handle<Image>; N] {
+        std::array::from_fn(|_| images.add(Image::default()))
+    }
+
+    fn textured_object(pixel_shader: &str) -> MaterialObject {
+        let textures = [
+            ("mml_tdiffuse", "d"),
+            ("mml_tnormalmap", "n"),
+            ("mml_tspecularmask", "s"),
+        ];
+        MaterialObject::test_fixture(
+            pixel_shader,
+            0,
+            textures
+                .into_iter()
+                .map(|(slot, name)| (slot.into(), name.into()))
+                .collect(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
+
+    #[test]
+    fn static_pbr_maps_keep_native_coverage_and_highlight() {
+        let mut images = Assets::<Image>::default();
+        let [stock_d, stock_n, stock_s, base, orm, mask, lightmap] = handles(&mut images);
+        let defaults = defaults();
+        let look = AreaLook::default();
+        let build = |pixel_shader: &str, mask: Option<Handle<Image>>, uses_native_diffuse: bool| {
+            let object = textured_object(pixel_shader);
+            let params =
+                static_surface::build_static_params(&object, object.static_shader().unwrap(), Vec3::ZERO, &look, 1.0);
+            let pbr = PbrMaps {
+                base: base.clone(),
+                orm: orm.clone(),
+                normal: None,
+                mask,
+                uses_native_diffuse,
+            };
+            static_surface::build_static_material(
+                &object,
+                params,
+                lightmap.clone(),
+                Handle::default(),
+                &defaults,
+                Some(pbr),
+                |_, _, name| match name {
+                    "d" => Some(stock_d.clone()),
+                    "n" => Some(stock_n.clone()),
+                    "s" => Some(stock_s.clone()),
+                    _ => None,
+                },
+            )
+        };
+
+        let scenery = build("static1.psh", Some(mask.clone()), false);
+        assert_eq!((scenery.params.variant.w, scenery.params.misc.z), (1.0, 1.0));
+        assert_eq!(scenery.params.misc.w, 0.0);
+        assert_eq!((&scenery.decal, &scenery.specular_mask), (&base, &orm));
+        assert_eq!((&scenery.normal_map, &scenery.pbr_mask), (&stock_n, &mask));
+        assert_eq!((&scenery.emissive_mask, &scenery.lightmap), (&stock_s, &lightmap));
+
+        let prop = build("prop1.psh", Some(mask), false);
+        assert_eq!((&prop.lightmap, &prop.emissive_mask), (&stock_s, &defaults.black));
+
+        // The stock alpha still cuts the surface out, so the replacement color moves to the relief slot.
+        let punch = build("static1_punch.psh", None, false);
+        assert_eq!((&punch.decal, &punch.relief_map), (&stock_d, &base));
+        assert_eq!((punch.params.misc.z, &punch.lightmap), (0.0, &lightmap));
+
+        let native = build("static1_punch.psh", None, true);
+        assert_eq!((native.params.variant.w, &native.decal), (2.0, &base));
+    }
+
+    #[test]
+    fn character_pbr_maps_keep_the_stock_maps_their_shader_reads() {
+        let mut images = Assets::<Image>::default();
+        let [stock_d, stock_n, stock_s, base, orm, normal, mask] = handles(&mut images);
+        let defaults = defaults();
+        let build = |pixel_shader: &str, mask: Option<Handle<Image>>| {
+            let object = textured_object(pixel_shader);
+            let params = build_character_params(&object, 3, &AreaLook::default());
+            let pbr = PbrMaps {
+                base: base.clone(),
+                orm: orm.clone(),
+                normal: Some((normal.clone(), NormalLayout::OpenGl)),
+                mask,
+                uses_native_diffuse: false,
+            };
+            build_character_material(
+                &object,
+                params,
+                Handle::default(),
+                Handle::default(),
+                &defaults,
+                Some(pbr),
+                |_, _, name| match name {
+                    "d" => Some(stock_d.clone()),
+                    "n" => Some(stock_n.clone()),
+                    "s" => Some(stock_s.clone()),
+                    _ => None,
+                },
+            )
+        };
+
+        let armour = build("ch1armtnt.psh", Some(mask.clone()));
+        assert_eq!((armour.params.family.w, armour.params.misc.w), (2.0, 1.0));
+        assert_eq!(
+            (&armour.decal, &armour.specular_mask, &armour.normal_map),
+            (&base, &orm, &normal)
+        );
+        assert_eq!((&armour.emotions_mask0, &armour.emotions_mask1), (&stock_s, &stock_d));
+        assert_eq!((&armour.emotions_normal, &armour.age_normal), (&stock_n, &mask));
+
+        // An untinted part needs the stock maps only for a mask's reflectance floor.
+        let plain = build("ch1notnt.psh", None);
+        assert_eq!(plain.params.family.w, 1.0);
+        assert_eq!(plain.emotions_mask1, FaceMaps::none(&defaults).mask1);
+        let floored = build("ch1notnt.psh", Some(mask));
+        assert_eq!((&floored.emotions_mask0, &floored.emotions_mask1), (&stock_s, &stock_d));
+
+        let alpha = build("ch1alpharmtnt.psh", None);
+        assert_eq!((&alpha.decal, &alpha.emotions_mask1), (&stock_d, &base));
     }
 }

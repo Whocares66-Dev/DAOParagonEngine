@@ -1086,6 +1086,7 @@ mod parameter_tests {
             emissive_mask: Handle::default(),
             reflection: Handle::default(),
             relief_map: Handle::default(),
+            pbr_mask: Handle::default(),
             state: crate::render::state::Draw::opaque(),
             order: 0.0,
             orders: Default::default(),
