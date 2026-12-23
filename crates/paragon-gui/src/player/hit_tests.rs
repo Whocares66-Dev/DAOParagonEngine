@@ -1493,3 +1493,108 @@ fn load_movie_img_populates_dimensions_synchronously() {
     assert_eq!(movie.get_variable("_root.icon._width"), Value::Number(23.0));
     assert_eq!(movie.get_variable("_root.icon._height"), Value::Number(23.0));
 }
+
+/// Issue #629: Scaleform GFx `GFxSprite::GetBounds` (`0x0096A660`) skips invisible children, so
+/// hiding an expanded codex category body with `_visible = false` shrinks the parent clip's
+/// `_height` / `_width` while the hidden child still reports its own dimensions.
+#[test]
+fn hidden_child_excluded_from_parent_height_matches_scaleform() {
+    use ruffle_core::swf::{
+        self, Compression, Fixed8, Fixed16, Header, Matrix, PlaceObject, PlaceObjectAction, Rectangle, Sprite, SwfStr,
+        Tag, Twips,
+    };
+
+    let place_at = |id: u16, depth: u16, name: Option<&'static str>, ty: i32| {
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(id),
+            depth,
+            matrix: (ty != 0).then(|| Matrix {
+                a: Fixed16::ONE,
+                d: Fixed16::ONE,
+                ty: Twips::from_pixels_i32(ty),
+                ..Default::default()
+            }),
+            color_transform: None,
+            ratio: None,
+            name: name.map(SwfStr::from_utf8_str),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        }))
+    };
+
+    let tags = [
+        rect_shape(1, 40, 20),
+        rect_shape(2, 60, 80),
+        Tag::DefineSprite(Sprite {
+            id: 3,
+            num_frames: 1,
+            tags: vec![place_at(1, 1, None, 0), Tag::ShowFrame],
+        }),
+        Tag::DefineSprite(Sprite {
+            id: 4,
+            num_frames: 1,
+            tags: vec![place_at(2, 1, None, 0), Tag::ShowFrame],
+        }),
+        Tag::DefineSprite(Sprite {
+            id: 5,
+            num_frames: 1,
+            tags: vec![
+                place_at(3, 1, Some("header"), 0),
+                place_at(4, 2, Some("body"), 20),
+                Tag::ShowFrame,
+            ],
+        }),
+        place_at(5, 1, Some("section"), 0),
+        Tag::ShowFrame,
+    ];
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(200),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(200),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let mut swf = Vec::new();
+    swf::write_swf(&header, &tags, &mut swf).unwrap();
+
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 200,
+        height: 200,
+        scale_factor: 1.0,
+    });
+    let mut movie = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "hidden_child_bounds",
+        (200, 200),
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    movie.tick(0.0);
+    assert_eq!(movie.get_variable("_root.section._width"), Value::Number(60.0));
+    assert_eq!(movie.get_variable("_root.section._height"), Value::Number(100.0));
+
+    movie.set_variable("_root.section.body._visible", Value::Bool(false));
+    assert_eq!(movie.get_variable("_root.section._width"), Value::Number(40.0));
+    assert_eq!(movie.get_variable("_root.section._height"), Value::Number(20.0));
+    assert_eq!(movie.get_variable("_root.section.body._height"), Value::Number(80.0));
+
+    movie.set_variable("_root.section.body._visible", Value::Bool(true));
+    assert_eq!(movie.get_variable("_root.section._height"), Value::Number(100.0));
+}
