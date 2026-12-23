@@ -1,58 +1,11 @@
-//! Persistent configuration model for `DragonAge.ini` and `paragon.ini`, plus resolution list assembly.
+//! Persistent configuration model for `DragonAge.ini` and `paragon.ini`.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::i18n::LocaleOption;
 use crate::ini::{IniDocument, unquote_profile_value};
 use paragon_assets::BindlessMode;
-
-/// Standard desktop resolutions matching the game's built-in `ScreenResList` (`options/video.rs`).
-pub const STANDARD_RESOLUTIONS: [(u32, u32); 14] = [
-    (1280, 720),
-    (1920, 1080),
-    (1920, 1200),
-    (2560, 1080),
-    (2560, 1440),
-    (3440, 1440),
-    (3840, 1080),
-    (3840, 1200),
-    (3840, 1600),
-    (3840, 2160),
-    (3840, 2400),
-    (5120, 1440),
-    (5120, 2160),
-    (7680, 2160),
-];
-
-/// Formats a resolution with the same standard aspect-ratio suffix as the in-game Options screen.
-pub fn format_resolution(w: u32, h: u32) -> String {
-    let suffix = if h == 0 {
-        ""
-    } else {
-        let ratio = (w as f32) / (h as f32);
-        let matches = |target: f32| (ratio - target).abs() < 1e-3;
-        if matches(5.0 / 4.0) {
-            " (5:4)"
-        } else if matches(4.0 / 3.0) {
-            " (4:3)"
-        } else if matches(16.0 / 10.0) {
-            " (16:10)"
-        } else if matches(16.0 / 9.0) {
-            " (16:9)"
-        } else if matches(21.0 / 9.0) || matches(64.0 / 27.0) || matches(43.0 / 18.0) || matches(12.0 / 5.0) {
-            " (21:9)"
-        } else if matches(32.0 / 10.0) {
-            " (32:10)"
-        } else if matches(32.0 / 9.0) {
-            " (32:9)"
-        } else {
-            ""
-        }
-    };
-    format!("{w} x {h}{suffix}")
-}
 
 /// Paths to Paragon's real config files (`DragonAge.ini` and `paragon.ini`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -929,22 +882,6 @@ impl LauncherConfig {
     }
 }
 
-/// Builds a deduplicated, ascending-sorted resolution list matching the game's built-in
-/// [`STANDARD_RESOLUTIONS`] plus any currently configured custom resolution.
-pub fn build_resolution_list(configured: Option<(u32, u32)>) -> Vec<(u32, u32)> {
-    let mut set = BTreeSet::new();
-    for &(w, h) in &STANDARD_RESOLUTIONS {
-        set.insert((w, h));
-    }
-    if let Some((w, h)) = configured
-        && w >= 200
-        && h >= 200
-    {
-        set.insert((w, h));
-    }
-    set.into_iter().collect()
-}
-
 fn bool_str(value: bool) -> &'static str {
     if value { "true" } else { "false" }
 }
@@ -1117,54 +1054,6 @@ CustomFlag = enabled
         assert!(!rendered.contains("[Launcher]"));
         assert!(!rendered.contains("GameDir"));
         assert!(rendered.contains("[UI]\nui_scale = Default (100%)\n"));
-    }
-
-    #[test]
-    fn resolution_list_matches_game_presets_and_preserves_custom_configured_resolution() {
-        let standard = build_resolution_list(None);
-        assert_eq!(standard, STANDARD_RESOLUTIONS.to_vec());
-        assert!(standard.windows(2).all(|w| w[0] < w[1]));
-        assert!(standard.contains(&(1920, 1200)));
-        assert!(standard.contains(&(2560, 1080)));
-        assert!(standard.contains(&(3440, 1440)));
-        assert!(standard.contains(&(3840, 1080)));
-        assert!(standard.contains(&(3840, 1200)));
-        assert!(standard.contains(&(3840, 1600)));
-        assert!(standard.contains(&(3840, 2160)));
-        assert!(standard.contains(&(3840, 2400)));
-        assert!(standard.contains(&(5120, 1440)));
-        assert!(standard.contains(&(5120, 2160)));
-        assert!(standard.contains(&(7680, 2160)));
-        assert!(!standard.contains(&(800, 600)));
-        assert!(!standard.contains(&(1366, 768)));
-
-        let with_custom = build_resolution_list(Some((3024, 1964)));
-        assert!(with_custom.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(with_custom.len(), STANDARD_RESOLUTIONS.len() + 1);
-        assert!(with_custom.contains(&(3024, 1964)));
-
-        // Duplicate standard resolution does not add a second entry.
-        assert_eq!(build_resolution_list(Some((5120, 1440))), STANDARD_RESOLUTIONS.to_vec());
-        // Bogus tiny resolution is ignored.
-        assert_eq!(build_resolution_list(Some((100, 100))), STANDARD_RESOLUTIONS.to_vec());
-    }
-
-    #[test]
-    fn format_resolution_appends_standard_aspect_ratios() {
-        assert_eq!(format_resolution(1280, 1024), "1280 x 1024 (5:4)");
-        assert_eq!(format_resolution(1024, 768), "1024 x 768 (4:3)");
-        assert_eq!(format_resolution(1920, 1200), "1920 x 1200 (16:10)");
-        assert_eq!(format_resolution(3840, 2400), "3840 x 2400 (16:10)");
-        assert_eq!(format_resolution(3840, 2160), "3840 x 2160 (16:9)");
-        assert_eq!(format_resolution(2560, 1080), "2560 x 1080 (21:9)");
-        assert_eq!(format_resolution(3440, 1440), "3440 x 1440 (21:9)");
-        assert_eq!(format_resolution(3840, 1600), "3840 x 1600 (21:9)");
-        assert_eq!(format_resolution(5120, 2160), "5120 x 2160 (21:9)");
-        assert_eq!(format_resolution(3840, 1200), "3840 x 1200 (32:10)");
-        assert_eq!(format_resolution(3840, 1080), "3840 x 1080 (32:9)");
-        assert_eq!(format_resolution(5120, 1440), "5120 x 1440 (32:9)");
-        assert_eq!(format_resolution(7680, 2160), "7680 x 2160 (32:9)");
-        assert_eq!(format_resolution(3024, 1964), "3024 x 1964");
     }
 
     #[test]

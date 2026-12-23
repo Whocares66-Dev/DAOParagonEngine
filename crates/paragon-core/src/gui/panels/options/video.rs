@@ -1,23 +1,8 @@
 use super::{Options, option_text};
 use crate::gui::panels::openers::index;
+use paragon_types::display::{MIN_RESOLUTION, PRESET_RESOLUTIONS, format_resolution, resolution_choices};
 
-/// The modes the resolution picker lists (a stand-in for the device's), and the anti-aliasing sample counts.
-const RESOLUTIONS: [(u32, u32); 14] = [
-    (1280, 720),
-    (1920, 1080),
-    (1920, 1200),
-    (2560, 1080),
-    (2560, 1440),
-    (3440, 1440),
-    (3840, 1080),
-    (3840, 1200),
-    (3840, 1600),
-    (3840, 2160),
-    (3840, 2400),
-    (5120, 1440),
-    (5120, 2160),
-    (7680, 2160),
-];
+/// The anti-aliasing sample counts offered when adapter capabilities have not been queried.
 pub(super) const SAMPLES: [i32; 4] = [0, 2, 4, 8];
 
 /// The movie's resolution choice, an index in the resolutions listed (`CClientOptions` +0x8C0, read by
@@ -190,19 +175,20 @@ impl Options {
         self.window = size;
     }
 
-    /// Sets the display resolutions enumerated from the graphics adapter (`BuildResolutionChoices` 0x005E40F0),
-    /// filtering out sizes smaller than 800 x 600, sorting ascending and deduplicating.
-    pub fn set_display_resolutions(&mut self, modes: impl IntoIterator<Item = (u32, u32)>) {
-        let (min_w, min_h) = LEAST_LISTED_SIZE;
-        let mut list: Vec<(u32, u32)> = modes.into_iter().filter(|&(w, h)| w >= min_w && h >= min_h).collect();
-        list.sort_unstable();
-        list.dedup();
-        self.display_resolutions = list;
+    /// Sets the primary monitor's physical size so `ScreenResList` matches the curated resolutions available
+    /// for this display (shared with `paragon-launcher` via [`resolution_choices`]).
+    pub fn set_display_size(&mut self, size: (u32, u32)) {
+        if size.0 < MIN_RESOLUTION.0 || size.1 < MIN_RESOLUTION.1 || self.display_size == Some(size) {
+            return;
+        }
+        self.display_size = Some(size);
+        self.display_resolutions = resolution_choices(Some(size), None);
+        self.values.remove(SCREEN_RES_INDEX);
     }
 
     fn base_resolutions(&self) -> &[(u32, u32)] {
         if self.display_resolutions.is_empty() {
-            &RESOLUTIONS
+            PRESET_RESOLUTIONS
         } else {
             &self.display_resolutions
         }
@@ -328,7 +314,7 @@ impl Options {
             [SCREEN_RES_INDEX] => Some(self.choice_index(SCREEN_RES_INDEX, self.base_resolutions(), || self.size())),
             ["ScreenResList", n] => {
                 let (w, h) = self.resolutions().nth(index(n)?)?;
-                Some(format!("{w} x {h}{}", aspect_ratio_suffix(w, h)))
+                Some(format_resolution(w, h))
             }
             [ANTIALIAS_INDEX] => Some(self.antialias_choice_index()),
             ["AntialiasList", n] => self.samples().get(index(n)?).map(ToString::to_string),
@@ -385,40 +371,6 @@ impl Options {
     pub(super) fn build_resolution_choices(&mut self) {
         self.values.remove(SCREEN_RES_INDEX);
         self.values.remove(ANTIALIAS_INDEX);
-    }
-}
-
-/// Aspect-ratio label suffix matching `CClientOptions::BuildResolutionChoices` (0x005E40F0, `MatchesAspectRatio`
-/// with tolerance `1e-6f`), extended with common ultrawide (`21:9`, `32:10`, `32:9`) ratios.
-fn aspect_ratio_suffix(w: u32, h: u32) -> &'static str {
-    if h == 0 {
-        return "";
-    }
-    let ratio = w as f32 / h as f32;
-    let matches = |target: f32| {
-        const TOLERANCE: f32 = 0.000_001_f32;
-        ratio + TOLERANCE >= target && ratio - TOLERANCE <= target
-    };
-    if matches(1.25_f32) {
-        " (5:4)"
-    } else if matches(1.333_333_4_f32) {
-        " (4:3)"
-    } else if matches(1.6_f32) {
-        " (16:10)"
-    } else if matches(1.777_777_8_f32) {
-        " (16:9)"
-    } else if matches(21.0_f32 / 9.0_f32)
-        || matches(64.0_f32 / 27.0_f32)
-        || matches(43.0_f32 / 18.0_f32)
-        || matches(12.0_f32 / 5.0_f32)
-    {
-        " (21:9)"
-    } else if matches(32.0_f32 / 10.0_f32) {
-        " (32:10)"
-    } else if matches(32.0_f32 / 9.0_f32) {
-        " (32:9)"
-    } else {
-        ""
     }
 }
 

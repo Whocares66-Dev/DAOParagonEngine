@@ -104,10 +104,12 @@ fn the_resolution_is_a_list_with_the_configured_size_in_it() {
         let idx = place_of(&o, size);
         assert_eq!(o.get(&["ScreenResList", &idx]).as_deref(), Some(expected));
     }
-    o.set("ScreenResIndex", "1");
+    let fhd = place_of(&o, (1920, 1080));
+    o.set("ScreenResIndex", &fhd);
     // The choice is made the resolution by OK (`ApplyVideoSelections` 0x005DEE10, from the save).
     o.commit();
     assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1920"));
+    assert_eq!(o.get(&["VideoOptions", "ResolutionHeight"]).as_deref(), Some("1080"));
     assert_eq!(o.count("ScreenResList"), Some(n));
 }
 
@@ -981,37 +983,40 @@ fn own_ini_uses_load_group_from_ini_and_round_trips_empty_values() {
     assert_eq!(reloaded.get(&["Movies", "0"]).as_deref(), Some(""));
 }
 
-/// `CClientOptions::BuildResolutionChoices` (0x005E40F0): `ScreenResList` appends standard aspect-ratio suffixes
-/// (`(5:4)`, `(4:3)`, `(16:10)`, `(16:9)`) within tolerance `1e-6f`, omitting the suffix for non-standard ratios.
+/// `ScreenResList` filters curated resolutions to the primary monitor's physical size and aspect ratio while
+/// preserving the currently configured size, formatting labels identically to the launcher.
 #[test]
-fn screen_res_list_formats_aspect_ratio_suffixes_and_adapter_modes() {
+fn screen_res_list_filters_to_display_size_and_preserves_configured_size() {
     let mut o = options();
-    o.set_display_resolutions([
-        (640, 480),
-        (1280, 1024),
-        (1024, 768),
-        (1920, 1200),
-        (1920, 1080),
-        (1366, 768),
-        (1920, 1080),
-        (3440, 1440),
-        (3840, 1200),
-        (5120, 1440),
-    ]);
+    o.set_display_size((1920, 1080));
     let labels: Vec<String> = (0..o.count("ScreenResList").unwrap())
         .map(|i| o.get(&["ScreenResList", &i.to_string()]).unwrap())
         .collect();
+    // Configured size (1920x1200) is kept alongside the 1080p monitor's choices, with no oversized 4K/8K entries.
     assert_eq!(
         labels,
         [
-            "1024 x 768 (4:3)",
-            "1280 x 1024 (5:4)",
-            "1366 x 768",
+            "1280 x 720 (16:9)",
+            "1600 x 900 (16:9)",
             "1920 x 1080 (16:9)",
             "1920 x 1200 (16:10)",
+        ]
+    );
+
+    o.set_display_size((3440, 1440));
+    let ultrawide: Vec<String> = (0..o.count("ScreenResList").unwrap())
+        .map(|i| o.get(&["ScreenResList", &i.to_string()]).unwrap())
+        .collect();
+    assert_eq!(
+        ultrawide,
+        [
+            "1280 x 720 (16:9)",
+            "1600 x 900 (16:9)",
+            "1920 x 1080 (16:9)",
+            "1920 x 1200 (16:10)",
+            "2560 x 1080 (21:9)",
+            "2560 x 1440 (16:9)",
             "3440 x 1440 (21:9)",
-            "3840 x 1200 (32:10)",
-            "5120 x 1440 (32:9)",
         ]
     );
 }

@@ -12,11 +12,9 @@ use eframe::egui::{
 };
 
 use paragon_assets::BindlessMode;
+use paragon_types::display::{format_resolution, resolution_choices};
 
-use crate::config::{
-    BloomOption, ConfigPaths, DisplayModeOption, LauncherConfig, build_resolution_list, env_game_dir, env_options_file,
-    format_resolution,
-};
+use crate::config::{BloomOption, ConfigPaths, DisplayModeOption, LauncherConfig, env_game_dir, env_options_file};
 use crate::folder_picker::{FolderPickerHandle, spawn_folder_picker};
 use crate::i18n::{Catalog, LocaleOption};
 use crate::install::{InstallStatus, LaunchPlan, prepare_launch_in, validate_install};
@@ -230,6 +228,7 @@ struct LauncherState {
     draft_status: InstallStatus,
     draft_game_dir_edited: bool,
     catalog: Catalog,
+    monitor_size: Option<(u32, u32)>,
     resolutions: Vec<(u32, u32)>,
     configure_open: bool,
     about_open: bool,
@@ -246,7 +245,7 @@ impl LauncherState {
         let env_game = env_game_dir();
         let initial = LauncherConfig::load_from_disk(paths.as_ref(), env_game.as_deref());
         let status = validate_install(&initial.paragon.game_dir);
-        let resolutions = build_resolution_list(Some(initial.options.resolution));
+        let resolutions = resolution_choices(None, Some(initial.options.resolution));
         let catalog = Catalog::load(initial.options.locale);
         Self {
             paths,
@@ -256,6 +255,7 @@ impl LauncherState {
             draft_status: status,
             draft_game_dir_edited: false,
             catalog,
+            monitor_size: None,
             resolutions,
             configure_open: false,
             about_open: false,
@@ -265,6 +265,23 @@ impl LauncherState {
             modal_notice: None,
             picker: None,
         }
+    }
+
+    fn set_monitor_size(&mut self, size: (u32, u32)) {
+        if self.monitor_size == Some(size) {
+            return;
+        }
+        self.monitor_size = Some(size);
+        self.refresh_resolutions();
+    }
+
+    fn refresh_resolutions(&mut self) {
+        let current = if self.configure_open {
+            self.draft.options.resolution
+        } else {
+            self.committed.options.resolution
+        };
+        self.resolutions = resolution_choices(self.monitor_size, Some(current));
     }
 
     fn set_active_catalog(&mut self, locale: LocaleOption) {
@@ -306,6 +323,7 @@ impl LauncherState {
         self.modal_notice = None;
         self.about_open = false;
         self.configure_open = true;
+        self.refresh_resolutions();
     }
 
     fn open_about(&mut self) {
@@ -327,6 +345,7 @@ impl LauncherState {
         self.open_dropdown = None;
         self.modal_notice = None;
         self.configure_open = false;
+        self.refresh_resolutions();
     }
 
     fn save_configure(&mut self) -> Result<(), String> {
@@ -351,6 +370,7 @@ impl LauncherState {
         self.open_dropdown = None;
         self.configure_open = false;
         self.modal_notice = None;
+        self.refresh_resolutions();
         self.main_notice = match (saved_options, saved_paragon) {
             (true, true) => Some(Notice {
                 text: self
@@ -674,6 +694,13 @@ impl LauncherApp {
 
     fn render(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if let Some(size) = ctx.input(|i| i.viewport().monitor_size) {
+            let ppp = ctx.pixels_per_point();
+            let physical = ((size.x * ppp).round() as u32, (size.y * ppp).round() as u32);
+            if physical.0 > 0 && physical.1 > 0 {
+                self.state.set_monitor_size(physical);
+            }
+        }
         let active_locale = self.state.catalog.locale();
         if self.applied_title_locale != Some(active_locale) {
             self.applied_title_locale = Some(active_locale);
@@ -1986,6 +2013,7 @@ mod tests {
 
     fn test_state(paths: Option<ConfigPaths>, initial: LauncherConfig, status: InstallStatus) -> LauncherState {
         let catalog = Catalog::load_with_dir(initial.options.locale, None);
+        let resolutions = resolution_choices(None, Some(initial.options.resolution));
         LauncherState {
             paths,
             committed: initial.clone(),
@@ -1994,7 +2022,8 @@ mod tests {
             draft_status: status,
             draft_game_dir_edited: false,
             catalog,
-            resolutions: build_resolution_list(Some((1024, 768))),
+            monitor_size: None,
+            resolutions,
             configure_open: false,
             about_open: false,
             main_locale_open: false,
@@ -2003,6 +2032,21 @@ mod tests {
             modal_notice: None,
             picker: None,
         }
+    }
+
+    #[test]
+    fn launcher_resolutions_filter_to_monitor_size_consistently_with_game() {
+        let mut initial = LauncherConfig::default();
+        initial.options.resolution = (1920, 1080);
+        let mut state = test_state(None, initial, InstallStatus::Unset);
+        state.set_monitor_size((1920, 1080));
+        assert_eq!(state.resolutions, vec![(1280, 720), (1600, 900), (1920, 1080)]);
+
+        state.set_monitor_size((3440, 1440));
+        assert_eq!(
+            state.resolutions,
+            resolution_choices(Some((3440, 1440)), Some((1920, 1080)))
+        );
     }
 
     #[test]

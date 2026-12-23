@@ -139,8 +139,10 @@ pub struct Options {
     loaded: bool,
     /// The window's size, which the resolution list holds when the file does not.
     window: (u32, u32),
-    /// Display resolutions enumerated from the graphics adapter (sorted ascending, unique); falls back to built-in
-    /// presets when empty.
+    /// Primary monitor physical size used to filter resolution choices (`paragon_types::display::resolution_choices`).
+    display_size: Option<(u32, u32)>,
+    /// Cached base resolution list for `display_size` (sorted ascending, unique); falls back to
+    /// `paragon_types::display::PRESET_RESOLUTIONS` when empty.
     display_resolutions: Vec<(u32, u32)>,
     /// Anti-aliasing sample counts supported by the graphics adapter (sorted ascending, unique, always starting at `0`);
     /// falls back to built-in `[0, 2, 4, 8]` when empty.

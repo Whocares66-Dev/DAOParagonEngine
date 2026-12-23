@@ -227,6 +227,13 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     }
     let window = t.resolution;
     t.options.set_window(window);
+    if let Ok(monitor) = monitors.single()
+        && monitor.physical_width > 0
+        && monitor.physical_height > 0
+    {
+        t.options
+            .set_display_size((monitor.physical_width, monitor.physical_height));
+    }
     if let Some(samples) = msaa.supported_samples() {
         t.options.set_antialias_samples(samples);
     }
@@ -1100,6 +1107,13 @@ mod tests {
             app.world().get::<CursorOptions>(window_entity).unwrap().grab_mode,
             CursorGrabMode::Confined
         );
+
+        // 4. `apply` syncs `ScreenResList` to the primary monitor's physical size (1920x1080), omitting oversized modes.
+        let t = tree.lock();
+        let labels: Vec<String> = (0..t.options.count("ScreenResList").unwrap())
+            .map(|i| t.options.get(&["ScreenResList", &i.to_string()]).unwrap())
+            .collect();
+        assert_eq!(labels, ["1280 x 720 (16:9)", "1600 x 900 (16:9)", "1920 x 1080 (16:9)"]);
     }
 
     /// Switching to an ultrawide windowed resolution (e.g. 32:9 `5120x1440` or `3840x1080`) in-game must resize

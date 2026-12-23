@@ -19,7 +19,8 @@
 //! overrides the size), and an OK or Alt+Enter that changes the resolution or Full Screen sets the mode again
 //! (options_menu.rs) and tells the module (`EVENT_TYPE_OPTIONS_CHANGED`); the stereo switch is read at the start by
 //! the mixer. The rest ([`NOT_USED`]: the Online tab's) show the game's values and change what they show only: nothing
-//! is done with them, and the screen says so. The lists of resolutions and anti-aliasing levels are stand-ins for the device's.
+//! is done with them, and the screen says so. The resolution list is filtered to the primary display's size and aspect
+//! ratio (shared with `paragon-launcher`), and the anti-aliasing list is capped to adapter-supported sample counts.
 //!
 //! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once; the resolution's and
 //! the anti-aliasing's choices and the vsync wait for OK, `ApplyVideoSelections` 0x005DEE10) but kept only by OK:

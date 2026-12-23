@@ -5985,6 +5985,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "paragon-assets",
+ "paragon-types",
  "png",
 ]
 
