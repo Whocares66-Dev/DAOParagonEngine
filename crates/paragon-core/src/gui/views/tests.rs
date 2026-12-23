@@ -55,6 +55,7 @@ fn open_save_load(mode: i32) -> SaveView {
         files: vec![SaveEntry::default(), SaveEntry::default()],
         open_slot: 3,
         import_item_issues: true,
+        can_import_character: false,
         hero_name: None,
     }
 }

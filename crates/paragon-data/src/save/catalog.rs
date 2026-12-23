@@ -291,6 +291,11 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
             last_played,
             location: meta.area,
             screenshot: slot_screenshot(&newest.folder_path),
+            newest_load: if newest.own {
+                format!("own:{name}/{}", newest.folder_name)
+            } else {
+                format!("{name}/{}", newest.folder_name)
+            },
             // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
             name: paragon_core::gui::views::read_meta_name(&meta.character, &name),
             folder: name,
@@ -452,6 +457,7 @@ fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
 /// is empty; the hero chosen and the saves' list left as they were.
 pub fn heroes_for_import(t: &mut paragon_core::gui::tree::Tree, heroes: Vec<HeroEntry>) {
     t.chargen_import = paragon_core::gui::panels::saves::import_enabled_after_refresh(t.chargen_import, heroes.len());
+    t.saves.can_import_character = !heroes.is_empty();
     t.saves.heroes = heroes;
 }
 

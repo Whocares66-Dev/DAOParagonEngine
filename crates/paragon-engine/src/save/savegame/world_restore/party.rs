@@ -1,6 +1,6 @@
 use paragon_core::world::World;
 use paragon_data::save::savegame::world_restore::{CreatureLoad, restore_hero, restore_inventory, restore_plots};
-use paragon_formats::save::Save;
+use paragon_formats::save::SaveImport;
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
 /// `create_hero_from_chargen`): its template (the record's resref, `CreateHero` 0x0069D910) and its record laid over a
@@ -10,14 +10,14 @@ pub fn import_hero(
     world: &mut World,
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    save: &Save,
+    save: &SaveImport,
     appearance_only: bool,
 ) -> bool {
     // A save read has the hero's record (`paragon_data::savegame` refuses one without SavegamePlayerCharChar); its
     // party list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
     let saved = paragon_core::game_modes::chargen::cc_player::SavedHero {
         has_hero: save.hero.is_some(),
-        has_party: save.party.is_some(),
+        has_party: save.has_party,
     };
     let cache = world
         .ecs()

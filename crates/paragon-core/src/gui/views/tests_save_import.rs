@@ -116,6 +116,47 @@ fn import_hero_from_save_0x006d1850_loads_nothing_past_the_saves() {
     assert_eq!(v.hero, "Surana");
 }
 
+#[test]
+fn preview_hero_newest_uses_cached_load_key_without_refreshing_saves() {
+    let mut with_newest = listed("Lyna", "Lyna");
+    with_newest.newest_load = "Lyna/Slot_112".into();
+    let mut v = SaveView {
+        heroes: vec![with_newest, listed("Aedan", "Aedan")],
+        ..Default::default()
+    };
+    v.set_flag_0x170(true);
+    let mut loaded = None;
+    assert!(v.preview_hero_newest(
+        0,
+        |_| unreachable!("newest_load must skip scanning all save slots"),
+        |load| {
+            loaded = Some(load.to_owned());
+            Some("Lyna".into())
+        },
+    ));
+    assert!(!v.import_item_issues);
+    assert_eq!(v.hero, "Lyna");
+    assert_eq!(loaded.as_deref(), Some("Lyna/Slot_112"));
+
+    // Without newest_load, falls back to refresh_saves and loads index 0.
+    let mut refreshed = false;
+    loaded = None;
+    assert!(v.preview_hero_newest(
+        1,
+        |v| {
+            refreshed = true;
+            v.files = vec![save_at("Aedan/AutoSave_1")];
+        },
+        |load| {
+            loaded = Some(load.to_owned());
+            Some("Aedan".into())
+        },
+    ));
+    assert!(refreshed);
+    assert_eq!(v.hero, "Aedan");
+    assert_eq!(loaded.as_deref(), Some("Aedan/AutoSave_1"));
+}
+
 /// `ImportHeroFromSave` (0x006D1850): the save loaded is the one at the save index (`At` at 0x006D1983 and
 /// 0x006D1991); a failed load, parse or import (0x006D19C5, 0x006D19D0, 0x006D19EB) answers false and leaves
 /// CurrentHeroDir the chosen hero's folder.
@@ -296,6 +337,7 @@ fn hero_info_0x006ccf30_maps_each_name_to_its_own_field() {
         last_played: "lp".into(),
         location: "loc".into(),
         screenshot: "shot".into(),
+        newest_load: String::new(),
     };
     let expected = [
         ("Level", "12"),

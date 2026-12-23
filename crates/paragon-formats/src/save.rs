@@ -184,6 +184,40 @@ impl SaveHeader {
     }
 }
 
+/// The hero (and, for a full import, party) fields read from a `.das` file for character import
+/// (`SaveLoadProxy::ImportHeroFromSave` 0x006D1850 → `CCPlayer::CreateHeroFromChargen` 0x0069DF10)
+/// without parsing saved areas, campaign journals, AI events, or story records.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SaveImport {
+    pub version: meta::Version,
+    pub campaign_resource: String,
+    pub hero: Option<creature::SavedCreature>,
+    pub has_party: bool,
+    pub party: Option<party::SavedParty>,
+}
+
+impl SaveImport {
+    /// Parses the header, hero record, and (when `include_party` is true) party record from `.das` bytes.
+    pub fn parse(bytes: &[u8], include_party: bool) -> Result<Self, ReadError> {
+        let file = File::parse(bytes)?;
+        let top = save_root(&file)?;
+        let header = SaveHeader::read_root(&top);
+        let player = top.child(labels::PLAYERCHAR).map_or_default(|p| party::player(&p));
+        let party_struct = top.child(labels::PARTY_LIST);
+        let has_party = party_struct.is_some();
+        let party = include_party
+            .then(|| party_struct.map(|p| party::SavedParty::read(&p)))
+            .flatten();
+        Ok(Self {
+            version: header.version,
+            campaign_resource: header.campaign_resource,
+            hero: player.hero,
+            has_party,
+            party,
+        })
+    }
+}
+
 fn save_root<'f>(file: &'f File<'f>) -> Result<Struct<'f>, ReadError> {
     if file.file_type() != "SAVE" {
         return Err(ReadError {

@@ -223,6 +223,23 @@ fn parse_and_validate_header(name: &str, bytes: &[u8]) -> Result<paragon_formats
     Ok(header)
 }
 
+fn parse_and_validate_import(
+    name: &str,
+    bytes: &[u8],
+    include_party: bool,
+) -> Result<paragon_formats::save::SaveImport, String> {
+    let (import, _) = validate_save_bytes(
+        name,
+        bytes,
+        "",
+        "",
+        || paragon_formats::save::SaveImport::parse(bytes, include_party).map_err(|e| format!("save {name}: {e}")),
+        |s| &s.version,
+        |s| &s.campaign_resource,
+    )?;
+    Ok(import)
+}
+
 /// Reads only the `.das` header (version, campaign resource, and `SavegameAddinsList`) for fast pre-load
 /// validation (`SaveGame::Read` 0x00645650 + `LoadGameFromSlot` 0x005DA500) before closing the Load screen or
 /// entering `GameMode::Loading`.
@@ -232,6 +249,18 @@ pub fn open_header_in(
 ) -> Result<paragon_formats::save::SaveHeader, String> {
     let (_, bytes) = read_save_file(name, own_saves_dir)?;
     parse_and_validate_header(name, &bytes)
+}
+
+/// Reads and validates only the header, hero record, and (when `include_party` is true) party record from a `.das`
+/// save for character import / appearance preview without parsing areas, events, or updating last-played state.
+pub fn open_import_in(
+    name: &str,
+    own_saves_dir: Option<&std::path::Path>,
+    include_party: bool,
+) -> Result<paragon_formats::save::SaveImport, String> {
+    let _phase = paragon_assets::profile::phase("savegame::open_import");
+    let (_, bytes) = read_save_file(name, own_saves_dir)?;
+    parse_and_validate_import(name, &bytes, include_party)
 }
 
 /// The save named by `<character>/<slot>` or `own:<character>/<slot>`, opened with an optional
@@ -339,11 +368,21 @@ mod tests {
         let path = std::path::Path::new("Characters/Hero/Saves/Slot_1/savegame.das");
         let written_bytes: Arc<[u8]> = Arc::from(written.bytes);
         let header = parse_and_validate_header("own:Hero/Slot_1", &written_bytes).expect("open valid header");
+        let preview =
+            parse_and_validate_import("own:Hero/Slot_1", &written_bytes, false).expect("open valid import preview");
+        let full_import =
+            parse_and_validate_import("own:Hero/Slot_1", &written_bytes, true).expect("open valid full import");
         let (opened, _, _) =
             parse_and_validate("own:Hero/Slot_1", path, written_bytes, "Characters\\").expect("open valid das");
         assert_eq!(header.campaign_resource, opened.campaign.resource);
         assert_eq!(header.version, opened.version);
         assert_eq!(header.add_ins, opened.add_ins);
+        assert_eq!(preview.version, opened.version);
+        assert_eq!(preview.campaign_resource, opened.campaign.resource);
+        assert_eq!(preview.hero, opened.hero);
+        assert!(preview.has_party && preview.party.is_none());
+        assert_eq!(full_import.hero, opened.hero);
+        assert_eq!(full_import.party, opened.party);
         assert_eq!(opened.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
         assert_eq!(opened.campaign.entry_area_list, "bhm01al_tower");
 
@@ -353,6 +392,7 @@ mod tests {
         let parsed = crate::savegame::parse(&broken.bytes).expect("otherwise readable");
         assert!(parsed.supported() && parsed.campaign.resource.is_empty());
         assert!(parse_and_validate_header("own:Hero/Slot_1", &broken.bytes).is_err());
+        assert!(parse_and_validate_import("own:Hero/Slot_1", &broken.bytes, false).is_err());
         assert!(parse_and_validate("own:Hero/Slot_1", path, Arc::from(broken.bytes), "Characters\\").is_err());
     }
 }

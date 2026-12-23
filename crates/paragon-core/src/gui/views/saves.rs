@@ -47,6 +47,9 @@ pub struct HeroEntry {
     pub last_played: String,
     pub location: String,
     pub screenshot: String,
+    /// Load key (`<folder>/<slot>` or `own:<folder>/<slot>`) of the newest save that populated this hero's metadata,
+    /// allowing hero-list highlight previews to load that save directly without rescanning all of the hero's slots.
+    pub newest_load: String,
 }
 
 /// What `SaveLoadProxy` holds for the screens.
@@ -66,6 +69,9 @@ pub struct SaveView {
     /// character creation could not be made from its template (`ItemLocation::LoadItemList` 0x007626C0, the call at
     /// 0x00762880).
     pub import_item_issues: bool,
+    /// `SaveLoad.CanImportCharacter`: console `gp_chargen.gfx` (`HeroImportScene`) gates both the hero/save summary
+    /// fields (`HeroDescription_mc`) and confirming an import (**A**) on this boolean attribute.
+    pub can_import_character: bool,
     /// `SaveLoad.CurrentHero` (+0xBC) where `ChooseHero` (0x006CBF10) gave it the party's hero's own name (`Set`
     /// through slot 0x54 at 0x006CC016); none where it holds a listed hero's Name, which [`SaveView::current_hero`]
     /// finds by the folder chosen.
@@ -317,6 +323,39 @@ impl SaveView {
             return false;
         };
         let Some(folder) = import(entry) else {
+            return false;
+        };
+        self.hero = folder;
+        true
+    }
+
+    /// Previews a highlighted hero's newest save (`SaveLoad.HeroHighlighted` in console `gp_chargen.gfx`) without
+    /// rescanning every save slot when [`HeroEntry::newest_load`] is already known, falling back to `refresh_saves`
+    /// when it is empty.
+    pub fn preview_hero_newest(
+        &mut self,
+        hero: usize,
+        refresh_saves: impl FnOnce(&mut Self),
+        import: impl FnOnce(&str) -> Option<String>,
+    ) -> bool {
+        self.set_flag_0x170(false);
+        let newest_load = if let Some(h) = self.heroes.get(hero) {
+            self.hero.clone_from(&h.folder);
+            self.hero_name = None;
+            (!h.newest_load.is_empty()).then(|| h.newest_load.clone())
+        } else {
+            None
+        };
+        let load = if let Some(load) = newest_load {
+            load
+        } else {
+            refresh_saves(self);
+            let Some(entry) = self.files.first() else {
+                return false;
+            };
+            entry.load.clone()
+        };
+        let Some(folder) = import(&load) else {
             return false;
         };
         self.hero = folder;

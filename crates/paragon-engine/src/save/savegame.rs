@@ -103,6 +103,21 @@ pub(crate) fn open_in(world: &World, name: &str) -> Result<LoadedGame, String> {
     open_with_saves_dir(name, crate::settings::Settings::in_world(world).saves_dir.as_deref())
 }
 
+/// Reads only the hero (and optionally party) from `name` for character import / appearance preview, honoring
+/// `Settings::saves_dir` in `world`.
+#[cfg(feature = "gui")]
+pub(crate) fn open_import_in(
+    world: &World,
+    name: &str,
+    include_party: bool,
+) -> Result<paragon_formats::save::SaveImport, String> {
+    paragon_data::save::savegame::open_import_in(
+        name,
+        crate::settings::Settings::in_world(world).saves_dir.as_deref(),
+        include_party,
+    )
+}
+
 pub fn open(name: &str) -> Result<LoadedGame, String> {
     open_with_saves_dir(name, None)
 }
