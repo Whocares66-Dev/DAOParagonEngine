@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -373,6 +373,28 @@ fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3
     let mip = pbr_reflection_mip(surface.roughness, reflection_levels(slot));
     let env = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(reflect(-v, n)), mip).rgb) * strength;
     return pbr_indirect(surface, ao, saturate(dot(n, v)), ambient, env);
+}
+
+// The irradiance of a lamp at the share `fall` of its reach. The game multiplies the falloff into the light's root, so the
+// light itself falls with its power of 2.2. The authored props were made under a light that falls with the root.
+fn lamp_incident(color: vec3<f32>, linear: bool, fall: f32, prop: bool) -> vec3<f32> {
+    if (prop || linear) {
+        return pbr_incident(color, linear) * fall;
+    }
+    return pbr_incident(color * fall, false);
+}
+
+// The part of a light a highlight keeps under a shadow, which the game too multiplies into the light's root: a baked
+// shadow of a tenth lets under a hundredth of the light through. Props as in `lamp_incident`.
+fn highlight_visibility(shadow: f32, prop: bool) -> f32 {
+    return select(srgb_to_linear_extended(vec3<f32>(shadow)).x, shadow, prop);
+}
+
+// `pbr_reflection_share` of the room probe, whose reflections are `strength` strong.
+fn reflection_share(slot: u32, roughness: f32, n: vec3<f32>, light: vec3<f32>, strength: f32) -> f32 {
+    let last = f32(reflection_levels(slot) - 1u);
+    let room = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(n), last).rgb) * strength;
+    return pbr_reflection_share(roughness, light, room);
 }
 
 fn sample_reflection_level(slot: u32, dir: vec3<f32>, lod: f32) -> vec4<f32> {
@@ -905,7 +927,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
         if (use_pbr) {
-            pbr_lamps += pbr_specular(n, v, to_light / d, pbr_incident(light.color.rgb, moving && light.color.w >= 0.5) * fall, surface);
+            pbr_lamps += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
         }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
@@ -948,7 +970,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
         if (use_pbr) {
-            pbr_dynamic += pbr_specular(n, v, to_light / d, pbr_incident(light.color.rgb, moving && light.color.w >= 0.5) * fall, surface);
+            pbr_dynamic += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
         }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
@@ -1091,10 +1113,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
         let ambient_irradiance = srgb_to_linear_extended(root);
         let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
-        let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), material.misc.y * specular_weight);
+        var reflection = material.misc.y * specular_weight;
+        if (!prop) {
+            reflection *= reflection_share(slot, surface.roughness, n, total_diffuse, material.misc.y);
+        }
+        let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), reflection);
         // The game's own light sum, less its indirect part, which the baked AO shades.
         let direct_irradiance = total_diffuse - ambient_irradiance;
-        let specular = (pbr_sun * sun_spec_shadow + pbr_lamps * lamp_spec_shadow + pbr_dynamic) * specular_weight;
+        // The highlights take the visibility of the diffuse light, which the game applies to the lights' roots. It lets a
+        // fifth of its own highlight through where the light is blocked, which its dark highlight maps hide.
+        let specular = (pbr_sun * highlight_visibility(sun_diffuse_shadow, prop) + pbr_lamps * highlight_visibility(lamp_diffuse_shadow, prop)
+            + pbr_dynamic) * specular_weight;
         // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
         let reflected = indirect + specular;
         let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;

@@ -33,6 +33,12 @@ Pick the ending that matches how the map was made:
 
 If materials share a diffuse texture but not a normal map, add the original normal map's name to yours, as in `fci_iwood1_d_pbr_normalgl_fci_iwood1s_n.dds`.
 
+## Keeping the game's shine
+
+The game's shine map can be much brighter than a rough surface reflects, above all in shade, where the reflection of the room may be nearly all the light a wall has. With new maps such a place can turn black, or an old copper roof lose its color.
+
+On walls and props, the blue channel of `<diffuse>_pbr_mask.dds` brings the game's own shine back where it is stronger than the new one. White keeps all of it and black none. Paint only the parts that need it and leave red and green black. Save it as linear data; the size in pixels can differ from the other maps.
+
 ## Installing
 
 Pack the files as a mod, which players can turn on and off under **Downloadable Content → Paragon Mods**:

@@ -75,6 +75,16 @@ fn pbr_indirect(surface: PbrSurface, ao: f32, nv: f32, ambient: vec3<f32>, env: 
     return ao * (ambient * surface.diffuse * (1.0 - specular) + env * specular);
 }
 
+// How much of the room's reflection reaches a baked surface. The probe is taken in the open and knows nothing of what
+// stands around the surface, so a dark corner would shine with the light of the whole room. The light that falls here,
+// against what the probe has on average on this side (`room`, its last mip), stands for how open the place is. Both are
+// the radiance of a white matte surface. A mirror shows one spot of the room, which this says nothing about.
+fn pbr_reflection_share(roughness: f32, light: vec3<f32>, room: vec3<f32>) -> f32 {
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let share = saturate(dot(light, luma) / max(dot(room, luma), 0.000001));
+    return mix(1.0, share, smoothstep(0.1, 0.3, roughness));
+}
+
 fn half_lambert_squared(n_dot_l: f32) -> f32 {
     let h = n_dot_l * 0.5 + 0.5;
     return saturate(h * h);
