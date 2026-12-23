@@ -921,3 +921,156 @@ fn kept_movie_with_bound_host_texture_skips_unchanged_frames_until_marked_change
         "mark_bitmaps_changed must force GPU re-encoding on next render"
     );
 }
+
+/// Non-selectable (`NO_SELECT`) overflowing multiline HTML `TextField`s — such as `abilities.gfx`'s
+/// description pane — scroll on mouse wheel when hovered, clamp to `1..=maxscroll`, expose scrolled-into-view
+/// `<a href="...">` formula links via `hovered_link_url`, and do not double-scroll when hovering a link that
+/// Ruffle's own `EditText::event_dispatch` already scrolled.
+#[test]
+fn mouse_wheel_scrolls_overflowing_non_selectable_text_field_without_double_scroll() {
+    use ruffle_core::swf::{
+        self, Compression, Fixed8, Font2, FontFlag, FontLayout, Glyph, Header, Language, Rectangle, SwfStr, Tag, Twips,
+    };
+
+    // Build a minimal embedded font library so Ruffle computes deterministic non-zero line heights
+    // without requiring system or game install fonts.
+    let glyphs: Vec<Glyph> = (32u16..=126)
+        .map(|code| Glyph {
+            shape_records: Vec::new(),
+            code,
+            advance: 600,
+            bounds: Some(Rectangle::default()),
+        })
+        .collect();
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels(100.0),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels(100.0),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let mut font_swf = Vec::new();
+    swf::write_swf(
+        &header,
+        &[
+            Tag::DefineFont2(Box::new(Font2 {
+                version: 2,
+                id: 1,
+                name: SwfStr::from_utf8_str("TestFont"),
+                language: Language::Latin,
+                layout: Some(FontLayout {
+                    ascent: 800,
+                    descent: 200,
+                    leading: 100,
+                    kerning: Vec::new(),
+                }),
+                glyphs,
+                flags: FontFlag::HAS_LAYOUT | FontFlag::HAS_WIDE_OFFSETS | FontFlag::HAS_WIDE_CODES,
+            })),
+            Tag::ShowFrame,
+        ],
+        &mut font_swf,
+    )
+    .expect("write synthetic font swf");
+
+    let (device, _drawing) = device();
+    let files: Files = Box::new(|_| None);
+    let mut g = Gui::on_device(
+        device,
+        &movie(),
+        "wheel_scroll",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.register_global_font_library(&font_swf);
+    g.tick(0.0);
+
+    g.invoke(
+        "_root",
+        "createTextField",
+        &[
+            ExternalValue::String("desc".into()),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(140.0),
+            ExternalValue::Number(60.0),
+        ],
+    );
+    g.set_variable("_root.desc.multiline", ExternalValue::Bool(true));
+    g.set_variable("_root.desc.wordWrap", ExternalValue::Bool(true));
+    g.set_variable("_root.desc.selectable", ExternalValue::Bool(false));
+    g.set_variable("_root.desc.embedFonts", ExternalValue::Bool(true));
+    g.set_variable("_root.desc.html", ExternalValue::Bool(true));
+
+    let mut html = String::from(r#"<font face="TestFont" size="12">"#);
+    for i in 1..=14 {
+        html.push_str(&format!("Line {i}<br>"));
+    }
+    html.push_str(r#"<a href="paragon-formula:bottom">Bottom formula link</a></font>"#);
+    g.set_variable("_root.desc.htmlText", ExternalValue::String(html));
+    g.tick(33.0);
+
+    let scroll = |gui: &mut Gui| -> usize {
+        match gui.get_variable("_root.desc.scroll") {
+            ExternalValue::Number(n) => n as usize,
+            other => panic!("expected numeric scroll, got {other:?}"),
+        }
+    };
+    let maxscroll = match g.get_variable("_root.desc.maxscroll") {
+        ExternalValue::Number(n) => n as usize,
+        other => panic!("expected numeric maxscroll, got {other:?}"),
+    };
+    assert_eq!(scroll(&mut g), 1);
+    assert!(
+        maxscroll >= 8,
+        "expected overflowing text field, got maxscroll={maxscroll}"
+    );
+
+    // Scrolling while pointer is outside the TextField does not scroll it.
+    g.mouse_move(2.0, 2.0);
+    g.mouse_wheel(-3.0);
+    assert_eq!(scroll(&mut g), 1);
+
+    // Hover inside the non-selectable TextField (plain text, not a link) and scroll down 3 lines.
+    g.mouse_move(40.0, 30.0);
+    g.mouse_wheel(-3.0);
+    assert_eq!(scroll(&mut g), 4, "single wheel notch down must advance by 3 lines");
+
+    // Scroll to the bottom and verify clamping + that the bottom `<a href>` link is now reachable.
+    g.mouse_wheel(-100.0);
+    assert_eq!(scroll(&mut g), maxscroll);
+
+    let mut link_pos = None;
+    for y in (12..=68).step_by(2) {
+        if g.hovered_link_url(30, y).as_deref() == Some("paragon-formula:bottom") {
+            link_pos = Some((30.0, f64::from(y)));
+            break;
+        }
+    }
+    let (lx, ly) = link_pos.expect("scrolled-into-view bottom link must be hit-testable via hovered_link_url");
+
+    // Hover directly over the `<a href>` link (where Ruffle's AVM1 mouse pick matches) and scroll up 2 lines:
+    // must advance by 2 lines, NOT 4 (no double-scroll!).
+    g.mouse_move(lx, ly);
+    g.mouse_wheel(2.0);
+    assert_eq!(
+        scroll(&mut g),
+        maxscroll - 2,
+        "wheel over link inside NO_SELECT field must not double-scroll"
+    );
+
+    // Scroll back to top and verify clamping to 1.
+    g.mouse_move(40.0, 30.0);
+    g.mouse_wheel(100.0);
+    assert_eq!(scroll(&mut g), 1);
+}

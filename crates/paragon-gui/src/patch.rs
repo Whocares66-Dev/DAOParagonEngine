@@ -7,7 +7,7 @@
 //! offset.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Write};
 
 const HEADER_LEN: usize = 8;
 const MAX_INFLATED: usize = 64 * 1024 * 1024;
@@ -17,6 +17,7 @@ const TAG_SHOW_FRAME: u16 = 1;
 const TAG_DO_ACTION: u16 = 12;
 const TAG_PLACE_OBJECT2: u16 = 26;
 const TAG_REMOVE_OBJECT2: u16 = 28;
+const TAG_DEFINE_BITS_LOSSLESS2: u16 = 36;
 const TAG_DEFINE_SPRITE: u16 = 39;
 const TAG_FRAME_LABEL: u16 = 43;
 const TAG_EXPORT_ASSETS: u16 = 56;
@@ -804,6 +805,97 @@ pub fn exported_character(movie: &[u8], name: &str) -> Option<u16> {
         at = tag.body + tag.length;
     }
     None
+}
+
+/// Injects a crisp 1px-tall tapered horizontal rule bitmap (`DefineBitsLossless2`) and exports it under `export_name`
+/// so Flash HTML `<img src='...'/>` dividers work on movies (like `abilities.gfx`, `levelup.gfx`, `chargen.gfx`) that
+/// do not ship `tooltip_linebreak`. Returns `None` if `export_name` is already exported or the SWF is invalid.
+pub fn inject_horizontal_rule_export(movie: &[u8], export_name: &str, width: u16, rgb: [u8; 3]) -> Option<Vec<u8>> {
+    if width == 0 || export_name.is_empty() || exported_character(movie, export_name).is_some() {
+        return None;
+    }
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader)?;
+    let mut max_id = 0u16;
+    let mut insert_at = None;
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        if tag.code == TAG_SHOW_FRAME && insert_at.is_none() {
+            insert_at = Some(at);
+        }
+        // Track every character ID defined by standard SWF Define* tags so our synthetic ID never collides.
+        if matches!(
+            tag.code,
+            2 | 6 | 7 | 10 | 11 | 14 | 20 | 21 | 22 | 32 | 33 | 34 | 35 | 36 | 37 | 39 | 46 | 48 | 60 | 75 | 83 | 84
+        ) && tag.length >= 2
+        {
+            max_id = max_id.max(reader.u16(tag.body));
+        }
+        at = tag.body + tag.length;
+    }
+    let insert_at = insert_at?;
+    let char_id = max_id.checked_add(1)?;
+
+    // Build a 32-bit premultiplied ARGB row (`width` × 1) that holds steady for 75% and tapers smoothly to transparent.
+    let w = usize::from(width);
+    let mut pixels = Vec::with_capacity(w * 4);
+    let fade_start = (w * 3) / 4;
+    let fade_len = (w - fade_start).max(1);
+    for x in 0..w {
+        let alpha = if x < fade_start {
+            0xB8u16
+        } else {
+            let rem = w.saturating_sub(1 + x);
+            (0xB8u16 * rem as u16) / fade_len as u16
+        };
+        let a = alpha as u8;
+        let r = ((u16::from(rgb[0]) * alpha) / 255) as u8;
+        let g = ((u16::from(rgb[1]) * alpha) / 255) as u8;
+        let b = ((u16::from(rgb[2]) * alpha) / 255) as u8;
+        pixels.extend_from_slice(&[a, r, g, b]);
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(&pixels).ok()?;
+    let compressed = enc.finish().ok()?;
+
+    let mut bmp_body = Vec::with_capacity(7 + compressed.len());
+    bmp_body.extend_from_slice(&char_id.to_le_bytes());
+    bmp_body.push(5); // 32-bit ARGB
+    bmp_body.extend_from_slice(&width.to_le_bytes());
+    bmp_body.extend_from_slice(&1u16.to_le_bytes());
+    bmp_body.extend_from_slice(&compressed);
+
+    let mut exp_body = Vec::with_capacity(5 + export_name.len());
+    exp_body.extend_from_slice(&1u16.to_le_bytes());
+    exp_body.extend_from_slice(&char_id.to_le_bytes());
+    exp_body.extend_from_slice(export_name.as_bytes());
+    exp_body.push(0);
+
+    let mut injected = Vec::with_capacity(bmp_body.len() + exp_body.len() + 16);
+    for (code, body) in [
+        (TAG_DEFINE_BITS_LOSSLESS2, bmp_body.as_slice()),
+        (TAG_EXPORT_ASSETS, exp_body.as_slice()),
+    ] {
+        if body.len() < 63 {
+            let hdr = (code << 6) | (body.len() as u16);
+            injected.extend_from_slice(&hdr.to_le_bytes());
+        } else {
+            let hdr = (code << 6) | 0x3F;
+            injected.extend_from_slice(&hdr.to_le_bytes());
+            injected.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        }
+        injected.extend_from_slice(body);
+    }
+
+    let header_len = reader.u32(4);
+    let new_header_len = header_len.checked_add(injected.len() as u32)?;
+    let mut out = movie.to_vec();
+    out.splice(insert_at..insert_at, injected);
+    out[4..8].copy_from_slice(&new_header_len.to_le_bytes());
+    Some(out)
 }
 
 /// Places `placements` on the first frame of `sprite` (before its first `ShowFrame`).

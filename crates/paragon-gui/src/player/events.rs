@@ -8,7 +8,7 @@ use crate::input::EventKind;
 use ruffle_core::PlayerEvent;
 use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton, TextControlCode as Control};
 use ruffle_core::external::Value;
-use ruffle_core::focus_tracker::{BoundsMode, TDisplayObject};
+use ruffle_core::focus_tracker::{BoundsMode, DisplayObject, TDisplayObject, TDisplayObjectContainer};
 use ruffle_core::swf::{Point, Twips};
 
 fn text_control(player: &mut ruffle_core::Player, code: Control) {
@@ -132,6 +132,42 @@ impl Gui {
     /// y, 3)` that `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
     pub fn hit_test(&mut self, x: i32, y: i32) -> bool {
         self.player.lock().unwrap().hit_test_stage(f64::from(x), f64::from(y))
+    }
+
+    /// Returns the `<a href="...">` URL under viewport coordinates `(x, y)` inside any visible HTML `EditText`
+    /// field (used by Detailed Stats formula hover tooltips on parchment ability/level-up screens).
+    pub fn hovered_link_url(&mut self, x: i32, y: i32) -> Option<String> {
+        fn walk<'gc>(obj: DisplayObject<'gc>, stage_pt: Point<Twips>) -> Option<String> {
+            if !obj.visible() {
+                return None;
+            }
+            if let Some(et) = obj.as_edit_text()
+                && let Some(local) = obj.global_to_local(stage_pt)
+                && let Some(idx) = et.char_index_at_point(local)
+            {
+                let tf = et.text_format(idx, idx + 1);
+                if let Some(url) = tf.url
+                    && !url.is_empty()
+                {
+                    return Some(url.to_utf8_lossy().into_owned());
+                }
+            }
+            if let Some(container) = obj.as_container() {
+                for child in container.iter_render_list().rev() {
+                    if let Some(url) = walk(child, stage_pt) {
+                        return Some(url);
+                    }
+                }
+            }
+            None
+        }
+
+        self.player.lock().unwrap().mutate_with_update_context(|context| {
+            let inverse = context.stage.inverse_view_matrix();
+            let stage_pt = inverse * Point::from_pixels(f64::from(x), f64::from(y));
+            let root = context.stage.root_clip()?;
+            walk(root, stage_pt)
+        })
     }
 
     /// A viewport point in the stage's pixels. `GFxMovieRoot::HitTest` (vtable +0xA4, 0x00950870) maps the viewport
