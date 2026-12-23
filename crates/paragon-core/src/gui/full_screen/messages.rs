@@ -41,6 +41,14 @@ impl Tree {
         self.set_full_screen(screen, world_map_status, mode)
     }
 
+    /// Active full-screen cycle ring for the current UI mode (PC Tab ring vs console LT/RT Book NavBar).
+    pub fn book_cycle(&self) -> &'static [Screen] {
+        match self.controller.ui_mode() {
+            crate::gui::controller::UiMode::Console => &super::CONSOLE_CYCLE,
+            crate::gui::controller::UiMode::Pc => &super::CYCLE,
+        }
+    }
+
     fn set_full_screen(&mut self, screen: Screen, world_map_status: i32, mode: GameMode) -> Option<Screen> {
         if screen == Screen::WorldMap && world_map_status == 0 {
             return None;
@@ -49,7 +57,8 @@ impl Tree {
             self.full_screens.waiting = Some(screen);
             return None;
         }
-        self.full_screens.show_only(screen);
+        let cycle = self.book_cycle();
+        self.full_screens.show_only_in(screen, cycle);
         Some(screen)
     }
 
@@ -87,9 +96,10 @@ impl Tree {
     /// `HandleMessage_PushGUIScreenMessage` (0x00610D20): the scene shown and pushed over the others, no mode asked; a
     /// name that is no scene is not handled (0x00610D3B).
     pub fn handle_message_push_gui_screen_message(&mut self, name: &str) -> bool {
+        let cycle = self.book_cycle();
         match Screen::named(name) {
             Some(screen) => {
-                self.full_screens.show_and_push(screen);
+                self.full_screens.show_and_push_in(screen, cycle);
                 true
             }
             None => false,
@@ -130,17 +140,20 @@ impl Tree {
     /// scene alone on the stack, its neighbour shown alone (`ShowOnlyFullScreen`); else nothing. Answers the scene
     /// shown.
     pub fn handle_message_cycle_full_screen_gui_message(&mut self, right: bool) -> Option<Screen> {
-        let next = self.full_screens.cycled(right)?;
-        self.full_screens.show_only(next);
+        let cycle = self.book_cycle();
+        let next = self.full_screens.cycled_in(cycle, right)?;
+        self.full_screens.show_only_in(next, cycle);
         Some(next)
     }
 
     /// `HandleMessage_DisplayLastFullScreenGUIMessage` (0x00611780): the last scene of the ring shown alone (the mode
     /// is asked for by the screen up, [`Self::follow_gui_mode`]). Answers the scene shown.
     pub fn handle_message_display_last_full_screen_gui_message(&mut self) -> Screen {
+        let cycle = self.book_cycle();
         let last = self.full_screens.last_ring();
-        self.full_screens.show_only(last);
-        last
+        let screen = if cycle.contains(&last) { last } else { Screen::Inventory };
+        self.full_screens.show_only_in(screen, cycle);
+        screen
     }
 
     /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the popup layer taken off

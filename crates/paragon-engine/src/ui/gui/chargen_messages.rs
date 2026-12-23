@@ -282,6 +282,17 @@ pub(super) fn chargen_message(
         // the hero's folder and pictures are the studio's to make (portrait.rs's `creation_files`, which has the
         // game's hero folder), so the message is kept for it. Handled whatever comes of it (`MOV AL,1` at 0x0073742A).
         "GUICharGen.CharGenSaveInfo" => state.save_info_due = true,
+        // Console `gp_chargen.gfx` (`CharGen.UseDefaultCharacter` / Quick Play) sends `CharGenScreenshotsAndComplete`
+        // to save character info/portraits and complete character creation in one step.
+        "GUICharGen.CharGenScreenshotsAndComplete" => {
+            state.save_info_due = true;
+            if tree.front_end == 1 {
+                sound_set_messages::release_paper_voice(world, &mut state.paper_voice);
+                tree.handle_message_hide_full_screen_gui_message(world, true);
+                tree.invokes
+                    .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
+            }
+        }
         // `CharGenGoBack` (GameModeCharGen, 0x007192A0, core's `handle_message_char_gen_go_back_message`):
         // `CharGen.GoBack` on the creation movie, if it is up; handled either way.
         "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" => {
@@ -296,7 +307,10 @@ pub(super) fn chargen_message(
             tree.to_start_menu = true;
         }
 
-        "GUICharGen.ImportHero" | "GUICharGen.UpdateHeroAppearance" => {
+        "GUICharGen.ImportHero"
+        | "GUICharGen.UpdateHeroAppearance"
+        | "SaveLoad.HeroHighlighted"
+        | "SaveLoad.SaveHighlighted" => {
             return hero_import::import_message(name, &tokens, state, &mut tree, world, install, talks);
         }
         "GUICharGen.CharGenStartAppearanceScene" | "GUICharGen.CharGenResetCreature" => {

@@ -262,6 +262,16 @@ pub fn parse_set_quickslot_args(args: &str) -> Option<(u32, i32, i32, &str, &str
     Some((creature, slot, ability, tag, template))
 }
 
+/// Parses console `GUI.AssignToBattleMenuMessage <slot> <ability> [<item tag> <template>]` arguments.
+pub fn parse_assign_battle_menu_args(args: &str) -> Option<(i32, i32, &str, &str)> {
+    let mut stream = InputStringStream::new(args);
+    let slot = stream.read_i32()?;
+    let ability = stream.read_i32()?;
+    let tag = stream.read_string().unwrap_or_default();
+    let template = stream.read_string().unwrap_or_default();
+    Some((slot, ability, tag, template))
+}
+
 /// `ExternalInterface.call("SendMessage", "<path>.<name>", values...)` (0x0051C83B: the count not 0 and the first value
 /// a string, else nothing) as the text the handlers take. The handlers take no value past a message's fields.
 pub fn from_values(values: &[Value]) -> Option<String> {

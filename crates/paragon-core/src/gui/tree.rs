@@ -89,14 +89,18 @@ pub struct Tree {
     pub full_screens: super::full_screen::FullScreenStack,
     /// The save and load screens' data.
     pub saves: SaveView,
-    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them (false
-    /// while the window is minimised and no movie is driven), the stage size it told (`GUI.UpdateFloatyLayerStageSize`),
-    /// and a generation bumped whenever the movie player is destroyed so the host's `FloatyLayer` drops stale IDs and
-    /// recreates active floaties for the next instance.
-    pub floaty: super::floaty::Batch,
+    /// The floaty layer's lists not yet given to its movie (floaty.rs), kept per `UiMode` (`[Pc, Console]`) so
+    /// PC <-> Console hot-swaps never deliver one variant's create/destroy batch to the alternate movie, whether the
+    /// movie is there to take them (false while the window is minimised and no movie is driven), the stage size it told
+    /// (`GUI.UpdateFloatyLayerStageSize`), and a generation bumped whenever the movie player is destroyed so the host's
+    /// `FloatyLayer` drops stale IDs and recreates active floaties for the next instance.
+    pub floaty_variants: [super::floaty::Batch; 2],
     pub floaty_ready: bool,
     pub floaty_stage: Option<(f32, f32)>,
     pub floaty_generation: u64,
+    /// Per-`UiMode` (`[Pc, Console]`) generation bumped when a fresh `floatylayer` / `gp_floatylayer` player is
+    /// created while the alternate variant stays dormant, resetting only the newly created mode's `FloatyLayer`.
+    pub floaty_variant_generations: [u64; 2],
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: super::panels::map::MapView,
     /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a
@@ -400,6 +404,8 @@ pub struct Tree {
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],
     /// Last [`crate::gui::tutorials::TutorialControl::popup_generation`] observed by [`Self::sync_tutorials_popup`].
     pub tutorials_popup_generation: u64,
+    /// Controller input mode, glyph family, analog axes, and console HUD/radial state.
+    pub controller: super::controller::ControllerTreeState,
 }
 
 impl Tree {
@@ -415,13 +421,33 @@ impl Tree {
         self.floaty_ready = false;
     }
 
+    /// Returns the pending floaty batch queue for `mode` (`Pc` vs `Console`).
+    pub fn floaty_mut(&mut self, mode: super::controller::UiMode) -> &mut super::floaty::Batch {
+        &mut self.floaty_variants[usize::from(mode == super::controller::UiMode::Console)]
+    }
+
+    /// Takes the pending floaty batch for `mode` (`Pc` vs `Console`).
+    pub fn take_floaty(&mut self, mode: super::controller::UiMode) -> super::floaty::Batch {
+        std::mem::take(self.floaty_mut(mode))
+    }
+
     /// Resets floaty movie state when `floatylayer`'s player is dropped (`Scene::Removed`), clearing any
-    /// undelivered batch and stage size and bumping `floaty_generation` so the host resets its `FloatyLayer`.
+    /// undelivered batches and stage size and bumping `floaty_generation` so the host resets its `FloatyLayer`.
     pub fn floaty_removed(&mut self) {
         self.floaty_ready = false;
         self.floaty_stage = None;
-        self.floaty = super::floaty::Batch::default();
+        self.floaty_variants = Default::default();
         self.floaty_generation = self.floaty_generation.wrapping_add(1);
+    }
+
+    /// Resets only `mode`'s floaty layer when switching to a freshly created `floatylayer` / `gp_floatylayer`
+    /// while the other mode's player remains dormant, preserving the dormant player's tracked floaties and batch.
+    pub fn floaty_variant_reset(&mut self, mode: super::controller::UiMode) {
+        self.floaty_ready = false;
+        self.floaty_stage = None;
+        let slot = usize::from(mode == super::controller::UiMode::Console);
+        self.floaty_variants[slot] = super::floaty::Batch::default();
+        self.floaty_variant_generations[slot] = self.floaty_variant_generations[slot].wrapping_add(1);
     }
 
     /// Part of `TutorialControl::AddTutorial` (0x00693F10): when a tutorial has been added since the last sync,

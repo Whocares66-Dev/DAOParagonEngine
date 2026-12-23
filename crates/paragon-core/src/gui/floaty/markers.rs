@@ -82,7 +82,7 @@ impl FloatyLayer {
             let in_world = model.scene.shown();
             let to_camera = place.position.distance(eye);
             let lit = highlight_key || model.highlighted;
-            if explore {
+            if explore && self.ui_mode == crate::gui::controller::UiMode::Pc {
                 let target = o.kind == ObjectType::Creature && w.creature(id).is_some_and(|c| c.cursor_targeted);
                 let stats = match o.kind {
                     // No plate unless targeted, hovered or forced. Still clear a previous plate below.
@@ -124,8 +124,15 @@ impl FloatyLayer {
             if o.kind == ObjectType::Creature && explore && w.progress(id).is_some_and(wants_action_bar) {
                 self.ensure_bar(id);
             }
-            // The plot icon.
-            let icon = plot_icon_of(f, o, id, plot_assist);
+            // The plot icon. In Console UI mode, `FloatyCapsule` owns the active `selected_target` and hides its
+            // plot indicator while targeted, so suppress the standalone plot floaty for that target to avoid overlap.
+            let suppressed_by_capsule =
+                self.ui_mode == crate::gui::controller::UiMode::Console && self.capsule.target == Some(id);
+            let icon = if suppressed_by_capsule {
+                ""
+            } else {
+                plot_icon_of(f, o, id, plot_assist)
+            };
             self.update_plot_icon(id, icon, false);
         }
         let joined = f.members();
@@ -154,7 +161,9 @@ impl FloatyLayer {
             if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(place.area) != area {
                 continue;
             }
-            let icon = icon(o, id);
+            let suppressed_by_capsule =
+                self.ui_mode == crate::gui::controller::UiMode::Console && self.capsule.target == Some(id);
+            let icon = if suppressed_by_capsule { "" } else { icon(o, id) };
             self.update_plot_icon(id, icon, true);
         }
         self.plot_area = area;

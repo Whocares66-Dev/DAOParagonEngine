@@ -9,6 +9,7 @@ use paragon_gui::player::{ExternalValue, Gui};
 
 pub(super) fn deliver(
     name: &str,
+    loaded_stem: &str,
     started: bool,
     gui: &mut Gui,
     tree: &SharedTree,
@@ -50,10 +51,15 @@ pub(super) fn deliver(
         if started && suppress_pause_indicator {
             gui.enforce_variable("_root.PauseIndicator_mc._visible", ExternalValue::Bool(false));
         }
+        let floaty_mode = if loaded_stem.eq_ignore_ascii_case("gp_floatylayer") {
+            paragon_core::gui::controller::UiMode::Console
+        } else {
+            paragon_core::gui::controller::UiMode::Pc
+        };
         let batch = {
             let mut t = tree.lock();
             t.floaty_ready = true;
-            std::mem::take(&mut t.floaty)
+            t.take_floaty(floaty_mode)
         };
         crate::ui::floaty::deliver(batch, gui);
     }
@@ -236,7 +242,14 @@ pub(super) fn deliver_callbacks(
     // without an argument; one for a movie neither loaded nor coming is dropped.
     invokes.extend(tree.lock().invokes.extract_if(.., |call| !call.is_stop_movie()));
     invokes.retain_mut(|call| {
-        if let Some((idx, gui)) = callback_target_indexed(movies, &call.movie) {
+        // Console `radialquickbar.gfx` sends `CombinedHUD BattleMenu.<Method>` (the Xbox 360 merged HUD name);
+        // route `BattleMenu` callbacks to the standalone `battlemenu` movie.
+        let target_movie = if call.movie.eq_ignore_ascii_case("combinedhud") && call.object == "BattleMenu" {
+            "battlemenu"
+        } else {
+            call.movie.as_str()
+        };
+        if let Some((idx, gui)) = callback_target_indexed(movies, target_movie) {
             let args = call.argument.take().map(ExternalValue::String);
             gui.invoke(&call.object, &call.method, args.as_slice());
             if let Some(flag) = touched.get_mut(idx) {
@@ -247,7 +260,7 @@ pub(super) fn deliver_callbacks(
         let waits = movies
             .list
             .iter()
-            .find(|m| m.name.eq_ignore_ascii_case(&call.movie))
+            .find(|m| m.name.eq_ignore_ascii_case(target_movie))
             .is_some_and(|m| {
                 let failed = m.gui.is_none() && m.started;
                 call_waits(m.gui.is_some(), failed, tree.lock().screen_open(&m.name))
@@ -350,7 +363,15 @@ mod tests {
         );
         gui.render();
         assert!(!gui.needs_render());
-        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        deliver(
+            "conversation",
+            "conversation",
+            true,
+            &mut gui,
+            &tree,
+            &mut map_batch,
+            false,
+        );
         assert!(
             !gui.needs_render(),
             "must not invoke OnNPCLineFinished or dirty stage when Conversation.m_bDoCallback is false"
@@ -360,7 +381,15 @@ mod tests {
         assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Bool(true)));
         gui.render();
         assert!(!gui.needs_render());
-        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        deliver(
+            "conversation",
+            "conversation",
+            true,
+            &mut gui,
+            &tree,
+            &mut map_batch,
+            false,
+        );
         assert!(
             gui.needs_render(),
             "must invoke OnNPCLineFinished when Conversation.m_bDoCallback is true"
@@ -370,7 +399,15 @@ mod tests {
         assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Undefined));
         gui.render();
         assert!(!gui.needs_render());
-        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        deliver(
+            "conversation",
+            "conversation",
+            true,
+            &mut gui,
+            &tree,
+            &mut map_batch,
+            false,
+        );
         assert!(
             gui.needs_render(),
             "must invoke OnNPCLineFinished when Conversation.m_bDoCallback is undefined"
@@ -381,7 +418,15 @@ mod tests {
         assert!(gui.set_variable("Conversation.m_bDoCallback", ExternalValue::Bool(true)));
         gui.render();
         assert!(!gui.needs_render());
-        deliver("conversation", true, &mut gui, &tree, &mut map_batch, false);
+        deliver(
+            "conversation",
+            "conversation",
+            true,
+            &mut gui,
+            &tree,
+            &mut map_batch,
+            false,
+        );
         assert!(!gui.needs_render());
     }
 }

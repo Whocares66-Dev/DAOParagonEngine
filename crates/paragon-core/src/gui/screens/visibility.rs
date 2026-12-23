@@ -37,7 +37,9 @@ pub fn is_hud_movie(movie: &str) -> bool {
 /// `GameModeDialog::Leave` (0x006911C4) closes both Slideshow and Conversation.
 /// Slideshow's FinishScene removes its input listeners and pops ConversationContext.
 pub fn hidden_not_closed(movie: &str) -> bool {
-    is_hud_movie(movie) || movie_of_any(&[scenes::TOOLTIPS], movie)
+    is_hud_movie(movie)
+        || movie_of_any(&[scenes::TOOLTIPS], movie)
+        || crate::gui::controller::is_console_hud_movie(movie)
 }
 
 /// Whether the movie is one of these scenes'.
@@ -72,7 +74,10 @@ impl Tree {
     /// the others by the state that shows them, and a movie that is no scene's always.
     pub fn screen_open(&self, name: &str) -> bool {
         let tree = self;
-        if tree.interface_hidden && is_hud_movie(name) {
+        if !crate::gui::controller::movie_allowed_in_mode(name, tree.controller.ui_mode()) {
+            return false;
+        }
+        if tree.interface_hidden && (is_hud_movie(name) || crate::gui::controller::is_console_hud_movie(name)) {
             return false;
         }
         let game = tree.front_end == IN_GAME;
@@ -128,7 +133,14 @@ impl Tree {
                     && tree.hud == Hud::Up
                     && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
             }
-            "quickbar" | "portraits" | "minimap" | "navbar" => game && tree.hud != Hud::Down,
+            "quickbar" | "navbar" | "portraits" | "minimap" => game && tree.hud != Hud::Down,
+            "battlemenu" => game && tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
+            // Only show `radialquickbar` while the radial wheel is actually open so its center targeting reticule
+            // (`Reticule_mc`) does not sit on screen during normal explore/combat. Because `hidden_not_closed` keeps
+            // the player warm once loaded, subsequent LT presses open instantaneously.
+            "radialquickbar" => {
+                game && tree.game_mode != GameMode::Dead && tree.hud == Hud::Up && tree.controller.radial_open
+            }
             "armycontrol" => game && tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
             // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore,
             // combat, the GUI, creation, loading and the party picker's.
@@ -138,6 +150,7 @@ impl Tree {
             // front end: the start menu's and character creation's boxes are its as the game's are. Up with no box, it
             // takes the pointer only where its movie draws (`MoviesUnderPoint` 0x00515560 hit-tests visible shapes).
             "popuplayer" => tree.up(Screen::PopupLayer),
+            "tooltips" => true,
             other => match Screen::of_movie(other) {
                 Screen::None => true,
                 screen => game && tree.up(screen),

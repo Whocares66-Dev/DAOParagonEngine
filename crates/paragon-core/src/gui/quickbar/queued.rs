@@ -29,7 +29,7 @@ pub fn refresh_queued_abilities(f: &mut Game<'_>, o: u32) {
         return;
     }
     let bar = world.interface_mut().quickbars.get_mut(&o).unwrap();
-    let mut pending = std::mem::take(&mut bar.pending);
+    let mut pending = Vec::new();
     let mut last_queued = std::mem::take(&mut bar.last_queued);
 
     let world: &World = world;
@@ -64,14 +64,6 @@ pub fn refresh_queued_abilities(f: &mut Game<'_>, o: u32) {
                 && world.creature(o).map_or(0, |c| c.ability_status(ability)) == 0
                 && bar.error(ability, tag) == -1;
             set_pending(&mut pending, ability, tag, ready);
-        }
-    }
-    // Clear ended uses after marking current ones. Different item IDs can resolve to the same instance.
-    for &(ability, item) in &last_queued {
-        if !queued.clone().any(|use_key| use_key == (ability, item))
-            && let Some(tag) = instance_tag(ability, item)
-        {
-            set_pending(&mut pending, ability, tag, false);
         }
     }
     last_queued.clear();

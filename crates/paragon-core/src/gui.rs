@@ -9,6 +9,7 @@
 
 pub mod chains;
 pub mod console;
+pub mod controller;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;

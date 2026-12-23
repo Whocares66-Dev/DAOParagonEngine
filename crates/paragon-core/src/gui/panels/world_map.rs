@@ -348,6 +348,7 @@ impl crate::gui::tree::Tree {
             ["GUIStatus"] => Some(w.gui_status.to_string()),
             ["GUITravelStatus"] => Some(w.travel_status.to_string()),
             ["LastClickedPinIndex"] => Some(w.last_clicked_pin.to_string()),
+            ["OpenedFromAreaMap"] => Some("0".into()),
             // `Attribute<MapObject*, PointerMemberLookup>` (WorldMap+0x78, 0x00702175, vftable 0x00B15494): formats
             // the pointer via `IntegerToECString<T*>` (0x006BF9F0) — `"0"` when NULL, a non-zero decimal integer
             // string when non-NULL.

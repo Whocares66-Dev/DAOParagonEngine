@@ -89,6 +89,12 @@ impl CursorTarget {
     /// The shape is a circle where `AOE_Idx` is above 0 (its radius `vfx_persistent`'s `Radius`), else `AOE_Type`'s (a
     /// circle of `AOE_Param1`, a cone of angle `AOE_Param1` and length `AOE_Param2`, a creature); a size of 0 is taken
     /// as [`DEFAULT_AIM_SIZE`]. The reach is the ability's `Range` row's `PrimaryRange`.
+    /// Resolves the [`AimShape`] of `ability` from `abi_base` (`AOE_Idx` / `AOE_Type`).
+    pub fn ability_shape(cell: &dyn Fn(i32, i32, &str) -> Option<f32>, ability: i32) -> AimShape {
+        let int = |column: &str| cell(ABILITIES, ability, column).map_or(0, |n| n as i32);
+        ability_target_shape(int("AOE_Idx"), int("AOE_Type"))
+    }
+
     pub fn begin_targeting(
         &mut self,
         interface: &mut crate::gui::Interface,

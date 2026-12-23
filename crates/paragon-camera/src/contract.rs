@@ -139,6 +139,8 @@ impl Bench {
                 turn_right: i.turn > 0,
                 pitch_up: i.tilt > 0,
                 pitch_down: i.tilt < 0,
+                analog_yaw: 0.0,
+                analog_pitch: 0.0,
                 edge: i.edge.map(|at| (at, CLIENT)),
             },
             options: Options {

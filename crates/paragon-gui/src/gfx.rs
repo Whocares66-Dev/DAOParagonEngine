@@ -290,6 +290,10 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     // side), and whether the exporter flagged them as the gradients' pictures.
     let mut gradient_images: Vec<(u16, u16, u16)> = Vec::new();
     let mut gradients_exported = false;
+    // Character IDs from `DefineExternalImage2` (1001) whose backing texture was absent; strip matching
+    // `ExportAssets` (56) entries so Ruffle does not log `Export asset: ... not found in library`.
+    let mut missing_external_ids: Vec<u16> = Vec::new();
+    let mut live_depths: std::collections::HashSet<u16> = std::collections::HashSet::new();
     if body.len() + header.len() < u32_at(header, 4).unwrap() as usize {
         return Err("cut movie body".into());
     }
@@ -305,6 +309,10 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     while at < body.len() {
         let tag = read_tag(&body[at..]).ok_or("cut tag")?;
         report.tags += 1;
+        if is_orphan_place_modify(tag.code, tag.payload, &mut live_depths) {
+            at += tag.raw.len();
+            continue;
+        }
         if first_frame {
             match tag.code {
                 1 => first_frame = false,
@@ -371,24 +379,40 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                     u32::from(u16_at(data, 4).unwrap_or(0)),
                     u32::from(u16_at(data, 6).unwrap_or(0)),
                 );
-                match image(&name).map(|img| match tag_size {
+                if let Some(img) = image(&name).map(|img| match tag_size {
                     (w, h) if w > 0 && h > 0 && (w, h) != (img.width, img.height) => img.scaled(w, h),
                     _ => img,
                 }) {
-                    Some(img) => {
-                        report.resolved += 1;
-                        push_lossless2(&mut out, id, &img);
-                        // The name the movies call it by (a text field's `<img src='tooltip_linebreak'/>`): exported.
-                        if !export_name.is_empty() {
-                            let mut tag = Vec::with_capacity(export_name.len() + 5);
-                            tag.extend_from_slice(&1u16.to_le_bytes());
-                            tag.extend_from_slice(&id.to_le_bytes());
-                            tag.extend_from_slice(export_name);
-                            tag.push(0);
-                            push_tag(&mut out, 56, &tag);
-                        }
+                    report.resolved += 1;
+                    push_lossless2(&mut out, id, &img);
+                    // The name the movies call it by (a text field's `<img src='tooltip_linebreak'/>`): exported.
+                    if !export_name.is_empty() {
+                        let mut tag = Vec::with_capacity(export_name.len() + 5);
+                        tag.extend_from_slice(&1u16.to_le_bytes());
+                        tag.extend_from_slice(&id.to_le_bytes());
+                        tag.extend_from_slice(export_name);
+                        tag.push(0);
+                        push_tag(&mut out, 56, &tag);
                     }
-                    None => report.missing.push(name),
+                } else {
+                    report.missing.push(name);
+                    missing_external_ids.push(id);
+                }
+            }
+            56 if !missing_external_ids.is_empty() => {
+                if let Some(filtered) = filter_export_assets(tag.payload, &missing_external_ids) {
+                    if !filtered.is_empty() {
+                        push_tag(&mut out, 56, &filtered);
+                    }
+                } else {
+                    out.extend_from_slice(tag.raw);
+                }
+            }
+            48 | 75 => {
+                if let Some(trimmed) = trim_empty_font_trailing_data(tag.payload) {
+                    push_tag(&mut out, tag.code, trimmed);
+                } else {
+                    out.extend_from_slice(tag.raw);
                 }
             }
             57 | 71 if !merged_imports.is_empty() => {
@@ -437,6 +461,38 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     Ok((swf, report))
 }
 
+/// Filters an SWF `ExportAssets` (tag 56) payload, dropping entries whose character ID is in `drop_ids`.
+/// Returns `Some(empty)` if all entries were dropped, `Some(new_payload)` if kept entries remain, or `None`
+/// if `payload` is malformed so the caller can preserve the original tag bytes untouched.
+fn filter_export_assets(payload: &[u8], drop_ids: &[u16]) -> Option<Vec<u8>> {
+    let count = u16_at(payload, 0)?;
+    let mut pos: usize = 2;
+    let mut kept_count: u16 = 0;
+    let mut entries = Vec::with_capacity(payload.len());
+    for _ in 0..count {
+        let id = u16_at(payload, pos)?;
+        pos += 2;
+        let end = payload.get(pos..)?.iter().position(|&b| b == 0)?;
+        let name = &payload[pos..pos + end + 1];
+        pos += end + 1;
+        if !drop_ids.contains(&id) {
+            kept_count += 1;
+            entries.extend_from_slice(&id.to_le_bytes());
+            entries.extend_from_slice(name);
+        }
+    }
+    if pos != payload.len() {
+        return None;
+    }
+    if kept_count == 0 {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::with_capacity(2 + entries.len());
+    out.extend_from_slice(&kept_count.to_le_bytes());
+    out.extend_from_slice(&entries);
+    Some(out)
+}
+
 fn push_tag(out: &mut Vec<u8>, code: u16, data: &[u8]) {
     if data.len() < 63 {
         out.extend_from_slice(&((code << 6) | data.len() as u16).to_le_bytes());
@@ -466,8 +522,74 @@ fn push_lossless2(out: &mut Vec<u8>, id: u16, img: &Image) {
     data.push(5);
     data.extend_from_slice(&(img.width as u16).to_le_bytes());
     data.extend_from_slice(&(img.height as u16).to_le_bytes());
-    data.extend_from_slice(&compressed_argb(img, flate2::Compression::fast()));
+    // Stored zlib blocks avoid both CPU compression during GFx->SWF conversion and main-thread
+    // decompression of every embedded atlas bitmap each time a cached movie is opened in Ruffle.
+    data.extend_from_slice(&compressed_argb(img, flate2::Compression::none()));
     push_tag(out, 36, &data);
+}
+
+/// Tracks live timeline depths across `PlaceObject`/`RemoveObject` tags and returns `true` when
+/// `PlaceObject2` (26) / `PlaceObject3` (70) is an orphaned `Modify` (`Move && !HasCharacter`) on a
+/// depth with no timeline-placed object (e.g. a mod-edited movie that deleted a `PlaceObject` tag
+/// while leaving its subsequent fade/tween `Modify` tags behind). Flash/Scaleform ignores such tags
+/// while Ruffle logs `Unexpected PlaceObject during goto`.
+fn is_orphan_place_modify(code: u16, payload: &[u8], live_depths: &mut std::collections::HashSet<u16>) -> bool {
+    const PLACE_MOVE: u8 = 0x01;
+    const PLACE_HAS_CHARACTER: u8 = 0x02;
+    match code {
+        4 => {
+            if let Some(depth) = u16_at(payload, 2) {
+                live_depths.insert(depth);
+            }
+            false
+        }
+        5 => {
+            if let Some(depth) = u16_at(payload, 2) {
+                live_depths.remove(&depth);
+            }
+            false
+        }
+        28 => {
+            if let Some(depth) = u16_at(payload, 0) {
+                live_depths.remove(&depth);
+            }
+            false
+        }
+        26 | 70 => {
+            let depth_off = if code == 70 { 2 } else { 1 };
+            let (Some(&flags), Some(depth)) = (payload.first(), u16_at(payload, depth_off)) else {
+                return false;
+            };
+            if flags & PLACE_HAS_CHARACTER != 0 {
+                live_depths.insert(depth);
+                false
+            } else {
+                flags & PLACE_MOVE != 0 && !live_depths.contains(&depth)
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Scaleform `gfxexport` strips glyph outlines from device-font `DefineFont2`/`DefineFont3` tags (`num_glyphs == 0`,
+/// `FontFlagsHasLayout == 0`) while sometimes leaving orphaned `FontLayout` / kerning records after `CodeTableOffset`
+/// (e.g. `gp_journal`, `gp_crafting`, `gp_popuplayer`). Truncate such tags right after `CodeTableOffset` so `swf::read`
+/// does not warn `Data remaining in buffer when parsing DefineFont3`.
+fn trim_empty_font_trailing_data(payload: &[u8]) -> Option<&[u8]> {
+    const HAS_LAYOUT: u8 = 0x80;
+    const HAS_WIDE_OFFSETS: u8 = 0x08;
+    let flags = *payload.get(2)?;
+    if flags & HAS_LAYOUT != 0 {
+        return None;
+    }
+    let name_len = usize::from(*payload.get(4)?);
+    let num_glyphs = u16_at(payload, 5 + name_len)?;
+    if num_glyphs != 0 {
+        return None;
+    }
+    let code_table_offset_bytes = if flags & HAS_WIDE_OFFSETS != 0 { 4 } else { 2 };
+    let expected_end = 7 + name_len + code_table_offset_bytes;
+    (payload.len() > expected_end).then(|| &payload[..expected_end])
 }
 
 #[cfg(test)]
@@ -700,6 +822,157 @@ mod tests {
                     vec![(6, "$BodyFont".to_owned()), (16, "$TitleFont".to_owned())],
                 ),
                 ("other.swf".to_owned(), vec![(99, "OtherSym".to_owned())]),
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_external_image_strips_dangling_export_assets_entry() {
+        let mut ext = Vec::new();
+        ext.extend_from_slice(&5u16.to_le_bytes());
+        ext.extend_from_slice(&14u16.to_le_bytes());
+        ext.extend_from_slice(&59u16.to_le_bytes());
+        ext.extend_from_slice(&59u16.to_le_bytes());
+        let exp_name = b"dxt1_dialarrow3.png";
+        let file_name = b"dxt1_dialarrow3.png.dds";
+        ext.push(exp_name.len() as u8);
+        ext.extend_from_slice(exp_name);
+        ext.push(file_name.len() as u8);
+        ext.extend_from_slice(file_name);
+
+        let mut export_only_missing = Vec::new();
+        export_only_missing.extend_from_slice(&1u16.to_le_bytes());
+        export_only_missing.extend_from_slice(&5u16.to_le_bytes());
+        export_only_missing.extend_from_slice(exp_name);
+        export_only_missing.push(0);
+
+        let mut export_mixed = Vec::new();
+        export_mixed.extend_from_slice(&2u16.to_le_bytes());
+        export_mixed.extend_from_slice(&5u16.to_le_bytes());
+        export_mixed.extend_from_slice(exp_name);
+        export_mixed.push(0);
+        export_mixed.extend_from_slice(&9u16.to_le_bytes());
+        export_mixed.extend_from_slice(b"ValidSymbol\0");
+
+        let mut body = vec![0u8, 0, 30, 1, 0];
+        push_tag(&mut body, 1001, &ext);
+        push_tag(&mut body, 56, &export_only_missing);
+        push_tag(&mut body, 56, &export_mixed);
+        push_tag(&mut body, 1, &[]);
+        push_tag(&mut body, 0, &[]);
+
+        let mut gfx = Vec::with_capacity(body.len() + 8);
+        gfx.extend_from_slice(b"GFX");
+        gfx.push(8);
+        gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        gfx.extend_from_slice(&body);
+
+        let (swf, report) = to_swf(&gfx, &mut |_| None).expect("to_swf");
+        assert_eq!(report.missing, ["dxt1_dialarrow3.png.dds"]);
+
+        let mut at = 8 + 1 + 4;
+        let mut exports = Vec::new();
+        while at < swf.len() {
+            let tag = read_tag(&swf[at..]).expect("tag");
+            if tag.code == 56 {
+                let count = u16_at(tag.payload, 0).unwrap();
+                let mut pos = 2;
+                for _ in 0..count {
+                    let id = u16_at(tag.payload, pos).unwrap();
+                    pos += 2;
+                    let end = tag.payload[pos..].iter().position(|&b| b == 0).unwrap();
+                    exports.push((
+                        id,
+                        std::str::from_utf8(&tag.payload[pos..pos + end]).unwrap().to_owned(),
+                    ));
+                    pos += end + 1;
+                }
+            }
+            at += tag.raw.len();
+            if tag.code == 0 {
+                break;
+            }
+        }
+        assert_eq!(exports, [(9, "ValidSymbol".to_owned())]);
+    }
+
+    #[test]
+    fn empty_define_font3_without_layout_trims_orphaned_kerning_data() {
+        let name = b"Dragon Text\0";
+        let mut font = Vec::new();
+        font.extend_from_slice(&67u16.to_le_bytes()); // font id
+        font.push(0x06); // wide_codes, !has_layout, !wide_offsets
+        font.push(1); // language
+        font.push(name.len() as u8);
+        font.extend_from_slice(name);
+        font.extend_from_slice(&0u16.to_le_bytes()); // num_glyphs = 0
+        font.extend_from_slice(&2u16.to_le_bytes()); // CodeTableOffset = 2
+        let expected_len = font.len();
+        // Append orphaned ascent/descent/leading + kerning pair after CodeTableOffset.
+        font.extend_from_slice(&[
+            0x04, 0x4C, 0x00, 0x14, 0x04, 0x10, 0x01, 0x00, 0x22, 0x00, 0x41, 0x00, 0xE0, 0xF7,
+        ]);
+
+        let mut body = vec![0u8, 0, 30, 1, 0];
+        push_tag(&mut body, 75, &font);
+        push_tag(&mut body, 1, &[]);
+        push_tag(&mut body, 0, &[]);
+
+        let mut gfx = Vec::with_capacity(body.len() + 8);
+        gfx.extend_from_slice(b"GFX");
+        gfx.push(8);
+        gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        gfx.extend_from_slice(&body);
+
+        let (swf, _) = to_swf(&gfx, &mut |_| None).expect("to_swf");
+        let tag = read_tag(&swf[8 + 1 + 4..]).expect("DefineFont3 tag");
+        assert_eq!(tag.code, 75);
+        assert_eq!(tag.payload.len(), expected_len);
+    }
+
+    #[test]
+    fn orphan_place_object_modify_tags_are_stripped_while_live_modifies_remain() {
+        let mut body = vec![0u8, 0, 30, 3, 0]; // empty RECT, fps 30, 3 frames
+        // Frame 1: orphan PlaceObject2 Modify on depth 2 (never placed), plus real Place on depth 3.
+        push_tag(&mut body, 26, &[0x09, 2, 0, 0x04]); // Move | HasColorTransform, depth 2
+        push_tag(&mut body, 26, &[0x02, 3, 0, 10, 0]); // HasCharacter, depth 3, char 10
+        push_tag(&mut body, 1, &[]); // ShowFrame 1
+        // Frame 2: valid PlaceObject2 Modify on live depth 3, then RemoveObject2 depth 3.
+        push_tag(&mut body, 26, &[0x09, 3, 0, 0x04]); // Move | HasColorTransform, depth 3
+        push_tag(&mut body, 28, &[3, 0]); // RemoveObject2 depth 3
+        push_tag(&mut body, 1, &[]); // ShowFrame 2
+        // Frame 3: orphan PlaceObject3 Modify on removed depth 3.
+        push_tag(&mut body, 70, &[0x09, 0x00, 3, 0, 0x04]); // PlaceObject3 Modify, depth 3
+        push_tag(&mut body, 1, &[]); // ShowFrame 3
+        push_tag(&mut body, 0, &[]); // End
+
+        let mut gfx = Vec::with_capacity(body.len() + 8);
+        gfx.extend_from_slice(b"GFX");
+        gfx.push(8);
+        gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        gfx.extend_from_slice(&body);
+
+        let (swf, _) = to_swf(&gfx, &mut |_| None).expect("to_swf");
+        let mut at = 8 + 1 + 4;
+        let mut remaining = Vec::new();
+        while at < swf.len() {
+            let tag = read_tag(&swf[at..]).expect("tag");
+            remaining.push((tag.code, tag.payload.to_vec()));
+            at += tag.raw.len();
+            if tag.code == 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            remaining,
+            vec![
+                (26, vec![0x02, 3, 0, 10, 0]),
+                (1, vec![]),
+                (26, vec![0x09, 3, 0, 0x04]),
+                (28, vec![3, 0]),
+                (1, vec![]),
+                (1, vec![]),
+                (0, vec![]),
             ]
         );
     }

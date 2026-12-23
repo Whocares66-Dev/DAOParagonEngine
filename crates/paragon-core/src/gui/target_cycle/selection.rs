@@ -1,25 +1,6 @@
 use crate::world::World;
 use crate::world::state::object::Object;
 
-/// `GameModeExplore::GetTargetingStartObjectId` (0x0070C7D0): the object a targeting mode starts from. The pending
-/// target (`+0xBC`) if its object is there (`GetObjectById`, 0x0070C7DE), its slot 0x19C answers true (`can_glow`,
-/// which the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300,
-/// [`crate::world::World::is_dead`]); else the selected target (`g_selectedTarget`), as it stands, whether its object
-/// is there or not (0x0070C80D .. 0x0070C815); else the controlled creature where its object is there
-/// (`GetControlledCreature` 0x00694990); else none (-1).
-pub fn get_targeting_start_object_id(
-    world: &World,
-    pending: Option<u32>,
-    selected: Option<u32>,
-    can_glow: impl FnOnce(u32, &Object) -> bool,
-) -> Option<u32> {
-    let live_pending = pending.filter(|&id| world.get(id).is_some_and(|o| can_glow(id, o)) && !world.is_dead(id));
-    live_pending.or(selected).or_else(|| {
-        let controlled = crate::game::party::selection::controlled(world.party_state());
-        world.get(controlled).map(|_| controlled)
-    })
-}
-
 /// The text `SelectTarget` (0x0070D030) puts after an object's name in the line it sends the console
 /// (`std::operator+(name, L" targeted")` at 0x0070D0D6, the string at 0x00B166D4).
 pub(super) const TARGETED: &str = " targeted";

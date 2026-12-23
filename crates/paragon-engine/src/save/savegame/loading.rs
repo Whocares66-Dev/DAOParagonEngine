@@ -525,12 +525,11 @@ pub(crate) fn switch_campaign_if_needed(
         crate::scripting::refresh_script_host_now(world);
         #[cfg(feature = "gui")]
         {
-            if world.contains_resource::<crate::ui::gui::MovieCache>() {
-                let fresh_cache = crate::ui::gui::MovieCache::default();
+            if let Some(cache) = world.get_resource::<crate::ui::gui::MovieCache>().cloned() {
+                cache.reset();
                 if let Some(names) = world.get_resource::<crate::ui::gui::MovieNames>() {
-                    crate::ui::gui::preconvert_movies(fresh_cache.clone(), new_install.clone(), names.0.clone());
+                    crate::ui::gui::preconvert_movies(cache, new_install.clone(), names.0.clone());
                 }
-                world.insert_resource(fresh_cache);
             }
             if let Some(mut chargen) = world.get_resource_mut::<crate::ui::gui::chargen_messages::CharGenState>() {
                 *chargen = crate::ui::gui::chargen_messages::CharGenState::default();

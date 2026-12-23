@@ -39,6 +39,10 @@ impl Tree {
                 self.member_fields(m, self.screens_creature() == Some(m.id), tail)
             }
             ["Hero", "ID"] => Some(self.hero.to_string()),
+            ["Hero", tail @ ..] if !tail.is_empty() => {
+                let m = self.creature(self.hero)?;
+                self.member_fields(m, self.screens_creature() == Some(m.id), tail)
+            }
             ["CapturedOnDeath"] => Some(flag(self.captured)),
             ["BackpackSort"] => Some(self.sort.to_string()),
             ["InCamp"] => Some(flag(self.in_camp)),
@@ -213,5 +217,20 @@ mod tests {
         tree.file_lists();
         assert_ne!(tree.trail("Party.Summons.0"), before.0);
         assert_ne!(tree.trail("Party.PoolMembers.0"), before.1);
+    }
+
+    #[test]
+    fn party_hero_exposes_heroic_party_stats_for_console_journal() {
+        let mut hero = creature(4, "Warden");
+        hero.attributes
+            .insert(crate::world::properties::set::PARTY_FIRST + 1, (42.0, 42.0));
+        let tree = Tree {
+            hero: 4,
+            members: vec![hero],
+            ..Default::default()
+        };
+        assert_eq!(tree.get("Party.Hero.ID").as_deref(), Some("4"));
+        assert_eq!(tree.get("Party.Hero.Name").as_deref(), Some("Warden"));
+        assert_eq!(tree.get("Party.Hero.HeroicPartyStats.1.Total").as_deref(), Some("42"));
     }
 }

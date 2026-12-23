@@ -1282,6 +1282,34 @@ fn proof_camera_gui_scene_is_open_until_finished() {
     assert_eq!(t.get("GameMode.CloseSceneCompletely").as_deref(), Some("0"));
 }
 
+/// Only `GameModeGUI` registers `GameMode.CloseSceneCompletely` (`gp_saveload.gfx` tests its presence to decide
+/// whether to show the "lose unsaved progress" confirmation popup). In `Pregame` (Main Menu) and `Dead` (Death
+/// Screen), the token must be absent (`None` -> `null`), even if a prior in-game session left `gui_finished == true`;
+/// deferred in-game closes (`Explore`/`Fixed` with `gui_finished == true`) still read `"1"`.
+#[test]
+fn close_scene_completely_is_absent_in_pregame_and_dead_modes() {
+    for mode in [GameMode::Pregame, GameMode::Dead] {
+        for gui_finished in [false, true] {
+            let t = Tree {
+                game_mode: mode,
+                gui_finished,
+                ..Tree::default()
+            };
+            assert_eq!(
+                t.get("GameMode.CloseSceneCompletely"),
+                None,
+                "{mode:?} gui_finished={gui_finished}"
+            );
+        }
+    }
+    let closing = Tree {
+        game_mode: GameMode::Explore,
+        gui_finished: true,
+        ..Tree::default()
+    };
+    assert_eq!(closing.get("GameMode.CloseSceneCompletely").as_deref(), Some("1"));
+}
+
 /// `SetValue` 0x0051BD40 sets the attribute from text as its type takes it: a number by the CRT's `wcstod` (a NaN, no
 /// digits, is 0), a string as it is (a save named NaN keeps its name, `SaveLoadProxy::HandleMessage` 0x006D1C60).
 #[test]

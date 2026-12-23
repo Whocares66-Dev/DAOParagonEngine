@@ -58,7 +58,22 @@ impl Hook {
             CellColumn::Place(place) => usize::try_from(place).ok().filter(|&c| c < table.column_count())?,
         };
         match table.cell_type(row, column)? {
-            gda::CellType::Int => Some(M2daCell::Int(table.int(row, column).unwrap_or(0))),
+            gda::CellType::Int => {
+                let mut value = table.int(row, column).unwrap_or(0);
+                // Awakening's `worldmaps_gxa.gda` (table 171, row 10) leaves `NameStrref` (`0x3273F70D`)
+                // at 0, so console `gp_map.gfx` / `gp_worldmap.gfx` `WorldMap.GetMapName` gets an empty
+                // Y-button label and map header. Fall back to row 1's "World Map" strref (`396061`).
+                if ask.table == 171
+                    && !ask.row_is_index
+                    && ask.row > 0
+                    && matches!(ask.column, CellColumn::Hash(0x3273_F70D))
+                    && value == 0
+                    && let Some(fallback_row) = table.find_row(1)
+                {
+                    value = table.int(fallback_row, column).unwrap_or(0);
+                }
+                Some(M2daCell::Int(value))
+            }
             gda::CellType::Float => Some(M2daCell::Float(table.float(row, column).unwrap_or(0.0))),
             gda::CellType::Bool => Some(M2daCell::Bool(table.bool(row, column).unwrap_or(false))),
             gda::CellType::String | gda::CellType::Resource => {

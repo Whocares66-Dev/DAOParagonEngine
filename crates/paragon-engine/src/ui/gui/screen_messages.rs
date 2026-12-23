@@ -47,7 +47,11 @@ pub(super) fn screen_message_parts(
     talks: &Talks,
 ) -> bool {
     // These handlers use at most three numbers; keep the parser's skipping of non-numeric words.
-    let mut numbers = args.split_whitespace().filter_map(|a| a.parse::<i32>().ok());
+    // Parse as `i64` before narrowing to `i32` so both signed arguments (e.g. `-1`) and Pool-2
+    // unsigned `u32` object IDs (`0x8000_0000..=0xFFFF_FFFE`) survive into `item as u32`.
+    let mut numbers = args
+        .split_whitespace()
+        .filter_map(|a| a.parse::<i64>().ok().map(|v| v as i32));
     let parsed = [numbers.next(), numbers.next(), numbers.next()];
     let count = parsed.iter().take_while(|n| n.is_some()).count();
     let values = parsed.map(|n| n.unwrap_or(0));
@@ -62,6 +66,7 @@ pub(super) fn screen_message_parts(
         | "ToggleFullScreenGUIMessage"
         | "SetFullScreenGUIMessage"
         | "SetFullScreenGUI"
+        | "DisplayLastFullScreenGUI"
         | "DisplayLastFullScreenGUIMessage"
         | "CycleFullScreenGUIRightMessage"
         | "CycleFullScreenGUILeftMessage" => {
@@ -78,7 +83,9 @@ pub(super) fn screen_message_parts(
                     "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
                         t.handle_message_set_full_screen_gui_message(args, status, mode)
                     }
-                    "DisplayLastFullScreenGUIMessage" => Some(t.handle_message_display_last_full_screen_gui_message()),
+                    "DisplayLastFullScreenGUI" | "DisplayLastFullScreenGUIMessage" => {
+                        Some(t.handle_message_display_last_full_screen_gui_message())
+                    }
                     "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
                         t.handle_message_cycle_full_screen_gui_message(name.contains("Right"))
                     }
@@ -117,9 +124,33 @@ pub(super) fn screen_message_parts(
         // A hide of one screen by its name (the item examined's Close sends `GUI.HideGUIScreen ItemExamine`):
         // `HideGUIScreenMessage` (0x0060FAF0); Escape's `PopGUIScreenMessage` (0x0060F270) pops the top.
         "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
-            tree.lock().handle_message_hide_gui_screen_message(world, args);
+            let mut t = tree.lock();
+            if args.trim().eq_ignore_ascii_case("RadialQuickbar") {
+                t.controller.radial_open = false;
+            } else {
+                t.handle_message_hide_gui_screen_message(world, args);
+            }
         }
-        "PopGUIScreenMessage" => tree.lock().handle_message_pop_gui_screen_message(world),
+        "PopGUIScreen" | "GameModeController.PopGUIScreen" | "PopGUIScreenMessage" => {
+            tree.lock().handle_message_pop_gui_screen_message(world);
+        }
+        "HideFullScreenGUI" | "HideFullScreenGUIMessage" => {
+            tree.lock().handle_message_hide_full_screen_gui_message(world, true);
+        }
+        "ShowInventoryGUI" => {
+            return screen_message_parts("SetFullScreenGUI", "Inventory", tree, world, install, cache, talks);
+        }
+        "EmbeddedContentManager.ShowConsoleAchievements" => {
+            return screen_message_parts(
+                "PushGUIScreenMessage",
+                "GUICommunityFeatures",
+                tree,
+                world,
+                install,
+                cache,
+                talks,
+            );
+        }
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer), in the game, at
         // the start menu and in creation alike: core's `HandleMessage_ShowDialogBoxMessage` (0x0060BB60). Inventory,
         // store, the main menu, the save screen, options, the start menu and creation send it (`Popups.ShowDialogBox`
@@ -132,12 +163,19 @@ pub(super) fn screen_message_parts(
         // (`Invoke::invoke_callback`).
         "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
             let mut tree = tree.lock();
-            if let Some(call) = Invoke::invoke_callback(args) {
+            if let Some(mut call) = Invoke::invoke_callback(args) {
+                // Console `radialquickbar.gfx` targets `CombinedHUD BattleMenu.*` (e.g. MoveToCenter /
+                // MoveToBottomCorner / Fade / Unfade); route it to our standalone `battlemenu` movie.
+                if call.movie.eq_ignore_ascii_case("combinedhud") {
+                    call.movie = "battlemenu".into();
+                }
                 tree.invokes.push(call);
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
-        "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
+        "GameModeController.ExitToStartMenu"
+        | "GameModeController.ExitToStartMenuMessage"
+        | "GameModeController.ShutDownToStartMenuMessage" => {
             tree.lock().to_start_menu = true;
         }
 
@@ -576,5 +614,62 @@ mod tests {
             &talks,
         ));
         assert_eq!(world.minimized_headers(module), None);
+    }
+
+    /// Pool-2 unsigned `u32` object IDs (`0x8000_0000..=0xFFFF_FFFE`) must not fail numeric argument parsing
+    /// in `SelectedChar.UnequipItem` / `EquipItem` / `DropItem`.
+    #[test]
+    fn selected_char_unequip_parses_pool2_u32_object_ids() {
+        use paragon_core::world::state::object::ObjectType;
+
+        let install = empty_install();
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        let hero = world.hero();
+        let area = world.place(hero).unwrap().area;
+        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
+        let pool2_id = 0x8000_0042u32;
+        assert_eq!(
+            world.add_as(Some(pool2_id), ObjectType::Item, "ring", "ring", area, default()),
+            pool2_id
+        );
+        let cache = crate::scripting::ScriptCache::default();
+        let talks = Talks::default();
+        let mut item_data =
+            paragon_core::game::items::ItemData::of(&paragon_core::game::items::ItemTemplate::default());
+        item_data.owner = hero;
+        let entity = world.entity_of(pool2_id).unwrap();
+        world.ecs_mut().entity_mut(entity).insert(item_data);
+        world
+            .holdings_mut(hero)
+            .unwrap()
+            .equipped
+            .insert(paragon_core::game::items::SLOT_MAIN, pool2_id);
+        assert!(
+            world
+                .holdings(hero)
+                .unwrap()
+                .equipped
+                .values()
+                .any(|&item| item == pool2_id)
+        );
+
+        assert!(screen_message(
+            &format!("GUI.SelectedChar.UnequipItem {pool2_id}"),
+            &tree,
+            &mut world,
+            &install,
+            &cache,
+            &talks,
+        ));
+        assert!(
+            !world
+                .holdings(hero)
+                .unwrap()
+                .equipped
+                .values()
+                .any(|&item| item == pool2_id),
+            "Pool-2 item should be unequipped instead of dropped by i32 overflow"
+        );
     }
 }

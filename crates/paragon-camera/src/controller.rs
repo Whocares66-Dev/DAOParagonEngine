@@ -28,7 +28,7 @@ mod tactical;
 mod tests;
 mod view_and_zoom;
 
-use ease::{HeightRamp, VectorEase, YawEase};
+use ease::{HeightRamp, OrbitResetEase, VectorEase, YawEase};
 #[cfg(test)]
 use input::Read;
 
@@ -109,6 +109,8 @@ pub struct CameraController {
     height_ramp: HeightRamp,
     #[reflect(ignore)]
     yaw_ease: YawEase,
+    #[reflect(ignore)]
+    orbit_reset: OrbitResetEase,
 }
 
 /// The constructors (0x007EE9B0, 0x0076F890): the setting at the close end, the close pitch 85 degrees, no kept pitch,
@@ -141,6 +143,7 @@ impl Default for CameraController {
             pan_ease: VectorEase::default(),
             height_ramp: HeightRamp::default(),
             yaw_ease: YawEase::default(),
+            orbit_reset: OrbitResetEase::default(),
         }
     }
 }
@@ -221,6 +224,7 @@ impl CameraController {
     /// from the old creature ([`Self::begin_focus_ease`]).
     pub fn target_changed(&mut self, new: &Target, old: Option<Vec3>) {
         self.pan_ease.active = false;
+        self.orbit_reset.active = false;
         if self.tactical {
             let off = self.focus - new.place;
             self.pan = Vec3::new(off.x, off.y, 0.0);
@@ -239,6 +243,20 @@ impl CameraController {
         };
         self.focus_ease.start(from, new.place, seconds);
         self.height_ramp.begin(height, new.height, seconds);
+    }
+
+    /// Smoothly pans the camera focus onto `new` without rotating yaw or pitch (used when cycling party members
+    /// via controller LB/RB in tactical view, where there is no portrait double-click).
+    pub fn pan_to_target(&mut self, new: &Target) {
+        self.orbit_reset.active = false;
+        let from = if self.focus_ease.active {
+            self.focus_ease.current
+        } else {
+            self.focus
+        };
+        let d = from.distance(new.place);
+        let duration = (FOCUS_EASE_SECONDS * (1.0 - d / BACK_FAR)).max(FOCUS_EASE_MIN_SECONDS);
+        self.focus_on(new, duration);
     }
 
     /// `BeginFocusEase` (0x007707D0), the close view's: from the ease's value if one runs, else from the old creature's
@@ -262,6 +280,23 @@ impl CameraController {
     pub fn snap_to_target(&mut self, target: Vec3) {
         self.focus = target;
         self.clear_pan();
+    }
+
+    /// Smoothly glides the camera orbit (yaw and pitch) behind `target.forward` using shortest-arc sine easing,
+    /// without cutting or disabling wall collision. Any player camera input cancels the transition immediately.
+    pub fn smooth_reset_behind(&mut self, rig: &mut CameraRig, target: &Target) {
+        self.yaw_ease.stop();
+        let target_yaw = turn_behind(target.forward);
+        let n = self.normalized_zoom();
+        let target_pitch = degrees_to_radians((1.0 - n) * TACTICAL_PITCH + n * self.close_pitch_degrees);
+        let duration = self
+            .orbit_reset
+            .start(rig.yaw(), target_yaw, rig.orbit_pitch(), target_pitch);
+        rig.trail.clear();
+        rig.clear_orbit_velocity();
+        if self.pan.length_squared() > PAN_MIN_SQ || self.drag.length_squared() > PAN_MIN_SQ {
+            self.focus_on(target, duration.max(0.2));
+        }
     }
 
     /// Smoothly pans and locks the camera onto `new` (both in close and tactical views).
@@ -303,6 +338,7 @@ impl CameraController {
     /// over `duration_secs` using cubic smoothstep. Does nothing in tactical view, and yields immediately
     /// when the player rotates or pans the camera.
     pub fn ease_yaw(&mut self, rig: &mut CameraRig, target_yaw: f32, duration_secs: f32) {
+        self.orbit_reset.active = false;
         if self.tactical || !target_yaw.is_finite() {
             self.yaw_ease.stop();
             return;

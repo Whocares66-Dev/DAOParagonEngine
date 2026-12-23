@@ -29,6 +29,16 @@ pub struct Batch {
     pub(super) offscreen_types: Vec<i32>,
     pub(super) offscreen_xs: Vec<i32>,
     pub(super) offscreen_ys: Vec<i32>,
+    /// Console `FloatyCapsule` (`FLOATY_SYMBOL_CAPSULE = 6`) action icon updates for `gp_floatylayer.gfx`.
+    pub(super) capsule_icon_ids: Vec<u32>,
+    pub(super) capsule_icon_names: Vec<String>,
+    /// Console `FloatyCapsule` stats/name/health updates for `gp_floatylayer.gfx`.
+    pub(super) capsule_stats_ids: Vec<u32>,
+    pub(super) capsule_stats_flags: Vec<i32>,
+    pub(super) capsule_stats_names: Vec<String>,
+    pub(super) capsule_stats_current: Vec<i32>,
+    pub(super) capsule_stats_total: Vec<i32>,
+    pub(super) capsule_stats_ranks: Vec<i32>,
     /// `FloatyLayer.DisplayStatusMessage(text, colour)` (0x0063C260), in order.
     pub status: Vec<(String, u32)>,
     /// `FloatyLayer.UpdateActionBarFloatyData(id, value, held)` (`ActionBarFloaty::Update` 0x00764B20): a direct call
@@ -85,6 +95,48 @@ impl Batch {
         *self == Self::default()
     }
 
+    /// Creates a console `FloatyCapsule` (`FLOATY_SYMBOL_CAPSULE = 6`) on `gp_floatylayer.gfx`.
+    pub fn create_console_capsule(&mut self, id: u32) {
+        const FLOATY_SYMBOL_CAPSULE: i32 = 6;
+        self.create_ids.push(id);
+        self.create_symbols.push(FLOATY_SYMBOL_CAPSULE);
+        self.show_ids.push(id);
+    }
+
+    /// Destroys a previously created console `FloatyCapsule`.
+    pub fn destroy_console_capsule(&mut self, id: u32) {
+        self.queue_destroy(id);
+    }
+
+    /// Updates a console `FloatyCapsule`'s stage position, circular action icon (`TargetExamine`,
+    /// `TargetDialogue`, `TargetOpenContainer`, `TargetAttack`, `TargetPartyMember`, etc.),
+    /// and nameplate/health stats.
+    pub fn update_console_capsule(
+        &mut self,
+        id: u32,
+        x: f32,
+        y: f32,
+        distance: f32,
+        icon: Option<&str>,
+        stats: Option<(i32, String, i32, i32, i32)>,
+    ) {
+        self.update_ids.push(id);
+        self.update_values.extend([x, y, distance, 1.0, 1.0]);
+        self.update_offsets.push(0);
+        if let Some(icon_name) = icon {
+            self.capsule_icon_ids.push(id);
+            self.capsule_icon_names.push(icon_name.to_owned());
+        }
+        if let Some((flags, name, current, total, rank)) = stats {
+            self.capsule_stats_ids.push(id);
+            self.capsule_stats_flags.push(flags);
+            self.capsule_stats_names.push(name);
+            self.capsule_stats_current.push(current);
+            self.capsule_stats_total.push(total);
+            self.capsule_stats_ranks.push(rank);
+        }
+    }
+
     batch_groups! {
         create_ids => [
             ("FloatyLayer.BatchCreateIDs", numbers, create_ids),
@@ -122,6 +174,18 @@ impl Batch {
             ("FloatyLayer.BatchUpdateOffscreenTypes", numbers, offscreen_types),
             ("FloatyLayer.BatchUpdateOffscreenXs", numbers, offscreen_xs),
             ("FloatyLayer.BatchUpdateOffscreenYs", numbers, offscreen_ys),
+        ],
+        capsule_icon_ids => [
+            ("FloatyLayer.BatchUpdateCapsuleIconIDs", numbers, capsule_icon_ids),
+            ("FloatyLayer.BatchUpdateCapsuleIconNames", strings, capsule_icon_names),
+        ],
+        capsule_stats_ids => [
+            ("FloatyLayer.BatchUpdateCapsuleStatsIDs", numbers, capsule_stats_ids),
+            ("FloatyLayer.BatchUpdateCapsuleStatsFlags", numbers, capsule_stats_flags),
+            ("FloatyLayer.BatchUpdateCapsuleStatsNames", strings, capsule_stats_names),
+            ("FloatyLayer.BatchUpdateCapsuleStatsCurrentHealths", numbers, capsule_stats_current),
+            ("FloatyLayer.BatchUpdateCapsuleStatsTotalHealths", numbers, capsule_stats_total),
+            ("FloatyLayer.BatchUpdateCapsuleStatsRanks", numbers, capsule_stats_ranks),
         ],
     }
 }

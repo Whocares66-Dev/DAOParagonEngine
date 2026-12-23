@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 mod inventory;
 mod party;
-mod quickbar;
+pub(super) mod quickbar;
 mod text;
 
 pub(super) use inventory::write_back_newly_acquired;
@@ -284,6 +284,7 @@ pub(super) fn refresh_tree(
         (slots, items, quickbar),
         None,
     );
+    quickbar::refresh_radial_availability(&mut tree, w, &install.0, &talks, selected);
     Refreshed {
         world_map,
         loading_closed,
@@ -351,6 +352,35 @@ pub(super) fn refreshed(
     }
     if let Some(marked) = refreshed.newly_acquired {
         newly_acquired.0 = marked;
+    }
+}
+
+/// Synchronizes Bevy's [`crate::input::controller::ControllerState`] and console-movie availability into
+/// `Tree::controller` so Scaleform tokens (`Scaleform.Platform`, `Scaleform.Gamepad_*`, `GUI.Has*`,
+/// `Party.HealingPotionCount`, `GUI.RadialPage`) stay live for every frame.
+pub(super) fn sync_controller_tree(
+    tree: Res<SharedTree>,
+    install: Option<Res<Install>>,
+    controller: Option<Res<crate::input::controller::ControllerState>>,
+    mut checked_overlay: Local<Option<u64>>,
+    mut movies_available: Local<bool>,
+) {
+    if let Some(install) = install.as_deref() {
+        let generation = install.0.overlay_generation();
+        if *checked_overlay != Some(generation) {
+            *checked_overlay = Some(generation);
+            *movies_available = install.0.has("battlemenu.gfx")
+                || install.0.has("radialquickbar.gfx")
+                || install.0.has("gp_mainmenu.gfx");
+        }
+    }
+    let mut t = tree.lock();
+    t.controller.console_movies_available = *movies_available;
+    if let Some(controller) = controller.as_deref() {
+        t.controller.active = controller.is_gamepad();
+        t.controller.glyphs = controller.glyphs;
+        t.controller.analog = controller.analog;
+        t.controller.radial_open = controller.radial_open;
     }
 }
 

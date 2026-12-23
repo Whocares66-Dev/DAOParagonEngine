@@ -101,13 +101,15 @@ pub(super) struct Hook {
     pub(super) contexts: crate::input::contexts::ContextCommands,
     pub(super) movie: String,
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
-    pub(super) tags: Vec<(String, String)>,
+    pub(super) tags: Arc<[(String, String)]>,
     /// What the movie's call may reach (see [`Lend`]).
     pub(super) lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
     pub(super) time_scale: Arc<Mutex<f32>>,
     /// Composable mod Scaleform `ExternalInterface` / `fscommand` handler registry.
     pub(super) scaleform: Option<ModScaleform>,
+    /// Shared bridge for native Scaleform `_global.Gamepad` ExternalInterface callbacks.
+    pub(super) gamepad: crate::input::controller::GamepadGuiBridge,
 }
 
 /// Maximum number of diagnostic GUI call lines retained in `GuiCalls`.
@@ -133,6 +135,9 @@ impl Hook {
     /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80),
     /// none for a path the tree lacks, which is logged the first time it is asked for.
     fn tree_value(&self, name: &str, path: &str) -> Option<String> {
+        if path == "Scaleform.Platform" && !paragon_core::gui::controller::movie_uses_console_platform(&self.movie) {
+            return Some("PC".to_owned());
+        }
         let mut tree = self.tree.lock();
         if let Some(text) = tree.get(path) {
             return Some(text);

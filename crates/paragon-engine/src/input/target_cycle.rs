@@ -28,9 +28,7 @@
 //! `SelectTarget`'s other effects are [`paragon_core::gui::target_cycle::select_target`]'s: the "targeted" console line
 //! (logged, as the console is: there is no console window), the hover object (while a target is selected the mode's
 //! `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs `hover`), and the look-at
-//! (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
-//! [`paragon_core::gui::target_cycle::get_targeting_start_object_id`]) is the pad's targeting mode's, not these
-//! handlers'.
+//! (creature/lookat.rs).
 
 use crate::input::KeyMessage;
 use crate::render::render_path::PathCamera;
@@ -49,50 +47,10 @@ pub struct CycleScratch {
     by_id: bevy::platform::collections::HashMap<u32, Option<Candidate>>,
 }
 
-/// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
-/// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640 of its +0x23C, see
-/// [`paragon_core::world::interact::can_glow`].
-fn pending_can_glow(w: &paragon_core::world::World, install: &paragon_assets::Index, id: u32, o: &Object) -> bool {
-    match o.kind {
-        paragon_core::world::state::object::ObjectType::Creature => {
-            crate::render::glow::creature_can_glow(w, install, id)
-        }
-        _ => paragon_core::world::interact::can_glow(w, id, w.model_state(id).is_some_and(|m| m.shown_in_room)),
-    }
-}
-
 /// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it,
 /// else its tag (the template's name is the interface's to read).
 pub(crate) fn object_name(o: &Object) -> String {
     o.name.text.clone().unwrap_or_else(|| o.tag.clone())
-}
-
-/// `HandleMessage_ActivateLinearTargetModeMessage` / `ActivateAnalogTargetModeMessage` (0x0070D650, 0x0070D680):
-/// selects the pending target (if live and able to glow), else the current selection, else the controlled creature.
-fn activate_target_mode(
-    install: Res<crate::world::level::Install>,
-    mut access: ParamSet<(&World, ResMut<InputState>)>,
-) {
-    let (old, selected, line) = {
-        let w = rules::rules(access.p0());
-        let old = w.input().explore.selected_target;
-        let mut selected = old;
-        // Both activation handlers use the same core rule.
-        let line = paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message(
-            w,
-            w.input().explore.pending_target(),
-            &mut selected,
-            |id, o| pending_can_glow(w, &install.0, id, o),
-            object_name,
-        );
-        (old, selected, line)
-    };
-    if let Some(Some(line)) = line {
-        info!("console: {line}");
-    }
-    if old != selected {
-        access.p1().explore.selected_target = selected;
-    }
 }
 
 /// The rule and the step a message text asks for.
@@ -208,7 +166,7 @@ pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<In
     }
 }
 
-/// The pad's targeting modes and actions on the target selected by cycling (`g_selectedTarget`).
+/// Actions on the target selected by cycling (`g_selectedTarget`).
 /// Mouse releases use the pick from before the cursor update in [`super::clicks`].
 pub fn perform_actions(
     mut messages: MessageReader<KeyMessage>,
@@ -219,20 +177,16 @@ pub fn perform_actions(
         return;
     }
     for &message in messages.read() {
-        match message {
-            KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
-                commands.run_system_cached(activate_target_mode);
-            }
-            KeyMessage::Other("PerformDefaultActionOnTargetMessage" | "PerformSecondaryActionOnTargetMessage") => {
-                // Resolve the selection when each command runs: the previous message's script may change it.
-                commands.queue(move |world: &mut World| {
-                    if let Some(target) = world.resource::<InputState>().explore.selected_target {
-                        let secondary = message == KeyMessage::Other("PerformSecondaryActionOnTargetMessage");
-                        crate::input::controls::act_on(world, target, secondary);
-                    }
-                });
-            }
-            _ => {}
+        if let KeyMessage::Other("PerformDefaultActionOnTargetMessage" | "PerformSecondaryActionOnTargetMessage") =
+            message
+        {
+            // Resolve the selection when each command runs: the previous message's script may change it.
+            commands.queue(move |world: &mut World| {
+                if let Some(target) = world.resource::<InputState>().explore.selected_target {
+                    let secondary = message == KeyMessage::Other("PerformSecondaryActionOnTargetMessage");
+                    crate::input::controls::act_on(world, target, secondary);
+                }
+            });
         }
     }
 }

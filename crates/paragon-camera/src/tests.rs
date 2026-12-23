@@ -438,3 +438,199 @@ fn screen_margin_uses_the_float_offset_before_scaling() {
     assert_eq!(viewport_pixel([x, -x], stage.client), [602.0_f32.next_down(); 2]);
     assert!(on_screen(&rig, &stage.frame(), Vec3::new(x, 1.0, 0.0), [198.0, 0.0],));
 }
+
+#[test]
+fn smooth_reset_behind_glides_shortest_arc_and_cancels_on_input() {
+    let mut controller = CameraController::default();
+    let mut rig = CameraRig::default();
+    // Character facing +X -> behind yaw is PI (180 deg).
+    let mut stage = Stage {
+        target: Some(Target {
+            place: Vec3::ZERO,
+            forward: Vec3::new(1.0, 0.0, 0.0),
+            height: TALL,
+            space: SPACE,
+        }),
+        ..Stage::default()
+    };
+    let _ = settle(&mut controller, &mut rig, &stage.frame(), false);
+
+    // Move camera to +170 deg yaw (just 10 deg shy of behind, wrapped on the +PI side) and tilted pitch.
+    let start_yaw = 170.0_f32.to_radians();
+    let start_pitch = 115.0_f32.to_radians();
+    rig.set_yaw(start_yaw);
+    rig.set_pitch(start_pitch);
+    let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+
+    // Start smooth reset behind character facing -X? Actually let's test across the +-PI seam:
+    // Character facing (-cos(10 deg), sin(10 deg)) -> behind is (+cos(10 deg), -sin(10 deg)) = -10 deg (350 deg).
+    // From +10 deg to -10 deg is a -20 deg shortest arc (crossing 0), and from +170 deg to -170 deg is +20 deg.
+    stage.target.as_mut().unwrap().forward = Vec3::new(170.0_f32.to_radians().cos(), 170.0_f32.to_radians().sin(), 0.0);
+    // Target behind is -10 deg (= 350 deg); start at +10 deg -> shortest delta is -20 deg.
+    let from_yaw = 10.0_f32.to_radians();
+    rig.set_yaw(from_yaw);
+    rig.set_pitch(start_pitch);
+    let target = stage.target.unwrap();
+    let want_yaw = turn_behind(target.forward);
+    let n = (controller.setting() + 1.0) / 2.0;
+    let want_pitch = ((1.0 - n) * TACTICAL_PITCH + n * RESET_PITCH).to_radians();
+
+    controller.smooth_reset_behind(&mut rig, &target);
+
+    // First frame must be partway along the smooth transition (not an instant jump).
+    let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    let after_one = rig.yaw();
+    assert!(
+        after_one < from_yaw && after_one > from_yaw - 20.0_f32.to_radians(),
+        "expected shortest-arc negative step from {from_yaw}, got {after_one}"
+    );
+    assert!(
+        (rig.orbit_pitch() - start_pitch).abs() > 1e-4 && (rig.orbit_pitch() - want_pitch).abs() > 1e-3,
+        "expected smooth pitch glide, got {}",
+        rig.orbit_pitch()
+    );
+
+    // Finish the glide across remaining frames (~0.35 s total).
+    for _ in 0..30 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    let final_err =
+        ((rig.yaw() - want_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
+    assert!(final_err < 1e-3, "yaw {0} did not reach {want_yaw}", rig.yaw());
+    assert!(
+        (rig.orbit_pitch() - want_pitch).abs() < 1e-3,
+        "pitch {} did not reach {want_pitch}",
+        rig.orbit_pitch()
+    );
+
+    // Directional R3 click (slight stick tilt during the click-release window) must NOT cancel the reset.
+    rig.set_yaw(want_yaw + std::f32::consts::PI);
+    controller.smooth_reset_behind(&mut rig, &target);
+    stage.input.analog_yaw = 0.8;
+    for _ in 0..6 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    stage.input.analog_yaw = 0.0;
+    for _ in 0..30 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    let err_after_directional_click =
+        ((rig.yaw() - want_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
+    assert!(
+        err_after_directional_click < 1e-3,
+        "directional R3 click should still finish cleanly behind char, got err {err_after_directional_click}"
+    );
+
+    // Deliberate full right-stick push after the click grace window DOES cancel the reset.
+    rig.set_yaw(want_yaw + std::f32::consts::PI);
+    controller.smooth_reset_behind(&mut rig, &target);
+    for _ in 0..10 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    let yaw_before_cancel = rig.yaw();
+    stage.input.analog_yaw = 2.0;
+    let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    stage.input.analog_yaw = 0.0;
+    for _ in 0..30 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    let err_after_cancel =
+        ((rig.yaw() - want_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs();
+    assert!(
+        err_after_cancel > 0.3,
+        "expected reset to cancel on deliberate analog push (was {yaw_before_cancel}, ended {})",
+        rig.yaw()
+    );
+}
+
+#[test]
+fn toggle_tactical_switches_cleanly_between_over_the_shoulder_and_tactical_view() {
+    let mut controller = CameraController::default();
+    let mut rig = CameraRig::default();
+    let stage = Stage {
+        target: Some(Target {
+            place: Vec3::ZERO,
+            forward: Vec3::Y,
+            height: TALL,
+            space: SPACE,
+        }),
+        ..Stage::default()
+    };
+    let _ = settle(&mut controller, &mut rig, &stage.frame(), false);
+    assert!(!controller.is_tactical_view());
+    assert_eq!(controller.setting(), 1.0);
+
+    // Toggle from over-the-shoulder -> tactical overhead.
+    controller.toggle_tactical(&rig, &stage.frame());
+    assert_eq!(controller.setting(), -1.0);
+    for _ in 0..90 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    assert!(controller.is_tactical_view());
+
+    // Toggle from tactical -> over-the-shoulder close view.
+    controller.toggle_tactical(&rig, &stage.frame());
+    assert_eq!(controller.setting(), 1.0);
+    for _ in 0..90 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    assert!(!controller.is_tactical_view());
+}
+
+#[test]
+fn pan_to_target_eases_tactical_focus_without_rotating_camera() {
+    let mut controller = CameraController::default();
+    let mut rig = CameraRig::default();
+    let mut stage = Stage {
+        target: Some(Target {
+            place: Vec3::ZERO,
+            forward: Vec3::Y,
+            height: TALL,
+            space: SPACE,
+        }),
+        ..Stage::default()
+    };
+    let _ = settle(&mut controller, &mut rig, &stage.frame(), false);
+    controller.toggle_tactical(&rig, &stage.frame());
+    for _ in 0..90 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    assert!(controller.is_tactical_view());
+    let yaw_before = rig.yaw();
+    let pitch_before = rig.orbit_pitch();
+
+    // Switch to a companion 8 m away facing the opposite direction; `pan_to_target` must ease focus
+    // smoothly to the companion while leaving camera yaw and pitch untouched.
+    let companion = Target {
+        place: Vec3::new(8.0, 0.0, 0.0),
+        forward: Vec3::new(0.0, -1.0, 0.0),
+        height: TALL,
+        space: SPACE,
+    };
+    stage.target = Some(companion);
+    controller.pan_to_target(&companion);
+    let _ = update(&mut controller, &mut rig, &stage.frame(), 0.1);
+    assert!(
+        controller.focus().x > 0.5 && controller.focus().x < 7.5,
+        "focus should ease smoothly mid-transition, got {:?}",
+        controller.focus()
+    );
+    for _ in 0..60 {
+        let _ = update(&mut controller, &mut rig, &stage.frame(), 1.0 / 60.0);
+    }
+    assert!(
+        (controller.focus().x - 8.0).abs() < 0.05 && controller.focus().y.abs() < 0.05,
+        "focus should arrive on the new companion, got {:?}",
+        controller.focus()
+    );
+    assert!(
+        (rig.yaw() - yaw_before).abs() < 1e-4,
+        "pan_to_target must not rotate camera yaw: {yaw_before} -> {}",
+        rig.yaw()
+    );
+    assert!(
+        (rig.orbit_pitch() - pitch_before).abs() < 1e-4,
+        "pan_to_target must not change camera pitch: {pitch_before} -> {}",
+        rig.orbit_pitch()
+    );
+}

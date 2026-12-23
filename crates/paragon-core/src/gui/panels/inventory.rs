@@ -37,6 +37,7 @@ impl Tree {
         let container = self.container.as_ref();
         match rest {
             ["ShowContainer"] => Some(flag(container.is_some())),
+            ["Category"] => Some(self.category.to_string()),
             ["ContainerHasPlotItems"] => Some(flag(container.is_some_and(|c| c.has_plot_items))),
             ["CanAddItemsToContainer"] => Some(flag(container.is_some_and(|c| c.can_add))),
             ["ContainerView"] => container.map(|_| String::new()),

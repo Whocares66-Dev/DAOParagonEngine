@@ -27,6 +27,7 @@ pub mod aim;
 pub mod bindings;
 pub mod clicks;
 pub mod contexts;
+pub mod controller;
 pub mod controls;
 pub mod cursor;
 pub mod target_cycle;
@@ -59,6 +60,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         contexts::add_mode_hooks(app);
         bindings::add_systems(app);
+        app.add_plugins(controller::ControllerPlugin);
         app.init_resource::<contexts::ContextCommands>()
             .add_systems(
                 Update,
@@ -121,23 +123,21 @@ mod game_mode_explore {
     use super::*;
 
     /// Part of `GameModeExplore::Update` (0x00712F90): core's `game_mode_explore_update` run with the install's
-    /// scripts and tables, the mode's seconds (which the game's pause does not stop) and whether a pausing input is down
-    /// (`paragon_core::input::target_mode_down`), in explore or combat alone (its run condition, crate::modes), after
-    /// the pick and before the steering. Before the script host stands, it runs with no scripts or tables.
+    /// scripts and tables and the mode's seconds (which the game's pause does not stop), in explore or combat alone
+    /// (its run condition, crate::modes), after the pick and before the steering. Before the script host stands, it
+    /// runs with no scripts or tables.
     pub(super) fn update(
         mut commands: Commands,
         object_table: Option<Res<Objects>>,
         clock: Option<Res<Time<crate::frame::Frame>>>,
-        inputs: Option<Res<Inputs>>,
     ) {
-        let (Some(_), Some(clock), Some(inputs)) = (object_table, clock, inputs) else {
+        let (Some(_), Some(clock)) = (object_table, clock) else {
             return;
         };
         let seconds = clock.delta_secs();
-        let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
         commands.queue(move |world: &mut World| {
             let update = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
-                paragon_core::input::explore::game_mode_explore_update(&mut f.game, seconds, pausing);
+                paragon_core::input::explore::game_mode_explore_update(&mut f.game, seconds);
             };
             let updated = rules::with_scripts(world, |rules, install, cache, talks| {
                 crate::scripting::with_world_functions(rules, install, cache, talks, update);
@@ -178,12 +178,6 @@ fn user_pause(
                     info!("user pause: {}", world.resource::<WorldClock>().paused());
                 }
             }),
-            // GameModeController::HandleMessage (0x00640120) on the pad's targeting shoulder press.
-            KeyMessage::Other("UnpauseMessage") if !intercept => commands.queue(|world: &mut World| {
-                if world.contains_resource::<paragon_core::world::ActiveModule>() {
-                    rules::rules_mut(world).set_paused(false, false);
-                }
-            }),
             _ => {}
         }
     }
@@ -218,19 +212,6 @@ mod tests {
         app.world_mut().write_message(KeyMessage::UserTogglePause);
         app.world_mut().run_schedule(Update);
         app.world_mut().run_schedule(Update);
-    }
-
-    #[test]
-    fn targeting_shoulder_unpauses_without_toggling_a_running_world() {
-        let mut app = App::new();
-        paragon_core::world::World::install(app.world_mut());
-        app.add_message::<KeyMessage>().add_systems(Update, user_pause);
-        assert!(rules::rules_mut(app.world_mut()).set_paused(true, false));
-        for _ in 0..2 {
-            app.world_mut().write_message(KeyMessage::Other("UnpauseMessage"));
-            app.update();
-            assert!(!app.world().resource::<WorldClock>().paused());
-        }
     }
 
     #[test]

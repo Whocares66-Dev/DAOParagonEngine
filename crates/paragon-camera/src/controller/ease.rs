@@ -139,3 +139,69 @@ impl YawEase {
         self.active = false;
     }
 }
+
+/// Smooth shortest-arc yaw and pitch ease behind the controlled creature (console R3 camera reset).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct OrbitResetEase {
+    from_yaw: f32,
+    delta_yaw: f32,
+    from_pitch: f32,
+    to_pitch: f32,
+    seconds: f32,
+    elapsed: f32,
+    pub(super) active: bool,
+}
+
+impl OrbitResetEase {
+    const MIN_SECONDS: f32 = 0.16;
+    const EXTRA_SECONDS_PER_HALF_TURN: f32 = 0.18;
+    const MIN_ANGLE_GAP: f32 = 1e-4;
+    /// Grace window during which analog stick tilt from clicking/releasing R3 cannot cancel the reset.
+    pub(super) const ANALOG_CANCEL_GRACE_SECONDS: f32 = 0.15;
+    /// Deliberate analog rate threshold (radians/sec) required to cancel an in-progress reset after the grace window.
+    pub(super) const ANALOG_CANCEL_YAW_RATE: f32 = 1.4;
+    pub(super) const ANALOG_CANCEL_PITCH_RATE: f32 = 0.85;
+
+    pub(super) fn elapsed(&self) -> f32 {
+        self.elapsed
+    }
+
+    /// Wraps an angle difference in radians into `(-PI, PI]` for shortest-arc rotation.
+    pub(super) fn shortest_delta(from: f32, to: f32) -> f32 {
+        shortest_angle_delta(from, to)
+    }
+
+    /// Starts a smooth ease from `(from_yaw, from_pitch)` to `(to_yaw, to_pitch)`, returning the chosen duration.
+    pub(super) fn start(&mut self, from_yaw: f32, to_yaw: f32, from_pitch: f32, to_pitch: f32) -> f32 {
+        let delta_yaw = Self::shortest_delta(from_yaw, to_yaw);
+        let pitch_gap = (to_pitch - from_pitch).abs();
+        let max_gap = delta_yaw.abs().max(pitch_gap);
+        if max_gap < Self::MIN_ANGLE_GAP {
+            self.active = false;
+            return 0.0;
+        }
+        let seconds = (Self::MIN_SECONDS + Self::EXTRA_SECONDS_PER_HALF_TURN * (max_gap / PI))
+            .clamp(Self::MIN_SECONDS, Self::MIN_SECONDS + Self::EXTRA_SECONDS_PER_HALF_TURN);
+        *self = Self {
+            from_yaw,
+            delta_yaw,
+            from_pitch,
+            to_pitch,
+            seconds,
+            elapsed: 0.0,
+            active: true,
+        };
+        seconds
+    }
+
+    pub(super) fn advance(&mut self, dt: f32) -> (f32, f32) {
+        self.elapsed = (self.elapsed + dt).min(self.seconds);
+        let fraction = (self.elapsed / self.seconds).clamp(0.0, 1.0);
+        let t = sine_ease(0.0, 1.0, fraction);
+        self.active = fraction < 1.0;
+        (
+            self.from_yaw + self.delta_yaw * t,
+            self.from_pitch + (self.to_pitch - self.from_pitch) * t,
+        )
+    }
+}

@@ -66,6 +66,8 @@ const DEFAULTS: &[(i32, &str, &str)] = &[
     (0, "GameOptions.ShowSpecialMoveFloaties", "1"),
     (0, "GameOptions.RevealPlotHelp", "0"),
     (0, "GameOptions.ScreenEdgePanning", "1"),
+    (0, "GameOptions.RadialToggle", "0"),
+    (0, "GameOptions.PotionOption", "1"),
     (1, "OnlineOptions.EnableOnlineTelemetry", "0"),
     (1, "OnlineOptions.AutoDownloadOldEntitlements", "0"),
     (1, "OnlineOptions.ScreenshotFilterOption", "0"),

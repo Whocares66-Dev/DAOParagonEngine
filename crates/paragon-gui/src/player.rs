@@ -587,11 +587,12 @@ impl Gui {
         *self.shared.host.borrow_mut() = Some(host);
     }
 
-    /// Finish the HUD's in-memory imports without advancing its clock. Ruffle stops preloading at
-    /// each ImportAssets tag, even without a time limit. Each preload tick runs the local executor,
-    /// so the next tag can already be available. The shipped minimap imports the font library once,
-    /// the portraits and quickbar twice. Yielding a game frame per import draws an incomplete HUD.
-    pub fn preload_hud(&mut self) {
+    /// Finish the movie's in-memory `ImportAssets` tags without advancing its clock. Ruffle pauses
+    /// preloading at each `ImportAssets` tag even without a time limit, and each preload tick runs the
+    /// local executor so the next tag is already available. Shipped HUD and full-screen movies import
+    /// `gfxfontlib.swf` once or twice; yielding a game frame per import adds 1–2 frames of blank open
+    /// latency on every screen.
+    pub fn preload_imports(&mut self) {
         let mut previous = 0;
         while !self.is_ready() {
             self.tick(0.0);

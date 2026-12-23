@@ -115,6 +115,21 @@ pub fn perform_ability(
                     .and_then(|c| c.number())
                     .map(|n| n as f32)
             };
+            // In Gamepad mode, single-target (`AimShape::Creature`) abilities without a valid target refuse
+            // quietly instead of entering PC mouse-cursor targeting mode (which otherwise traps the player in
+            // targeting state and blocks `A` interaction). Do not call `notify_target_required()` here — that
+            // emits BioWare's hot-pink PC debug text (`0x0070BA30`), not console UI feedback.
+            let is_gamepad = world
+                .ecs()
+                .get_resource::<crate::input::controller::ControllerState>()
+                .is_some_and(crate::input::controller::ControllerState::is_gamepad);
+            if is_gamepad
+                && paragon_core::input::aim::CursorTarget::ability_shape(&cell, ability)
+                    == paragon_core::gui::explore_targeting::AimShape::Creature
+            {
+                info!("ability {ability}: Target Required (gamepad single-target)");
+                return;
+            }
             let ecs = world.ecs_mut();
             let mut state = bevy::ecs::system::SystemState::<(
                 ResMut<paragon_core::gui::Interface>,
@@ -444,5 +459,38 @@ mod tests {
         for (event, enabled, seen) in [(1001, false, [0, 0]), (3, true, [1, 2])] {
             assert_eq!(ground_pick(event, enabled), seen, "event {event}");
         }
+    }
+
+    #[test]
+    fn gamepad_single_target_ability_refuses_quietly_without_entering_aim_or_debug_floaty() {
+        use crate::input::controller::ControllerState;
+        use paragon_core::gui::controller::InputDeviceMode;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+
+        let install = crate::test_support::empty_install();
+        let cache = crate::scripting::ScriptCache::default();
+        let mut w = paragon_core::world::World::default();
+        let hero = w.hero();
+        let mut ctrl = ControllerState::default();
+        ctrl.mode = InputDeviceMode::Gamepad;
+        w.ecs_mut().insert_resource(ctrl);
+        let ability_id = 99_001;
+        let shape = paragon_core::input::aim::CursorTarget::ability_shape(&|_, _, _| None, ability_id);
+        assert_eq!(shape, paragon_core::gui::explore_targeting::AimShape::Creature);
+        // Calling `perform_ability` in Gamepad mode with no target must neither enter PC aim mode nor emit the
+        // hot-pink PC debug "Target Required" center-screen floaty.
+        perform_ability(
+            &mut w,
+            &install,
+            &cache,
+            None,
+            ability_id,
+            hero,
+            OBJECT_INVALID,
+            false,
+            None,
+        );
+        assert!(w.input().aim.aim().is_none());
+        assert!(w.interface().floaties.is_empty());
     }
 }

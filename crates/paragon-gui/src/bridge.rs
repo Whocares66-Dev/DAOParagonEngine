@@ -22,6 +22,10 @@
 pub const SET: &str = "daoSet";
 pub const GET: &str = "daoGet";
 pub const INVOKE: &str = "daoInvoke";
+pub const UPDATE_LAYOUTS: &str = "daoUpdateLayouts";
+pub const FIND_CLIP: &str = "daoFindClip";
+pub const CHILD_CLIPS: &str = "daoChildClips";
+pub const DELIVER_TOKENS: &str = "daoDeliverTokens";
 pub const MOUSE: &str = "daoMouse";
 pub const OVER: &str = "daoOver";
 pub const RETVAL: &str = "daoRetval";
@@ -143,7 +147,19 @@ mod tests {
 
     #[test]
     fn the_compiled_script_names_what_the_host_calls() {
-        for name in [SET, GET, INVOKE, MOUSE, OVER, RETVAL, RETVAL2] {
+        for name in [
+            SET,
+            GET,
+            INVOKE,
+            UPDATE_LAYOUTS,
+            FIND_CLIP,
+            CHILD_CLIPS,
+            DELIVER_TOKENS,
+            MOUSE,
+            OVER,
+            RETVAL,
+            RETVAL2,
+        ] {
             assert!(
                 SCRIPT.split(|&byte| byte == 0).any(|entry| entry == name.as_bytes()),
                 "{name} is not in bridge.bin: rerun tools/bridge_as.py"

@@ -48,6 +48,164 @@ flash.external.ExternalInterface.addCallback("daoInvoke", null, function(o, m)
    var args = arguments.slice(2);
    return t[m].apply(t, args);
 });
+// Parameterized equivalent of `MovieUtils.UpdateAllLayouts()` that preserves a caller-supplied `SceneManager.SetSafeZone`
+// ratio (e.g. `0.85` for console HUD/screens) instead of hardcoding `1`.
+flash.external.ExternalInterface.addCallback("daoUpdateLayouts", null, function(safeZone)
+{
+   if(SceneManager != undefined && SceneManager.SetSafeZone != undefined)
+   {
+      SceneManager.SetSafeZone(safeZone);
+   }
+   if(_root.UpdateLayout)
+   {
+      _root.UpdateLayout();
+   }
+   if(MovieUtils != undefined && MovieUtils.ForAllDescendants != undefined)
+   {
+      MovieUtils.ForAllDescendants(_root, function(mc)
+      {
+         if(mc.UpdateLayout)
+         {
+            mc.UpdateLayout();
+         }
+      });
+   }
+});
+// Locates a named MovieClip anywhere under `_root` (including inside unnamed container sprites such as
+// `newgame.gfx` and `startmenu2.gfx` `ModuleList`) and returns its dot-path string, or null if absent.
+flash.external.ExternalInterface.addCallback("daoFindClip", null, function(name)
+{
+   var queue = [_root];
+   var fallback = null;
+   var head = 0;
+   while(head < queue.length)
+   {
+      var mc = queue[head++];
+      for(var k in mc)
+      {
+         var child = mc[k];
+         if(typeof child == "movieclip" && child._parent == mc)
+         {
+            if(child._name == name)
+            {
+               if(child._visible != false)
+               {
+                  return String(child);
+               }
+               if(fallback == null)
+               {
+                  fallback = String(child);
+               }
+            }
+            queue.push(child);
+         }
+      }
+   }
+   return fallback;
+});
+// Returns unique dot-path strings of direct child MovieClips under `path`.
+// Deduplicates paths because `swapDepths` (used by `Behaviour.SelectableItemContainer.SelectionChanged`
+// in `startmenu2.gfx` `ModuleList`) can cause `for..in` to enumerate a moved clip twice.
+flash.external.ExternalInterface.addCallback("daoChildClips", null, function(path)
+{
+   var p = eval(path);
+   var out = [];
+   var seen = new Object();
+   if(typeof p == "movieclip")
+   {
+      for(var k in p)
+      {
+         var child = p[k];
+         if(typeof child == "movieclip" && child._parent == p)
+         {
+            var cp = String(child);
+            if(seen["$" + cp] == undefined)
+            {
+               seen["$" + cp] = true;
+               out.push(cp);
+            }
+         }
+      }
+   }
+   return out;
+});
+// Coalesces repeated `SynchronizeList` calls targeting the same `OptimizedList` instance during a single
+// `TokenManager.PerformBatchTokenReplacements` batch (e.g. `PartyBackpackView` + 17 `Equipment.*` observers
+// firing together in `gp_inventory`, `gp_store`, `gp_crafting`, `gp_itemupgrade`), running one full sync per
+// list at the end of the batch instead of 18x redundant full list rebuilds and `img://` reloads.
+_global.__daoQueueSync = function(list, fn, bForce)
+{
+   var pending = _global.__daoPendingSyncs;
+   for(var i = 0; i < pending.length; i++)
+   {
+      if(pending[i].list == list)
+      {
+         if(bForce)
+         {
+            pending[i].force = true;
+         }
+         return;
+      }
+   }
+   pending.push({list: list, fn: fn, force: Boolean(bForce)});
+};
+flash.external.ExternalInterface.addCallback("daoDeliverTokens", null, function()
+{
+   if(TokenManager == undefined || TokenManager.PerformBatchTokenReplacements == undefined)
+   {
+      return;
+   }
+   var optProto = SharedLibrary != undefined && SharedLibrary.OptimizedList != undefined ? SharedLibrary.OptimizedList.prototype : null;
+   var pilProto = PlayerItemList != undefined ? PlayerItemList.prototype : null;
+   if(optProto != null && typeof optProto.SynchronizeList == "function" && optProto.__daoOrigSync == undefined)
+   {
+      optProto.__daoOrigSync = optProto.SynchronizeList;
+      optProto.SynchronizeList = function(bForce)
+      {
+         if(_global.__daoTokenBatchDepth > 0)
+         {
+            _global.__daoQueueSync(this, optProto.__daoOrigSync, bForce);
+            return;
+         }
+         return optProto.__daoOrigSync.call(this, bForce);
+      };
+   }
+   if(pilProto != null && pilProto.hasOwnProperty("SynchronizeList") && typeof pilProto.SynchronizeList == "function" && pilProto.__daoOrigSync == undefined)
+   {
+      pilProto.__daoOrigSync = pilProto.SynchronizeList;
+      pilProto.SynchronizeList = function(bForce)
+      {
+         if(_global.__daoTokenBatchDepth > 0)
+         {
+            _global.__daoQueueSync(this, pilProto.__daoOrigSync, bForce);
+            return;
+         }
+         return pilProto.__daoOrigSync.call(this, bForce);
+      };
+   }
+   if(_global.__daoTokenBatchDepth == undefined)
+   {
+      _global.__daoTokenBatchDepth = 0;
+   }
+   var isOuter = _global.__daoTokenBatchDepth == 0;
+   if(isOuter)
+   {
+      _global.__daoPendingSyncs = [];
+   }
+   _global.__daoTokenBatchDepth++;
+   TokenManager.PerformBatchTokenReplacements();
+   _global.__daoTokenBatchDepth--;
+   if(isOuter)
+   {
+      var pending = _global.__daoPendingSyncs;
+      _global.__daoPendingSyncs = null;
+      for(var i = 0; i < pending.length; i++)
+      {
+         var entry = pending[i];
+         entry.fn.call(entry.list, entry.force);
+      }
+   }
+});
 
 // An fscommand's answer: GuiMovie::SetFSCommandReturnValue 0x00518830 writes _root.fsc_retval (and fsc_retval2) as an
 // ordinary variable, which a read (GFxMovieRoot::GetVariable 0x00954AD0) leaves as it is. The host's answer, made while

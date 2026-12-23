@@ -430,10 +430,11 @@ mod tests {
             sounds: Default::default(),
             contexts: Default::default(),
             movie: "characterrecord".into(),
-            tags: Vec::new(),
+            tags: Arc::from([]),
             lend: Lend::default(),
             time_scale: Arc::new(Mutex::new(1.0)),
             scaleform: None,
+            gamepad: Default::default(),
         }
     }
 

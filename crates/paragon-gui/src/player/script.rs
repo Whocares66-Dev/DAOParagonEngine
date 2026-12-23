@@ -182,7 +182,8 @@ impl Gui {
             let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
             self.set_variable("TokenManager.BatchTokenReplacementValues", Value::List(values));
-            self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
+            self.dirty = true;
+            self.call_bridge(bridge::DELIVER_TOKENS, []);
             // Callbacks may register or retarget observers directly via AddTokenObserver / AddTokenObserverWithID
             // (0x0051A3C0 / 0x0051A4A0), which call Refresh() immediately and queue into the next round of
             // GuiMovie::DeliverTokens (0x00519B00, up to 11 rounds).
@@ -265,6 +266,39 @@ impl Gui {
                 .into_iter()
                 .chain(args.iter().cloned()),
         )
+    }
+
+    /// Recomputes aligned layouts across `_root` and all descendants. Uses BioWare's `MovieUtils.UpdateAllLayouts()`
+    /// verbatim for PC (`safe_zone >= 1.0`), and preserves `safe_zone` (e.g. `0.85` for console HUD/screens) via
+    /// `SceneManager.SetSafeZone(safe_zone)` + `MovieUtils.ForAllDescendants` otherwise.
+    pub fn update_all_layouts(&mut self, safe_zone: f64) {
+        if safe_zone >= 1.0 {
+            self.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+            return;
+        }
+        self.dirty = true;
+        self.call_bridge(bridge::UPDATE_LAYOUTS, [Value::Number(safe_zone)]);
+    }
+
+    /// Locates a named `MovieClip` anywhere under `_root` (including inside unnamed parent sprites) and returns its
+    /// ActionScript dot-path (e.g. `_level0.instance2.instance5.GameButton0_mc`), preferring visible instances.
+    pub fn find_clip_path(&mut self, name: &str) -> Option<String> {
+        match self.call_bridge(bridge::FIND_CLIP, [Value::String(name.to_owned())]) {
+            Value::String(path) if !path.is_empty() => Some(path),
+            _ => None,
+        }
+    }
+
+    /// Returns unique ActionScript dot-paths of direct child `MovieClip`s under `path`.
+    pub fn child_clip_paths(&mut self, path: &str) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        value_list(self.call_bridge(bridge::CHILD_CLIPS, [Value::String(path.to_owned())]))
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::String(s) if !s.is_empty() && seen.insert(s.clone()) => Some(s),
+                _ => None,
+            })
+            .collect()
     }
 
     pub(super) fn call_bridge(&mut self, name: &str, args: impl IntoIterator<Item = Value>) -> Value {

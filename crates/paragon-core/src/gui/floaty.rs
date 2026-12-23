@@ -44,6 +44,7 @@
 //! (`CCParty::IsObjectInMemberRoom`).
 
 mod batch;
+mod capsule;
 mod markers;
 mod messages;
 mod projection;
@@ -55,6 +56,7 @@ use crate::math::Vec3;
 use std::collections::{BTreeMap, HashMap};
 
 pub use batch::{Batch, BatchArray};
+pub use capsule::{capsule_flags, capsule_icon};
 pub use messages::{STYLE_AMBIENT, STYLE_CRITICAL, STYLE_DESCRIPTION, STYLE_HIT};
 pub use projection::{edge_crossing, stage_size, world_to_stage};
 pub use scene::{Frame, FrameScene, Scene, Stats, height, in_world, is_within_camera_range, plot_icon_of, raised};
@@ -173,9 +175,27 @@ pub struct FloatyLayer {
     scene_up: bool,
     /// Each bark's line and its message floaty, by the bark's entry as the host names it.
     barks: HashMap<u64, Option<u32>>,
+    /// Active UI presentation mode: [`UiMode::Pc`] drives PC `FloatyStats` nameplates, while
+    /// [`UiMode::Console`] drives console `FloatyCapsule` exclusively and never emits PC `FloatyStats`.
+    ui_mode: crate::gui::controller::UiMode,
+    /// Live console `FloatyCapsule` (`gp_floatylayer.gfx`) over the currently targeted NPC/object.
+    capsule: capsule::ConsoleCapsule,
 }
 
 impl FloatyLayer {
+    /// Sets the active UI mode (`Pc` vs `Console`), clearing any active PC `FloatyStats` plates when
+    /// entering console mode so PC floaties never coexist with console `FloatyCapsule`.
+    pub fn set_ui_mode(&mut self, mode: crate::gui::controller::UiMode) {
+        if self.ui_mode == mode {
+            return;
+        }
+        self.ui_mode = mode;
+        if mode == crate::gui::controller::UiMode::Console {
+            for (_, id) in std::mem::take(&mut self.stats) {
+                self.remove_floaty(id);
+            }
+        }
+    }
     /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of
     /// its kind, 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner,
     /// id)`), then filed by its id (0x004DB640). An owner whose id (+0x4) is OBJECT_INVALID gets none and 0, the

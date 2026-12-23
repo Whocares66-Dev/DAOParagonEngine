@@ -145,6 +145,9 @@ pub(super) fn refresh(
             tree.backpack_items.clone_from(&FAKE_BACKPACK);
         }
     } else if show_pack {
+        if !tree.controller.junk_items.is_empty() {
+            tree.controller.prune_junk(|id| cache.backpack_ids.contains(&id));
+        }
         cache.backpack = Some(refresh_cached(
             &mut tree.backpack_items,
             &cache.backpack_ids,

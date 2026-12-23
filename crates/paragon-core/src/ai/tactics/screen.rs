@@ -129,7 +129,13 @@ pub fn message(game: &mut Game<'_>, creature: u32, text: &str, display: &mut Ite
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     if !matches!(
         name,
-        "DirtyPreset" | "RefreshTacticsData" | "ValidateAction" | "SavePreset" | "LoadPreset" | "SetBehaviour"
+        "DirtyPreset"
+            | "RefreshTacticsData"
+            | "RefreshItemData"
+            | "ValidateAction"
+            | "SavePreset"
+            | "LoadPreset"
+            | "SetBehaviour"
     ) {
         return false;
     }
@@ -142,9 +148,13 @@ pub fn message(game: &mut Game<'_>, creature: u32, text: &str, display: &mut Ite
                 t.mark_edited();
             }
         }
-        // The message's flag is `flag != 0` (0x007AD174).
+        // The message's flag is `flag != 0` (0x007AD174). Console `gp_tactics.gfx` sends `RefreshItemData` with no
+        // argument after picking `COMMAND_USE_ITEM`.
         ("RefreshTacticsData", n) => {
             PartyTactics::refresh_items(game.world, creature, n.first().is_some_and(|&flag| flag != 0), display);
+        }
+        ("RefreshItemData", _) => {
+            PartyTactics::refresh_items(game.world, creature, true, display);
         }
         ("ValidateAction", [row, ..]) => validate_action(game, creature, *row),
         ("SavePreset", [slot, ..]) => {

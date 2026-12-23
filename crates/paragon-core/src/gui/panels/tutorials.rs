@@ -42,6 +42,7 @@ pub fn get(view: &View, rest: &[&str]) -> Option<String> {
                 _ => None,
             }
         }
+        [name] if name.starts_with("Disable") => Some("0".into()),
         _ => None,
     }
 }

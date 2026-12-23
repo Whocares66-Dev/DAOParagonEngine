@@ -186,10 +186,11 @@ fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_ti
         sounds: crate::audio::gamesound::InterfaceSounds::default(),
         contexts: crate::input::contexts::ContextCommands::default(),
         movie: "newgame".into(),
-        tags: Vec::new(),
+        tags: Arc::from([]),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
         scaleform: None,
+        gamepad: Default::default(),
     };
 
     assert!(matches!(
@@ -246,10 +247,11 @@ fn party_movie() -> (App, Hook, u32, u32) {
         sounds: Default::default(),
         contexts: Default::default(),
         movie: "characterrecord".into(),
-        tags: Vec::new(),
+        tags: Arc::from([]),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
         scaleform: None,
+        gamepad: Default::default(),
     };
     let mut app = App::new();
     rules::rules_into(app.world_mut(), w);
@@ -908,6 +910,38 @@ fn proof_bridge_level_up_answers_for_an_npc_without_points() {
     let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
     let answer = hook.external("CanLevelUpFromCharacterSheet", &[ExternalValue::Number(f64::from(npc))]);
     assert_eq!(answer, ExternalValue::Bool(false));
+}
+
+#[test]
+fn is_shapeshifted_reports_polymorph_state_for_character_record_level_up() {
+    let (mut app, mut hook, hero, _) = party_movie();
+    {
+        let world = rules::rules_mut(app.world_mut());
+        world.model_state_mut(hero).unwrap().appearance = 10;
+        world.creature_mut(hero).unwrap().original_appearance = None;
+    }
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        assert_eq!(
+            hook.external("IsShapeshifted", &[ExternalValue::Number(f64::from(hero))]),
+            ExternalValue::Bool(false)
+        );
+    }
+    {
+        let world = rules::rules_mut(app.world_mut());
+        world.creature_mut(hero).unwrap().original_appearance = Some(10);
+        world.model_state_mut(hero).unwrap().appearance = 42;
+    }
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        assert_eq!(
+            hook.external("IsShapeshifted", &[ExternalValue::Number(f64::from(hero))]),
+            ExternalValue::Bool(true)
+        );
+    }
 }
 
 /// GuiExternal::IgnoreItemRequirements 0x00713F00 finds an item by id even outside the inventory.
@@ -1604,4 +1638,99 @@ fn minimized_ability_headers_round_trip_through_hook_and_tree_refresh() {
             .map(|r| r.0),
         Some(ExternalValue::Number(1.0))
     );
+}
+
+#[test]
+fn native_gamepad_external_callbacks_and_console_messages_work_through_hook() {
+    let (mut app, mut hook, _, _) = party_movie();
+    let lend = hook.lend.clone();
+    let bridge = hook.gamepad.clone();
+
+    // Native `_global.Gamepad` ExternalInterface callbacks.
+    hook.handle_external("EnableGamepadEvents", &[]);
+    assert!(bridge.has_listener("characterrecord"));
+
+    hook.handle_external("LockGamepadInput", &[]);
+    assert!(bridge.take_locked());
+    assert!(!bridge.take_locked());
+
+    hook.handle_external(
+        "ForwardGamepadInput",
+        &[ExternalValue::Number(11.0), ExternalValue::Bool(true)],
+    );
+    assert!(bridge.take_forward());
+    assert!(!bridge.take_forward());
+
+    hook.handle_external("DisableGamepadEvents", &[]);
+    assert!(!bridge.has_listener("characterrecord"));
+
+    // Console `GUI.PopGUIScreen` closes `Screen::Map` cleanly (B / Circle on `gp_map.gfx`).
+    hook.tree.lock().full_screens.show_only(Screen::Map);
+    assert!(hook.tree.lock().up(Screen::Map));
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GUI.PopGUIScreen");
+    }
+    assert!(!hook.tree.lock().up(Screen::Map));
+
+    // Console `GameModeController.HideGUIScreen RadialQuickbar` clears `radial_open`.
+    hook.tree.lock().controller.radial_open = true;
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GameModeController.HideGUIScreen RadialQuickbar");
+    }
+    assert!(!hook.tree.lock().controller.radial_open);
+
+    // Zero-argument `ForwardGamepadInput` (unpatched console `.gfx`) sets the same forward flag.
+    hook.handle_external("ForwardGamepadInput", &[]);
+    assert!(bridge.take_forward());
+    assert!(!bridge.take_forward());
+
+    // Console `GUIPopupLayer.ClearExamine` closes generic talent/item examine popups cleanly.
+    hook.tree
+        .lock()
+        .written
+        .insert("GUIPopupLayer.ExamineHeader".into(), "Pommel Strike".into());
+    hook.tree
+        .lock()
+        .written
+        .insert("GUIPopupLayer.ExamineText".into(), "Stuns the target.".into());
+    assert_eq!(
+        hook.tree.lock().get("GUIPopupLayer.ExamineWindowOpen").as_deref(),
+        Some("1")
+    );
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GUIPopupLayer.ClearExamine");
+    }
+    assert_eq!(
+        hook.tree.lock().get("GUIPopupLayer.ExamineWindowOpen").as_deref(),
+        Some("0")
+    );
+    assert_eq!(hook.tree.lock().get("GUIPopupLayer.ExamineText").as_deref(), Some(""));
+
+    // Console radial/battle-menu/junk SendMessages.
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.fscommand("SendMessage", "GUI.NextRadialPageMessage");
+        hook.fscommand("SendMessage", "GUI.SelectedChar.JunkItem 555");
+        assert_eq!(
+            hook.handle_external("DAOGP_Get", &[ExternalValue::String("GPJunk.Ids".into())]),
+            ExternalValue::String(",555,".into())
+        );
+        hook.fscommand("SendMessage", "GUI.SelectedChar.UnJunkItem 555");
+        assert_eq!(
+            hook.handle_external("DAOGP_Get", &[ExternalValue::String("GPJunk.Ids".into())]),
+            ExternalValue::String(",".into())
+        );
+        hook.fscommand("SendMessage", "Party.ToggleHoldPartyMessage");
+    }
+    let tree = hook.tree.lock();
+    assert_eq!(tree.controller.radial_page, 1);
+    assert_eq!(tree.controller.quickslot_for_button(0), 3);
+    assert!(tree.hold);
 }

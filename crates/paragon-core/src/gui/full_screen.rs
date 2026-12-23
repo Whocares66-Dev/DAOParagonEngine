@@ -34,7 +34,7 @@ mod stack;
 
 pub use messages::Toggled;
 pub use mode::GuiModeFollow;
-pub use screen::{CYCLE, SCREENS, Screen};
+pub use screen::{CONSOLE_CYCLE, CYCLE, SCREENS, Screen};
 pub use stack::FullScreenStack;
 
 use super::tree::Tree;
@@ -130,5 +130,60 @@ mod tests {
             tree.full_screens.close(screen);
             assert!(!tree.is_full_screen_panel_shown(), "{screen:?} closed");
         }
+    }
+
+    #[test]
+    fn console_book_cycle_and_selected_book_page_follow_gp_bookback_navbar() {
+        let mut tree = Tree::default();
+        tree.controller.active = true;
+        tree.controller.console_movies_available = true;
+        // Stale PC write must not shadow console `GUI.SelectedBookPage`.
+        tree.set_attribute("GUI.SelectedBookPage", "-1");
+
+        // DisplayLast opens Inventory by default and sets SelectedBookPage = GUI_INVENTORY (8).
+        assert_eq!(
+            tree.handle_message_display_last_full_screen_gui_message(),
+            Screen::Inventory
+        );
+        assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("8"));
+
+        // RT cycles right through gp_bookback NavBar: Inventory -> CharacterRecord -> Skills -> SpellsTalents -> Journal -> Map.
+        let expected_right = [
+            (Screen::CharacterRecord, "0"),
+            (Screen::Skills, "13"),
+            (Screen::SpellsTalents, "10"),
+            (Screen::Journal, "9"),
+            (Screen::Map, "15"),
+            (Screen::Inventory, "8"),
+        ];
+        for (screen, page_id) in expected_right {
+            assert_eq!(tree.handle_message_cycle_full_screen_gui_message(true), Some(screen));
+            assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some(page_id));
+        }
+
+        // LT cycles left from Inventory -> Map; remembering last console tab (Skills) reopens it on DisplayLast.
+        assert_eq!(
+            tree.handle_message_cycle_full_screen_gui_message(false),
+            Some(Screen::Map)
+        );
+        assert_eq!(
+            tree.handle_message_cycle_full_screen_gui_message(true),
+            Some(Screen::Inventory)
+        );
+        assert_eq!(
+            tree.handle_message_cycle_full_screen_gui_message(true),
+            Some(Screen::CharacterRecord)
+        );
+        assert_eq!(
+            tree.handle_message_cycle_full_screen_gui_message(true),
+            Some(Screen::Skills)
+        );
+        tree.full_screens.pop_all();
+        assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("-1"));
+        assert_eq!(
+            tree.handle_message_display_last_full_screen_gui_message(),
+            Screen::Skills
+        );
+        assert_eq!(tree.get("GUI.SelectedBookPage").as_deref(), Some("13"));
     }
 }

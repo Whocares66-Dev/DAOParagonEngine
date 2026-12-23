@@ -385,12 +385,17 @@ impl Interface {
         });
     }
 
+    /// Shows the vanilla "Target Required" status floaty (`TARGET_REQUIRED_COLOUR`).
+    pub fn notify_target_required(&mut self) {
+        self.display_status_message("Target Required", TARGET_REQUIRED_COLOUR);
+    }
+
     /// The head of `GameModeExplore::BeginTargeting` (0x0070BA30): with the debug option EnableController set
     /// ([`Interface::target_required`], 0x0070BA69) it shows "Target Required" and returns without beginning the aim;
     /// whether it did.
     pub fn refuses_targeting(&mut self) -> bool {
         if self.target_required {
-            self.display_status_message("Target Required", TARGET_REQUIRED_COLOUR);
+            self.notify_target_required();
         }
         self.target_required
     }

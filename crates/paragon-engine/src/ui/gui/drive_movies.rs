@@ -4,7 +4,7 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
     HUD, MovieView, Movies, PAPERDOLL_ART, Scene, advance_outro, blank_image, button_down, button_up,
-    create_movie_view, outro_waiting_to_be_stopped, sync_buttons,
+    create_movie_view, outro_waiting_to_be_stopped, retains_dormant_variant, sync_buttons,
 };
 use crate::ui::gui::remote_hooks::GuiInput;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
@@ -189,6 +189,24 @@ pub(super) struct Kept {
     stepped_frame: Vec<bool>,
     invokes: Vec<Invoke>,
     portraits: PortraitTargets,
+    front_end_nav: FrontEndGamepadNav,
+}
+
+/// Host-driven gamepad focus state for vanilla PC front-end movies (`startmenu2`, `newgame`, `credits`) that ship
+/// without `_global.Gamepad` listeners.
+#[derive(Default)]
+struct FrontEndGamepadNav {
+    movie: String,
+    focused_clip: String,
+    /// Last highlighted button on `startmenu2`'s main menu (from controller or mouse hover) so returning from a
+    /// sub-menu or switching from mouse hover to controller continues from that item instead of jumping to top.
+    remembered_start_menu_clip: String,
+    /// Highlighted item clip inside `startmenu2`'s `ModuleList` scene (Other Campaigns / Credits picker).
+    module_list_clip: String,
+    /// Last hovered/selected item inside `startmenu2`'s `ModuleList` scene for seamless mouse -> controller handoff.
+    remembered_module_list_clip: String,
+    /// Last hovered/focused button inside `newgame` (`GameButton0_mc` / `GameButton1_mc`).
+    remembered_new_game_clip: String,
 }
 
 fn movie_info_for(name: &str, has_gui: bool, finished: bool) -> MovieInfo {
@@ -242,6 +260,17 @@ pub(super) struct PortraitTargets {
 /// (even on hidden movies so resized textures drop immediately), binds active portraits when `bind_active` is set,
 /// and notifies Ruffle via [`Gui::mark_bitmaps_changed`] whenever a bound portrait texture receives a fresh draw.
 fn sync_movie_portraits(movie: &mut crate::ui::gui::movies::Movie, targets: &PortraitTargets, bind_active: bool) {
+    // Also unbind stale portrait textures from any dormant alternate-mode player so resized/removed targets drop immediately.
+    if let Some(dormant) = movie.dormant.as_mut() {
+        dormant.portraits_bound.retain(|name, (bound_gen, _)| {
+            if targets.textures.get(name).map(|(generation, _, _)| *generation) == Some(*bound_gen) {
+                true
+            } else {
+                dormant.gui.unbind_url_bitmap(&format!("img://{name}"));
+                false
+            }
+        });
+    }
     let Some(gui) = movie.gui.as_mut() else {
         movie.portraits_bound.clear();
         return;
@@ -355,8 +384,29 @@ pub(in crate::ui) fn quickbar_key(
     if world.resource::<SharedTree>().lock().front_end != 2 {
         return;
     }
+    let console_active = world.resource::<SharedTree>().lock().controller.console_ui_active();
     let mut movies = std::mem::take(&mut *world.non_send_mut::<Movies>());
-    if let Some(gui) = updates::callback_target(&mut movies, "quickbar") {
+    if console_active
+        && let crate::input::KeyMessage::ActivateQuickslot(n) = key
+        && let Some(gui) = updates::callback_target(&mut movies, "battlemenu")
+    {
+        super::tree_refresh::selection_changed(world);
+        super::tree_refresh::pressed_slot(world, n);
+        // `BattleMenu.ActivateQuickslot` takes the 1-based button index `1..=3` (X/Y/B) and uses its own
+        // `BattleMenu.m_Page` (`0` = slots 1..3, `1` = slots 4..6) to press the right Battle Menu slot.
+        let want_page = if n > 3 { 1.0 } else { 0.0 };
+        let button_slot = if n > 3 { ((n - 1) % 3) + 1 } else { n };
+        let _lending = Lending::new(&lend, world, &mut spare);
+        if gui.get_variable("BattleMenu.m_Page") != ExternalValue::Number(want_page) {
+            let page_arg = if n > 3 { 2.0 } else { 1.0 };
+            gui.invoke("BattleMenu", "TogglePage", &[ExternalValue::Number(page_arg)]);
+        }
+        gui.invoke(
+            "BattleMenu",
+            "ActivateQuickslot",
+            &[ExternalValue::Number(f64::from(button_slot))],
+        );
+    } else if let Some(gui) = updates::callback_target(&mut movies, "quickbar") {
         use crate::input::KeyMessage;
         super::tree_refresh::selection_changed(world);
         let (method, argument) = match key {
@@ -591,15 +641,24 @@ fn drive_movies(
     let delta = world.resource::<Time<Real>>().delta_secs();
     // After a long frame the interface's animation runs slower than real time rather than jumping.
     let dt = delta.min(GUI_FRAME_STEP_LIMIT);
+    let gamepad_mode = world
+        .get_resource::<crate::input::controller::ControllerState>()
+        .is_some_and(crate::input::controller::ControllerState::is_gamepad);
     // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
     // rectangle (`MouseToViewport` 0x00510850); outside it, or with the pointer out of the window, there is none.
+    // In Gamepad mode the OS cursor is hidden, so ignore the stationary window cursor (keeping explicit test cursors)
+    // to prevent stray Flash rollover highlights (e.g. double highlight bars on the Start Menu).
     let raw_pointer = world
         .resource::<GuiInput>()
         .cursor
         .or_else(|| {
-            window
-                .physical_cursor_position()
-                .map(|c| (f64::from(c.x), f64::from(c.y)))
+            (!gamepad_mode)
+                .then(|| {
+                    window
+                        .physical_cursor_position()
+                        .map(|c| (f64::from(c.x), f64::from(c.y)))
+                })
+                .flatten()
         })
         .map(|pos| render_res.map_or(pos, |res| res.window_to_render_pos(window, pos)));
     let viewport = Viewport {
@@ -644,6 +703,15 @@ fn drive_movies(
     let lend = world.non_send::<Lend>().clone();
     let sounds = world.resource::<crate::audio::gamesound::InterfaceSounds>().clone();
     let scaleform = world.get_resource::<paragon_plugin::gui::ModScaleform>().cloned();
+    let gamepad_bridge = world
+        .get_resource::<crate::input::controller::GamepadGuiBridge>()
+        .cloned();
+    let install_index = world.resource::<Install>().0.clone();
+    let (gamepad_events, pending_radial_invoke) = world
+        .get_resource_mut::<crate::input::controller::ControllerState>()
+        .map_or((Vec::new(), None), |mut c| {
+            (c.movie_events.clone(), c.pending_radial_invoke.take())
+        });
     // Flush mod sound requests into Paragon's real interface sound system.
     if let Some(sf) = &scaleform {
         for req in sf.drain_sounds() {
@@ -775,7 +843,123 @@ fn drive_movies(
         keep.touched.resize(movie_count, false);
         keep.stepped_frame.clear();
         keep.stepped_frame.resize(movie_count, false);
+        let (use_console_ui, container_open, desired_platform, top_screen, popup_open, examine_open) = {
+            let t = tree.lock();
+            (
+                t.controller.console_ui_active(),
+                t.container.is_some(),
+                t.controller.platform_name(),
+                t.top(),
+                t.popup,
+                t.controller.examine.open
+                    || !t.controller.examine.text.is_empty()
+                    || t.written
+                        .get("GUIPopupLayer.ExamineText")
+                        .is_some_and(|s| !s.is_empty()),
+            )
+        };
+        let overlay_generation = install_index.overlay_generation();
         for (i, movie) in movies.list.iter_mut().enumerate() {
+            // Hot-swap between PC and console `.gfx` (or `gp_inventory` <-> `gp_container`), and reload in-game
+            // HUD/UI movies when `Scaleform.Platform` changes (`"PC"` <-> `"XBOX"` <-> `"PS3"`) so BioWare's
+            // built-in `SceneManager.SetSafeZone` (`1.0` on PC vs `0.9` on console) and button glyphs update cleanly.
+            // Persistent HUD/overlay movies (`minimap`, `portraits`, `notifications`, `floatylayer`, `popuplayer`)
+            // keep their alternate-mode player warm in `movie.dormant` so PC <-> controller switches happen without
+            // tearing down and rebuilding 5 Ruffle players on every toggle.
+            // Skip full-screen movies currently buried underneath another pushed screen or modal popup (e.g.
+            // `MainMenu` hidden behind `Options`/`SaveLoad`, or `Options` behind a confirmation box), so reloading
+            // cannot recreate hidden contents on top of the active screen; they reload cleanly once on top again.
+            if movie.mod_movie.is_none() && movie.gui.is_some() && !movie.loaded_stem.is_empty() {
+                let logical_stem = movie
+                    .name
+                    .strip_suffix(".gfx")
+                    .or_else(|| movie.name.strip_suffix(".swf"))
+                    .unwrap_or(&movie.name);
+                let movie_screen = paragon_core::gui::full_screen::Screen::of_movie(logical_stem);
+                let buried_under_pushed = movie_screen != paragon_core::gui::full_screen::Screen::None
+                    && (popup_open
+                        || (top_screen != paragon_core::gui::full_screen::Screen::None
+                            && top_screen.movie() != logical_stem));
+                let popup_busy = logical_stem == "popuplayer" && (popup_open || examine_open);
+                let desired_stem = paragon_core::gui::controller::resolve_movie_stem(
+                    logical_stem,
+                    use_console_ui,
+                    container_open,
+                    |candidate| {
+                        install_index.has(&format!("{candidate}.swf")) || install_index.has(&format!("{candidate}.gfx"))
+                    },
+                )
+                .to_owned();
+                let platform_sensitive = paragon_core::gui::controller::movie_uses_console_platform(logical_stem);
+                if !buried_under_pushed
+                    && !popup_busy
+                    && (movie.loaded_stem != desired_stem
+                        || (platform_sensitive && movie.loaded_platform != desired_platform))
+                {
+                    if retains_dormant_variant(&movie.name) {
+                        let had_listener = gamepad_bridge.as_ref().is_some_and(|gb| gb.has_listener(&movie.name));
+                        let woken = movie.swap_dormant_variant(
+                            &desired_stem,
+                            desired_platform,
+                            platform_sensitive,
+                            overlay_generation,
+                            had_listener,
+                            &shared,
+                            i,
+                        );
+                        keep.pointer.forget(i);
+                        if let Some(gb) = &gamepad_bridge {
+                            gb.forget_movie(&movie.name);
+                            if woken == Some(true) {
+                                gb.enable_events(&movie.name);
+                            }
+                        }
+                        if woken.is_some() {
+                            keep.touched[i] = true;
+                            if let Some(gui) = movie.gui.as_mut() {
+                                let want_focused = !window_unfocused || remote_focus;
+                                if gui.focused() != want_focused {
+                                    gui.set_focus(want_focused);
+                                }
+                                if movie.name == "floatylayer" {
+                                    sync_floaty_stage(gui, &tree);
+                                }
+                            }
+                            if movie.name == "minimap" {
+                                keep.map_batch.0 = 0;
+                            }
+                        } else if movie.name == "floatylayer" {
+                            let mode = if use_console_ui {
+                                paragon_core::gui::controller::UiMode::Console
+                            } else {
+                                paragon_core::gui::controller::UiMode::Pc
+                            };
+                            tree.lock().floaty_variant_reset(mode);
+                        }
+                    } else {
+                        let prior_invokes = tree.lock().invokes.len();
+                        movie.close_and_remove(at, &tree, &shared, i);
+                        // Hot-swapping an active pushed screen (e.g. `SaveLoad`/`Options` over `MainMenu`/`StartMenu`)
+                        // is not closing the scene: discard `ShowContents` invokes queued by `FinishSceneFromGame` so
+                        // buried parent menus do not reappear behind the swapped screen or re-register gamepad input.
+                        if movie_screen != paragon_core::gui::full_screen::Screen::None {
+                            let mut t = tree.lock();
+                            let mut idx = prior_invokes;
+                            while idx < t.invokes.len() {
+                                if t.invokes[idx].method == "ShowContents" {
+                                    t.invokes.remove(idx);
+                                } else {
+                                    idx += 1;
+                                }
+                            }
+                        }
+                        keep.pointer.forget(i);
+                        if let Some(gb) = &gamepad_bridge {
+                            gb.forget_movie(&movie.name);
+                        }
+                    }
+                }
+            }
             let was_hid = movie.hid;
             let mod_visible = mod_movie_open(movie);
             match movie.scene(
@@ -806,6 +990,9 @@ fn drive_movies(
                 Scene::Removed => {
                     // RemoveUnshownMovies (0x00515320) lets the destroyed movie go.
                     keep.pointer.forget(i);
+                    if let Some(gb) = &gamepad_bridge {
+                        gb.forget_movie(&movie.name);
+                    }
                     continue;
                 }
             }
@@ -816,6 +1003,10 @@ fn drive_movies(
             }
             let created = asked == MovieView::Made;
             if created {
+                keep.pointer.forget(i);
+                if let Some(gb) = &gamepad_bridge {
+                    gb.forget_movie(&movie.name);
+                }
                 let Some(device) = shared.0.device.lock().unwrap().clone() else {
                     break 'step false;
                 };
@@ -825,6 +1016,7 @@ fn drive_movies(
                     shared: &shared,
                     sounds: &sounds,
                     scaleform: scaleform.as_ref(),
+                    gamepad: gamepad_bridge.as_ref(),
                     view,
                     scale_factor: ui_scale_factor,
                     smooth_bitmaps,
@@ -974,8 +1166,8 @@ fn drive_movies(
             // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the
             // loading movies are stepped and given their tokens.
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
-            if runs && !movie.started && !gui.is_ready() && paragon_core::gui::screens::is_hud_movie(&movie.name) {
-                gui.preload_hud();
+            if runs && !movie.started && !gui.is_ready() {
+                gui.preload_imports();
             } else if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
                 let scale = *movie.time_scale.lock().unwrap();
@@ -1067,8 +1259,55 @@ fn drive_movies(
                         paragon_core::gui::scenes::SCENE_SHOW_SOUND,
                     );
                 }
+                if movie.loaded_stem.starts_with("gp_")
+                    || paragon_core::gui::controller::is_console_hud_movie(&movie.loaded_stem)
+                {
+                    // Bypass any Ferelden-On-The-Couch `ExternalCommands.GPOwns` detour so console movies talk
+                    // straight to Paragon's native `GetValue` / `TokenManager` pipeline; a no-op on untouched movies.
+                    gui.set_variable("ExternalCommands.GPOwns", ExternalValue::Undefined);
+                }
+                if movie.loaded_stem.eq_ignore_ascii_case("gp_abilities") {
+                    // Use BioWare's synchronous `LoadAbilityContainers` instead of the Xbox 360 incremental loader
+                    // (`Abilities.INCREMENTAL = 1`), which creates only 1 talent/spell row every 4 frames (~1+ s pop-in).
+                    gui.set_variable("Abilities.INCREMENTAL", ExternalValue::Number(0.0));
+                }
+                if movie.loaded_stem.eq_ignore_ascii_case("gp_inventory") {
+                    // Skip Ferelden-On-The-Couch's `GPCatRetry_mc` 12-frame category re-filter; a no-op on vanilla movies.
+                    gui.set_variable("_root.GPCatDone", ExternalValue::Bool(true));
+                }
                 gui.start_scene_from_game();
+                if movie.loaded_stem.eq_ignore_ascii_case("gp_chargen")
+                    && gui.get_variable("CharGen.bShowPreChargenChoices") == ExternalValue::Bool(true)
+                    && matches!(
+                        gui.get_variable("SceneManager.sm_sCurrentSceneName"),
+                        ExternalValue::String(ref scene) if scene == "RaceGender"
+                    )
+                {
+                    // Restore vanilla's Create/Import choice scene (`CharacterGeneration`) when a patched
+                    // `gp_chargen.gfx` skips straight to `RaceGender`; a no-op on untouched vanilla movies.
+                    gui.invoke(
+                        "SceneManager",
+                        "PlayScene",
+                        &[ExternalValue::String("CharacterGeneration".into())],
+                    );
+                }
                 update_movie_layouts(&movie.name, gui, &tree);
+                if movie.name == "radialquickbar" {
+                    let (radial_open, radial_toggle) = {
+                        let t = tree.lock();
+                        (
+                            t.controller.radial_open,
+                            t.options.number("GameOptions.RadialToggle") != 0.0,
+                        )
+                    };
+                    if radial_open {
+                        gui.set_variable(
+                            "_root.RadialQuickbar_mc.m_bIsToggle",
+                            ExternalValue::Bool(radial_toggle),
+                        );
+                        gui.invoke("RadialQuickbarScene", "SafeShowRadialQuickbar", &[]);
+                    }
+                }
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {
                     for (idx, child) in sf.child_loads_for(&movie.name).into_iter().enumerate() {
@@ -1110,9 +1349,14 @@ fn drive_movies(
                 continue;
             }
             // Enforce host-owned visibility overrides live (read-only when already hidden; self-heals if Flash
-            // places or recreates the clip on a later frame).
-            if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
+            // places or recreates the clip on a later frame). Only applies to PC movie instance names.
+            if movie.loaded_stem == movie.name
+                && let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
+            {
                 gui.enforce_variable(path, ExternalValue::Bool(false));
+            }
+            if movie.loaded_stem.eq_ignore_ascii_case("gp_chargen") {
+                restore_chargen_backdrop(gui, movie.own);
             }
         }
 
@@ -1127,6 +1371,19 @@ fn drive_movies(
             &mut keep.pointer,
             at,
             &mut keep.touched,
+        );
+        let radial_toggle = tree.lock().options.number("GameOptions.RadialToggle") != 0.0;
+        deliver_gamepad_input(
+            movies,
+            &keep.open,
+            &keep.just_started,
+            &mut keep.touched,
+            &mut keep.front_end_nav,
+            gamepad_bridge.as_ref(),
+            gamepad_mode,
+            &gamepad_events,
+            pending_radial_invoke,
+            radial_toggle,
         );
 
         // Phase 3: deliver token updates (`DeliverAllTokens`), host batches, external drag, and draw visible movies.
@@ -1168,6 +1425,7 @@ fn drive_movies(
                 };
                 updates::deliver(
                     &movie.name,
+                    &movie.loaded_stem,
                     movie.started,
                     gui,
                     &tree,
@@ -1216,6 +1474,635 @@ fn drive_movies(
     sync_movie_textures(world, movies, &shared, view, loading_task, loading_cover);
     if stepped {
         updates::publish(world, movies, keep);
+    }
+}
+
+/// Delivers radial quickbar show/hide invokes and native Scaleform `_global.Gamepad` button events to the frontmost
+/// open movie that registered via `EnableGamepadEvents` (cascading `ForwardGamepadInput` to lower listening movies,
+/// and invoking `RadialQuickbarScene.DoAction` when `radialquickbar` forwards `BOTTOM_ACTION`).
+/// When in gamepad mode over vanilla PC front-end screens that do not register `_global.Gamepad` (`startmenu2`,
+/// `newgame`), drives their native button clips (`StartMenu.ms_StartMenuButtons.*`, `GameButton*_mc`) directly so
+/// controller navigation works on unmodded front-end movies.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "coordinates movies, focus nav, bridge, and frame gamepad state"
+)]
+fn deliver_gamepad_input(
+    movies: &mut Movies,
+    open: &[bool],
+    just_started: &[bool],
+    touched: &mut [bool],
+    front_end_nav: &mut FrontEndGamepadNav,
+    gamepad_bridge: Option<&crate::input::controller::GamepadGuiBridge>,
+    gamepad_mode: bool,
+    events: &[paragon_core::gui::controller::GamepadMovieEvent],
+    pending_radial_invoke: Option<bool>,
+    radial_toggle: bool,
+) {
+    use paragon_core::gui::controller::{button_id, event_type};
+
+    if let Some(show) = pending_radial_invoke
+        && let Some((idx, movie)) = movies
+            .list
+            .iter_mut()
+            .enumerate()
+            .find(|(i, m)| m.name == "radialquickbar" && m.started && (!show || open.get(*i) == Some(&true)))
+        && !(show && just_started.get(idx) == Some(&true))
+        && let Some(gui) = movie.gui.as_mut().filter(|g| g.is_ready())
+    {
+        gui.set_variable(
+            "_root.RadialQuickbar_mc.m_bIsToggle",
+            ExternalValue::Bool(radial_toggle),
+        );
+        let method = if show {
+            "SafeShowRadialQuickbar"
+        } else {
+            "SafeHideRadialQuickbar"
+        };
+        gui.invoke("RadialQuickbarScene", method, &[]);
+        touched[idx] = true;
+    }
+
+    let start_menu_open = movies
+        .list
+        .iter()
+        .enumerate()
+        .any(|(i, m)| open.get(i) == Some(&true) && m.name == "startmenu2");
+    if !start_menu_open {
+        front_end_nav.remembered_start_menu_clip.clear();
+        front_end_nav.module_list_clip.clear();
+        front_end_nav.remembered_module_list_clip.clear();
+    }
+    let new_game_open = movies
+        .list
+        .iter()
+        .enumerate()
+        .any(|(i, m)| open.get(i) == Some(&true) && m.name == "newgame");
+    if !new_game_open {
+        front_end_nav.remembered_new_game_clip.clear();
+    }
+
+    if !gamepad_mode {
+        clear_front_end_focus(movies, open, touched, front_end_nav);
+        sync_front_end_mouse_hover(movies, open, front_end_nav);
+        return;
+    }
+    if gamepad_bridge.is_some_and(crate::input::controller::GamepadGuiBridge::take_locked) {
+        return;
+    }
+
+    // Collect open, started, ready movies that registered `EnableGamepadEvents`, ordered front to back.
+    let listeners: Vec<usize> = (0..movies.list.len())
+        .rev()
+        .filter(|&i| {
+            open.get(i) == Some(&true)
+                && movies.list[i].started
+                && movies.list[i].gui.as_ref().is_some_and(Gui::is_ready)
+                && gamepad_bridge.is_some_and(|gb| gb.has_listener(&movies.list[i].name))
+        })
+        .collect();
+
+    if !listeners.is_empty() {
+        clear_front_end_focus(movies, open, touched, front_end_nav);
+        if events.is_empty() {
+            return;
+        }
+        for &ev in events {
+            for &target in &listeners {
+                let is_radial = movies.list[target].name == "radialquickbar";
+                let Some(gui) = movies.list[target].gui.as_mut() else {
+                    continue;
+                };
+                if let Some(gb) = gamepad_bridge {
+                    let _ = gb.take_forward();
+                }
+                gui.invoke(
+                    "Gamepad",
+                    "ReportGamepadEvent",
+                    &[
+                        ExternalValue::Number(f64::from(ev.button)),
+                        ExternalValue::Number(f64::from(ev.event_type)),
+                    ],
+                );
+                touched[target] = true;
+                let forwarded = gamepad_bridge.is_some_and(crate::input::controller::GamepadGuiBridge::take_forward);
+                if !forwarded {
+                    break;
+                }
+                // Vanilla `RadialQuickbar.onButton` intentionally forwards `BottomAction` (A / Cross) back to the
+                // engine so the host triggers `RadialQuickbarScene.DoAction()` instead of cascading to lower movies.
+                if is_radial && ev.button == button_id::BOTTOM_ACTION && ev.event_type == event_type::PRESSED {
+                    gui.invoke("RadialQuickbarScene", "DoAction", &[]);
+                    touched[target] = true;
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    // Native host-driven navigation for vanilla PC front-end movies (`startmenu2`, `newgame`, `credits`)
+    // that ship without `_global.Gamepad` listeners.
+    let front_end_target = (0..movies.list.len()).rev().find(|&i| {
+        open.get(i) == Some(&true)
+            && movies.list[i].started
+            && matches!(movies.list[i].name.as_str(), "startmenu2" | "newgame" | "credits")
+            && movies.list[i].gui.as_ref().is_some_and(Gui::is_ready)
+    });
+    let Some(target) = front_end_target else {
+        clear_front_end_focus(movies, open, touched, front_end_nav);
+        return;
+    };
+    drive_front_end_gamepad(movies, open, touched, target, front_end_nav, events);
+}
+
+fn clear_front_end_focus(movies: &mut Movies, open: &[bool], touched: &mut [bool], nav: &mut FrontEndGamepadNav) {
+    if nav.focused_clip.is_empty() && nav.module_list_clip.is_empty() {
+        nav.movie.clear();
+        return;
+    }
+    if let Some((idx, movie)) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(i, m)| open.get(*i) == Some(&true) && m.name == nav.movie)
+        && let Some(gui) = movie.gui.as_mut().filter(|g| g.is_ready())
+    {
+        if !nav.focused_clip.is_empty() {
+            gui.invoke(&nav.focused_clip, "onRollOutHitArea", &[]);
+            touched[idx] = true;
+        }
+        if !nav.module_list_clip.is_empty() {
+            gui.invoke(&nav.module_list_clip, "onRollOutHitArea", &[]);
+            touched[idx] = true;
+        }
+    }
+    nav.movie.clear();
+    nav.focused_clip.clear();
+    nav.module_list_clip.clear();
+}
+
+fn clip_focusable(gui: &mut Gui, clip: &str) -> bool {
+    if gui.get_variable(&format!("{clip}._visible")) != ExternalValue::Bool(true) {
+        return false;
+    }
+    if gui.get_variable(&format!("{clip}.enabled")) == ExternalValue::Bool(false) {
+        return false;
+    }
+    if gui.get_variable(&format!("{clip}.m_bPushButtonEnabled")) == ExternalValue::Bool(false) {
+        return false;
+    }
+    true
+}
+
+/// Returns whether a BioWare `Behaviour.RollOver` button clip is currently hovered.
+///
+/// `DataType.MovieControllerBase.PlayForward()` sets `m_bBackwards = false` and immediately advances
+/// `RollOver_mc._currentframe` past frame 1 (keeping `m_nTargetFrame = -1`), whereas unhovered buttons sit at frame 1
+/// (`GotoAndStop(1)` or uninitialized) and rolled-out buttons set `m_bBackwards = true` via `PlayBackward()`.
+fn clip_is_rolled_over(gui: &mut Gui, clip: &str) -> bool {
+    if gui.get_variable(&format!("{clip}.m_RollOverMovie.m_bBackwards")) != ExternalValue::Bool(false) {
+        return false;
+    }
+    matches!(
+        gui.get_variable(&format!("{clip}.RollOver_mc._currentframe")),
+        ExternalValue::Number(frame) if frame > 1.0
+    )
+}
+
+const START_MENU_BUTTONS: [&str; 10] = [
+    "ResumeButton",
+    "NewGameButton",
+    "LoadGameButton",
+    "DownloadableContentButton",
+    "ModuleButton",
+    "ScreenshotsButton",
+    "OptionsButton",
+    "PluginSettingsButton",
+    "CreditsButton",
+    "QuitButton",
+];
+const NEW_GAME_BUTTON_NAMES: [&str; 2] = ["GameButton0_mc", "GameButton1_mc"];
+
+fn start_menu_buttons(gui: &mut Gui) -> Vec<String> {
+    let mut button_rows: Vec<(String, f64, usize)> = START_MENU_BUTTONS
+        .iter()
+        .enumerate()
+        .filter_map(|(order, b)| {
+            let clip = format!("StartMenu.ms_StartMenuButtons.{b}");
+            if !clip_focusable(gui, &clip) {
+                return None;
+            }
+            let y = match gui.get_variable(&format!("{clip}._y")) {
+                ExternalValue::Number(v) => v,
+                _ => order as f64 * 100.0,
+            };
+            Some((clip, y, order))
+        })
+        .collect();
+    // Sort by live visual `_y` position so D-pad Up/Down strictly follows on-screen top-to-bottom order
+    // (e.g. Load Game -> Other Campaigns -> Downloadable Content regardless of button declaration order).
+    button_rows.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
+    button_rows.into_iter().map(|(clip, _, _)| clip).collect()
+}
+
+fn module_list_items(gui: &mut Gui) -> (Option<String>, Vec<String>) {
+    let list_clip = gui.find_clip_path("Scrollable_mc");
+    let mut rows: Vec<(String, f64)> = list_clip
+        .as_deref()
+        .map_or_default(|p| gui.child_clip_paths(p))
+        .into_iter()
+        .filter_map(|clip| {
+            let ExternalValue::Number(order) = gui.get_variable(&format!("{clip}.ListItemIndex")) else {
+                return None;
+            };
+            if !clip_focusable(gui, &clip) {
+                return None;
+            }
+            Some((clip, order))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    (list_clip, rows.into_iter().map(|(c, _)| c).collect())
+}
+
+fn new_game_buttons(gui: &mut Gui) -> Vec<String> {
+    NEW_GAME_BUTTON_NAMES
+        .iter()
+        .filter_map(|name| {
+            let clip = gui.find_clip_path(name)?;
+            clip_focusable(gui, &clip).then_some(clip)
+        })
+        .collect()
+}
+
+/// Tracks the currently mouse-hovered (or selected) item on shared front-end menus (`startmenu2`, `newgame`) while in
+/// mouse mode so switching back to controller starts seamlessly from that item rather than an older controller slot.
+fn sync_front_end_mouse_hover(movies: &mut Movies, open: &[bool], nav: &mut FrontEndGamepadNav) {
+    let target = (0..movies.list.len()).rev().find(|&i| {
+        open.get(i) == Some(&true)
+            && movies.list[i].started
+            && matches!(movies.list[i].name.as_str(), "startmenu2" | "newgame")
+            && movies.list[i].gui.as_ref().is_some_and(Gui::is_ready)
+    });
+    let Some(target) = target else { return };
+    let movie_name = movies.list[target].name.clone();
+    let Some(gui) = movies.list[target].gui.as_mut() else {
+        return;
+    };
+    match movie_name.as_str() {
+        "startmenu2" => {
+            if gui.get_variable("StartMenu.ms_StartMenuButtons._visible") == ExternalValue::Bool(true) {
+                nav.remembered_module_list_clip.clear();
+                let buttons = start_menu_buttons(gui);
+                if let Some(hovered) = buttons.into_iter().find(|clip| clip_is_rolled_over(gui, clip)) {
+                    nav.remembered_start_menu_clip = hovered;
+                }
+            } else if matches!(
+                gui.get_variable("SceneManager.sm_sCurrentSceneName"),
+                ExternalValue::String(ref scene) if scene == "ModuleList"
+            ) {
+                let is_credits = gui.get_variable("StartMenu.ms_CreditsList") == ExternalValue::Bool(true);
+                let (_, items) = module_list_items(gui);
+                let hovered = items.iter().find(|clip| clip_is_rolled_over(gui, clip)).or_else(|| {
+                    (!is_credits)
+                        .then(|| {
+                            items
+                                .iter()
+                                .find(|clip| gui.invoke(clip, "IsSelected", &[]) == ExternalValue::Bool(true))
+                        })
+                        .flatten()
+                });
+                if let Some(clip) = hovered {
+                    nav.remembered_module_list_clip = clip.clone();
+                }
+            } else {
+                nav.remembered_module_list_clip.clear();
+            }
+        }
+        "newgame" => {
+            let buttons = new_game_buttons(gui);
+            if let Some(hovered) = buttons.into_iter().find(|clip| clip_is_rolled_over(gui, clip)) {
+                nav.remembered_new_game_clip = hovered;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Ensures `item_clip` is scrolled inside the visible viewport of a `Behaviour.Scrollable` list (`list_clip`).
+fn scroll_list_clip_into_view(gui: &mut Gui, list_clip: &str, item_clip: &str) {
+    let ExternalValue::Number(item_y) = gui.get_variable(&format!("{item_clip}._y")) else {
+        return;
+    };
+    let item_h = match gui.get_variable(&format!("{item_clip}._height")) {
+        ExternalValue::Number(h) if h > 0.0 => h,
+        _ => 36.0,
+    };
+    let ExternalValue::Number(view_h) = gui.get_variable(&format!("{list_clip}.m_mcViewport._height")) else {
+        return;
+    };
+    let ExternalValue::Number(scroll_y) = gui.invoke(&format!("{list_clip}.YPosition"), "GetValue", &[]) else {
+        return;
+    };
+    let target_y = if item_y < scroll_y {
+        Some(item_y.max(0.0))
+    } else if item_y + item_h > scroll_y + view_h {
+        Some((item_y + item_h - view_h).max(0.0))
+    } else {
+        None
+    };
+    if let Some(y) = target_y {
+        gui.invoke(
+            &format!("{list_clip}.YPosition"),
+            "SetIntValue",
+            &[ExternalValue::Number(y.round())],
+        );
+    }
+}
+
+fn drive_front_end_gamepad(
+    movies: &mut Movies,
+    open: &[bool],
+    touched: &mut [bool],
+    target: usize,
+    nav: &mut FrontEndGamepadNav,
+    events: &[paragon_core::gui::controller::GamepadMovieEvent],
+) {
+    use paragon_core::gui::controller::{button_id, event_type};
+
+    let movie_name = movies.list[target].name.clone();
+    if nav.movie != movie_name {
+        clear_front_end_focus(movies, open, touched, nav);
+        nav.movie = movie_name.clone();
+    }
+    let Some(gui) = movies.list[target].gui.as_mut() else {
+        return;
+    };
+
+    match movie_name.as_str() {
+        "startmenu2" => {
+            let main_visible = gui.get_variable("StartMenu.ms_StartMenuButtons._visible") == ExternalValue::Bool(true);
+            if main_visible {
+                nav.module_list_clip.clear();
+                nav.remembered_module_list_clip.clear();
+                let buttons = start_menu_buttons(gui);
+                if buttons.is_empty() {
+                    return;
+                }
+                let mut current = buttons.iter().position(|c| c == &nav.focused_clip);
+                if current.is_none() {
+                    let restore = buttons
+                        .iter()
+                        .position(|c| c == &nav.remembered_start_menu_clip)
+                        .unwrap_or(0);
+                    for (i, clip) in buttons.iter().enumerate() {
+                        if i != restore {
+                            gui.invoke(clip, "onRollOutHitArea", &[]);
+                        }
+                    }
+                    nav.focused_clip = buttons[restore].clone();
+                    nav.remembered_start_menu_clip = nav.focused_clip.clone();
+                    gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                    touched[target] = true;
+                    current = Some(restore);
+                }
+                let mut idx = current.unwrap_or(0);
+                for &ev in events {
+                    let pressed_or_repeat = ev.event_type != event_type::RELEASED;
+                    match ev.button {
+                        button_id::DPAD_UP | button_id::LEFT_THUMB_UP if pressed_or_repeat => {
+                            let next = if idx == 0 { buttons.len() - 1 } else { idx - 1 };
+                            if next != idx {
+                                gui.invoke(&buttons[idx], "onRollOutHitArea", &[]);
+                                idx = next;
+                                nav.focused_clip = buttons[idx].clone();
+                                nav.remembered_start_menu_clip = nav.focused_clip.clone();
+                                gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                                touched[target] = true;
+                            }
+                        }
+                        button_id::DPAD_DOWN | button_id::LEFT_THUMB_DOWN if pressed_or_repeat => {
+                            let next = (idx + 1) % buttons.len();
+                            if next != idx {
+                                gui.invoke(&buttons[idx], "onRollOutHitArea", &[]);
+                                idx = next;
+                                nav.focused_clip = buttons[idx].clone();
+                                nav.remembered_start_menu_clip = nav.focused_clip.clone();
+                                gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                                touched[target] = true;
+                            }
+                        }
+                        button_id::BOTTOM_ACTION if ev.event_type == event_type::PRESSED => {
+                            gui.invoke(&buttons[idx], "SimulateButtonPush", &[]);
+                            touched[target] = true;
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                if !nav.focused_clip.is_empty() {
+                    gui.invoke(&nav.focused_clip, "onRollOutHitArea", &[]);
+                    nav.focused_clip.clear();
+                    touched[target] = true;
+                }
+                // Other Campaigns (`ms_CreditsList == false`) and the Credits picker (`ms_CreditsList == true`)
+                // both run inside `startmenu2.gfx`'s `ModuleList` scene.
+                let in_module_list = matches!(
+                    gui.get_variable("SceneManager.sm_sCurrentSceneName"),
+                    ExternalValue::String(ref scene) if scene == "ModuleList"
+                );
+                if !in_module_list {
+                    nav.module_list_clip.clear();
+                    nav.remembered_module_list_clip.clear();
+                    return;
+                }
+                let is_credits = gui.get_variable("StartMenu.ms_CreditsList") == ExternalValue::Bool(true);
+                let (list_clip, items) = module_list_items(gui);
+                let mut current = items.iter().position(|c| c == &nav.module_list_clip);
+                if current.is_none() && !items.is_empty() {
+                    let restore = items
+                        .iter()
+                        .position(|c| c == &nav.remembered_module_list_clip)
+                        .unwrap_or(0);
+                    nav.module_list_clip = items[restore].clone();
+                    nav.remembered_module_list_clip = nav.module_list_clip.clone();
+                    if is_credits {
+                        // In Credits mode, `ModuleButton.OnButtonAction` immediately launches credits on `Select()`,
+                        // so use rollover focus and only activate on A.
+                        for (i, clip) in items.iter().enumerate() {
+                            if i != restore {
+                                gui.invoke(clip, "onRollOutHitArea", &[]);
+                            }
+                        }
+                        gui.invoke(&nav.module_list_clip, "onRollOverHitArea", &[]);
+                    } else {
+                        // In Other Campaigns mode, `Select()` highlights the campaign, sets `StartMenu.SelectedModule`,
+                        // and populates the description panel; A then invokes `StartMenu.Play()`.
+                        gui.invoke(&nav.module_list_clip, "Select", &[]);
+                    }
+                    if let Some(list_path) = list_clip.as_deref() {
+                        scroll_list_clip_into_view(gui, list_path, &nav.module_list_clip);
+                    }
+                    touched[target] = true;
+                    current = Some(restore);
+                }
+                let mut idx = current.unwrap_or(0);
+                for &ev in events {
+                    let pressed_or_repeat = ev.event_type != event_type::RELEASED;
+                    match ev.button {
+                        button_id::DPAD_UP | button_id::LEFT_THUMB_UP if pressed_or_repeat && !items.is_empty() => {
+                            let next = if idx == 0 { items.len() - 1 } else { idx - 1 };
+                            if next != idx {
+                                if is_credits {
+                                    gui.invoke(&items[idx], "onRollOutHitArea", &[]);
+                                }
+                                idx = next;
+                                nav.module_list_clip = items[idx].clone();
+                                nav.remembered_module_list_clip = nav.module_list_clip.clone();
+                                if is_credits {
+                                    gui.invoke(&nav.module_list_clip, "onRollOverHitArea", &[]);
+                                } else {
+                                    gui.invoke(&nav.module_list_clip, "Select", &[]);
+                                }
+                                if let Some(list_path) = list_clip.as_deref() {
+                                    scroll_list_clip_into_view(gui, list_path, &nav.module_list_clip);
+                                }
+                                touched[target] = true;
+                            }
+                        }
+                        button_id::DPAD_DOWN | button_id::LEFT_THUMB_DOWN if pressed_or_repeat && !items.is_empty() => {
+                            let next = (idx + 1) % items.len();
+                            if next != idx {
+                                if is_credits {
+                                    gui.invoke(&items[idx], "onRollOutHitArea", &[]);
+                                }
+                                idx = next;
+                                nav.module_list_clip = items[idx].clone();
+                                nav.remembered_module_list_clip = nav.module_list_clip.clone();
+                                if is_credits {
+                                    gui.invoke(&nav.module_list_clip, "onRollOverHitArea", &[]);
+                                } else {
+                                    gui.invoke(&nav.module_list_clip, "Select", &[]);
+                                }
+                                if let Some(list_path) = list_clip.as_deref() {
+                                    scroll_list_clip_into_view(gui, list_path, &nav.module_list_clip);
+                                }
+                                touched[target] = true;
+                            }
+                        }
+                        button_id::BOTTOM_ACTION if ev.event_type == event_type::PRESSED => {
+                            if is_credits {
+                                if let Some(clip) = items.get(idx) {
+                                    gui.invoke(clip, "SimulateButtonPush", &[]);
+                                    touched[target] = true;
+                                }
+                            } else {
+                                gui.invoke("StartMenu", "Play", &[]);
+                                touched[target] = true;
+                            }
+                        }
+                        button_id::RIGHT_ACTION if ev.event_type == event_type::PRESSED => {
+                            if is_credits && !nav.module_list_clip.is_empty() {
+                                gui.invoke(&nav.module_list_clip, "onRollOutHitArea", &[]);
+                            }
+                            nav.module_list_clip.clear();
+                            nav.remembered_module_list_clip.clear();
+                            gui.invoke("StartMenu", "Back", &[]);
+                            touched[target] = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        "newgame" => {
+            // `GameButton0_mc` (Origins), `GameButton1_mc` (Awakening), and `CloseButton_mc` live inside unnamed
+            // container sprites in `newgame.gfx`; resolve their live paths dynamically.
+            let buttons = new_game_buttons(gui);
+            if buttons.is_empty() {
+                return;
+            }
+            let mut current = buttons.iter().position(|c| c == &nav.focused_clip);
+            if current.is_none() {
+                let restore = buttons
+                    .iter()
+                    .position(|c| c == &nav.remembered_new_game_clip)
+                    .unwrap_or(0);
+                for (i, clip) in buttons.iter().enumerate() {
+                    if i != restore {
+                        gui.invoke(clip, "onRollOutHitArea", &[]);
+                    }
+                }
+                nav.focused_clip = buttons[restore].clone();
+                nav.remembered_new_game_clip = nav.focused_clip.clone();
+                gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                touched[target] = true;
+                current = Some(restore);
+            }
+            let mut idx = current.unwrap_or(0);
+            for &ev in events {
+                let pressed_or_repeat = ev.event_type != event_type::RELEASED;
+                match ev.button {
+                    button_id::DPAD_LEFT
+                    | button_id::LEFT_THUMB_LEFT
+                    | button_id::DPAD_UP
+                    | button_id::LEFT_THUMB_UP
+                        if pressed_or_repeat =>
+                    {
+                        let next = if idx == 0 { buttons.len() - 1 } else { idx - 1 };
+                        if next != idx {
+                            gui.invoke(&buttons[idx], "onRollOutHitArea", &[]);
+                            idx = next;
+                            nav.focused_clip = buttons[idx].clone();
+                            nav.remembered_new_game_clip = nav.focused_clip.clone();
+                            gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                            touched[target] = true;
+                        }
+                    }
+                    button_id::DPAD_RIGHT
+                    | button_id::LEFT_THUMB_RIGHT
+                    | button_id::DPAD_DOWN
+                    | button_id::LEFT_THUMB_DOWN
+                        if pressed_or_repeat =>
+                    {
+                        let next = (idx + 1) % buttons.len();
+                        if next != idx {
+                            gui.invoke(&buttons[idx], "onRollOutHitArea", &[]);
+                            idx = next;
+                            nav.focused_clip = buttons[idx].clone();
+                            nav.remembered_new_game_clip = nav.focused_clip.clone();
+                            gui.invoke(&nav.focused_clip, "onRollOverHitArea", &[]);
+                            touched[target] = true;
+                        }
+                    }
+                    button_id::BOTTOM_ACTION if ev.event_type == event_type::PRESSED => {
+                        gui.invoke(&buttons[idx], "SimulateButtonPush", &[]);
+                        touched[target] = true;
+                    }
+                    button_id::RIGHT_ACTION if ev.event_type == event_type::PRESSED => {
+                        if let Some(close) = gui.find_clip_path("CloseButton_mc") {
+                            gui.invoke(&close, "SimulateButtonPush", &[]);
+                            touched[target] = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "credits" => {
+            for &ev in events {
+                if matches!(
+                    ev.button,
+                    button_id::RIGHT_ACTION | button_id::BOTTOM_ACTION | button_id::START
+                ) && ev.event_type == event_type::PRESSED
+                {
+                    gui.invoke("Credits", "HideGUI", &[]);
+                    touched[target] = true;
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1280,8 +2167,69 @@ fn sync_movie_textures(
     }
 }
 
+/// Restores full-stage coverage on Frame 1's `blackbackground_mc` and suppresses Ferelden-on-the-Couch's
+/// `_root.GPBackdrop_mc` (created at AS2 depth `-16000`, which is above timeline depths `1..265` = `-16383..-16119`
+/// and paints opaque black over the right half of the screen). A no-op on untouched vanilla `gp_chargen.gfx`.
+fn restore_chargen_backdrop(gui: &mut Gui, own: (u32, u32)) {
+    gui.enforce_variable("_root.GPBackdrop_mc._visible", ExternalValue::Bool(false));
+    if !matches!(
+        gui.get_variable("SceneManager.sm_sCurrentSceneName"),
+        ExternalValue::String(ref scene) if scene == "CharacterGeneration"
+    ) {
+        return;
+    }
+    let Some(bg) = gui.find_clip_path("blackbackground_mc") else {
+        return;
+    };
+    if !matches!(
+        gui.get_variable(&format!("{bg}.m_fInitialWidthRatio")),
+        ExternalValue::Undefined
+    ) {
+        return;
+    }
+    gui.enforce_variable(&format!("{bg}._visible"), ExternalValue::Bool(true));
+    if let (ExternalValue::Number(sw), ExternalValue::Number(sh)) =
+        (gui.get_variable("Stage.width"), gui.get_variable("Stage.height"))
+        && sw > 0.0
+        && sh > 0.0
+    {
+        let ox = (f64::from(own.0) - sw) * 0.5;
+        let oy = (f64::from(own.1) - sh) * 0.5;
+        gui.enforce_variable(&format!("{bg}._x"), ExternalValue::Number(ox));
+        gui.enforce_variable(&format!("{bg}._y"), ExternalValue::Number(oy));
+        gui.enforce_variable(&format!("{bg}._width"), ExternalValue::Number(sw));
+        gui.enforce_variable(&format!("{bg}._height"), ExternalValue::Number(sh));
+    }
+}
+
+/// Console TV safe-zone fraction matching BioWare's console `.gfx` `SceneManager.SetSafeZone(0.85)` (7.5% margin).
+const CONSOLE_SAFE_ZONE: f64 = 0.85;
+
+fn sync_floaty_stage(gui: &mut paragon_gui::player::Gui, tree: &SharedTree) {
+    if let (ExternalValue::Number(w), ExternalValue::Number(h)) =
+        (gui.get_variable("Stage.width"), gui.get_variable("Stage.height"))
+        && w > 0.0
+        && h > 0.0
+    {
+        tree.lock().floaty_stage = Some((w as f32, h as f32));
+    }
+}
+
 fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tree: &SharedTree) {
-    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    let use_console_margin = tree.lock().controller.console_ui_active()
+        && !matches!(
+            movie_name,
+            "startmenu2" | "newgame" | "credits" | "floatylayer" | "tooltips"
+        )
+        && !is_loading_cover_movie(movie_name);
+    let safe_zone = if use_console_margin { CONSOLE_SAFE_ZONE } else { 1.0 };
+    gui.update_all_layouts(safe_zone);
+    // Console `gp_floatylayer.gfx` leaves `FloatyLayer.UpdateLayout` empty and never sends
+    // `GUI.UpdateFloatyLayerStageSize`; sync `floaty_stage` directly from `Stage.width`/`Stage.height`
+    // so `world_to_stage` matches `SetFloatyPosition` across resolutions, UI scales, and PC/console swaps.
+    if movie_name == "floatylayer" {
+        sync_floaty_stage(gui, tree);
+    }
     // `portraits.gfx` attaches `Behaviour.AlignedLayout` to `SelectAllToggle_mc` and
     // `HoldPositionToggle_mc` with their authored 4-portrait `VOffset` (397), whereas
     // `Portraits.UpdateVisibleMemberCount` only sets their `_y` directly. Re-run it after
@@ -1493,6 +2441,10 @@ mod tests {
             hid: true,
             last_hit: None,
             mod_movie: None,
+            loaded_stem: String::new(),
+            loaded_platform: "",
+            loaded_overlay_generation: 0,
+            dormant: None,
         });
 
         // 1 button still held (even while another button presses): no release yet -> returns None.
@@ -1640,6 +2592,10 @@ mod tests {
             hid: false,
             last_hit: None,
             mod_movie: None,
+            loaded_stem: String::new(),
+            loaded_platform: "",
+            loaded_overlay_generation: 0,
+            dormant: None,
         };
         let mut movies = Movies::default();
         movies.list.push(movie("bookfront"));
@@ -1735,6 +2691,10 @@ mod tests {
             hid: false,
             last_hit: None,
             mod_movie: None,
+            loaded_stem: String::new(),
+            loaded_platform: "",
+            loaded_overlay_generation: 0,
+            dormant: None,
         };
         let mut targets = PortraitTargets::default();
         targets.textures.insert("portrait_a0".into(), (1, 1, make_tex(64)));
@@ -1933,6 +2893,10 @@ mod tests {
             hid: false,
             last_hit: None,
             mod_movie: None,
+            loaded_stem: String::new(),
+            loaded_platform: "",
+            loaded_overlay_generation: 0,
+            dormant: None,
         });
 
         let sync = |world: &mut World, movies: &Movies, open: &[bool], front: Option<usize>| {
@@ -1971,5 +2935,73 @@ mod tests {
             .invoke("Selection", "setFocus", &[ExternalValue::Null]);
         sync(&mut world, &movies, &[true], Some(0));
         assert!(!world.get::<Window>(win_entity).unwrap().ime_enabled);
+    }
+
+    #[test]
+    fn clip_is_rolled_over_matches_bioware_movie_controller_states() {
+        use paragon_gui::player::{ExternalValue, Gui};
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        let img = paragon_assets::atlas::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 64, 64);
+        let mut gui = Gui::on_device(
+            device,
+            &swf,
+            "rollover_test",
+            (64, 64),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+        gui.tick(0.0);
+        assert!(gui.is_ready());
+
+        // Construct a synthetic button clip matching BioWare's `Behaviour.RollOver` (with `RollOver_mc` as a plain
+        // AS2 object exposing `_currentframe`, since `createEmptyMovieClip` has a read-only 1-frame timeline).
+        gui.invoke(
+            "_root",
+            "createEmptyMovieClip",
+            &[ExternalValue::String("Btn".into()), ExternalValue::Number(1.0)],
+        );
+        gui.invoke(
+            "_root.Btn",
+            "createEmptyMovieClip",
+            &[
+                ExternalValue::String("m_RollOverMovie".into()),
+                ExternalValue::Number(1.0),
+            ],
+        );
+        gui.set_variable(
+            "_root.Btn.RollOver_mc",
+            ExternalValue::Object(std::collections::BTreeMap::from([(
+                "_currentframe".into(),
+                ExternalValue::Number(1.0),
+            )])),
+        );
+
+        // Uninitialized (frame 1, m_bBackwards undefined): not rolled over.
+        assert!(!super::clip_is_rolled_over(&mut gui, "_root.Btn"));
+
+        // `GotoAndStop(1)` state (m_bBackwards = false, _currentframe = 1): not rolled over.
+        gui.set_variable("_root.Btn.m_RollOverMovie.m_bBackwards", ExternalValue::Bool(false));
+        assert!(!super::clip_is_rolled_over(&mut gui, "_root.Btn"));
+
+        // `PlayForward()` state (m_bBackwards = false, m_nTargetFrame = -1, _currentframe > 1): rolled over.
+        gui.set_variable("_root.Btn.m_RollOverMovie.m_nTargetFrame", ExternalValue::Number(-1.0));
+        gui.set_variable("_root.Btn.RollOver_mc._currentframe", ExternalValue::Number(5.0));
+        assert!(super::clip_is_rolled_over(&mut gui, "_root.Btn"));
+
+        // `PlayBackward()` state (m_bBackwards = true, still mid-animation at frame 5): not rolled over.
+        gui.set_variable("_root.Btn.m_RollOverMovie.m_bBackwards", ExternalValue::Bool(true));
+        assert!(!super::clip_is_rolled_over(&mut gui, "_root.Btn"));
     }
 }

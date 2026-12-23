@@ -3,7 +3,7 @@ use ruffle_render::backend::null::NullRenderer;
 
 fn load_real_hud(name: &str) -> Option<Gui> {
     let mut gui = super::tests::installed_movie(name)?;
-    gui.preload_hud();
+    gui.preload_imports();
     assert!(
         gui.is_ready(),
         "{name} should finish its local imports on the opening frame"
@@ -375,7 +375,7 @@ fn army_counter_rebinds_after_recreating_the_buttons() {
     };
     let view = Army::default();
     gui.set_host(Box::new(view.clone()));
-    gui.preload_hud();
+    gui.preload_imports();
     gui.start_scene_from_game();
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     let button = "_root.ArmyGroupShifter_mc.ButtonGroupFader_mc.ArmyButtonGroup_mc.Army0_mc";
@@ -432,4 +432,184 @@ fn army_counter_rebinds_after_recreating_the_buttons() {
         };
         assert_eq!(show(set, count), expected, "action set {set}, count {count}");
     }
+}
+
+/// Verifies `patch::attach_console_pause_indicator` on the real `gp_floatylayer.gfx` (when `PARAGON_GAME` and
+/// `PARAGON_USER_DIR` are set): attaches `_root.PauseIndicator_mc`, sets TLK 371225 (`"Paused"`), plays `"intro"`
+/// on user pause (`Client.Paused=1, Client.UserPaused=1`), stays hidden at frame 1 on system/radial pause
+/// (`Client.Paused=1, Client.UserPaused=0`), and plays `"outro"` when unpaused.
+#[test]
+fn real_gp_floatylayer_pause_indicator_responds_to_user_pause_only() {
+    use crate::gfx;
+    use ruffle_render::backend::null::NullRenderer;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct PauseHost {
+        paused: Rc<Cell<bool>>,
+        user_paused: Rc<Cell<bool>>,
+    }
+    impl Host for PauseHost {
+        fn fscommand(&mut self, command: &str, args: &str) -> Option<Reply> {
+            match command {
+                "GetValue" => {
+                    let val = match args {
+                        "Client.Paused" => u8::from(self.paused.get()).to_string(),
+                        "Client.UserPaused" => u8::from(self.user_paused.get()).to_string(),
+                        _ => String::new(),
+                    };
+                    Some(ExternalValue::String(val).into())
+                }
+                "GetTlkString" if args.split_whitespace().next() == Some("371225") => {
+                    Some(ExternalValue::String("Paused".into()).into())
+                }
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+            match name {
+                "GetValue" => {
+                    let path = match args.first() {
+                        Some(ExternalValue::String(s)) => s.as_str(),
+                        _ => "",
+                    };
+                    let val = match path {
+                        "Client.Paused" => u8::from(self.paused.get()).to_string(),
+                        "Client.UserPaused" => u8::from(self.user_paused.get()).to_string(),
+                        _ => String::new(),
+                    };
+                    ExternalValue::String(val)
+                }
+                "GetTlkString" => ExternalValue::String("Paused".into()),
+                _ => ExternalValue::Undefined,
+            }
+        }
+    }
+
+    let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let docs = std::env::var("PARAGON_USER_DIR").ok();
+    let index = std::sync::Arc::new(
+        paragon_assets::Index::build(
+            std::path::Path::new(&game_dir),
+            docs.as_deref().map(std::path::Path::new),
+            None,
+        )
+        .expect("open install"),
+    );
+    let Ok(raw) = index.read("gp_floatylayer.gfx") else {
+        return;
+    };
+    let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
+    let (swf, _) = gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert gp_floatylayer");
+    let swf = crate::patch::attach_console_pause_indicator(&swf).expect("patch pause indicator");
+    let own = gfx::stage_size(&swf).unwrap_or((1280, 720));
+    let view = (1280, 720);
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = index.read(&file.replace(".swf", ".gfx")).ok()?;
+        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| Arc::from(s))
+    });
+
+    let paused = Rc::new(Cell::new(false));
+    let user_paused = Rc::new(Cell::new(false));
+    let init = [
+        ("_root.Filename".to_owned(), Init::Str("gp_floatylayer".to_owned())),
+        ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
+        ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
+    ];
+    let renderer = NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: view_scale(view),
+    });
+    let mut gui = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "gp_floatylayer.swf",
+        view,
+        files,
+        Some(Box::new(PauseHost {
+            paused: paused.clone(),
+            user_paused: user_paused.clone(),
+        })),
+        &init,
+    )
+    .expect("build gp_floatylayer player");
+    gui.preload_imports();
+    gui.set_variable("ExternalCommands.GPOwns", ExternalValue::Undefined);
+    gui.start_scene_from_game();
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    gui.tick(34.0);
+    gui.process_observer_batches();
+
+    let pump = |gui: &mut Gui, p: bool, up: bool| {
+        paused.set(p);
+        user_paused.set(up);
+        gui.pump_tokens(
+            0.05,
+            || (),
+            |_, path| paragon_core::gui::tree::observer::Walk {
+                text: match path {
+                    "Client.Paused" => Some(u8::from(p).to_string()),
+                    "Client.UserPaused" => Some(u8::from(up).to_string()),
+                    _ => None,
+                },
+                ..Default::default()
+            },
+        );
+        for _ in 0..3 {
+            gui.tick(34.0);
+        }
+    };
+
+    assert_ne!(
+        gui.get_variable("_root.PauseIndicator_mc._target"),
+        ExternalValue::Undefined,
+        "PauseIndicator_mc should be attached on _root"
+    );
+    let text_clip = gui
+        .find_clip_path("Text_mc")
+        .expect("PauseIndicator_mc should contain Text_mc");
+    assert_eq!(
+        gui.get_variable(&format!("{text_clip}.TextField.text")),
+        ExternalValue::String("Paused".into()),
+        "PauseIndicator Text_mc should resolve TLK 371225"
+    );
+
+    // Non-user pause (e.g. radial wheel): stays hidden at frame 1.
+    pump(&mut gui, true, false);
+    assert_eq!(
+        gui.get_variable("_root.PauseIndicator_mc._currentframe"),
+        ExternalValue::Number(1.0),
+        "radial/system pause must keep PauseIndicator hidden at frame 1"
+    );
+
+    // User tactical pause (D-Pad Up): plays intro past frame 1.
+    pump(&mut gui, false, false);
+    pump(&mut gui, true, true);
+    let ExternalValue::Number(intro_frame) = gui.get_variable("_root.PauseIndicator_mc._currentframe") else {
+        panic!("expected numeric _currentframe");
+    };
+    assert!(
+        intro_frame > 1.0,
+        "user pause must play PauseIndicator intro, got frame {intro_frame}"
+    );
+
+    // User unpause: plays outro past the intro stop frame (frame 12+).
+    for _ in 0..15 {
+        gui.tick(34.0);
+    }
+    let ExternalValue::Number(settled_intro) = gui.get_variable("_root.PauseIndicator_mc._currentframe") else {
+        panic!("expected numeric _currentframe");
+    };
+    pump(&mut gui, false, true);
+    let ExternalValue::Number(outro_frame) = gui.get_variable("_root.PauseIndicator_mc._currentframe") else {
+        panic!("expected numeric _currentframe");
+    };
+    assert!(
+        outro_frame > settled_intro,
+        "user unpause must advance PauseIndicator into outro ({settled_intro} -> {outro_frame})"
+    );
 }

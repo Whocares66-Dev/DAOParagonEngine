@@ -98,17 +98,37 @@ fn is_img_url(url: &str) -> bool {
         || url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("imgps://"))
 }
 
+/// Converts straight RGBA8 pixels in-place to premultiplied alpha as required by Ruffle's `BitmapFormat::Rgba`
+/// (whose `bitmap.wgsl` shader expects premultiplied textures and outputs transparent `a == 0` texels directly into a
+/// premultiplied blend target; unpremultiplied `(255, 255, 255, 0)` pixels otherwise render as solid white boxes).
+fn premultiply_rgba(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u16::from(px[3]);
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else if a < 255 {
+            px[0] = ((u16::from(px[0]) * a + 127) / 255) as u8;
+            px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
+            px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
+        }
+    }
+}
+
 fn decode_html_bitmap(bytes: &[u8]) -> Option<ruffle_render::bitmap::Bitmap<'static>> {
     if bytes.starts_with(b"\x89PNG") {
         let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .ok()?
             .to_rgba8();
         let (w, h) = img.dimensions();
+        let mut rgba = img.into_raw();
+        premultiply_rgba(&mut rgba);
         return Some(ruffle_render::bitmap::Bitmap::new(
             w,
             h,
             ruffle_render::bitmap::BitmapFormat::Rgba,
-            img.into_raw(),
+            rgba,
         ));
     }
     if bytes.starts_with(b"FWS")
@@ -126,16 +146,18 @@ fn decode_html_bitmap(bytes: &[u8]) -> Option<ruffle_render::bitmap::Bitmap<'sta
                 let expected = usize::from(b.width) * usize::from(b.height) * 4;
                 if argb.len() == expected {
                     let mut rgba = Vec::with_capacity(expected);
+                    let has_alpha = b.version == 2;
                     for &[a, r, g, bl] in argb.as_chunks::<4>().0 {
-                        let (r, g, bl) = if a == 0 {
-                            (0, 0, 0)
-                        } else if a == 255 {
-                            (r, g, bl)
+                        if has_alpha {
+                            // `DefineBitsLossless2` stores premultiplied ARGB, matching `BitmapFormat::Rgba`.
+                            if a == 0 {
+                                rgba.extend_from_slice(&[0, 0, 0, 0]);
+                            } else {
+                                rgba.extend_from_slice(&[r.min(a), g.min(a), bl.min(a), a]);
+                            }
                         } else {
-                            let un = |c: u8| ((u16::from(c) * 255 + u16::from(a) / 2) / u16::from(a)).min(255) as u8;
-                            (un(r), un(g), un(bl))
-                        };
-                        rgba.extend_from_slice(&[r, g, bl, a]);
+                            rgba.extend_from_slice(&[r, g, bl, 255]);
+                        }
                     }
                     return Some(ruffle_render::bitmap::Bitmap::new(
                         u32::from(b.width),
@@ -250,8 +272,9 @@ impl UiBackend for Ui {
         }
         // Direct decoded RGBA path: avoids PNG encode→decode round-trips and stage-sized SWF wrappers.
         if let Some(loader) = self.shared.html_images.borrow().as_ref()
-            && let Some(img) = loader(url)
+            && let Some(mut img) = loader(url)
         {
+            premultiply_rgba(&mut img.rgba);
             return Some(ruffle_render::bitmap::Bitmap::new(
                 img.width,
                 img.height,

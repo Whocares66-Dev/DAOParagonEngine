@@ -2241,6 +2241,40 @@ fn quickbar_errors_and_pending_match_tags_case_insensitively_and_empty_tag_first
     assert!(!bar.pending(POTION, "other_potion"));
 }
 
+/// Consuming the final item in a stack destroys the item object before the next `refresh_queued_abilities` pass;
+/// `pending` must still clear instead of sticking on the depleted consumable forever.
+#[test]
+fn refresh_queued_abilities_clears_pending_when_consumed_item_is_destroyed() {
+    let mut r = Rig::new();
+    let balm = r.pack_item(POTION, "gen_im_qck_warmth_greater", "gen_im_qck_warmth_greater");
+    r.hold_instance("gen_im_qck_warmth_greater", balm);
+    let pass = |w: &mut World| {
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = &ROWS;
+        update_quickbars(&mut f.game);
+    };
+    r.w.orders_mut(r.hero).unwrap().current = Some(CommandData {
+        kind: USE_ABILITY,
+        ints: vec![POTION],
+        objects: vec![r.hero, balm],
+        ..Default::default()
+    });
+    pass(&mut r.w);
+    assert!(
+        r.w.interface().quickbars[&r.hero].pending(POTION, "gen_im_qck_warmth_greater"),
+        "active balm command should show pending"
+    );
+
+    // Command finishes and destroys the final balm item in the stack.
+    r.w.orders_mut(r.hero).unwrap().current = None;
+    r.w.destroy(balm);
+    pass(&mut r.w);
+    assert!(
+        !r.w.interface().quickbars[&r.hero].pending(POTION, "gen_im_qck_warmth_greater"),
+        "destroyed final consumable must not leave PendingActivation stuck"
+    );
+}
+
 /// Switching weapon sets via the quickbar (`HandleMessage_SwitchWeaponSetMessage` 0x006AB380) when in combat or with
 /// weapons already drawn immediately queues a silent 0-delay `SHEATHING` draw (or an upper-body `OVERLAY_DRAW` while
 /// moving), clears a combat `WAIT`, and resets the controlled-tactics poke throttle; when out of combat and sheathed

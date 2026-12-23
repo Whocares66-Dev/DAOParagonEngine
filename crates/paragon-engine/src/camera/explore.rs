@@ -43,6 +43,8 @@ pub(super) struct CameraInput<'w, 's> {
     motion: Res<'w, AccumulatedMouseMotion>,
     pointer: crate::input::controls::Pointer<'w, 's>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    controller: Option<Res<'w, crate::input::controller::ControllerState>>,
+    controller_config: Option<Res<'w, crate::input::controller::ControllerConfig>>,
 }
 
 /// The followed creature and what its height is read from.
@@ -428,6 +430,16 @@ pub(super) fn update_camera(
                 pan_down,
                 pan_left,
                 pan_right,
+                analog_yaw: input
+                    .controller
+                    .as_deref()
+                    .zip(input.controller_config.as_deref())
+                    .map_or(0.0, |(c, cfg)| c.camera_yaw(cfg)),
+                analog_pitch: input
+                    .controller
+                    .as_deref()
+                    .zip(input.controller_config.as_deref())
+                    .map_or(0.0, |(c, cfg)| c.camera_pitch(cfg)),
                 cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
                 // The cursor against the client rectangle in logical pixels so `EDGE_PIXELS` works identically on HiDPI
                 // displays (on 2x Retina, the rightmost logical cursor `width - 1` maps to `physical_width - 2`, which
@@ -471,13 +483,28 @@ pub(super) fn update_camera(
                     // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
                     // Skip while a mod owns camera focus so vanilla's tactical `pan` write does not fight
                     // or snap back after the mod's `focus_on` slide.
+                    // In tactical view on controller (LB/RB, where there is no portrait double-click), smoothly pan
+                    // focus over to the newly selected party member without rotating the camera.
                     CameraTarget::Switched { from } => {
                         if mod_focus.is_none() {
-                            game.controller.target_changed(target, Some(from.core()));
+                            if game.controller.is_tactical_view()
+                                && input
+                                    .controller
+                                    .as_deref()
+                                    .is_some_and(crate::input::controller::ControllerState::is_gamepad)
+                            {
+                                game.controller.pan_to_target(target);
+                            } else {
+                                game.controller.target_changed(target, Some(from.core()));
+                            }
                         }
                     }
                     // `SnapToTarget` (0x0076FCE0), the centring messages'.
                     CameraTarget::Snap => game.controller.snap_to_target(target.place),
+                    // Console R3: smooth shortest-arc orbit recenter behind the controlled creature.
+                    CameraTarget::CenterBehind => game.controller.smooth_reset_behind(&mut game.rig, target),
+                    // Controller D-Pad Down: toggle between tactical overhead and over-the-shoulder close view.
+                    CameraTarget::ToggleTactical => game.controller.toggle_tactical(&game.rig, &frame),
                     // Made as they were read, above: they never wait.
                     CameraTarget::ClearPullIn | CameraTarget::Reset => {}
                     // A creature is followed that none was (an area entered, a load): the load-time placing behind it

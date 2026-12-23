@@ -72,8 +72,10 @@ pub enum Value {
     Text(String),
     Integer(i32),
     Float(f32),
+    Bool(bool),
     Register(u8),
     Null,
+    Undefined,
 }
 
 impl Value {
@@ -86,10 +88,12 @@ impl Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
+    Divide = 0x0D,
     Not = 0x12,
     Pop = 0x17,
     GetVariable = 0x1C,
     CallFunction = 0x3D,
+    Return = 0x3E,
     InitArray = 0x42,
     Equals2 = 0x49,
     GetMember = 0x4E,
@@ -159,11 +163,16 @@ pub fn push(values: &[Value]) -> Vec<u8> {
                 body.push(1);
                 body.extend_from_slice(&n.to_le_bytes());
             }
+            Value::Bool(b) => {
+                body.push(5);
+                body.push(u8::from(*b));
+            }
             Value::Register(r) => {
                 body.push(4);
                 body.push(*r);
             }
             Value::Null => body.push(2),
+            Value::Undefined => body.push(3),
         }
     }
     let mut out = Vec::with_capacity(3 + body.len());
@@ -272,6 +281,367 @@ pub fn skip_empty_map_note_image(movie: &[u8]) -> Option<Vec<u8>> {
     guard.extend_from_slice(&[0x66, OP_IF, 2, 0]); // StrictEquals, If with a signed 16-bit offset
     guard.extend_from_slice(&skip.to_le_bytes());
     insert_at(movie, place, &guard)
+}
+
+/// Prevents `radialquickbar.gfx`'s leftover `_root.Background_mc_init` (`Behaviour.ScaleToScreen`) from leaking
+/// down `MovieClip.prototype.GetInitFunction` into `SimpleFloatingTooltip_mc.Background_mc` and
+/// `FloatingTooltip_mc.Background_mc`, which otherwise stretches tooltip backgrounds vertically at resolutions
+/// taller than 720p while leaving `Text_mc` unscaled (pushing label text to the bottom of the box).
+pub fn guard_floating_tooltip_background_init(movie: &[u8]) -> Option<Vec<u8>> {
+    // SharedLibrary.FloatingTooltip.prototype.Background_mc_init = function() {};
+    let code = join(&[
+        push(&[Value::text("SharedLibrary")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("FloatingTooltip")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("prototype")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("Background_mc_init")]),
+        function(&[]),
+        do_op(Op::SetMember),
+    ]);
+    append_do_action(movie, &code)
+}
+
+/// Disables `SharedLibrary.OptimizedList`'s Xbox 360 staggered-list throttle (`StaggerInitialLoad = true` in
+/// `gp_inventory.gfx`), which otherwise spawns one visible row every two Flash frames (~0.6 s of empty list pop-in
+/// and 20 frames of continuous stage re-renders). Installing a read-only `false` accessor on
+/// `SharedLibrary.OptimizedList.prototype` routes straight into BioWare's own `DoFullSync` path without depending on
+/// bytecode offsets.
+pub fn disable_stagger_initial_load(movie: &[u8]) -> Option<Vec<u8>> {
+    // SharedLibrary.OptimizedList.prototype.addProperty("StaggerInitialLoad", function() { return false; }, function() {});
+    let getter = function(&join(&[push(&[Value::Bool(false)]), do_op(Op::Return)]));
+    let setter = function(&[]);
+    let code = join(&[
+        setter,
+        getter,
+        push(&[Value::text("StaggerInitialLoad"), Value::Integer(3)]),
+        push(&[Value::text("SharedLibrary")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("OptimizedList")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("prototype")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("addProperty")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    append_do_action(movie, &code)
+}
+
+/// Guards `GUI.Element.prototype.Initialize` so each clip instance runs it at most once.
+///
+/// BioWare's `SceneManager.EndCurrentScene()` does not clear `SceneManager.sm_ElementsWaitingForInit`. When a movie
+/// jumps off Frame 1 during `StartSceneFromGame()` into a scene that reuses a clip instance name (such as
+/// `gp_saveload.gfx` jumping from Frame 1 `Save` to Frame 40 `Load`, both placing `ScrollingSaveList_mc/Scrollable_mc`
+/// at the same target path), Frame 1's removed clip reference in `sm_ElementsWaitingForInit` re-resolves by path to
+/// Frame 40's new clip, running `Initialize()` twice on the same `OptimizedList` instance. That orphans the first pool
+/// of `SaveFile` children with a selected entry still live, causing `Unselect()` to infinitely ping-pong in
+/// `SelectableItemContainer.SelectionChanged` and abort `DoFullSync` mid-loop whenever the list exceeds one viewport
+/// (`>= 18` saves).
+pub fn guard_element_double_init(movie: &[u8]) -> Option<Vec<u8>> {
+    let if_skip = |bytes: usize| -> Vec<u8> {
+        let delta = i16::try_from(bytes).expect("branch offset fits i16");
+        let [lo, hi] = delta.to_le_bytes();
+        vec![OP_IF, 2, 0, lo, hi]
+    };
+    let proto = join(&[
+        push(&[Value::text("GUI")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("Element")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("prototype")]),
+        do_op(Op::GetMember),
+    ]);
+    let return_early = join(&[push(&[Value::Undefined]), do_op(Op::Return)]);
+    let wrapper_body = join(&[
+        push(&[Value::Register(1), Value::text("__daoInitDone")]),
+        do_op(Op::GetMember),
+        do_op(Op::Not),
+        if_skip(return_early.len()),
+        return_early,
+        push(&[Value::Register(1), Value::text("__daoInitDone"), Value::Bool(true)]),
+        do_op(Op::SetMember),
+        push(&[Value::Integer(0), Value::Register(1), Value::text("__daoOrigInit")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Return),
+    ]);
+    let install = join(&[
+        proto.clone(),
+        push(&[Value::text("__daoOrigInit")]),
+        proto.clone(),
+        push(&[Value::text("Initialize")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        proto.clone(),
+        push(&[Value::text("Initialize")]),
+        function(&wrapper_body),
+        do_op(Op::SetMember),
+    ]);
+    let check_has_init = join(&[
+        proto.clone(),
+        push(&[Value::text("Initialize")]),
+        do_op(Op::GetMember),
+        do_op(Op::Not),
+        if_skip(install.len()),
+        install,
+    ]);
+    let code = join(&[
+        proto,
+        push(&[Value::text("__daoOrigInit")]),
+        do_op(Op::GetMember),
+        if_skip(check_has_init.len()),
+        check_has_init,
+    ]);
+    append_do_action(movie, &code)
+}
+
+/// Attaches the library's exported `PauseIndicator` banner as `_root.PauseIndicator_mc` when `gp_floatylayer.gfx`
+/// starts its scene, wired to `Client.Paused` / `Client.UserPaused` with TLK `371225` (`"Paused"`).
+///
+/// Vanilla Xbox 360 / PS3 had no tactical pause toggle button (only the radial wheel paused gameplay), so
+/// `gp_floatylayer.gfx` keeps the `PauseIndicator` sprite in its library (`intro`/`outro` labels and `Text_mc`)
+/// without placing it on stage. Attaching it inside `FloatyLayer.StartScene` (after `ExternalCommands.GPOwns`
+/// has been neutralized) gives controller tactical pause (D-Pad Up) the native Dragon Age pause banner while
+/// keeping it hidden during non-user pauses such as the radial wheel (`Client.UserPaused == 0`).
+pub fn attach_console_pause_indicator(movie: &[u8]) -> Option<Vec<u8>> {
+    const LOC_PAUSED_TLK: i32 = 371_225;
+    let if_skip = |bytes: usize| -> Vec<u8> {
+        let delta = i16::try_from(bytes).expect("branch offset fits i16");
+        let [lo, hi] = delta.to_le_bytes();
+        vec![OP_IF, 2, 0, lo, hi]
+    };
+    let jump_skip = |bytes: usize| -> Vec<u8> {
+        let delta = i16::try_from(bytes).expect("branch offset fits i16");
+        let [lo, hi] = delta.to_le_bytes();
+        vec![OP_JUMP, 2, 0, lo, hi]
+    };
+    let function_one_param = |param_name: &str, body: &[u8]| -> Vec<u8> {
+        let mut record = Vec::new();
+        append_cstr(&mut record, "");
+        record.extend_from_slice(&1u16.to_le_bytes());
+        record.push(3); // r1 = this, r2 = param
+        record.extend_from_slice(&0x0029u16.to_le_bytes());
+        record.push(2); // param in r2
+        append_cstr(&mut record, param_name);
+        record.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        let mut out = Vec::with_capacity(3 + record.len() + body.len());
+        out.push(OP_DEFINE_FUNCTION2);
+        out.extend_from_slice(&(record.len() as u16).to_le_bytes());
+        out.extend_from_slice(&record);
+        out.extend_from_slice(body);
+        out
+    };
+    let pause_mc = join(&[
+        push(&[Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("PauseIndicator_mc")]),
+        do_op(Op::GetMember),
+    ]);
+
+    // Callback: function(paused) {
+    //   if (!_root.PauseIndicator_mc) return;
+    //   if (ExternalCommands.GetValue("Client.UserPaused") == 1) {
+    //     if (paused == true) _root.PauseIndicator_mc.gotoAndPlay("intro");
+    //     else _root.PauseIndicator_mc.gotoAndPlay("outro");
+    //   } else {
+    //     _root.PauseIndicator_mc.gotoAndStop(1);
+    //   }
+    // }
+    let play_intro = join(&[
+        push(&[Value::text("intro"), Value::Integer(1)]),
+        pause_mc.clone(),
+        push(&[Value::text("gotoAndPlay")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let play_outro = join(&[
+        push(&[Value::text("outro"), Value::Integer(1)]),
+        pause_mc.clone(),
+        push(&[Value::text("gotoAndPlay")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let stop_hidden = join(&[
+        push(&[Value::Integer(1), Value::Integer(1)]),
+        pause_mc.clone(),
+        push(&[Value::text("gotoAndStop")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let intro_then_jump = join(&[play_intro, jump_skip(play_outro.len())]);
+    let user_paused_branch = join(&[
+        push(&[Value::Register(2), Value::Bool(true)]),
+        do_op(Op::Equals2),
+        do_op(Op::Not),
+        if_skip(intro_then_jump.len()),
+        intro_then_jump,
+        play_outro,
+    ]);
+    let user_paused_then_jump = join(&[user_paused_branch, jump_skip(stop_hidden.len())]);
+    let return_undef = join(&[push(&[Value::Undefined]), do_op(Op::Return)]);
+    let observer_body = join(&[
+        pause_mc.clone(),
+        if_skip(return_undef.len()),
+        return_undef,
+        push(&[
+            Value::text("Client.UserPaused"),
+            Value::Integer(1),
+            Value::text("ExternalCommands"),
+        ]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("GetValue")]),
+        do_op(Op::CallMethod),
+        push(&[Value::Integer(1)]),
+        do_op(Op::Equals2),
+        do_op(Op::Not),
+        if_skip(user_paused_then_jump.len()),
+        user_paused_then_jump,
+        stop_hidden,
+    ]);
+
+    let text_init = function(&join(&[
+        // ExternalCommands.GetTlkString(strRef, defaultText): push right-to-left (defaultText, strRef, 2).
+        push(&[
+            Value::text(""),
+            Value::Integer(LOC_PAUSED_TLK),
+            Value::Integer(2),
+            Value::text("ExternalCommands"),
+        ]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("GetTlkString")]),
+        do_op(Op::CallMethod),
+        push(&[Value::Integer(1), Value::Register(1), Value::text("SetText")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]));
+
+    let aligned_layout = join(&[
+        push(&[Value::text("Behaviour")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("AlignedLayout")]),
+        do_op(Op::GetMember),
+    ]);
+    let pause_init = function(&join(&[
+        aligned_layout.clone(),
+        push(&[Value::Integer(1), Value::Register(1), Value::text("AddBehaviour")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        push(&[Value::Register(1), Value::text("VAlign")]),
+        aligned_layout.clone(),
+        push(&[Value::text("ALIGN_TOP")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        push(&[Value::Register(1), Value::text("HAlign")]),
+        aligned_layout,
+        push(&[Value::text("ALIGN_CENTRE")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        push(&[Value::Register(1), Value::Integer(1), Value::text("MovieUtils")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("DisableHitTest")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        push(&[Value::Register(1), Value::text("Text_mc_init")]),
+        text_init,
+        do_op(Op::SetMember),
+        // TokenManager.AddTokenObserverFunc(objectName, tokenPath, callback):
+        // push right-to-left (callback, tokenPath, objectName, 3).
+        function_one_param("a_bPaused", &observer_body),
+        push(&[
+            Value::text("Client.Paused"),
+            Value::text("PauseIndicator_mc"),
+            Value::Integer(3),
+            Value::text("TokenManager"),
+        ]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("AddTokenObserverFunc")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]));
+
+    let position_pause = join(&[
+        pause_mc.clone(),
+        push(&[Value::text("_x"), Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("OriginalStageWidth")]),
+        do_op(Op::GetMember),
+        push(&[Value::Integer(2)]),
+        do_op(Op::Divide),
+        do_op(Op::SetMember),
+        pause_mc.clone(),
+        push(&[Value::text("_y"), Value::Integer(75)]),
+        do_op(Op::SetMember),
+        push(&[Value::Integer(1), Value::Integer(1)]),
+        pause_mc.clone(),
+        push(&[Value::text("gotoAndStop")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let attach_block = join(&[
+        push(&[Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("PauseIndicator_mc_init")]),
+        pause_init,
+        do_op(Op::SetMember),
+        // MovieUtils.CreateMovie(_root, "PauseIndicator", "PauseIndicator_mc"): right-to-left (name, symbol, parent, 3).
+        push(&[
+            Value::text("PauseIndicator_mc"),
+            Value::text("PauseIndicator"),
+            Value::text("_root"),
+        ]),
+        do_op(Op::GetVariable),
+        push(&[Value::Integer(3), Value::text("MovieUtils")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("CreateMovie")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        pause_mc.clone(),
+        do_op(Op::Not),
+        if_skip(position_pause.len()),
+        position_pause,
+    ]);
+
+    let start_wrapper = function(&join(&[
+        push(&[Value::Integer(0), Value::text("FloatyLayer")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("__daoOrigStartScene")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        pause_mc,
+        if_skip(attach_block.len()),
+        attach_block,
+    ]));
+
+    let floaty_layer = join(&[push(&[Value::text("FloatyLayer")]), do_op(Op::GetVariable)]);
+    let install = join(&[
+        floaty_layer.clone(),
+        push(&[Value::text("__daoOrigStartScene")]),
+        floaty_layer.clone(),
+        push(&[Value::text("StartScene")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        floaty_layer.clone(),
+        push(&[Value::text("StartScene")]),
+        start_wrapper,
+        do_op(Op::SetMember),
+    ]);
+    let check_has_start = join(&[
+        floaty_layer.clone(),
+        push(&[Value::text("StartScene")]),
+        do_op(Op::GetMember),
+        do_op(Op::Not),
+        if_skip(install.len()),
+        install,
+    ]);
+    let code = join(&[
+        floaty_layer,
+        push(&[Value::text("__daoOrigStartScene")]),
+        do_op(Op::GetMember),
+        if_skip(check_has_start.len()),
+        check_has_start,
+    ]);
+    append_do_action(movie, &code)
 }
 
 /// Appends a standalone `DoAction` tag on the main timeline's first frame, right before `ShowFrame`.
@@ -1737,5 +2107,47 @@ mod tests {
         assert!(remove_timeline_instance(&swf, "").is_none());
         assert!(remove_timeline_instance(b"NOT_SWF", "Black_mc").is_none());
         assert!(remove_timeline_instance(&swf[..swf.len() - 4], "Black_mc").is_none());
+    }
+
+    #[test]
+    fn guard_floating_tooltip_background_init_appends_noop_on_frame_one() {
+        let swf = build_swf(&[show_frame_tag()]);
+        let patched = guard_floating_tooltip_background_init(&swf).expect("appends frame-1 DoAction");
+        assert!(patched.len() > swf.len());
+        assert!(
+            patched
+                .windows(b"Background_mc_init".len())
+                .any(|w| w == b"Background_mc_init")
+        );
+        assert!(guard_floating_tooltip_background_init(b"NOT_SWF").is_none());
+    }
+
+    #[test]
+    fn guard_element_double_init_appends_wrapper_on_frame_one() {
+        let swf = build_swf(&[show_frame_tag()]);
+        let patched = guard_element_double_init(&swf).expect("appends frame-1 DoAction");
+        assert!(patched.len() > swf.len());
+        assert!(patched.windows(b"__daoInitDone".len()).any(|w| w == b"__daoInitDone"));
+        assert!(patched.windows(b"__daoOrigInit".len()).any(|w| w == b"__daoOrigInit"));
+        assert!(guard_element_double_init(b"NOT_SWF").is_none());
+    }
+
+    #[test]
+    fn attach_console_pause_indicator_appends_wrapper_on_frame_one() {
+        let swf = build_swf(&[show_frame_tag()]);
+        let patched = attach_console_pause_indicator(&swf).expect("appends frame-1 DoAction");
+        assert!(patched.len() > swf.len());
+        assert!(
+            patched
+                .windows(b"PauseIndicator_mc".len())
+                .any(|w| w == b"PauseIndicator_mc")
+        );
+        assert!(
+            patched
+                .windows(b"Client.UserPaused".len())
+                .any(|w| w == b"Client.UserPaused")
+        );
+        assert!(patched.windows(b"GetTlkString".len()).any(|w| w == b"GetTlkString"));
+        assert!(attach_console_pause_indicator(b"NOT_SWF").is_none());
     }
 }

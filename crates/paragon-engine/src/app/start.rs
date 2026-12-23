@@ -65,6 +65,8 @@ impl Start {
                     // barks' lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
                     "floatylayer",
                     "quickbar",
+                    "battlemenu",
+                    "radialquickbar",
                     "portraits",
                     "minimap",
                     "navbar",

@@ -79,6 +79,26 @@ impl Hook {
                     .flatten()
                     .map_or(ExternalValue::Undefined, ExternalValue::Bool)
             }
+            // `DAExternalCommands.IsShapeshifted(charId)` (`gp_characterrecord.gfx` `IsLevelUpEnabled`): true when a
+            // live creature's active appearance differs from its saved `original_appearance` (polymorphed/shapeshifted).
+            "IsShapeshifted" => {
+                let [ExternalValue::Number(n)] = args else {
+                    return ExternalValue::Undefined;
+                };
+                let id = paragon_core::gui::system::gui_external_id(*n);
+                self.lend
+                    .with(|lent| {
+                        let creature = lent.world.creature(id)?;
+                        let appearance = lent.world.model_state(id).map_or(0, |m| m.appearance);
+                        Some(
+                            creature
+                                .original_appearance
+                                .is_some_and(|orig| orig != 0 && orig != appearance),
+                        )
+                    })
+                    .flatten()
+                    .map_or(ExternalValue::Undefined, ExternalValue::Bool)
+            }
             // (GuiExternal::GetGender 0x007140C0): the creature's byte (`CCCreature::GetGender` 0x006A3650, core's
             // `appearance::gender`) of any creature of the world, 0 for no creature; any argument count but none
             // (`JC` at 0x007140E8). The id is core's `gui_external_id`, truncated.
@@ -173,6 +193,54 @@ impl Hook {
                 self.resolve_ability_attributes(path)
                     .unwrap_or(ExternalValue::Undefined)
             }
+            // Native BioWare console `_global.Gamepad` callbacks (`EnableGamepadEvents`, `DisableGamepadEvents`,
+            // `LockGamepadInput`, `ForwardGamepadInput`).
+            "EnableGamepadEvents" => {
+                self.gamepad.enable_events(&self.movie);
+                ExternalValue::Undefined
+            }
+            "DisableGamepadEvents" => {
+                self.gamepad.disable_events(&self.movie);
+                ExternalValue::Undefined
+            }
+            "LockGamepadInput" => {
+                self.gamepad.lock_input();
+                ExternalValue::Undefined
+            }
+            "ForwardGamepadInput" => {
+                self.gamepad.request_forward();
+                ExternalValue::Undefined
+            }
+            // Temporary compat for Ferelden On The Couch-patched console `.gfx` files until unpatched movies ship:
+            // `ExternalCommands.GPOwns` is neutralized at movie start so tokens flow through native `GetValue` /
+            // `AddTokenObserver`, and `DAOGP_Tlk` / `DAOGP_Tags` fall back to standard `GetTlkString` /
+            // `ReplaceDesignerTags` when returning `Undefined`.
+            "DAOGP_Get" => paragon_core::gui::system::gui_external_get_value(args.len(), string, |path| {
+                self.tree_value(name, path)
+            })
+            .map_or(ExternalValue::Null, ExternalValue::String),
+            "DAOGP_RadialIdle" => {
+                let idle = match args.first() {
+                    Some(ExternalValue::Bool(b)) => *b,
+                    Some(ExternalValue::Number(n)) => *n != 0.0,
+                    _ => true,
+                };
+                self.tree.lock().controller.radial_idle = idle;
+                ExternalValue::Undefined
+            }
+            "DAOGP_ChargenBack" => {
+                // Restore vanilla's back transition from `RaceGender` to `CharacterGeneration` when pre-chargen
+                // Create/Import choices are enabled (so pressing B there returns to the choice screen, and B again
+                // exits to the Main Menu via `CharGen.GoBack`).
+                self.tree.lock().invokes.push(paragon_core::gui::tree::Invoke {
+                    movie: self.movie.clone(),
+                    object: "SceneManager".into(),
+                    method: "PlayScene".into(),
+                    argument: Some("CharacterGeneration".into()),
+                });
+                ExternalValue::Undefined
+            }
+            "DAOGP_Tlk" | "DAOGP_Tags" | "DAOGP_Log" | "DAOGP_Unobserve" => ExternalValue::Undefined,
             _ => {
                 self.log(format!("external {name} {args:?}"));
                 ExternalValue::Undefined
@@ -197,6 +265,18 @@ impl Hook {
             ["GUIInventory", "PartyBackpackView", idx, "AbilityInstance"] => {
                 let idx = idx.parse::<usize>().ok()?;
                 let slot = tree.backpack_instances.get(idx)?.as_ref()?;
+                return self.slot_ability_attributes(slot);
+            }
+            ["GPRadial", "Stats", "QuickSlots", n] => {
+                let idx = n.parse::<usize>().ok()?;
+                let start = paragon_core::gui::controller::RADIAL_SUBWHEEL_START;
+                let page_size = paragon_core::gui::controller::RADIAL_SUBWHEEL_PAGE_SIZE;
+                let slot = if (start..start + page_size).contains(&idx) {
+                    let offset = tree.controller.radial_subpage * page_size + (idx - start);
+                    tree.controller.radial_slots.get(offset)?
+                } else {
+                    tree.slots.get(idx)?
+                };
                 return self.slot_ability_attributes(slot);
             }
             _ => return None,

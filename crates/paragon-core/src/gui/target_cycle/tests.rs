@@ -252,55 +252,7 @@ fn targeting_world() -> (World, u32, u32) {
     (w, hero, pending)
 }
 
-/// `GetTargetingStartObjectId` 0x0070C7D0 asks CanGlow only for a resolved pending
-/// target. It accepts a live glowing object before even considering the selected id.
-#[test]
-fn a_live_glowing_pending_target_takes_priority_over_the_selection() {
-    let (mut w, _, pending) = targeting_world();
-    for (id, dead, glows, expected) in [
-        (Some(pending), false, true, Some(pending)),
-        (Some(pending), true, true, Some(77)),
-        (Some(pending), true, false, Some(77)),
-        (Some(pending), false, false, Some(77)),
-        (Some(GONE), false, true, Some(77)),
-        (None, false, true, Some(77)),
-    ] {
-        w.set_dead_for_test(pending, dead);
-        let mut asked = None;
-        let start = get_targeting_start_object_id(&w, id, Some(77), |id, o| {
-            asked = Some((id, o.tag.clone()));
-            glows
-        });
-        assert_eq!(start, expected, "{id:?} dead {dead} glows {glows}");
-        assert_eq!(asked, (id == Some(pending)).then(|| (pending, "p".to_string())));
-    }
-}
-
-/// 0x0070C80D..0x0070C82E returns a selected id without checking it, then tries the
-/// controlled creature regardless of death or glow. Neither means no target.
-#[test]
-fn targeting_falls_back_to_selection_then_controlled_creature() {
-    let (mut w, hero, pending) = targeting_world();
-    assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| false), Some(hero));
-    w.set_dead_for_test(hero, true);
-    w.set_dead_for_test(pending, true);
-    for (selected, expected) in [
-        (Some(GONE), Some(GONE)),
-        (Some(pending), Some(pending)),
-        (None, Some(hero)),
-    ] {
-        assert_eq!(
-            get_targeting_start_object_id(&w, None, selected, |_, _| false),
-            expected
-        );
-    }
-    w.party_state_mut().selection.put(&[]);
-    for id in [None, Some(pending)] {
-        assert_eq!(get_targeting_start_object_id(&w, id, None, |_, _| true), None);
-    }
-}
-
-/// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,
+/// `SelectTarget` 0x0070D030: the id already selected changes nothing and calls nothing,
 /// for an object and for none (-1) alike.
 #[test]
 fn select_target_0x0070d030_of_the_same_id_does_nothing() {
@@ -338,47 +290,6 @@ fn select_target_0x0070d030_stores_the_new_id_and_sends_the_line_only_for_an_obj
         assert_eq!(answer, Some(line), "{case}");
         assert_eq!(selected, to, "{case}");
     }
-}
-
-/// The engine routes both targeting messages (0x0070D650, 0x0070D680) through the
-/// analog handler. `SelectTarget` 0x0070D030 sends a console line only on a change.
-#[test]
-fn activating_target_mode_selects_the_start_and_only_announces_a_change() {
-    let (mut w, hero, pending) = targeting_world();
-    let other = w.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-    for (id, before, glows, after) in [
-        (Some(pending), Some(other), true, Some(pending)),
-        (Some(pending), Some(other), false, Some(other)),
-        (Some(pending), Some(hero), true, Some(pending)),
-        (None, Some(pending), true, Some(pending)),
-        (Some(GONE), Some(GONE), true, Some(GONE)),
-        (None, None, true, Some(hero)),
-    ] {
-        let mut selected = before;
-        let result = handle_message_activate_analog_target_mode_message(&w, id, &mut selected, |_, _| glows, tag);
-        assert_eq!(selected, after);
-        if before == after {
-            assert_eq!(result, None);
-        } else if after == Some(pending) {
-            assert_eq!(result, Some(Some("p targeted".to_string())));
-        } else {
-            assert!(matches!(result, Some(Some(_))));
-        }
-    }
-    w.set_dead_for_test(pending, true);
-    let mut selected = Some(other);
-    assert_eq!(
-        handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag),
-        None
-    );
-    assert_eq!(selected, Some(other));
-    w.party_state_mut().selection.put(&[]);
-    let mut selected = None;
-    assert_eq!(
-        handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag),
-        None
-    );
-    assert_eq!(selected, None);
 }
 
 /// One row of the candidate rules' table: the rule, its exe address, the case, how the case differs from a
@@ -654,45 +565,6 @@ impl Cycle {
             }
             Self::NextUsable => handle_message_select_next_usable_object_message(w, candidates, selected, name),
             Self::PreviousUsable => handle_message_select_previous_usable_object_message(w, candidates, selected, name),
-        }
-    }
-}
-
-/// Calls the linear (0x0070D650) or the analog (0x0070D680) activate handler, the pending target glowing or not.
-fn activate(
-    analog: bool,
-    w: &World,
-    pending: Option<u32>,
-    selected: &mut Option<u32>,
-    glows: bool,
-) -> Option<Option<String>> {
-    let can_glow = move |_: u32, _: &Object| glows;
-    if analog {
-        handle_message_activate_analog_target_mode_message(w, pending, selected, can_glow, tag)
-    } else {
-        handle_message_activate_linear_target_mode_message(w, pending, selected, can_glow, tag)
-    }
-}
-
-/// 0x0070D66E and 0x0070D690 (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected,
-/// the selected target afterwards being the start the state gives, and both handlers answer alike.
-#[test]
-fn the_activate_target_mode_messages_always_take_the_message() {
-    let (w, hero, pending) = targeting_world();
-    for glows in [true, false] {
-        for (pending_id, before) in [
-            (None, None),
-            (Some(GONE), Some(GONE)),
-            (Some(pending), None),
-            (None, Some(hero)),
-            (Some(pending), Some(hero)),
-        ] {
-            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| glows);
-            let (mut analog, mut linear) = (before, before);
-            let a = activate(true, &w, pending_id, &mut analog, glows);
-            let l = activate(false, &w, pending_id, &mut linear, glows);
-            assert_eq!(analog, start, "{pending_id:?} {before:?} {glows}");
-            assert_eq!((a, analog), (l, linear), "{pending_id:?} {before:?} {glows}");
         }
     }
 }

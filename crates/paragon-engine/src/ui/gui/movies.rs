@@ -44,6 +44,7 @@ pub(crate) struct MovieCache(Arc<MovieCacheInner>);
 
 #[derive(Default)]
 struct MovieCacheState {
+    reset_generation: u64,
     overlay_generation: Option<u64>,
     patch_generation: Option<u64>,
     converted: HashMap<String, Arc<OnceLock<Converted>>>,
@@ -52,11 +53,14 @@ struct MovieCacheState {
     /// Processed standalone mod movies for the active `(overlay_generation, patch_generation)`,
     /// keyed by `(movie_name_lower, swf_hash, swf_len, smooth)`.
     mod_swf: HashMap<(String, u64, usize, bool), Arc<OnceLock<Arc<[u8]>>>>,
+    /// Cached bilinear-smoothed 1-frame SWFs for static `img://` icons (cleared on reset / overlay generation change).
+    img_swf: Option<paragon_assets::cache::LruCache<String, Arc<[u8]>>>,
     atlases: Option<Atlases>,
     fonts: Option<Option<(Arc<[u8]>, Arc<[u8]>)>>,
     /// Cached localized Scaleform font library (`fonts_<locale>.gfx` -> fallback `fonts_en-us.gfx`) converted to SWF
     /// with `$TitleFont` / `$BodyFont` `ExportAssets`, keyed by active locale and invalidated on overlay reload.
     font_lib: Option<(String, Option<Arc<[u8]>>)>,
+    dialog_tags: Option<Arc<[(String, String)]>>,
 }
 
 #[derive(Default)]
@@ -65,6 +69,17 @@ struct MovieCacheInner {
 }
 
 impl MovieCache {
+    /// Clears all cached movie conversions, atlases, icon SWFs, fonts, and dialog tags in place (used on campaign
+    /// switches so long-lived movies such as `popuplayer` and `tooltips` sharing this `MovieCache` immediately see the
+    /// newly mounted campaign's atlases and icons).
+    pub(crate) fn reset(&self) {
+        let mut state = self.0.state.lock().unwrap();
+        let next_gen = state.reset_generation.wrapping_add(1);
+        *state = MovieCacheState {
+            reset_generation: next_gen,
+            ..MovieCacheState::default()
+        };
+    }
     fn sync_overlay(index: &paragon_assets::Index, state: &mut MovieCacheState) {
         let generation = index.overlay_generation();
         if state.overlay_generation != Some(generation) {
@@ -72,9 +87,11 @@ impl MovieCache {
             state.converted.clear();
             state.final_swf.clear();
             state.mod_swf.clear();
+            state.img_swf = None;
             state.atlases = None;
             state.fonts = None;
             state.font_lib = None;
+            state.dialog_tags = None;
         }
     }
 
@@ -93,22 +110,52 @@ impl MovieCache {
         state.atlases.get_or_insert_with(|| Atlases::new(index.clone())).fresh()
     }
 
+    /// Returns a cached bilinear-smoothed SWF for a static `img://` icon (or builds and caches it under the active
+    /// overlay generation) so reopening Inventory/Store/Abilities/Radial skips ERF reads, DDS decodes, and SWF builds.
+    pub(super) fn cached_img_swf(
+        &self,
+        index: &paragon_assets::Index,
+        key: &str,
+        make: impl FnOnce() -> Option<Arc<[u8]>>,
+    ) -> Option<Arc<[u8]>> {
+        const MAX_ENTRIES: usize = 512;
+        const MAX_BYTES: usize = 32 * 1024 * 1024;
+        let generation = index.overlay_generation();
+        let reset_gen = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_overlay(index, &mut state);
+            if let Some(hit) = state.img_swf.as_mut().and_then(|c| c.get(key).cloned()) {
+                return Some(hit);
+            }
+            state.reset_generation
+        };
+        let built = make()?;
+        let mut state = self.0.state.lock().unwrap();
+        if state.reset_generation == reset_gen && state.overlay_generation == Some(generation) {
+            let cache = state
+                .img_swf
+                .get_or_insert_with(|| paragon_assets::cache::LruCache::with_budget(MAX_ENTRIES, MAX_BYTES));
+            cache.insert(key.to_owned(), built.clone(), built.len());
+        }
+        Some(built)
+    }
+
     /// Reads and caches `nogard_text.ttf` and `nogard.ttf` once per overlay generation as shared `Arc<[u8]>`.
     pub(super) fn fonts(&self, index: &Arc<paragon_assets::Index>) -> Option<(Arc<[u8]>, Arc<[u8]>)> {
-        let generation = {
+        let (reset_gen, generation) = {
             let mut state = self.0.state.lock().unwrap();
             Self::sync_overlay(index, &mut state);
             if let Some(cached) = &state.fonts {
                 return cached.clone();
             }
-            index.overlay_generation()
+            (state.reset_generation, index.overlay_generation())
         };
         let loaded = match (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
             (Ok(text), Ok(title)) => Some((Arc::from(text), Arc::from(title))),
             _ => None,
         };
         let mut state = self.0.state.lock().unwrap();
-        if state.overlay_generation == Some(generation) {
+        if state.reset_generation == reset_gen && state.overlay_generation == Some(generation) {
             state.fonts = Some(loaded.clone());
         }
         loaded
@@ -119,7 +166,7 @@ impl MovieCache {
     /// `ExportAssets` synthesized so it can back both `gfxfontlib.swf` imports and Ruffle's `Library::global_fonts`.
     pub(super) fn font_library(&self, index: &Arc<paragon_assets::Index>) -> Option<Arc<[u8]>> {
         let locale = index.language().to_ascii_lowercase();
-        let generation = {
+        let (reset_gen, generation) = {
             let mut state = self.0.state.lock().unwrap();
             Self::sync_overlay(index, &mut state);
             if let Some((cached_locale, cached)) = &state.font_lib
@@ -127,7 +174,7 @@ impl MovieCache {
             {
                 return cached.clone();
             }
-            index.overlay_generation()
+            (state.reset_generation, index.overlay_generation())
         };
         let candidates = [format!("fonts_{locale}.gfx"), "fonts_en-us.gfx".to_owned()];
         let loaded: Option<Arc<[u8]>> = candidates.iter().find_map(|candidate| {
@@ -142,8 +189,27 @@ impl MovieCache {
             Some(Arc::from(exported))
         });
         let mut state = self.0.state.lock().unwrap();
-        if state.overlay_generation == Some(generation) {
+        if state.reset_generation == reset_gen && state.overlay_generation == Some(generation) {
             state.font_lib = Some((locale, loaded.clone()));
+        }
+        loaded
+    }
+
+    /// Reads and caches 2DA table 143 (`dialog_tags`) once per overlay generation as a shared slice so opening
+    /// any GUI movie skips scanning the worksheet.
+    pub(super) fn dialog_tags(&self, index: &paragon_assets::Index) -> Arc<[(String, String)]> {
+        let (reset_gen, generation) = {
+            let mut state = self.0.state.lock().unwrap();
+            Self::sync_overlay(index, &mut state);
+            if let Some(cached) = &state.dialog_tags {
+                return cached.clone();
+            }
+            (state.reset_generation, index.overlay_generation())
+        };
+        let loaded: Arc<[(String, String)]> = crate::conversation::dialogue::talks::dialog_tags(index).into();
+        let mut state = self.0.state.lock().unwrap();
+        if state.reset_generation == reset_gen && state.overlay_generation == Some(generation) {
+            state.dialog_tags = Some(loaded.clone());
         }
         loaded
     }
@@ -172,8 +238,40 @@ impl MovieCache {
             let bytes = index.read(&resolved).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
             let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
+            // Inline non-font `ImportAssets` libraries (e.g. `gp_abilities.gfx` importing `BM_ButtonSet` from
+            // `BattleMenu.swf`): Ruffle's `load_import_assets` only preloads one pass and aborts before `ExportAssets`
+            // if the imported library itself has an `ImportAssets` tag (`gfxfontlib.swf`), leaving imported IDs
+            // unregistered. Keep `gfxfontlib.swf` external so fonts stay shared across movies.
+            swf = paragon_gui::inline_imports::inline_imported_assets(&swf, &mut |url| {
+                let lib_file = url.rsplit('/').next().unwrap_or(url);
+                let lib_stem = lib_file.rsplit_once('.').map_or(lib_file, |(s, _)| s);
+                if lib_stem.eq_ignore_ascii_case("gfxfontlib") || lib_stem.eq_ignore_ascii_case(stem) {
+                    return None;
+                }
+                self.converted(index, lib_file).ok().map(|s| s.to_vec())
+            });
             if (stem.eq_ignore_ascii_case("minimap") || stem.eq_ignore_ascii_case("map"))
                 && let Some(patched) = paragon_gui::patch::skip_empty_map_note_image(&swf)
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("radialquickbar")
+                && let Some(patched) = paragon_gui::patch::guard_floating_tooltip_background_init(&swf)
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("gp_inventory")
+                && let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf)
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("gp_saveload")
+                && let Some(patched) = paragon_gui::patch::guard_element_double_init(&swf)
+            {
+                swf = patched;
+            }
+            if stem.eq_ignore_ascii_case("gp_floatylayer")
+                && let Some(patched) = paragon_gui::patch::attach_console_pause_indicator(&swf)
             {
                 swf = patched;
             }
@@ -377,24 +475,50 @@ pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> M
 /// loads (or after a campaign switch), so the start menu, loading covers, and early HUD/screens find them
 /// already converted without blocking the main thread or starving level loading.
 pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, mut movies: Vec<String>) {
-    const PRIORITY: [&str; 11] = [
+    const PRIORITY: [&str; 21] = [
         "startmenu2",
         "load_town",
         "load_light",
+        "popuplayer",
+        "floatylayer",
         "saveload",
         "chargen",
         "partypicker",
         "quickbar",
+        "battlemenu",
+        "radialquickbar",
         "portraits",
         "minimap",
         "notifications",
         "conversation",
+        "bookback",
+        "inventory",
+        "characterrecord",
+        "abilities",
+        "journal",
+        "map",
     ];
     movies.sort_by_key(|name| PRIORITY.iter().position(|p| *p == name).unwrap_or(PRIORITY.len()));
-    if movies.is_empty() {
+    let mut stems = Vec::with_capacity(movies.len() + 1);
+    if index.has("gfxfontlib.swf") || index.has("gfxfontlib.gfx") {
+        stems.push("gfxfontlib".to_owned());
+    }
+    for logical in movies {
+        stems.push(logical.clone());
+        for container_open in [false, true] {
+            if let Some(stem) = paragon_core::gui::controller::console_movie_stem(&logical, container_open)
+                && stem != logical
+                && !stems.iter().any(|s| s == stem)
+                && (index.has(&format!("{stem}.swf")) || index.has(&format!("{stem}.gfx")))
+            {
+                stems.push(stem.to_owned());
+            }
+        }
+    }
+    if stems.is_empty() {
         return;
     }
-    let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(movies)));
+    let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(stems)));
     let workers = std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
         .clamp(1, 4);
@@ -410,7 +534,11 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
                     let Some(movie) = next else {
                         break;
                     };
-                    let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.swf")));
+                    paragon_assets::profile::on_pool(|| {
+                        let file = format!("{movie}.swf");
+                        let _ = cache.converted(&index, &file);
+                        let _ = cache.converted_patched(&index, &file, None, true);
+                    });
                 }
             });
         if let Err(e) = spawned {
@@ -465,6 +593,33 @@ pub(super) fn placeholder_image() -> Image {
 #[derive(Component)]
 pub(crate) struct MovieNode(pub(crate) String);
 
+/// Stashed alternate-mode player (`PC` vs `XBOX`/`PS3`) for a persistent dual-variant HUD/overlay movie
+/// (`minimap`, `portraits`, `notifications`, `floatylayer`, `popuplayer`) so switching between keyboard/mouse
+/// and controller swaps warm players in place instead of destroying and rebuilding 5 Ruffle players every toggle.
+pub(super) struct DormantVariant {
+    pub(super) gui: Gui,
+    pub(super) size: (u32, u32),
+    pub(super) scale: f64,
+    pub(super) own: (u32, u32),
+    pub(super) elapsed: f32,
+    pub(super) time_scale: Arc<Mutex<f32>>,
+    pub(super) started: bool,
+    pub(super) picture_bound: bool,
+    pub(super) portraits_bound: HashMap<String, (u64, u64)>,
+    pub(super) loaded_stem: String,
+    pub(super) loaded_platform: &'static str,
+    pub(super) overlay_generation: u64,
+    pub(super) had_gamepad_listener: bool,
+}
+
+/// Whether `name` is a persistent HUD/overlay movie whose alternate input-mode variant stays warm while inactive.
+pub(super) fn retains_dormant_variant(name: &str) -> bool {
+    matches!(
+        name,
+        "minimap" | "portraits" | "notifications" | "floatylayer" | "popuplayer"
+    )
+}
+
 /// One movie: its player (once the GPU is there), the picture its node shows.
 pub(super) struct Movie {
     pub(super) name: String,
@@ -509,11 +664,19 @@ pub(super) struct Movie {
     pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
     pub(super) mod_movie: Option<paragon_plugin::gui::ModMovieSpec>,
+    /// Actual `.gfx`/`.swf` stem currently loaded in [`Self::gui`] (e.g., `"inventory"` vs `"gp_inventory"` or
+    /// `"gp_container"`), used to hot-swap between PC and console movies when input modality changes.
+    pub(super) loaded_stem: String,
+    pub(super) loaded_platform: &'static str,
+    /// Asset overlay generation (`Install::overlay_generation`) under which [`Self::gui`] was created.
+    pub(super) loaded_overlay_generation: u64,
+    /// Warm alternate-mode player (`PC` vs `XBOX`/`PS3`) retained across live input-mode switches.
+    pub(super) dormant: Option<Box<DormantVariant>>,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-pub(super) const HUD: [&str; 15] = [
+pub(super) const HUD: [&str; 17] = [
     "load_town",
     "load_light",
     "savescreen",
@@ -521,6 +684,8 @@ pub(super) const HUD: [&str; 15] = [
     "bookback",
     "bookfront",
     "quickbar",
+    "battlemenu",
+    "radialquickbar",
     "portraits",
     "minimap",
     "navbar",
@@ -640,6 +805,10 @@ impl Movie {
             hid: false,
             last_hit: None,
             mod_movie,
+            loaded_stem: String::new(),
+            loaded_platform: "",
+            loaded_overlay_generation: 0,
+            dormant: None,
         }
     }
 }
@@ -872,6 +1041,23 @@ impl Movie {
             StopCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
             StopCall::Invoke => {
                 gui.invoke("_root", "FinishSceneFromGame", &[]);
+                // Console `gp_worldmap.gfx` sends `WorldMap.WorldMapClosed` from `PlayOutro()` rather than
+                // `FinishScene()`. Because `GUIWorldMap` is a `SCENE_B_BOOK` screen (no outro), mirror PC
+                // `worldmap.gfx` by sending `WorldMap.WorldMapClosed` on stop so `TravelState` returns to `Idle`.
+                if self.loaded_stem.eq_ignore_ascii_case("gp_worldmap") && !self.outro_played {
+                    let closed_by_travel = match gui.get_variable("WorldMap.m_bClosedByTravel") {
+                        ExternalValue::Bool(true) => 1.0,
+                        _ => 0.0,
+                    };
+                    gui.invoke(
+                        "ExternalCommands",
+                        "SendMessageArgs",
+                        &[
+                            ExternalValue::String("WorldMap.WorldMapClosed".to_owned()),
+                            ExternalValue::Number(closed_by_travel),
+                        ],
+                    );
+                }
             }
             StopCall::Finished => pointer::finish_scene_from_game(&mut self.outro_played, &mut self.finished),
         });
@@ -965,6 +1151,11 @@ mod playback {
                             play_outro_now(gui, &movie.name, &mut movie.outro_played);
                         }
                     }
+                } else if pointer::scene_flags(&movie.name) & paragon_core::gui::scenes::FLAG_RESTART != 0 {
+                    // `FLAG_RESTART` (0x04, e.g. `abilities` shared by `Skills` and `SpellsTalents`): destroy and
+                    // recreate the movie anew on close so switching directly between `Skills` and `SpellsTalents`
+                    // re-initialises the scene for the new `GUI.AbilityScene`.
+                    movie.close_and_remove(at, tree, shared, i);
                 } else {
                     if movie.started && !movie.finished {
                         movie.stop(at);
@@ -1045,6 +1236,78 @@ mod playback {
             Scene::Open
         }
 
+        /// Stashes the active player into [`Self::dormant`] and wakes any matching warm dormant variant for
+        /// `(desired_stem, desired_platform, overlay_generation)`.
+        ///
+        /// Returns `Some(had_gamepad_listener)` when a matching dormant player was swapped in instantaneously, or
+        /// `None` on a cache miss (leaving `self.gui = None` so the caller constructs the new variant once while
+        /// preserving the outgoing player in `self.dormant` for instant swap-back).
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "swaps movie player state and clears shared frame slot"
+        )]
+        pub(in crate::ui::gui) fn swap_dormant_variant(
+            &mut self,
+            desired_stem: &str,
+            desired_platform: &'static str,
+            platform_sensitive: bool,
+            overlay_generation: u64,
+            had_gamepad_listener: bool,
+            shared: &Shared,
+            i: usize,
+        ) -> Option<bool> {
+            self.hide_once();
+            let outgoing_gui = self.gui.take()?;
+            let outgoing = Box::new(DormantVariant {
+                gui: outgoing_gui,
+                size: self.size,
+                scale: self.scale,
+                own: self.own,
+                elapsed: self.elapsed,
+                time_scale: self.time_scale.clone(),
+                started: self.started,
+                picture_bound: self.picture_bound,
+                portraits_bound: std::mem::take(&mut self.portraits_bound),
+                loaded_stem: std::mem::take(&mut self.loaded_stem),
+                loaded_platform: self.loaded_platform,
+                overlay_generation: self.loaded_overlay_generation,
+                had_gamepad_listener,
+            });
+            shared.0.frames.lock().unwrap()[i] = None;
+            let matches_dormant = self.dormant.as_ref().is_some_and(|d| {
+                d.overlay_generation == overlay_generation
+                    && d.loaded_stem == desired_stem
+                    && (!platform_sensitive || d.loaded_platform == desired_platform)
+            });
+            let previous = self.dormant.replace(outgoing);
+            if matches_dormant && let Some(incoming) = previous {
+                self.gui = Some(incoming.gui);
+                self.size = incoming.size;
+                self.scale = incoming.scale;
+                self.own = incoming.own;
+                self.elapsed = incoming.elapsed;
+                self.time_scale = incoming.time_scale;
+                self.started = incoming.started;
+                self.picture_bound = incoming.picture_bound;
+                self.portraits_bound = incoming.portraits_bound;
+                self.loaded_stem = incoming.loaded_stem;
+                self.loaded_platform = incoming.loaded_platform;
+                self.loaded_overlay_generation = incoming.overlay_generation;
+                self.double = [false; 3];
+                self.held = [false; 3];
+                self.outro_played = false;
+                self.finished = false;
+                self.hid = false;
+                self.drawn = false;
+                self.last_hit = None;
+                self.token_accum = crate::ui::gui::drive_movies::TOKEN_PUMP_INTERVAL_SECS;
+                Some(incoming.had_gamepad_listener)
+            } else {
+                self.reset_session_state(true);
+                None
+            }
+        }
+
         /// Runs `pointer::close_screen`'s stop and remove calls on this movie, resets per-session state, and clears
         /// its exported frame slot.
         pub(in crate::ui::gui) fn close_and_remove(
@@ -1067,6 +1330,7 @@ mod playback {
                     }
                 }
             }
+            self.dormant = None;
             self.reset_session_state(true);
             if self.name == "floatylayer" {
                 tree.lock().floaty_removed();
@@ -1091,6 +1355,9 @@ mod playback {
                 self.picture_bound = false;
                 self.portraits_bound.clear();
                 self.drawn = false;
+                self.loaded_stem.clear();
+                self.loaded_platform = "";
+                self.loaded_overlay_generation = 0;
             }
         }
 
@@ -1386,6 +1653,67 @@ mod tests {
         }
     }
 
+    /// When console `.gfx` movies (`battlemenu`, `radialquickbar`, `gp_*`) are present in the install/override
+    /// folder, every movie converts cleanly to SWF and resolves its `atl_gp*` atlas textures.
+    #[test]
+    fn console_movies_convert_when_installed() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        if !install.has("battlemenu.gfx") || !install.has("radialquickbar.gfx") {
+            return;
+        }
+        let cache = MovieCache::default();
+        let mut atlases = cache.fresh_atlases(&install);
+        for file in [
+            "battlemenu.gfx",
+            "radialquickbar.gfx",
+            "gp_abilities.gfx",
+            "gp_bookback.gfx",
+            "gp_chanters.gfx",
+            "gp_characterrecord.gfx",
+            "gp_chargen.gfx",
+            "gp_container.gfx",
+            "gp_conversation.gfx",
+            "gp_crafting.gfx",
+            "gp_deathscreen.gfx",
+            "gp_fademap.gfx",
+            "gp_floatylayer.gfx",
+            "gp_guicommunityfeatures.gfx",
+            "gp_inventory.gfx",
+            "gp_itemupgrade.gfx",
+            "gp_journal.gfx",
+            "gp_levelup.gfx",
+            "gp_mainmenu.gfx",
+            "gp_map.gfx",
+            "gp_optionsmenu.gfx",
+            "gp_partypicker.gfx",
+            "gp_popuplayer.gfx",
+            "gp_prccontentmanager.gfx",
+            "gp_saveload.gfx",
+            "gp_store.gfx",
+            "gp_tactics.gfx",
+            "gp_worldmap.gfx",
+        ] {
+            if !install.has(file) {
+                continue;
+            }
+            let swf = cache
+                .converted(&install, file)
+                .unwrap_or_else(|e| panic!("{file}: {e}"));
+            assert!(swf.len() > 16, "{file}: empty converted SWF");
+
+            let raw = install.read(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let (_, report) = gfx::to_swf(&raw, &mut |name| atlases.image(name))
+                .unwrap_or_else(|e| panic!("{file}: to_swf failed: {e}"));
+            assert!(
+                report.missing.is_empty(),
+                "{file}: missing external textures: {:?}",
+                report.missing
+            );
+        }
+    }
+
     fn test_movie(name: &str, started: bool) -> Movie {
         let mut world = World::new();
         let mut movie = Movie::spawn(
@@ -1463,7 +1791,9 @@ mod tests {
             t.hud = paragon_core::gui::tree::Hud::Down;
             t.floaty_ready = true;
             t.floaty_stage = Some((1280.0, 720.0));
-            t.floaty.status.push(("pending".to_owned(), 0xFFFFFF));
+            t.floaty_mut(paragon_core::gui::controller::UiMode::Pc)
+                .status
+                .push(("pending".to_owned(), 0xFFFFFF));
         }
 
         // Closing another HUD movie does not touch floaty state.
@@ -1471,10 +1801,10 @@ mod tests {
         let res = quickbar.scene(&[], &tree, &shared, 0, (0, 0), true, false, 0.016, None, false);
         assert_eq!(res, Scene::Removed);
         {
-            let t = tree.lock();
+            let mut t = tree.lock();
             assert!(t.floaty_ready);
             assert_eq!(t.floaty_stage, Some((1280.0, 720.0)));
-            assert!(!t.floaty.is_empty());
+            assert!(!t.floaty_mut(paragon_core::gui::controller::UiMode::Pc).is_empty());
             assert_eq!(t.floaty_generation, 0);
         }
 
@@ -1483,10 +1813,10 @@ mod tests {
         let res = floaty.scene(&[], &tree, &shared, 1, (0, 0), true, false, 0.016, None, false);
         assert_eq!(res, Scene::Removed);
         {
-            let t = tree.lock();
+            let mut t = tree.lock();
             assert!(!t.floaty_ready);
             assert_eq!(t.floaty_stage, None);
-            assert!(t.floaty.is_empty());
+            assert!(t.floaty_mut(paragon_core::gui::controller::UiMode::Pc).is_empty());
             assert_eq!(t.floaty_generation, 1);
         }
     }
@@ -1505,17 +1835,19 @@ mod tests {
             t.hud = paragon_core::gui::tree::Hud::Panel;
             t.floaty_ready = true;
             t.floaty_stage = Some((1280.0, 720.0));
-            t.floaty.status.push(("kept".to_owned(), 0xFFFFFF));
+            t.floaty_mut(paragon_core::gui::controller::UiMode::Pc)
+                .status
+                .push(("kept".to_owned(), 0xFFFFFF));
         }
 
         let mut floaty = test_movie("floatylayer", false);
         let res = floaty.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, None, false);
         assert_eq!(res, Scene::Hidden);
         {
-            let t = tree.lock();
+            let mut t = tree.lock();
             assert!(!t.floaty_ready);
             assert_eq!(t.floaty_stage, Some((1280.0, 720.0)));
-            assert_eq!(t.floaty.status.len(), 1);
+            assert_eq!(t.floaty_mut(paragon_core::gui::controller::UiMode::Pc).status.len(), 1);
             assert_eq!(t.floaty_generation, 0);
         }
     }
@@ -2066,5 +2398,158 @@ mod tests {
                 Scene::Hidden
             );
         }
+    }
+
+    #[test]
+    fn switching_between_skills_and_spells_talents_recreates_abilities_movie() {
+        use paragon_core::gui::full_screen::{CONSOLE_CYCLE, Screen};
+
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().resize(1, None);
+        let img = paragon_assets::atlas::Image {
+            width: 4,
+            height: 4,
+            rgba: vec![255; 4 * 4 * 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let gui = Gui::on_device(
+            device,
+            &swf,
+            "abilities",
+            (32, 32),
+            Box::new(|_| None),
+            None,
+            &[],
+            (shared.0.layers.clone(), 0),
+        )
+        .unwrap();
+
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.front_end = 2;
+            t.full_screens.show_only_in(Screen::Skills, &CONSOLE_CYCLE);
+            let _ = t.full_screens.take_closed();
+            // Switch directly from Skills to SpellsTalents on the shared `abilities` movie.
+            t.full_screens.show_only_in(Screen::SpellsTalents, &CONSOLE_CYCLE);
+        }
+        let closed = tree.lock().full_screens.take_closed();
+        assert_eq!(closed, vec![Screen::Skills]);
+
+        let mut movie = test_movie("abilities", true);
+        movie.gui = Some(gui);
+        movie.started = true;
+        movie.loaded_stem = "gp_abilities".into();
+
+        // `abilities` has `FLAG_RESTART`, so `scene()` must drop the old player and return `Scene::Open`
+        // so `drive_movies` creates a fresh movie instance for `SpellsTalents` on the same frame.
+        assert_eq!(
+            movie.scene(&closed, &tree, &shared, 0, (0, 0), false, false, 0.016, None, false),
+            Scene::Open
+        );
+        assert!(movie.gui.is_none());
+        assert!(!movie.started);
+    }
+
+    #[test]
+    fn swap_dormant_variant_reuses_warm_player_and_clears_on_close_or_overlay_change() {
+        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+            return;
+        };
+        let shared = crate::ui::gui::Shared::default();
+        shared.0.frames.lock().unwrap().resize(1, None);
+        let img = paragon_assets::atlas::Image {
+            width: 4,
+            height: 4,
+            rgba: vec![255; 4 * 4 * 4],
+        };
+        let swf = paragon_gui::smooth::image_as_swf(&img, 32, 32);
+        let make_gui = |label: &str| {
+            let mut g = Gui::on_device(
+                device.clone(),
+                &swf,
+                label,
+                (32, 32),
+                Box::new(|_| None),
+                None,
+                &[],
+                (shared.0.layers.clone(), 0),
+            )
+            .unwrap();
+            g.tick(0.0);
+            g
+        };
+
+        let mut movie = test_movie("popuplayer", true);
+        movie.gui = Some(make_gui("popuplayer"));
+        movie.started = true;
+        movie.loaded_stem = "popuplayer".into();
+        movie.loaded_platform = "PC";
+        movie.loaded_overlay_generation = 7;
+
+        // First switch to Console: stashes PC player into `dormant` and returns None (cache miss).
+        assert_eq!(
+            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, false, &shared, 0),
+            None
+        );
+        assert!(movie.gui.is_none());
+        assert_eq!(
+            movie
+                .dormant
+                .as_ref()
+                .map(|d| (d.loaded_stem.as_str(), d.loaded_platform)),
+            Some(("popuplayer", "PC"))
+        );
+
+        // Simulate constructing the Console player once.
+        movie.gui = Some(make_gui("gp_popuplayer"));
+        movie.started = true;
+        movie.loaded_stem = "gp_popuplayer".into();
+        movie.loaded_platform = "XBOX";
+        movie.loaded_overlay_generation = 7;
+
+        // Second switch back to PC: instant cache hit, stashes Console player with its gamepad listener flag.
+        assert_eq!(
+            movie.swap_dormant_variant("popuplayer", "PC", true, 7, true, &shared, 0),
+            Some(false)
+        );
+        assert!(movie.gui.is_some());
+        assert!(movie.started);
+        assert_eq!(
+            (movie.loaded_stem.as_str(), movie.loaded_platform),
+            ("popuplayer", "PC")
+        );
+        assert_eq!(
+            movie
+                .dormant
+                .as_ref()
+                .map(|d| (d.loaded_stem.as_str(), d.loaded_platform, d.had_gamepad_listener)),
+            Some(("gp_popuplayer", "XBOX", true))
+        );
+
+        // Third switch back to Console: instant cache hit, restores `had_gamepad_listener == true`.
+        assert_eq!(
+            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, false, &shared, 0),
+            Some(true)
+        );
+        assert_eq!(
+            (movie.loaded_stem.as_str(), movie.loaded_platform),
+            ("gp_popuplayer", "XBOX")
+        );
+
+        // Overlay generation mismatch (campaign switch) forces cache miss instead of waking a stale dormant player.
+        assert_eq!(
+            movie.swap_dormant_variant("popuplayer", "PC", true, 8, true, &shared, 0),
+            None
+        );
+        assert!(movie.gui.is_none());
+
+        // `close_and_remove` drops the dormant player too.
+        let tree = crate::ui::gui::SharedTree::default();
+        movie.close_and_remove((0, 0), &tree, &shared, 0);
+        assert!(movie.dormant.is_none());
     }
 }

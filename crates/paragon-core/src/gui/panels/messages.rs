@@ -31,8 +31,8 @@ pub use module_load::{
 };
 pub use registry::{Field, GUI_MESSAGES, GuiMessage, SYSTEM_MESSAGES, bindable, find};
 pub use values::{
-    INT_INDEFINITE, InputStringStream, QWORD_INDEFINITE, Value, from_values, int, parse_istream_bool,
-    parse_set_quickslot_args, set_cursor_name, unsigned,
+    INT_INDEFINITE, InputStringStream, QWORD_INDEFINITE, Value, from_values, int, parse_assign_battle_menu_args,
+    parse_istream_bool, parse_set_quickslot_args, set_cursor_name, unsigned,
 };
 
 /// The first word of a message's text: `<path>.<name>`.

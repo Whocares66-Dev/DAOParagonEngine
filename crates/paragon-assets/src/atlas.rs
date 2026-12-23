@@ -10,12 +10,22 @@ use std::sync::{Arc, Mutex};
 /// Shared decoded-sheet LRU cache budget across all cloned/fresh [`Atlases`] handles (96 MiB ≈ six 2048×2048 sheets).
 const DECODED_ATLAS_MAX_ENTRIES: usize = 64;
 const DECODED_ATLAS_MAX_BYTES: usize = 96 * 1024 * 1024;
+/// Shared decoded standalone-DDS icon LRU budget (e.g. `ico_*.dds`, `abi_*.dds` from `gui.erf`: 64×64 RGBA ≈ 16 KiB).
+const DECODED_FILE_MAX_ENTRIES: usize = 512;
+const DECODED_FILE_MAX_BYTES: usize = 16 * 1024 * 1024;
 type DecodedAtlasCache = Arc<Mutex<LruCache<String, Option<Arc<Image>>>>>;
 
 fn new_decoded_cache() -> DecodedAtlasCache {
     Arc::new(Mutex::new(LruCache::with_budget(
         DECODED_ATLAS_MAX_ENTRIES,
         DECODED_ATLAS_MAX_BYTES,
+    )))
+}
+
+fn new_decoded_file_cache() -> DecodedAtlasCache {
+    Arc::new(Mutex::new(LruCache::with_budget(
+        DECODED_FILE_MAX_ENTRIES,
+        DECODED_FILE_MAX_BYTES,
     )))
 }
 
@@ -37,6 +47,8 @@ pub struct Atlases {
     entries: Arc<HashMap<String, Entry>>,
     /// Shared byte-bounded LRU of decoded DDS atlas sheets, preserved across [`Atlases::fresh`] and [`Clone`].
     decoded: DecodedAtlasCache,
+    /// Shared byte-bounded LRU of decoded standalone DDS icons (`ico_*.dds`, `abi_*.dds`), preserved across clones.
+    decoded_files: DecodedAtlasCache,
     /// Pictures the host makes while it runs (the portraits), by name: found before any file.
     registered: Option<Arc<Mutex<HashMap<String, Image>>>>,
 }
@@ -201,6 +213,7 @@ impl Atlases {
             index,
             entries: Arc::new(reader.entries),
             decoded: new_decoded_cache(),
+            decoded_files: new_decoded_file_cache(),
             registered: None,
         }
     }
@@ -212,8 +225,19 @@ impl Atlases {
             index: self.index.clone(),
             entries: self.entries.clone(),
             decoded: self.decoded.clone(),
+            decoded_files: self.decoded_files.clone(),
             registered: None,
         }
+    }
+
+    /// Whether `name` (stripping any `?Width=...` query and extension) matches a live host-registered picture.
+    pub fn is_registered(&self, name: &str) -> bool {
+        let Some(registered) = &self.registered else {
+            return false;
+        };
+        let exact = name.split('?').next().unwrap_or(name);
+        let bare = exact.split('.').next().unwrap_or(exact).to_ascii_lowercase();
+        registered.lock().unwrap().contains_key(&bare)
     }
 
     /// Pictures the host registers by name (`img://portrait_player0.dds` is the one called `portrait_player0`).
@@ -297,7 +321,7 @@ impl Atlases {
         };
         // The atlases by the name as the movie gives it; the files, which the install finds without case.
         self.image(&exact)
-            .or_else(|| self.index.read(&name).ok().and_then(|b| decode_dds(&b)))
+            .or_else(|| self.file_image(&name))
             // The area map's mask (`mapmask`, which the movie erases the picture's border with) is in no archive the
             // game has here: left out, nothing is erased (the engine's missing-texture picture would erase it all).
             .or_else(|| {
@@ -307,8 +331,24 @@ impl Atlases {
                     rgba: vec![0, 0, 0, 0],
                 })
             })
-            .or_else(|| self.index.read("default_missing.dds").ok().and_then(|b| decode_dds(&b)))
+            .or_else(|| self.file_image("default_missing.dds"))
             .map(|img| (img, false))
+    }
+
+    /// Decodes a standalone `.dds` file (such as an item or ability icon in `gui.erf`), caching the RGBA pixels in
+    /// the shared [`Self::decoded_files`] LRU across movie opens.
+    fn file_image(&self, name: &str) -> Option<Image> {
+        let cached = self.decoded_files.lock().unwrap().get(name).cloned();
+        let img = cached.unwrap_or_else(|| {
+            let decoded = self.index.read(name).ok().and_then(|b| decode_dds(&b)).map(Arc::new);
+            let bytes = decoded.as_ref().map_or(0, |img| img.rgba.len());
+            self.decoded_files
+                .lock()
+                .unwrap()
+                .insert(name.to_owned(), decoded.clone(), bytes);
+            decoded
+        })?;
+        Some((*img).clone())
     }
 
     /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).

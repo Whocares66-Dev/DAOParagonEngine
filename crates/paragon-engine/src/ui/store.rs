@@ -93,6 +93,39 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
                 info!("gui: {name} {item} x{}: {} copper", done.count, done.copper);
             }
         }
+        "Store.SellAllJunk" => {
+            let Some(store) = cx.world.interface().store else {
+                return true;
+            };
+            let seller = numeric_args(args)
+                .next()
+                .map(|id| id as u32)
+                .filter(|id| cx.world.get(*id).is_some())
+                .unwrap_or_else(|| paragon_core::game::party::selection::controlled(cx.world.party_state()));
+            let junk_ids: Vec<u32> = {
+                let t = cx.tree.lock();
+                cx.world
+                    .party_backpack()
+                    .into_iter()
+                    .filter(|id| t.controller.junk_items.contains(id))
+                    .collect()
+            };
+            let mut sold_ids = Vec::new();
+            for item in junk_ids {
+                let done =
+                    crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+                        trade::sell_selected(&mut f.game, store, seller, item, 0)
+                    });
+                if done.count > 0 && cx.world.item(item).is_none_or(|i| i.owner != cx.world.party()) {
+                    sold_ids.push(item);
+                }
+            }
+            let mut t = cx.tree.lock();
+            for id in sold_ids {
+                t.controller.unjunk_item(id);
+            }
+            t.money = cx.world.money(cx.world.party());
+        }
         // `SetItemListFilterMessage` (GUIStore's handler 0x00729A00): both views (the party's backpack and the store's)
         // take the tab's key as their filter (`FilteredGroupedItemView::SetFilterByKey`); the tree's one category
         // stands for both.

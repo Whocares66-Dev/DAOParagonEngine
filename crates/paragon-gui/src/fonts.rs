@@ -366,7 +366,7 @@ mod tests {
         .expect("gui");
 
         assert_eq!(gui.register_global_font_library(&exported_arc), 4);
-        gui.preload_hud();
+        gui.preload_imports();
 
         // Verify Russian Cyrillic + Polish/Czech/Hungarian diacritics resolve on every embedded font lookup.
         let sample: Vec<u16> = "Новая игра Загрузить Настройки Ёё Łódź Čeština Őű"

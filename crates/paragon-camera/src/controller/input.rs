@@ -90,6 +90,13 @@ impl CameraController {
                 read.yaw = self.key_turn;
             }
         }
+        if input.analog_yaw != 0.0 {
+            read.yaw += input.analog_yaw;
+            rig.trail.clear();
+        }
+        if input.analog_pitch != 0.0 && !self.tactical {
+            read.pitch += input.analog_pitch;
+        }
         if input.latched || self.tactical {
             rig.trail.clear();
         }
@@ -112,5 +119,43 @@ impl CameraController {
             read.pan_key = read.pan != [0.0; 2];
         }
         read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera_rig::Around;
+    use crate::{Input, Options, Party};
+
+    #[test]
+    fn analog_right_stick_orbits_yaw_and_pitch_and_respects_inversion() {
+        let mut controller = CameraController::default();
+        let mut rig = CameraRig::default();
+        let party = Party::default();
+        let ground = |_: [i32; 2], _: f32| None;
+        let frame = Frame {
+            input: Input {
+                analog_yaw: 1.5,
+                analog_pitch: -0.75,
+                ..Input::default()
+            },
+            options: Options {
+                sensitivity: 1.0,
+                zoom_sensitivity: 1.0,
+                invert_x: false,
+                invert_y: true,
+                edge_panning: false,
+            },
+            target: None,
+            party: &party,
+            near: 0.1,
+            client: [1920.0, 1080.0],
+            around: Around::nothing(),
+            ground_under: &ground,
+        };
+        let read = controller.read_input(&mut rig, &frame, 1.0 / 60.0, false);
+        assert!((read.yaw - 1.5).abs() < 1e-5);
+        assert!((read.pitch - 0.75).abs() < 1e-5, "invert_y flips analog_pitch");
     }
 }

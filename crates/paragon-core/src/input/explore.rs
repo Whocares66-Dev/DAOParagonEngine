@@ -169,9 +169,8 @@ impl World {
 /// `GameModeExplore::Update` (0x00712F90, which the combat mode's update 0x0076E6C0 runs first), its rules in the exe's
 /// order: the aim checked (0x00711E80, [`crate::gui::explore_targeting::check_targeting`] with the tables `game` carries); the filter's time
 /// run down by the mode's `dt` seconds, the game's pause not stopping it; the party's common attack target marked
-/// (`UpdateSelectedTargetMarker` 0x00712700, at 0x007130B5); the controlled creature's attack target kept as the
-/// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4); and `SetPaused(1, 0)` (0x00713135) where
-/// one of the pausing inputs is down (`pausing`, [`super::target_mode_down`]: it only pauses).
+/// (`UpdateSelectedTargetMarker` 0x00712700, at 0x007130B5); and the controlled creature's attack target kept as the
+/// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4).
 ///
 /// Its parts the host carries out at their place in the frame, for they need the scene; each answers the scene's query
 /// and hands it to core, which decides: the pick's countdown (`paragon_input::cursor::PickCountdowns::explore_update`)
@@ -182,14 +181,11 @@ impl World {
 /// `object_glow_colour`), the box select (`UpdateDragSelect` 0x00712450, core's `DragSelect`, the host giving the
 /// members' pixels), the steering (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80, core's
 /// `update_aim` and `mark_aimed_area`).
-pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32, pausing: bool) {
+pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32) {
     crate::gui::explore_targeting::check_targeting(game);
     game.world.input_mut().run_down_filter(dt);
     crate::gui::explore_target_marker::update_selected_target_marker(game.world, game.tables);
     game.world.store_pending_target();
-    if pausing {
-        game.world.set_paused(true, false);
-    }
 }
 
 impl super::InputState {

@@ -770,6 +770,78 @@ fn html_img_uses_direct_rgba_provider_without_calling_files() {
     );
 }
 
+/// HTML `<img>` bitmaps with straight-alpha transparent pixels (e.g. DDS rune icons storing `(255, 255, 255, 0)`
+/// outside the rune silhouette) are premultiplied before uploading to Ruffle so transparent pixels stay transparent
+/// instead of rendering opaque white square backgrounds.
+#[test]
+fn html_img_premultiplies_straight_alpha_transparent_pixels() {
+    let (device, _drawing) = device();
+    let files: Files = Box::new(|_| None);
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "html_premultiply_rgba",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.set_html_images(Box::new(|url| {
+        if url != "img://ico_rune.dds" {
+            return None;
+        }
+        // Left half: transparent white `(255, 255, 255, 0)`; right half: opaque green `(0, 255, 0, 255)`.
+        let mut rgba = Vec::with_capacity(8 * 8 * 4);
+        for _y in 0..8 {
+            for x in 0..8 {
+                if x < 4 {
+                    rgba.extend_from_slice(&[255, 255, 255, 0]);
+                } else {
+                    rgba.extend_from_slice(&[0, 255, 0, 255]);
+                }
+            }
+        }
+        Some(paragon_assets::atlas::Image {
+            width: 8,
+            height: 8,
+            rgba,
+        })
+    }));
+    g.tick(0.0);
+    g.invoke(
+        "_root",
+        "createTextField",
+        &[
+            ExternalValue::String("tf".into()),
+            ExternalValue::Number(10.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(0.0),
+            ExternalValue::Number(120.0),
+            ExternalValue::Number(80.0),
+        ],
+    );
+    g.set_variable("_root.tf.background", ExternalValue::Bool(true));
+    g.set_variable("_root.tf.backgroundColor", ExternalValue::Number(0.0));
+    g.set_variable("_root.tf.html", ExternalValue::Bool(true));
+    g.set_variable(
+        "_root.tf.htmlText",
+        ExternalValue::String(r#"<img src="img://ico_rune.dds" width="40" height="40">"#.into()),
+    );
+    g.tick(33.0);
+    assert_eq!(
+        drawn(&device, &mut g, (10, 20)),
+        [0, 0, 0, 0xFF],
+        "transparent white pixels must premultiply to clear over the black field rather than white"
+    );
+    assert_eq!(
+        drawn(&device, &mut g, (30, 20)),
+        [0, 0xFF, 0, 0xFF],
+        "opaque half of the rune icon still renders"
+    );
+}
+
 /// A kept over-the-frame movie with a bound host texture skips GPU re-encoding when its display list is
 /// unchanged, and re-renders immediately once the host calls `Gui::mark_bitmaps_changed`.
 #[test]

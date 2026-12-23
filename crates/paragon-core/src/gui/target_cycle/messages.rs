@@ -1,34 +1,6 @@
-use super::{Candidate, TargetRule, get_targeting_start_object_id, select_target, step_sorted_target};
+use super::{Candidate, TargetRule, select_target, step_sorted_target};
 use crate::world::World;
 use crate::world::state::object::Object;
-
-/// `GameModeExplore::HandleMessage_ActivateLinearTargetModeMessage` (0x0070D650): the analog handler's selection
-/// ([`handle_message_activate_analog_target_mode_message`], the same calls at 0x0070D661 and 0x0070D669); the message
-/// is always taken (`MOV AL, 1`, 0x0070D66E). Not kept: its zeroing of the pad stick's +0xB4 and +0xB8 first
-/// (0x0070D655), which no analog targeting here reads.
-pub fn handle_message_activate_linear_target_mode_message(
-    world: &World,
-    pending: Option<u32>,
-    selected: &mut Option<u32>,
-    can_glow: impl FnOnce(u32, &Object) -> bool,
-    name: impl FnOnce(&Object) -> String,
-) -> Option<Option<String>> {
-    handle_message_activate_analog_target_mode_message(world, pending, selected, can_glow, name)
-}
-
-/// `GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage` (0x0070D680): [`select_target`] of
-/// [`get_targeting_start_object_id`] (0x0070D683, 0x0070D68B), its answer [`select_target`]'s; the message is always
-/// taken (`MOV AL, 1`, 0x0070D690).
-pub fn handle_message_activate_analog_target_mode_message(
-    world: &World,
-    pending: Option<u32>,
-    selected: &mut Option<u32>,
-    can_glow: impl FnOnce(u32, &Object) -> bool,
-    name: impl FnOnce(&Object) -> String,
-) -> Option<Option<String>> {
-    let start = get_targeting_start_object_id(world, pending, *selected, can_glow);
-    select_target(world, selected, start, name)
-}
 
 /// `GameModeExplore::HandleMessage_SelectNextCreatureTargetMessage` (0x0070EE10): an `AreaObjectsIterator` from
 /// `g_selectedTarget` (0x00C06794, `selected`) with `IsCreatureTargetCandidate` (0x0070BFA0, [`TargetRule::Creature`])

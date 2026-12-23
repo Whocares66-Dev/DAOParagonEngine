@@ -228,6 +228,47 @@ pub(super) fn refresh(
         slot.unusable = slot.error != -1;
         slot.status = creature.map_or(0, |c| c.ability_status(ability));
     }
+
+    // Refresh active console radial sub-wheel slots (cooldowns, usability, and live item stacks).
+    for slot in &mut tree.controller.radial_slots {
+        if slot.ability == 0 {
+            continue;
+        }
+        let tag = slot.source.as_ref().map_or("", |s| s.tag.as_str()).to_owned();
+        if let Some(ref view) = slot.source {
+            let live_item = if w.get(view.id).is_some() && w.item(view.id).is_some() {
+                Some(view.id)
+            } else {
+                paragon_core::game::party::item_abilities::instance_of(w, selected_id, slot.ability, &tag)
+                    .map(|inst| inst.item)
+                    .filter(|&id| w.get(id).is_some() && w.item(id).is_some())
+            };
+            if let Some(item_id) = live_item {
+                let stack_changed = w.item(item_id).is_some_and(|i| i.stack != view.stack);
+                if item_id != view.id || stack_changed {
+                    slot.source = item_view(w, install, talks, item_names, item_id);
+                    if let Some(ref updated) = slot.source {
+                        slot.icon.clone_from(&updated.icon);
+                    }
+                }
+            } else if view.stack != 0
+                && let Some(ref mut v) = slot.source
+            {
+                v.id = paragon_core::scripting::value::OBJECT_INVALID;
+                v.stack = 0;
+            }
+        }
+        let depleted = slot.source.as_ref().is_some_and(|v| v.stack == 0);
+        slot.cooling = cooling(slot.ability, &tag);
+        slot.pending = !depleted && quickbar.is_some_and(|bar| bar.pending(slot.ability, &tag));
+        slot.error = if depleted {
+            paragon_core::game::abilities::gate::REASON_NO_ITEM
+        } else {
+            quickbar.map_or(-1, |bar| bar.error(slot.ability, &tag))
+        };
+        slot.unusable = slot.error != -1;
+        slot.status = creature.map_or(0, |c| c.ability_status(slot.ability));
+    }
 }
 
 /// Keep each live slot's buffers and copy the worksheet metadata only when its ability changes.
@@ -248,8 +289,204 @@ fn refresh_slot_metadata(slot: &mut Slot, base: &Slot, template: &str) {
     }
 }
 
+/// Reads the untranslated internal `abi_base.Label` cell for an ability row (empty if absent).
+fn abi_base_label(install: &paragon_assets::Index, ability: i32) -> String {
+    install
+        .worksheet_cell(1, ability, "Label")
+        .ok()
+        .and_then(|cell| match cell {
+            Cell::Text(text) => Some(text),
+            Cell::Number(_) => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Builds the dynamic slot list served under `GPRadial.Stats.QuickSlots.12..23` when `radialquickbar.gfx`
+/// sends `GUI.RMUpdateAbilitiesMessage <category>`, classified directly from `abi_base.gda` and `bitm_base.gda`.
+pub(in crate::ui::gui) fn build_radial_subwheel_slots(
+    w: &paragon_core::world::World,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    selected_id: u32,
+    category: i32,
+) -> Vec<Slot> {
+    use paragon_core::game::abilities::held::AbilityType;
+    use paragon_core::gui::controller::{ability_category, consumable_radial_category, radial_page};
+    use paragon_core::tables::abi_base;
+
+    if category == radial_page::INNER || category == radial_page::ADVANCED {
+        return Vec::new();
+    }
+
+    let creature = w.creature(selected_id);
+    let quickbar = w.interface().quickbars.get(&selected_id);
+    let cooldowns = w
+        .abilities(selected_id)
+        .map(paragon_core::game::abilities::held::Abilities::cooldowns);
+    let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
+    let data = InstallData::new(install, Some(talks));
+    let mut item_names = ItemCache::default();
+    let mut slots = Vec::new();
+
+    match category {
+        radial_page::ABILITIES | radial_page::MODAL_ABILITIES => {
+            let want_use_type = if category == radial_page::MODAL_ABILITIES {
+                ability_category::USE_TYPE_MODAL
+            } else {
+                ability_category::USE_TYPE_ACTIVATED
+            };
+            let mut seen = std::collections::HashSet::new();
+            if let Some(held) = w.abilities(selected_id) {
+                for kind in [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill] {
+                    for &ability in held.of_type(kind) {
+                        if ability <= 0 || !seen.insert(ability) {
+                            continue;
+                        }
+                        if abi_base::use_type(&data, ability) != Some(want_use_type) {
+                            continue;
+                        }
+                        if matches!(
+                            abi_base::gui_type(&data, ability),
+                            Some(
+                                ability_category::GUI_TYPE_HIDDEN
+                                    | ability_category::GUI_TYPE_ITEM_ACTIVE_HIDDEN
+                                    | ability_category::GUI_TYPE_ITEM_PASSIVE_HIDDEN
+                            )
+                        ) {
+                            continue;
+                        }
+                        let mut slot = ability_slot(install, talks, ability);
+                        slot.cooling = cooling(ability, "");
+                        slot.pending = quickbar.is_some_and(|bar| bar.pending(ability, ""));
+                        slot.error = quickbar.map_or(-1, |bar| bar.error(ability, ""));
+                        slot.unusable = slot.error != -1;
+                        slot.status = creature.map_or(0, |c| c.ability_status(ability));
+                        slots.push(slot);
+                    }
+                }
+            }
+        }
+        radial_page::POTIONS | radial_page::TRAPS | radial_page::POISONS | radial_page::PLOT => {
+            let mut seen = std::collections::HashSet::new();
+            for item_id in w.party_backpack() {
+                let (Some(obj), Some(item)) = (w.get(item_id), w.item(item_id)) else {
+                    continue;
+                };
+                if item.ability <= 0 {
+                    continue;
+                }
+                let abi_gui = abi_base::gui_type(&data, item.ability);
+                if consumable_radial_category(item.base_item, abi_gui) != Some(category) {
+                    continue;
+                }
+                if !seen.insert((item.ability, obj.tag.to_ascii_lowercase())) {
+                    continue;
+                }
+                let view = item_view(w, install, talks, &mut item_names, item_id);
+                let mut slot = ability_slot(install, talks, item.ability);
+                if let Some(ref v) = view {
+                    slot.icon.clone_from(&v.icon);
+                }
+                slot.source = view;
+                slot.ref_template.clone_from(&obj.resref);
+                slot.cooling = cooling(item.ability, &obj.tag);
+                slot.pending = quickbar.is_some_and(|bar| bar.pending(item.ability, &obj.tag));
+                slot.error = quickbar.map_or(-1, |bar| bar.error(item.ability, &obj.tag));
+                slot.unusable = slot.error != -1;
+                slot.status = creature.map_or(0, |c| c.ability_status(item.ability));
+                slots.push(slot);
+            }
+        }
+        _ => {}
+    }
+
+    slots
+}
+
+/// Refreshes console radial-wheel availability flags (`GUI.HasAbilities`, `GUI.HasModalAbilities`,
+/// `GUI.HasPotions`, `GUI.HasPoisons`, `GUI.HasLitany`, `Party.HealingPotionCount`) directly from live
+/// `World` creature abilities and party backpack items via `abi_base.gda` and `bitm_base.gda`.
+pub(super) fn refresh_radial_availability(
+    tree: &mut Tree,
+    w: &paragon_core::world::World,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    selected_id: u32,
+) {
+    use paragon_core::game::abilities::held::AbilityType;
+    use paragon_core::gui::controller::{
+        ability_category, consumable_radial_category, health_poultice_tier, radial_page,
+    };
+    use paragon_core::tables::abi_base;
+
+    let data = InstallData::new(install, Some(talks));
+    let mut has_abilities = false;
+    let mut has_modal = false;
+    if let Some(held) = w.abilities(selected_id) {
+        for kind in [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill] {
+            for &ability in held.of_type(kind) {
+                if ability <= 0 {
+                    continue;
+                }
+                if matches!(
+                    abi_base::gui_type(&data, ability),
+                    Some(
+                        ability_category::GUI_TYPE_HIDDEN
+                            | ability_category::GUI_TYPE_ITEM_ACTIVE_HIDDEN
+                            | ability_category::GUI_TYPE_ITEM_PASSIVE_HIDDEN
+                    )
+                ) {
+                    continue;
+                }
+                match abi_base::use_type(&data, ability) {
+                    Some(ability_category::USE_TYPE_ACTIVATED) => has_abilities = true,
+                    Some(ability_category::USE_TYPE_MODAL) => has_modal = true,
+                    _ => {}
+                }
+                if has_abilities && has_modal {
+                    break;
+                }
+            }
+        }
+    }
+    let mut has_potions = false;
+    let mut has_poisons = false;
+    let mut has_litany = false;
+    let mut healing_potions = 0i32;
+    for item_id in w.party_backpack() {
+        let Some(item) = w.item(item_id) else {
+            continue;
+        };
+        if item.ability <= 0 {
+            continue;
+        }
+        let abi_gui = abi_base::gui_type(&data, item.ability);
+        match consumable_radial_category(item.base_item, abi_gui) {
+            Some(radial_page::POTIONS) => has_potions = true,
+            Some(radial_page::POISONS | radial_page::TRAPS) => has_poisons = true,
+            Some(radial_page::PLOT) => has_litany = true,
+            _ => {}
+        }
+        let label = if (200_010..=200_013).contains(&item.ability) {
+            String::new()
+        } else {
+            abi_base_label(install, item.ability)
+        };
+        if health_poultice_tier(item.ability, item.base_item, &label).is_some() {
+            has_potions = true;
+            healing_potions += item.stack.max(1);
+        }
+    }
+    tree.controller.has_abilities = has_abilities;
+    tree.controller.has_modal_abilities = has_modal;
+    tree.controller.has_potions = has_potions;
+    tree.controller.has_poisons = has_poisons;
+    tree.controller.has_litany = has_litany;
+    tree.controller.healing_potion_count = healing_potions;
+}
+
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
-fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) -> Slot {
+pub(in crate::ui::gui) fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) -> Slot {
     let raw_use_type = install
         .worksheet_cell(1, ability, "UseType")
         .ok()

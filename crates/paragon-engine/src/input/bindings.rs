@@ -11,11 +11,11 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::WindowEvent;
 use paragon_core::input::bindings::{
-    Answer, Bindings, Devices, Event as InputEvent, KeyMessage, Mapper, Pressed, RawInput, Record, WHEEL_DELTA,
-    held_cursor_point, swapped_mouse_code,
+    Answer, Bindings, Devices, KeyMessage, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point,
+    swapped_mouse_code,
 };
-use paragon_core::input::tables::{NumberedInput, Trigger};
-use paragon_core::input::word::{InputWord, Modifiers};
+use paragon_core::input::tables::NumberedInput;
+use paragon_core::input::word::Modifiers;
 use paragon_data::tables::Tables;
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
@@ -148,22 +148,13 @@ fn engine_mouse_code(button: MouseButton, swapped: bool) -> Option<u16> {
     mouse_code(button).map(|code| swapped_mouse_code(code, swapped))
 }
 
-// RegisterActions (0x006E30D0). Use the same codes for held state and button events.
-const PAD_BUTTONS: [(u16, GamepadButton); 7] = [
-    (0, GamepadButton::DPadUp),
-    (1, GamepadButton::DPadDown),
-    (8, GamepadButton::LeftTrigger),
-    (9, GamepadButton::RightTrigger),
-    (10, GamepadButton::South),
-    (11, GamepadButton::East),
-    (12, GamepadButton::West),
-];
-
 /// Bevy's keys and buttons as the state query's devices.
 struct Held<'a> {
     keys: &'a ButtonInput<KeyCode>,
     buttons: &'a ButtonInput<MouseButton>,
     pad: Option<&'a Gamepad>,
+    deadzone_left: f32,
+    deadzone_right: f32,
     /// `SwapMouseButtons`.
     swapped: bool,
     /// False on a focus-loss frame after `ReleaseHeldKeys`/`ReleaseHeldMouseButtons` cleared the device states.
@@ -174,17 +165,23 @@ impl Pressed for Held<'_> {
     fn gamepad(&self, code: u16) -> Option<Answer> {
         let pad = self.pad?;
         // InputWord gamepad codes (0x00882680): ThumbLX, ThumbLY, ThumbRX, ThumbRY.
-        let axis = match code {
-            32 => GamepadAxis::LeftStickX,
-            33 => GamepadAxis::LeftStickY,
-            34 => GamepadAxis::RightStickX,
-            35 => GamepadAxis::RightStickY,
-            _ => {
-                let (_, button) = PAD_BUTTONS.iter().find(|(id, _)| *id == code)?;
-                return Some(Answer::Bool(pad.pressed(*button)));
+        // Apply radial deadzone so resting stick drift above Bevy's 0.05 default never causes ghost walking.
+        match code {
+            32 | 33 => {
+                let left = pad.left_stick();
+                let (lx, ly) = paragon_core::gui::controller::apply_radial_deadzone(left.x, left.y, self.deadzone_left);
+                Some(Answer::Float(if code == 32 { lx } else { ly }))
             }
-        };
-        pad.get(axis).map(Answer::Float)
+            34 | 35 => {
+                let right = pad.right_stick();
+                let (rx, ry) =
+                    paragon_core::gui::controller::apply_radial_deadzone(right.x, right.y, self.deadzone_right);
+                Some(Answer::Float(if code == 34 { rx } else { ry }))
+            }
+            // Digital gamepad buttons are owned exclusively by `input::controller` rather than PC's legacy
+            // `RegisterActions` gamepad entries.
+            _ => None,
+        }
     }
 
     fn key_down(&self, code: u16) -> bool {
@@ -348,7 +345,11 @@ pub fn read(
     mod_options: Option<Res<paragon_plugin::options::ModOptionsRegistry>>,
     pointer: super::controls::Pointer,
     mouse_buttons: Option<Res<super::controls::MouseButtons>>,
-    camera: Option<Res<crate::camera::GameCamera>>,
+    (camera, controller, controller_config): (
+        Option<Res<crate::camera::GameCamera>>,
+        Option<Res<super::controller::ControllerState>>,
+        Option<Res<super::controller::ControllerConfig>>,
+    ),
     (mut action_keys, mut remap): (ResMut<ActionKeys>, ResMut<KeyRemap>),
 ) {
     // Sync active modal keymaps from `ModOptionsRegistry` into `ActionKeys` before dispatching events.
@@ -378,7 +379,7 @@ pub fn read(
         window_events.push(event);
     }
     let raw = &mut registered.raw;
-    let mut events = if focus_lost {
+    let events = if focus_lost {
         // `ReleaseHeldKeys` (0x0087EE80) and `ReleaseHeldMouseButtons` (0x0087EF30) run on acquisition loss so held
         // keys (such as Tab glow) and mouse buttons emit synthetic releases instead of sticking across Alt+Tab.
         raw.release_held(swapped)
@@ -388,34 +389,30 @@ pub fn read(
         let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
         raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32)
     };
-    // The Win32 poll has no gamepad. Supply stick axes and gameplay buttons
-    // from one Bevy device, with Bevy's dead zones applied, only while the game owns focus.
-    let pad = if pointer.focused() && !focus_lost {
+    // The Win32 poll has no gamepad. Supply analog stick axes from one Bevy device, with radial deadzones applied,
+    // only while the game owns focus, controller input is enabled, and the console radial quickbar wheel is not
+    // capturing the pad. Digital gamepad buttons are owned exclusively by `input::controller`.
+    let defaults = super::controller::ControllerConfig::default();
+    let deadzone_left = controller_config
+        .as_deref()
+        .map_or(defaults.deadzone_left, |c| c.deadzone_left);
+    let deadzone_right = controller_config
+        .as_deref()
+        .map_or(defaults.deadzone_right, |c| c.deadzone_right);
+    let controller_disabled = controller_config
+        .as_deref()
+        .is_some_and(|c| c.preference == paragon_core::gui::controller::ControllerPreference::Disabled);
+    let radial_captures_pad = controller.as_deref().is_some_and(|c| c.radial_open);
+    let pad = if pointer.focused() && !focus_lost && !radial_captures_pad && !controller_disabled {
         pads.iter().find(|pad| {
-            pad.left_stick() != Vec2::ZERO
-                || pad.right_stick() != Vec2::ZERO
-                || PAD_BUTTONS.iter().any(|&(_, b)| pad.pressed(b) || pad.just_released(b))
+            let left = pad.left_stick();
+            let right = pad.right_stick();
+            paragon_core::gui::controller::apply_radial_deadzone(left.x, left.y, deadzone_left) != (0.0, 0.0)
+                || paragon_core::gui::controller::apply_radial_deadzone(right.x, right.y, deadzone_right) != (0.0, 0.0)
         })
     } else {
         None
     };
-    if let Some(pad) = pad {
-        for (code, button) in PAD_BUTTONS {
-            let word = InputWord::gamepad(code);
-            if pad.just_pressed(button) {
-                events.push(InputEvent {
-                    word,
-                    trigger: Trigger::Press,
-                });
-            }
-            if pad.just_released(button) {
-                events.push(InputEvent {
-                    word,
-                    trigger: Trigger::Release,
-                });
-            }
-        }
-    }
     // `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the state as Bevy's keys and buttons hold it after the frame's.
     if focus_lost {
         // Bevy lets go of its keys as the window loses the keyboard (`keyboard_input_system`, on `KeyboardFocusLost`)
@@ -452,6 +449,8 @@ pub fn read(
         keys: &keys,
         buttons: &buttons,
         pad,
+        deadzone_left,
+        deadzone_right,
         swapped,
         focused: !focus_lost,
     };
@@ -503,93 +502,7 @@ pub fn read(
 mod tests {
     use super::*;
     use paragon_core::input::bindings::{Answer, NO_CURSOR_POINT};
-    use paragon_core::input::word::mouse;
-
-    /// RegisterActions (0x006E30D0) binds Gamepad::LeftAction on release. The same button
-    /// confirms a valid target, skips a cutscene or skips a movie according to the active groups.
-    #[test]
-    fn stationary_gamepad_release_follows_the_active_input_groups() {
-        use GamepadButton::{DPadDown, DPadUp, East, LeftTrigger, RightTrigger, South, West};
-        use bevy::window::PrimaryWindow;
-        use paragon_core::input::{InputState, modes::Slot, tables::Group};
-
-        let release = |button, focused, mode, cursor: Option<Group>| {
-            let mut app = App::new();
-            test_bindings(&mut app);
-            let world = app.world_mut();
-            world.spawn((Window { focused, ..default() }, PrimaryWindow));
-            let mut input = world.resource_mut::<InputState>();
-            input.modes.activate(Slot::GameMode, mode);
-            if let Some(group) = cursor {
-                input.modes.activate(Slot::Cursor, group);
-            }
-            let mut pad = Gamepad::default();
-            pad.digital_mut().press(button);
-            let id = world.spawn(pad).id();
-            world.run_schedule(PreUpdate);
-            let pressed = world.resource_mut::<Messages<KeyMessage>>().drain().collect::<Vec<_>>();
-            if matches!(button, LeftTrigger | RightTrigger) {
-                assert_eq!(pressed, [KeyMessage::Other("UnpauseMessage")]);
-            } else {
-                assert!(pressed.is_empty());
-            }
-
-            let mut pad = world.get_mut::<Gamepad>(id).unwrap();
-            pad.digital_mut().clear();
-            pad.digital_mut().release(button);
-            world.run_schedule(PreUpdate);
-            world
-                .resource::<Messages<KeyMessage>>()
-                .iter_current_update_messages()
-                .copied()
-                .collect::<Vec<_>>()
-        };
-        let explore = Group::GameModeExplore;
-        for mode in [explore, Group::GameModeCombat] {
-            assert_eq!(
-                release(LeftTrigger, true, mode, None),
-                [KeyMessage::Other("ActivateLinearTargetModeMessage")]
-            );
-            assert_eq!(
-                release(RightTrigger, true, mode, None),
-                [KeyMessage::Other("ActivateAnalogTargetModeMessage")]
-            );
-        }
-        assert_eq!(
-            release(DPadUp, true, explore, None),
-            [KeyMessage::SelectAdjacentCharacter(true)]
-        );
-        assert_eq!(
-            release(DPadDown, true, explore, None),
-            [KeyMessage::SelectAdjacentCharacter(false)]
-        );
-        assert_eq!(
-            release(South, true, explore, None),
-            [KeyMessage::Other("PerformDefaultActionOnTargetMessage")]
-        );
-        assert_eq!(
-            release(East, true, explore, None),
-            [KeyMessage::Other("PerformSecondaryActionOnTargetMessage")]
-        );
-        let valid = Some(Group::TargetingModeOverValidTarget);
-        assert_eq!(
-            release(East, true, explore, valid),
-            [KeyMessage::CancelAbilityTargeting]
-        );
-        assert!(release(South, true, explore, valid).is_empty());
-        let invalid = Some(Group::TargetingModeOverInvalidTarget);
-        assert_eq!(
-            release(West, true, explore, valid),
-            [KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")]
-        );
-        assert!(release(West, false, explore, valid).is_empty());
-        assert!(release(West, true, explore, invalid).is_empty());
-        assert_eq!(
-            release(West, true, Group::GameModeCutscene, None),
-            [KeyMessage::SkipCutscene]
-        );
-        assert_eq!(release(West, true, Group::GameModeMovie, None), [KeyMessage::SkipMovie]);
-    }
+    use paragon_core::input::word::{InputWord, mouse};
 
     /// `QueryMouseState` 0x0087E0E0 #2 over Bevy's buttons: `SwapMouseButtons` swaps the codes 0x0C and 0x0D.
     #[test]
@@ -602,6 +515,8 @@ mod tests {
                 keys: &keys,
                 buttons: &buttons,
                 pad: None,
+                deadzone_left: 0.24,
+                deadzone_right: 0.27,
                 swapped,
                 focused: true,
             };
@@ -879,5 +794,45 @@ mod tests {
         let keys = paragon_core::input::bindings::ActionKeys::load(keymap_rows_for_locale(&install, &locale), None);
         assert_eq!(keys.get(Action::RunCharacterForward, 0), InputWord::key(0x2C));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gamepad_stick_drift_below_radial_deadzone_reads_zero() {
+        let keys = ButtonInput::default();
+        let buttons = ButtonInput::default();
+        let mut pad = Gamepad::default();
+        // Resting drift above Bevy's 0.05 default but below our 0.24 radial deadzone must stay zero.
+        pad.analog_mut().set(GamepadAxis::LeftStickX, 0.12);
+        pad.analog_mut().set(GamepadAxis::LeftStickY, -0.08);
+        let pressed = Held {
+            keys: &keys,
+            buttons: &buttons,
+            pad: Some(&pad),
+            deadzone_left: 0.24,
+            deadzone_right: 0.27,
+            swapped: false,
+            focused: true,
+        };
+        assert_eq!(pressed.gamepad(32), Some(Answer::Float(0.0)));
+        assert_eq!(pressed.gamepad(33), Some(Answer::Float(0.0)));
+
+        // Full deflection still reads exact -1.0, and LB/RB are not bound to legacy PC targeting inputs.
+        pad.analog_mut().set(GamepadAxis::LeftStickX, -1.0);
+        pad.analog_mut().set(GamepadAxis::LeftStickY, 0.0);
+        pad.digital_mut().press(GamepadButton::LeftTrigger);
+        pad.digital_mut().press(GamepadButton::RightTrigger);
+        let pressed = Held {
+            keys: &keys,
+            buttons: &buttons,
+            pad: Some(&pad),
+            deadzone_left: 0.24,
+            deadzone_right: 0.27,
+            swapped: false,
+            focused: true,
+        };
+        assert_eq!(pressed.gamepad(32), Some(Answer::Float(-1.0)));
+        assert_eq!(pressed.gamepad(33), Some(Answer::Float(0.0)));
+        assert_eq!(pressed.gamepad(8), None);
+        assert_eq!(pressed.gamepad(9), None);
     }
 }

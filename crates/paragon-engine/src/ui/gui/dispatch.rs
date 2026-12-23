@@ -222,8 +222,153 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 paragon_core::game::items::loot::close_container(&mut f.game, container);
             });
         }
+    } else if matches!(message, "GUIPopupLayer.ClearExamine" | "ClearExamine") {
+        tree.lock().clear_examine_popup();
+    } else if let Some(args) = message.strip_prefix("GUIPopupLayer.ShowItemExamine ") {
+        let mut parts = args.split_whitespace();
+        if let Some(id) = parts.next().and_then(|s| s.parse::<u32>().ok()) {
+            let compare = parts.next().is_some_and(|s| s == "1" || s.eq_ignore_ascii_case("true"));
+            let value = parts.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+            tree.lock().show_item_examine(id, compare, value);
+        }
     } else if message == "GUI.HideFullScreenGUI" {
         tree.lock().handle_message_hide_full_screen_gui_message(world, true);
+    } else if message == "GUI.NextRadialPageMessage" {
+        tree.lock().controller.next_page();
+    } else if message == "GUI.PrevRadialPageMessage" {
+        tree.lock().controller.prev_page();
+    } else if let Some(args) = message.strip_prefix("GUI.SetBattleMenuOnTopMessage") {
+        let on_top = args.trim().is_empty() || matches!(args.trim(), "1" | "true");
+        tree.lock().controller.battle_menu_on_top = on_top;
+    } else if let Some(id) = message
+        .strip_prefix("GUI.SelectedChar.JunkItem ")
+        .or_else(|| message.strip_prefix("SelectedChar.JunkItem "))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        tree.lock().controller.junk_item(id);
+    } else if let Some(id) = message
+        .strip_prefix("GUI.SelectedChar.UnJunkItem ")
+        .or_else(|| message.strip_prefix("SelectedChar.UnJunkItem "))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        tree.lock().controller.unjunk_item(id);
+    } else if let Some(args) = message
+        .strip_prefix("GUI.AssignToBattleMenuMessage ")
+        .or_else(|| message.strip_prefix("GUI.AssignToBattleMenu "))
+    {
+        if let Some((slot, ability, tag, template)) =
+            paragon_core::gui::panels::messages::parse_assign_battle_menu_args(args)
+            && (0..paragon_core::gui::controller::BATTLE_MENU_SLOTS as i32).contains(&slot)
+        {
+            let creature = tree
+                .lock()
+                .selected_char
+                .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
+            crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+                paragon_core::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
+                    &mut f.game,
+                    creature,
+                    slot,
+                    ability,
+                    tag,
+                    template,
+                );
+            });
+        }
+    } else if message == "Party.ToggleHoldPartyMessage" {
+        paragon_core::game::party::options::handle_message_toggle_hold_party_message(world.party_state_mut());
+        tree.lock().hold = world.party_state().hold;
+    } else if matches!(
+        message,
+        "GameModeExplore.ShowPartyPickerMessage" | "GameModeController.ShowPartyPicker"
+    ) {
+        world.set_game_mode(paragon_core::gui::GameMode::PartyPicker, false);
+    } else if message == "GameModeExplore.RadialDefaultMessage" {
+        if let Some(target) = world.input().explore.selected_target {
+            crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+                paragon_core::gui::explore_actions::perform_primary_action(&mut f.game, target);
+            });
+        }
+    } else if message == "GameModeExplore.UseBestHealthPotionMessage" {
+        use paragon_core::gui::controller::{health_poultice_tier, select_best_health_poultice};
+        use paragon_core::world::properties::PropertyValue;
+        use paragon_data::tables::{Cell, Tables};
+
+        let caster = paragon_core::game::party::selection::controlled(world.party_state());
+        let cur_hp = world.property(caster, paragon_core::game::combat::HEALTH, PropertyValue::Current);
+        let max_hp = world.property(caster, paragon_core::game::combat::HEALTH, PropertyValue::Total);
+        let missing_hp = (max_hp - cur_hp).max(0.0);
+        let use_most_appropriate = tree.lock().options.number("GameOptions.PotionOption") != 0.0;
+        let candidates: Vec<(u32, i32, u8, i32)> = world
+            .party_backpack()
+            .into_iter()
+            .filter_map(|item_id| {
+                let item = world.item(item_id)?;
+                if item.ability <= 0 {
+                    return None;
+                }
+                let label = if (200_010..=200_013).contains(&item.ability) {
+                    String::new()
+                } else {
+                    install
+                        .worksheet_cell(1, item.ability, "Label")
+                        .ok()
+                        .and_then(|c| match c {
+                            Cell::Text(t) => Some(t),
+                            Cell::Number(_) => None,
+                        })
+                        .unwrap_or_default()
+                };
+                let tier = health_poultice_tier(item.ability, item.base_item, &label)?;
+                Some((item_id, item.ability, tier, item.value))
+            })
+            .collect();
+        if let Some((item_id, ability_id)) =
+            select_best_health_poultice(&candidates, missing_hp, max_hp, use_most_appropriate)
+        {
+            crate::input::aim::perform_ability(
+                world,
+                install,
+                cache,
+                Some(talks),
+                ability_id,
+                caster,
+                item_id,
+                true,
+                Some(caster),
+            );
+        }
+    } else if let Some(args) = message.strip_prefix("GUI.RMUpdateAbilitiesMessage") {
+        let category = numeric_args(args)
+            .next()
+            .map_or(paragon_core::gui::controller::radial_page::INNER, |n| n as i32);
+        let selected = {
+            let t = tree.lock();
+            t.selected_char
+                .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()))
+        };
+        let slots = crate::ui::gui::tree_refresh::quickbar::build_radial_subwheel_slots(
+            world, install, talks, selected, category,
+        );
+        let mut t = tree.lock();
+        t.controller.radial_category = category;
+        t.controller.radial_subpage = 0;
+        t.controller.radial_slots = slots;
+    } else if message == "GUI.ConsoleEnterStringMessage" {
+        let mut t = tree.lock();
+        let default_str = t
+            .written
+            .get("GUI.ConsoleDefaultString")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Warden".into());
+        t.written.insert("GUI.KeyboardCanceled".into(), "0".into());
+        t.written.insert("GUI.ConsoleString".into(), default_str);
+    } else if message == "GameModeExplore.ToggleRadialTargetingMessage" {
+        // Sent by `radialquickbar.gfx` (`DidAction` in Toggle mode) when the wheel closes itself after an action.
+        tree.lock().controller.radial_open = false;
+    } else if message.starts_with("GUI.StartRumbleMessage") {
+        // Console haptic helper message: no-op gracefully.
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
         // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore
         // mode's SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.

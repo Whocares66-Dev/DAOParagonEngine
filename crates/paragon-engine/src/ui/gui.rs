@@ -31,7 +31,7 @@ use crate::ui::gui::scene_host::{
 };
 use crate::ui::gui::screen_messages::{levelup_chains, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{
-    quickbars_update, refresh_tree, refreshed, selection_changed, write_back_newly_acquired,
+    quickbars_update, refresh_tree, refreshed, selection_changed, sync_controller_tree, write_back_newly_acquired,
 };
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -244,6 +244,7 @@ impl Plugin for GuiPlugin {
                 Update,
                 (
                     write_back_newly_acquired,
+                    sync_controller_tree,
                     sync_mod_movies,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).

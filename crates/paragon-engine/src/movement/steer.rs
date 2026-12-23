@@ -485,6 +485,7 @@ mod tests {
         app.update();
         assert_eq!(lateral(&app), 0.0);
         app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        // LB cycles party members rather than holding legacy PC `DisableMovement`, so analog drive continues.
         app.world_mut()
             .get_mut::<Gamepad>(pad)
             .unwrap()
@@ -492,7 +493,7 @@ mod tests {
             .press(GamepadButton::LeftTrigger);
         app.update();
         assert_eq!(lateral(&app), -1.0);
-        assert_eq!(app.world().get::<PlayerSteering>(owner).unwrap().length, 0.0);
+        assert_eq!(app.world().get::<PlayerSteering>(owner).unwrap().length, 1.0);
 
         app.world_mut().despawn(pad);
         app.update();

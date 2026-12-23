@@ -73,6 +73,7 @@ pub struct CursorFrame<'w, 's> {
     creatures: Creatures<'w, 's>,
     install: Res<'w, crate::world::level::Install>,
     scene: PickScene<'w, 's>,
+    controller: Option<Res<'w, crate::input::controller::ControllerState>>,
 }
 
 /// The cursor's writes, after the core pick's read-only world access ends.
@@ -107,9 +108,13 @@ pub fn update_cursor(
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let aiming = f.scene.aiming();
+        let gamepad_aiming = aiming
+            && f.controller
+                .as_deref()
+                .is_some_and(crate::input::controller::ControllerState::is_gamepad);
         let dt = f.time.delta_secs();
         let mode = f.mode.mode();
-        if !f.countdown.of(mode).explore_update(dt, aiming, point) {
+        if !gamepad_aiming && !f.countdown.of(mode).explore_update(dt, aiming, point) {
             return;
         }
         // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other
@@ -117,24 +122,33 @@ pub fn update_cursor(
         let controlled = paragon_core::game::party::selection::controlled(&f.party);
         // The id the pick keeps ([`LastPick`]), where this pick set it.
         let (mut kept, mut kinds) = (None, None);
+        let active_camera = f.cameras.iter().find(|(c, _)| c.is_active);
         let picked = 'pick: {
             // The pick answers nothing with the pointer over the interface (MouseOverInterface, 0x0070EAAC).
-            if f.over.over {
+            // In Gamepad AoE aiming mode the hidden mouse pointer is ignored in favor of camera-center aiming.
+            if !gamepad_aiming && f.over.over {
                 break 'pick Picked::Nothing;
             }
             kept = Some(None); // a pick of no records (no pointer or camera: 0x0070B590) clears it (0x0070EDF2)
-            // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670),
-            // the window's pixels as ints; a negative one casts nothing (core `input::cursor::cast_cursor_ray`). The
-            // point is -1 on both with the cursor held or out of the client area (`OnWindowMessage` 0x00414970,
-            // `bindings::held_cursor_point`).
-            let (x, y) = point;
-            let (true, Some((camera, eye))) = (
-                f.pointer.physical().is_some() && paragon_core::input::cursor::cast_cursor_ray(point),
-                f.cameras.iter().find(|(c, _)| c.is_active),
-            ) else {
+            let cursor = if gamepad_aiming {
+                let Some(center) = f.pointer.center() else {
+                    break 'pick Picked::Nothing;
+                };
+                center
+            } else {
+                // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B,
+                // 0x00892670), the window's pixels as ints; a negative one casts nothing (core
+                // `input::cursor::cast_cursor_ray`). The point is -1 on both with the cursor held or out of the
+                // client area (`OnWindowMessage` 0x00414970, `bindings::held_cursor_point`).
+                let (x, y) = point;
+                if f.pointer.physical().is_none() || !paragon_core::input::cursor::cast_cursor_ray(point) {
+                    break 'pick Picked::Nothing;
+                }
+                f.pointer.logical(x, y)
+            };
+            let Some((camera, eye)) = active_camera else {
                 break 'pick Picked::Nothing;
             };
-            let cursor = f.pointer.logical(x, y);
             let Some(cast) =
                 crate::camera::projection::cursor_segment(camera, eye, cursor, f.scene.aspect.0, *f.scene.clip)
             else {
@@ -163,18 +177,34 @@ pub fn update_cursor(
             kinds = Some(records);
             picked
         };
+        // In Gamepad AoE targeting mode, guarantee a valid ground point along the camera's forward aim even when
+        // screen-center hits a creature that a ground-only AoE cannot lock onto, or hits sky/walls (`Picked::Nothing`).
+        let picked = if gamepad_aiming && let Some(aim) = w.input().aim.aim() {
+            match picked {
+                Picked::Object(id) if !paragon_core::gui::explore_targeting::valid_target(w, id, aim.target_type) => {
+                    w.place(id).map_or(Picked::Nothing, |p| Picked::Ground {
+                        walkable: true,
+                        at: [p.position.x, p.position.y, p.position.z],
+                    })
+                }
+                Picked::Nothing => gamepad_fallback_aim_point(w, controlled, aim.reach, active_camera.map(|(_, e)| e)),
+                other => other,
+            }
+        } else {
+            picked
+        };
         // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's
         // ground judged by CanMoveTo. The attribute's id is the object as it stands: the exe does not look it up
         // (0x0070F2C0).
         let mover = w.get(controlled).is_some();
         let grid = crate::movement::walk::shown_grid_in(world);
-        let (picked, can_move) =
-            paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
-                can_move_to(byte, mover, at, grid, f.scene.scene(), || {
-                    let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
-                    paragon_core::world::placement::safe_probe(w, &tables, controlled, false)
-                })
-            });
+        let targeted_player = if gamepad_aiming { None } else { f.over.targeted_player };
+        let (picked, can_move) = paragon_core::input::pick::update_cursor(targeted_player, picked, |at, byte| {
+            can_move_to(byte, mover, at, grid, f.scene.scene(), || {
+                let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
+                paragon_core::world::placement::safe_probe(w, &tables, controlled, false)
+            })
+        });
         let found = match picked {
             Picked::Object(target) => UnderCursor::Object(target),
             Picked::Ground { walkable, at } => UnderCursor::Ground {
@@ -203,6 +233,43 @@ pub fn update_cursor(
                 cursor,
             );
         });
+    }
+}
+
+/// Fallback ground aim point in front of `caster` along the camera's (or caster's) horizontal forward vector
+/// when screen-center raycast during Gamepad AoE targeting misses walkable terrain (e.g. pitched toward sky/wall).
+fn gamepad_fallback_aim_point(
+    w: &paragon_core::world::World,
+    caster: u32,
+    reach: f32,
+    eye: Option<&GlobalTransform>,
+) -> Picked {
+    let Some(place) = w.place(caster) else {
+        return Picked::Nothing;
+    };
+    let cam_fwd = eye
+        .map(|t| {
+            let fwd_game = crate::coords::to_game(*t.forward());
+            Vec2::new(fwd_game.x, fwd_game.y)
+        })
+        .filter(|v| v.length_squared() > 1e-4)
+        .map(Vec2::normalize);
+    let hero_fwd = Vec2::new(place.orientation.x, place.orientation.y);
+    let dir = cam_fwd.unwrap_or_else(|| {
+        if hero_fwd.length_squared() > 1e-4 {
+            hero_fwd.normalize()
+        } else {
+            Vec2::Y
+        }
+    });
+    let dist = (if reach > 0.5 { reach } else { 6.0 }).clamp(2.5, 8.0) * 0.6;
+    Picked::Ground {
+        walkable: true,
+        at: [
+            place.position.x + dir.x * dist,
+            place.position.y + dir.y * dist,
+            place.position.z,
+        ],
     }
 }
 

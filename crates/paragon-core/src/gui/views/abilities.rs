@@ -7,7 +7,7 @@ use crate::gui::chains::ChainEntry;
 use super::{ItemView, number};
 
 /// One quickbar slot: an ability, with what its tooltip and icon read.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slot {
     pub ability: i32,
     pub name: String,

@@ -36,12 +36,51 @@ fn strip_img_scheme(url: &str) -> Option<Cow<'_, str>> {
     }
 }
 
+struct LiveMovieAssets {
+    talks: Talks,
+    cache: MovieCache,
+    registered: Arc<Mutex<std::collections::HashMap<String, paragon_assets::atlas::Image>>>,
+    index: Arc<paragon_assets::Index>,
+    atlases: paragon_assets::atlas::Atlases,
+}
+
+impl LiveMovieAssets {
+    fn new(
+        talks: Talks,
+        cache: MovieCache,
+        registered: Arc<Mutex<std::collections::HashMap<String, paragon_assets::atlas::Image>>>,
+        index: Arc<paragon_assets::Index>,
+    ) -> Self {
+        let atlases = cache.fresh_atlases(&index).with_registered(registered.clone());
+        Self {
+            talks,
+            cache,
+            registered,
+            index,
+            atlases,
+        }
+    }
+
+    /// Rebinds `index` and `atlases` whenever `Talks::reload` mounted a different campaign's `Index` (e.g.
+    /// loading an Awakening or DLC save while `popuplayer` / `gp_popuplayer` / `tooltips` remained open from
+    /// the Start Menu) so expansion icons resolve immediately without rebuilding the movie.
+    fn sync(&mut self) {
+        if let Some(live) = self.talks.index()
+            && !Arc::ptr_eq(&live, &self.index)
+        {
+            self.atlases = self.cache.fresh_atlases(&live).with_registered(self.registered.clone());
+            self.index = live;
+        }
+    }
+}
+
 pub(super) struct CreateView<'a> {
     pub(super) lend: &'a Lend,
     pub(super) tree: &'a SharedTree,
     pub(super) shared: &'a Shared,
     pub(super) sounds: &'a InterfaceSounds,
     pub(super) scaleform: Option<&'a ModScaleform>,
+    pub(super) gamepad: Option<&'a crate::input::controller::GamepadGuiBridge>,
     pub(super) view: (u32, u32),
     pub(super) scale_factor: f64,
     pub(super) smooth_bitmaps: bool,
@@ -55,6 +94,7 @@ impl CreateView<'_> {
             shared,
             sounds,
             scaleform,
+            gamepad,
             view,
             scale_factor,
             smooth_bitmaps,
@@ -73,12 +113,24 @@ impl CreateView<'_> {
                 )
             })
             .expect("movie creation runs with the world lent");
-        let stem = movie
+        let logical_stem = movie
             .name
             .strip_suffix(".gfx")
             .or_else(|| movie.name.strip_suffix(".swf"))
             .unwrap_or(&movie.name);
-        let file = format!("{stem}.swf");
+        let (use_console, container_open, platform_name) = {
+            let t = tree.lock();
+            (
+                t.controller.console_ui_active(),
+                t.container.is_some(),
+                t.controller.platform_name(),
+            )
+        };
+        let resolved_stem =
+            paragon_core::gui::controller::resolve_movie_stem(logical_stem, use_console, container_open, |candidate| {
+                index.has(&format!("{candidate}.swf")) || index.has(&format!("{candidate}.gfx"))
+            });
+        let file = format!("{resolved_stem}.swf");
         let mut movie_size = view;
         // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
         let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
@@ -96,15 +148,23 @@ impl CreateView<'_> {
                 cache.converted_patched(&index, &file, scaleform, smooth_bitmaps)?
             };
             // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
-            let pictures = Rc::new(RefCell::new(cache.fresh_atlases(&index).with_registered(registered)));
-            let install = index.clone();
+            // Track the live `Install` index via `Talks` so long-lived movies (`popuplayer`, `gp_popuplayer`,
+            // `tooltips`) pick up newly mounted campaign atlases (e.g. Awakening/DLC icons) after a campaign switch.
+            let live_assets = Rc::new(RefCell::new(LiveMovieAssets::new(
+                talks.clone(),
+                cache.clone(),
+                registered,
+                index.clone(),
+            )));
             let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
             let movie_name_lower = movie.name.to_ascii_lowercase();
-            let html_pictures = pictures.clone();
+            let html_assets = live_assets.clone();
             let html_scaleform = scaleform.cloned();
             let html_movie_name = movie_name_lower.clone();
             let files: paragon_gui::player::Files = Box::new(move |url: &str| {
+                let mut assets = live_assets.borrow_mut();
+                assets.sync();
                 if let Some(trimmed) = strip_img_scheme(url) {
                     let smoothed_swf = |(p, stage): (paragon_assets::atlas::Image, Option<(u32, u32)>)| {
                         let (w, h) = stage.unwrap_or((p.width, p.height));
@@ -127,10 +187,21 @@ impl CreateView<'_> {
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
                     );
-                    return pictures
-                        .borrow_mut()
-                        .picture_for_stage(&trimmed, Some(portrait_stage))
-                        .map(smoothed_swf);
+                    let is_dynamic = trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+                        || assets.atlases.is_registered(&trimmed);
+                    if is_dynamic {
+                        return assets
+                            .atlases
+                            .picture_for_stage(&trimmed, Some(portrait_stage))
+                            .map(smoothed_swf);
+                    }
+                    let install = assets.index.clone();
+                    return files_cache.cached_img_swf(&install, &trimmed, || {
+                        assets
+                            .atlases
+                            .picture_for_stage(&trimmed, Some(portrait_stage))
+                            .map(smoothed_swf)
+                    });
                 }
                 let file = url.rsplit('/').next().unwrap_or("");
                 if let Some(sf) = &files_scaleform
@@ -142,6 +213,7 @@ impl CreateView<'_> {
                 }
                 // A movie loaded into a movie (the fonts' or a mod SWF override): `.swf` checked before `.gfx`.
                 // Returns the cached `Arc<[u8]>` directly without cloning `gfxfontlib.swf` on every movie load.
+                let install = assets.index.clone();
                 files_cache
                     .converted_patched(&install, file, files_scaleform.as_ref(), false)
                     .ok()
@@ -164,7 +236,9 @@ impl CreateView<'_> {
                 {
                     return Some(img);
                 }
-                html_pictures.borrow_mut().picture(base)
+                let mut assets = html_assets.borrow_mut();
+                assets.sync();
+                assets.atlases.picture(base)
             });
             let hook = Hook {
                 time_scale: time_scale.clone(),
@@ -176,9 +250,10 @@ impl CreateView<'_> {
                 sounds: sounds.clone(),
                 contexts,
                 movie: movie.name.clone(),
-                tags: crate::conversation::dialogue::talks::dialog_tags(&index),
+                tags: cache.dialog_tags(&index),
                 lend: lend.clone(),
                 scaleform: scaleform.cloned(),
+                gamepad: gamepad.cloned().unwrap_or_default(),
             };
             // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie
             // is told its authored size (`_root.OriginalStageWidth`, from its header); the layouts are made
@@ -231,6 +306,9 @@ impl CreateView<'_> {
                 movie.scale = scale_factor;
                 movie.own = movie_size;
                 movie.last_hit = None;
+                movie.loaded_stem = resolved_stem.to_owned();
+                movie.loaded_platform = platform_name;
+                movie.loaded_overlay_generation = index.overlay_generation();
             }
             Err(e) => {
                 error!("gui {}: {e}", movie.name);
@@ -242,5 +320,61 @@ impl CreateView<'_> {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_movie_assets_rebinds_to_new_campaign_index_after_talks_reload() {
+        let base_dir = std::env::temp_dir().join(format!("paragon_live_assets_base_{}", std::process::id()));
+        let exp_dir = std::env::temp_dir().join(format!("paragon_live_assets_exp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base_dir);
+        let _ = std::fs::remove_dir_all(&exp_dir);
+        std::fs::create_dir_all(&base_dir).unwrap();
+        std::fs::create_dir_all(&exp_dir).unwrap();
+
+        let base_index = Arc::new(paragon_assets::Index::build(&base_dir, None, None).unwrap());
+        let exp_index = Arc::new(paragon_assets::Index::build(&exp_dir, None, None).unwrap());
+        // Minimal 1x1 uncompressed RGBA8 DDS icon present only in the expansion campaign index.
+        let mut dds = vec![0u8; 128 + 4];
+        dds[0..4].copy_from_slice(b"DDS ");
+        dds[4..8].copy_from_slice(&124u32.to_le_bytes());
+        dds[8..12].copy_from_slice(&0x1007u32.to_le_bytes());
+        dds[12..16].copy_from_slice(&1u32.to_le_bytes());
+        dds[16..20].copy_from_slice(&1u32.to_le_bytes());
+        dds[76..80].copy_from_slice(&32u32.to_le_bytes());
+        dds[80..84].copy_from_slice(&0x41u32.to_le_bytes()); // DDPF_RGB | DDPF_ALPHAPIXELS
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes());
+        dds[92..96].copy_from_slice(&0x00FF_0000u32.to_le_bytes());
+        dds[96..100].copy_from_slice(&0x0000_FF00u32.to_le_bytes());
+        dds[100..104].copy_from_slice(&0x0000_00FFu32.to_le_bytes());
+        dds[104..108].copy_from_slice(&0xFF00_0000u32.to_le_bytes());
+        dds[128..132].copy_from_slice(&[0x10, 0x20, 0x30, 0xFF]);
+        exp_index.add_virtual_file("ep1", "ico_poultice_master.dds", dds);
+
+        let talks = Talks::new(base_index.clone());
+        let cache = MovieCache::default();
+        let registered = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let mut live = LiveMovieAssets::new(talks.clone(), cache.clone(), registered, base_index);
+
+        // Before campaign switch, the expansion icon is absent.
+        live.sync();
+        assert!(live.atlases.picture("ico_poultice_master.dds").is_none());
+
+        // Campaign switch reloads `Talks` and resets `MovieCache` in place; long-lived movies resolve the new icon.
+        talks.reload(exp_index);
+        cache.reset();
+        live.sync();
+        let img = live
+            .atlases
+            .picture("ico_poultice_master.dds")
+            .expect("long-lived movie must resolve expansion icon after campaign switch");
+        assert_eq!((img.width, img.height), (1, 1));
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+        let _ = std::fs::remove_dir_all(&exp_dir);
     }
 }

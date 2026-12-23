@@ -7,7 +7,7 @@ impl crate::gui::tree::Tree {
     /// being offline.
     pub(crate) fn client_options_path(&self, rest: &[&str]) -> Option<String> {
         match rest {
-            ["OnlineOptions", "EnableOnlineFeatures"] => Some("0".into()),
+            ["OnlineOptions", "EnableOnlineFeatures"] | ["GameOptions", "DemoMode"] => Some("0".into()),
             [key] if self.mod_options.contains_key(*key) => self.mod_options.get(*key).cloned(),
             _ => self.options.get(rest),
         }

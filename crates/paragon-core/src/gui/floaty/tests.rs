@@ -3599,6 +3599,7 @@ fn queued_frames_append_every_field_and_only_emit_groups_with_ids() {
             offscreen_ys: vec![value + 25],
             status: vec![(format!("status{offset}"), id)],
             bars: vec![(id, fraction, offset != 0)],
+            ..Batch::default()
         }
     }
 
@@ -3798,4 +3799,124 @@ fn hidden_owner_clears_stats_and_plot_icon_but_preserves_messages_and_action_bar
     layer.markers(&h, true, &options);
     assert_eq!(layer.find(c, Kind::Message), None, "destroyed owner loses message");
     assert_eq!(layer.find(c, Kind::ActionBar), None, "destroyed owner loses action bar");
+}
+
+/// Switching `FloatyLayer` to `UiMode::Console` removes any active PC `FloatyStats` plates and prevents
+/// `markers` from creating PC `FloatyStats` while console mode is active, even when highlight/hover is on.
+#[test]
+fn console_ui_mode_never_creates_pc_stats_floaties_and_clears_existing_ones() {
+    use crate::gui::controller::UiMode;
+
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    let hero = h.w.hero();
+    h.w.put_in_area(hero, 1);
+    *h.w.layout_origin_mut() = Some(Vec3::ZERO);
+    crate::test_support::set_health(&mut h.w, c, 10.0);
+    h.w.creature_data_mut(c).seen_by_party = true;
+    h.w.ask_and_take(GameMode::Explore, true);
+
+    let mut layer = FloatyLayer::default();
+    let options = Choices::default();
+    layer.markers(&h, true, &options);
+    assert!(layer.find(c, Kind::Stats).is_some(), "PC mode creates FloatyStats");
+
+    layer.set_ui_mode(UiMode::Console);
+    assert_eq!(
+        layer.find(c, Kind::Stats),
+        None,
+        "entering Console mode clears existing PC FloatyStats"
+    );
+
+    layer.markers(&h, true, &options);
+    assert_eq!(
+        layer.find(c, Kind::Stats),
+        None,
+        "Console mode never creates PC FloatyStats even with highlight active"
+    );
+}
+
+/// In Console mode, when `FloatyCapsule` owns the targeted NPC, standalone `PlotIcon` markers for that
+/// NPC are suppressed so the yellow `V` plot icon does not overlap the capsule label, and restored as
+/// soon as another object (or nothing) is targeted.
+#[test]
+fn console_target_suppresses_standalone_plot_icon_and_restores_when_untargeted() {
+    use crate::gui::controller::UiMode;
+
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    let hero = h.w.hero();
+    h.w.put_in_area(hero, 1);
+    *h.w.layout_origin_mut() = Some(Vec3::ZERO);
+    crate::test_support::set_health(&mut h.w, c, 10.0);
+    h.w.creature_data_mut(c).seen_by_party = true;
+    h.w.standing_mut(c).unwrap().map_marker.plot_giver = true;
+    h.w.ask_and_take(GameMode::Explore, true);
+
+    let mut layer = FloatyLayer::default();
+    layer.set_ui_mode(UiMode::Console);
+    let options = Choices {
+        plot_assist: true,
+        ..Choices::default()
+    };
+
+    layer.markers(&h, true, &options);
+    assert!(
+        layer.find(c, Kind::Icon).is_some(),
+        "untargeted NPC keeps its standalone PlotIcon"
+    );
+
+    layer.set_console_target(Some(c));
+    layer.markers(&h, true, &options);
+    assert_eq!(
+        layer.find(c, Kind::Icon),
+        None,
+        "targeted NPC suppresses standalone PlotIcon while FloatyCapsule owns its marker"
+    );
+
+    layer.set_console_target(None);
+    layer.markers(&h, true, &options);
+    assert!(
+        layer.find(c, Kind::Icon).is_some(),
+        "PlotIcon returns once the NPC is no longer the active console target"
+    );
+}
+
+/// Each recreated console `FloatyCapsule` allocates a fresh monotonic ID so a merged batch containing a
+/// destroy followed by a recreate never collides in `gp_floatylayer.gfx`'s `ProcessBatchUpdates` (which
+/// runs `BatchCreateIDs` before `BatchDestroyIDs` and would otherwise overwrite `m_mapFloaties[id]` and
+/// permanently orphan the prior capsule clip on screen).
+#[test]
+fn console_capsule_allocates_monotonic_ids_so_destroy_and_recreate_never_collide() {
+    use crate::gui::controller::UiMode;
+
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    let hero = h.w.hero();
+    h.w.put_in_area(hero, 1);
+    *h.w.layout_origin_mut() = Some(Vec3::ZERO);
+    h.w.ask_and_take(GameMode::Explore, true);
+
+    let mut layer = FloatyLayer::default();
+    layer.set_ui_mode(UiMode::Console);
+
+    // Frame 1: create first capsule.
+    let mut first = Batch::default();
+    layer.update_console_capsule(Some(c), &h, &mut first);
+    assert_eq!(first.create_ids.len(), 1);
+    let id1 = first.create_ids[0];
+
+    // Frame 2 + Frame 3 merged: destroy first capsule, then recreate for the same target.
+    let mut merged = Batch::default();
+    layer.update_console_capsule(None, &h, &mut merged);
+    layer.update_console_capsule(Some(c), &h, &mut merged);
+
+    assert_eq!(merged.destroy_ids, vec![id1]);
+    assert_eq!(merged.create_ids.len(), 1);
+    let id2 = merged.create_ids[0];
+    assert_ne!(
+        id1, id2,
+        "recreated console capsule must use a distinct monotonic ID from the destroyed capsule"
+    );
+    assert!(id2 > id1);
 }

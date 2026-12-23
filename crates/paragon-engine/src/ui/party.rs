@@ -136,7 +136,9 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
     });
 }
 
-/// Refreshes the picker and tests its stage ray. Only a click needs to apply core's picker transition.
+/// Refreshes the picker and tests its stage ray (mouse) or handles console gamepad controls (`gp_partypicker.gfx`
+/// is a display HUD; in vanilla console `GameModePartyPicker` itself drives companion cycling, A toggle, Y remove
+/// all, and B/Start accept).
 pub(crate) fn pointer(
     read: PointerRead,
     interface: Res<paragon_core::gui::Interface>,
@@ -144,9 +146,21 @@ pub(crate) fn pointer(
     mut scratch: Local<PointerScratch>,
     mut commands: Commands,
 ) {
-    let (over, click) = {
+    let (gamepad_mode, gamepad_events, over, click) = {
         let mut input = input.p1();
-        let Some(over) = pointer_over(&read, &interface, input.remote.cursor, &mut scratch) else {
+        let gamepad_mode = input
+            .controller
+            .as_deref()
+            .is_some_and(crate::input::controller::ControllerState::is_gamepad);
+        let gamepad_events = if gamepad_mode {
+            input
+                .controller
+                .as_deref()
+                .map_or_else(Vec::new, |c| c.movie_events.clone())
+        } else {
+            Vec::new()
+        };
+        let Some(over) = pointer_over(&read, &interface, input.remote.cursor, gamepad_mode, &mut scratch) else {
             if input.remote.last_press.is_some() {
                 input.remote.last_press = None;
             }
@@ -160,10 +174,55 @@ pub(crate) fn pointer(
             input.gui.0 = true;
         }
         let pressed = input.mouse.just_pressed(MouseButton::Left) || remote_click;
-        (over, stage_takes_press(pressed, input.over_interface.over))
+        (
+            gamepad_mode,
+            gamepad_events,
+            over,
+            !gamepad_mode && stage_takes_press(pressed, input.over_interface.over),
+        )
     };
     let mut t = read.tree.lock();
     let runs = t.picker_phase.runs();
+    let popup = t.popup;
+    if gamepad_mode {
+        let ordered = t
+            .picker
+            .as_ref()
+            .map_or_else(Vec::new, |p| stage_order_left_to_right(p, &read));
+        let Some(picker) = t.picker.as_mut() else { return };
+        let mut action = PickerGamepadAction::default();
+        if runs && !popup {
+            action = step_picker_gamepad(picker, &ordered, &gamepad_events);
+            if let Some(who) = action.focus {
+                update_hover(
+                    picker,
+                    who,
+                    paragon_core::world::World::from_ecs(input.p0()),
+                    &read,
+                    &mut scratch,
+                );
+            }
+        }
+        if let Some(feedback) = action.feedback {
+            t.invokes.push(paragon_core::gui::tree::Invoke {
+                movie: "partypicker".into(),
+                object: "PartyPicker".into(),
+                method: "GPFeedback".into(),
+                argument: Some(feedback.to_string()),
+            });
+        }
+        drop(t);
+        if let Some(who) = action.toggle {
+            commands.run_system_cached_with(select_under_cursor, who);
+        }
+        if action.clear_all {
+            commands.run_system_cached_with(dispatch_picker_action, "GameModeController.ClearPartyPicker");
+        }
+        if action.submit {
+            commands.run_system_cached_with(dispatch_picker_action, "GameModeController.SubmitPartyChanges");
+        }
+        return;
+    }
     let Some(picker) = t.picker.as_mut() else { return };
     if runs {
         if let Some(o) = over {
@@ -182,6 +241,132 @@ pub(crate) fn pointer(
     drop(t);
     if click && let Some(over) = over {
         commands.run_system_cached_with(select_under_cursor, over);
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct PickerGamepadAction {
+    focus: Option<u32>,
+    toggle: Option<u32>,
+    clear_all: bool,
+    submit: bool,
+    feedback: Option<u8>,
+}
+
+/// Orders stage entries visually left-to-right on screen by projecting their spawned stage clones through the active
+/// stage camera, falling back to `PickerStageEntry::key` order when a clone is not yet projected.
+fn stage_order_left_to_right(picker: &PickerView, read: &PointerRead) -> Vec<u32> {
+    let active_cam = read.cameras.iter().find(|(c, _)| c.is_active);
+    let mut screen_x: HashMap<u32, f32> = HashMap::new();
+    if let Some((camera, eye)) = active_cam {
+        for (_, clone, at) in &read.clones {
+            if let Ok(vp) = camera.world_to_viewport(eye, at.translation()) {
+                screen_x.insert(clone.0, vp.x);
+            }
+        }
+    }
+    let mut ranked: Vec<(bool, f32, i32, usize, u32)> = picker
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| {
+            let projected = screen_x.get(&e.creature).copied();
+            (projected.is_none(), projected.unwrap_or(0.0), e.key, idx, e.creature)
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    ranked.into_iter().map(|(_, _, _, _, id)| id).collect()
+}
+
+/// Applies one frame of gamepad input to the Party Picker stage: Left/Right/LB/RB cycle highlighted companions,
+/// Right Stick pans the stage camera, A toggles the highlighted companion, Y removes all unlocked companions, and
+/// B or Start submits/accepts the party (`gp_partypicker.gfx` button prompts).
+fn step_picker_gamepad(
+    picker: &mut PickerView,
+    ordered: &[u32],
+    events: &[paragon_core::gui::controller::GamepadMovieEvent],
+) -> PickerGamepadAction {
+    use paragon_core::gui::controller::{button_id, event_type};
+    use paragon_core::gui::panels::party::StagePan;
+
+    let mut action = PickerGamepadAction::default();
+    let mut focused = picker
+        .over
+        .as_ref()
+        .map(|o| o.0)
+        .filter(|id| ordered.contains(id))
+        .or_else(|| {
+            ordered
+                .iter()
+                .copied()
+                .find(|id| picker.entries.iter().any(|e| e.creature == *id && !e.hero))
+                .or_else(|| ordered.first().copied())
+        });
+
+    for &ev in events {
+        let pressed = ev.event_type == event_type::PRESSED;
+        let pressed_or_repeat = ev.event_type != event_type::RELEASED;
+        match ev.button {
+            button_id::DPAD_LEFT | button_id::LEFT_THUMB_LEFT | button_id::LEFT_SHOULDER
+                if pressed_or_repeat && !ordered.is_empty() =>
+            {
+                let cur = focused
+                    .and_then(|id| ordered.iter().position(|&c| c == id))
+                    .unwrap_or(0);
+                let next = if cur == 0 { ordered.len() - 1 } else { cur - 1 };
+                focused = Some(ordered[next]);
+            }
+            button_id::DPAD_RIGHT | button_id::LEFT_THUMB_RIGHT | button_id::RIGHT_SHOULDER
+                if pressed_or_repeat && !ordered.is_empty() =>
+            {
+                let cur = focused
+                    .and_then(|id| ordered.iter().position(|&c| c == id))
+                    .unwrap_or(0);
+                let next = (cur + 1) % ordered.len();
+                focused = Some(ordered[next]);
+            }
+            button_id::RIGHT_THUMB_LEFT if pressed_or_repeat => {
+                picker.pans.push(StagePan::Left);
+            }
+            button_id::RIGHT_THUMB_RIGHT if pressed_or_repeat => {
+                picker.pans.push(StagePan::Right);
+            }
+            button_id::BOTTOM_ACTION if pressed => {
+                action.toggle = focused;
+                action.feedback = Some(0);
+            }
+            button_id::TOP_ACTION if pressed => {
+                action.clear_all = true;
+                action.feedback = Some(1);
+            }
+            button_id::RIGHT_ACTION | button_id::START if pressed => {
+                action.submit = true;
+                action.feedback = Some(2);
+            }
+            _ => {}
+        }
+    }
+    action.focus = focused;
+    action
+}
+
+fn dispatch_picker_action(In(msg): In<&'static str>, world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    let mut log = Vec::new();
+    {
+        let mut t = tree.lock();
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        paragon_core::gui::panels::party::message(msg, &mut t, rules, &mut log);
+    }
+    for line in log {
+        info!("{line}");
     }
 }
 
@@ -225,6 +410,7 @@ pub(crate) struct PointerInput<'w> {
     over_interface: Res<'w, crate::ui::hud::PointerOverGui>,
     remote: ResMut<'w, crate::ui::gui::remote_hooks::GuiInput>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    controller: Option<Res<'w, crate::input::controller::ControllerState>>,
 }
 
 #[derive(Default)]
@@ -302,6 +488,7 @@ fn pointer_over(
     read: &PointerRead,
     interface: &paragon_core::gui::Interface,
     remote_cursor: Option<(f64, f64)>,
+    skip_raycast: bool,
     scratch: &mut PointerScratch,
 ) -> Option<Option<u32>> {
     let PointerRead {
@@ -380,6 +567,9 @@ fn pointer_over(
                 _ => *portrait = token.cloned(),
             }
         }
+    }
+    if skip_raycast {
+        return Some(None);
     }
     // The pointer: the window's, or the remote control's.
     let cursor = remote_cursor
@@ -820,5 +1010,90 @@ mod scene_tests {
         modes.bar_text(bar, EXIT_PARTY_PICKER_MESSAGE);
         modes.push(bar);
         assert!(!picker_escape_allowed(&tree, Some(&modes)));
+    }
+
+    #[test]
+    fn gamepad_party_picker_cycles_toggles_clears_and_submits() {
+        use paragon_core::gui::controller::{GamepadMovieEvent, button_id};
+        use paragon_core::gui::panels::party::{PickerStageEntry, StagePan};
+
+        let mut picker = PickerView {
+            entries: vec![
+                PickerStageEntry {
+                    creature: 1,
+                    hero: true,
+                    key: 0,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+                PickerStageEntry {
+                    creature: 2,
+                    hero: false,
+                    key: 1,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+                PickerStageEntry {
+                    creature: 3,
+                    hero: false,
+                    key: 2,
+                    stature: 1,
+                    blend_tree: String::new(),
+                    vfx: 0,
+                },
+            ],
+            ..PickerView::default()
+        };
+        let ordered = [2, 1, 3];
+
+        // Initial auto-focus picks the first non-hero entry (2).
+        let first = step_picker_gamepad(&mut picker, &ordered, &[]);
+        assert_eq!(first.focus, Some(2));
+        picker.over = Some((2, "Alistair".into(), String::new()));
+
+        // Right steps to 1, then A toggles 1 with GPFeedback(0).
+        let right_and_a = step_picker_gamepad(
+            &mut picker,
+            &ordered,
+            &[
+                GamepadMovieEvent::pressed(button_id::DPAD_RIGHT),
+                GamepadMovieEvent::pressed(button_id::BOTTOM_ACTION),
+            ],
+        );
+        assert_eq!(right_and_a.focus, Some(1));
+        assert_eq!(right_and_a.toggle, Some(1));
+        assert_eq!(right_and_a.feedback, Some(0));
+
+        // Left from 2 wraps around to 3, and Right Stick pans camera.
+        let left_and_pan = step_picker_gamepad(
+            &mut picker,
+            &ordered,
+            &[
+                GamepadMovieEvent::pressed(button_id::LEFT_THUMB_LEFT),
+                GamepadMovieEvent::pressed(button_id::RIGHT_THUMB_RIGHT),
+            ],
+        );
+        assert_eq!(left_and_pan.focus, Some(3));
+        assert_eq!(picker.pans, [StagePan::Right]);
+
+        // Y clears all unlocked companions with GPFeedback(1).
+        let clear = step_picker_gamepad(
+            &mut picker,
+            &ordered,
+            &[GamepadMovieEvent::pressed(button_id::TOP_ACTION)],
+        );
+        assert!(clear.clear_all);
+        assert_eq!(clear.feedback, Some(1));
+
+        // B accepts/submits party changes with GPFeedback(2).
+        let accept = step_picker_gamepad(
+            &mut picker,
+            &ordered,
+            &[GamepadMovieEvent::pressed(button_id::RIGHT_ACTION)],
+        );
+        assert!(accept.submit);
+        assert_eq!(accept.feedback, Some(2));
     }
 }

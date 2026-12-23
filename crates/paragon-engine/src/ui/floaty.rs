@@ -69,24 +69,87 @@ pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
 }
 
 /// The layer (`GUI::GUIFloatyLayer`), kept between frames by its one system, [`update`].
-#[derive(Default, Deref, DerefMut)]
+///
+/// Tracks independent PC (`floatylayer.gfx`) and Console (`gp_floatylayer.gfx`) state so hot-swapping between
+/// dormant players immediately diffs against the clips actually alive in each movie without tearing it down.
 pub(crate) struct Layer {
-    #[deref]
-    inner: FloatyLayer,
+    pc: FloatyLayer,
+    console: FloatyLayer,
+    mode: paragon_core::gui::controller::UiMode,
     generation: u64,
+    variant_generations: [u64; 2],
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        let mut pc = FloatyLayer::default();
+        pc.set_ui_mode(paragon_core::gui::controller::UiMode::Pc);
+        let mut console = FloatyLayer::default();
+        console.set_ui_mode(paragon_core::gui::controller::UiMode::Console);
+        Self {
+            pc,
+            console,
+            mode: paragon_core::gui::controller::UiMode::Pc,
+            generation: 0,
+            variant_generations: [0; 2],
+        }
+    }
+}
+
+impl std::ops::Deref for Layer {
+    type Target = FloatyLayer;
+
+    fn deref(&self) -> &Self::Target {
+        match self.mode {
+            paragon_core::gui::controller::UiMode::Pc => &self.pc,
+            paragon_core::gui::controller::UiMode::Console => &self.console,
+        }
+    }
+}
+
+impl std::ops::DerefMut for Layer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self.mode {
+            paragon_core::gui::controller::UiMode::Pc => &mut self.pc,
+            paragon_core::gui::controller::UiMode::Console => &mut self.console,
+        }
+    }
 }
 
 impl Layer {
-    /// Resets the layer whenever `floatylayer.gfx` was closed and recreated (`Tree::floaty_generation` advanced),
+    /// Resets both variants whenever `floatylayer` was closed and removed (`Tree::floaty_generation` advanced),
     /// ensuring the fresh movie instance recreates all active stats plates, arrows, action bars, plot icons, and barks.
     pub(crate) fn sync_generation(&mut self, generation: u64) -> bool {
         if self.generation == generation {
             false
         } else {
-            self.inner = FloatyLayer::default();
+            self.pc = FloatyLayer::default();
+            self.pc.set_ui_mode(paragon_core::gui::controller::UiMode::Pc);
+            self.console = FloatyLayer::default();
+            self.console.set_ui_mode(paragon_core::gui::controller::UiMode::Console);
             self.generation = generation;
             true
         }
+    }
+
+    /// Resets only the variant(s) whose per-mode generation advanced when a fresh `floatylayer` or `gp_floatylayer`
+    /// player was created while the other variant stayed dormant.
+    pub(crate) fn sync_variant_generations(&mut self, generations: [u64; 2]) {
+        if self.variant_generations[0] != generations[0] {
+            self.pc = FloatyLayer::default();
+            self.pc.set_ui_mode(paragon_core::gui::controller::UiMode::Pc);
+            self.variant_generations[0] = generations[0];
+        }
+        if self.variant_generations[1] != generations[1] {
+            self.console = FloatyLayer::default();
+            self.console.set_ui_mode(paragon_core::gui::controller::UiMode::Console);
+            self.variant_generations[1] = generations[1];
+        }
+    }
+
+    pub(crate) fn set_active_mode(&mut self, mode: paragon_core::gui::controller::UiMode) {
+        self.mode = mode;
+        (**self).set_ui_mode(mode);
     }
 }
 
@@ -332,18 +395,22 @@ fn update(
     ),
     mut names: Local<Names>,
 ) {
-    let (ready, stage, generation, options, scene_up) = {
+    let (ready, stage, generation, variant_generations, options, scene_up, ui_mode) = {
         let t = tree.lock();
         let options = t.options.floaty_choices();
         (
             t.floaty_ready,
             t.floaty_stage,
             t.floaty_generation,
+            t.floaty_variant_generations,
             options,
             t.screen_open("floatylayer"),
+            t.controller.ui_mode(),
         )
     };
     layer.sync_generation(generation);
+    layer.sync_variant_generations(variant_generations);
+    layer.set_active_mode(ui_mode);
     // Taken where the camera below is found: none, and the requests wait.
     let Some(requests) = requests else {
         return;
@@ -414,6 +481,10 @@ fn update(
         ground: ground.as_deref(),
         rooms: &rooms,
     };
+    let selected_target = world
+        .get_resource::<paragon_core::input::InputState>()
+        .and_then(|i| i.explore.selected_target);
+    layer.set_console_target(selected_target);
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
     layer.scene_shown(scene_up, &frame, options.plot_assist);
     layer.requests_taken(&frame, &options, requests);
@@ -439,9 +510,10 @@ fn update(
     }
     // `FloatyLayer::Update` (0x0063E5B0) advances on `worldTimer->GetDeltaSeconds()`, which freezes whenever the
     // world clocks are stopped (pause or `GameMode::Cutscene`).
-    let batch = layer.pass(floaty_step_dt(w, time.delta_secs()), &FrameScene(&frame));
+    let mut batch = layer.pass(floaty_step_dt(w, time.delta_secs()), &FrameScene(&frame));
+    layer.update_console_capsule(selected_target, &frame, &mut batch);
     if !batch.is_empty() {
-        tree.lock().floaty.append(batch);
+        tree.lock().floaty_mut(ui_mode).append(batch);
     }
 }
 
@@ -816,10 +888,13 @@ mod tests {
             layer.markers(&frame, false, &options);
             if tree.floaty_ready {
                 let batch = layer.pass(0.016, &FrameScene(&frame));
-                tree.floaty.append(batch);
+                tree.floaty_mut(paragon_core::gui::controller::UiMode::Pc).append(batch);
             }
         }
-        assert!(tree.floaty.is_empty(), "no batches accumulated while hidden");
+        assert!(
+            tree.floaty_mut(paragon_core::gui::controller::UiMode::Pc).is_empty(),
+            "no batches accumulated while hidden"
+        );
 
         // Movie becomes visible again and resumes delivery (`floaty_ready = true`).
         tree.floaty_ready = true;
@@ -860,5 +935,56 @@ mod tests {
         // Cutscene holds world clocks (`GameModeCutscene::Enter` -> `SetWorldClocksStopped(true)`).
         world.clock_mut().set_world_clocks_stopped(true);
         assert_eq!(floaty_step_dt(&world, 0.05), 0.0);
+    }
+
+    #[test]
+    fn dormant_floaty_variant_reset_isolates_pc_and_console_layers() {
+        use paragon_core::gui::controller::UiMode;
+
+        let (frame, _hero, _enemy) = test_frame_with_hovered_enemy_and_party();
+        let options = Choices::default();
+        let mut tree = paragon_core::gui::tree::Tree::default();
+        let mut layer = Layer::default();
+
+        // Populate PC floatylayer.
+        layer.set_active_mode(UiMode::Pc);
+        layer.markers(&frame, false, &options);
+        let pc_create = layer.pass(0.016, &FrameScene(&frame));
+        assert!(
+            pc_create
+                .arrays()
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchCreateIDs")
+        );
+
+        // First switch to Console resets only the Console variant while PC stays dormant.
+        tree.floaty_variant_reset(UiMode::Console);
+        layer.sync_variant_generations(tree.floaty_variant_generations);
+        layer.set_active_mode(UiMode::Console);
+        layer.markers(&frame, false, &options);
+        let console_create = layer.pass(0.016, &FrameScene(&frame));
+        assert!(
+            console_create
+                .arrays()
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchCreateIDs"),
+            "fresh console layer creates its own floaties"
+        );
+
+        // Switching back to dormant PC resumes with updates (not duplicate creates).
+        layer.set_active_mode(UiMode::Pc);
+        layer.markers(&frame, false, &options);
+        let pc_resume = layer.pass(0.016, &FrameScene(&frame));
+        let pc_resume_arrays = pc_resume.arrays();
+        assert!(
+            !pc_resume_arrays.iter().any(|(p, _)| *p == "FloatyLayer.BatchCreateIDs"),
+            "dormant PC layer preserves live clip IDs across console round-trip"
+        );
+        assert!(
+            pc_resume_arrays
+                .iter()
+                .any(|(p, _)| *p == "FloatyLayer.BatchUpdateStatsIDs"),
+            "dormant PC layer immediately updates its existing floaties"
+        );
     }
 }

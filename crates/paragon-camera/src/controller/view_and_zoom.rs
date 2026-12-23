@@ -75,6 +75,7 @@ impl CameraController {
     pub(super) fn base_update(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
         let mut told = Told::default();
         if std::mem::take(&mut self.reset_pending) {
+            self.orbit_reset.active = false;
             told.reset = Some(self.roof_rise(rig));
             self.reset_behind(rig, frame);
         }
@@ -82,7 +83,32 @@ impl CameraController {
         let read = self.read_input(rig, frame, dt, false);
         self.step_yaw_ease(rig, frame, read.yaw, dt);
         let pitch = if self.pitch_lock { 0.0 } else { read.pitch };
-        rig.set_input(self.pitch_lock, -read.yaw, -pitch);
+        if self.orbit_reset.active {
+            let deliberate_mouse_or_key = frame.input.latched
+                || frame.input.turn_left
+                || frame.input.turn_right
+                || (!self.pitch_lock && (frame.input.pitch_up || frame.input.pitch_down));
+            let deliberate_analog = self.orbit_reset.elapsed()
+                >= super::ease::OrbitResetEase::ANALOG_CANCEL_GRACE_SECONDS
+                && (frame.input.analog_yaw.abs() >= super::ease::OrbitResetEase::ANALOG_CANCEL_YAW_RATE
+                    || (!self.pitch_lock
+                        && frame.input.analog_pitch.abs() >= super::ease::OrbitResetEase::ANALOG_CANCEL_PITCH_RATE));
+            if deliberate_mouse_or_key || deliberate_analog {
+                self.orbit_reset.active = false;
+                rig.set_input(self.pitch_lock, -read.yaw, -pitch);
+            } else {
+                let (yaw, eased_pitch) = self.orbit_reset.advance(dt);
+                rig.trail.clear();
+                rig.clear_orbit_velocity();
+                rig.set_yaw(yaw);
+                if !self.pitch_lock {
+                    rig.set_pitch(eased_pitch);
+                }
+                rig.set_input(self.pitch_lock, 0.0, 0.0);
+            }
+        } else {
+            rig.set_input(self.pitch_lock, -read.yaw, -pitch);
+        }
         match self.script_zoom {
             None => told.zoom_in = self.apply_zoom_delta(rig, frame, read.zoom),
             Some(target) if dt != SETTLE_STEP => {
@@ -144,6 +170,25 @@ impl CameraController {
         self.setting = self.setting.clamp(-1.0, 1.0);
         self.blocked = false;
         self.setting == 1.0 || delta > 0.0
+    }
+
+    /// Toggles between overhead tactical view (`setting = -1.0`, when clear of level geometry) and close
+    /// over-the-shoulder view (`setting = 1.0`). Used by controller D-Pad Down.
+    pub fn toggle_tactical(&mut self, rig: &CameraRig, frame: &Frame) {
+        self.script_zoom = None;
+        self.blocked = false;
+        if self.tactical || self.setting < CLOSE_VIEW_ZOOM {
+            self.setting = 1.0;
+            self.tactical_blocked = false;
+        } else if self.is_tactical_view_clear(rig, frame, false) {
+            self.setting = -1.0;
+        } else {
+            self.setting = if (self.setting - CLOSE_VIEW_ZOOM).abs() < 0.05 {
+                1.0
+            } else {
+                CLOSE_VIEW_ZOOM
+            };
+        }
     }
 
     /// `IsTacticalViewClear` (0x0076F380): true in a level of rooms; else the rig's far place must be clear of the

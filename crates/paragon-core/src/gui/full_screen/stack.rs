@@ -36,23 +36,33 @@ impl Default for FullScreenStack {
 }
 
 impl FullScreenStack {
-    /// `ShowAndPushScene` (0x00610CE0): kept as the ring's last when it is in the ring, shown, and pushed. A scene
-    /// shown already is pushed all the same (`ShowScene` 0x0060AEB0 refuses it, the push at 0x00610D13 does not).
-    pub fn show_and_push(&mut self, screen: Screen) {
+    /// Push `screen`, recording it as the ring's last entry when present in `cycle`.
+    pub fn show_and_push_in(&mut self, screen: Screen, cycle: &[Screen]) {
         if screen == Screen::None {
             return;
         }
-        if CYCLE.contains(&screen) {
+        if cycle.contains(&screen) {
             self.last_ring = screen;
         }
         self.show(screen);
         self.ids.push(screen);
     }
 
+    /// `ShowAndPushScene` (0x00610CE0): kept as the ring's last when it is in [`CYCLE`], shown, and pushed. A scene
+    /// shown already is pushed all the same (`ShowScene` 0x0060AEB0 refuses it, the push at 0x00610D13 does not).
+    pub fn show_and_push(&mut self, screen: Screen) {
+        self.show_and_push_in(screen, &CYCLE);
+    }
+
+    /// Pop every active full-screen scene, then show and push `screen` using `cycle`.
+    pub fn show_only_in(&mut self, screen: Screen, cycle: &[Screen]) {
+        self.pop_all();
+        self.show_and_push_in(screen, cycle);
+    }
+
     /// `ShowOnlyFullScreen` (0x00611740): every scene popped, then this one shown and pushed.
     pub fn show_only(&mut self, screen: Screen) {
-        self.pop_all();
-        self.show_and_push(screen);
+        self.show_only_in(screen, &CYCLE);
     }
 
     /// `PopFullScreen` (0x0060F1E0): the top closed and taken off; nothing on an empty stack.
@@ -113,13 +123,18 @@ impl FullScreenStack {
         self.last_ring
     }
 
+    /// The scene cycled from a single-element stack within `cycle`.
+    pub fn cycled_in(&self, cycle: &[Screen], right: bool) -> Option<Screen> {
+        match self.ids.as_slice() {
+            [only] => only.cycled_in(cycle, right),
+            _ => None,
+        }
+    }
+
     /// The scene Tab or Shift+Tab shows: only with exactly one id on the stack and that id in the ring
     /// (`CycleFullScreenGUILeft` 0x006117B0, `Right` 0x00611890: the stack's count tested at 0x006117CC).
     pub fn cycled(&self, right: bool) -> Option<Screen> {
-        match self.ids.as_slice() {
-            [only] => only.cycled(right),
-            _ => None,
-        }
+        self.cycled_in(&CYCLE, right)
     }
 
     /// The scenes closed since the host last took them: each movie is to be told `_root.FinishSceneFromGame()`, then

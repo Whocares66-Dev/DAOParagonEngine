@@ -36,6 +36,19 @@ impl Tree {
 
     /// A token path's text before an array's `GetText`: an item's list answers its count.
     fn text(&self, path: &str) -> Option<String> {
+        // Console book movies (`gp_inventory`, `gp_characterrecord`, `gp_journal`, `gp_map`, `gp_abilities`)
+        // do not write `GUI.SelectedBookPage` themselves; `gp_bookback.gfx`'s `NavBar` observes it to show,
+        // highlight, and animate LT/RT feedback for the active console Book tab.
+        if path == "GUI.SelectedBookPage" && self.controller.ui_mode() == crate::gui::controller::UiMode::Console {
+            let page = self
+                .full_screens
+                .ids()
+                .iter()
+                .rev()
+                .find(|s| crate::gui::full_screen::CONSOLE_CYCLE.contains(s))
+                .map_or(super::NO_BOOK_PAGE, |s| s.id());
+            return Some(page.to_string());
+        }
         // What the interface itself wrote (`SetValue`) is the attribute's value from then on.
         if let Some(v) = self.written.get(path) {
             return Some(v.clone());
@@ -89,6 +102,8 @@ impl Tree {
             "Paperdoll" => Self::paperdoll_path,
             "Conversation" => Self::conversation_path,
             "Cutscene" => Self::cutscene_path,
+            "GPRadial" => crate::gui::controller::gp_radial_path,
+            "GPJunk" => crate::gui::controller::gp_junk_path,
             "Tutorials" => |tree, rest| crate::gui::panels::tutorials::get(&tree.tutorials, rest),
             _ => return self.system_path(root, tail),
         };
@@ -101,6 +116,7 @@ impl Tree {
     fn party_value(&self, rest: &[&str]) -> Option<String> {
         match rest {
             ["AutoLevelDefault"] => Some(u8::from(self.auto_level_default).to_string()),
+            ["HealingPotionCount"] => Some(self.controller.healing_potion_count.to_string()),
             _ => self.party_path(rest),
         }
     }

@@ -72,7 +72,8 @@ impl Tree {
         let waiting = self.full_screens.take_waiting();
         if let Some(screen) = waiting {
             let inventory_was_up = self.up(Screen::Inventory);
-            self.full_screens.show_only(screen);
+            let cycle = self.book_cycle();
+            self.full_screens.show_only_in(screen, cycle);
             if world.interface().open_container.is_some()
                 && Self::shown_alone_lets_container_go(screen, inventory_was_up)
             {

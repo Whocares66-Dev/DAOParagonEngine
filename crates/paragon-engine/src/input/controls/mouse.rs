@@ -126,6 +126,12 @@ impl Pointer<'_, '_> {
         window.cursor_position()
     }
 
+    /// Center of the primary window in logical pixels (used for controller AoE aiming).
+    pub fn center(&self) -> Option<Vec2> {
+        let window = self.window.single().ok()?;
+        Some(Vec2::new(window.width() * 0.5, window.height() * 0.5))
+    }
+
     /// A physical pixel as the window's logical position the camera's projection takes.
     pub fn logical(&self, x: i32, y: i32) -> Vec2 {
         Vec2::new(x as f32, y as f32) / self.scale_factor()

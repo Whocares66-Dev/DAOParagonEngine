@@ -194,6 +194,10 @@ pub enum CameraTarget {
     Switched { from: Vec3 },
     /// `SnapToTarget`: the focus at the controlled creature at once, the pan zeroed (0x0076EC00).
     Snap,
+    /// Smooth shortest-arc orbit reset (yaw and pitch) behind the controlled creature's facing direction (console R3).
+    CenterBehind,
+    /// Toggle between overhead tactical camera and close over-the-shoulder view (controller D-Pad Down).
+    ToggleTactical,
     /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter (the loading mode's 0x006C596D,
     /// character creation's, the dialogue's 0x0068FEDB, the cutscene's 0x00692980, the death mode's 0x0076E0F0, the fly
     /// camera's 0x0076D4A0; [`paragon_core::gui::mode_effects::enter_clears_pull_in`]): the pull-in cleared, whether or

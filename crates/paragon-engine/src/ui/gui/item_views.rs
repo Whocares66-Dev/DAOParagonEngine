@@ -11,9 +11,15 @@ use paragon_core::gui::tree::Invoke;
 /// sends none.
 pub(super) fn flash_if_full(tree: &SharedTree, failed: bool) {
     if failed {
-        let mut invoke = Invoke::new("inventory", "Inventory", "FlashFullOverlay");
+        let mut t = tree.lock();
+        let object = if t.controller.console_ui_active() && t.container.is_some() {
+            "Container"
+        } else {
+            "Inventory"
+        };
+        let mut invoke = Invoke::new("inventory", object, "FlashFullOverlay");
         invoke.argument = Some(String::new());
-        tree.lock().invokes.push(invoke);
+        t.invokes.push(invoke);
     }
 }
 
@@ -32,6 +38,24 @@ mod tests {
         assert_eq!(invokes.len(), 1);
         assert_eq!(invokes[0].movie, "inventory");
         assert_eq!(invokes[0].object, "Inventory");
+        assert_eq!(invokes[0].method, "FlashFullOverlay");
+        assert_eq!(invokes[0].argument.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn flash_if_full_targets_container_class_in_console_container_mode() {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.active = true;
+            t.controller.console_movies_available = true;
+            t.container = Some(Default::default());
+        }
+        flash_if_full(&tree, true);
+        let invokes = tree.lock().invokes.clone();
+        assert_eq!(invokes.len(), 1);
+        assert_eq!(invokes[0].movie, "inventory");
+        assert_eq!(invokes[0].object, "Container");
         assert_eq!(invokes[0].method, "FlashFullOverlay");
         assert_eq!(invokes[0].argument.as_deref(), Some(""));
     }

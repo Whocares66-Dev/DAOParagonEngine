@@ -32,6 +32,8 @@ pub(in crate::ui::gui) fn screen_keys(
             KeyMessage::ToggleMainInterface => out.push("ToggleMainInterfaceMessage".into()),
             KeyMessage::QuickLoad => out.push("LoadGameMessage -1 2".into()),
             KeyMessage::QuickSave if !quicksave.0 => quicksave.0 = true,
+            KeyMessage::Other("DisplayLastFullScreenGUIMessage") => out.push("DisplayLastFullScreenGUIMessage".into()),
+            KeyMessage::Other("HideFullScreenGUIMessage") => out.push("HideFullScreenGUIMessage".into()),
             // The one GUI message a binding may make (0x00611A20); the groups have let its text through.
             KeyMessage::Other(text) if text.starts_with("InvokeCallbackMessage ") => out.push(text.into()),
             KeyMessage::Other(text) if !paragon_core::gui::panels::messages::bindable(text) => {

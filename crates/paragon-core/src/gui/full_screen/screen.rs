@@ -84,8 +84,8 @@ pub const SCREENS: [Screen; 26] = [
     Screen::NewGame,
 ];
 
-/// The menus Tab and Shift+Tab step through, in order, wrapping (the ring the constructor fills at +0x1D4: scenes 0, 8,
-/// 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
+/// The menus Tab and Shift+Tab step through on PC, in order, wrapping (the ring the constructor fills at +0x1D4:
+/// scenes 0, 8, 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
 pub const CYCLE: [Screen; 6] = [
     Screen::CharacterRecord,
     Screen::Inventory,
@@ -93,6 +93,16 @@ pub const CYCLE: [Screen; 6] = [
     Screen::Map,
     Screen::Options,
     Screen::MainMenu,
+];
+
+/// The console Book menu tabs cycled with LT / RT (`gp_bookback.gfx` `NavBar.FinalizeInstance`, left-to-right).
+pub const CONSOLE_CYCLE: [Screen; 6] = [
+    Screen::Journal,
+    Screen::Map,
+    Screen::Inventory,
+    Screen::CharacterRecord,
+    Screen::Skills,
+    Screen::SpellsTalents,
 ];
 
 impl Screen {
@@ -182,12 +192,17 @@ impl Screen {
         scenes::by_movie(movie).map_or(Self::None, |s| Self::of_id(s.id))
     }
 
+    /// The menu after (`right`) or before this one in `cycle`, wrapping; none for a screen not in `cycle`.
+    pub fn cycled_in(self, cycle: &[Self], right: bool) -> Option<Self> {
+        let i = cycle.iter().position(|s| *s == self)?;
+        let n = cycle.len();
+        Some(cycle[if right { (i + 1) % n } else { (n + i - 1) % n }])
+    }
+
     /// The menu after (`right`) or before this one in [`CYCLE`], wrapping; none for a screen not in it
     /// (`CycleFullScreenGUIRight` 0x00611890: (i + 1) mod n; Left 0x006117B0: (n + i - 1) mod n).
     pub fn cycled(self, right: bool) -> Option<Self> {
-        let i = CYCLE.iter().position(|s| *s == self)?;
-        let n = CYCLE.len();
-        Some(CYCLE[if right { (i + 1) % n } else { (n + i - 1) % n }])
+        self.cycled_in(&CYCLE, right)
     }
 }
 

@@ -25,9 +25,13 @@ pub fn scene_b(movie: &str) -> u8 {
 }
 
 /// A scene's layer (the scene's +0x9C, the movie record's +0x2C), by the scene's movie; 0 (the floaty layer's) for a
-/// movie that is no scene's.
+/// movie that is no scene's. Console HUD overlays (`battlemenu`, `radialquickbar`) sit at layers 4 and 5 respectively.
 pub fn scene_layer(movie: &str) -> u8 {
-    crate::gui::scenes::by_movie(movie).map_or(0, |s| s.layer)
+    match movie {
+        "battlemenu" => 4,
+        "radialquickbar" => 5,
+        _ => crate::gui::scenes::by_movie(movie).map_or(0, |s| s.layer),
+    }
 }
 
 /// The movies in the manager's set's order (`GuiMovieSet`, sorted by `LayerLess` 0x00510900: the layer compared with

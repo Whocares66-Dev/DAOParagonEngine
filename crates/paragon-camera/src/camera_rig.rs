@@ -218,6 +218,20 @@ impl CameraRig {
         self.measured_pitch
     }
 
+    /// The orbit's live pitch (radians from straight above), falling back to [`Self::measured_pitch`] when no orbit
+    /// behaviour is active.
+    pub fn orbit_pitch(&self) -> f32 {
+        self.orbit().map_or(self.measured_pitch, |orbit| orbit.pitch)
+    }
+
+    /// Zeroes any residual orbit yaw/pitch velocity so a programmatic angle transition does not overshoot.
+    pub fn clear_orbit_velocity(&mut self) {
+        if let Some(orbit) = self.orbit_mut() {
+            orbit.yaw_speed = 0.0;
+            orbit.pitch_speed = 0.0;
+        }
+    }
+
     /// The eased zoom, 0 far to 1 close (+0x24).
     pub fn zoom(&self) -> f32 {
         self.zoom

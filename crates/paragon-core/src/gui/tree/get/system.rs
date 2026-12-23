@@ -33,6 +33,21 @@ impl Tree {
                     let item = self.item(id)?;
                     return with_tail(Some(field), |parts| item.field(parts));
                 }
+                if let Some(field) = tail.strip_prefix("ExamineItem.") {
+                    let id = self
+                        .written
+                        .get("GUIPopupLayer.ExamineItem")
+                        .or_else(|| {
+                            (!self.controller.examine.item_id.is_empty()).then_some(&self.controller.examine.item_id)
+                        })?
+                        .parse()
+                        .ok()?;
+                    let item = self.item(id)?;
+                    return with_tail(Some(field), |parts| item.field(parts));
+                }
+                if let Some(value) = crate::gui::controller::examine_popup_path(self, tail) {
+                    return Some(value);
+                }
                 // Not yet written: as ResetPopup (0x00708C70) leaves it (popup.rs).
                 crate::gui::panels::popup::unset(tail)
             }
@@ -48,7 +63,18 @@ impl Tree {
                 _ => None,
             },
             "GameMode" => match tail {
-                Some("CloseSceneCompletely") => Some(u8::from(self.gui_finished).to_string()),
+                // `GameModeGUI` alone registers `CloseSceneCompletely` (`GameModeGUI::Enter` 0x007187D0); in
+                // `GameModePregame` and `GameModeDead`, `TokenManager::Find("GameMode.CloseSceneCompletely")` returns
+                // null, which `gp_saveload.gfx` tests to skip the "lose unsaved progress" confirmation outside in-game
+                // `GameModeGUI`. Preserve `"1"` across `GameModeGUI::Leave` when `gui_finished` is set for deferred
+                // in-game `FinishSceneFromGame` delivery.
+                Some("CloseSceneCompletely") => (self.game_mode == crate::gui::GameMode::Gui
+                    || (self.gui_finished
+                        && !matches!(
+                            self.game_mode,
+                            crate::gui::GameMode::Pregame | crate::gui::GameMode::Dead
+                        )))
+                .then(|| u8::from(self.gui_finished).to_string()),
                 Some("ShowStartMenuContents") => Some(u8::from(self.show_start_menu_contents).to_string()),
                 _ => None,
             },
@@ -91,9 +117,15 @@ impl Tree {
             // (0x0051EC60) finds nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is
             // true in a SWF 7 or later movie, and hid the options' Full Screen box, #497).
             "Scaleform" => match tail {
-                Some("Platform") => Some("PC".into()),
+                Some("Platform") => Some(self.controller.platform_name().into()),
                 // Made set (`enableDebugMovie(true)` in the constructor 0x00517790).
                 Some("EnableDebugMovie") => Some("1".into()),
+                Some("Gamepad_ThumbLX") => Some(self.controller.analog.thumb_lx.to_string()),
+                Some("Gamepad_ThumbLY") => Some(self.controller.analog.thumb_ly.to_string()),
+                Some("Gamepad_ThumbRX") => Some(self.controller.analog.thumb_rx.to_string()),
+                Some("Gamepad_ThumbRY") => Some(self.controller.analog.thumb_ry.to_string()),
+                Some("Gamepad_LeftTrigger") => Some(self.controller.analog.left_trigger.to_string()),
+                Some("Gamepad_RightTrigger") => Some(self.controller.analog.right_trigger.to_string()),
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
@@ -144,6 +176,17 @@ impl Tree {
             // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
             // (0x00613D3E, attribute at 0x00613D42).
             ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
+            ["PS3EnterAssignedToX"] => Some("1".into()),
+            ["SignedIn" | "KeyboardCanceled"] => Some("0".into()),
+            ["RadialPage"] => Some(self.controller.radial_page.to_string()),
+            ["PrevRadialPage"] => Some(u8::from(self.controller.has_prev_radial_page()).to_string()),
+            ["NextRadialPage"] => Some(u8::from(self.controller.has_next_radial_page()).to_string()),
+            ["AbilityScene"] => Some(self.controller.ability_scene.to_string()),
+            ["HasAbilities"] => Some(u8::from(self.controller.has_abilities).to_string()),
+            ["HasPotions"] => Some(u8::from(self.controller.has_potions).to_string()),
+            ["HasModalAbilities"] => Some(u8::from(self.controller.has_modal_abilities).to_string()),
+            ["HasPoisons"] => Some(u8::from(self.controller.has_poisons).to_string()),
+            ["HasLitany"] => Some(u8::from(self.controller.has_litany).to_string()),
             _ => None,
         }
     }

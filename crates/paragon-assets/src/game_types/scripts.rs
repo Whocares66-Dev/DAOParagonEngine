@@ -43,7 +43,9 @@ impl Strings {
         let language = index.language();
         let mut tables = talk_tables::TalkTables::new();
         let mut errors = Vec::new();
+        let mut loaded_stems = std::collections::HashSet::new();
         for stem in index.talk_table_stems() {
+            loaded_stems.insert(stem.to_ascii_lowercase());
             tables.load_tables(
                 &stem,
                 language,
@@ -60,6 +62,7 @@ impl Strings {
         }
         let mut fallback = talk_tables::TalkTables::new();
         for stem in index.fallback_talk_table_stems() {
+            loaded_stems.insert(stem.to_ascii_lowercase());
             fallback.load_tables(
                 &stem,
                 language,
@@ -67,6 +70,37 @@ impl Strings {
                 |name| {
                     index
                         .read_any_campaign_text_copy(name)
+                        .ok()
+                        .and_then(|bytes| tlk::Table::parse(bytes).ok())
+                        .map(Arc::new)
+                },
+            );
+        }
+        // Also load extra loose override `.tlk` files matching the active language (e.g. console UI string tables
+        // like `daogamepad_en-us.tlk` in `override/`) as fallback tables so console-only StrRefs resolve without
+        // ever shadowing vanilla core/campaign strings.
+        let lang_suffix = format!("_{}.tlk", language.to_ascii_lowercase());
+        let mut extra_stems: Vec<String> = index
+            .names()
+            .filter_map(|name| {
+                let lower = name.to_ascii_lowercase();
+                let stem = lower.strip_suffix(&lang_suffix)?;
+                if stem.is_empty() || stem.ends_with("_f") || loaded_stems.contains(stem) {
+                    return None;
+                }
+                Some(stem.to_owned())
+            })
+            .collect();
+        extra_stems.sort();
+        extra_stems.dedup();
+        for stem in extra_stems {
+            fallback.load_tables(
+                &stem,
+                language,
+                |name| index.has(name),
+                |name| {
+                    index
+                        .read(name)
                         .ok()
                         .and_then(|bytes| tlk::Table::parse(bytes).ok())
                         .map(Arc::new)

@@ -38,6 +38,9 @@ pub struct Input {
     pub pan_down: bool,
     pub pan_left: bool,
     pub pan_right: bool,
+    /// Gamepad right-stick analog yaw/pitch rates (radians/sec normalized to controller scale).
+    pub analog_yaw: f32,
+    pub analog_pitch: f32,
     /// Input 43, the cursor's pixel, none where the input has no cursor.
     pub cursor: Option<[i32; 2]>,
     /// The cursor against the client rectangle for the screen's edge: its place and the client's size, pixels.

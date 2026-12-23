@@ -22,6 +22,7 @@ pub struct Settings {
     pub(crate) no_ground: bool,
     pub(crate) no_mods: bool,
     pub(crate) load_sync: bool,
+    pub(crate) controller: paragon_core::gui::controller::ControllerPreference,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -232,6 +233,10 @@ impl Settings {
                 )
             }),
             load_sync: present("PARAGON_LOAD_SYNC"),
+            controller: text("PARAGON_CONTROLLER")
+                .map_or_else(paragon_core::gui::controller::ControllerPreference::default, |raw| {
+                    paragon_core::gui::controller::ControllerPreference::parse(&raw)
+                }),
         }
     }
 }

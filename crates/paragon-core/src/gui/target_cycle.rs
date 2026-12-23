@@ -15,12 +15,11 @@ mod selection;
 
 pub use candidates::{AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, step_sorted_target};
 pub use messages::{
-    handle_message_activate_analog_target_mode_message, handle_message_activate_linear_target_mode_message,
     handle_message_select_next_creature_target_message, handle_message_select_next_hostile_target_message,
     handle_message_select_next_usable_object_message, handle_message_select_previous_creature_target_message,
     handle_message_select_previous_hostile_target_message, handle_message_select_previous_usable_object_message,
 };
-pub use selection::{get_targeting_start_object_id, select_target};
+pub use selection::select_target;
 
 #[cfg(test)]
 mod tests;
