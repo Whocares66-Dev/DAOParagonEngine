@@ -49,3 +49,4 @@ Problem states what happens and where (error, machine, switches). Analysis recor
 - **No game files in the repository**: Paragon reads the player's install directly.
 - **Licence**: GPL-3.0-or-later.
 - **Shaders**: port shader families from `DAOElgaraShaders` (`tools/shader_hlsl.py`) into `crates/paragon-engine/src/render/shaders/`, citing the decompiled listing at the shader head. The forward camera renders in linear HDR (`render/render_path.rs`), applying the game's frame effects and per-area colour grading (`render/frame.rs`, `render/grade.rs`) with optional modern enhancements (`render/enhancements.rs`).
+- **Detailed stats**: any time an `Effects` block, ability spec, stat breakdown, or tooltip formatter is added or modified under `crates/paragon-core/src/gui/detailed_stats/`, consult `dev/DETAILED_STATS.md` and check against it for style and terminology violations.
