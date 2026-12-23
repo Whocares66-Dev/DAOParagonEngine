@@ -1,4 +1,4 @@
-use super::{parameter_vectors, sun_uniforms};
+use super::{PbrSlots, parameter_vectors, sun_uniforms};
 use crate::render::frame_space::sanitize_authored_rgb;
 use crate::render::material::vector;
 use crate::world::level::lights::ObjectLighting;
@@ -6,11 +6,14 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
+use paragon_core::rendering::material_instance::TerrainModel;
 
 impl Loader<'_> {
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and
     /// normal palette, the tile's masks and lightmap, the palette's layout and the layers' tiling
-    /// from the object, the area's sun and fog.
+    /// from the object, the area's sun and fog. The player's authored maps of the palette, where Terrain1 draws it,
+    /// take the stock ones' bindings. The game's own height palette (mml_tReliefMapPalette, mml_mReliefScale) is not
+    /// read: Terrain1.psh does not either, and most levels' are blank.
     pub(super) fn terrain_material(
         &mut self,
         key: &str,
@@ -41,11 +44,46 @@ impl Loader<'_> {
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         // Terrain.mat's smpPalette is Default_Missing; its three masks name no default (inferred: black).
-        let palette = texture("palette", &defaults.missing);
-        let normal_palette = texture("normal", &defaults.flat_normal);
+        let mut palette = texture("palette", &defaults.missing);
+        let mut normal_palette = texture("normal", &defaults.flat_normal);
         let mask_v = texture("maskv", &defaults.black);
         let mask_a = texture("maska", &defaults.black);
         let mask_a2 = texture("maska2", &defaults.black);
+        let model = TerrainModel::of(&object.pixel_shader).unwrap_or(TerrainModel::Terrain1);
+        let mut kind = Vec4::new(model as u32 as f32, 0.0, 0.0, 0.0);
+        let (mut orm, mut height) = (defaults.white.clone(), defaults.gray50.clone());
+        let [palette_dimensions] = parameter_vectors(object, "mml_vpalette_dimensions");
+        let [palette_parameters] = parameter_vectors(object, "mml_vpalette_parameters");
+        let mut height_ranges = [Vec4::ZERO; 4];
+        if model == TerrainModel::Terrain1
+            && let Some(name) = object.texture("palette").map(str::to_ascii_lowercase)
+        {
+            let stem = name.strip_suffix(".dds").unwrap_or(&name);
+            let cells = palette_dimensions.zw().as_uvec2().max(UVec2::ONE);
+            if let Some(map) = self.pbr_height(stem, object, PbrSlots::TERRAIN, cells) {
+                height = map.image;
+                kind.y = 1.0;
+                // The layers are numbered down the columns (cell_of in dao_terrain.wesl).
+                for layer in 0..8 {
+                    let cell = (layer % cells.y) * cells.x + layer / cells.y;
+                    let range = map.ranges.get(cell as usize).copied().unwrap_or_default();
+                    let row = &mut height_ranges[layer as usize / 2];
+                    *row = if layer % 2 == 0 {
+                        range.extend(row.z).extend(row.w)
+                    } else {
+                        row.xy().extend(range.x).extend(range.y)
+                    };
+                }
+            }
+            if let Some(maps) = self.pbr_maps(stem, object, PbrSlots::TERRAIN, Some(&name)) {
+                (palette, orm) = (maps.base, maps.orm);
+                kind.z = 1.0;
+                if let Some((normal, layout)) = maps.normal {
+                    normal_palette = normal;
+                    kind.w = f32::from(layout as u8);
+                }
+            }
+        }
         // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80); the atlas is the
         // object's mml_tLightmap.
         let lightmap = if atlas.is_empty() {
@@ -56,8 +94,6 @@ impl Loader<'_> {
         // Terrain.mat's HighLod smpLightmap default is Default_White.
         .unwrap_or_else(|| self.defaults.white.clone());
         let [tint_add] = parameter_vectors(object, "mml_vtintaddvalue");
-        let [palette_dimensions] = parameter_vectors(object, "mml_vpalette_dimensions");
-        let [palette_parameters] = parameter_vectors(object, "mml_vpalette_parameters");
         let detail_base = crate::render::lights::detail_ambient(self.definitions.detail());
         let mut params = crate::render::material::terrain::DaoTerrainParams {
             lightmap_offset_scale: Vec4::from_array(place),
@@ -68,13 +104,8 @@ impl Loader<'_> {
             // `srgb_to_linear_extended` in `dao_terrain.wesl`, matching DX9 Terrain1.psh).
             specular: parameter_vectors(object, "mml_vspecularcolor")
                 .map(crate::render::frame_space::sanitize_authored_rgba),
-            model: Vec4::new(
-                paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
-                    .map_or(0.0, |m| m as u32 as f32),
-                0.0,
-                0.0,
-                0.0,
-            ),
+            model: kind,
+            height_ranges,
             palette_dimensions,
             palette_parameters,
             uv_scale: parameter_vectors(object, "mml_muvscalevalues"),
@@ -104,6 +135,8 @@ impl Loader<'_> {
             mask_a,
             mask_a2,
             normal_palette,
+            orm,
+            height,
             reflection,
             state: object.draw,
         });
@@ -172,5 +205,64 @@ impl Loader<'_> {
         });
         self.cache.vistas.insert(cache_key, handle.clone());
         handle
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::render::material::DefaultTextures;
+    use crate::world::level::drawing::DrawAssets;
+    use crate::world::level::lights::ObjectLighting;
+    use crate::world::level::material_object::{MaterialObject, resolve_material_object_tests::loader_world};
+    use crate::world::level::{Install, MaterialDefinitions};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use std::sync::Arc;
+
+    /// Each authored map of a palette works alone, only Terrain1 takes them, and ground without them stays the game's.
+    #[test]
+    fn a_palette_takes_the_authored_maps_beside_it() {
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let cache = std::env::temp_dir().join("paragon-index");
+        let install = Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).unwrap());
+        for map in [
+            "tall__pal_pbr_height",
+            "rough__pal",
+            "rough__pal_pbr_native_orm",
+            "rough__pal_pbr_normalgl",
+        ] {
+            install.add_virtual_file("test", &format!("{map}.dds"), crate::test_support::one_texel_dds());
+        }
+        let definitions = Arc::new(paragon_assets::Materials::open(&game).unwrap());
+        let mut world = loader_world(install, definitions);
+        world.insert_resource(crate::world::level::pictures::PictureStats::new(Some(0), true));
+        world
+            .run_system_once(
+                |install: Res<Install>,
+                 definitions: Res<MaterialDefinitions>,
+                 defaults: Res<DefaultTextures>,
+                 mut assets: DrawAssets| {
+                    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, default());
+                    for (level, shader, model) in [
+                        ("tall", "terrain1.psh", [0.0, 1.0, 0.0, 0.0]),
+                        ("rough", "terrain1.psh", [0.0, 0.0, 1.0, 1.0]),
+                        ("plain", "terrain1.psh", [0.0; 4]),
+                        ("tall", "terrain3.psh", [1.0, 0.0, 0.0, 0.0]),
+                        ("rough", "sm2_terrain3.psh", [2.0, 0.0, 0.0, 0.0]),
+                    ] {
+                        let textures = [("palette".to_owned(), format!("{level}__pal.dds"))].into();
+                        let object = MaterialObject::test_fixture(shader, 0, textures, default(), default());
+                        let key = format!("{level}-{shader}");
+                        let made = loader.terrain_material(&key, &object, None, &ObjectLighting::default());
+                        let made = loader.terrains.get(&made).unwrap();
+                        assert_eq!(made.params.model.to_array(), model, "{key}");
+                        assert_eq!(made.height == defaults.gray50, model[1] == 0.0, "{key}");
+                        assert_eq!(made.orm == defaults.white, model[2] == 0.0, "{key}");
+                    }
+                },
+            )
+            .unwrap();
     }
 }

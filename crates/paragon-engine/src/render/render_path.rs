@@ -1284,6 +1284,8 @@ mod tests {
             mask_a: default(),
             mask_a2: default(),
             normal_palette: default(),
+            orm: default(),
+            height: default(),
             reflection: default(),
             state: Draw::opaque(),
         });

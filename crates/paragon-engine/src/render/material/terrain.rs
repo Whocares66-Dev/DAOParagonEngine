@@ -29,8 +29,12 @@ pub struct DaoTerrainParams {
     pub fog_scene: UVec4,
     /// mml_vSpecularColor: the eight layers' specular colour, w the power (0 to 1, 255 w + 1).
     pub specular: [Vec4; 8],
-    /// x: which of the game's shaders, [`TerrainModel`].
+    /// x: which of the game's shaders, [`TerrainModel`]. y: 1 where the player has a height map of the palette, z: 1
+    /// where they have an occlusion, roughness and metallic map, w: the normal palette's
+    /// [`NormalLayout`](paragon_core::rendering::material_instance::NormalLayout). All 0 for the game's own ground.
     pub model: Vec4,
+    /// The lowest and highest height of the eight layers in the player's height map, two layers a row.
+    pub height_ranges: [Vec4; 4],
     /// Terrain2.vsh c0/c1, the one-based index into SCENE_LIGHTS. Zero means no lamp.
     pub static_lamp: u32,
 }
@@ -46,6 +50,10 @@ pub struct DaoTerrain {
     pub mask_a: Handle<Image>,
     pub mask_a2: Handle<Image>,
     pub normal_palette: Handle<Image>,
+    /// The authored occlusion, roughness and metallic of the palette's layers, laid out as the palette.
+    pub orm: Handle<Image>,
+    /// The authored heights of the palette's layers in red, laid out as the palette. Mid grey is the tile's surface.
+    pub height: Handle<Image>,
     /// The nearest probe's reflection cube (smpCubemap0).
     pub reflection: Handle<Image>,
     /// Its pass's render state (`render::state::draw`).
@@ -81,6 +89,10 @@ pub struct DaoTerrainBindings {
     scene_lights: Handle<ShaderBuffer>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
+    #[texture(18)]
+    orm: Handle<Image>,
+    #[texture(19)]
+    height: Handle<Image>,
     #[storage(40, read_only, visibility(fragment))]
     scene_fog: Handle<ShaderBuffer>,
 }
@@ -96,6 +108,8 @@ delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
     reflection: m.reflection.clone(),
     scene_lights: SCENE_LIGHTS,
     dynamic_lights: DYNAMIC_LIGHTS,
+    orm: m.orm.clone(),
+    height: m.height.clone(),
     scene_fog: SCENE_FOG,
 });
 

@@ -352,6 +352,8 @@ fn enhanced_architecture_terrain_and_foliage_casters_toggle_cleanly() {
         mask_a: Handle::default(),
         mask_a2: Handle::default(),
         normal_palette: Handle::default(),
+        orm: Handle::default(),
+        height: Handle::default(),
         reflection: Handle::default(),
         state: Draw::opaque(),
     });

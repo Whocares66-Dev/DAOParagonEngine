@@ -211,6 +211,11 @@ impl PbrSlots {
         diffuse: "mml_tdiffuse",
         normal: "mml_tnormalmap",
     };
+    /// Terrain.mat's: the palettes.
+    pub(super) const TERRAIN: Self = Self {
+        diffuse: "palette",
+        normal: "normal",
+    };
 }
 
 /// A surface's authored height map.

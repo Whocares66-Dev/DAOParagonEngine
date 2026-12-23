@@ -766,26 +766,7 @@ mod tests {
         };
         let cache = std::env::temp_dir().join("paragon-index");
         let install = Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).unwrap());
-        // One RGBA texel under a DDS header: its size, flags, height and width, then the pixel format.
-        let mut texel = b"DDS ".to_vec();
-        texel.resize(128, 0);
-        for (at, value) in [
-            (4, 124_u32),
-            (8, 0x1007),
-            (12, 1),
-            (16, 1),
-            (76, 32),
-            (80, 0x41),
-            (88, 32),
-            (92, 0xff),
-            (96, 0xff00),
-            (100, 0x00ff_0000),
-            (104, 0xff00_0000),
-            (108, 0x1000),
-        ] {
-            texel[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        texel.extend([40, 80, 120, 255]);
+        let texel = crate::test_support::one_texel_dds();
         for map in ["base", "orm"] {
             install.add_virtual_file("test", &format!("gen_im_wep_mel_lsw_rev_pbr_{map}.dds"), texel.clone());
         }

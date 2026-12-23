@@ -1475,8 +1475,8 @@ fn every_shader_file_is_covered_by_naga_validation() {
 #[test]
 fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
     let m = link_material_shader("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl"));
-    for fn_name in ["layer_sample", "colour_sample", "terrain3", "fragment"] {
-        for tex in ["palette_texture", "normal_texture"] {
+    for fn_name in ["layer_sample", "colour_sample", "layer_height", "terrain3", "fragment"] {
+        for tex in ["palette_texture", "normal_texture", "orm_texture", "height_texture"] {
             assert_eq!(
                 m.sample_count(fn_name, Some(tex), |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
                 0,
@@ -1500,7 +1500,15 @@ fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
             _ => None,
         })
         .count();
-    assert_eq!(grad_samples, 2);
+    assert_eq!(grad_samples, 3);
+    // The walk reads the heights in a loop, where only a level worked out beforehand is allowed.
+    assert_eq!(
+        m.sample_count("layer_height", Some("height_texture"), |lvl, _| matches!(
+            lvl,
+            naga::SampleLevel::Exact(_)
+        )),
+        1
+    );
 }
 
 // Let Naga evaluate the actual shader expressions with constant fixture inputs.
