@@ -57,6 +57,12 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
 /// for an entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
 pub(crate) const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
 
+/// The warm-gold highlight colour `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0) applies to a hovered entry
+/// whose state is neither `UNAVAILABLE` (3) nor `SUSPENDED` (5): the three floats at 0x00C3759C..0x00C375A4,
+/// initialised by 0x00AD29E0 from 0x00C02218..0x00C02220 (`[120/255, 100/255, 50/255]`). Because character and static
+/// shaders divide colour by `(1 - tint.rgb)`, this brightens the hovered figure with a warm golden glow.
+pub const PICKER_MOUSE_OVER_TINT_COLOUR: [f32; 3] = [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0];
+
 /// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced
 /// (slot +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then
 /// `AnimBase::SetTintColor` 0x00A5D730 to the body), then the alpha `amount` (slot +0x28:
@@ -82,4 +88,19 @@ pub fn refresh_tint(held: &mut crate::rendering::scene_object::ObjectTint, state
         0.0
     };
     set_tint(held, PICKER_TINT_COLOUR, amount)
+}
+
+/// `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0): a hovered entry in state 3 (`UNAVAILABLE`) or 5
+/// (`SUSPENDED`) is cleared to [`PICKER_TINT_COLOUR`] with alpha 0 (removing the 0.85 unavailable dim); any other state
+/// (`ACTIVE`, `AVAILABLE`, `LOCKED_ACTIVE`, etc.) is highlighted with [`PICKER_MOUSE_OVER_TINT_COLOUR`] at alpha 0,
+/// through [`set_tint`] (`PartyPickerEntry::SetTint` 0x00765470).
+pub fn redraw_mouse_over_tint(held: &mut crate::rendering::scene_object::ObjectTint, state: i32) -> [f32; 4] {
+    use crate::game::party::membership::{SUSPENDED, UNAVAILABLE};
+
+    let rgb = if matches!(state, UNAVAILABLE | SUSPENDED) {
+        PICKER_TINT_COLOUR
+    } else {
+        PICKER_MOUSE_OVER_TINT_COLOUR
+    };
+    set_tint(held, rgb, 0.0)
 }

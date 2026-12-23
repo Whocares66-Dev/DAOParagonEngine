@@ -107,8 +107,9 @@ pub(super) fn lighting(
     let fog_scene = FogScene::PickerStage.uniform();
     for (figure, clone, pose) in &figures {
         let state = pose.map_or(0, |p| p.state);
-        // `RedrawMouseOverTint` (0x007658E0) clears tint alpha to 0 while hovering an entry (removing the 0.85 dim on
-        // unavailable companions); otherwise `RefreshTint` sets both RGB and alpha from entry state.
+        // `RedrawMouseOverTint` (0x007658E0) applies the warm-gold highlight `[120/255, 100/255, 50/255]` at alpha 0
+        // to hovered entries (or clears to black/0 for unavailable/suspended companions); otherwise `RefreshTint` sets
+        // both RGB and alpha from entry state.
         let tint = entry_tint(state, hovered == Some(clone.0));
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
@@ -138,7 +139,7 @@ pub(super) fn lighting(
 }
 
 fn entry_tint(state: i32, hovered: bool) -> Vec4 {
-    use paragon_core::game::party::picker_entry::{refresh_tint, set_tint};
+    use paragon_core::game::party::picker_entry::{redraw_mouse_over_tint, refresh_tint};
     use paragon_core::rendering::scene_object::ObjectTint;
 
     let mut tint = ObjectTint {
@@ -146,7 +147,7 @@ fn entry_tint(state: i32, hovered: bool) -> Vec4 {
         alpha: 0.0,
     };
     let mut authored = if hovered {
-        set_tint(&mut tint, [0.0; 3], 0.0)
+        redraw_mouse_over_tint(&mut tint, state)
     } else {
         refresh_tint(&mut tint, state)
     };
@@ -256,16 +257,30 @@ mod tests {
 
     #[test]
     fn entry_tint_stays_authored_srgb_for_tint_divide() {
+        use paragon_core::game::party::picker_entry::PICKER_MOUSE_OVER_TINT_COLOUR;
+
         let tint = entry_tint(0, false);
         assert!(tint.x.is_finite() && tint.y.is_finite() && tint.z.is_finite() && tint.w.is_finite());
 
-        // Unavailable follower (state 3) dims with alpha 0.85, cleared to 0.0 when hovered (0x007658E0).
+        // Unavailable follower (state 3) dims with alpha 0.85, cleared to black/0.0 when hovered (0x007658E0).
         let dimmed = entry_tint(3, false);
-        let hovered = entry_tint(3, true);
+        let hovered_unavailable = entry_tint(3, true);
         assert!(
             (dimmed.w - 0.85).abs() < 1e-5,
             "expected unavailable dim, got {dimmed:?}"
         );
-        assert_eq!(hovered.w, 0.0);
+        assert_eq!(hovered_unavailable, Vec4::ZERO);
+
+        // Active / available / locked followers receive the warm-gold hover tint [120/255, 100/255, 50/255] at alpha 0.
+        let expected_gold = Vec4::new(
+            PICKER_MOUSE_OVER_TINT_COLOUR[0],
+            PICKER_MOUSE_OVER_TINT_COLOUR[1],
+            PICKER_MOUSE_OVER_TINT_COLOUR[2],
+            0.0,
+        );
+        for state in [1, 2, 7] {
+            assert_eq!(entry_tint(state, true), expected_gold, "state {state}");
+            assert_eq!(entry_tint(state, false), Vec4::ZERO, "state {state} unhovered");
+        }
     }
 }

@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::game::party::picker_entry::{
-    PICKER_TINT_COLOUR, PICKER_UNAVAILABLE_TINT, PickerEntry, party_picker_entries, refresh_tint, set_tint,
+    PICKER_MOUSE_OVER_TINT_COLOUR, PICKER_TINT_COLOUR, PICKER_UNAVAILABLE_TINT, PickerEntry, party_picker_entries,
+    redraw_mouse_over_tint, refresh_tint, set_tint,
 };
 use crate::game::party::picker_stage::{CrustStep, crust_step, event_passed, set_opening_poses};
 use crate::game::party::tests_support::party_of_three;
@@ -141,6 +142,44 @@ fn a_picker_entrys_refreshed_tint_marks_the_unavailable() {
         [0.0; 4],
         "a later refresh clears it"
     );
+}
+
+/// When a picker entry is hovered, its models shall immediately hold black at 0 for an UNAVAILABLE or SUSPENDED entry
+/// and the warm-gold mouse-over tint `[120/255, 100/255, 50/255]` at 0 for any other. [RedrawMouseOverTint
+/// 0x007658E0: 0x007658E3, 0x007658E8, 0x007658ED, 0x007658F2, 0x0076591D; 0x00C374B0, 0x00C3759C, 0x00AD29E0]
+#[test]
+fn a_hovered_picker_entry_uses_the_warm_gold_tint_unless_unavailable_or_suspended() {
+    assert_eq!(
+        PICKER_MOUSE_OVER_TINT_COLOUR,
+        [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]
+    );
+    let gold = [
+        PICKER_MOUSE_OVER_TINT_COLOUR[0],
+        PICKER_MOUSE_OVER_TINT_COLOUR[1],
+        PICKER_MOUSE_OVER_TINT_COLOUR[2],
+        0.0,
+    ];
+    let clear = [0.0, 0.0, 0.0, 0.0];
+    let cases = [
+        ("chosen", ACTIVE, gold),
+        ("available", AVAILABLE, gold),
+        ("locked", LOCKED_ACTIVE, gold),
+        ("an empty seat", 0, gold),
+        ("unavailable", UNAVAILABLE, clear),
+        ("suspended", SUSPENDED, clear),
+    ];
+    for (case, state, expected) in cases {
+        let mut body = ObjectTint {
+            rgb: [0.0; 3],
+            alpha: PICKER_UNAVAILABLE_TINT,
+        };
+        assert_eq!(redraw_mouse_over_tint(&mut body, state), expected, "{case}");
+        assert_eq!(
+            (body.rgb, body.alpha),
+            ([expected[0], expected[1], expected[2]], 0.0),
+            "{case}"
+        );
+    }
 }
 
 /// The Animations table of the tests: TransitionTo sends 10 to 11, 11 to 12 and 20 to 21, row 40's cell is 0, row 30
