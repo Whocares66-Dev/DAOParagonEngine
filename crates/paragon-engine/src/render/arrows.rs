@@ -102,6 +102,16 @@ pub(crate) fn register(app: &mut App) {
         );
 }
 
+/// Whether `entity` is a live world projectile drawing (`Drawn` or `Fired`), excluded from paperdoll clones.
+pub(crate) fn is_projectile(entity: EntityRef<'_>) -> bool {
+    entity.contains::<creature::Drawn>() || entity.contains::<fired::Fired>()
+}
+
+#[cfg(test)]
+pub(crate) fn test_drawn_projectile() -> impl Bundle {
+    creature::Drawn::new(0, 0, 1, 0, false)
+}
+
 /// prj_base's ModelName of a row, none where it names none.
 fn model_of(install: &paragon_assets::Index, row: i32) -> Option<String> {
     install

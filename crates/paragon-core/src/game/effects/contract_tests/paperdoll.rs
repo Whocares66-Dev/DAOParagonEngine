@@ -116,3 +116,45 @@ fn a_paperdoll_copy_hides_its_burst_emitters_and_presimulates_the_rest() {
     assert_eq!(hidden, armed);
     assert_eq!(hidden, [1, 3]);
 }
+
+#[test]
+fn item_builtin_vfx_rows_keeps_equipped_property_visuals_and_drops_added_or_state_visuals() {
+    use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, STEALTH_ABILITY, STEALTH_VFX};
+    use crate::game::effects::paperdoll::item_builtin_vfx_rows;
+    use crate::game::effects::visuals::VISUAL_ROW;
+    use crate::game::effects::{DURATION_EQUIPPED, DURATION_PERMANENT, EffectData, EffectList, Visual};
+
+    let make = |id: i32, duration_type: i32, ability: i32, row: i32, visual: Visual, invalid: bool| {
+        let mut e = EffectData {
+            id,
+            duration_type,
+            ability,
+            visual,
+            invalid,
+            ..Default::default()
+        };
+        e.engine.set(VISUAL_ROW, row);
+        e
+    };
+
+    let effects: EffectList = [
+        // Built-in Wintersbreath Cold VFX (passive property 10021 -> row 1068): kept.
+        make(1, DURATION_EQUIPPED, 10021, 1068, Visual::Made, false),
+        // Added spell buff via AddItemVisualEffect (Flaming Weapons -> row 1067): dropped.
+        make(2, DURATION_PERMANENT, 0, 1067, Visual::Made, false),
+        // Hand-item stealth crust: dropped.
+        make(3, DURATION_EQUIPPED, STEALTH_ABILITY, STEALTH_VFX, Visual::Made, false),
+        // Hand-item ghost crust: dropped.
+        make(4, DURATION_EQUIPPED, GHOST_ABILITY, GHOST_VFX, Visual::Made, false),
+        // Built-in elemental rune / on-hit property (4001 -> row 1067): kept.
+        make(5, DURATION_EQUIPPED, 4001, 1067, Visual::Made, false),
+        // Invalid or not-yet-started property VFX: dropped.
+        make(6, DURATION_EQUIPPED, 10019, 90180, Visual::Made, true),
+        make(7, DURATION_EQUIPPED, 10019, 90180, Visual::None, false),
+    ]
+    .into_iter()
+    .collect();
+
+    assert_eq!(item_builtin_vfx_rows(Some(&effects)), vec![1068, 1067]);
+    assert_eq!(item_builtin_vfx_rows(None), Vec::<i64>::new());
+}

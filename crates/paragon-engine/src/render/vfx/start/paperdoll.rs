@@ -37,6 +37,7 @@ pub(crate) fn start_paperdoll_effects(
             Entity,
             Option<&crate::world::level::figures::Paperdoll>,
             Option<&crate::world::level::creature_spawn::ClipTree>,
+            Has<crate::creature::model_parts::WeaponHolder>,
             &PaperEffects,
         ),
         (Without<super::PaperEffectsStarted>, With<Children>),
@@ -49,13 +50,14 @@ pub(crate) fn start_paperdoll_effects(
     mut owner_hooks: Local<Vec<(u8, Entity)>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
-    for (owner, figure, tree, rows) in &figures {
+    for (owner, figure, tree, weapon_model, rows) in &figures {
         // The paperdoll's figure once it is drawn; a party picker's stage clone
         // (`GameModePartyPicker::CreateStageClone` 0x007662A0 makes the same call, at 0x007664E0) once its draw has
-        // given it its tree.
-        let appearance = match (figure, tree) {
-            (Some(figure), _) if figure.drawn => figure.appearance,
-            (None, Some(tree)) => tree.appearance,
+        // given it its tree; or a cloned weapon holder carrying built-in equipment VFX.
+        let appearance = match (figure, tree, weapon_model) {
+            (Some(figure), _, false) if figure.drawn => figure.appearance,
+            (None, Some(tree), false) => tree.appearance,
+            (_, _, true) => 0,
             _ => continue,
         };
         commands.entity(owner).insert(super::PaperEffectsStarted);
@@ -65,15 +67,22 @@ pub(crate) fn start_paperdoll_effects(
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, row, size) else {
                 continue;
             };
+            let crust_attached = crate::render::vfx::remote::crust_attached(&asset);
             // `DuplicateAttachedEffects` (0x0079EF50, VfxManager.cpp:785-795) copies only crust-bound effects
-            // (`+0x440 == 1`) whose model also carries a `CrustHookMap` (`model->GetCrustMap() != 0`).
-            if !crate::render::vfx::remote::crust_attached(&asset) || !crate::render::vfx::remote::has_crust_map(&asset)
-            {
+            // (`+0x440 == 1`) whose model also carries a `CrustHookMap` (`model->GetCrustMap() != 0`) for body
+            // figures. Built-in weapon effects follow the weapon model's own attachment rules.
+            if !weapon_model && (!crust_attached || !crate::render::vfx::remote::has_crust_map(&asset)) {
                 continue;
             }
-            if asset.row.crust && owner_hooks.is_empty() {
+            let no_hooks = asset.row.crust && owner_hooks.is_empty();
+            if no_hooks && !weapon_model {
                 continue;
             }
+            let filter = if no_hooks {
+                EmitterFilter::HooklessWeapon
+            } else {
+                EmitterFilter::Paperdoll
+            };
             let mut effect = spawn_effect(
                 &mut commands,
                 &mut assets.meshes,
@@ -81,22 +90,27 @@ pub(crate) fn start_paperdoll_effects(
                 owner,
                 &owner_hooks,
                 level_root,
-                Some(EmitterFilter::Paperdoll),
+                Some(filter),
                 scale,
                 assets.settings.as_deref(),
             );
-            bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
+            effect.follows = (!crust_attached).then_some(effect.asset.row.fixed_orientation);
+            if crust_attached {
+                bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
+            }
             // `AttachToObjectNode` (0x0054D860) calls `BindEmittersToPhysics` (0x0054DD80 -> 0x0054B760), binding
             // both crust-hook bones (`effect.bones`) and owner physics shapes (`effect.shapes`).
-            bind_emitter_attachments(
-                &mut effect,
-                &install.0,
-                &owner_hooks,
-                false,
-                &children,
-                &objects,
-                &physics,
-            );
+            if !no_hooks {
+                bind_emitter_attachments(
+                    &mut effect,
+                    &install.0,
+                    &owner_hooks,
+                    weapon_model,
+                    &children,
+                    &objects,
+                    &physics,
+                );
+            }
             effect.life = kept_life_of(&effect.asset);
             // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on
             // the real clock whatever its row says.

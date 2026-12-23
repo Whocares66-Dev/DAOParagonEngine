@@ -6,7 +6,11 @@ use crate::render::vfx::start::{PaperEffects, PaperEffectsStarted};
 use crate::world::level::Install;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
-use paragon_core::game::effects::paperdoll::paperdoll_effect_rows;
+use paragon_core::game::effects::paperdoll::{item_builtin_vfx_rows, paperdoll_effect_rows};
+use paragon_core::game::items::ItemData;
+use paragon_core::game::items::list_item_location::Holdings;
+use paragon_core::game::items::model_object::{ItemModelObject, WearerModel, get_model_object};
+use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
@@ -28,12 +32,51 @@ fn drawings(effect: &VisualEffect) -> impl Iterator<Item = Entity> + '_ {
     meshes.chain(emitters)
 }
 
+/// Collects built-in equipment property VFX rows on `item` and any socketed runes it holds.
+fn builtin_rows_of_item(item: u32, table: &Objects, items: &Query<&ItemData>, held: &Query<&Effects>) -> Vec<i64> {
+    let Some(entity) = table.entity(item) else {
+        return Vec::new();
+    };
+    let mut rows = item_builtin_vfx_rows(held.get(entity).ok().map(|e| &e.0));
+    if let Ok(data) = items.get(entity) {
+        for &rune in &data.runes {
+            if rune != OBJECT_INVALID
+                && rune != item
+                && let Some(rune_entity) = table.entity(rune)
+            {
+                rows.extend(item_builtin_vfx_rows(held.get(rune_entity).ok().map(|e| &e.0)));
+            }
+        }
+    }
+    rows
+}
+
+/// Replaces `owner`'s active `PaperEffects` when `rows` differs from `current`.
+fn sync_owner_effects(
+    commands: &mut Commands,
+    owner: Entity,
+    current: &mut Option<Vec<i64>>,
+    rows: Vec<i64>,
+    playing: &Query<(Entity, &VisualEffect)>,
+) {
+    if current.as_deref() == Some(rows.as_slice()) {
+        return;
+    }
+    end_effects_on(commands, owner, playing);
+    *current = Some(rows.clone());
+    commands
+        .entity(owner)
+        .remove::<PaperEffectsStarted>()
+        .insert(PaperEffects(rows));
+}
+
 /// The effects the book's paperdoll wears: the rows `CopyEquipmentToPaperCreature` (0x007B8950) chooses of the member
-/// shown (core's `paperdoll_effect_rows`) are put on the copy as its [`PaperEffects`], which
-/// `start_paperdoll_effects` starts as it does character creation's figure's. Two things are the book's own. The copy
-/// stands in the level on a layer only the paperdoll's camera draws ([`LAYER`]), and Bevy hands no layers down a
-/// hierarchy, so each drawing of an effect started on the copy is put on that layer. And the page stays up while the
-/// member's effects change, so rows other than the ones worn end the copy's effects and are started in their place.
+/// shown (core's `paperdoll_effect_rows`) together with built-in equipment property visuals (`item_builtin_vfx_rows`,
+/// e.g. Wintersbreath's Cold VFX, elemental weapon/rune properties, or Shale's crystals) while excluding added spell
+/// buffs and stealth/ghost states. Each target (`copy.entity` for body/armor effects, cloned `WeaponHolder`s for
+/// weapon effects) receives its [`PaperEffects`], which `start_paperdoll_effects` starts. Each drawing of an effect
+/// started on the copy or its weapons is placed on the paperdoll's render layer ([`LAYER`]), and whenever the target's
+/// rows change its previous effects end and the new rows start in their place.
 pub(super) fn wear_paperdoll_effects(
     mut commands: Commands,
     mut view: ResMut<View>,
@@ -41,13 +84,18 @@ pub(super) fn wear_paperdoll_effects(
     table: Res<Objects>,
     models: Query<&ModelState>,
     held: Query<&Effects>,
+    holdings: Query<&Holdings>,
+    items: Query<&ItemData>,
     started: Query<&VisualEffect, Added<VisualEffect>>,
     playing: Query<(Entity, &VisualEffect)>,
 ) {
     let Some(copy) = view.active_copy_mut() else {
         return;
     };
-    for effect in started.iter().filter(|effect| effect.owner == copy.entity) {
+    for effect in started
+        .iter()
+        .filter(|effect| effect.owner == copy.entity || copy.weapon_holders.iter().any(|w| w.holder == effect.owner))
+    {
         for drawing in drawings(effect) {
             commands.entity(drawing).try_insert(RenderLayers::layer(LAYER));
         }
@@ -56,22 +104,47 @@ pub(super) fn wear_paperdoll_effects(
     let appearance = member
         .and_then(|entity| models.get(entity).ok())
         .map_or(0, |model| model.appearance);
-    let rows = paperdoll_effect_rows(
+    let mut body_rows = paperdoll_effect_rows(
         member
             .and_then(|entity| held.get(entity).ok())
             .map(|effects| &effects.0),
         |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
         appearance,
     );
-    if copy.effect_rows.as_deref() == Some(rows.as_slice()) {
-        return;
+    let mut weapon_rows: Vec<(i32, Vec<i64>)> = Vec::new();
+    if let Some(worn) = member.and_then(|entity| holdings.get(entity).ok()) {
+        let wearer_model = if copy.weapon_holders.is_empty() {
+            WearerModel::Other
+        } else {
+            WearerModel::Wields
+        };
+        for &item in worn.equipped.values() {
+            let rows = builtin_rows_of_item(item, &table, &items, &held);
+            if rows.is_empty() {
+                continue;
+            }
+            match get_model_object(item, Some(&worn.equipped), wearer_model) {
+                ItemModelObject::None => {}
+                ItemModelObject::Wearer => body_rows.extend(rows),
+                ItemModelObject::Weapon(slot) => {
+                    let slot = i32::from(slot);
+                    if let Some((_, list)) = weapon_rows.iter_mut().find(|(s, _)| *s == slot) {
+                        list.extend(rows);
+                    } else {
+                        weapon_rows.push((slot, rows));
+                    }
+                }
+            }
+        }
     }
-    end_effects_on(&mut commands, copy.entity, &playing);
-    copy.effect_rows = Some(rows.clone());
-    commands
-        .entity(copy.entity)
-        .remove::<PaperEffectsStarted>()
-        .insert(PaperEffects(rows));
+    sync_owner_effects(&mut commands, copy.entity, &mut copy.effect_rows, body_rows, &playing);
+    for weapon in &mut copy.weapon_holders {
+        let rows = weapon_rows
+            .iter()
+            .find(|(s, _)| *s == weapon.slot)
+            .map_or_else(Vec::new, |(_, list)| list.clone());
+        sync_owner_effects(&mut commands, weapon.holder, &mut weapon.effect_rows, rows, &playing);
+    }
 }
 
 #[cfg(test)]
@@ -136,5 +209,84 @@ mod tests {
             Some(Vec::new())
         );
         assert!(world.get::<PaperEffectsStarted>(copy).is_none());
+    }
+
+    #[test]
+    fn wear_paperdoll_effects_routes_builtin_weapon_and_armor_vfx_and_skips_added_vfx() {
+        use paragon_core::game::effects::{EffectData, TYPE_VISUAL_EFFECT, Visual};
+        use paragon_core::game::items::{SLOT_CHEST, SLOT_MAIN};
+        use paragon_core::world::state::object::ObjectType;
+
+        const DURATION_PERMANENT: i32 = 3;
+        const DURATION_EQUIPPED: i32 = 4;
+        const STEALTH_ABILITY: i32 = 100_075;
+        const STEALTH_VFX: i32 = 90_284;
+
+        let make_vfx = |id: i32, duration_type: i32, ability: i32, row: i32| {
+            let mut e = EffectData {
+                id,
+                kind: TYPE_VISUAL_EFFECT,
+                duration_type,
+                ability,
+                visual: Visual::Made,
+                ..Default::default()
+            };
+            e.script.set_ints(vec![row]);
+            e.engine.set_ints(vec![0, 0, row]);
+            e
+        };
+
+        let mut rules = paragon_core::world::World::default();
+        let hero = rules.add(ObjectType::Creature, "hero", "hero", 0, paragon_core::math::Vec3::ZERO);
+        let staff = rules.add(ObjectType::Item, "staff", "staff", 0, paragon_core::math::Vec3::ZERO);
+        let armor = rules.add(ObjectType::Item, "armor", "armor", 0, paragon_core::math::Vec3::ZERO);
+        rules.holdings_mut(hero).unwrap().equipped.insert(SLOT_MAIN, staff);
+        rules.holdings_mut(hero).unwrap().equipped.insert(SLOT_CHEST, armor);
+        // Built-in Wintersbreath Cold VFX (kept), Flaming Weapons AddItemVisualEffect (skipped), stealth (skipped).
+        *rules.effects_mut(staff).unwrap() = vec![
+            make_vfx(1, DURATION_EQUIPPED, 10021, 1068),
+            make_vfx(2, DURATION_PERMANENT, 0, 1067),
+            make_vfx(3, DURATION_EQUIPPED, STEALTH_ABILITY, STEALTH_VFX),
+        ]
+        .into();
+        // Built-in armor property VFX (kept on body copy).
+        *rules.effects_mut(armor).unwrap() = vec![make_vfx(4, DURATION_EQUIPPED, 10019, 90180)].into();
+
+        let world = rules.ecs_mut();
+        world.insert_resource(Install(crate::test_support::empty_install()));
+        let copy = world.spawn(PaperEffectsStarted).id();
+        let weapon_holder = world.spawn(PaperEffectsStarted).id();
+        let mut view = View::with_dressed_copy(hero, copy);
+        view.active_copy_mut()
+            .unwrap()
+            .weapon_holders
+            .push(super::super::view::ClonedWeapon {
+                slot: 3,
+                holder: weapon_holder,
+                effect_rows: None,
+            });
+        world.insert_resource(view);
+        let (on_weapon, weapon_drawing) = effect_on(world, weapon_holder);
+        let wear = world.register_system(wear_paperdoll_effects);
+
+        world.run_system(wear).unwrap();
+        assert_eq!(
+            world.get::<RenderLayers>(weapon_drawing),
+            Some(&RenderLayers::layer(LAYER)),
+            "weapon VFX drawing must be placed on the paperdoll layer"
+        );
+        assert_eq!(
+            world.get::<PaperEffects>(weapon_holder).map(|rows| rows.0.clone()),
+            Some(vec![1068]),
+            "only the built-in staff property VFX reaches the cloned weapon holder"
+        );
+        assert!(world.get::<PaperEffectsStarted>(weapon_holder).is_none());
+        assert_eq!(
+            world.get::<PaperEffects>(copy).map(|rows| rows.0.clone()),
+            Some(vec![90180]),
+            "built-in armor property VFX reaches the body copy"
+        );
+        // Existing effect on the holder was replaced when its rows first transitioned from None -> Some([1068]).
+        assert!(world.get_entity(on_weapon).is_err());
     }
 }

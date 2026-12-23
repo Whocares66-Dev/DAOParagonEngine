@@ -108,7 +108,9 @@ fn sitter_look_inner(
 pub(crate) struct ClonedFrom(pub(crate) bevy::ecs::entity::EntityHashMap<Entity>);
 
 /// Copy the figure's meshes, bones and materials into the paperdoll scene, without its animation
-/// player, look-at or script object. Only the scale carries over from the world transform.
+/// player, look-at or script object. Only the scale carries over from the world transform. Drawn
+/// weapons are re-hung on their sheathed bones, and transient world VFX/projectile attachments
+/// are dropped.
 pub(crate) fn copy_of(
     commands: &mut Commands,
     root: Entity,
@@ -156,23 +158,28 @@ pub(crate) fn copy_of(
         let mut cloner = builder.finish();
         cloner.clone_entity_mapped(world, root, &mut map);
         // Drop any cloned attached VFX effect meshes (e.g. Fade Shield's sphere) whose DaoVfxMesh
-        // material is intentionally excluded from portrait/paperdoll clones.
-        let vfx_copies: Vec<(Entity, Entity)> = map
+        // material is intentionally excluded from portrait/paperdoll clones, and any live world
+        // projectiles (arrows held in hand or stuck in the body).
+        let dropped_copies: Vec<(Entity, Entity)> = map
             .iter()
             .filter_map(|(&orig, &copy)| {
                 world
                     .get_entity(orig)
                     .ok()
-                    .is_some_and(|e| e.contains::<crate::render::vfx::start::EffectVisualMesh>())
+                    .is_some_and(|e| {
+                        e.contains::<crate::render::vfx::start::EffectVisualMesh>()
+                            || crate::render::arrows::is_projectile(e)
+                    })
                     .then_some((orig, copy))
             })
             .collect();
-        for (orig, copy) in vfx_copies {
+        for (orig, copy) in dropped_copies {
             map.remove(&orig);
             if world.get_entity(copy).is_ok() {
                 world.despawn(copy);
             }
         }
+        map.retain(|_, &mut copy| world.get_entity(copy).is_ok());
         // The head bone and physics part scopes can be visited after their dependents, so use the completed entity map.
         for &copy in map.values() {
             if let Some(mut face) = world.get_mut::<FaceHead>(copy) {
@@ -189,6 +196,24 @@ pub(crate) fn copy_of(
                     world
                         .entity_mut(copy)
                         .remove::<crate::creature::model_parts::PhysicsPart>();
+                }
+            }
+        }
+        // A paperdoll's paper creature (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600) is built as a fresh
+        // out-of-combat creature with sheathed weapons, so re-parent cloned weapon holders onto their sheathed
+        // bones even when the live world figure has drawn them in combat.
+        if let Some(figure) = world
+            .get::<crate::creature::figure::HasFigure>(root)
+            .map(crate::creature::figure::HasFigure::entity)
+            && let Some(weapons) = world
+                .get::<crate::world::level::creature_spawn::Weapons>(figure)
+                .cloned()
+        {
+            for weapon in weapons.0 {
+                if let (Some(&holder), Some(&sheathed)) = (map.get(&weapon.holder), map.get(&weapon.sheathed.0))
+                    && let Ok(mut entity) = world.get_entity_mut(holder)
+                {
+                    entity.insert((ChildOf(sheathed), weapon.sheathed.1));
                 }
             }
         }

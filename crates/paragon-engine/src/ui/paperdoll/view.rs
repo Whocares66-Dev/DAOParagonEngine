@@ -49,6 +49,13 @@ struct Made {
     size: (u32, u32),
 }
 
+/// A cloned weapon holder tracked for paperdoll VFX (`ui::paperdoll::vfx`).
+pub(super) struct ClonedWeapon {
+    pub(super) slot: i32,
+    pub(super) holder: Entity,
+    pub(super) effect_rows: Option<Vec<i64>>,
+}
+
 pub(super) struct Copied {
     pub(super) member: u32,
     source: Entity,
@@ -70,6 +77,8 @@ pub(super) struct Copied {
     bounds: Option<(i32, f32, f32, bool)>,
     /// The effect rows the copy wears (its `PaperEffects`); none before `vfx::wear_paperdoll_effects` gave it any.
     pub(super) effect_rows: Option<Vec<i64>>,
+    /// Cloned weapon holders by appearance slot (3 main hand, 4 off hand) and the built-in effect rows each wears.
+    pub(super) weapon_holders: Vec<ClonedWeapon>,
 }
 
 impl View {
@@ -96,6 +105,7 @@ impl View {
                 gore: None,
                 bounds: None,
                 effect_rows: None,
+                weapon_holders: Vec::new(),
             }),
             ..Self::default()
         }
@@ -148,9 +158,12 @@ fn appearance_box_and_race_c(install: &paragon_assets::Index, appearance: i32) -
     (dy.abs(), dx.hypot(dy), race_c)
 }
 
-/// The copy goes, and the effects playing on it with it.
+/// The copy goes, and the effects playing on it (and its cloned weapons) with it.
 fn despawn_copy(commands: &mut Commands, copy: Copied, playing: &Query<(Entity, &VisualEffect)>) {
     super::vfx::end_effects_on(commands, copy.entity, playing);
+    for weapon in &copy.weapon_holders {
+        super::vfx::end_effects_on(commands, weapon.holder, playing);
+    }
     commands.entity(copy.entity).despawn();
 }
 
@@ -167,6 +180,7 @@ pub(super) struct Figures<'w, 's> {
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
     model_lods: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
+    weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::creature_spawn::Weapons>,
     rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
     clip_trees: Query<'w, 's, &'static ClipTree>,
     effects: Query<'w, 's, (Entity, &'static VisualEffect)>,
@@ -250,6 +264,7 @@ pub(super) fn paperdoll(
         standards,
         skins,
         model_lods,
+        weapons,
         rests,
         clip_trees,
         effects,
@@ -356,6 +371,7 @@ pub(super) fn paperdoll(
             gore: None,
             bounds: None,
             effect_rows: None,
+            weapon_holders: Vec::new(),
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
@@ -394,6 +410,18 @@ pub(super) fn paperdoll(
             layer: LAYER,
         };
         let lights = super::scene_lights(rig, SCENE);
+        copy.weapon_holders = weapons.of(root).map_or_default(|list| {
+            list.0
+                .iter()
+                .filter_map(|w| {
+                    cloned.0.get(&w.holder).map(|&holder| ClonedWeapon {
+                        slot: w.slot,
+                        holder,
+                        effect_rows: None,
+                    })
+                })
+                .collect()
+        });
         dress(
             &mut commands,
             &parts,

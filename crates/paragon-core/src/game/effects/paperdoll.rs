@@ -69,6 +69,24 @@ pub fn paperdoll_effect_rows(held: Option<&EffectList>, shown: impl Fn(i64) -> b
         .collect()
 }
 
+/// Built-in equipment property visual effect rows held on an equipped item (or its socketed runes):
+/// preserves `DURATION_EQUIPPED` property visuals created by item/rune properties (e.g. Wintersbreath's
+/// Cold VFX, elemental weapon/rune properties, Shale's crystals), while excluding script-added visuals
+/// (`AddItemVisualEffect`, `DURATION_PERMANENT`) and transient creature state visuals (`STEALTH_ABILITY`,
+/// `GHOST_ABILITY`).
+pub fn item_builtin_vfx_rows(held: Option<&EffectList>) -> Vec<i64> {
+    held.into_iter()
+        .flat_map(|effects| effects.list.iter())
+        .filter(|e| {
+            e.duration_type == super::DURATION_EQUIPPED
+                && e.ability != 0
+                && e.ability != super::hand_items::STEALTH_ABILITY
+                && e.ability != super::hand_items::GHOST_ABILITY
+        })
+        .filter_map(|e| e.shown_row().map(i64::from))
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn shown_effects(rows: &[i64]) -> EffectList {
     (1..)

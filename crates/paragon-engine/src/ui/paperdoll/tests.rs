@@ -504,3 +504,208 @@ fn copy_of_preserves_crust_hooks_weapon_holders_and_remaps_physics_part_scope() 
     assert_eq!(part.scope, cloned_body);
     assert_eq!(part.model, "hm_arm");
 }
+
+#[test]
+fn copy_of_sheathes_drawn_weapons_without_moving_live_world_weapons() {
+    use super::dress::{Pair, Parts, dress};
+    use crate::creature::figure::FigureOf;
+    use crate::creature::model_lod::ModelLods;
+    use crate::creature::model_parts::WeaponHolder;
+    use crate::render::material::character::{DaoCharacter, base_character};
+    use crate::ui::portrait::{ClonedFrom, copy_of};
+    use crate::world::level::creature_spawn::{MAIN_HAND_SLOT, Weapons, Wielded};
+    use bevy::camera::visibility::RenderLayers;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::skinning::SkinnedMesh;
+
+    let mut world = World::new();
+    let mut characters = Assets::<DaoCharacter>::default();
+    let mat = characters.add(base_character());
+    world.insert_resource(characters);
+
+    let source = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+    let figure = world
+        .spawn((
+            Name::new("body"),
+            Transform::IDENTITY,
+            Visibility::default(),
+            FigureOf(source),
+            ChildOf(source),
+        ))
+        .id();
+    let prop10 = world
+        .spawn((Name::new("Prop10"), Transform::IDENTITY, ChildOf(figure)))
+        .id();
+    let prop11 = world
+        .spawn((Name::new("Prop11"), Transform::IDENTITY, ChildOf(figure)))
+        .id();
+    let wear_r = world
+        .spawn((Name::new("Prop01"), Transform::IDENTITY, ChildOf(figure)))
+        .id();
+    let wear_l = world
+        .spawn((Name::new("Prop02"), Transform::IDENTITY, ChildOf(figure)))
+        .id();
+
+    let main_sheathed_at = Transform::from_xyz(0.1, 0.2, 0.3);
+    let main_drawn_at = Transform::from_xyz(0.4, 0.5, 0.6);
+    let off_sheathed_at = Transform::from_xyz(-0.1, 0.2, 0.3);
+    let off_drawn_at = Transform::from_xyz(-0.4, 0.5, 0.6);
+
+    // Live in-combat figure has both weapons currently drawn on its hand nodes.
+    let main_holder = world
+        .spawn((
+            Name::new("sword held"),
+            WeaponHolder,
+            main_drawn_at,
+            Visibility::default(),
+            ChildOf(wear_r),
+        ))
+        .id();
+    let main_mesh = world
+        .spawn((
+            Mesh3d(Handle::default()),
+            MeshMaterial3d(mat.clone()),
+            Transform::IDENTITY,
+            Visibility::default(),
+            ChildOf(main_holder),
+        ))
+        .id();
+    let off_holder = world
+        .spawn((
+            Name::new("shield held"),
+            WeaponHolder,
+            off_drawn_at,
+            Visibility::default(),
+            ChildOf(wear_l),
+        ))
+        .id();
+    let off_mesh = world
+        .spawn((
+            Mesh3d(Handle::default()),
+            MeshMaterial3d(mat),
+            Transform::IDENTITY,
+            Visibility::default(),
+            ChildOf(off_holder),
+        ))
+        .id();
+
+    world.entity_mut(figure).insert((
+        ModelLods::new(vec![(main_mesh, 1), (off_mesh, 1)]),
+        Weapons(vec![
+            Wielded {
+                holder: main_holder,
+                slot: MAIN_HAND_SLOT,
+                sheathed: (prop10, main_sheathed_at),
+                drawn: Some((wear_r, main_drawn_at)),
+            },
+            Wielded {
+                holder: off_holder,
+                slot: 4,
+                sheathed: (prop11, off_sheathed_at),
+                drawn: Some((wear_l, off_drawn_at)),
+            },
+        ]),
+    ));
+
+    let copy = world
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
+        .unwrap();
+
+    let map = &world.get::<ClonedFrom>(copy).expect("ClonedFrom attached").0;
+    let cloned_prop10 = *map.get(&prop10).unwrap();
+    let cloned_prop11 = *map.get(&prop11).unwrap();
+    let cloned_main = *map.get(&main_holder).unwrap();
+    let cloned_off = *map.get(&off_holder).unwrap();
+    let cloned_main_mesh = *map.get(&main_mesh).unwrap();
+    let cloned_off_mesh = *map.get(&off_mesh).unwrap();
+
+    // Cloned weapons hang on their sheathed nodes with their sheathed transforms.
+    assert_eq!(world.get::<ChildOf>(cloned_main).unwrap().parent(), cloned_prop10);
+    assert_eq!(*world.get::<Transform>(cloned_main).unwrap(), main_sheathed_at);
+    assert_eq!(world.get::<ChildOf>(cloned_off).unwrap().parent(), cloned_prop11);
+    assert_eq!(*world.get::<Transform>(cloned_off).unwrap(), off_sheathed_at);
+    assert_eq!(world.get::<ChildOf>(cloned_main_mesh).unwrap().parent(), cloned_main);
+    assert_eq!(world.get::<ChildOf>(cloned_off_mesh).unwrap().parent(), cloned_off);
+
+    // Live world creature remains drawn in combat.
+    assert_eq!(world.get::<ChildOf>(main_holder).unwrap().parent(), wear_r);
+    assert_eq!(*world.get::<Transform>(main_holder).unwrap(), main_drawn_at);
+    assert_eq!(world.get::<ChildOf>(off_holder).unwrap().parent(), wear_l);
+    assert_eq!(*world.get::<Transform>(off_holder).unwrap(), off_drawn_at);
+
+    // Dressing the copy still reaches the re-parented weapon meshes and puts them on the paperdoll layer.
+    world
+        .run_system_once(
+            move |mut commands: Commands,
+                  mut characters: ResMut<Assets<DaoCharacter>>,
+                  children: Query<&'static Children>,
+                  cloned_from: Query<&'static ClonedFrom>,
+                  skins: Query<&'static SkinnedMesh>,
+                  meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  path_materials: Query<&'static crate::render::render_path::PathMaterials>,
+                  models: crate::creature::figure::Figured<&'static ModelLods>| {
+                let cloned = cloned_from.get(copy).expect("ClonedFrom present");
+                let parts = Parts {
+                    children: &children,
+                    skins: &skins,
+                    meshes: &meshes,
+                    materials: &materials,
+                    path_materials: &path_materials,
+                    models: &models,
+                    default_white: None,
+                };
+                let pair = Pair {
+                    root: source,
+                    copy,
+                    layer: 2,
+                };
+                dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |m| m);
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        world.get::<RenderLayers>(cloned_main_mesh),
+        Some(&RenderLayers::layer(2))
+    );
+    assert_eq!(
+        world.get::<RenderLayers>(cloned_off_mesh),
+        Some(&RenderLayers::layer(2))
+    );
+    assert_eq!(world.get::<Visibility>(cloned_main_mesh), Some(&Visibility::Inherited));
+    assert_eq!(world.get::<Visibility>(cloned_off_mesh), Some(&Visibility::Inherited));
+}
+
+#[test]
+fn copy_of_drops_attached_world_projectiles_and_their_meshes() {
+    use crate::ui::portrait::{ClonedFrom, copy_of};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let source = world.spawn(Transform::IDENTITY).id();
+    let hand = world
+        .spawn((Name::new("Prop01"), Transform::IDENTITY, ChildOf(source)))
+        .id();
+    let arrow = world
+        .spawn((
+            Name::new("arrow w_arr_la01a_0"),
+            crate::render::arrows::test_drawn_projectile(),
+            Transform::IDENTITY,
+            ChildOf(hand),
+        ))
+        .id();
+    let arrow_mesh = world
+        .spawn((Mesh3d(Handle::default()), Transform::IDENTITY, ChildOf(arrow)))
+        .id();
+
+    let copy = world
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
+        .unwrap();
+
+    let map = &world.get::<ClonedFrom>(copy).expect("ClonedFrom attached").0;
+    assert!(map.contains_key(&hand));
+    assert!(!map.contains_key(&arrow), "projectile root must not be cloned");
+    assert!(!map.contains_key(&arrow_mesh), "projectile child mesh must be pruned");
+    assert!(world.get_entity(arrow).is_ok(), "live world projectile stays intact");
+}
