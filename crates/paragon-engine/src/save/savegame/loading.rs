@@ -537,7 +537,9 @@ pub(crate) fn switch_campaign_if_needed(
             }
         }
         if let Some(mut mixer) = world.get_resource_mut::<crate::audio::mixer::Mixer>() {
-            mixer.bank = std::sync::Arc::new(crate::audio::soundbank::SoundBank::from_install(new_install.clone()));
+            mixer.set_bank(std::sync::Arc::new(crate::audio::soundbank::SoundBank::from_install(
+                new_install.clone(),
+            )));
             mixer.settings = crate::audio::mixer::read_sound_settings(&new_install);
         }
         if world.contains_resource::<crate::audio::Voices>() {

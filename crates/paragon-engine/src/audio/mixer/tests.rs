@@ -468,6 +468,7 @@ pub(crate) fn event_named(path: &str, names: &[&str]) -> EventRef {
         index: 0,
         asked: path.into(),
         line: None,
+        source: None,
     }
 }
 

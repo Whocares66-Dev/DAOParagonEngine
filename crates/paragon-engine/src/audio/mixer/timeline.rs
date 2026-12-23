@@ -67,6 +67,9 @@ struct Slot {
 
 pub(super) struct Timeline {
     event: EventRef,
+    /// The sound bank paired with `event`'s `.fev`, kept so looping/spawning waves still resolve their original
+    /// `.fsb` sample indices if `Mixer::bank` switches to another campaign mid-playback.
+    bank: Arc<SoundBank>,
     parameters: Vec<Parameter>,
     slots: Vec<Slot>,
     elapsed: f32,
@@ -175,7 +178,7 @@ impl Timeline {
             } else {
                 spec_slot.as_ref().expect("voice spec").clone()
             };
-            let id = mixer.reserve(spec, slot_start);
+            let id = mixer.reserve_with_bank(spec, slot_start, &self.bank);
             let entry = mixer.voices.get_mut(&id).expect("reserved voice");
             entry.modulation = modulation;
             if slot_start {
@@ -234,7 +237,6 @@ impl Timeline {
     fn step_parts(
         &mut self,
         voices: &mut std::collections::BTreeMap<VoiceId, Entry>,
-        bank: &Arc<SoundBank>,
         rng: &mut AudioRng,
         dt: f32,
     ) -> bool {
@@ -253,7 +255,7 @@ impl Timeline {
             }
             let pending = slot.step(
                 voices,
-                bank,
+                &self.bank,
                 rng,
                 &self.parameters,
                 (self.event_gain, self.event_pitch, self.event_pos_offset),
@@ -269,7 +271,7 @@ impl Timeline {
         keep || (waiting_for_music && self.slots.iter().all(|s| !s.inside))
     }
 
-    fn new(event: &EventRef, values: &[(&str, f32)], owner: EventOwner) -> Self {
+    fn new(event: &EventRef, bank: Arc<SoundBank>, values: &[(&str, f32)], owner: EventOwner) -> Self {
         let e = event.event();
         let parameters = e
             .parameters
@@ -291,6 +293,7 @@ impl Timeline {
             .collect();
         Self {
             event: event.clone(),
+            bank,
             parameters,
             slots: Vec::new(),
             elapsed: 0.0,
@@ -464,7 +467,8 @@ impl Mixer {
         if owner != EventOwner::Music && !self.enforce_max_playbacks(event, est_audibility) {
             return Vec::new();
         }
-        let mut timeline = Timeline::new(event, values, owner);
+        let bank = event.bank_or(&self.bank);
+        let mut timeline = Timeline::new(event, bank, values, owner);
         timeline.draw_event_randomization(&mut self.rng);
         let mut ids = Vec::new();
         for mut part in parts {
@@ -527,7 +531,7 @@ impl Mixer {
         for p in &mut t.parameters {
             p.previous = p.state.value();
         }
-        t.step_parts(&mut self.voices, &self.bank, &mut self.rng, 0.0);
+        t.step_parts(&mut self.voices, &mut self.rng, 0.0);
     }
 
     /// `SoundEventInstance::PinProject(true)` (0x005BAF30): an instance not yet the manager's and holding no project
@@ -547,7 +551,6 @@ impl Mixer {
     }
 
     pub(super) fn step_events(&mut self, dt: f32, listener: &Listener, ended: &mut Vec<VoiceId>) {
-        let bank = &self.bank;
         let voices = &mut self.voices;
         let rng = &mut self.rng;
         self.timelines.retain(|id, t| {
@@ -588,7 +591,7 @@ impl Mixer {
             }
             let dt = if held { 0.0 } else { dt };
             t.playback_time += dt;
-            let keep = t.step_parts(voices, bank, rng, dt);
+            let keep = t.step_parts(voices, rng, dt);
             if !keep {
                 ended.extend(t.slots.iter().flat_map(|s| s.ids.iter().copied()));
             }

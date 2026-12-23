@@ -33,8 +33,7 @@ fn read_sound_settings(
         return;
     }
     mixer.settings = crate::audio::mixer::read_sound_settings(&install.0);
-    mixer.bank = Arc::new(SoundBank::from_install(install.0.clone()));
-    mixer.bank_generation = mixer.bank_generation.wrapping_add(1);
+    mixer.set_bank(Arc::new(SoundBank::from_install(install.0.clone())));
     if let Some(mut voices) = voices
         && settings.is_none_or(|s| s.voice == crate::settings::Voice::Install)
     {

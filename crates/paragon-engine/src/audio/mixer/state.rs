@@ -109,6 +109,12 @@ impl Mixer {
         Self::with_sound_off(bank, std::env::var("PARAGON_SOUND").is_ok_and(|s| s == "off"))
     }
 
+    /// Replaces the active sound bank (e.g. after mounting another campaign) and bumps [`Self::bank_generation`].
+    pub(crate) fn set_bank(&mut self, bank: Arc<SoundBank>) {
+        self.bank = bank;
+        self.bank_generation = self.bank_generation.wrapping_add(1);
+    }
+
     pub(in crate::audio) fn with_sound_off(bank: Arc<SoundBank>, off: bool) -> Self {
         Self {
             bank,
@@ -326,13 +332,18 @@ impl Mixer {
         id
     }
 
-    pub(super) fn reserve(&mut self, mut spec: VoiceSpec, start: bool) -> VoiceId {
+    pub(super) fn reserve(&mut self, spec: VoiceSpec, start: bool) -> VoiceId {
+        let bank = self.bank.clone();
+        self.reserve_with_bank(spec, start, &bank)
+    }
+
+    pub(super) fn reserve_with_bank(&mut self, mut spec: VoiceSpec, start: bool, bank: &Arc<SoundBank>) -> VoiceId {
         let id = self.allocate_id();
         if self.off {
             return id;
         }
         let state = if start {
-            State::load(&self.bank, &spec.wave)
+            State::load(bank, &spec.wave)
         } else {
             State::Dormant
         };

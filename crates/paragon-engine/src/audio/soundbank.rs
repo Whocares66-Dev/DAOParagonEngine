@@ -82,7 +82,7 @@ impl AudioRng {
 }
 
 /// An event of a project, as `SoundEventInstance::Resolve` (0x005BA530) found it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct EventRef {
     pub fev: Arc<Project>,
     pub index: usize,
@@ -93,9 +93,34 @@ pub struct EventRef {
     /// [`paragon_core::audio::sound_manager::resolve_voice_template`]): the event is the template, which plays the
     /// line's entry; none for an event of its own.
     pub line: Option<TemplateLine>,
+    /// The install index whose `.fev` defined this event's sample indices, so playing or respawning this event after
+    /// a campaign switch still reads from the matching `.fsb` bank (e.g. `core/music.fev` sample 125 vs a DLC's
+    /// smaller `music_bank_strm_new.fsb`). `None` for synthetic test events.
+    pub(crate) source: Option<Arc<Index>>,
+}
+
+impl std::fmt::Debug for EventRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventRef")
+            .field("fev", &self.fev)
+            .field("index", &self.index)
+            .field("asked", &self.asked)
+            .field("line", &self.line)
+            .field("has_source", &self.source.is_some())
+            .finish()
+    }
 }
 
 impl EventRef {
+    /// Returns the [`SoundBank`] paired with the `.fev` that produced this event, reusing `fallback` when both point
+    /// to the same install index.
+    pub(crate) fn bank_or(&self, fallback: &Arc<SoundBank>) -> Arc<SoundBank> {
+        match &self.source {
+            Some(index) if !fallback.shares_index(index) => Arc::new(SoundBank::from_install(index.clone())),
+            _ => fallback.clone(),
+        }
+    }
+
     pub fn event(&self) -> &fev::Event {
         &self.fev.events[self.index].event
     }
@@ -333,7 +358,7 @@ enum SourceIndex {
     Standalone {
         game: PathBuf,
         campaign: String,
-        index: OnceLock<Option<Box<Index>>>,
+        index: OnceLock<Option<Arc<Index>>>,
     },
 }
 
@@ -391,11 +416,29 @@ impl SoundBank {
                 .get_or_init(|| {
                     let docs = paragon_assets::profile_folder().filter(|dir| dir.is_dir());
                     Index::build_for_campaign(game, docs.as_deref(), None, campaign)
-                        .map(Box::new)
+                        .map(Arc::new)
                         .map_err(|e| bevy::log::warn!("audio index: {e}"))
                         .ok()
                 })
                 .as_deref(),
+        }
+    }
+
+    fn index_arc(&self) -> Option<Arc<Index>> {
+        let _ = self.index()?;
+        match &self.source {
+            SourceIndex::Installed(index) => Some(index.clone()),
+            SourceIndex::Standalone { index, .. } => index.get().and_then(Clone::clone),
+        }
+    }
+
+    pub(crate) fn shares_index(&self, other: &Arc<Index>) -> bool {
+        match &self.source {
+            SourceIndex::Installed(index) => Arc::ptr_eq(index, other),
+            SourceIndex::Standalone { index, .. } => index
+                .get()
+                .and_then(Option::as_ref)
+                .is_some_and(|i| Arc::ptr_eq(i, other)),
         }
     }
 
@@ -464,6 +507,7 @@ impl SoundBank {
             index,
             asked: asked.to_owned(),
             line,
+            source: self.index_arc(),
         })
     }
 
@@ -817,5 +861,49 @@ mod tests {
                 "Offer VO project spo000_levi must resolve"
             );
         }
+    }
+
+    #[test]
+    fn event_ref_bank_or_stays_bound_to_its_source_index_after_campaign_switch() {
+        let index_a = Arc::new(Index::build(&std::env::temp_dir().join("paragon-event-bank-a"), None, None).unwrap());
+        let index_b = Arc::new(Index::build(&std::env::temp_dir().join("paragon-event-bank-b"), None, None).unwrap());
+        let bank_a = Arc::new(SoundBank::from_install(index_a.clone()));
+        let bank_b = Arc::new(SoundBank::from_install(index_b));
+        let event = EventRef {
+            fev: Arc::new(Project {
+                project: fev::Project {
+                    version: fev::VERSION,
+                    unknown: [0; 2],
+                    name: "music".into(),
+                    banks: Vec::new(),
+                    categories: fev::Category {
+                        name: "master".into(),
+                        volume: 1.0,
+                        pitch: 0.0,
+                        unknown: [0; 2],
+                        children: Vec::new(),
+                    },
+                    groups: Vec::new(),
+                    templates: Vec::new(),
+                    definitions: Vec::new(),
+                    reverbs: Vec::new(),
+                    trailer: Vec::new(),
+                },
+                events: Vec::new(),
+            }),
+            index: 0,
+            asked: "music/_menu/main".into(),
+            line: None,
+            source: Some(index_a.clone()),
+        };
+        assert!(
+            Arc::ptr_eq(&event.bank_or(&bank_a), &bank_a),
+            "same index reuses the caller's SoundBank without allocating"
+        );
+        let rebound = event.bank_or(&bank_b);
+        assert!(
+            rebound.shares_index(&index_a),
+            "switched campaign must keep resolving sample indices against the FEV's original index"
+        );
     }
 }
