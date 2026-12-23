@@ -9,19 +9,24 @@
 //! from the bytes rather than trusted from the header, which some of the game's own files get wrong (`beckmann.dds`
 //! holds ten pictures and counts one).
 //!
-//! Formats decoded: `DXT1`, `DXT3`, `DXT5`, `ATI2` (BC5), `A16B16G16R16F` (FourCC 113), uncompressed 8-bit
+//! Formats decoded: `DXT1`, `DXT3`, `DXT5`, `ATI1` (BC4), `ATI2` (BC5), `A16B16G16R16F` (FourCC 113), uncompressed 8-bit
 //! luminance (`L8`), uncompressed 16-bit `A4R4G4B4` (identified by red mask `0x0F00` and alpha mask `0xF000`, the
 //! creatures' tint masks), uncompressed 24-bit (`B8G8R8`/`R8G8B8`), and uncompressed 32-bit
-//! (`B8G8R8A8`/`B8G8R8X8`/`R8G8B8A8`/`R8G8B8X8`).
+//! (`B8G8R8A8`/`B8G8R8X8`/`R8G8B8A8`/`R8G8B8X8`). Of the files with a Direct3D 10 header (FourCC `DX10`, 20 bytes more
+//! before the pictures), which none of the game's are but a player's own may be: BC1, BC3 and BC4.
 
 use crate::bytes;
 
 const MAGIC: u32 = 0x2053_4444; // "DDS "
 const PIXELS: usize = 128; // where the first picture starts
+const DX10_PIXELS: usize = PIXELS + 20; // where it starts after a Direct3D 10 header
+const DX10: u32 = 0x3031_5844; // "DX10"
 const SIDE_MOST: u32 = 16384; // more is no texture's
 const DXT1: u32 = 0x3154_5844; // "DXT1"
 const DXT3: u32 = 0x3354_5844; // "DXT3"
 const DXT5: u32 = 0x3554_5844; // "DXT5"
+const ATI1: u32 = 0x3149_5441; // "ATI1" (BC4)
+const BC4U: u32 = 0x5534_4342; // "BC4U", its other name
 const ATI2: u32 = 0x3249_5441; // "ATI2" (BC5 / 3Dc)
 const A16B16G16R16F: u32 = 113; // D3DFMT_A16B16G16R16F (0x71)
 const CUBE_FLAG: u32 = 0x200;
@@ -204,8 +209,13 @@ fn alpha_block(block: &[u8]) -> [u8; 16] {
     alphas
 }
 
+/// The bytes of a block of 4x4 pixels.
+fn block_bytes(format: u32) -> usize {
+    if matches!(format, DXT1 | ATI1) { 8 } else { 16 }
+}
+
 fn decode_blocks(data: &[u8], format: u32, image: &mut Image) -> bool {
-    let block_size = if format == DXT1 { 8 } else { 16 };
+    let block_size = block_bytes(format);
     let across = (image.width as usize).div_ceil(4);
     let down = (image.height as usize).div_ceil(4);
     if data.len() / block_size < across * down {
@@ -233,6 +243,18 @@ fn decode_blocks(data: &[u8], format: u32, image: &mut Image) -> bool {
                     }
                     let to = (y * width + x) * 4;
                     image.rgba[to..to + 4].copy_from_slice(&[red[i], green[i], 255, 255]);
+                }
+                continue;
+            }
+            if format == ATI1 {
+                // One channel, red. A sample's green and blue are 0 and its alpha 1.
+                for (i, red) in alpha_block(block).into_iter().enumerate() {
+                    let x = bx * 4 + (i % 4);
+                    let y = by * 4 + (i / 4);
+                    if x < width && y < height {
+                        let to = (y * width + x) * 4;
+                        image.rgba[to..to + 4].copy_from_slice(&[red, 0, 0, 255]);
+                    }
                 }
                 continue;
             }
@@ -513,7 +535,7 @@ fn level_bytes(header: &Header, top_level: bool, width: u32, height: u32) -> Opt
     let blocks = (width as usize)
         .div_ceil(4)
         .checked_mul((height as usize).div_ceil(4))?;
-    blocks.checked_mul(if header.format == DXT1 { 8 } else { 16 })
+    blocks.checked_mul(block_bytes(header.blocks))
 }
 
 /// A DDS file's header, as far as it is read here.
@@ -524,6 +546,10 @@ struct Header {
     count: u32,
     more: u32,
     format: u32,
+    /// The FourCC of the blocks the pictures are packed in: [`Self::format`], or what a Direct3D 10 header names.
+    blocks: u32,
+    /// Where the first picture starts.
+    pixels: usize,
     bits: u32,
     packed: bool,
     float16: bool,
@@ -553,7 +579,24 @@ impl Header {
         let bmask = bytes::u32_at(file, 100, "DDS bmask").unwrap_or(0);
         let amask = bytes::u32_at(file, 104, "DDS amask").unwrap_or(0);
         let more = bytes::u32_at(file, 112, "DDS caps2").unwrap_or(0);
-        let packed = matches!(format, DXT1 | DXT3 | DXT5 | ATI2);
+        let (blocks, pixels) = match format {
+            // DXGI_FORMAT's _TYPELESS, _UNORM and _UNORM_SRGB, in this order.
+            DX10 => {
+                let blocks = match bytes::u32_at(file, PIXELS, "DDS DXGI format").unwrap_or(0) {
+                    70..=72 => DXT1,
+                    76..=78 => DXT5,
+                    79..=80 => ATI1,
+                    _ => 0,
+                };
+                (blocks, DX10_PIXELS)
+            }
+            BC4U => (ATI1, PIXELS),
+            _ => (format, PIXELS),
+        };
+        if file.len() < pixels {
+            return None;
+        }
+        let packed = matches!(blocks, DXT1 | DXT3 | DXT5 | ATI1 | ATI2);
         let float16 = format == A16B16G16R16F;
         let plain = if !packed && !float16 && format == 0 {
             PlainLayout::from_header(bits, pf_flags, rmask, gmask, bmask, amask)
@@ -582,6 +625,8 @@ impl Header {
             count,
             more,
             format,
+            blocks,
+            pixels,
             bits,
             packed,
             float16,
@@ -622,7 +667,7 @@ impl Header {
 /// Walks the pictures a flat file's bytes hold, from the largest down, as many as there are whole.
 /// A cube's or a volume's bytes after its first picture are its other faces or slices, and are not walked.
 fn walk_pictures(file: &[u8], header: &Header, mut each: impl FnMut(usize, u32, u32) -> bool) {
-    let mut at = PIXELS;
+    let mut at = header.pixels;
     let mut width = header.width;
     let mut height = header.height;
     let mut top_level = true;
@@ -650,7 +695,7 @@ fn walk_pictures(file: &[u8], header: &Header, mut each: impl FnMut(usize, u32, 
 
 fn decode_slice(data: &[u8], header: &Header, top_level: bool, image: &mut Image) -> bool {
     if header.packed {
-        decode_blocks(data, header.format, image)
+        decode_blocks(data, header.blocks, image)
     } else if let Some(layout) = header.plain {
         let Some(row_pitch) = uncompressed_row_pitch(header, layout.bpp, top_level, image.width) else {
             return false;
@@ -678,14 +723,14 @@ pub fn decode(file: &[u8], side_most: u32) -> Option<Image> {
         return None;
     }
     let mut image = Image::default();
-    let mut at = PIXELS;
+    let mut at = header.pixels;
     walk_pictures(file, &header, |offset, width, height| {
         at = offset;
         image.width = width;
         image.height = height;
         side_most != 0 && width.max(height) > side_most
     });
-    let top_level = at == PIXELS;
+    let top_level = at == header.pixels;
     let needed = level_bytes(&header, top_level, image.width, image.height)?;
     if file.len().saturating_sub(at) < needed {
         return None;
@@ -694,6 +739,28 @@ pub fn decode(file: &[u8], side_most: u32) -> Option<Image> {
         .rgba
         .resize((image.width as usize) * (image.height as usize) * 4, 0);
     decode_slice(&file[at..], &header, top_level, &mut image).then_some(image)
+}
+
+/// The lowest and the highest red, from 0 to 255, in each of the `columns` by `rows` cells a picture is divided into,
+/// row by row.
+///
+/// It reads the largest picture of no more than `side_most` pixels a side ([`decode`]), whose extremes are a little
+/// inside the full picture's. Returns `None` where that one is not read, or has fewer pixels than cells.
+pub fn red_ranges(file: &[u8], side_most: u32, columns: u32, rows: u32) -> Option<Vec<[u8; 2]>> {
+    let image = decode(file, side_most)?;
+    if columns == 0 || rows == 0 || image.width < columns || image.height < rows {
+        return None;
+    }
+    let mut ranges = vec![[u8::MAX, 0]; (columns * rows) as usize];
+    for (y, line) in (0..image.height).zip(image.rgba.chunks_exact(image.width as usize * 4)) {
+        let row = y * rows / image.height;
+        for (x, pixel) in (0..image.width).zip(line.as_chunks::<4>().0) {
+            let [low, high] = &mut ranges[(row * columns + x * columns / image.width) as usize];
+            *low = pixel[0].min(*low);
+            *high = pixel[0].max(*high);
+        }
+    }
+    Some(ranges)
 }
 
 /// Returns every face of a cube map with each face's pictures.
@@ -706,7 +773,7 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
     if !header.decodes() || (header.more & CUBE_FLAG) == 0 {
         return None;
     }
-    let room = file.len() - PIXELS;
+    let room = file.len() - header.pixels;
     let mut sizes = Vec::new();
     let mut chain: usize = 0;
     let mut width = header.width;
@@ -822,7 +889,7 @@ pub fn describe(file: &[u8]) -> Option<Description> {
     let mut pictures = 0;
     if decodes
         && let Some(first) = level_bytes(&header, true, header.width, header.height)
-        && file.len() - PIXELS >= first
+        && file.len() - header.pixels >= first
     {
         walk_pictures(file, &header, |_, _, _| {
             pictures += 1;
@@ -1225,6 +1292,35 @@ mod tests {
                 200, 200, 200, 255, 255, 255, 255, 255, // slice 1
             ]
         );
+    }
+
+    /// BC4 by each of its three names, and the ranges of its cells.
+    #[test]
+    fn bc4_decodes_by_every_name_and_gives_the_ranges_of_its_cells() {
+        // 8x4: the first block runs from 200 to 100, the second is 40 throughout.
+        let blocks = [200 | (100 << 8) | (1 << 19), 40 | (40 << 8)].map(u64::to_le_bytes);
+        let mut named = [ATI1, BC4U, DX10].map(|name| {
+            let mut file = header(8, 4, name, 0, 0);
+            put_u32(&mut file, 80, PF_FOURCC);
+            file
+        });
+        for field in [80u32, 3, 0, 1, 0] {
+            named[2].extend_from_slice(&field.to_le_bytes()); // DXGI_FORMAT_BC4_UNORM, a flat picture
+        }
+        for mut file in named {
+            file.extend_from_slice(&blocks.concat());
+            let image = decode(&file, 0).unwrap();
+            assert_eq!(image.rgba[..8], [200, 0, 0, 255, 100, 0, 0, 255]);
+            assert_eq!(image.rgba[16..20], [40, 0, 0, 255]);
+            assert_eq!(red_ranges(&file, 0, 2, 1).unwrap(), [[100, 200], [40, 40]]);
+            assert_eq!(red_ranges(&file, 0, 1, 1).unwrap(), [[40, 200]]);
+            assert_eq!(red_ranges(&file, 0, 1, 5), None);
+            assert_eq!(describe(&file).unwrap().pictures, 1);
+        }
+        let mut other = header(8, 4, DX10, 0, 0);
+        assert!(describe(&other).is_none(), "cut off before its second header");
+        other.extend_from_slice(&[98, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]); // BC7
+        assert!(!describe(&other).unwrap().decodes);
     }
 
     #[test]
