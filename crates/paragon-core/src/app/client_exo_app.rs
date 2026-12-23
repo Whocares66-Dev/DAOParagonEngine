@@ -140,6 +140,9 @@ impl World {
         self.ecs_mut()
             .resource_mut::<crate::ai::tactics::controlled::ControlledTactics>()
             .clear_pokes();
+        self.ecs_mut()
+            .resource_mut::<crate::gui::detailed_stats::DetailedStats>()
+            .clear_cache();
     }
 
     /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then

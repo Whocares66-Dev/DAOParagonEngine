@@ -1,0 +1,1427 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::game::abilities::held::AbilityType;
+use crate::game::abilities::passives::WeaponStyle;
+use crate::game::data_arrays::{Float, Int};
+use crate::game::effects::{
+    DURATION_EQUIPPED, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY,
+};
+use crate::game::items::{ItemData, ItemTemplate, SLOT_CHEST};
+use crate::math::Vec3;
+use crate::scripting::commands::names::{EFFECT_MODIFY_PROPERTY, ENGINE_APPLY_EFFECT_ON_OBJECT, HAS_ABILITY};
+use crate::scripting::events::Scripts;
+use crate::scripting::machine::{Op, Script};
+use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::tables::{
+    abi_base, cla_data, injuries, item_sets, itemstatdefines, itemstats, materialrules, materialtypes,
+    passive_abilities, properties, ranges,
+};
+use crate::test_support::TableRows;
+use crate::world::World;
+use crate::world::game::Data;
+use crate::world::properties::definitions::{Row, Rows};
+use crate::world::properties::property::Kind;
+use crate::world::properties::{BASE, MODIFIER};
+use crate::world::state::object::{ObjectType, TlkString};
+
+use super::breakdown::stat_breakdown;
+use super::format::{PROP_RANGED_AIM_SPEED, colored_delta, format_property_delta};
+use super::{
+    DetailedStats, TooltipTheme, annotate_item_description, annotate_tlk_string, annotate_tlk_string_themed,
+    deduplicate_breakdown_summary_lines, format_stat_breakdown_html,
+};
+
+const PROP_STR: i32 = 1;
+const PROP_DEX: i32 = 2;
+const PROP_ATTACK: i32 = 9;
+const PROP_DEFENSE: i32 = 10;
+const PROP_ARMOR: i32 = 11;
+const PROP_ATTACK_SPEED: i32 = 31;
+const PROP_FATIGUE: i32 = 41;
+const PROP_FIRE_RES: i32 = 42;
+
+const STR_ARMOR_DESC: u32 = 377_758;
+const STR_DEFENSE_DESC: u32 = 377_759;
+const STR_SHIELD_DEF_DESC: u32 = 500_001;
+const STR_SHIELD_EXP_DESC: u32 = 500_002;
+const STR_INJURY_DESC: u32 = 500_003;
+const STR_SPEC_DESC: u32 = 500_004;
+const STR_SET_TIP: u32 = 384_278;
+
+const ABILITY_SHIELD_DEFENSE: i32 = 4001;
+const ABILITY_SHIELD_EXPERTISE: i32 = 4002;
+const ABILITY_ROCK_ARMOR: i32 = 4003;
+const ABILITY_PASSIVE_TOUGH: i32 = 4004;
+const ABILITY_SPEC_PASSIVE: i32 = 4005;
+const ABILITY_ITEM_SET: i32 = 200_253;
+
+fn make_world_with_props() -> (World, u32, u32) {
+    let mut w = World::default();
+    let attr = |min, max, link| Row {
+        kind: Kind::Attribute,
+        min,
+        max,
+        link,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let rows: Rows = HashMap::from([
+        (PROP_STR, attr(0.0, 100.0, 0)),
+        (PROP_DEX, attr(0.0, 100.0, 0)),
+        (paragon_types::constants::property::WILLPOWER, attr(0.0, 100.0, 0)),
+        (paragon_types::constants::property::CUNNING, attr(0.0, 100.0, 0)),
+        (paragon_types::constants::property::CONSTITUTION, attr(0.0, 100.0, 0)),
+        (paragon_types::constants::property::MANA_STAMINA, attr(0.0, 1000.0, 7)),
+        (PROP_ATTACK, attr(0.0, 500.0, 1)),
+        (PROP_DEFENSE, attr(0.0, 100.0, 2)),
+        (PROP_ARMOR, attr(0.0, 200.0, 0)),
+        (13, attr(0.0, 200.0, 0)),
+        (14, attr(-100.0, 100.0, 0)),
+        (
+            paragon_types::constants::property::MELEE_CRIT_CHANCE,
+            attr(0.0, 100.0, 0),
+        ),
+        (27, attr(0.0, 10.0, 0)),
+        (PROP_ATTACK_SPEED, attr(-0.5, 0.5, 0)),
+        (PROP_FATIGUE, attr(-100.0, 200.0, 0)),
+        (PROP_FIRE_RES, attr(-100.0, 75.0, 0)),
+    ]);
+    w.set_property_rows(rows);
+    let area = w.add(ObjectType::Area, "area", "", OBJECT_INVALID, Vec3::ZERO);
+    let hero = w.add(ObjectType::Creature, "hero", "", area, Vec3::ZERO);
+    (w, area, hero)
+}
+
+struct TestData {
+    rows: TableRows,
+    strings: HashMap<i32, String>,
+}
+
+impl TestData {
+    fn string(mut self, id: i32, text: &str) -> Self {
+        self.strings.insert(id, text.to_owned());
+        self
+    }
+}
+
+impl Data for TestData {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, extra: &str) -> Option<i32> {
+        self.rows.m2da_int(table, column, row, extra)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, extra: &str) -> Option<f32> {
+        self.rows.m2da_float(table, column, row, extra)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, extra: &str) -> Option<String> {
+        self.rows.m2da_string(table, column, row, extra)
+    }
+    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+        self.rows.m2da_int_hashed(table, column_hash, row)
+    }
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        self.rows.m2da_float_hashed(table, column_hash, row)
+    }
+    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+        self.rows.m2da_string_hashed(table, column_hash, row)
+    }
+    fn m2da_rows(&self, table: i32, extra: &str) -> Option<i32> {
+        self.rows.m2da_rows(table, extra)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, extra: &str) -> Option<i32> {
+        self.rows.m2da_row_id(table, index, extra)
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        self.strings.get(&id).cloned()
+    }
+}
+
+fn make_tables() -> TestData {
+    let rows = TableRows::default()
+        // Properties table
+        .ids(
+            properties::ID,
+            &[
+                PROP_STR,
+                PROP_DEX,
+                PROP_ATTACK,
+                PROP_DEFENSE,
+                PROP_ARMOR,
+                PROP_ATTACK_SPEED,
+                PROP_FATIGUE,
+                PROP_FIRE_RES,
+            ],
+        )
+        .int(properties::ID, "NameStrID", PROP_STR, 1001)
+        .int(properties::ID, "NameStrID", PROP_DEX, 1002)
+        .int(properties::ID, "NameStrID", PROP_ATTACK, 1009)
+        .int(properties::ID, "NameStrID", PROP_DEFENSE, 1010)
+        .int(properties::ID, "NameStrID", PROP_ARMOR, 1011)
+        .int(properties::ID, "NameStrID", PROP_FATIGUE, 1041)
+        .int(properties::ID, "NameStrID", PROP_FIRE_RES, 1042)
+        .int(properties::ID, "DescStrID", PROP_ARMOR, STR_ARMOR_DESC as i32)
+        .int(properties::ID, "DescStrID", PROP_DEFENSE, STR_DEFENSE_DESC as i32)
+        // Item stat tables: base_item 10, material_type 1 -> material 1 -> +12.5 Armor
+        .ids(itemstatdefines::ID, &[1])
+        .text(itemstatdefines::ID, "Label", 1, "Armor")
+        .int(itemstatdefines::ID, "CreatureProp", 1, PROP_ARMOR)
+        .int(materialtypes::ID, "Material", 1, 1)
+        .float(itemstats::ID, "Armor", 10, 10.0)
+        .float(materialrules::ID, "Armor", 1, 1.25)
+        // Abilities
+        .ids(
+            abi_base::ID,
+            &[
+                ABILITY_SHIELD_DEFENSE,
+                ABILITY_SHIELD_EXPERTISE,
+                ABILITY_ROCK_ARMOR,
+                ABILITY_PASSIVE_TOUGH,
+                ABILITY_SPEC_PASSIVE,
+                ABILITY_ITEM_SET,
+            ],
+        )
+        .int(abi_base::ID, "TooltipStrRef", ABILITY_ITEM_SET, STR_SET_TIP as i32)
+        .int(abi_base::ID, "NameStrRef", ABILITY_SHIELD_DEFENSE, 2001)
+        .int(
+            abi_base::ID,
+            "DescStrRef",
+            ABILITY_SHIELD_DEFENSE,
+            STR_SHIELD_DEF_DESC as i32,
+        )
+        .int(abi_base::ID, "AbilityType", ABILITY_SHIELD_DEFENSE, 1)
+        .int(abi_base::ID, "UseType", ABILITY_SHIELD_DEFENSE, 2)
+        .float(abi_base::ID, "Cost", ABILITY_SHIELD_DEFENSE, 30.0)
+        .float(abi_base::ID, "CostUpkeep", ABILITY_SHIELD_DEFENSE, 50.0)
+        .float(abi_base::ID, "Cooldown", ABILITY_SHIELD_DEFENSE, 10.0)
+        .int(abi_base::ID, "Range", ABILITY_SHIELD_DEFENSE, 1)
+        .text(
+            abi_base::ID,
+            "SpellScript",
+            ABILITY_SHIELD_DEFENSE,
+            "test_shield_modal.ncs",
+        )
+        .int(abi_base::ID, "NameStrRef", ABILITY_SHIELD_EXPERTISE, 2002)
+        .int(
+            abi_base::ID,
+            "DescStrRef",
+            ABILITY_SHIELD_EXPERTISE,
+            STR_SHIELD_EXP_DESC as i32,
+        )
+        .int(abi_base::ID, "AbilityType", ABILITY_SHIELD_EXPERTISE, 1)
+        .int(abi_base::ID, "UseType", ABILITY_SHIELD_EXPERTISE, 3)
+        .int(abi_base::ID, "NameStrRef", ABILITY_ROCK_ARMOR, 2003)
+        .int(abi_base::ID, "NameStrRef", ABILITY_PASSIVE_TOUGH, 2004)
+        .int(abi_base::ID, "AbilityType", ABILITY_PASSIVE_TOUGH, 1)
+        .int(abi_base::ID, "Passive_ID", ABILITY_PASSIVE_TOUGH, 1)
+        .int(abi_base::ID, "Passive_ID", ABILITY_SPEC_PASSIVE, 2)
+        // Passive abilities
+        .int(passive_abilities::ID, "Conditional", 1, 0)
+        .int(passive_abilities::ID, "Prop1", 1, PROP_ARMOR)
+        .float(passive_abilities::ID, "Modifier1", 1, 3.0)
+        .int(passive_abilities::ID, "Conditional", 2, 0)
+        .int(passive_abilities::ID, "Prop1", 2, PROP_DEFENSE)
+        .float(passive_abilities::ID, "Modifier1", 2, 4.0)
+        // Ranges
+        .float(ranges::ID, "PrimaryRange", 1, 5.0)
+        // Injuries
+        .ids(injuries::ID, &[2])
+        .int(injuries::ID, "Effect", 2, TYPE_MODIFY_PROPERTY)
+        .int(injuries::ID, "effect_int1", 2, PROP_ATTACK_SPEED)
+        .float(injuries::ID, "effect_float1", 2, 0.2)
+        .int(injuries::ID, "NameStrRef", 2, 3001)
+        .int(injuries::ID, "TooltipStrRef", 2, STR_INJURY_DESC as i32)
+        // Specialization
+        .ids(cla_data::ID, &[10])
+        .int(cla_data::ID, "DescStrRef", 10, STR_SPEC_DESC as i32)
+        .int(cla_data::ID, "StartingAbility1", 10, ABILITY_SPEC_PASSIVE)
+        // Item set
+        .ids(item_sets::ID, &[2])
+        .text(item_sets::ID, "Label", 2, "Effort")
+        .int(item_sets::ID, "Prop1", 2, PROP_FATIGUE)
+        .float(item_sets::ID, "Prop1Value", 2, -10.0);
+
+    TestData {
+        rows,
+        strings: HashMap::new(),
+    }
+    .string(1001, "Strength")
+    .string(1002, "Dexterity")
+    .string(1009, "Attack")
+    .string(1010, "Defense")
+    .string(1011, "Armor")
+    .string(1041, "Fatigue")
+    .string(1042, "Fire Resistance")
+    .string(2001, "Shield Defense")
+    .string(2002, "Shield Expertise")
+    .string(2003, "Rock Armor")
+    .string(2004, "Iron Skin")
+    .string(3001, "Wrenched Limb")
+}
+
+#[test]
+fn disabled_by_default_and_leaves_text_unchanged() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    assert!(!w.detailed_stats());
+    let text = annotate_tlk_string(&mut w, &tables, None, Some(hero), STR_ARMOR_DESC, "Base desc.".into());
+    assert_eq!(text, "Base desc.");
+}
+
+#[test]
+fn live_armor_breakdown_reconciles_all_sources_to_exact_total() {
+    let (mut w, area, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    // Base armor = 2.0
+    w.store_property(hero, PROP_ARMOR, BASE, 2.0);
+
+    // Equipped chest armor: base_item 10, material 1 -> +12.5 Armor
+    let chest = w.add(ObjectType::Item, "plate", "", area, Vec3::ZERO);
+    w.get_mut(chest).unwrap().name = TlkString {
+        strref: None,
+        text: Some("Juggernaut Plate".to_owned()),
+    };
+    w.insert_part(
+        chest,
+        ItemData::of(&ItemTemplate {
+            base_item: 10,
+            material: 1,
+            ..ItemTemplate::default()
+        }),
+    );
+    w.holdings_mut(hero).unwrap().equipped.insert(SLOT_CHEST, chest);
+
+    // Equipped item bonus property effect (+2.0 Armor from chest)
+    let mut item_eff = EffectData {
+        id: 1,
+        kind: TYPE_MODIFY_PROPERTY,
+        creator: chest,
+        duration_type: DURATION_EQUIPPED,
+        ..EffectData::default()
+    };
+    item_eff.script.set(Int::at(0), PROP_ARMOR);
+    item_eff.script.set(Float::at(0), 2.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(item_eff);
+
+    // Sustained spell effect: Rock Armor (+5.0 Armor)
+    let mut spell_eff = EffectData {
+        id: 2,
+        kind: TYPE_MODIFY_PROPERTY,
+        creator: hero,
+        ability: ABILITY_ROCK_ARMOR,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    spell_eff.script.set(Int::at(0), PROP_ARMOR);
+    spell_eff.script.set(Float::at(0), 5.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(spell_eff);
+
+    // Passive ability: Iron Skin (+3.0 Armor)
+    w.abilities_mut(hero)
+        .unwrap()
+        .give(AbilityType::Talent, ABILITY_PASSIVE_TOUGH);
+    w.abilities_mut(hero).unwrap().stand_at(WeaponStyle::OneWeapon);
+
+    // Total modifier = 12.5 + 2.0 + 5.0 + 3.0 + 1.5 (unexplained "Other" bonus) = 24.0; Total = 26.0
+    w.store_property(hero, PROP_ARMOR, MODIFIER, 24.0);
+
+    let bd = stat_breakdown(&w, &tables, hero, PROP_ARMOR).expect("breakdown");
+    assert!((bd.base - 2.0).abs() < 0.01);
+    assert!((bd.total - 26.0).abs() < 0.01);
+    let sum: f32 = bd.base
+        + bd.contributions
+            .iter()
+            .map(super::breakdown::StatContribution::combined_amount)
+            .sum::<f32>();
+    assert!((sum - bd.total).abs() < 0.01, "rows must sum to total: {bd:?}");
+    // Equipped item bonus (+2.0) is grouped directly onto Juggernaut Plate (+12.5) and sorted descending by combined
+    // contribution (Juggernaut Plate 14.5 -> Rock Armor 5.0 -> Iron Skin 3.0 -> Other 1.5).
+    let labels: Vec<&str> = bd.contributions.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Juggernaut Plate", "Rock Armor", "Iron Skin", "Other"]);
+    assert!((bd.contributions[0].amount - 12.5).abs() < 0.01);
+    assert_eq!(bd.contributions[0].bonus, Some(2.0));
+    assert!((bd.contributions[1].amount - 5.0).abs() < 0.01);
+    assert!((bd.contributions[2].amount - 3.0).abs() < 0.01);
+    assert!((bd.contributions[3].amount - 1.5).abs() < 0.01);
+
+    let html = annotate_tlk_string(
+        &mut w,
+        &tables,
+        None,
+        Some(hero),
+        STR_ARMOR_DESC,
+        "Reduces damage.".into(),
+    );
+    assert!(
+        html.ends_with("<br><br>Reduces damage."),
+        "primary breakdown sits before original prose: {html}"
+    );
+    assert!(
+        html.starts_with("<paragon-total title='Armor' value='26' tone='good'/>"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("<font size='12'>Armor"),
+        "primary stat title must not be repeated: {html}"
+    );
+    assert!(!html.contains("Total\t"), "total lives in header parens: {html}");
+    assert!(html.contains("<textformat tabstops='"), "{html}");
+    // Finalizing with the tooltip's `<header>Armor</header>` hoists green `(26)` into the header and strips the marker.
+    let finalized = deduplicate_breakdown_summary_lines(&format!("<header>Armor</header>{html}"));
+    assert!(
+        finalized.starts_with("<header>Armor (<font color='#6BE06B'>26</font>)</header><textformat ")
+            && !finalized.contains("paragon-total"),
+        "header must receive green (26) without duplicating Armor: {finalized}"
+    );
+    // Unmodified stat still hoists a neutral `(total)` into `<header>` without emitting breakdown rows.
+    let unmod = deduplicate_breakdown_summary_lines(
+        "<header>Health</header><paragon-total value='140'/>How much damage a character can sustain.",
+    );
+    assert_eq!(
+        unmod,
+        "<header>Health (140)</header>How much damage a character can sustain."
+    );
+    // Penalized stat colors the header total red.
+    let penalized = deduplicate_breakdown_summary_lines(
+        "<header>Fatigue</header><paragon-total value='3.6%' tone='bad'/>Increases cost.",
+    );
+    assert_eq!(
+        penalized,
+        "<header>Fatigue (<font color='#E05555'>3.6%</font>)</header>Increases cost."
+    );
+    // Grouped bonus sits directly beneath Juggernaut Plate with consistent 1-decimal formatting across the column.
+    let plate_pos = html.find("Juggernaut Plate").expect("plate");
+    let bonus_pos = html.find("  Bonus").expect("grouped bonus");
+    let rock_pos = html.find("Rock Armor").expect("rock armor");
+    assert!(plate_pos < bonus_pos && bonus_pos < rock_pos, "{html}");
+    // Equipped item base stat renders unsigned in default color (`12.5`), while its grouped bonus (`+2.0`) and
+    // ability bonuses render green with `+`.
+    assert!(
+        html.contains("\t12.5</textformat>")
+            && !html.contains("+12.5")
+            && html.contains("<font color='#6BE06B'>+2.0</font>"),
+        "{html}"
+    );
+
+    // Base-only breakdown with no modifiers is skipped cleanly.
+    let bare = super::breakdown::StatBreakdown {
+        property: 50,
+        is_percent: false,
+        base: 44.88,
+        contributions: Vec::new(),
+        raw_total: 44.88,
+        total: 44.88,
+        clamped_from: None,
+    };
+    assert_eq!(format_stat_breakdown_html(&bare), "");
+}
+
+#[test]
+fn defense_breakdown_shows_dexterity_engine_link_timed_debuff_and_cap() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    w.store_property(hero, PROP_DEX, BASE, 24.0); // +14 Defense from Dexterity
+    w.store_property(hero, PROP_DEFENSE, BASE, 90.0);
+    // Temporary debuff (-5 Defense, 12s left)
+    let mut debuff = EffectData {
+        id: 10,
+        kind: TYPE_DECREASE_PROPERTY,
+        creator: hero,
+        ability: ABILITY_ROCK_ARMOR,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms: 20_000,
+        elapsed_ms: 8_000,
+        ..EffectData::default()
+    };
+    debuff.script.set(Int::at(0), PROP_DEFENSE);
+    debuff.script.set(Float::at(0), -5.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(debuff);
+    // Add +10 modifier so raw_total = 90 + 14 + 10 = 114, capped at max 100!
+    w.store_property(hero, PROP_DEFENSE, MODIFIER, 10.0);
+
+    let bd = stat_breakdown(&w, &tables, hero, PROP_DEFENSE).expect("breakdown");
+    assert!(
+        bd.contributions
+            .iter()
+            .any(|c| c.label == "Dexterity" && c.detail.as_deref() == Some("24") && (c.amount - 14.0).abs() < 0.01)
+    );
+    assert!(
+        bd.contributions
+            .iter()
+            .any(|c| c.detail.as_deref() == Some("12s") && (c.amount + 5.0).abs() < 0.01)
+    );
+    assert_eq!(bd.total, 100.0);
+    assert_eq!(bd.clamped_from, Some(114.0));
+}
+
+#[test]
+fn gda_details_cover_injuries_specializations_ability_fatigue_cost_and_item_sets() {
+    let (mut w, area, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+    w.store_property(hero, PROP_FATIGUE, MODIFIER, 20.0);
+
+    // Injury: Wrenched Limb (+0.20 AttackSpeedModifier -> 1/1.2 - 1 = -16.7% Attack Speed)
+    let injury_html = annotate_tlk_string(&mut w, &tables, None, Some(hero), STR_INJURY_DESC, "Hurt.".into());
+    assert!(injury_html.contains("Attack speed"), "{injury_html}");
+    assert!(injury_html.contains("-16.7%"), "{injury_html}");
+
+    // Specialization bonus
+    let spec_html = annotate_tlk_string(&mut w, &tables, None, Some(hero), STR_SPEC_DESC, "Spec.".into());
+    assert!(spec_html.contains("Specialization Bonus"), "{spec_html}");
+    assert!(spec_html.contains("Defense"), "{spec_html}");
+    assert!(spec_html.contains("+4"), "{spec_html}");
+
+    // Ability GDA details omit redundant Cost/Upkeep/Fatigue/Cooldown/Range (DAO already displays them at the top)
+    // and show only non-redundant details such as passive bonuses and AoE radius.
+    let abi_html = annotate_tlk_string(&mut w, &tables, None, Some(hero), STR_SHIELD_DEF_DESC, "Defend.".into());
+    assert!(!abi_html.contains("Upkeep"), "must not duplicate Upkeep: {abi_html}");
+    assert!(
+        !abi_html.contains("Cooldown"),
+        "must not duplicate Cooldown: {abi_html}"
+    );
+    assert!(!abi_html.contains("Range"), "must not duplicate Range: {abi_html}");
+
+    // Item set bonus via ITEM_SET local variable
+    let boots = w.add(ObjectType::Item, "effort_boots", "", area, Vec3::ZERO);
+    w.script_state_mut(boots)
+        .unwrap()
+        .locals
+        .ints
+        .insert("ITEM_SET".to_owned(), 2);
+    let item_html = annotate_item_description(&w, &tables, boots, "Armored boots.".into());
+    assert!(item_html.contains("Set Bonus (Effort)"), "{item_html}");
+    assert!(item_html.contains("Fatigue"), "{item_html}");
+    assert!(item_html.contains("-10%"), "{item_html}");
+}
+
+struct MapScripts(HashMap<String, Arc<Script>>);
+
+impl Scripts for MapScripts {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(&name.to_ascii_lowercase()).cloned()
+    }
+}
+
+/// Builds a synthetic modal script mimicking `Shield Defense`:
+/// always applies `+10 Defense` to `OBJECT_SELF`, and if `HasAbility(OBJECT_SELF, SHIELD_EXPERTISE)` is true,
+/// applies an additional `+5 Defense`.
+fn shield_defense_script() -> Script {
+    // Engine_ApplyEffectOnObject pops: arg0=durType(top), arg1=effect, arg2=target, arg3=dur, arg4=creator, arg5=ability
+    // EffectModifyProperty always pops 6 args: arg0=prop1(top), arg1=val1, arg2=prop2, arg3=val2, arg4=prop3, arg5=val3
+    let apply_def = |amount: f32| -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(ABILITY_SHIELD_DEFENSE)),
+            Op::SelfObject,
+            Op::Const(Value::Float(0.0)),
+            Op::SelfObject,
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(amount)),
+            Op::Const(Value::Int(PROP_DEFENSE)),
+            Op::Action {
+                command: EFFECT_MODIFY_PROPERTY,
+                args: 6,
+            },
+            Op::Const(Value::Int(DURATION_PERMANENT)),
+            Op::Action {
+                command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+                args: 6,
+            },
+        ]
+    };
+
+    let mut ops = apply_def(10.0);
+    // Check HasAbility(OBJECT_SELF, ABILITY_SHIELD_EXPERTISE): pops arg0=object(top), arg1=ability
+    ops.extend([
+        Op::Const(Value::Int(ABILITY_SHIELD_EXPERTISE)),
+        Op::SelfObject,
+        Op::Action {
+            command: HAS_ABILITY,
+            args: 2,
+        },
+    ]);
+
+    let bonus_body = apply_def(5.0);
+    let body_bytes: i32 = bonus_body.iter().map(|o| o.encoded_size() as i32).sum();
+    // Jz itself is 6 bytes, so jumping past Jz + bonus_body is 6 + body_bytes.
+    ops.push(Op::Jz(6 + body_bytes));
+    ops.extend(bonus_body);
+    ops.push(Op::Retn);
+
+    Script::assemble("test_shield_modal", ops)
+}
+
+#[test]
+fn sandbox_probe_discovers_modal_effects_and_shield_expertise_reverse_synergy() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    let mut scripts = MapScripts(HashMap::from([(
+        "test_shield_modal".to_owned(),
+        Arc::new(shield_defense_script()),
+    )]));
+
+    // 1. Hovering Shield Defense (caster does NOT yet have Shield Expertise):
+    //    Shows +10 Defense (exact live effect for this character, without unlearned "(If learned)" clutter).
+    let sd_html = annotate_tlk_string(
+        &mut w,
+        &tables,
+        Some(&mut scripts),
+        Some(hero),
+        STR_SHIELD_DEF_DESC,
+        "Defensive stance.".into(),
+    );
+    assert!(sd_html.contains("Defense"), "{sd_html}");
+    assert!(sd_html.contains("+10"), "{sd_html}");
+    assert!(!sd_html.contains("If learned"), "{sd_html}");
+    assert!(!sd_html.contains("Scales with"), "{sd_html}");
+
+    // 2. Learning Shield Expertise updates Shield Defense's live effect to +15 Defense.
+    w.abilities_mut(hero)
+        .unwrap()
+        .give(AbilityType::Talent, ABILITY_SHIELD_EXPERTISE);
+    let sd_learned_html = annotate_tlk_string(
+        &mut w,
+        &tables,
+        Some(&mut scripts),
+        Some(hero),
+        STR_SHIELD_DEF_DESC,
+        "Defensive stance.".into(),
+    );
+    assert!(sd_learned_html.contains("+15"), "{sd_learned_html}");
+
+    // 3. Hovering Shield Expertise (a passive with NO SpellScript of its own!):
+    //    Reverse synergy index discovers `Effects` -> `Shield Defense` -> `  Defense +5` with legible parchment colors
+    //    and no muted gray text!
+    let se_html = annotate_tlk_string_themed(
+        &mut w,
+        &tables,
+        Some(&mut scripts),
+        Some(hero),
+        STR_SHIELD_EXP_DESC,
+        "Improves shield abilities.".into(),
+        TooltipTheme::Parchment,
+    );
+    assert!(se_html.contains("<font size='14'>Effects (Self)</font>"), "{se_html}");
+    assert!(!se_html.contains("Synergy Effects"), "{se_html}");
+    assert!(!se_html.contains("Active:"), "{se_html}");
+    assert!(!se_html.contains("#A8A090"), "must not use gray muted font: {se_html}");
+    let sd_group = se_html.find("Shield Defense").expect("grouped under Shield Defense");
+    let def_row = se_html.find("  Defense").expect("indented Defense row");
+    assert!(sd_group < def_row, "{se_html}");
+    assert!(
+        se_html.contains("<font color='#1E6B24'>+5</font>"),
+        "expected parchment forest green for +5: {se_html}"
+    );
+}
+
+#[test]
+fn ranged_aim_speed_treats_negative_as_good_and_themes_use_legible_colors() {
+    // Ranged Aim Speed is aim time in seconds: negative (-1s) is faster/good, positive (+1.5s) is slower/bad.
+    let (neg_val, neg_good) = format_property_delta(PROP_RANGED_AIM_SPEED, -1.0);
+    assert_eq!(neg_val, "-1s");
+    assert!(neg_good, "negative aim time is faster/beneficial");
+
+    let (pos_val, pos_good) = format_property_delta(PROP_RANGED_AIM_SPEED, 1.5);
+    assert_eq!(pos_val, "+1.5s");
+    assert!(!pos_good, "positive aim time is slower/detrimental");
+
+    assert_eq!(
+        colored_delta(&neg_val, neg_good, TooltipTheme::Parchment),
+        "<font color='#1E6B24'>-1s</font>"
+    );
+    assert_eq!(
+        colored_delta(&pos_val, pos_good, TooltipTheme::Parchment),
+        "<font color='#990000'>+1.5s</font>"
+    );
+    assert_eq!(
+        colored_delta(&neg_val, neg_good, TooltipTheme::Dark),
+        "<font color='#6BE06B'>-1s</font>"
+    );
+    assert_eq!(
+        colored_delta(&pos_val, pos_good, TooltipTheme::Dark),
+        "<font color='#E05555'>+1.5s</font>"
+    );
+}
+
+#[test]
+fn status_icon_tooltip_reads_live_active_effects_on_creature() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    let mut eff = EffectData {
+        id: 50,
+        kind: TYPE_MODIFY_PROPERTY,
+        creator: hero,
+        ability: ABILITY_ITEM_SET,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms: 15_000,
+        elapsed_ms: 3_000,
+        ..EffectData::default()
+    };
+    eff.script.set(Int::at(0), PROP_ARMOR);
+    eff.script.set(Float::at(0), 4.0);
+    eff.script.set(Int::at(1), PROP_FATIGUE);
+    eff.script.set(Float::at(1), -10.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(eff);
+
+    let html = annotate_tlk_string(
+        &mut w,
+        &tables,
+        None,
+        Some(hero),
+        STR_SET_TIP,
+        "Matching equipment is providing an item-set bonus.".into(),
+    );
+    assert!(
+        html.contains("<font size='12' color='#CEB874'>Effects</font><br><img src='tooltip_linebreak'"),
+        "dark tooltips must draw gold Effects header + divider line: {html}"
+    );
+    assert!(html.contains("Armor") && html.contains("+4"), "{html}");
+    assert!(html.contains("Fatigue") && html.contains("-10%"), "{html}");
+    assert!(html.contains("Duration") && html.contains("12s"), "{html}");
+}
+
+#[test]
+fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() {
+    let both = concat!(
+        "<header>Damage (main hand)</header>Desc.",
+        "<br><br><font size='14'>Melee critical chance (11.2%)</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='154.0'>Precise Striking\t+8.0%</textformat>",
+        "<br><br><font size='14'>Armor penetration (8)</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='179.9'>The Wicked Oath\t+1</textformat>",
+        "\n\nMelee critical chance: 11.20%\nArmor penetration: 8"
+    );
+    let cleaned = deduplicate_breakdown_summary_lines(both);
+    assert!(!cleaned.contains("Melee critical chance: 11.20%"), "{cleaned}");
+    assert!(!cleaned.contains("Armor penetration: 8"), "{cleaned}");
+    assert!(cleaned.ends_with("The Wicked Oath\t+1</textformat>"), "{cleaned}");
+
+    // When only Armor penetration has a breakdown, Melee critical chance's summary line stays.
+    let one = concat!(
+        "<header>Damage (main hand)</header>Desc.",
+        "<br><br><font size='14'>Armor penetration (8)</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='179.9'>The Wicked Oath\t+1</textformat>",
+        "\n\nMelee critical chance: 5.00%\nArmor penetration: 8"
+    );
+    let partial = deduplicate_breakdown_summary_lines(one);
+    assert!(partial.contains("Melee critical chance: 5.00%"), "{partial}");
+    assert!(!partial.contains("Armor penetration: 8"), "{partial}");
+
+    // Defense tooltip strips DAO's `(46 + 6)` from header and drops trailing `Missile deflection: 52`.
+    let def = concat!(
+        "<header>Defense (46 <font color='#00FF00'>+ 6</font>)</header>",
+        "<paragon-total title='Defense' value='52' tone='good'/>",
+        "<textformat tabstops='174.0'>Base\t40</textformat><br><br>Desc.",
+        "<br><br><font size='12'>Missile deflection (52)</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='174.0'>Defense\t52</textformat>",
+        "\n\nMissile deflection: 52"
+    );
+    let cleaned_def = deduplicate_breakdown_summary_lines(def);
+    assert!(
+        cleaned_def.starts_with("<header>Defense (<font color='#6BE06B'>52</font>)</header>")
+            && !cleaned_def.contains("46 + 6")
+            && !cleaned_def.contains("Missile deflection: 52"),
+        "Defense header must drop (46 + 6) and replace tiny Missile deflection line: {cleaned_def}"
+    );
+
+    // Damage (main hand) keeps its non-numeric `(main hand)` qualifier.
+    let dmg = "<header>Damage (main hand)</header><paragon-total title='Damage' value='22.8' tone='good'/>Desc.";
+    let cleaned_dmg = deduplicate_breakdown_summary_lines(dmg);
+    assert!(
+        cleaned_dmg.starts_with("<header>Damage (main hand) (<font color='#6BE06B'>22.8</font>)</header>"),
+        "Damage header must keep (main hand): {cleaned_dmg}"
+    );
+
+    // Dual-wielding Damage replaces combined `Damage (main hand) / Damage (offhand)` header with `Damage (main hand) (15.7)`.
+    let dw_dmg = concat!(
+        "<header>Damage (main hand) / Damage (offhand)</header>",
+        "<paragon-total title='Damage (main hand)' value='15.7' tone='good' replace-header='1'/>",
+        "<textformat tabstops='174.0'>Oathkeeper\t8.50</textformat>",
+        "<br><br><font size='14' color='#CEB874'>Damage (offhand) (<font color='#6BE06B'>9.8</font>)</font>",
+        "<br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='174.0'>Dagger\t5.00</textformat><br><br>Desc."
+    );
+    let cleaned_dw = deduplicate_breakdown_summary_lines(dw_dmg);
+    assert!(
+        cleaned_dw.starts_with("<header>Damage (main hand) (<font color='#6BE06B'>15.7</font>)</header><textformat")
+            && cleaned_dw.contains("Damage (offhand) (<font color='#6BE06B'>9.8</font>)")
+            && !cleaned_dw.contains("/ Damage (offhand)"),
+        "Dual-wielding Damage must split main hand and offhand into separate headers: {cleaned_dw}"
+    );
+
+    // Attribute tooltip replaces tiny `14 + 2` prefix with native `<header>Dexterity (16)</header>`.
+    let dex = concat!(
+        "14 <font color='#00FF00'>+ 2</font><br><br>",
+        "<paragon-total title='Dexterity' value='16' tone='good'/>",
+        "<textformat tabstops='174.0'>Base\t14</textformat><br><br>Dexterity desc."
+    );
+    let cleaned_dex = deduplicate_breakdown_summary_lines(dex);
+    assert!(
+        cleaned_dex.starts_with("<header>Dexterity (<font color='#6BE06B'>16</font>)</header><textformat")
+            && !cleaned_dex.contains("14 <font"),
+        "Dexterity must replace tiny 14 + 2 with native header: {cleaned_dex}"
+    );
+
+    // Resistance tooltip without a header synthesizes `<header>Mental resistance check (32)</header>`.
+    let mres = concat!(
+        "<paragon-total title='Mental resistance check' value='32' tone='good'/>",
+        "<textformat tabstops='168.0'>Magic (49)\t+19.5</textformat><br><br>Measures mental resist."
+    );
+    let cleaned_mres = deduplicate_breakdown_summary_lines(mres);
+    assert!(
+        cleaned_mres
+            .starts_with("<header>Mental resistance check (<font color='#6BE06B'>32</font>)</header><textformat"),
+        "Mental resistance check must synthesize native header: {cleaned_mres}"
+    );
+}
+
+#[test]
+fn breakdown_orders_by_tier_then_value_descending_then_alphabetical() {
+    let (mut w, area, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    // Attack engine link 1: Strength + Dexterity -> Stats tier (even smaller Dex comes before Equipment/Talents).
+    w.store_property(hero, PROP_STR, BASE, 30.0); // +10
+    w.store_property(hero, PROP_DEX, BASE, 14.0); // +2
+    w.store_property(hero, PROP_ATTACK, BASE, 50.0);
+
+    // Equipment tier: two rings with +1 Attack (same value -> alphabetical: Alpha Ring before Zebra Ring),
+    // both smaller than a +10 talent yet grouped BEFORE Talents.
+    for (idx, (slot, name)) in [
+        (crate::game::items::SLOT_MAIN, "Zebra Ring"),
+        (SLOT_CHEST, "Alpha Ring"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ring = w.add(ObjectType::Item, name, "", area, Vec3::ZERO);
+        w.get_mut(ring).unwrap().name = TlkString {
+            strref: None,
+            text: Some(name.to_owned()),
+        };
+        w.insert_part(ring, ItemData::of(&ItemTemplate::default()));
+        w.holdings_mut(hero).unwrap().equipped.insert(slot, ring);
+        let mut eff = EffectData {
+            id: 100 + idx as i32,
+            kind: TYPE_MODIFY_PROPERTY,
+            creator: ring,
+            duration_type: DURATION_EQUIPPED,
+            ..EffectData::default()
+        };
+        eff.script.set(Int::at(0), PROP_ATTACK);
+        eff.script.set(Float::at(0), 1.0);
+        w.effects_mut(hero).unwrap().with_invalid_mut().push(eff);
+    }
+
+    // Talents/Effects tier: Rock Armor (+10 Attack) — larger value than rings, comes AFTER Equipment tier.
+    let mut buff = EffectData {
+        id: 200,
+        kind: TYPE_MODIFY_PROPERTY,
+        creator: hero,
+        ability: ABILITY_ROCK_ARMOR,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    buff.script.set(Int::at(0), PROP_ATTACK);
+    buff.script.set(Float::at(0), 10.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(buff);
+
+    w.store_property(hero, PROP_ATTACK, MODIFIER, 12.0);
+    let bd = stat_breakdown(&w, &tables, hero, PROP_ATTACK).expect("attack breakdown");
+    let labels: Vec<&str> = bd.contributions.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Strength", "Dexterity", "Alpha Ring", "Zebra Ring", "Rock Armor"],
+        "must order Stats -> Equipment (desc, alpha) -> Talents/Effects: {bd:?}"
+    );
+}
+
+#[test]
+fn effects_gda_immunities_format_live_probed_and_synergy_rows() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+
+    // Live status effects carrying 1050 (Flanking), 1053 (Spells), and 1054 (Damage) immunities.
+    for (id, kind, duration_type, duration_ms) in [
+        (301, 1050, 3, 0),      // permanent flank immunity
+        (302, 1053, 2, 10_000), // 10s spell ward
+        (303, 1054, 2, 15_000), // 15s damage ward
+    ] {
+        let eff = EffectData {
+            id,
+            kind,
+            creator: hero,
+            ability: ABILITY_ROCK_ARMOR,
+            duration_type,
+            duration_ms,
+            ..EffectData::default()
+        };
+        w.effects_mut(hero).unwrap().with_invalid_mut().push(eff);
+    }
+
+    let live = super::probe::summarize_live_effects(&w, &tables, hero, &[ABILITY_ROCK_ARMOR])
+        .expect("immunity effects should summarize");
+    let html =
+        super::probe::format_probed_ability_html(&w, &tables, Some(hero), &live, None, "Effects", TooltipTheme::Dark);
+    assert!(
+        html.contains("Flanking\t<font color='#6BE06B'>Immune</font>"),
+        "expected Flanking Immune: {html}"
+    );
+    assert!(
+        html.contains("Spells (10s)\t<font color='#6BE06B'>Immune</font>"),
+        "expected Spells (10s) Immune: {html}"
+    );
+    assert!(
+        html.contains("Damage (15s)\t<font color='#6BE06B'>Immune</font>"),
+        "expected Damage (15s) Immune: {html}"
+    );
+
+    // Single timed immunity folds its duration into the indented Duration footer.
+    let single = super::probe::ProbedAbility {
+        immunities: vec![super::probe::ProbedImmunity {
+            name: "Spells",
+            duration_secs: Some(10.0),
+        }],
+        ..Default::default()
+    };
+    let single_html = super::probe::format_probed_ability_html(
+        &w,
+        &tables,
+        Some(hero),
+        &single,
+        None,
+        "Effects (Self)",
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        single_html.contains("Spells\t<font color='#1E6B24'>Immune</font>") && single_html.contains("  Duration\t10s"),
+        "single timed immunity should fold Duration underneath: {single_html}"
+    );
+
+    // Reverse synergy adding an immunity formats under the active ability.
+    let syn_html = super::probe::format_reverse_synergies_html(
+        &w,
+        &tables,
+        Some(hero),
+        &[super::probe::ReverseSynergy {
+            active_ability: ABILITY_ROCK_ARMOR,
+            modifier_deltas: Vec::new(),
+            damage_delta: None,
+            added_statuses: Vec::new(),
+            added_immunities: vec![super::probe::ProbedImmunity {
+                name: "Flanking",
+                duration_secs: None,
+            }],
+            threat_delta: None,
+        }],
+        TooltipTheme::Parchment,
+    );
+    assert!(
+        syn_html.contains("Rock Armor") && syn_html.contains("  Flanking\t<font color='#1E6B24'>Immune</font>"),
+        "reverse synergy should show added immunity: {syn_html}"
+    );
+}
+
+#[test]
+fn unload_module_preserves_detailed_stats_enabled_and_clears_cache() {
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.set_detailed_stats(true);
+    let _ = annotate_tlk_string(&mut w, &tables, None, Some(hero), STR_INJURY_DESC, "Hurt.".into());
+    assert!(w.ecs().resource::<DetailedStats>().cache.index.is_some());
+
+    w.unload_module(World::default());
+    assert!(w.detailed_stats(), "enabled setting survives UnloadModule");
+    assert!(
+        w.ecs().resource::<DetailedStats>().cache.index.is_none(),
+        "stale table/probe cache cleared on UnloadModule"
+    );
+}
+
+#[test]
+fn formula_hover_links_roundtrip_and_only_emit_on_parchment() {
+    assert_eq!(super::format_formula_tooltip_html("https://example.com"), None);
+    assert_eq!(
+        super::format_formula_tooltip_html("paragon-formula:(100 + SP) x 0.3%0AMin: 10%0AMax: 20"),
+        Some("<header>Formula</header>(100 + SP) x 0.3<br>Min: 10<br>Max: 20".to_owned())
+    );
+
+    let (mut w, _, hero) = make_world_with_props();
+    let tables = make_tables();
+    w.store_property(hero, 13, BASE, 40.0); // Spellpower = 40
+    let snap = super::probe::CasterSnapshot::from_world(&w, Some(hero));
+
+    // Rock Armor (11002): Spellpower * 0.25 = 10, clamped [2, 12.25].
+    let parchment =
+        super::specs::format_ability_spec_html(&w, &tables, Some(hero), &snap, 11_002, None, TooltipTheme::Parchment)
+            .expect("Rock Armor spec");
+    assert!(
+        parchment.contains("<a href='paragon-formula:Spellpower x 0.25%0AMin: 2%0AMax: 12.25'><u>")
+            && parchment.contains("+10"),
+        "Parchment must emit hoverable formula link: {parchment}"
+    );
+
+    let dark = super::specs::format_ability_spec_html(&w, &tables, Some(hero), &snap, 11_002, None, TooltipTheme::Dark)
+        .expect("Rock Armor dark spec");
+    assert!(
+        !dark.contains("paragon-formula:") && dark.contains("+10"),
+        "Dark tooltips must stay plain without links: {dark}"
+    );
+
+    // Cleansing Aura (10507): separates Effects (Self) and Effects (Allies), shows Injuries -1 in green.
+    let aura =
+        super::specs::format_ability_spec_html(&w, &tables, Some(hero), &snap, 10_507, None, TooltipTheme::Parchment)
+            .expect("Cleansing Aura spec");
+    assert!(
+        aura.contains("Effects (Self)")
+            && aura.contains("Effects (Allies)")
+            && aura.contains("Health\t")
+            && aura.contains("+42 / 5s")
+            && aura.contains("  Radius\t10m")
+            && aura.contains("Injuries\t<font color='#1E6B24'>-1</font>")
+            && aura.contains("  Radius\t5m"),
+        "Cleansing Aura should split Effects (Self)/Effects (Allies), fold Radius 5m under Injuries, and color Injuries -1 green: {aura}"
+    );
+
+    // Status-bar spec filtering:
+    // - Mage (hero) hovering Leliana's Song of Valor (3045) uses Leliana's Cunning for math and Mage's class for
+    //   Mana regen labels.
+    // - Non-caster ally hovering Haste (10208) sees only Effects (Party), not caster's Effects (Self) regen penalty.
+    // - Caster hovering their own Vessel of the Spirit (10510) sees Effects (Self) and hides Effects (Enemies).
+    let leliana = w.add(ObjectType::Creature, "leliana", "", 1, Vec3::ZERO);
+    w.store_property(leliana, 27, BASE, 3.0); // Rogue
+    w.store_property(leliana, paragon_types::constants::property::CUNNING, BASE, 28.0); // 2 + 18 * 0.04 = 2.72
+    w.store_property(hero, 27, BASE, 2.0); // Mage
+    let leliana_snap = super::probe::CasterSnapshot::from_world(&w, Some(leliana));
+    let sov_on_mage = super::specs::format_ability_spec_html_scoped(
+        &w,
+        &tables,
+        Some(leliana),
+        Some(hero),
+        &leliana_snap,
+        3045,
+        None,
+        TooltipTheme::Dark,
+        super::specs::EffectScopeFilter::StatusAlly,
+    )
+    .expect("Song of Valor spec");
+    assert!(
+        sov_on_mage.contains("Mana regen") && sov_on_mage.contains("+2.72") && !sov_on_mage.contains("Stamina regen"),
+        "Mage receiving Rogue's Song of Valor must use caster Cunning and recipient Mana labels: {sov_on_mage}"
+    );
+
+    let haste_ally = super::specs::format_ability_spec_html_scoped(
+        &w,
+        &tables,
+        Some(hero),
+        Some(leliana),
+        &snap,
+        10_208,
+        None,
+        TooltipTheme::Dark,
+        super::specs::EffectScopeFilter::StatusAlly,
+    )
+    .expect("Haste ally spec");
+    assert!(
+        haste_ally.contains("Effects (Party)") && !haste_ally.contains("Effects (Self)"),
+        "Non-caster ally hovering Haste must only see Effects (Party): {haste_ally}"
+    );
+
+    let vots_caster = super::specs::format_ability_spec_html_scoped(
+        &w,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        10_510,
+        None,
+        TooltipTheme::Dark,
+        super::specs::EffectScopeFilter::StatusCaster,
+    )
+    .expect("Vessel of the Spirit caster spec");
+    assert!(
+        vots_caster.contains("Effects (Self)") && !vots_caster.contains("Effects (Area)"),
+        "Caster hovering active Vessel of the Spirit must hide Effects (Area): {vots_caster}"
+    );
+    let vots_ally = super::specs::format_ability_spec_html_scoped(
+        &w,
+        &tables,
+        Some(hero),
+        Some(leliana),
+        &snap,
+        10_510,
+        None,
+        TooltipTheme::Dark,
+        super::specs::EffectScopeFilter::StatusAlly,
+    )
+    .expect("Vessel of the Spirit ally spec");
+    assert!(
+        vots_ally.contains("Effects (Area)")
+            && vots_ally.contains("Disorient")
+            && !vots_ally.contains("Effects (Self)"),
+        "Non-caster ally hit by Vessel of the Spirit friendly fire must only see Effects (Area): {vots_ally}"
+    );
+
+    // Cross-section column alignment: Righteous Strike (23) shares identical tabstops across Effects (Self) and
+    // Effects (Target), and Holy Smite (25) shows exact numeric bonus Spirit damage aligned across sections.
+    let rs = super::specs::format_ability_spec_html(&w, &tables, Some(hero), &snap, 23, None, TooltipTheme::Parchment)
+        .expect("Righteous Strike spec");
+    let rs_stops: Vec<&str> = rs
+        .match_indices("tabstops='")
+        .filter_map(|(i, _)| rs[i + 10..].split('\'').next())
+        .collect();
+    assert_eq!(rs_stops.len(), 2, "expected 2 rows in Righteous Strike: {rs}");
+    assert_eq!(
+        rs_stops[0], rs_stops[1],
+        "Righteous Strike values must share exact tabstop across sections: {rs}"
+    );
+
+    let hs = super::specs::format_ability_spec_html(&w, &tables, Some(hero), &snap, 25, None, TooltipTheme::Parchment)
+        .expect("Holy Smite spec");
+    assert!(
+        hs.contains("  Spirit damage\t") && hs.contains("50%25 of drained Mana"),
+        "Holy Smite must show indented Spirit damage with 50% of drained Mana formula tooltip: {hs}"
+    );
+}
+
+#[test]
+fn synthetic_injury_approval_and_item_set_effect_names_resolve_cleanly() {
+    use paragon_types::constants::property::CONSTITUTION;
+    let (mut w, _, hero) = make_world_with_props();
+    let mut tables = make_tables().string(398_952, "Mauled");
+    tables.rows = tables
+        .rows
+        .int(injuries::ID, "NameStrRef", 10, 398_952)
+        .text(injuries::ID, "Label", 10, "Mauled");
+
+    // Injury tagged with DAO's synthetic ability ID `500000 + row` (500010 -> Mauled, Injury).
+    w.store_property(hero, CONSTITUTION, BASE, 10.0);
+    w.store_property(hero, CONSTITUTION, MODIFIER, -3.0);
+    let mut inj = EffectData {
+        id: 77,
+        kind: TYPE_MODIFY_PROPERTY,
+        creator: hero,
+        ability: 500_010,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    inj.script.set(Int::at(0), CONSTITUTION);
+    inj.script.set(Float::at(0), -3.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(inj);
+
+    let bd = stat_breakdown(&w, &tables, hero, CONSTITUTION).expect("Constitution breakdown");
+    assert_eq!(bd.contributions.len(), 1);
+    assert_eq!(bd.contributions[0].label, "Mauled");
+    assert_eq!(bd.contributions[0].detail.as_deref(), Some("Injury"));
+
+    assert_eq!(super::breakdown::ability_display_name(&tables, 500_010), "Mauled");
+    assert_eq!(super::breakdown::ability_display_name(&tables, 90_226), "Approval");
+    assert_eq!(
+        super::breakdown::ability_display_name(&tables, 310_000),
+        "Power of Blood"
+    );
+    assert_eq!(super::format::property_name(&tables, 51), "Healing received");
+    assert_eq!(super::format::property_name(&tables, 54), "Critical damage");
+}
+
+#[test]
+fn rules_core_direct_modifier_effects_attribute_without_other() {
+    use crate::game::effects::TYPE_UPKEEP;
+    use paragon_types::constants::property::{CONSTITUTION, MANA_STAMINA, MELEE_CRIT_CHANCE, WILLPOWER};
+
+    let (mut w, _, hero) = make_world_with_props();
+    let mut tables = make_tables()
+        .string(610_510, "Vessel of the Spirit")
+        .string(610_001, "Shield Wall")
+        .string(610_002, "Dirty Fighting");
+    tables.rows = tables
+        .rows
+        .int(abi_base::ID, "NameStrRef", 10_510, 610_510)
+        .int(abi_base::ID, "NameStrRef", 4099, 610_001)
+        .float(abi_base::ID, "Fatigue", 4099, 15.0)
+        .int(abi_base::ID, "NameStrRef", 4010, 610_002)
+        // `m2da_base` row 173 (`effect_regeneration`), row 1 (`Health_High`): prop 14 (+2.0)
+        .int(173, "property1", 1, 14)
+        .float(173, "modifier1", 1, 2.0);
+
+    // 1. EFFECT_TYPE_DAZE (1020) from Vessel of the Spirit (10510, 6s remaining): -5 Attack, -5 Defense.
+    w.store_property(hero, PROP_DEX, BASE, 41.0);
+    w.store_property(hero, PROP_DEFENSE, BASE, 50.0);
+    w.store_property(hero, PROP_DEFENSE, MODIFIER, -5.0);
+    w.store_property(hero, PROP_ATTACK, BASE, 50.0);
+    w.store_property(hero, PROP_ATTACK, MODIFIER, -5.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(EffectData {
+        id: 1,
+        kind: 1020,
+        creator: hero,
+        ability: 10_510,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms: 6000,
+        elapsed_ms: 0,
+        ..EffectData::default()
+    });
+
+    let def = stat_breakdown(&w, &tables, hero, PROP_DEFENSE).expect("Defense breakdown");
+    assert!(
+        def.contributions.iter().all(|c| c.label != "Other"),
+        "Disorient from Vessel of the Spirit must not fall into Other: {:?}",
+        def.contributions
+    );
+    let vots_def = def
+        .contributions
+        .iter()
+        .find(|c| c.label == "Vessel of the Spirit")
+        .expect("Vessel of the Spirit entry on Defense");
+    assert_eq!(vots_def.amount, -5.0);
+    assert_eq!(vots_def.detail.as_deref(), Some("6s"));
+
+    let atk = stat_breakdown(&w, &tables, hero, PROP_ATTACK).expect("Attack breakdown");
+    assert!(atk.contributions.iter().all(|c| c.label != "Other"));
+    assert!(
+        atk.contributions
+            .iter()
+            .any(|c| c.label == "Vessel of the Spirit" && c.amount == -5.0)
+    );
+
+    // 2. EFFECT_TYPE_UPKEEP (1016): -40 Mana/Stamina and +10 Fatigue (overrides abi_base 15 without double counting).
+    w.store_property(hero, WILLPOWER, BASE, 10.0);
+    w.store_property(hero, MANA_STAMINA, BASE, 150.0);
+    w.store_property(hero, MANA_STAMINA, MODIFIER, -40.0);
+    w.store_property(hero, PROP_FATIGUE, BASE, 0.0);
+    w.store_property(hero, PROP_FATIGUE, MODIFIER, 10.0);
+    let mut upkeep = EffectData {
+        id: 2,
+        kind: TYPE_UPKEEP,
+        creator: hero,
+        ability: 0, // tests fallback to script.ints[0] as in rules_core 0xce51
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    upkeep.script.set(Int::at(0), 4099);
+    upkeep.script.set(Float::at(0), -40.0);
+    upkeep.script.set(Float::at(1), 10.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(upkeep);
+    w.creature_mut(hero).unwrap().modal.push(4099);
+
+    let mp = stat_breakdown(&w, &tables, hero, MANA_STAMINA).expect("Mana/Stamina breakdown");
+    assert_eq!(mp.contributions.len(), 1);
+    assert_eq!(mp.contributions[0].label, "Shield Wall");
+    assert_eq!(mp.contributions[0].amount, -40.0);
+
+    let fat = stat_breakdown(&w, &tables, hero, PROP_FATIGUE).expect("Fatigue breakdown");
+    assert_eq!(fat.contributions.len(), 1);
+    assert_eq!(fat.contributions[0].label, "Shield Wall");
+    assert_eq!(fat.contributions[0].amount, 10.0);
+
+    // 3. EFFECT_TYPE_STUN (1027): -1000 Dexterity.
+    w.store_property(hero, PROP_DEX, MODIFIER, -1000.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(EffectData {
+        id: 3,
+        kind: 1027,
+        creator: hero,
+        ability: 4010,
+        duration_type: DURATION_TEMPORARY,
+        duration_ms: 4000,
+        ..EffectData::default()
+    });
+    let dex = stat_breakdown(&w, &tables, hero, PROP_DEX).expect("Dexterity breakdown");
+    assert_eq!(dex.contributions.len(), 1);
+    assert_eq!(dex.contributions[0].label, "Dirty Fighting");
+    assert_eq!(dex.contributions[0].amount, -1000.0);
+    assert_eq!(dex.contributions[0].detail.as_deref(), Some("4s"));
+
+    // 4. EFFECT_TYPE_MABARI_DOMINANCE (1068): +2 Str, +2 Wil, +2 Con (unnamed -> "Dominance").
+    w.store_property(hero, PROP_STR, BASE, 14.0);
+    w.store_property(hero, PROP_STR, MODIFIER, 2.0);
+    w.store_property(hero, WILLPOWER, MODIFIER, 2.0);
+    w.store_property(hero, CONSTITUTION, BASE, 12.0);
+    w.store_property(hero, CONSTITUTION, MODIFIER, 2.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(EffectData {
+        id: 4,
+        kind: 1068,
+        creator: hero,
+        ability: 0,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    });
+    for prop in [PROP_STR, WILLPOWER, CONSTITUTION] {
+        let bd = stat_breakdown(&w, &tables, hero, prop).expect("Dominance breakdown");
+        assert_eq!(bd.contributions.len(), 1);
+        assert_eq!(bd.contributions[0].label, "Dominance");
+        assert_eq!(bd.contributions[0].amount, 2.0);
+    }
+
+    // 5. EFFECT_TYPE_MODIFYATTRIBUTE (1015), EFFECT_TYPE_MODIFY_CRIT_CHANCE (1022), EFFECT_REGENERATION (1026).
+    w.store_property(hero, MELEE_CRIT_CHANCE, BASE, 3.0);
+    w.store_property(hero, MELEE_CRIT_CHANCE, MODIFIER, 5.0);
+    let mut crit = EffectData {
+        id: 5,
+        kind: 1022,
+        creator: hero,
+        ability: 4099,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    crit.script.set(Int::at(0), MELEE_CRIT_CHANCE);
+    crit.script.set(Float::at(0), 5.0);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(crit);
+    let crit_bd = stat_breakdown(&w, &tables, hero, MELEE_CRIT_CHANCE).expect("Crit breakdown");
+    assert_eq!(crit_bd.contributions.len(), 1);
+    assert_eq!(crit_bd.contributions[0].label, "Shield Wall");
+    assert_eq!(crit_bd.contributions[0].amount, 5.0);
+
+    w.store_property(hero, 14, BASE, 0.0);
+    w.store_property(hero, 14, MODIFIER, 2.0);
+    let mut regen = EffectData {
+        id: 6,
+        kind: 1026,
+        creator: hero,
+        ability: 0,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    regen.script.set(Int::at(0), 1);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(regen);
+    let regen_bd = stat_breakdown(&w, &tables, hero, 14).expect("Regen breakdown");
+    assert_eq!(regen_bd.contributions.len(), 1);
+    assert_eq!(regen_bd.contributions[0].label, "Regeneration");
+    assert_eq!(regen_bd.contributions[0].amount, 2.0);
+
+    w.store_property(hero, PROP_STR, MODIFIER, 5.0); // +2 Dominance + 3 ModifyAttribute
+    let mut mod_attr = EffectData {
+        id: 7,
+        kind: 1015,
+        creator: hero,
+        ability: 4099,
+        duration_type: DURATION_PERMANENT,
+        ..EffectData::default()
+    };
+    mod_attr.script.set(Int::at(0), PROP_STR);
+    mod_attr.script.set(Int::at(1), 3);
+    w.effects_mut(hero).unwrap().with_invalid_mut().push(mod_attr);
+    let str_bd = stat_breakdown(&w, &tables, hero, PROP_STR).expect("Str breakdown");
+    assert!(str_bd.contributions.iter().all(|c| c.label != "Other"));
+    assert!(
+        str_bd
+            .contributions
+            .iter()
+            .any(|c| c.label == "Shield Wall" && c.amount == 3.0)
+    );
+}
+
+#[test]
+fn detailed_stats_specs_comply_with_style_guide() {
+    // Automated enforcement of `dev/DETAILED_STATS.md` across all spec source files so future edits cannot silently
+    // reintroduce forbidden abbreviations, `(Within Xm)` prose, section ordering errors, or non-canonical terminology.
+    let spec_files: &[(&str, &str)] = &[
+        ("wave1.rs", include_str!("specs/wave1.rs")),
+        ("wave2_spells.rs", include_str!("specs/wave2_spells.rs")),
+        (
+            "wave3_specializations.rs",
+            include_str!("specs/wave3_specializations.rs"),
+        ),
+        ("wave4_skills.rs", include_str!("specs/wave4_skills.rs")),
+        ("wave5_awakening.rs", include_str!("specs/wave5_awakening.rs")),
+        ("wave6_shale.rs", include_str!("specs/wave6_shale.rs")),
+        ("wave7_dlc_and_items.rs", include_str!("specs/wave7_dlc_and_items.rs")),
+    ];
+    let forbidden_literals: &[(&str, &str)] = &[
+        ("\"(Within ", "use structured `Radius  Xm` row instead of `(Within Xm)`"),
+        ("HP\"", "spell out `Health` instead of `HP`"),
+        ("HP ", "spell out `Health` instead of `HP`"),
+        ("\"Daze\"", "use `Disorient` instead of `Daze`"),
+        ("\"(On resist)\"", "use `(If resisted)` or `(On resisted spell)`"),
+        ("\"(Normal rank only)\"", "use `(Normal rank)`"),
+        ("\"(Normal rank or weaker)\"", "use `(Normal rank)`"),
+        ("\"(Normal or lower)\"", "use `(Normal rank)`"),
+        ("\"Normal or lower\"", "use `Normal rank`"),
+        ("\"(Bosses immune)\"", "use `(Non-boss)`"),
+        ("\"2x crit\"", "spell out `2x critical hit`"),
+        ("\"Guaranteed crit\"", "spell out `Guaranteed critical hit`"),
+        ("\"Guaranteed Crit\"", "spell out `Guaranteed critical hit`"),
+        ("Mana Regen\"", "use sentence-case `Mana regen`"),
+        ("Stamina Regen\"", "use sentence-case `Stamina regen`"),
+        ("Health Regen\"", "use sentence-case `Health regen`"),
+        ("\"Injuries\", \"All\"", "use `-All` for curing all injuries"),
+        ("vanilla", "report actual mechanics only, never mention vanilla/bugs"),
+        ("Vanilla", "report actual mechanics only, never mention vanilla/bugs"),
+        ("Bugged", "report actual mechanics only, never mention bugs"),
+        ("script bug", "report actual mechanics only, never mention bugs"),
+        (
+            "Intended:",
+            "report actual mechanics only, never mention intended behavior",
+        ),
+        (
+            "\"No effect\"",
+            "leave the spec empty so no Effects section is rendered instead of printing `No effect`",
+        ),
+    ];
+    let section_rank = |header: &str| -> Option<u8> {
+        match header {
+            "Effects (Self)" => Some(0),
+            "Effects (Ally)" => Some(1),
+            "Effects (Allies)" => Some(2),
+            "Effects (Fallen Allies)" => Some(3),
+            "Effects (Party)" => Some(4),
+            "Effects (Target)" => Some(5),
+            "Effects (Enemies)" => Some(6),
+            "Effects (Other Enemies)" => Some(7),
+            "Effects (Area)" => Some(8),
+            _ => None,
+        }
+    };
+
+    let mut violations = Vec::new();
+    for &(file, src) in spec_files {
+        let mut last_rank: Option<(usize, u8, String)> = None;
+        for (idx, line) in src.lines().enumerate() {
+            let lineno = idx + 1;
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            for &(needle, reason) in forbidden_literals {
+                if trimmed.contains(needle) {
+                    violations.push(format!("{file}:{lineno}: forbidden `{needle}` ({reason}) -> {trimmed}"));
+                }
+            }
+            // Reset section-order tracking on each match arm (`12345 => {`).
+            if trimmed.contains(" => {") && !trimmed.starts_with("if ") {
+                last_rank = None;
+            }
+            if let Some(rest) = trimmed.strip_prefix("b.section(\"")
+                && let Some(end) = rest.find("\")")
+            {
+                let header = &rest[..end];
+                match section_rank(header) {
+                    None => violations.push(format!("{file}:{lineno}: non-canonical section header `{header}`")),
+                    Some(rank) => {
+                        if let Some((prev_line, prev_rank, ref prev_hdr)) = last_rank
+                            && rank < prev_rank
+                        {
+                            violations.push(format!(
+                                "{file}:{lineno}: section `{header}` must appear before `{prev_hdr}` (L{prev_line})"
+                            ));
+                        }
+                        last_rank = Some((lineno, rank, header.to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "dev/DETAILED_STATS.md style violations:\n{}",
+        violations.join("\n")
+    );
+}
