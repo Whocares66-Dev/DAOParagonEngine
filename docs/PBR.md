@@ -12,6 +12,7 @@ Name the files after the material's original diffuse texture. For `pm_arm_hvye_0
 | `pm_arm_hvye_0d_pbr_orm.dds` | Red: ambient occlusion. Green: roughness. Blue: metallic |
 | `pm_arm_hvye_0d_pbr_normalgl.dds` | Optional normal map. The ending depends on its type, see below |
 | `pm_arm_hvye_0d_pbr_mask.dds` | Optional. Keeps some of the game's own shading and dyes |
+| `<diffuse>_pbr_height.dds` | Optional, for walls and props. Adds depth, see [Height maps](#height-maps) |
 
 Base color and ORM are both required. Without a normal map, the original one is used. Save the files with mipmaps.
 
@@ -32,6 +33,16 @@ Pick the ending that matches how the map was made:
 "DirectX" is only the name of the convention. It works on every platform. If bumps look like dents, use the other standard ending.
 
 If materials share a diffuse texture but not a normal map, add the original normal map's name to yours, as in `fci_iwood1_d_pbr_normalgl_fci_iwood1s_n.dds`.
+
+## Height maps
+
+A height map makes stones stand out and joints sink in as the camera moves (parallax). It works alone or with the other maps, on walls and props. Equipment, characters and surfaces with transparent parts do not use it.
+
+- Save the height in the red channel, as linear data with mipmaps. Use BC4 (also called ATI1) or an uncompressed format. DXT1 and DXT5 load too, but they store red coarsely, so gentle slopes turn into steps.
+- White is high and black is low. Mid grey (0.5) lies on the surface of the model, so a flat area should be mid grey.
+- Black to white is 5.5% of the texture's width. On a texture that covers 3 m, that is about 16 cm. Most surfaces need only part of the range, and one that uses less of it is drawn more precisely. Where a model stretches the texture, the depth follows the direction with the smaller scale.
+
+The depth fades out with distance. The outline of the model does not change, so keep the depth small on corners and thin parts.
 
 ## Keeping the game's shine
 

@@ -16,7 +16,8 @@ use crate::world::level::material_object::{MaterialObject, resolve_material_obje
 use crate::world::level::pictures::slot_is_color_texture;
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
-use paragon_core::rendering::material_instance::{NormalLayout, pbr_normals, pbr_texture_pair};
+use paragon_core::rendering::material_instance::{NormalLayout, pbr_height, pbr_normals, pbr_texture_pair};
+use std::sync::Arc;
 
 /// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its
 /// colour.
@@ -94,6 +95,7 @@ fn build_standalone_for_object(
             defaults.black.clone(),
             defaults.black_cube.clone(),
             defaults,
+            None,
             None,
             &mut load_dao_texture,
         );
@@ -196,6 +198,49 @@ pub(super) struct PbrMaps {
     pub uses_native_diffuse: bool,
 }
 
+/// The material parameters that hold a surface's stock color and normal maps, whose samplers the authored maps take.
+#[derive(Clone, Copy)]
+pub(super) struct PbrSlots {
+    pub diffuse: &'static str,
+    pub normal: &'static str,
+}
+
+impl PbrSlots {
+    /// Static.mat's, Prop.mat's and Character.mat's.
+    pub(super) const MESH: Self = Self {
+        diffuse: "mml_tdiffuse",
+        normal: "mml_tnormalmap",
+    };
+}
+
+/// A surface's authored height map.
+#[derive(Clone)]
+pub(super) struct HeightMap {
+    pub image: Handle<Image>,
+    /// The lowest and highest height of each of its cells, row by row, from 0 to 1. The shaders look for the surface
+    /// between them, so a map that uses little of the range has the whole walk to itself.
+    pub ranges: Arc<[Vec2]>,
+}
+
+/// [`HeightMap::ranges`] of a file divided into `cells`, columns by rows. The whole range where the file is of a format
+/// [`paragon_formats::dds`] does not read.
+fn height_ranges(file: &[u8], cells: UVec2) -> Arc<[Vec2]> {
+    /// The side of the picture measured: the walk reads about this size, and it takes a few milliseconds.
+    const SIDE: u32 = 1024;
+    /// What a smaller picture's average hides of the full one's extremes.
+    const MARGIN: f32 = 2.0 / 255.0;
+    match paragon_formats::dds::red_ranges(file, SIDE, cells.x, cells.y) {
+        Some(ranges) => ranges
+            .into_iter()
+            .map(|[low, high]| {
+                let (low, high) = (f32::from(low) / 255.0, f32::from(high) / 255.0);
+                vec2((low - MARGIN).max(0.0), (high + MARGIN).min(1.0))
+            })
+            .collect(),
+        None => vec![vec2(0.0, 1.0); cells.element_product() as usize].into(),
+    }
+}
+
 impl Loader<'_> {
     /// The authored maps of `stem`, or none where the base color and ORM pair is incomplete. All are bound as stored:
     /// the shader decodes the base color as it does the stock diffuse.
@@ -203,16 +248,17 @@ impl Loader<'_> {
         &mut self,
         stem: &str,
         object: &MaterialObject,
+        slots: PbrSlots,
         native_diffuse: Option<&str>,
     ) -> Option<PbrMaps> {
         let textures = pbr_texture_pair(stem, native_diffuse, |name| self.install.has(name));
         if !self.install.has(&textures.base) || !self.install.has(&textures.orm) {
             return None;
         }
-        let sampler = object.sampler("mml_tdiffuse");
+        let sampler = object.sampler(slots.diffuse);
         let base = self.image_or_none(&textures.base, false, sampler)?;
         let orm = self.image_or_none(&textures.orm, false, sampler)?;
-        let normal = self.pbr_normal(stem, object);
+        let normal = self.pbr_normal(stem, object, slots);
         Some(PbrMaps {
             base,
             orm,
@@ -223,8 +269,13 @@ impl Loader<'_> {
     }
 
     /// The normal map of `stem` and its layout. Copies in other layouts are named in the log, once a level.
-    fn pbr_normal(&mut self, stem: &str, object: &MaterialObject) -> Option<(Handle<Image>, NormalLayout)> {
-        let found: Vec<_> = pbr_normals(stem, object.texture("mml_tnormalmap"))
+    fn pbr_normal(
+        &mut self,
+        stem: &str,
+        object: &MaterialObject,
+        slots: PbrSlots,
+    ) -> Option<(Handle<Image>, NormalLayout)> {
+        let found: Vec<_> = pbr_normals(stem, object.texture(slots.normal))
             .into_iter()
             .map(|names| {
                 names
@@ -235,7 +286,7 @@ impl Loader<'_> {
             .find(|names| !names.is_empty())?;
         let (name, layout) = &found[0];
         let loaded = self.cache.images.len();
-        let image = self.image_or_none(name, false, object.sampler("mml_tnormalmap"))?;
+        let image = self.image_or_none(name, false, object.sampler(slots.normal))?;
         if self.cache.images.len() > loaded {
             for (unused, _) in &found[1..] {
                 warn!("{unused} is not used: {name} is there too");
@@ -250,6 +301,30 @@ impl Loader<'_> {
             return None;
         }
         self.image_or_none(&name, false, object.sampler(sampler))
+    }
+
+    /// The authored height map of `stem`, which gives a surface parallax. It needs none of the other maps. `cells` is
+    /// how many pictures it holds, columns by rows.
+    pub(super) fn pbr_height(
+        &mut self,
+        stem: &str,
+        object: &MaterialObject,
+        slots: PbrSlots,
+        cells: UVec2,
+    ) -> Option<HeightMap> {
+        let name = pbr_height(stem);
+        if !self.install.has(&name) {
+            return None;
+        }
+        let image = self.image_or_none(&name, false, object.sampler(slots.diffuse))?;
+        let ranges = if let Some(ranges) = self.cache.height_ranges.get(&name) {
+            ranges.clone()
+        } else {
+            let ranges = height_ranges(&self.install.read(&name).ok()?, cells);
+            self.cache.height_ranges.insert(name, ranges.clone());
+            ranges
+        };
+        Some(HeightMap { image, ranges })
     }
 
     /// A mesh node's material.
@@ -550,6 +625,7 @@ mod tests {
                 Handle::default(),
                 &defaults,
                 Some(pbr),
+                None,
                 |_, _, name| match name {
                     "d" => Some(stock_d.clone()),
                     "n" => Some(stock_n.clone()),
@@ -576,6 +652,56 @@ mod tests {
 
         let native = build("static1_punch.psh", None, true);
         assert_eq!((native.params.variant.w, &native.decal), (2.0, &base));
+    }
+
+    /// A height map alone gives a surface parallax, and the surface keeps its game shader.
+    #[test]
+    fn a_height_map_turns_on_parallax_without_other_maps() {
+        use crate::render::material::static_mesh::authored_height;
+        use paragon_core::rendering::material_instance::StaticVariant;
+        let mut images = Assets::<Image>::default();
+        let [height] = handles(&mut images);
+        let defaults = defaults();
+        let range = vec2(0.4, 0.6);
+        let map = HeightMap {
+            image: height.clone(),
+            ranges: [range].into(),
+        };
+        let build = |pixel_shader: &str, height: Option<HeightMap>| {
+            let object = textured_object(pixel_shader);
+            let shader = object.static_shader().unwrap();
+            let params = static_surface::build_static_params(&object, shader, Vec3::ZERO, &AreaLook::default(), 1.0);
+            let none = Handle::default();
+            static_surface::build_static_material(
+                &object,
+                params,
+                none.clone(),
+                none,
+                &defaults,
+                None,
+                height,
+                |_, _, _| None,
+            )
+        };
+        for (shader, variant) in [
+            ("static1.psh", StaticVariant::Opaque),
+            ("prop1.psh", StaticVariant::Prop),
+            ("static1_relief.psh", StaticVariant::Relief),
+        ] {
+            let with = build(shader, Some(map.clone()));
+            assert_eq!(with.relief_map, height, "{shader}");
+            assert_eq!(
+                with.params.variant.to_array(),
+                [f32::from(variant as u8), authored_height(range), 0.0, 0.0],
+                "{shader}"
+            );
+            let without = build(shader, None);
+            assert_eq!(
+                (without.relief_map, without.params.variant.y),
+                (defaults.gray50.clone(), 1.0),
+                "{shader}"
+            );
+        }
     }
 
     #[test]

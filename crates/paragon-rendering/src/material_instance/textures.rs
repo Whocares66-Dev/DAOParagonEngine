@@ -149,6 +149,11 @@ pub fn pbr_texture_pair(stem: &str, native_diffuse: Option<&str>, exists: impl F
     }
 }
 
+/// The height map of a surface with parallax: linear, in red, mid grey on the model's surface.
+pub fn pbr_height(stem: &str) -> String {
+    format!("{stem}_pbr_height.dds")
+}
+
 /// How a PBR normal map stores its tangent-space X and Y.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NormalLayout {

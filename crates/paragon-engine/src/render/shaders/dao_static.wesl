@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -65,7 +65,8 @@ struct DaoStatic {
     // far the dynamic shadow darkens the lightmap, is the scene fog row's params.z)
     misc: vec4<f32>,
     // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
-    // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect;
+    // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect,
+    // or below 0 for a surface with an authored height map, which says how it lies itself (authored_height);
     // z: the model, 0 the SM3 listings, 1 Static1_Fast.psh, 2 the SM2 shaders; w PBR mode (0 off, 1 baked, 2 native diffuse)
     variant: vec4<f32>,
     fog_scene: vec4<u32>, // which scene's fog the material takes: its row of scene_fog (render/material/scene_fog.rs)
@@ -417,6 +418,15 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     }
 }
 
+fn relief_size(slot: u32) -> vec2<f32> {
+    @if(BINDLESS) {
+        return vec2<f32>(textureDimensions(bindless_textures_2d[material_indices[slot].relief_texture]));
+    }
+    @else {
+        return vec2<f32>(textureDimensions(relief_texture));
+    }
+}
+
 fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
     return sun_shadow_biased_fallback(p, geometric, to_light, fallback);
 }
@@ -487,6 +497,31 @@ fn finish(
         }
         return static_output(colour, out_alpha);
     }
+}
+
+// The ways the texture's u and v grow over the surface, by the width of the picture in metres, which is what a height
+// map's depth is a share of. Unit vectors where the picture lies evenly. Where a kit stretches it one way, the shorter
+// of the two widths counts: the depth of the longer would tear the picture.
+struct ReliefFrame {
+    u: vec3<f32>,
+    v: vec3<f32>,
+};
+
+fn relief_frame(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, size: vec2<f32>) -> ReliefFrame {
+    let p_x = dpdx(p);
+    let p_y = dpdy(p);
+    let uv_x = dpdx(uv);
+    let uv_y = dpdy(uv);
+    let across = cross(p_y, n);
+    let down = cross(n, p_x);
+    let det = dot(p_x, across);
+    if (abs(det) < 1e-14) {
+        return ReliefFrame(vec3<f32>(0.0), vec3<f32>(0.0));
+    }
+    let u = (across * uv_x.x + down * uv_y.x) / det;
+    let v = (across * uv_x.y + down * uv_y.y) / det;
+    let width = 1.0 / max(max(length(u), length(v) * size.y / size.x), 1e-6);
+    return ReliefFrame(u * width, v * width);
 }
 
 struct ReliefHit {
@@ -610,6 +645,77 @@ fn relief_self_shadow(slot: u32, relief_aspect: f32, hit: ReliefHit, light_ts: v
         max_occ = max(max_occ, occ);
     }
     return mix(1.0, clamp(1.0 - max_occ * 1.4, 0.55, 1.0), hit.fade);
+}
+
+// The lowest and highest height of an authored height map (authored_height in render/material/static_mesh.rs).
+fn height_range(authored: f32) -> vec2<f32> {
+    let packed = -authored - 1.0;
+    let high = floor(packed / 256.0);
+    return vec2<f32>(packed - 256.0 * high, high) / 255.0;
+}
+
+// Parallax occlusion mapping by an authored height map, whose mid grey is the model's surface: the eye's ray followed
+// from the highest the map goes to where it meets it. `eye` is the way to the eye along ReliefFrame's u and v and the
+// normal, `lod` the mipmap a pixel sees, `range` the lowest and highest of the map.
+fn height_walk(slot: u32, range: vec2<f32>, uv: vec2<f32>, eye: vec3<f32>, depth: f32, lod: f32) -> ReliefHit {
+    // Flat far away, and where the surface is seen edge on.
+    let fade = (1.0 - smoothstep(5.0, 16.0, depth)) * smoothstep(0.02, 0.35, eye.z);
+    if (fade <= 0.001) {
+        return ReliefHit(uv, 0.5, 0.0);
+    }
+    let along = eye.xy * (HEIGHT_DEPTH * fade / max(eye.z, 0.28));
+    // A step for each texel the ray crosses. Where that is too many, a smaller mipmap, or the walk would miss thin
+    // joints and comb their edges.
+    let texels = length(along * relief_size(slot)) * (range.y - range.x) / exp2(lod);
+    let steps = i32(clamp(ceil(texels), 4.0, 32.0));
+    let walk_lod = lod + max(log2(max(texels, 1e-6) / f32(steps)), 0.0);
+    let drop = (range.y - range.x) / f32(steps);
+    var above = range.y;
+    var above_gap = above - sample_relief_level(slot, uv + along * (above - 0.5), walk_lod).x;
+    var below = above;
+    var below_gap = above_gap;
+    for (var i = 0; i < steps && below_gap > 0.0; i++) {
+        above = below;
+        above_gap = below_gap;
+        below -= drop;
+        below_gap = below - sample_relief_level(slot, uv + along * (below - 0.5), walk_lod).x;
+    }
+    // The two lie on either side of the surface. Close in on it by the secant, twice.
+    var level = below;
+    for (var i = 0; i < 2; i++) {
+        let span = above_gap - below_gap;
+        if (span <= 1e-6) {
+            break;
+        }
+        level = mix(above, below, saturate(above_gap / span));
+        let gap = level - sample_relief_level(slot, uv + along * (level - 0.5), walk_lod).x;
+        if (gap > 0.0) {
+            above = level;
+            above_gap = gap;
+        } else {
+            below = level;
+            below_gap = gap;
+        }
+    }
+    return ReliefHit(uv + along * (level - 0.5), level, fade);
+}
+
+// How much of the light reaches the place `height_walk` found, past the heights around it, as dao_terrain.wesl's
+// ground_shadow has it. `light` is the way to the light in the frame of the walk's eye.
+fn height_shadow(slot: u32, top: f32, hit: ReliefHit, light: vec3<f32>, lod: f32) -> f32 {
+    let rise = top - hit.height;
+    if (hit.fade <= 0.001 || rise <= 0.0 || light.z <= 0.05) {
+        return 1.0;
+    }
+    let along = light.xy * (HEIGHT_DEPTH * hit.fade / max(light.z, 0.25));
+    var hidden = 0.0;
+    for (var i = 1; i <= 6; i++) {
+        let t = f32(i) / 6.0;
+        let up = rise * t * t; // closer steps near the surface, whose shadow is sharper
+        let over = sample_relief_level(slot, hit.uv + along * up, lod).x - (hit.height + up);
+        hidden = max(hidden, over * (1.0 - 0.5 * t));
+    }
+    return mix(1.0, max(1.0 - 5.0 * hidden, 0.25), hit.fade);
 }
 
 // Evaluate the room probe's 3x(4x4) irradiance directly from read-only storage without copying 192 bytes into private registers.
@@ -751,16 +857,29 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = normalize(in.world_tangent.xyz);
     let b = cross(geometric, t) * in.world_tangent.w;
 
-    // Static1_Relief: the uv every texture but the lightmap is read at.
+    // Static1_Relief, or an authored height map: the uv every texture but the lightmap is read at.
     var uv = in.uv;
     var relief_hit = ReliefHit(in.uv, 1.0, 0.0);
-    if (variant == 7u) {
+    let authored_height = material.variant.y < 0.0;
+    // These take derivatives, which must be read outside the branch.
+    let height_size = relief_size(slot);
+    let frame = relief_frame(p, geometric, in.uv, height_size);
+    let texels_x = dpdx(in.uv) * height_size;
+    let texels_y = dpdy(in.uv) * height_size;
+    // The mean of the footprint's two sides. Its longer side would flatten the heights at grazing angles.
+    let height_lod = max(0.5 * log2(max(length(texels_x) * length(texels_y), 1e-12)), 0.0);
+    if (variant == 7u || authored_height) {
         let view_z = dot(
             vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
             vec4<f32>(p, 1.0),
         );
-        let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
-        relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+        if (authored_height) {
+            let eye = vec3<f32>(dot(frame.u, v), dot(frame.v, v), dot(geometric, v));
+            relief_hit = height_walk(slot, height_range(material.variant.y), in.uv, eye, abs(view_z), height_lod);
+        } else {
+            let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
+            relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+        }
         uv = relief_hit.uv;
     }
 
@@ -1025,11 +1144,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     var pom_shadow = 1.0;
-    if (variant == 7u && relief_hit.fade > 0.001) {
+    if ((variant == 7u || authored_height) && relief_hit.fade > 0.001) {
         let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
         if (dot(pom_dir, pom_dir) > 0.01) {
-            let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
-            pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+            if (authored_height) {
+                let light = vec3<f32>(dot(frame.u, pom_dir), dot(frame.v, pom_dir), dot(geometric, pom_dir));
+                pom_shadow = height_shadow(slot, height_range(material.variant.y).y, relief_hit, light, height_lod);
+            } else {
+                let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
+                pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+            }
         }
     }
     let split_blend = load_scene_fog(slot, material.fog_scene.x).params.z;
@@ -1131,7 +1255,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
     }
     if (prop) {
-        colour += srgb_to_linear_extended(sample_emissive(slot, in.uv).rgb);
+        colour += srgb_to_linear_extended(sample_emissive(slot, uv).rgb);
     }
 
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);

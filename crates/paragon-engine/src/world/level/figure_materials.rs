@@ -13,7 +13,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use crate::world::level::pictures::FaceBake;
-use crate::world::level::surface_materials::{PbrMaps, sun_uniforms};
+use crate::world::level::surface_materials::{PbrMaps, PbrSlots, sun_uniforms};
 use bevy::prelude::*;
 use paragon_core::rendering::material_instance::{CLOTH_VARIANT, character_supports_pbr, character_variant, pbr_stem};
 use std::borrow::Cow;
@@ -319,7 +319,7 @@ impl Loader<'_> {
         let diffuse = object.texture("mml_tdiffuse")?.to_ascii_lowercase();
         let cloth = character_variant(&object.pixel_shader) == Some(CLOTH_VARIANT);
         let stem = pbr_stem(key, &diffuse);
-        let mut maps = self.pbr_maps(stem, object, cloth.then_some(diffuse.as_str()))?;
+        let mut maps = self.pbr_maps(stem, object, PbrSlots::MESH, cloth.then_some(diffuse.as_str()))?;
         maps.mask = self.pbr_mask(stem, object, "mml_ttintmask");
         Some(maps)
     }
@@ -358,7 +358,7 @@ impl Loader<'_> {
         if !character_supports_pbr(&object.pixel_shader) {
             return None;
         }
-        let mut maps = self.pbr_maps(item, &object, None)?;
+        let mut maps = self.pbr_maps(item, &object, PbrSlots::MESH, None)?;
         maps.mask = self.pbr_mask(item, &object, "mml_ttintmask");
         let mut material = self.lit_character(&object, lighting, Some(maps));
         material.tint_mask = self.defaults.black_zero.clone();

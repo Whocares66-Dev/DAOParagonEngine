@@ -86,6 +86,8 @@ pub(super) struct Cache {
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     pub(super) unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     pub(super) images: HashMap<(String, bool, Sampler, u32), Option<Handle<Image>>>,
+    /// By an authored height map's file: the lowest and highest height of each of its cells (`Loader::pbr_height`).
+    pub(super) height_ranges: HashMap<String, Arc<[Vec2]>>,
     pub(super) definitions: HashMap<String, usize>,
     /// How many material objects of the level each of the game's pixel shaders draws.
     pub(super) pixel_shaders: HashMap<String, usize>,

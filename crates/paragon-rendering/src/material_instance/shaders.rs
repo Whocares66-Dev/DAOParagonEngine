@@ -214,6 +214,16 @@ impl StaticShader {
             )
     }
 
+    /// Whether an authored height map can give the surface parallax. The surfaces with alpha keep the walk's texture
+    /// slot for their replacement color, and their coverage must not slide.
+    pub fn supports_height(self) -> bool {
+        self.supports_pbr()
+            && matches!(
+                self.variant,
+                StaticVariant::Opaque | StaticVariant::Prop | StaticVariant::Relief
+            )
+    }
+
     /// Whether a PBR mask can preserve the authored lighting. For alpha variants, the mask describes
     /// the native diffuse, which supplies both color and coverage.
     pub fn supports_pbr_mask(self, uses_native_diffuse: bool) -> bool {
@@ -358,6 +368,7 @@ mod tests {
             let shader = StaticShader::of(shader).unwrap();
             assert_eq!(shader.supports_pbr_mask(false), replacement);
             assert_eq!(shader.supports_pbr_mask(true), native);
+            assert_eq!(shader.supports_height(), replacement);
         }
     }
 

@@ -75,6 +75,9 @@ fn pbr_indirect(surface: PbrSurface, ao: f32, nv: f32, ambient: vec3<f32>, env: 
     return ao * (ambient * surface.diffuse * (1.0 - specular) + env * specular);
 }
 
+// How deep an authored height map is from black to white, as a share of the width of its picture (docs/PBR.md).
+const HEIGHT_DEPTH: f32 = 0.055;
+
 // How much of the room's reflection reaches a baked surface. The probe is taken in the open and knows nothing of what
 // stands around the surface, so a dark corner would shine with the light of the whole room. The light that falls here,
 // against what the probe has on average on this side (`room`, its last mip), stands for how open the place is. Both are

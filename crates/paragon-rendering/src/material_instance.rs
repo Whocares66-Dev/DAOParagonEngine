@@ -35,5 +35,5 @@ pub use shaders::{
 };
 pub use textures::{
     DEFAULT_BLACK, LIGHTMAP_PARAMETER, NormalLayout, PbrTexturePair, TextureRequest, add_texture_request,
-    apply_declared_textures, pbr_normals, pbr_stem, pbr_texture_pair,
+    apply_declared_textures, pbr_height, pbr_normals, pbr_stem, pbr_texture_pair,
 };

@@ -36,13 +36,24 @@ pub struct DaoStaticParams {
     /// [`NormalLayout`](paragon_core::rendering::material_instance::NormalLayout) (g_vCameraPosition.w, the split
     /// blend, is read from the scene's fog row).
     pub misc: Vec4,
-    /// x the game's [`StaticVariant`], y mml_fReliefAspect, z [`StaticModel`], w PBR mode (0 off, 1 baked, 2 native diffuse).
+    /// x the game's [`StaticVariant`], y mml_fReliefAspect or [`authored_height`], z [`StaticModel`], w PBR mode (0 off,
+    /// 1 baked, 2 native diffuse).
     pub variant: Vec4,
     /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
     pub fog_scene: UVec4,
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where there is one.
     pub alpha_test: Vec4,
+}
+
+/// What a surface with an authored height map has in the place of mml_fReliefAspect: the map's lowest and highest height,
+/// packed a byte each into a number below 0, which no aspect is.
+///
+/// It needs no aspect, because the shader works out how the texture is stretched. The surface keeps its [`StaticVariant`],
+/// because Prop1.psh and Static1.psh light differently.
+pub fn authored_height(range: Vec2) -> f32 {
+    let [low, high] = (range * 255.0).round().to_array();
+    -(1.0 + low + 256.0 * high)
 }
 
 /// The GPU uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.

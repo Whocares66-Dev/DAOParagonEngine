@@ -1,8 +1,8 @@
-use super::{PbrMaps, sun_uniforms};
+use super::{HeightMap, PbrMaps, PbrSlots, sun_uniforms};
 use crate::render::frame_space::{sanitize_authored_rgb, sanitize_authored_scalar};
 use crate::render::material::{
     DefaultTextures,
-    static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
+    static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance, authored_height},
     vector,
 };
 use crate::render::render_path::AreaLook;
@@ -90,7 +90,7 @@ pub(super) fn build_static_params(
 
 /// Assembles a [`DaoStatic`] from a resolved [`MaterialObject`] and its prepared uniforms, loading its five surface
 /// texture slots through `load_texture` with pass defaults and `defaults` fallbacks. The maps of `pbr`, where the
-/// player has them, take the stock ones' bindings.
+/// player has them, take the stock ones' bindings, and so does the height map `height`.
 pub(super) fn build_static_material(
     object: &MaterialObject,
     mut params: DaoStaticParams,
@@ -98,6 +98,7 @@ pub(super) fn build_static_material(
     reflection: Handle<Image>,
     defaults: &DefaultTextures,
     pbr: Option<PbrMaps>,
+    height: Option<HeightMap>,
     mut load_texture: impl FnMut(&MaterialObject, &str, &str) -> Option<Handle<Image>>,
 ) -> DaoStatic {
     let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -112,6 +113,10 @@ pub(super) fn build_static_material(
     let mut emissive_mask = texture("mml_temissivemask", &defaults.black);
     // static.mat's default for smpReliefMap is Default_Gray50.
     let mut relief_map = texture("mml_treliefmap", &defaults.gray50);
+    if let Some(height) = height {
+        relief_map = height.image;
+        params.variant.y = authored_height(height.ranges[0]);
+    }
     let mut pbr_mask = defaults.black.clone();
     if let Some(maps) = pbr {
         let variant = object.static_shader().map(|shader| shader.variant);
@@ -194,11 +199,20 @@ impl Loader<'_> {
         }
         let diffuse = object.texture("mml_tdiffuse")?.to_ascii_lowercase();
         let stem = pbr_stem(key, &diffuse);
-        let mut maps = self.pbr_maps(stem, object, Some(&diffuse))?;
+        let mut maps = self.pbr_maps(stem, object, PbrSlots::MESH, Some(&diffuse))?;
         if shader.supports_pbr_mask(maps.uses_native_diffuse) {
             maps.mask = self.pbr_mask(stem, object, "mml_tdiffuse");
         }
         Some(maps)
+    }
+
+    /// The authored height map for a static material's diffuse atlas. It needs none of the other authored maps.
+    fn static_height(&mut self, key: &str, object: &MaterialObject, shader: StaticShader) -> Option<HeightMap> {
+        if !shader.supports_height() || object.is_cut_out() {
+            return None;
+        }
+        let diffuse = object.texture("mml_tdiffuse")?.to_ascii_lowercase();
+        self.pbr_height(pbr_stem(key, &diffuse), object, PbrSlots::MESH, UVec2::ONE)
     }
 
     pub(super) fn static_material(
@@ -268,6 +282,7 @@ impl Loader<'_> {
         let reflection = self.probe_cube(lighting);
         let params = build_static_params(object, shader, ambient, &self.look, sun_scale);
         let pbr = self.static_pbr(key, object, shader);
+        let height = self.static_height(key, object, shader);
         let material = build_static_material(
             object,
             params,
@@ -275,6 +290,7 @@ impl Loader<'_> {
             reflection,
             defaults,
             pbr,
+            height,
             |object, slot, name| self.object_image(object, slot, name),
         );
         let handle = self.statics.add(material);
