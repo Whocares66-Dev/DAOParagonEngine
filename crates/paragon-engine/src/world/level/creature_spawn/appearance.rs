@@ -155,11 +155,7 @@ pub(super) fn load_appearance(
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
         None => match look {
-            Some(look) => Some(crate::creature::character::assemble_look(
-                install,
-                look,
-                loader.hero_morphs,
-            )),
+            Some(look) => Some(loader.assemble_look(look)),
             None => crate::creature::character::has_template(install, file).then(|| {
                 let _phase = paragon_assets::profile::phase("character::assemble");
                 crate::creature::character::assemble(install, file)

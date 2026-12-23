@@ -137,13 +137,19 @@ pub(super) fn prepare_creatures_batch(
         return PreparedCreaturesBatch::default();
     }
     // The area list contains placed creatures only. The hero is drawn separately after the swap.
-    assemble_unique_creatures(install, definitions, None, unique, sync)
+    assemble_unique_creatures(
+        install,
+        definitions,
+        &crate::creature::character::HeroMorphs::default(),
+        unique,
+        sync,
+    )
 }
 
 fn assemble_unique_creatures(
     install: &Index,
     definitions: Option<&Materials>,
-    morphs: Option<&crate::creature::character::HeroMorphs>,
+    morphs: &crate::creature::character::HeroMorphs,
     unique: Vec<CreatureKey>,
     sync: bool,
 ) -> PreparedCreaturesBatch {
@@ -355,7 +361,7 @@ fn assemble_creature_models(
     install: &Index,
     file: &str,
     look: Option<&paragon_assets::Look>,
-    morphs: Option<&crate::creature::character::HeroMorphs>,
+    morphs: &crate::creature::character::HeroMorphs,
 ) -> (CreatureParts, Vec<String>) {
     let parts = match look {
         Some(look) => Some(crate::creature::character::assemble_look(install, look, morphs)),
@@ -456,10 +462,10 @@ impl Loader<'_> {
         }
         let install = self.shared.clone();
         let definitions = definitions.cloned();
-        let morphs = self.hero_morphs.cloned();
+        let morphs = self.hero_morphs.cloned().unwrap_or_default();
         let work = PendingWork::start(sync, move || {
             let _phase = paragon_assets::profile::phase("prepare creatures (pool)");
-            assemble_unique_creatures(&install, definitions.as_deref(), morphs.as_ref(), unique, sync)
+            assemble_unique_creatures(&install, definitions.as_deref(), &morphs, unique, sync)
         });
         self.cache.prepared.creature_batches.push(work);
     }

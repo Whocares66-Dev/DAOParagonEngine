@@ -332,7 +332,12 @@ mod switch_tests {
         let appearance = rules.model_state(daveth).map(|m| m.appearance);
         let figure = |rules: &paragon_core::world::World| {
             let look = super::super::creature_look(&install, rules, daveth).unwrap();
-            let parts = crate::creature::character::assemble_look(&install, &look, None).unwrap();
+            let parts = crate::creature::character::assemble_look(
+                &install,
+                &look,
+                &crate::creature::character::HeroMorphs::default(),
+            )
+            .unwrap();
             let [main, off] = parts.hand_bases;
             let record = weapon_record(&install, appearance, main, off);
             (record, built_arrangements(&install, appearance, 1, main, record), parts)

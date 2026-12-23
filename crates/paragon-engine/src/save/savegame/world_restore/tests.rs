@@ -244,11 +244,11 @@ fn hero_morph_survives_startup_capture_and_reload() {
             look.head_morph = "missing_editor_head".into();
             assert!(look.player_form);
             look.player_form = false;
-            let parts = assemble_look(&install, &look, app.get_resource::<HeroMorphs>()).unwrap();
+            let parts = assemble_look(&install, &look, app.resource::<HeroMorphs>()).unwrap();
             assert!(parts.head.is_none());
             look.player_form = true;
         }
-        let head = assemble_look(&install, &look, app.get_resource::<HeroMorphs>())
+        let head = assemble_look(&install, &look, app.resource::<HeroMorphs>())
             .unwrap()
             .head
             .unwrap();

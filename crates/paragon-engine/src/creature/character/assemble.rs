@@ -188,15 +188,93 @@ fn resolution_error(message: String) -> String {
 /// The models a creature is drawn with from its template's fields as the scripts left them (the hero after character
 /// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
 /// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
-pub fn assemble_look(install: &Index, look: &Look, morphs: Option<&HeroMorphs>) -> Result<CharacterParts, String> {
+pub fn assemble_look(install: &Index, look: &Look, morphs: &HeroMorphs) -> Result<CharacterParts, String> {
     let resolved = Resolved::resolve_look(install, look)
         .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
     Ok(parts_of(
         install,
         resolved,
         Some(&look.equipment),
-        morphs.filter(|_| look.player_form),
+        look.player_form.then_some(morphs),
     ))
+}
+
+/// Resolves only the weapon/shield parts for `look` (for in-place weapon swaps on a live figure, without resolving
+/// body parts or touching head morphs).
+pub fn assemble_weapons(install: &Index, look: &Look) -> Result<Vec<WeaponPart>, String> {
+    let mut resolved = Resolved::resolve_look(install, look)
+        .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
+    let data = InstallData::new(install, None);
+    Ok(resolve_weapons(install, &data, &mut resolved, Some(&look.equipment)))
+}
+
+/// The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
+fn slot_tint(install: &Index, material: i32, tint_override: i32) -> Option<String> {
+    load_slot_tints(material, tint_override, |table, row| {
+        text_cell(install, table, row, "TintFile")
+    })
+}
+
+fn resolve_weapons(
+    install: &Index,
+    data: &InstallData<'_>,
+    resolved: &mut Resolved,
+    equipment: Option<&[LookItem]>,
+) -> Vec<WeaponPart> {
+    let mut weapons = Vec::with_capacity(resolved.weapons.len());
+    let mut weapon_slots_seen = [false; 2];
+    for mut weapon in std::mem::take(&mut resolved.weapons) {
+        if weapon.slot == 3 {
+            weapon_slots_seen[0] = true;
+        } else if weapon.slot == 4 {
+            weapon_slots_seen[1] = true;
+        }
+        let base_item = weapon_base_item(data, resolved.hand_bases, weapon.slot);
+        if let Some(found) = resolve_item_model(install, data, &weapon.model, base_item) {
+            weapon.sheathed.make_ascii_lowercase();
+            weapon.drawn.make_ascii_lowercase();
+            weapons.push(WeaponPart {
+                model: found,
+                sheathed: weapon.sheathed,
+                drawn: weapon.drawn,
+                sheathed_offset: weapon.sheathed_offset,
+                drawn_offset: weapon.drawn_offset,
+                slot: weapon.slot,
+                tint: slot_tint(install, weapon.material, weapon.tint_override),
+                // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
+                heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
+                    text_cell(install, table, row, "HeraldryFile")
+                }),
+                item: weapon.template,
+            });
+        }
+    }
+    let chest_base = equipment
+        .and_then(|items| items.iter().find(|i| i.slot == INVENTORY_CHEST))
+        .map(|i| i.base_item)
+        .filter(|&id| id > 0);
+    for (idx, (slot, inv_slot)) in [(3, INVENTORY_MAIN), (4, INVENTORY_OFFHAND)].into_iter().enumerate() {
+        if weapon_slots_seen[idx] {
+            continue;
+        }
+        let Some(base_item) = resolved.hand_bases[idx] else {
+            continue;
+        };
+        let item = equipment.and_then(|items| items.iter().find(|i| i.slot == inv_slot));
+        if let Some(fallback) = fallback_weapon_part(
+            install,
+            data,
+            resolved.appearance,
+            resolved.gender,
+            chest_base,
+            slot,
+            base_item,
+            item,
+        ) {
+            weapons.push(fallback);
+        }
+    }
+    weapons
 }
 
 /// A text cell of a merged table, none where it is empty.
@@ -224,7 +302,6 @@ fn parts_of(
         gender: resolved.gender,
         head_tints: std::mem::take(&mut resolved.tints),
         hand_bases: resolved.hand_bases,
-        weapons: Vec::with_capacity(resolved.weapons.len()),
         ..CharacterParts::default()
     };
     let model = |name: &str| {
@@ -234,12 +311,6 @@ fn parts_of(
         }
         found
     };
-    // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
-    let tint_of = |material: i32, tint_override: i32| -> Option<String> {
-        load_slot_tints(material, tint_override, |table, row| {
-            text_cell(install, table, row, "TintFile")
-        })
-    };
     if resolved.parts {
         // Resolve each body part and the helmet once: collect both its model and its slot's item tint
         // (body slots 0..2 in order, helmet slot 5; BodyModels 0x0074B8D0; DAOLib #214 / issue #102).
@@ -248,7 +319,7 @@ fn parts_of(
                 continue;
             };
             if let Some(Some((material, tint_override))) = resolved.body_items.get(i)
-                && let Some(tint) = tint_of(*material, *tint_override)
+                && let Some(tint) = slot_tint(install, *material, *tint_override)
             {
                 parts.tints.push((found.clone(), tint, Some(i)));
             }
@@ -260,7 +331,7 @@ fn parts_of(
         }
         if let Some(found) = model(&resolved.helmet) {
             if let Some((material, tint_override)) = resolved.helmet_item
-                && let Some(tint) = tint_of(material, tint_override)
+                && let Some(tint) = slot_tint(install, material, tint_override)
             {
                 parts.tints.push((found.clone(), tint, Some(5)));
             }
@@ -279,58 +350,7 @@ fn parts_of(
     if let Some(found) = model(&resolved.neck) {
         parts.pieces.push(found);
     }
-    let mut weapon_slots_seen = [false; 2];
-    for mut weapon in std::mem::take(&mut resolved.weapons) {
-        if weapon.slot == 3 {
-            weapon_slots_seen[0] = true;
-        } else if weapon.slot == 4 {
-            weapon_slots_seen[1] = true;
-        }
-        let base_item = weapon_base_item(&data, resolved.hand_bases, weapon.slot);
-        if let Some(found) = resolve_item_model(install, &data, &weapon.model, base_item) {
-            weapon.sheathed.make_ascii_lowercase();
-            weapon.drawn.make_ascii_lowercase();
-            parts.weapons.push(WeaponPart {
-                model: found,
-                sheathed: weapon.sheathed,
-                drawn: weapon.drawn,
-                sheathed_offset: weapon.sheathed_offset,
-                drawn_offset: weapon.drawn_offset,
-                slot: weapon.slot,
-                tint: tint_of(weapon.material, weapon.tint_override),
-                // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).
-                heraldry: apply_heraldry(weapon.heraldry as u8, |table, row| {
-                    text_cell(install, table, row, "HeraldryFile")
-                }),
-                item: weapon.template,
-            });
-        }
-    }
-    let chest_base = equipment
-        .and_then(|items| items.iter().find(|i| i.slot == INVENTORY_CHEST))
-        .map(|i| i.base_item)
-        .filter(|&id| id > 0);
-    for (idx, (slot, inv_slot)) in [(3, INVENTORY_MAIN), (4, INVENTORY_OFFHAND)].into_iter().enumerate() {
-        if weapon_slots_seen[idx] {
-            continue;
-        }
-        let Some(base_item) = resolved.hand_bases[idx] else {
-            continue;
-        };
-        let item = equipment.and_then(|items| items.iter().find(|i| i.slot == inv_slot));
-        if let Some(fallback) = fallback_weapon_part(
-            install,
-            &data,
-            resolved.appearance,
-            resolved.gender,
-            chest_base,
-            slot,
-            base_item,
-            item,
-        ) {
-            parts.weapons.push(fallback);
-        }
-    }
+    parts.weapons = resolve_weapons(install, &data, &mut resolved, equipment);
     if parts.skeleton.is_none() && resolved.parts {
         bevy::log::info!("no chest part");
     }

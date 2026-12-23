@@ -172,7 +172,7 @@ pub(super) fn swap_weapons_in_place(
     let Ok((weapon_bones, old_weapons, mut model_lods)) = figures.get_mut(figure_entity) else {
         return false;
     };
-    let Ok(assembled) = crate::creature::character::assemble_look(&install.0, &look, None) else {
+    let Ok(weapons) = crate::creature::character::assemble_weapons(&install.0, &look) else {
         return false;
     };
     let drawn_hands = if acting {
@@ -207,7 +207,7 @@ pub(super) fn swap_weapons_in_place(
             d.bindposes,
             &lighting,
             weapon_bones,
-            assembled.weapons,
+            weapons,
             drawn_hands,
             &mut new_weapon_lods,
         );
@@ -1017,8 +1017,8 @@ mod redraw_worn_tests {
             .0;
         let worn = &look.equipment[0];
         assert_eq!((worn.material, worn.heraldry), expected);
-        let parts = crate::creature::character::assemble_look(&install, look, None).unwrap();
-        check(&parts.weapons[0]);
+        let weapons = crate::creature::character::assemble_weapons(&install, look).unwrap();
+        check(&weapons[0]);
         app.world_mut().entity_mut(entity).remove::<Redress>();
         app.update();
         assert!(app.world().get::<Redress>(entity).is_none());

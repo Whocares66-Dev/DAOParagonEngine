@@ -392,6 +392,15 @@ impl Loader<'_> {
         }
     }
 
+    /// Assembles a creature's parts from `look`, automatically supplying the loaded [`HeroMorphs`].
+    pub(super) fn assemble_look(
+        &self,
+        look: &paragon_assets::Look,
+    ) -> Result<crate::creature::character::CharacterParts, String> {
+        let empty = crate::creature::character::HeroMorphs::default();
+        crate::creature::character::assemble_look(self.install, look, self.hero_morphs.unwrap_or(&empty))
+    }
+
     pub(super) fn model(&mut self, name: &str) -> Option<Arc<Model>> {
         self.draw_model(name).map(|model| model.source.clone())
     }

@@ -179,7 +179,7 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     let mut look = template_look(&install, UTC, None).unwrap();
     for error in [
         assemble(&install, UTC).unwrap_err(),
-        assemble_look(&install, &look, None).unwrap_err(),
+        assemble_look(&install, &look, &HeroMorphs::default()).unwrap_err(),
     ] {
         assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
     }
@@ -199,7 +199,7 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     std::fs::create_dir(&live_chest).unwrap();
     let live = vec![LookItem::of_template(4, "live_525_chest")];
     let live = template_look(&install, UTC, Some(live)).unwrap();
-    let error = assemble_look(&install, &live, None).unwrap_err();
+    let error = assemble_look(&install, &live, &HeroMorphs::default()).unwrap_err();
     assert!(
         error.contains("read error") && error.contains("live_525_chest.uti"),
         "{error}"
@@ -210,11 +210,11 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     std::fs::write(&path, vec![0; bytes.len()]).unwrap();
     let error = assemble(&install, UTC).unwrap_err();
     assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
-    let error = assemble_look(&install, &look, None).unwrap_err();
+    let error = assemble_look(&install, &look, &HeroMorphs::default()).unwrap_err();
     assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
 
     look.equipment = vec![LookItem::of_template(4, "missing_issue_525_chest")];
-    let parts = assemble_look(&install, &look, None).unwrap();
+    let parts = assemble_look(&install, &look, &HeroMorphs::default()).unwrap();
     assert_eq!(parts.skeleton.as_deref(), Some("hm_arm_nuda_0"));
     assert!(!parts.tints.iter().any(|(_, _, slot)| *slot == Some(0)));
 
@@ -487,7 +487,7 @@ fn lelianas_song_default_player_assembles_leliana_head_morph() {
     ));
     let look = hero_look(&world).expect("hero look");
     assert_eq!(look.head_morph, "hf_lel000_leliana");
-    let parts = super::assemble_look(&install, &look, None).expect("assemble Leliana look");
+    let parts = super::assemble_look(&install, &look, &HeroMorphs::default()).expect("assemble Leliana look");
     let head = parts.head.expect("Leliana head morph assembled");
     assert!(
         head.parts.iter().any(|p| !p.is_empty()),
@@ -508,7 +508,7 @@ fn a_full_face_helmet_names_the_face_it_hides() {
     let wearing = |helmet: &str| {
         let worn = vec![LookItem::of_template(5, helmet)];
         let look = template_look(&install, ALISTAIR, Some(worn)).expect("his look");
-        assemble_look(&install, &look, None).expect("assembled")
+        assemble_look(&install, &look, &HeroMorphs::default()).expect("assembled")
     };
     let closed = wearing("gen_im_arm_hel_mas_com");
     assert_eq!(closed.head.expect("his head").parts.len(), 1, "the eyes alone");
@@ -543,7 +543,7 @@ fn a_saved_shield_keeps_its_heraldry_when_the_area_is_drawn() {
     saved.equipment.as_mut().unwrap()[0].heraldry = Some(1);
     saved.appearance.heraldry = Some(vec![255, 255, 255, 255, 2, 255, 255]);
     let look = saved_look(&install, ALISTAIR, &saved).unwrap();
-    let parts = assemble_look(&install, &look, None).unwrap();
+    let parts = assemble_look(&install, &look, &HeroMorphs::default()).unwrap();
     assert_eq!(parts.weapons[0].heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
 }
 
@@ -734,27 +734,28 @@ fn item_model_falls_back_to_bitm_base_default_model_when_missing() {
     };
 
     // Case 1: variation model resolves -> keeps variation model, ignores DefaultModel.
-    let real = assemble_look(&install, &make_look(2, 1), None).expect("real weapon");
+    let no_morphs = HeroMorphs::default();
+    let real = assemble_look(&install, &make_look(2, 1), &no_morphs).expect("real weapon");
     assert_eq!(real.weapons.len(), 1);
     assert_eq!(real.weapons[0].model, "w_lsw_real_0");
     assert_eq!(real.weapons[0].item, "", "an item made without a template has no name");
 
     // Case 2: variation model names a missing .mmh -> falls back to bitm_base.DefaultModel.
-    let missing_mmh = assemble_look(&install, &make_look(2, 2), None).expect("missing mmh fallback");
+    let missing_mmh = assemble_look(&install, &make_look(2, 2), &no_morphs).expect("missing mmh fallback");
     assert_eq!(missing_mmh.weapons.len(), 1);
     assert_eq!(missing_mmh.weapons[0].model, "w_lsw_fallback_0");
     assert_eq!(missing_mmh.weapons[0].sheathed, "prop10");
     assert_eq!(missing_mmh.weapons[0].drawn, "prop01");
 
     // Case 3: variation row absent (empty variation model name) -> falls back to bitm_base.DefaultModel.
-    let missing_var = assemble_look(&install, &make_look(2, 99), None).expect("missing variation fallback");
+    let missing_var = assemble_look(&install, &make_look(2, 99), &no_morphs).expect("missing variation fallback");
     assert_eq!(missing_var.weapons.len(), 1);
     assert_eq!(missing_var.weapons[0].model, "w_lsw_fallback_0");
     assert_eq!(missing_var.weapons[0].sheathed, "prop10");
     assert_eq!(missing_var.weapons[0].drawn, "prop01");
 
     // Case 4: base item with empty DefaultModel -> no weapon model emitted.
-    let no_default = assemble_look(&install, &make_look(3, 2), None).expect("no default");
+    let no_default = assemble_look(&install, &make_look(3, 2), &no_morphs).expect("no default");
     assert!(no_default.weapons.is_empty());
 }
 
@@ -768,8 +769,8 @@ fn weapons_that_share_a_model_keep_their_own_item() {
     let mut look = template_look(&install, ALISTAIR, None).expect("his template");
     let mut wielded = |item: &str| {
         look.equipment = vec![LookItem::of_template(0, item)];
-        let parts = assemble_look(&install, &look, None).unwrap();
-        (parts.weapons[0].model.clone(), parts.weapons[0].item.clone())
+        let weapons = assemble_weapons(&install, &look).unwrap();
+        (weapons[0].model.clone(), weapons[0].item.clone())
     };
     let (blade, own) = wielded("GEN_im_wep_mel_lsw_rev");
     let (shared, other) = wielded("gen_im_wep_mel_lsw_hro");
@@ -778,4 +779,26 @@ fn weapons_that_share_a_model_keep_their_own_item() {
         (own.as_str(), other.as_str()),
         ("gen_im_wep_mel_lsw_rev", "gen_im_wep_mel_lsw_hro")
     );
+}
+
+/// Issue #630: `assemble_weapons` resolves a player look's weapons without needing `HeroMorphs` or reading the hero's
+/// embedded head morph (`savegame_hero.mor`).
+#[test]
+fn assemble_weapons_resolves_hero_weapons_without_touching_head_morph() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut look = template_look(&install, ALISTAIR, None).expect("template look");
+    look.player_form = true;
+    look.head_morph = super::morph::EMBEDDED_MORPH_NAME.to_owned();
+    let weapons = assemble_weapons(&install, &look).expect("weapons assembled");
+    let full = assemble_look(&install, &look, &HeroMorphs::default()).expect("full look assembled");
+    assert!(!weapons.is_empty());
+    assert_eq!(weapons.len(), full.weapons.len());
+    for (w, f) in weapons.iter().zip(&full.weapons) {
+        assert_eq!(
+            (&w.model, &w.sheathed, &w.drawn, w.slot, &w.tint, &w.heraldry, &w.item),
+            (&f.model, &f.sheathed, &f.drawn, f.slot, &f.tint, &f.heraldry, &f.item),
+        );
+    }
 }

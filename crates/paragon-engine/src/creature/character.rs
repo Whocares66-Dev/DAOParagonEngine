@@ -16,7 +16,7 @@ mod morph;
 #[cfg(test)]
 mod tests;
 
-pub use assemble::{assemble, assemble_look, has_template, lod_file};
+pub use assemble::{assemble, assemble_look, assemble_weapons, has_template, lod_file};
 pub use look::{
     hero_look, hero_look_from_parts, saved_look, slot_heraldry, template_look, visual_equipped, worn_in_cut,
     worn_items, worn_items_from_parts, worn_items_with_looks,
