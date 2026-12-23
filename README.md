@@ -15,6 +15,7 @@ It supports the original menus, character creation, areas, combat, conversations
 - **High Resolutions, Ultrawide, & High FPS:** Plays smoothly at 1440p, 4K, and ultrawide resolutions with high frame rates and crisp UI/portrait scaling.
 - **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, temporal upscaling (**MetalFX** on macOS, **AMD FSR 3.1** on Vulkan), real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
 - **[PBR textures](docs/PBR.md)**
+- **Native Controller Support & Console UI:** Built-in Xbox and PlayStation controller support on Windows and macOS with seamless keyboard/mouse hot-switching and full console UI support via Ferelden on the Couch — see **[docs/CONTROLLER.md](docs/CONTROLLER.md)** for setup and controls.
 - **Vanilla Save & Mod Compatibility:** Shares your standard `Documents/BioWare/Dragon Age/` save and `override/` mod folders directly with vanilla *Dragon Age: Origins*.
 
 See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentional improvements over the original engine.
