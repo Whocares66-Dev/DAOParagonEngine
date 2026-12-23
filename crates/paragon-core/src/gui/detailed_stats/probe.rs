@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use paragon_types::constants::class::{ROGUE as CLASS_ROGUE, WARRIOR as CLASS_WARRIOR, WIZARD as CLASS_WIZARD};
@@ -20,6 +21,7 @@ use paragon_types::constants::property::{
 use crate::game::Game;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::ability::{ABILITY_CORE, TARGET_FRIENDLY, TARGET_GROUND, TARGET_HOSTILE, TARGET_SELF};
+use crate::game::combat::combat_data::CombatState;
 use crate::game::effects::{
     DURATION_TEMPORARY, EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY,
 };
@@ -30,12 +32,13 @@ use crate::modding::{ScriptCallDecision, ScriptCommandInterceptor};
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, CLEAR_THREAT_TABLE, EFFECT_IMPACT, ENGINE_APPLY_EFFECT_AT_LOCATION,
     ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY, GET_CREATURE_PROPERTY, GET_THREAT_VALUE_BY_OBJECT_ID,
-    HAS_ABILITY, IS_MODAL_ABILITY_ACTIVE, RANDOM, RANDOM_FLOAT, SIGNAL_EVENT, UPDATE_THREAT_TABLE,
+    HAS_ABILITY, IS_MODAL_ABILITY_ACTIVE, RANDOM, RANDOM_FLOAT, REMOVE_EFFECT, SIGNAL_EVENT, UPDATE_CREATURE_PROPERTY,
+    UPDATE_THREAT_TABLE,
 };
 use crate::scripting::commands::script_stem;
 use crate::scripting::delivery::deliver_named;
 use crate::scripting::event_types::ability_cast_impact::{self, Cast};
-use crate::scripting::event_types::region;
+use crate::scripting::event_types::{item_onhit, region};
 use crate::scripting::events::{self, Scripts};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -43,7 +46,7 @@ use crate::tables::{abi_base, bitm_base, itemprps};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::set::HEROIC_FIRST;
-use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
+use crate::world::properties::{BASE, CURRENT, MODIFIER};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -256,9 +259,28 @@ impl CasterSnapshot {
                 DEFAULT_MAIN_HAND_BASE_ITEM
             };
             replace_hands(&mut out.equipped, keep_main, Some(DEFAULT_OFF_HAND_BASE_ITEM));
+        } else if cond & 0x01 != 0 && main_t != 2 {
+            replace_hands(&mut out.equipped, DEFAULT_MAIN_HAND_BASE_ITEM, None);
         }
 
         out
+    }
+
+    /// Returns a copy with a fallback melee main-hand weapon equipped when the caster is currently holding a
+    /// non-melee weapon (e.g. a Mage with a Staff or an Archer with a Bow hovering a weapon poison/coating).
+    fn with_melee_weapon(&self, tables: &dyn Data) -> Option<Self> {
+        let main_is_melee = self
+            .equipped
+            .iter()
+            .find(|&&(s, _, _)| s == SLOT_MAIN)
+            .is_some_and(|&(_, b, _)| bitm_base::type_(tables, b) == 2);
+        if main_is_melee {
+            return None;
+        }
+        let mut out = self.clone();
+        out.equipped.retain(|&(s, _, _)| s != SLOT_MAIN && s != SLOT_OFFHAND);
+        out.equipped.push((SLOT_MAIN, DEFAULT_MAIN_HAND_BASE_ITEM, 1));
+        Some(out)
     }
 }
 
@@ -353,6 +375,304 @@ pub struct ProbedManaStamina {
 /// floored/clamped delta at `0` threat (e.g. Disengage flooring at `1.0` from `0`, revealing `-800` at `10_000`).
 const ELEVATED_THREAT: f32 = 10_000.0;
 
+/// Sentinel effect ID attached to `target` as a zero-delta dispellable spell buff so dispel scripts (`DispelMagic`,
+/// `Dispel Grenade`, `Dispel Coating`, `Elemental Coating`, etc.) calling `RemoveEffect(target, e)` are detected live.
+const DUMMY_DISPEL_EFFECT_ID: i32 = 0x7FFF_EE01;
+/// `itemprps.gda` `IPType` for on-hit weapon/armor properties (`EVENT_TYPE_ITEM_ONHIT`).
+const IP_ON_HIT: i32 = 2;
+
+/// Observed damage delta above base (or instant kill) for one `(rank, level_diff)` sample point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LevelDiffOutcome {
+    /// No extra damage above base.
+    None,
+    /// Deals `Current Health + 1` (instant kill).
+    InstantKill,
+    /// Adds `(min, max)` bonus damage above base (`min == max` when deterministic).
+    Bonus(f32, f32),
+}
+
+impl LevelDiffOutcome {
+    fn bonus(self) -> Option<(f32, f32)> {
+        if let Self::Bonus(lo, hi) = self {
+            Some((lo, hi))
+        } else {
+            None
+        }
+    }
+}
+
+/// Sampled target-level scaling for one creature rank across `diff = CasterLevel - TargetLevel` in `0..=4`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RankLevelProfile {
+    pub diffs: [LevelDiffOutcome; 5],
+}
+
+impl RankLevelProfile {
+    pub const NONE: Self = Self {
+        diffs: [LevelDiffOutcome::None; 5],
+    };
+
+    fn has_instant_kill(&self) -> bool {
+        self.diffs.contains(&LevelDiffOutcome::InstantKill)
+    }
+
+    fn first_bonus(&self) -> Option<(usize, f32, f32)> {
+        self.diffs
+            .iter()
+            .enumerate()
+            .find_map(|(d, o)| o.bonus().map(|(lo, hi)| (d, lo, hi)))
+    }
+}
+
+/// Live-probed target level-difference and rank scaling, captured automatically whenever an ability's script reads
+/// `target`'s `LEVEL` and varies its damage across target levels or creature ranks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProbedTargetScaling {
+    /// Clean base damage against a higher-level target (`CasterLevel < TargetLevel`, zero level-advantage bonus).
+    pub higher_level_damage: f32,
+    /// Observed scaling against Normal (rank 2) targets at `diff = 0..=4`.
+    pub normal: RankLevelProfile,
+    /// Observed scaling against Boss (rank 4) targets at `diff = 0..=4`.
+    pub boss: RankLevelProfile,
+    /// Observed scaling against Elite Boss (rank 5) targets at `diff = 0..=4`.
+    pub elite_boss: RankLevelProfile,
+}
+
+/// Structured presentation derived generically from any [`ProbedTargetScaling`] (supporting arbitrary modded curves,
+/// rank multipliers, and instant-kill thresholds without per-ability or per-mod hardcoding).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TargetScalingDisplay {
+    /// Optional instant-kill sub-notes (`(Non-boss)`, `(Lower level than caster)`, etc.) when lower-level targets
+    /// take `Current Health + 1`.
+    pub instant_kill_notes: Vec<String>,
+    /// Optional `(headline_value, formula_tooltip, sub_notes)` for level-difference `Bonus damage`.
+    pub bonus: Option<(String, String, Vec<String>)>,
+}
+
+/// Derives clean display rows and an inferred formula / exact sampled breakdown table from any
+/// [`ProbedTargetScaling`].
+pub(crate) fn describe_target_scaling(scaling: &ProbedTargetScaling) -> TargetScalingDisplay {
+    const BASES: [(&str, [f32; 5], bool); 7] = [
+        ("(Level - Target Level)", [0.0, 1.0, 2.0, 3.0, 4.0], false),
+        ("(Level - Target Level + 1)", [1.0, 2.0, 3.0, 4.0, 5.0], true),
+        ("(Level - Target Level)^2", [0.0, 1.0, 4.0, 9.0, 16.0], false),
+        ("(Level - Target Level + 1)^2", [1.0, 4.0, 9.0, 16.0, 25.0], true),
+        ("((Level - Target Level) XOR 2)", [2.0, 3.0, 0.0, 1.0, 6.0], true),
+        ("((Level - Target Level + 1) XOR 2)", [3.0, 0.0, 1.0, 6.0, 7.0], true),
+        ("(Level - Target Level)^3", [0.0, 1.0, 8.0, 27.0, 64.0], false),
+    ];
+
+    let mut instant_kill_notes = Vec::new();
+    let n_ik = scaling.normal.has_instant_kill();
+    let b_ik = scaling.boss.has_instant_kill();
+    let e_ik = scaling.elite_boss.has_instant_kill();
+    if n_ik || b_ik || e_ik {
+        if n_ik && !b_ik && !e_ik {
+            instant_kill_notes.push("(Non-boss)".to_owned());
+        } else if n_ik && b_ik && !e_ik {
+            instant_kill_notes.push("(Non-elite boss)".to_owned());
+        }
+        let same_level_ik = (n_ik && scaling.normal.diffs[0] == LevelDiffOutcome::InstantKill)
+            || (!n_ik && b_ik && scaling.boss.diffs[0] == LevelDiffOutcome::InstantKill);
+        instant_kill_notes.push(if same_level_ik {
+            "(Same level or lower)".to_owned()
+        } else {
+            "(Lower level than caster)".to_owned()
+        });
+    }
+
+    let (primary_rank, primary) = if scaling.normal.first_bonus().is_some() {
+        ("Normal", scaling.normal)
+    } else if scaling.boss.first_bonus().is_some() {
+        ("Boss", scaling.boss)
+    } else if scaling.elite_boss.first_bonus().is_some() {
+        ("Elite Boss", scaling.elite_boss)
+    } else {
+        return TargetScalingDisplay {
+            instant_kill_notes,
+            bonus: None,
+        };
+    };
+
+    // Headline sample point: prefer `Same level` (`diff = 0`) when active; for lower-level-only scaling (`diff > 0`),
+    // prefer `3 levels lower` (`diff = 3`) so quadratic/linear scaling shows a representative value instead of a tiny
+    // `diff = 1` floor, falling back to the first active level diff.
+    let Some((headline_d, headline_lo, headline_hi)) = primary.diffs[0]
+        .bonus()
+        .map(|(lo, hi)| (0usize, lo, hi))
+        .or_else(|| primary.diffs[3].bonus().map(|(lo, hi)| (3usize, lo, hi)))
+        .or_else(|| primary.first_bonus())
+    else {
+        return TargetScalingDisplay {
+            instant_kill_notes,
+            bonus: None,
+        };
+    };
+
+    let fmt_range = |lo: f32, hi: f32| -> String {
+        if lo < 0.05 && hi < 0.05 {
+            "0".to_owned()
+        } else if (hi - lo).abs() < 0.05 {
+            format_num(lo)
+        } else {
+            format!("{} to {}", format_num(lo), format_num(hi))
+        }
+    };
+    let headline = if (headline_hi - headline_lo).abs() < 0.05 {
+        format!("+{}", format_num(headline_lo))
+    } else {
+        format!("+{}-{}", format_num(headline_lo), format_num(headline_hi))
+    };
+
+    let vals: [(f32, f32); 5] = primary.diffs.map(|o| o.bonus().unwrap_or((0.0, 0.0)));
+    let near = |a: f32, b: f32| (a - b).abs() <= (a.abs().max(b.abs()) * 0.015).max(0.15);
+
+    // Check constant bonus first (same bonus for all active diffs).
+    let const_from_0 = vals[0].1 >= 0.05 && vals.iter().all(|&(lo, hi)| near(lo, vals[0].0) && near(hi, vals[0].1));
+    let const_from_1 = vals[0].1 < 0.05
+        && vals[1].1 >= 0.05
+        && vals[1..]
+            .iter()
+            .all(|&(lo, hi)| near(lo, vals[1].0) && near(hi, vals[1].1));
+
+    let mut formula_lines: Vec<String> = Vec::new();
+    let diff_label = |d: usize| match d {
+        0 => "Same level".to_owned(),
+        1 => "1 level lower".to_owned(),
+        n => format!("{n} levels lower"),
+    };
+
+    if const_from_0 {
+        formula_lines.push(format!("{} (same level or lower)", fmt_range(vals[0].0, vals[0].1)));
+    } else if const_from_1 {
+        formula_lines.push(format!("{} (lower level than caster)", fmt_range(vals[1].0, vals[1].1)));
+    } else {
+        let mut matched_basis: Option<(&str, [f32; 5], bool, f32, f32)> = None;
+        for &(expr, factors, show_d0) in &BASES {
+            let Some(pivot) = factors.iter().position(|&f| f > 0.0) else {
+                continue;
+            };
+            let k_lo = vals[pivot].0 / factors[pivot];
+            let k_hi = vals[pivot].1 / factors[pivot];
+            if k_hi < 0.05 {
+                continue;
+            }
+            let fits = (0..5).all(|i| near(vals[i].0, k_lo * factors[i]) && near(vals[i].1, k_hi * factors[i]));
+            if fits {
+                matched_basis = Some((expr, factors, show_d0, k_lo, k_hi));
+                break;
+            }
+        }
+        if let Some((expr, factors, show_d0, k_lo, k_hi)) = matched_basis {
+            let coeff = if (k_hi - k_lo).abs() < 0.05 {
+                format_num(k_lo)
+            } else {
+                format!("({} to {})", format_num(k_lo), format_num(k_hi))
+            };
+            formula_lines.push(format!("{coeff} x {expr}"));
+            let start = usize::from(!show_d0);
+            for (d, &(lo, hi)) in vals.iter().enumerate().skip(start) {
+                formula_lines.push(format!(
+                    "{}: {} (x{})",
+                    diff_label(d),
+                    fmt_range(lo, hi),
+                    format_num(factors[d]),
+                ));
+            }
+        } else {
+            let start = usize::from(vals[0].1 < 0.05);
+            for (d, &(lo, hi)) in vals.iter().enumerate().skip(start) {
+                formula_lines.push(format!("{}: {}", diff_label(d), fmt_range(lo, hi)));
+            }
+        }
+    }
+
+    // Compare secondary ranks against `primary` to report exact measured multipliers (`0`, `10%`, `25%`, etc.).
+    let rank_ratio_text = |other: RankLevelProfile| -> Option<String> {
+        let active: Vec<(f32, Option<f32>)> = primary
+            .diffs
+            .iter()
+            .zip(other.diffs.iter())
+            .filter_map(|(p, o)| {
+                let (_, p_hi) = p.bonus()?;
+                (p_hi >= 0.05).then_some((p_hi, o.bonus().map(|(_, hi)| hi)))
+            })
+            .collect();
+        if active.is_empty() {
+            return None;
+        }
+        if active.iter().all(|(_, o)| o.is_none()) {
+            return Some("0".to_owned());
+        }
+        let ratios: Vec<f32> = active.iter().map(|&(p, o)| o.unwrap_or(0.0) / p).collect();
+        let r0 = ratios[0];
+        if ratios.iter().all(|&r| (r - r0).abs() <= 0.025) {
+            let pct = (r0 * 100.0).round() as i32;
+            return (pct != 100).then(|| if pct == 0 { "0".to_owned() } else { format!("{pct}%") });
+        }
+        None
+    };
+
+    let mut sub_notes = Vec::new();
+    let mut rank_footer = Vec::new();
+    let cond_label = if const_from_0 {
+        "Same level or lower".to_owned()
+    } else if const_from_1 {
+        "Lower level than caster".to_owned()
+    } else {
+        diff_label(headline_d)
+    };
+    if primary_rank == "Normal" {
+        sub_notes.push(format!("({cond_label})"));
+        if let Some(r) = rank_ratio_text(scaling.boss) {
+            sub_notes.push(format!("(Boss: {r})"));
+            rank_footer.push(format!("Boss: {r}"));
+        }
+        if let Some(r) = rank_ratio_text(scaling.elite_boss) {
+            sub_notes.push(format!("(Elite Boss: {r})"));
+            rank_footer.push(format!("Elite Boss: {r}"));
+        }
+    } else if primary_rank == "Boss" {
+        match rank_ratio_text(scaling.elite_boss).as_deref() {
+            Some("0") => {
+                sub_notes.push(format!("(Boss, {cond_label})"));
+                rank_footer.push("Boss only".to_owned());
+            }
+            Some(r) => {
+                sub_notes.push(format!("(Boss, {cond_label})"));
+                sub_notes.push(format!("(Elite Boss: {r})"));
+                rank_footer.push(format!("Boss: 100% | Elite Boss: {r}"));
+            }
+            None => {
+                sub_notes.push(format!("(Boss+, {cond_label})"));
+                rank_footer.push("Boss+".to_owned());
+            }
+        }
+    } else {
+        sub_notes.push(format!("({primary_rank}, {cond_label})"));
+        rank_footer.push(format!("{primary_rank} only"));
+    }
+    if !rank_footer.is_empty() {
+        formula_lines.push(rank_footer.join(" | "));
+    }
+
+    TargetScalingDisplay {
+        instant_kill_notes,
+        bonus: Some((headline, formula_lines.join("\n"), sub_notes)),
+    }
+}
+
+/// Optional caster/target level, rank, health, and RNG overrides for a targeted secondary probe pass.
+#[derive(Clone, Copy)]
+struct TargetProbeOverride {
+    caster_level: f32,
+    target_level: f32,
+    target_rank: i32,
+    target_health: f32,
+    random_float: Option<f32>,
+}
+
 /// Structured summary captured from dry-running an ability's `.ncs` script in a throwaway sandbox world.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProbedAbility {
@@ -365,10 +685,12 @@ pub struct ProbedAbility {
     pub statuses: Vec<ProbedStatus>,
     pub immunities: Vec<ProbedImmunity>,
     pub modifiers: Vec<ProbedModifier>,
+    pub dispelled: bool,
     pub aoe_duration_secs: Option<f32>,
     pub spawned_aoe: bool,
     pub threat_flat: Option<f32>,
     pub threat_cleared: bool,
+    pub target_scaling: Option<ProbedTargetScaling>,
     pub synergies: Vec<SynergyDelta>,
 }
 
@@ -384,6 +706,7 @@ impl ProbedAbility {
             || !self.statuses.is_empty()
             || !self.immunities.is_empty()
             || !self.modifiers.is_empty()
+            || self.dispelled
             || self.threat_flat.is_some()
             || self.threat_cleared
     }
@@ -400,8 +723,12 @@ struct ProbeLog {
     queried_abilities: Vec<i32>,
     queried_threat: bool,
     queried_class: bool,
+    queried_target_class: bool,
+    queried_target_level: bool,
     caster_class: i32,
     spawned_aoe: bool,
+    dispelled: bool,
+    direct_mana_stamina: Vec<(bool, f32)>,
     threat_changes: Vec<f32>,
     threat_cleared: bool,
     threat_delta: f32,
@@ -425,6 +752,8 @@ struct ProbeInterceptor {
     target: u32,
     override_ability: Option<(i32, bool)>,
     force_modal_inactive: bool,
+    random_float_override: Option<f32>,
+    in_on_hit: Arc<AtomicBool>,
     log: Arc<Mutex<ProbeLog>>,
 }
 
@@ -463,19 +792,29 @@ impl ScriptCommandInterceptor for ProbeInterceptor {
             },
             RANDOM_FLOAT => ScriptCallDecision::Block {
                 pop_args: usize::from(args),
-                return_value: Some(Value::Float(0.5)),
+                return_value: Some(Value::Float(if let Some(v) = self.random_float_override {
+                    v
+                } else if self.in_on_hit.load(Ordering::Relaxed) {
+                    0.01
+                } else {
+                    0.5
+                })),
             },
             RANDOM => {
-                let mid = stack
-                    .last()
-                    .and_then(|v| match v {
-                        Value::Int(n) if *n > 1 => Some(*n / 2),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
+                let roll = if self.in_on_hit.load(Ordering::Relaxed) {
+                    0
+                } else {
+                    stack
+                        .last()
+                        .and_then(|v| match v {
+                            Value::Int(n) if *n > 1 => Some(*n / 2),
+                            _ => None,
+                        })
+                        .unwrap_or(0)
+                };
                 ScriptCallDecision::Block {
                     pop_args: usize::from(args).max(1),
-                    return_value: Some(Value::Int(mid)),
+                    return_value: Some(Value::Int(roll)),
                 }
             }
             ENGINE_APPLY_EFFECT_ON_OBJECT => {
@@ -616,11 +955,17 @@ impl ScriptCommandInterceptor for ProbeInterceptor {
                 if stack.len() >= 2
                     && let (Some(Value::Object(obj)), Some(Value::Int(prop))) =
                         (stack.last(), stack.get(stack.len() - 2))
-                    && *obj == self.caster
-                    && *prop == PROP_CLASS
                     && let Ok(mut log) = self.log.lock()
                 {
-                    log.queried_class = true;
+                    if *prop == PROP_CLASS {
+                        if *obj == self.caster {
+                            log.queried_class = true;
+                        } else if *obj == self.target {
+                            log.queried_target_class = true;
+                        }
+                    } else if *prop == LEVEL && *obj == self.target {
+                        log.queried_target_level = true;
+                    }
                 }
                 ScriptCallDecision::Allow
             }
@@ -673,6 +1018,7 @@ impl ScriptCommandInterceptor for ProbeInterceptor {
                     let already_logged = log.applied.iter().any(|c| {
                         c.hit_index == hit_index
                             && matches!(c.effect.kind, TYPE_DAMAGE | TYPE_IMPACT)
+                            && c.effect.script.ints().first().copied().unwrap_or(0) == damage_type
                             && c.effect
                                 .script
                                 .floats()
@@ -726,6 +1072,47 @@ impl ScriptCommandInterceptor for ProbeInterceptor {
                 }
                 ScriptCallDecision::Allow
             }
+            REMOVE_EFFECT => {
+                if stack.len() >= 2
+                    && let (Some(Value::Object(target)), Some(Value::Engine(engine))) =
+                        (stack.last(), stack.get(stack.len() - 2))
+                    && let Some(EngineData::Effect(effect)) = engine.data()
+                    && let Ok(mut log) = self.log.lock()
+                {
+                    if *target == self.target && effect.id == DUMMY_DISPEL_EFFECT_ID {
+                        log.dispelled = true;
+                    } else if effect.id != 0 {
+                        log.applied.retain(|c| c.effect.id != effect.id);
+                    }
+                }
+                ScriptCallDecision::Allow
+            }
+            UPDATE_CREATURE_PROPERTY => {
+                // UpdateCreatureProperty(oCreature, nProperty, fValue, nValueType):
+                // pops top->bottom: oCreature, nProperty, fValue, nValueType (3 = PROPERTY_VALUE_CURRENT).
+                if stack.len() >= 4
+                    && let (
+                        Some(Value::Object(creature)),
+                        Some(Value::Int(prop)),
+                        Some(Value::Float(delta)),
+                        Some(Value::Int(val_type)),
+                    ) = (
+                        stack.last(),
+                        stack.get(stack.len() - 2),
+                        stack.get(stack.len() - 3),
+                        stack.get(stack.len() - 4),
+                    )
+                    && *prop == MANA_STAMINA
+                    && *val_type == 3
+                    && delta.is_finite()
+                    && delta.abs() >= EPSILON
+                    && (*creature == self.caster || *creature == self.target)
+                    && let Ok(mut log) = self.log.lock()
+                {
+                    log.direct_mana_stamina.push((*creature == self.caster, *delta));
+                }
+                ScriptCallDecision::Allow
+            }
             _ => ScriptCallDecision::Allow,
         }
     }
@@ -739,7 +1126,8 @@ fn setup_sandbox(
     snapshot: &CasterSnapshot,
     target_dist: f32,
     initial_threat: f32,
-) -> (World, u32, u32, Vec3, u32, Option<u32>) {
+    target_class: i32,
+) -> (World, u32, u32, Vec3, u32, Option<u32>, u32) {
     let mut sandbox = World::default();
     sandbox.install_property_definitions(Arc::clone(&live_world.property_definitions().definitions));
     let area = sandbox.add(ObjectType::Area, "probe_area", "", OBJECT_INVALID, Vec3::ZERO);
@@ -838,24 +1226,56 @@ fn setup_sandbox(
         }
     }
     if let Some(holdings) = sandbox.holdings_mut(caster) {
-        for (slot, item) in cloned_slots {
+        for &(slot, item) in &cloned_slots {
             holdings.equipped.insert(slot, item);
         }
     }
+    for &(_, item) in &cloned_slots {
+        sandbox.set_loaded_active(item, true);
+    }
+    let dummy_cast_item = sandbox.add(ObjectType::Item, "probe_cast_item", "", area, Vec3::ZERO);
+    sandbox.set_loaded_active(dummy_cast_item, true);
+
+    // Put the sandbox world and creatures in combat mode (`GM_COMBAT = 1`) so combat-gated modals (e.g. exploration
+    // QoL wrappers for Berserk / Pain / Blood Thirst / Tainted Blade) and on-hit handlers (`iohmanager.ncs`) execute.
+    sandbox
+        .game_mode_controller_mut()
+        .set_mode_for_test(paragon_types::game_mode::GameMode::Combat);
+    if let Some(c) = sandbox.creature_mut(caster) {
+        c.combat.set_state(CombatState::from_script(1));
+    }
 
     // Neutral hostile target with Normal rank (`CREATURE_RANK_NORMAL = 2`, 0% base spell resistance in
-    // `creature_ranks.gda`, whereas rank 0 has 100% spell resistance) and plenty of HP.
-    sandbox.store_property(target, 7, BASE, 1000.0);
-    sandbox.store_property(target, 7, CURRENT, 1000.0);
-    sandbox.store_property(target, 15, BASE, 1.0);
+    // `creature_ranks.gda`, whereas rank 0 has 100% spell resistance), configurable class (`CLASS_WARRIOR` by default,
+    // retried as `CLASS_WIZARD` for mage-targeted spells like Mana Cleanse), plenty of HP & Mana/Stamina, and a
+    // zero-delta dispellable spell buff so dispel abilities/coatings are detected live.
+    sandbox.store_property(target, HEALTH, BASE, 1000.0);
+    sandbox.store_property(target, HEALTH, CURRENT, 1000.0);
+    sandbox.store_property(target, MANA_STAMINA, BASE, 1000.0);
+    sandbox.store_property(target, MANA_STAMINA, CURRENT, 1000.0);
+    sandbox.store_property(target, LEVEL, BASE, 1.0);
+    if target_class > 0 {
+        sandbox.store_property(target, PROP_CLASS, BASE, target_class as f32);
+    }
     if let Some(c) = sandbox.creature_mut(target) {
         c.profile.rank = 2;
         if initial_threat > 0.0 {
             c.combat.threat_mut().change(caster, initial_threat);
         }
     }
+    if let Some(effs) = sandbox.effects_mut(target) {
+        effs.with_invalid_mut().push(EffectData {
+            id: DUMMY_DISPEL_EFFECT_ID,
+            kind: TYPE_MODIFY_PROPERTY,
+            creator: target,
+            ability: 10_001, // Rock Armor (AbilityType = 2 Spell, dispellable)
+            duration_type: DURATION_TEMPORARY,
+            duration_ms: 60_000,
+            ..EffectData::default()
+        });
+    }
 
-    (sandbox, caster, target, target_pos, weapon, offhand)
+    (sandbox, caster, target, target_pos, weapon, offhand, dummy_cast_item)
 }
 
 /// Runs one isolated sandbox execution of `ability`'s `SpellScript`.
@@ -867,8 +1287,49 @@ fn run_single_probe(
     ability: i32,
     override_ability: Option<(i32, bool)>,
 ) -> Option<(u32, ProbeLog)> {
-    let (caster, mut log) =
-        run_single_probe_with_threat(live_world, tables, scripts, snapshot, ability, override_ability, 0.0)?;
+    let (caster, mut log) = run_single_probe_with_threat(
+        live_world,
+        tables,
+        scripts,
+        snapshot,
+        ability,
+        override_ability,
+        0.0,
+        0,
+        None,
+    )?;
+    // If a spell/ability checks the target's class (e.g. Mana Cleanse / Mana Clash targeting spellcasters) and
+    // produced no direct combat/mana/status effects against the default Warrior target, retry once against a Wizard.
+    let has_non_threat_effects = |c: u32, l: &ProbeLog| {
+        let s = summarize_log(c, tables, l);
+        !s.damages.is_empty()
+            || !s.enchant_damages.is_empty()
+            || !s.dots.is_empty()
+            || !s.heals.is_empty()
+            || !s.mana_stamina.is_empty()
+            || s.movement_pct.is_some()
+            || !s.statuses.is_empty()
+            || !s.immunities.is_empty()
+            || !s.modifiers.is_empty()
+            || s.dispelled
+    };
+    if log.queried_target_class
+        && !has_non_threat_effects(caster, &log)
+        && let Some((wiz_caster, wiz_log)) = run_single_probe_with_threat(
+            live_world,
+            tables,
+            scripts,
+            snapshot,
+            ability,
+            override_ability,
+            0.0,
+            CLASS_WIZARD,
+            None,
+        )
+        && has_non_threat_effects(wiz_caster, &wiz_log)
+    {
+        return Some((wiz_caster, wiz_log));
+    }
     // If the ability queried `GetThreatValueByObjectID` and produced no significant threat delta at 0 baseline (for
     // example Disengage flooring at `1.0` when the caster has `0` threat), re-probe with elevated threat to measure
     // the true threat reduction dynamically without disturbing threat-gain abilities like Taunt (`+1000` at 0).
@@ -885,6 +1346,8 @@ fn run_single_probe(
             ability,
             override_ability,
             ELEVATED_THREAT,
+            0,
+            None,
         )
     {
         let sig_high: f32 = high_log.threat_changes.iter().copied().filter(|c| c.abs() >= 2.0).sum();
@@ -911,11 +1374,33 @@ fn run_single_probe(
                 ability,
                 override_ability,
                 0.0,
+                CLASS_WARRIOR,
+                None,
             ) && summarize_log(alt_caster, tables, &alt_log).has_gameplay_effects()
             {
                 return Some((alt_caster, alt_log));
             }
         }
+    }
+    // If an ability/coating (e.g. Soldier's Bane, Elemental Coating, Weak Points) produced no direct effects while
+    // inspecting a character holding a non-melee weapon (e.g. a Mage with a Staff or Archer with a Bow), retry once
+    // with a fallback melee weapon so melee-gated weapon enchantments and on-hit procs are probed dynamically.
+    if !summarize_log(caster, tables, &log).has_gameplay_effects()
+        && let Some(melee_snapshot) = snapshot.with_melee_weapon(tables)
+        && let Some((melee_caster, melee_log)) = run_single_probe_with_threat(
+            live_world,
+            tables,
+            scripts,
+            &melee_snapshot,
+            ability,
+            override_ability,
+            0.0,
+            0,
+            None,
+        )
+        && summarize_log(melee_caster, tables, &melee_log).has_gameplay_effects()
+    {
+        return Some((melee_caster, melee_log));
     }
     Some((caster, log))
 }
@@ -961,6 +1446,7 @@ fn ability_impact_marks(tables: &dyn Data, ability: i32) -> Vec<String> {
     vec![String::new()]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_single_probe_with_threat(
     live_world: &World,
     tables: &dyn Data,
@@ -969,6 +1455,8 @@ fn run_single_probe_with_threat(
     ability: i32,
     override_ability: Option<(i32, bool)>,
     initial_threat: f32,
+    target_class: i32,
+    target_override: Option<TargetProbeOverride>,
 ) -> Option<(u32, ProbeLog)> {
     let raw_script = abi_base::spell_script(tables, ability);
     let stem = script_stem(raw_script.trim());
@@ -993,23 +1481,32 @@ fn run_single_probe_with_threat(
     } else {
         2.0
     };
-    let (mut sandbox, caster, target, target_pos, main_weapon, off_weapon) =
-        setup_sandbox(live_world, tables, &adapted, target_dist, initial_threat);
+    let (mut sandbox, caster, target, target_pos, main_weapon, off_weapon, dummy_cast_item) =
+        setup_sandbox(live_world, tables, &adapted, target_dist, initial_threat, target_class);
 
-    // For Arrow of Slaying (802), keep the dummy target higher level than the caster so `talent_arrow_slaying.ncs`
-    // skips its target-level-dependent bonus (`Random(25..50) x ((CasterLevel - TargetLevel) XOR 2)`) and
-    // `probed_damage(0)` reflects the exact pure 2x maximized critical hit.
-    if ability == 802 {
-        let caster_level = sandbox.property(caster, LEVEL, TOTAL).max(1.0);
-        sandbox.store_property(target, LEVEL, BASE, caster_level + 1.0);
+    // Apply explicit caster/target level, rank, and health overrides during secondary target-scaling probe passes.
+    if let Some(ov) = target_override {
+        sandbox.store_property(caster, LEVEL, BASE, ov.caster_level);
+        sandbox.store_property(caster, LEVEL, MODIFIER, 0.0);
+        sandbox.store_property(target, LEVEL, BASE, ov.target_level);
+        sandbox.store_property(target, LEVEL, MODIFIER, 0.0);
+        sandbox.store_property(target, HEALTH, BASE, ov.target_health);
+        sandbox.store_property(target, HEALTH, MODIFIER, 0.0);
+        sandbox.store_property(target, HEALTH, CURRENT, ov.target_health);
+        if let Some(c) = sandbox.creature_mut(target) {
+            c.profile.rank = ov.target_rank;
+        }
     }
 
     let log = Arc::new(Mutex::new(ProbeLog::default()));
+    let in_on_hit = Arc::new(AtomicBool::new(false));
     let interceptor = Arc::new(ProbeInterceptor {
         caster,
         target,
         override_ability,
         force_modal_inactive: abi_base::use_type(tables, ability) == Some(USE_TYPE_SUSTAINED),
+        random_float_override: target_override.and_then(|ov| ov.random_float),
+        in_on_hit: Arc::clone(&in_on_hit),
         log: Arc::clone(&log),
     });
     sandbox
@@ -1025,13 +1522,16 @@ fn run_single_probe_with_threat(
     };
     let at = if cast_target == caster { Vec3::ZERO } else { target_pos };
 
-    // Route through `ability_core` when present (real install/mods) so it builds the exact
-    // `EVENT_TYPE_SPELLSCRIPT_IMPACT` payload and dispatches to the ability's `SpellScript`;
-    // fall back to calling `stem` directly for standalone synthetic test scripts.
-    let entry_script = if scripts.load(ABILITY_CORE).is_some() {
-        ABILITY_CORE
+    // Route through `engineevents.gda` row 31 (`EVENT_TYPE_ABILITY_CAST_IMPACT`, e.g. `eventmanager` under Dain's
+    // Fixes) -> `ability_core` when present so both vanilla and modded event-manager hooks execute; fall back to
+    // calling `stem` directly for standalone synthetic test scripts.
+    let engine_entry = events::event_script(&sandbox, tables, caster, ability_cast_impact::KIND, Some(ABILITY_CORE));
+    let entry_script = if !engine_entry.is_empty() && scripts.load(&engine_entry).is_some() {
+        engine_entry
+    } else if scripts.load(ABILITY_CORE).is_some() {
+        ABILITY_CORE.to_owned()
     } else {
-        stem
+        stem.to_owned()
     };
 
     // Deliver each animation impact event sequentially with 1-based hit index (`CastRecord::RESET.hits = 1`),
@@ -1044,10 +1544,15 @@ fn run_single_probe_with_threat(
             l.current_hit = hit;
         }
         let not_left = ability_cast_impact::not_left(text).or(Some(1));
+        let cast_item = if abi_base::ability_type(tables, ability) == Some(4) {
+            dummy_cast_item
+        } else {
+            OBJECT_INVALID
+        };
         let event = ability_cast_impact::animation(
             Cast {
                 caster,
-                item: OBJECT_INVALID,
+                item: cast_item,
                 target: cast_target,
                 ability,
                 result: COMBAT_RESULT_HIT,
@@ -1058,7 +1563,7 @@ fn run_single_probe_with_threat(
         );
         {
             let mut game = Game::new(&mut sandbox, tables, Some(scripts));
-            let _ = deliver_named(&mut game, caster, event, entry_script);
+            let _ = deliver_named(&mut game, caster, event, &entry_script);
         }
         // Drain immediate follow-up events (e.g., SignalEvent from ability_core -> SpellScript or APPLY_EFFECT).
         for _ in 0..8 {
@@ -1068,6 +1573,56 @@ fn run_single_probe_with_threat(
             }
         }
     }
+
+    // If the ability applied any on-hit weapon enchantment (`TYPE_ENCHANTMENT` with `itemprps.IPType == 2`, e.g.
+    // Soldier's Bane, Magebane, Dispel/Elemental Coating, Crow Poison), fire a synthetic `EVENT_TYPE_ITEM_ONHIT`
+    // through `engineevents.gda` row 65 (`rules_core` in vanilla, `iohmanager` under Dain's Fixes) so the true
+    // on-hit behavior (damage, mana/stamina gain vs. drain, dispel, stun) is observed live. Retry once against a
+    // Wizard target if the default Warrior target produced nothing (for mage-only procs like Magebane).
+    let mut on_hit_props: Vec<(i32, i32)> = log.lock().map_or_default(|l| {
+        l.applied
+            .iter()
+            .filter(|c| c.effect.kind == TYPE_ENCHANTMENT)
+            .filter_map(|c| {
+                let ip = c.effect.script.ints().first().copied().unwrap_or(0);
+                let power = c.effect.script.ints().get(1).copied().unwrap_or(0);
+                (ip > 0 && power > 0 && itemprps::ip_type(tables, ip) == IP_ON_HIT).then_some((ip, power))
+            })
+            .collect()
+    });
+    if let Some(item_data) = sandbox.item(main_weapon) {
+        for (&ip, &power) in item_data.props.properties.iter().zip(item_data.props.powers.iter()) {
+            if ip > 0 && power > 0 && itemprps::ip_type(tables, ip) == IP_ON_HIT && !on_hit_props.contains(&(ip, power))
+            {
+                on_hit_props.push((ip, power));
+            }
+        }
+    }
+    in_on_hit.store(true, Ordering::Relaxed);
+    for (ip, power) in on_hit_props {
+        let count_before = log.lock().map_or((0, 0, false), |l| {
+            (l.applied.len(), l.direct_mana_stamina.len(), l.dispelled)
+        });
+        for target_class in [CLASS_WARRIOR, CLASS_WIZARD] {
+            sandbox.store_property(target, PROP_CLASS, BASE, target_class as f32);
+            let ev = item_onhit::build_on_hit(caster, main_weapon, ip, power, target);
+            sandbox.add_event_now_by(main_weapon, main_weapon, ev);
+            for _ in 0..8 {
+                let drained = events::dispatch(&mut sandbox, scripts, tables);
+                if drained.ran.is_empty() {
+                    break;
+                }
+            }
+            let count_after = log.lock().map_or((0, 0, false), |l| {
+                (l.applied.len(), l.direct_mana_stamina.len(), l.dispelled)
+            });
+            if count_after != count_before {
+                break;
+            }
+        }
+        sandbox.store_property(target, PROP_CLASS, BASE, CLASS_WARRIOR as f32);
+    }
+    in_on_hit.store(false, Ordering::Relaxed);
 
     // Advance the sandbox clock briefly so short-delay AoE individual-impact events (`SetIndividualImpactAOEEvent`,
     // e.g. Fireball / Cone of Cold / Mind Blast) become due and execute.
@@ -1180,6 +1735,7 @@ fn summarize_log(caster: u32, tables: &dyn Data, log: &ProbeLog) -> ProbedAbilit
     let mut out = ProbedAbility {
         threat_flat,
         threat_cleared: log.threat_cleared,
+        dispelled: log.dispelled,
         spawned_aoe: log.spawned_aoe,
         ..ProbedAbility::default()
     };
@@ -1368,6 +1924,19 @@ fn summarize_log(caster: u32, tables: &dyn Data, log: &ProbeLog) -> ProbedAbilit
         }
     }
 
+    // Fallback for scripts (e.g. `rules_core` / modded `iohmanager` / `spell_mana_cleanse`) that mutate
+    // `MANA_STAMINA` directly via `UpdateCreatureProperty` without a `TYPE_MODIFY_MANA_STAMINA` effect.
+    for &(on_self, amount) in &log.direct_mana_stamina {
+        if !out.mana_stamina.iter().any(|m| m.on_self == on_self) {
+            let label = match log.caster_class {
+                CLASS_WIZARD => "Mana",
+                1 | 3 => "Stamina",
+                _ => "Mana / Stamina",
+            };
+            out.mana_stamina.push(ProbedManaStamina { on_self, amount, label });
+        }
+    }
+
     // Coalesce modifiers affecting the same `(on_self, property, duration)` within the same hit (e.g. Shield Defense +
     // Shield Expertise adding Defense, or Shield Balance cancelling -5 Attack), while deduplicating identical
     // non-stacking debuffs re-applied across later hits of a multi-hit talent (e.g. Punisher re-applying Attack -10 /
@@ -1447,8 +2016,107 @@ fn total_damage(damages: &[ProbedDamage]) -> Option<(i32, f32)> {
     (sum.abs() >= EPSILON).then_some((first_type, sum))
 }
 
-/// Dry-runs `ability`'s script for `snapshot`, including predicate flip-and-diff for any `HasAbility` synergy checks
-/// encountered during execution.
+/// Automatically probes target level-difference and rank scaling for any ability whose script reads `target`'s
+/// `LEVEL` and deals damage. Returns `None` if damage does not vary with target level (e.g. scripts that only read
+/// level for resistance checks).
+fn probe_target_scaling(
+    live_world: &World,
+    tables: &dyn Data,
+    scripts: &mut dyn Scripts,
+    snapshot: &CasterSnapshot,
+    ability: i32,
+    raw_dmg: f32,
+) -> Option<ProbedTargetScaling> {
+    let caster_lvl = snapshot
+        .properties
+        .iter()
+        .find(|(p, _, _)| *p == LEVEL)
+        .map_or(1.0, |(_, b, m)| (b + m).max(1.0));
+    let ref_caster_lvl = caster_lvl.max(10.0);
+    let probe_hp = (raw_dmg + 2000.0).max(5000.0);
+    let sample_at = |scripts: &mut dyn Scripts, caster_l: f32, target_l: f32, rank: i32, rng: f32| -> Option<f32> {
+        let ov = TargetProbeOverride {
+            caster_level: caster_l,
+            target_level: target_l,
+            target_rank: rank,
+            target_health: probe_hp,
+            random_float: Some(rng),
+        };
+        let (c, l) =
+            run_single_probe_with_threat(live_world, tables, scripts, snapshot, ability, None, 0.0, 0, Some(ov))?;
+        summarize_log(c, tables, &l).damages.first().map(|d| d.amount)
+    };
+
+    let higher_level_damage = sample_at(scripts, caster_lvl, caster_lvl + 1.0, 2, 0.5)?;
+    let ref_base_mid = if (ref_caster_lvl - caster_lvl).abs() < EPSILON {
+        higher_level_damage
+    } else {
+        sample_at(scripts, ref_caster_lvl, ref_caster_lvl + 1.0, 2, 0.5).unwrap_or(higher_level_damage)
+    };
+
+    // Fast exit: if neither diff = 0, diff = +1, nor diff = +3 changes Normal-target damage, the script only read
+    // target level for a non-damage check (e.g. resistance) and does not have target-level damage scaling.
+    let probe_n0 = sample_at(scripts, ref_caster_lvl, ref_caster_lvl, 2, 0.5)?;
+    let probe_n1 = sample_at(scripts, ref_caster_lvl, ref_caster_lvl - 1.0, 2, 0.5)?;
+    let probe_n3 = sample_at(scripts, ref_caster_lvl, ref_caster_lvl - 3.0, 2, 0.5)?;
+    if (probe_n0 - ref_base_mid).abs() < 1.0
+        && (probe_n1 - ref_base_mid).abs() < 1.0
+        && (probe_n3 - ref_base_mid).abs() < 1.0
+    {
+        return None;
+    }
+
+    let ref_base_min = sample_at(scripts, ref_caster_lvl, ref_caster_lvl + 1.0, 2, 0.0).unwrap_or(ref_base_mid);
+    let is_ik = |dmg: f32, base: f32| (dmg - (probe_hp + 1.0)).abs() <= 2.0 && dmg > base + 500.0;
+
+    // Sample `r = 0.0` (minimum roll) and `r = 0.5` (midpoint roll, safely avoiding 1.0 to-hit misses) and
+    // extrapolate the linear range upper bound `hi = lo + 2 * (mid - lo)`.
+    let sample_rank = |scripts: &mut dyn Scripts, rank: i32| -> RankLevelProfile {
+        let mut diffs = [LevelDiffOutcome::None; 5];
+        for (d, slot) in diffs.iter_mut().enumerate() {
+            let target_l = ref_caster_lvl - d as f32;
+            let Some(dmg_lo) = sample_at(scripts, ref_caster_lvl, target_l, rank, 0.0) else {
+                continue;
+            };
+            if is_ik(dmg_lo, ref_base_min) {
+                *slot = LevelDiffOutcome::InstantKill;
+                continue;
+            }
+            let dmg_mid = sample_at(scripts, ref_caster_lvl, target_l, rank, 0.5).unwrap_or(dmg_lo);
+            let lo = (dmg_lo - ref_base_min).max(0.0);
+            let mid = (dmg_mid - ref_base_mid).max(lo);
+            let hi = (lo + 2.0 * (mid - lo)).max(lo);
+            if hi >= 0.05 {
+                *slot = LevelDiffOutcome::Bonus(lo, hi);
+            }
+        }
+        RankLevelProfile { diffs }
+    };
+
+    let normal = sample_rank(scripts, 2);
+    let boss = sample_rank(scripts, 4);
+    let elite_boss = sample_rank(scripts, 5);
+
+    Some(ProbedTargetScaling {
+        higher_level_damage,
+        normal,
+        boss,
+        elite_boss,
+    })
+}
+
+/// Convenience wrapper for probing `ability` on a live `creature` from `world`.
+pub fn probe_for_creature(
+    world: &World,
+    tables: &dyn Data,
+    scripts: &mut dyn Scripts,
+    creature: Option<u32>,
+    ability: i32,
+) -> Option<ProbedAbility> {
+    let snapshot = CasterSnapshot::from_world(world, creature);
+    probe_ability(world, tables, scripts, &snapshot, ability)
+}
+
 pub(crate) fn probe_ability(
     live_world: &World,
     tables: &dyn Data,
@@ -1458,6 +2126,22 @@ pub(crate) fn probe_ability(
 ) -> Option<ProbedAbility> {
     let (caster, base_log) = run_single_probe(live_world, tables, scripts, snapshot, ability, None)?;
     let mut probed = summarize_log(caster, tables, &base_log);
+
+    // Whenever a script reads `target`'s `LEVEL` and deals damage, automatically probe target level-difference and
+    // rank scaling (so level-advantage bonuses and instant-kill thresholds are discovered dynamically without any
+    // ability-specific probing rules, and `probed.damages[0]` reports the clean level-neutral base hit).
+    if base_log.queried_target_level
+        && let Some(raw_dmg) = probed.damages.first().map(|d| d.amount)
+        && let Some(scaling) = probe_target_scaling(live_world, tables, scripts, snapshot, ability, raw_dmg)
+    {
+        if (scaling.higher_level_damage - raw_dmg).abs() >= EPSILON
+            && scaling.higher_level_damage > EPSILON
+            && let Some(first) = probed.damages.first_mut()
+        {
+            first.amount = scaling.higher_level_damage;
+        }
+        probed.target_scaling = Some(scaling);
+    }
 
     // Flip-and-diff each `HasAbility(caster, passive)` predicate queried by the script.
     for &passive in base_log.queried_abilities.iter().take(MAX_SYNERGY_FLIPS) {
@@ -1711,6 +2395,23 @@ pub(crate) fn format_probed_ability_html(
         let val = format_num(dmg.amount);
         rows.push((format_row_label(&base_label, hand_tag, theme), val.clone(), val));
     }
+    if let Some(scaling) = probed.target_scaling {
+        let display = describe_target_scaling(&scaling);
+        if !display.instant_kill_notes.is_empty() {
+            rows.push(("Instant kill".to_owned(), String::new(), String::new()));
+            for note in display.instant_kill_notes {
+                rows.push((format!("  {note}"), String::new(), String::new()));
+            }
+        }
+        if let Some((headline, formula, notes)) = display.bonus {
+            let styled = colored_delta(&headline, true, theme);
+            let value_html = super::specs::wrap_formula_link(&styled, &formula, theme);
+            rows.push(("Bonus damage".to_owned(), value_html, headline));
+            for note in notes {
+                rows.push((format!("  {note}"), String::new(), String::new()));
+            }
+        }
+    }
 
     // Weapon enchantment on-hit bonus damage (e.g. Frost Weapons, Flaming Weapons, weapon poisons).
     let enc_durs: Vec<f32> = probed.enchant_damages.iter().filter_map(|e| e.duration_secs).collect();
@@ -1827,7 +2528,10 @@ pub(crate) fn format_probed_ability_html(
         ));
     }
 
-    // Crowd-control statuses.
+    // Crowd-control statuses and dispels.
+    if probed.dispelled {
+        rows.push(("Dispels magical effects".to_owned(), String::new(), String::new()));
+    }
     for status in &probed.statuses {
         let val = status
             .duration_secs
@@ -1998,7 +2702,7 @@ pub(crate) fn format_reverse_synergies_html(
 
 /// Human-readable label for DAO's `damagetypes.gda` row IDs (`1` Physical, `2` Fire, `3` Cold, `4` Electricity,
 /// `5` Nature, `8` Spirit; `6` also maps to Spirit in `iprp_damagetype`).
-fn damage_type_label(damage_type: i32) -> &'static str {
+pub(crate) fn damage_type_label(damage_type: i32) -> &'static str {
     match damage_type {
         1 => "Physical",
         2 => "Fire",

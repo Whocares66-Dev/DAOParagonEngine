@@ -14,6 +14,7 @@
 //!   synergy deltas (such as Shield Expertise's `+5 Defense` while Shield Defense is active).
 
 pub mod breakdown;
+pub(crate) mod dains_fixes;
 mod format;
 mod gda_details;
 pub mod probe;
@@ -62,6 +63,7 @@ pub(crate) mod props {
     /// Matches `effect_modify_property_h`'s `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL` (attributes `1..=6`).
     pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
 
+    pub(crate) const PROP_DAMAGE_TAKEN: i32 = 12;
     pub(crate) const PROP_HEALTH_REGEN: i32 = 14;
     pub(crate) const PROP_DISPLACEMENT: i32 = 16;
     pub(crate) const PROP_MISSILE_DEFLECTION: i32 = 22;
@@ -75,6 +77,7 @@ pub(crate) mod props {
     pub(crate) const PROP_MENTAL_RESISTANCE: i32 = 32;
     pub(crate) const PROP_PHYSICAL_RESISTANCE: i32 = 33;
     pub(crate) const PROP_DAMAGE_BONUS: i32 = 39;
+    pub(crate) const PROP_THREAT_DECREASE_RATE: i32 = 40;
     pub(crate) const PROP_FATIGUE: i32 = 41;
     pub(crate) const PROP_RES_FIRE: i32 = 42;
     pub(crate) const PROP_RES_COLD: i32 = 43;

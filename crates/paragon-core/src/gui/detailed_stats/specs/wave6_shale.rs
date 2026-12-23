@@ -196,10 +196,24 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 0.0
             };
             b.section("Effects (Self)");
-            b.prop(PROP_MISSILE_DEFLECTION, missile);
-            b.prop(DEFENSE, -10.0);
-            b.prop(ARMOR, -5.0);
-            b.prop(MELEE_CRIT_CHANCE, -10.0);
+            b.prop(
+                PROP_MISSILE_DEFLECTION,
+                ctx.probed_mod(PROP_MISSILE_DEFLECTION, missile),
+            );
+            b.prop(DEFENSE, ctx.probed_mod(DEFENSE, -10.0));
+            b.prop(ARMOR, ctx.probed_mod(ARMOR, -5.0));
+            b.prop(MELEE_CRIT_CHANCE, ctx.probed_mod(MELEE_CRIT_CHANCE, -10.0));
+            b.emit_extra_probed_mods(
+                Some(true),
+                &[
+                    PROP_MISSILE_DEFLECTION,
+                    DEFENSE,
+                    ARMOR,
+                    MELEE_CRIT_CHANCE,
+                    RANGED_CRIT_CHANCE,
+                    PROP_RANGED_AIM_SPEED,
+                ],
+            );
             b.section("Effects (Party)");
             b.prop(RANGED_CRIT_CHANCE, r_crit);
             b.prop(PROP_RANGED_AIM_SPEED, aim);

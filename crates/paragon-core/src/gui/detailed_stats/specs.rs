@@ -102,6 +102,16 @@ fn encode_formula_url(formula: &str) -> String {
     out
 }
 
+/// Wraps `styled` HTML in a clickable/hoverable `paragon-formula:` link when rendered on parchment screens.
+pub(crate) fn wrap_formula_link(styled: &str, formula: &str, theme: TooltipTheme) -> String {
+    if matches!(theme, TooltipTheme::Parchment) && !formula.is_empty() {
+        let href = encode_formula_url(formula);
+        format!("<a href='{href}'><u>{styled}</u></a>")
+    } else {
+        styled.to_owned()
+    }
+}
+
 /// Decodes a `paragon-formula:...` link URL hovered inside an `EditText` into DAO `FloatingTooltip` HTML
 /// (`<header>Formula</header>...`). Returns `None` if `url` is not a formula link.
 pub fn format_formula_tooltip_html(url: &str) -> Option<String> {
@@ -215,11 +225,26 @@ impl<'a> EvalContext<'a> {
         self.probed.and_then(|p| p.damages.get(idx)).map(|d| d.amount)
     }
 
-    /// Returns the live probed property modifier amount for `prop` (falling back to `default` when unprobed).
-    pub(crate) fn probed_mod(&self, prop: i32, default: f32) -> f32 {
+    /// Returns the live probed property modifier amount for `prop`, or `None` when not present (or unprobed).
+    pub(crate) fn probed_mod_opt(&self, prop: i32) -> Option<f32> {
         self.probed
             .and_then(|p| p.modifiers.iter().find(|m| m.property == prop))
-            .map_or(default, |m| m.amount)
+            .map(|m| m.amount)
+    }
+
+    /// Returns the live probed modifier for `prop` when probed (returning `None` if the active script did NOT apply
+    /// `prop`, e.g. when a mod removes Haste's Ranged Aim Speed penalty), falling back to `Some(unprobed_default)`
+    /// only when no script probe ran.
+    pub(crate) fn probed_mod_or_unprobed(&self, prop: i32, unprobed_default: f32) -> Option<f32> {
+        match self.probed {
+            Some(p) => p.modifiers.iter().find(|m| m.property == prop).map(|m| m.amount),
+            None => Some(unprobed_default),
+        }
+    }
+
+    /// Returns the live probed property modifier amount for `prop` (falling back to `default` when unprobed).
+    pub(crate) fn probed_mod(&self, prop: i32, default: f32) -> f32 {
+        self.probed_mod_opt(prop).unwrap_or(default)
     }
 
     /// Returns the live probed modifier duration for `prop` (falling back to `default`).
@@ -238,9 +263,26 @@ impl<'a> EvalContext<'a> {
             .unwrap_or(default)
     }
 
+    /// Returns the live probed movement speed `(pct, duration_secs)` when present.
+    pub(crate) fn probed_movement(&self) -> Option<(f32, Option<f32>)> {
+        self.probed.and_then(|p| p.movement_pct)
+    }
+
     /// Returns the live probed movement speed percentage delta (falling back to `default`).
     pub(crate) fn probed_movement_pct(&self, default: f32) -> f32 {
-        self.probed.and_then(|p| p.movement_pct).map_or(default, |(pct, _)| pct)
+        self.probed_movement().map_or(default, |(pct, _)| pct)
+    }
+
+    /// Returns the live probed mana/stamina delta matching `on_self`, if any.
+    pub(crate) fn probed_mana_stamina(&self, on_self: bool) -> Option<f32> {
+        self.probed
+            .and_then(|p| p.mana_stamina.iter().find(|m| m.on_self == on_self))
+            .map(|m| m.amount)
+    }
+
+    /// Returns whether the live probe observed a dispel of a magical effect on the target.
+    pub(crate) fn probed_dispelled(&self) -> bool {
+        self.probed.is_some_and(|p| p.dispelled)
     }
 }
 
@@ -404,6 +446,51 @@ impl<'a> SpecBuilder<'a> {
 
     pub(crate) fn prop_tag(&mut self, prop_id: i32, tag: &str, delta: f32) {
         self.push_prop(false, prop_id, delta, Some(tag), None);
+    }
+
+    /// Emits any additional `probed.modifiers` not in `handled_props` (e.g. a mod adding `PROP_DAMAGE_BONUS` to Shield
+    /// Wall or `PROP_THREAT_DECREASE_RATE` to Rock Mastery / Shadow Striking), skipping Fatigue (shown in the header)
+    /// and extreme regen-blocking sentinels (`<= -500`).
+    pub(crate) fn emit_extra_probed_mods(&mut self, on_self: Option<bool>, handled_props: &[i32]) {
+        let Some(probed) = self.ctx.probed else {
+            return;
+        };
+        for m in &probed.modifiers {
+            if let Some(want_self) = on_self
+                && m.on_self != want_self
+            {
+                continue;
+            }
+            if m.property == super::props::PROP_FATIGUE || handled_props.contains(&m.property) || m.amount <= -500.0 {
+                continue;
+            }
+            self.prop(m.property, m.amount);
+        }
+    }
+
+    /// Emits live-probed target level-difference and rank scaling (`Instant kill`, `Bonus damage` with inferred
+    /// formula / exact sampled breakdown table, and rank multipliers). Returns `true` when probed scaling was emitted.
+    pub(crate) fn emit_target_scaling(&mut self) -> bool {
+        let Some(scaling) = self.ctx.probed.and_then(|p| p.target_scaling) else {
+            return false;
+        };
+        let display = super::probe::describe_target_scaling(&scaling);
+        if display.instant_kill_notes.is_empty() && display.bonus.is_none() {
+            return false;
+        }
+        if !display.instant_kill_notes.is_empty() {
+            self.note("Instant kill");
+            for note in display.instant_kill_notes {
+                self.sub_note(&note);
+            }
+        }
+        if let Some((headline, formula, notes)) = display.bonus {
+            self.good_formula("Bonus damage", headline, &formula);
+            for note in notes {
+                self.sub_note(&note);
+            }
+        }
+        true
     }
 
     /// Inserts a blank vertical spacer line inside the current section (used to visually separate main effects from

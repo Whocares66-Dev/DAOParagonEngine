@@ -27,6 +27,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note("Heavy impact");
             b.sub_note("(Automatic)");
             b.sub_note("(Normal rank)");
+            if let Some((pct, dur)) = b.ctx.probed_movement() {
+                b.signed("Movement speed", pct, true, true);
+                if let Some(secs) = dur {
+                    b.sub_duration(secs);
+                }
+            }
         }
         // Powerful Swings (talent_modal 718): -10/-5 Attack, -10/-5 Defense, +5 Damage Bonus
         718 => {
@@ -160,6 +166,10 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note("Strikes with both weapons");
             b.sub_bad("Critical hit", "Blocked");
             b.sub_bad("Backstab", "Blocked");
+            if super::super::dains_fixes::dual_striking_reduces_anim_speed(b.ctx.tables) {
+                b.bad("Attack animation speed", "Reduced");
+            }
+            b.emit_extra_probed_mods(Some(true), &[]);
         }
         // Riposte (talent_singletarget 9): Hit 1 offhand + Stun 4s (phys resist), Hit 2 main hand (Crit if stunned)
         9 => {
@@ -270,7 +280,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             }
             b.note("Knockdown (Physical resistance check)");
             b.plain(
-                "Daze (Physical resistance check)",
+                "Disorient (Physical resistance check)",
                 format!("{}s", format_num(b.ctx.probed_status_dur("Disorient", 10.0))),
             );
         }
@@ -309,6 +319,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if b.ctx.has_ability(36) {
                 b.good("Knockdown", "Immune");
             }
+            b.emit_extra_probed_mods(Some(true), &[ARMOR, PROP_MISSILE_DEFLECTION, DEFENSE]);
         }
         // Shield Expertise (passive synergy on Shield Defense + Shield Wall Knockdown Immunity)
         36 => {
@@ -461,8 +472,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         }
         // Arrow of Slaying (talent_arrow_slaying 802):
         // - Self: -1 Stamina Regen and -1 Combat Stamina Regen for 10s.
-        // - Target: +5/+20 Attack, 2x maximized critical hit, plus Random(25..50) * ((CasterLevel - TargetLevel) XOR 2)
-        //   bonus damage when CasterLevel >= TargetLevel (10% vs. Boss/Player, 0 vs. Elite Boss).
+        // - Target: +5/+20 Attack, 2x maximized critical hit, plus level-difference bonus (vanilla XOR 2 vs. modded
+        //   squared scaling / lower-level non-boss instant kill, detected live by probing `talent_arrow_slaying.ncs`).
         802 => {
             b.section("Effects (Self)");
             let stam_regen = b.ctx.probed_mod(PROP_STAMINA_REGEN, -1.0);
@@ -483,14 +494,16 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             } else {
                 b.plain("Physical damage", "2x maximized critical hit");
             }
-            b.good_formula(
-                "Bonus damage",
-                "+50-100",
-                "(25 to 50) x ((Level - Target Level) XOR 2)\nSame level: 50 to 100 (x2)\n+1 level: 75 to 150 (x3)\n+2 levels: 0 (x0)\n+3 levels: 25 to 50 (x1)\n+4 levels: 150 to 300 (x6)\nBoss / Player: 10% | Elite Boss: 0",
-            );
-            b.sub_note("(Same level)");
-            b.sub_note("(Boss: 10%)");
-            b.sub_note("(Elite Boss: 0)");
+            if !b.emit_target_scaling() {
+                b.good_formula(
+                    "Bonus damage",
+                    "+50-100",
+                    "(25 to 50) x ((Level - Target Level) XOR 2)\nSame level: 50 to 100 (x2)\n1 level lower: 75 to 150 (x3)\n2 levels lower: 0 (x0)\n3 levels lower: 25 to 50 (x1)\n4 levels lower: 150 to 300 (x6)\nBoss: 10% | Elite Boss: 0",
+                );
+                b.sub_note("(Same level)");
+                b.sub_note("(Boss: 10%)");
+                b.sub_note("(Elite Boss: 0)");
+            }
         }
         // Rapid Shot (talent_modal 3071 + rules_core): faster aim speed, cannot crit
         3071 => {
@@ -647,7 +660,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Evasion (passive_abilities 107 + rules_core 3069): +20% Displacement (GDA) + 20% Stun/Knockdown/Slip dodge
         3069 => {
             b.passive_gda();
-            b.good("Stun / knockdown / slip dodge", "20%");
+            if !super::super::dains_fixes::evasion_no_interrupt(b.ctx.tables) {
+                b.good("Stun / knockdown / slip dodge", "20%");
+            }
         }
 
         // =====================================================================

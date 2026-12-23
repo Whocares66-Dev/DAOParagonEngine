@@ -1339,7 +1339,7 @@ fn detailed_stats_specs_comply_with_style_guide() {
         ("\"(Within ", "use structured `Radius  Xm` row instead of `(Within Xm)`"),
         ("HP\"", "spell out `Health` instead of `HP`"),
         ("HP ", "spell out `Health` instead of `HP`"),
-        ("\"Daze\"", "use `Disorient` instead of `Daze`"),
+        ("\"Daze", "use `Disorient` instead of `Daze`"),
         ("\"(On resist)\"", "use `(If resisted)` or `(On resisted spell)`"),
         ("\"(Normal rank only)\"", "use `(Normal rank)`"),
         ("\"(Normal rank or weaker)\"", "use `(Normal rank)`"),
@@ -1424,4 +1424,424 @@ fn detailed_stats_specs_comply_with_style_guide() {
         "dev/DETAILED_STATS.md style violations:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn modded_probed_specs_and_dains_fixes_dfopts_adapt_dynamically() {
+    use super::dains_fixes::{
+        OPT_CRUSHING_PRISON_BOSSES, OPT_DUAL_STRIKING_ANIM_SPEED, OPT_EVASION_NO_INTERRUPT, OPT_TRUE_DISPLAY_DAMAGE,
+        TABLE_DFOPTS, true_display_damage_enabled,
+    };
+    use super::probe::{CasterSnapshot, DamageHand, ProbedAbility, ProbedDamage, ProbedManaStamina, ProbedModifier};
+    use super::props::{PROP_ATTACK_SPEED, PROP_COMBAT_MANA_REGEN, PROP_DAMAGE_BONUS, PROP_RANGED_AIM_SPEED};
+    use super::specs::{EffectScopeFilter, format_ability_spec_html_scoped};
+
+    let mut tables = make_tables();
+    tables.rows = tables
+        .rows
+        .int(properties::ID, "NameStrID", PROP_RANGED_AIM_SPEED, 9001)
+        .text(properties::ID, "Stat", PROP_RANGED_AIM_SPEED, "Ranged_Aim_Speed")
+        .int(properties::ID, "NameStrID", PROP_DAMAGE_BONUS, 9002)
+        .text(properties::ID, "Stat", PROP_DAMAGE_BONUS, "Damage_Bonus");
+    tables.strings.insert(9001, "Ranged Aim Speed".to_owned());
+    tables.strings.insert(9002, "Damage bonus".to_owned());
+
+    let mut world = World::default();
+    let hero = world.add(ObjectType::Creature, "hero", "", OBJECT_INVALID, Vec3::ZERO);
+    world.store_property(hero, 13, BASE, 30.0); // Spellpower 30
+    let snap = CasterSnapshot::from_world(&world, Some(hero));
+
+    // 1. Haste (10208): probed without Ranged Aim Speed omits it; probed with -0.2 renders green -0.2s.
+    let haste_no_aim = ProbedAbility {
+        movement_pct: Some((30.0, None)),
+        modifiers: vec![
+            ProbedModifier {
+                on_self: true,
+                property: PROP_COMBAT_MANA_REGEN,
+                amount: -3.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                on_self: true,
+                property: PROP_ATTACK_SPEED,
+                amount: -0.25,
+                duration_secs: None,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        10_208,
+        Some(&haste_no_aim),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        !html.contains("Ranged Aim Speed"),
+        "removed aim speed must be omitted: {html}"
+    );
+
+    let mut haste_fast_aim = haste_no_aim;
+    haste_fast_aim.modifiers.push(ProbedModifier {
+        on_self: true,
+        property: PROP_RANGED_AIM_SPEED,
+        amount: -0.2,
+        duration_secs: None,
+    });
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        10_208,
+        Some(&haste_fast_aim),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Ranged Aim Speed") && html.contains("-0.2s") && html.contains("#1E6B24"),
+        "fixed Haste aim speed must render green -0.2s: {html}"
+    );
+
+    // 2. Mana Cleanse (11004): negative probed mana drain flips from green +52 to red -52.
+    let cleanse_drain = ProbedAbility {
+        mana_stamina: vec![ProbedManaStamina {
+            on_self: false,
+            amount: -52.0,
+            label: "Mana",
+        }],
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        11_004,
+        Some(&cleanse_drain),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("-52") && html.contains("#990000"),
+        "draining Mana Cleanse must render red -52: {html}"
+    );
+
+    // 3. Dispel Coating (430050) & Elemental Coating (430051) driven by live on-hit probe.
+    let disp_probed = ProbedAbility {
+        dispelled: true,
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        430_050,
+        Some(&disp_probed),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Dispels magical effects") && html.contains("(On hit)"),
+        "fixed Dispel Coating must show dispel on hit: {html}"
+    );
+
+    let elem_probed = ProbedAbility {
+        damages: vec![
+            ProbedDamage {
+                amount: 2.0,
+                damage_type: 2,
+                hand: DamageHand::Any,
+            },
+            ProbedDamage {
+                amount: 2.0,
+                damage_type: 3,
+                hand: DamageHand::Any,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        430_051,
+        Some(&elem_probed),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Melee fire damage") && html.contains("Melee cold damage") && !html.contains("Dispels"),
+        "fixed Elemental Coating must show probed melee elemental damages: {html}"
+    );
+
+    // 4. Shield Wall (12) extra probed modifier + Mighty Blow (3028) probed movement slow.
+    let sw_probed = ProbedAbility {
+        modifiers: vec![
+            ProbedModifier {
+                on_self: true,
+                property: PROP_ARMOR,
+                amount: 5.0,
+                duration_secs: None,
+            },
+            ProbedModifier {
+                on_self: true,
+                property: PROP_DAMAGE_BONUS,
+                amount: -4.25,
+                duration_secs: None,
+            },
+        ],
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        12,
+        Some(&sw_probed),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Damage bonus") && html.contains("-4.25"),
+        "Shield Wall must surface extra probed Damage bonus: {html}"
+    );
+
+    let mb_probed = ProbedAbility {
+        movement_pct: Some((-50.0, Some(8.0))),
+        ..ProbedAbility::default()
+    };
+    let html = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        3028,
+        Some(&mb_probed),
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Movement speed") && html.contains("-50%") && html.contains("8s"),
+        "Mighty Blow must surface probed Movement speed slow: {html}"
+    );
+
+    // 5. Dain's Fixes `dfopts` hooks (off by default, active when Enabled == 1).
+    assert!(!true_display_damage_enabled(&tables));
+    let cp_vanilla = format_ability_spec_html_scoped(
+        &world,
+        &tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        11_123,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(cp_vanilla.contains("(Non-boss)"));
+
+    let mut df_tables = tables;
+    df_tables.rows = df_tables
+        .rows
+        .int(TABLE_DFOPTS, "Enabled", OPT_CRUSHING_PRISON_BOSSES, 1)
+        .int(TABLE_DFOPTS, "Enabled", OPT_DUAL_STRIKING_ANIM_SPEED, 1)
+        .int(TABLE_DFOPTS, "Enabled", OPT_EVASION_NO_INTERRUPT, 1)
+        .int(TABLE_DFOPTS, "Enabled", OPT_TRUE_DISPLAY_DAMAGE, 1);
+    assert!(true_display_damage_enabled(&df_tables));
+
+    let cp_df = format_ability_spec_html_scoped(
+        &world,
+        &df_tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        11_123,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(!cp_df.contains("(Non-boss)"));
+
+    let ds_df = format_ability_spec_html_scoped(
+        &world,
+        &df_tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        11,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(ds_df.contains("Attack animation speed"));
+
+    let eva_df = format_ability_spec_html_scoped(
+        &world,
+        &df_tables,
+        Some(hero),
+        Some(hero),
+        &snap,
+        3069,
+        None,
+        TooltipTheme::Parchment,
+        EffectScopeFilter::All,
+    )
+    .unwrap();
+    assert!(!eva_df.contains("Stun / knockdown / slip dodge"));
+}
+
+#[test]
+fn generic_target_scaling_infers_arbitrary_curves_and_rank_multipliers() {
+    use super::probe::{LevelDiffOutcome as O, ProbedTargetScaling, RankLevelProfile, describe_target_scaling};
+
+    // 1. Vanilla Arrow of Slaying: (25..50) x (diff XOR 2), Boss 10%, Elite Boss 0.
+    let xor = describe_target_scaling(&ProbedTargetScaling {
+        higher_level_damage: 90.0,
+        normal: RankLevelProfile {
+            diffs: [
+                O::Bonus(50.0, 100.0),
+                O::Bonus(75.0, 150.0),
+                O::None,
+                O::Bonus(25.0, 50.0),
+                O::Bonus(150.0, 300.0),
+            ],
+        },
+        boss: RankLevelProfile {
+            diffs: [
+                O::Bonus(5.0, 10.0),
+                O::Bonus(7.5, 15.0),
+                O::None,
+                O::Bonus(2.5, 5.0),
+                O::Bonus(15.0, 30.0),
+            ],
+        },
+        elite_boss: RankLevelProfile::NONE,
+    });
+    assert!(xor.instant_kill_notes.is_empty());
+    let (headline, formula, notes) = xor.bonus.expect("xor bonus");
+    assert_eq!(headline, "+50-100");
+    assert!(formula.starts_with("(25 to 50) x ((Level - Target Level) XOR 2)"));
+    assert!(notes.contains(&"(Same level)".to_owned()));
+    assert!(notes.contains(&"(Boss: 10%)".to_owned()));
+    assert!(notes.contains(&"(Elite Boss: 0)".to_owned()));
+
+    // 2. Dain's Fixes Arrow of Slaying: lower-level non-boss Instant kill, Boss (2.5..5) x diff^2, Elite Boss 0.
+    let dains = describe_target_scaling(&ProbedTargetScaling {
+        higher_level_damage: 90.0,
+        normal: RankLevelProfile {
+            diffs: [O::None, O::InstantKill, O::InstantKill, O::InstantKill, O::InstantKill],
+        },
+        boss: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(2.5, 5.0),
+                O::Bonus(10.0, 20.0),
+                O::Bonus(22.5, 45.0),
+                O::Bonus(40.0, 80.0),
+            ],
+        },
+        elite_boss: RankLevelProfile::NONE,
+    });
+    assert_eq!(
+        dains.instant_kill_notes,
+        vec!["(Non-boss)", "(Lower level than caster)"]
+    );
+    let (headline, formula, notes) = dains.bonus.expect("dains bonus");
+    assert_eq!(headline, "+22.5-45");
+    assert!(formula.starts_with("(2.5 to 5) x (Level - Target Level)^2"));
+    assert!(formula.ends_with("\nBoss only"));
+    assert_eq!(notes, vec!["(Boss, 3 levels lower)"]);
+
+    // 3. Hypothetical linear mod: (15..30) x diff, Boss 25%, Elite Boss 10%.
+    let linear = describe_target_scaling(&ProbedTargetScaling {
+        higher_level_damage: 50.0,
+        normal: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(15.0, 30.0),
+                O::Bonus(30.0, 60.0),
+                O::Bonus(45.0, 90.0),
+                O::Bonus(60.0, 120.0),
+            ],
+        },
+        boss: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(3.75, 7.5),
+                O::Bonus(7.5, 15.0),
+                O::Bonus(11.25, 22.5),
+                O::Bonus(15.0, 30.0),
+            ],
+        },
+        elite_boss: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(1.5, 3.0),
+                O::Bonus(3.0, 6.0),
+                O::Bonus(4.5, 9.0),
+                O::Bonus(6.0, 12.0),
+            ],
+        },
+    });
+    let (headline, formula, notes) = linear.bonus.expect("linear bonus");
+    assert_eq!(headline, "+45-90");
+    assert!(formula.starts_with("(15 to 30) x (Level - Target Level)\n"));
+    assert!(notes.contains(&"(3 levels lower)".to_owned()));
+    assert!(notes.contains(&"(Boss: 25%)".to_owned()));
+    assert!(notes.contains(&"(Elite Boss: 10%)".to_owned()));
+
+    // 4. Arbitrary custom step table [0, 20, 50, 100, 200] that fits no standard polynomial basis:
+    //    must still emit exact measured per-level values cleanly without guessing a wrong formula.
+    let custom = describe_target_scaling(&ProbedTargetScaling {
+        higher_level_damage: 40.0,
+        normal: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(20.0, 20.0),
+                O::Bonus(50.0, 50.0),
+                O::Bonus(100.0, 100.0),
+                O::Bonus(200.0, 200.0),
+            ],
+        },
+        boss: RankLevelProfile {
+            diffs: [
+                O::None,
+                O::Bonus(10.0, 10.0),
+                O::Bonus(25.0, 25.0),
+                O::Bonus(50.0, 50.0),
+                O::Bonus(100.0, 100.0),
+            ],
+        },
+        elite_boss: RankLevelProfile::NONE,
+    });
+    let (headline, formula, notes) = custom.bonus.expect("custom bonus");
+    assert_eq!(headline, "+100");
+    assert!(formula.contains("1 level lower: 20\n2 levels lower: 50\n3 levels lower: 100\n4 levels lower: 200"));
+    assert!(notes.contains(&"(Boss: 50%)".to_owned()));
+    assert!(notes.contains(&"(Elite Boss: 0)".to_owned()));
 }

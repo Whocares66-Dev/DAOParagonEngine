@@ -2020,3 +2020,308 @@ fn real_install_covers_awakening_golems_and_darkspawn_dlc_specs() {
         "Shriek Terrorize must show Level x 2 (50) Spirit Damage and 8m radius: {ter}"
     );
 }
+
+#[test]
+fn real_install_with_dains_fixes_reflects_modded_scripts_and_gdas() {
+    let Some(game) = common::open::<std::path::PathBuf>() else {
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let dains_dir = home.join("Downloads/Dain's Fixes");
+    if !dains_dir.is_dir() {
+        return;
+    }
+
+    // Load Awakening (`DAO_PRC_EP_1`) so both base DAO and Awakening abilities/coatings (Find Vitals, Beyond the Veil,
+    // Shadow Form, Dispel/Elemental Coating) are present, then overlay Dain's Fixes Core + Fixes + Tweaks + QoL.
+    let index = Arc::new(Index::build_for_campaign(&game, None, None, "DAO_PRC_EP_1").expect("EP1 index"));
+    for sub in ["0. Core", "1. Fixes", "2. Tweaks", "3. Quality of Life"] {
+        let p = dains_dir.join(sub);
+        if p.is_dir() {
+            index.add_override_folder(&format!("dains_{sub}"), &p);
+        }
+    }
+    let (talks, _) = Talks::new(Arc::clone(&index));
+    let data = InstallData::new(&index, Some(&talks));
+
+    let mut world = World::default();
+    paragon_core::world::properties::read_property_tables(&mut world, &data);
+    world.set_detailed_stats(true);
+    let area = world.add(ObjectType::Area, "area", "", OBJECT_INVALID, Vec3::ZERO);
+    let hero = world.add(ObjectType::Creature, "hero", "", area, Vec3::ZERO);
+    world.store_property(hero, 15, PropertyValue::Base, 20.0); // Level 20
+    world.store_property(hero, 4, PropertyValue::Base, 40.0); // Magic 40 (SP 30)
+    world.store_property(hero, 1, PropertyValue::Base, 30.0); // Strength 30
+    world.store_property(hero, 2, PropertyValue::Base, 26.0); // Dexterity 26
+    world.store_property(hero, 27, PropertyValue::Base, 2.0); // Wizard
+
+    // Equip a Staff on the Wizard hero (matching Morrigan / Wynne inspecting coatings in inventory!) so we verify
+    // weapon-coating probing still works when the inspected character is holding a Staff rather than a melee weapon.
+    let staff = world.add(ObjectType::Item, "hero_staff", "", area, Vec3::ZERO);
+    world.insert_part(
+        staff,
+        paragon_core::game::items::ItemData::of(&paragon_core::game::items::ItemTemplate {
+            base_item: 26, // Staff (`bitm_base` Type 5)
+            material: 1,
+            ..paragon_core::game::items::ItemTemplate::default()
+        }),
+    );
+    world
+        .holdings_mut(hero)
+        .unwrap()
+        .equipped
+        .insert(paragon_core::game::items::SLOT_MAIN, staff);
+
+    let mut scripts = DiskScripts {
+        install: &index,
+        cache: HashMap::new(),
+    };
+
+    let render = |world: &mut World, scripts: &mut DiskScripts<'_>, ab: i32| -> String {
+        let sref = paragon_core::tables::abi_base::desc_str_ref(&data, ab) as u32;
+        annotate_tlk_string_themed(
+            world,
+            &data,
+            Some(scripts),
+            Some(hero),
+            sref,
+            talks.string(sref).unwrap_or_default(),
+            TooltipTheme::Parchment,
+        )
+    };
+
+    // 1. Automatic probe-driven script & GDA discovery (zero mod-specific hardcoding):
+    // Haste (10208) & Swift Salve (200042): Dain's Fixes changes Ranged Aim Speed from a penalty (+0.8s / +0.9s)
+    // into a speed bonus (-0.2s / -0.1s).
+    let haste = render(&mut world, &mut scripts, 10_208);
+    assert!(
+        haste.contains("Ranged Aim Speed") && haste.contains("-0.2s") && !haste.contains("+0.8s"),
+        "Dain's Fixes Haste must reflect -0.2s Ranged Aim Speed: {haste}"
+    );
+    let salve = render(&mut world, &mut scripts, 200_042);
+    assert!(
+        salve.contains("Ranged Aim Speed") && salve.contains("-0.1s") && !salve.contains("+0.9s"),
+        "Dain's Fixes Swift Salve must reflect -0.1s Ranged Aim Speed: {salve}"
+    );
+
+    // Curse of Mortality (11101): Dain's `spell_curse_of_mortality.ncs` also blocks combat health regen.
+    let com = render(&mut world, &mut scripts, 11_101);
+    assert!(
+        com.contains("Combat health regen") && com.contains("Blocked"),
+        "Dain's Fixes Curse of Mortality must show Combat health regen Blocked: {com}"
+    );
+
+    // Shield Wall (12): Dain's `talent_shield_wall.ncs` applies its damage penalty (`Damage bonus`), surfaced
+    // automatically via `emit_extra_probed_mods`.
+    let sw = render(&mut world, &mut scripts, 12);
+    assert!(
+        sw.contains("Armor") && sw.contains("Damage bonus") && sw.contains('-'),
+        "Dain's Fixes Shield Wall must surface probed Damage bonus penalty: {sw}"
+    );
+
+    // Mighty Blow (3028): Dain's `talent_mighty_blow.ncs` adds a -50% Movement speed slow (8s).
+    let mb = render(&mut world, &mut scripts, 3028);
+    assert!(
+        mb.contains("Movement speed") && mb.contains("-50%") && mb.contains("8s"),
+        "Dain's Fixes Mighty Blow must surface probed Movement speed slow: {mb}"
+    );
+
+    // Arrow of Slaying (802): Dain's `talent_arrow_slaying.ncs` replaces vanilla's `(diff XOR 2)` formula with
+    // lower-level non-boss Instant kill (`Current Health + 1`) and `(Level - Target Level)^2` Boss bonus damage.
+    let aos = render(&mut world, &mut scripts, 802);
+    assert!(
+        aos.contains("Instant kill")
+            && aos.contains("(Non-boss)")
+            && aos.contains("(Lower level than caster)")
+            && aos.contains("+22.5-45")
+            && aos.contains("(Boss, 3 levels lower)")
+            && aos.contains("(Level - Target Level)^2")
+            && !aos.contains("XOR"),
+        "Dain's Fixes Arrow of Slaying must probe squared Boss scaling + lower-level non-boss Instant kill: {aos}"
+    );
+
+    // Weapon coatings via `EVENT_TYPE_ITEM_ONHIT` (`engineevents.gda` row 65 -> `iohmanager.ncs`):
+    // Soldier's Bane / Concentrated Soldier's Bane & Magebane / Concentrated Magebane drain -5/-10 Stamina / Mana
+    // instead of vanilla's +5/+10 bug — even when inspecting a Mage holding a Staff.
+    let sb = render(&mut world, &mut scripts, 200_240);
+    assert!(
+        sb.contains("Stamina") && sb.contains("-5") && !sb.contains("+5"),
+        "Dain's Fixes Soldier's Bane must probe -5 Stamina drain: {sb}"
+    );
+    let csb = render(&mut world, &mut scripts, 200_246);
+    assert!(
+        csb.contains("Stamina") && csb.contains("-10") && !csb.contains("+10"),
+        "Dain's Fixes Concentrated Soldier's Bane must probe -10 Stamina drain even on a Staff-wielding Mage: {csb}"
+    );
+    let magebane = render(&mut world, &mut scripts, 200_241);
+    assert!(
+        magebane.contains("Mana") && magebane.contains("-5") && !magebane.contains("+5"),
+        "Dain's Fixes Magebane must probe -5 Mana drain: {magebane}"
+    );
+    let cmagebane = render(&mut world, &mut scripts, 200_247);
+    assert!(
+        cmagebane.contains("Mana") && cmagebane.contains("-10") && !cmagebane.contains("+10"),
+        "Dain's Fixes Concentrated Magebane must probe -10 Mana drain even on a Staff-wielding Mage: {cmagebane}"
+    );
+    // Dispel Coating (430050) dispels magical effects on hit; Elemental Coating (430051) deals +2 of all 5 elements.
+    let disp = render(&mut world, &mut scripts, 430_050);
+    assert!(
+        disp.contains("Dispels magical effects") && disp.contains("(On hit)"),
+        "Dain's Fixes Dispel Coating must probe dispel on hit: {disp}"
+    );
+    let elem = render(&mut world, &mut scripts, 430_051);
+    for label in [
+        "Melee fire damage",
+        "Melee cold damage",
+        "Melee electricity damage",
+        "Melee nature damage",
+        "Melee spirit damage",
+    ] {
+        assert!(
+            elem.contains(label) && elem.contains("+2"),
+            "Dain's Fixes Elemental Coating must probe {label} +2: {elem}"
+        );
+    }
+    assert!(
+        !elem.contains("Dispels magical effects"),
+        "Dain's Fixes Elemental Coating must not show vanilla dispel bug: {elem}"
+    );
+
+    // Crow Poison (200238), Bear Shape (17010), Find Vitals (402101), Shadow Form (401310), Berserk (700):
+    let crow = render(&mut world, &mut scripts, 200_238);
+    assert!(
+        crow.contains("Stun") && crow.contains("7s"),
+        "Dain's Fixes Crow Poison must pick up itemprps_crowpoison.gda Stun: {crow}"
+    );
+    let bear = render(&mut world, &mut scripts, 17_010);
+    assert!(
+        bear.contains("Nature resistance") && bear.contains("+50%"),
+        "Dain's Fixes Bear Shape must show +50% Nature resistance: {bear}"
+    );
+    let fv = render(&mut world, &mut scripts, 402_101);
+    assert!(
+        fv.contains("+10%") && fv.contains("+20%"),
+        "Dain's Fixes Find Vitals must pick up passive_abilities_fv.gda (+10% crit, +20% crit dmg): {fv}"
+    );
+    let sf = render(&mut world, &mut scripts, 401_310);
+    assert!(
+        sf.contains("Threat decrease rate") && sf.contains("+2"),
+        "Dain's Fixes Shadow Form must surface Threat decrease rate +2: {sf}"
+    );
+    // Berserk (700), Beyond the Veil (401100), Blood Thirst (310020), Chain Lightning (10211), Winter's Grasp
+    // (13001), Weak Points (400202), Overpower (3073):
+    let berserk = render(&mut world, &mut scripts, 700);
+    assert!(
+        berserk.contains("Damage bonus") && berserk.contains("+8") && !berserk.contains("-17.5"),
+        "Dain's Fixes Berserk (talent_modal_explore.ncs) must probe combat buffs and omit out-of-combat drain: {berserk}"
+    );
+    let btv = render(&mut world, &mut scripts, 401_100);
+    assert!(
+        btv.contains("Displacement")
+            && btv.contains("+50%")
+            && btv.contains("Combat mana regen")
+            && !btv.contains(">Mana regen\t"),
+        "Dain's Fixes Beyond the Veil must omit out-of-combat stamina/mana drain: {btv}"
+    );
+    let bt = render(&mut world, &mut scripts, 310_020);
+    assert!(
+        bt.contains("+25%") && !bt.contains("+17.6%") && !bt.contains("Damage bonus"),
+        "Dain's Fixes Blood Thirst must reflect -0.2 (+25%) Attack speed and omit removed Damage bonus: {bt}"
+    );
+    let cl = render(&mut world, &mut scripts, 10_211);
+    assert!(
+        cl.contains("((100 + Spellpower) x 0.2)")
+            && cl.contains("<u>26</u>")
+            && cl.contains("<u>13</u>")
+            && !cl.contains("Jump counter starts at 0"),
+        "Dain's Fixes Chain Lightning must probe Spellpower scaling and fixed jump progression: {cl}"
+    );
+    let wg = render(&mut world, &mut scripts, 13_001);
+    assert!(
+        wg.contains("Freeze") && wg.contains("8s") && wg.contains("Target can be shattered"),
+        "Dain's Fixes Winter's Grasp must probe 8s shatterable Freeze: {wg}"
+    );
+    let wp = render(&mut world, &mut scripts, 400_202);
+    assert!(
+        wp.contains("+25%") && wp.contains("12s"),
+        "Dain's Fixes Weak Points must probe +25% Damage taken for 12s: {wp}"
+    );
+    let op = render(&mut world, &mut scripts, 3073);
+    assert!(
+        op.contains("Disorient") && !op.contains("Daze"),
+        "Overpower must use canonical Disorient label: {op}"
+    );
+
+    // 2. Non-probeable `dfopts` hooks isolated in `detailed_stats::dains_fixes`:
+    let cp = render(&mut world, &mut scripts, 11_123);
+    assert!(
+        !cp.contains("(Non-boss)"),
+        "Dain's Fixes Crushing Prison boss tweak must drop (Non-boss): {cp}"
+    );
+    let ds = render(&mut world, &mut scripts, 11);
+    assert!(
+        ds.contains("Attack animation speed"),
+        "Dain's Fixes Dual Striking tweak must show animation speed penalty: {ds}"
+    );
+    let eva = render(&mut world, &mut scripts, 3069);
+    assert!(
+        !eva.contains("Stun / knockdown / slip dodge"),
+        "Dain's Fixes Evasion tweak must drop interrupt dodge line: {eva}"
+    );
+
+    // 3. Also verify the exact live-game startup path (`Index::build_with_copies` on Single Player with the
+    //    player's `Documents/BioWare/Dragon Age/packages/core/override/Dain's Fixes` and the shared
+    //    `paragon-index` cache) when the mod is installed there.
+    if let Some(docs) = paragon_assets::profile_folder()
+        && docs.join("packages/core/override/Dain's Fixes").is_dir()
+    {
+        let cache = std::env::temp_dir().join("paragon-index");
+        let sp_index = Arc::new(
+            Index::build_with_copies(&game, Some(&docs), Some(&cache), None).expect("Single Player docs index"),
+        );
+        let (sp_talks, _) = Talks::new(Arc::clone(&sp_index));
+        let sp_data = InstallData::new(&sp_index, Some(&sp_talks));
+        let mut sp_world = World::default();
+        paragon_core::world::properties::read_property_tables(&mut sp_world, &sp_data);
+        sp_world.set_detailed_stats(true);
+        let sp_area = sp_world.add(ObjectType::Area, "area", "", OBJECT_INVALID, Vec3::ZERO);
+        let sp_hero = sp_world.add(ObjectType::Creature, "hero", "", sp_area, Vec3::ZERO);
+        sp_world.store_property(sp_hero, 15, PropertyValue::Base, 14.0);
+        sp_world.store_property(sp_hero, 4, PropertyValue::Base, 40.0);
+        sp_world.store_property(sp_hero, 27, PropertyValue::Base, 2.0); // Wizard
+        let sp_staff = sp_world.add(ObjectType::Item, "hero_staff", "", sp_area, Vec3::ZERO);
+        sp_world.insert_part(
+            sp_staff,
+            paragon_core::game::items::ItemData::of(&paragon_core::game::items::ItemTemplate {
+                base_item: 26,
+                material: 1,
+                ..paragon_core::game::items::ItemTemplate::default()
+            }),
+        );
+        sp_world
+            .holdings_mut(sp_hero)
+            .unwrap()
+            .equipped
+            .insert(paragon_core::game::items::SLOT_MAIN, sp_staff);
+        let mut sp_scripts = DiskScripts {
+            install: &sp_index,
+            cache: HashMap::new(),
+        };
+        let csb_sref = paragon_core::tables::abi_base::desc_str_ref(&sp_data, 200_246) as u32;
+        let sp_csb = annotate_tlk_string_themed(
+            &mut sp_world,
+            &sp_data,
+            Some(&mut sp_scripts),
+            Some(sp_hero),
+            csb_sref,
+            sp_talks.string(csb_sref).unwrap_or_default(),
+            TooltipTheme::Dark,
+        );
+        assert!(
+            sp_csb.contains("Stamina") && sp_csb.contains("-10") && !sp_csb.contains("+10"),
+            "Single Player Documents override Concentrated Soldier's Bane must probe -10 Stamina drain: {sp_csb}"
+        );
+    }
+}

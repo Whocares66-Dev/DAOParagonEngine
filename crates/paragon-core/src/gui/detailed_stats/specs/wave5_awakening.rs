@@ -15,8 +15,8 @@ use super::super::format::format_num;
 use super::super::props::{
     PROP_ATTACK_SPEED, PROP_COMBAT_HEALTH_REGEN, PROP_COMBAT_STAMINA_REGEN, PROP_CRIT_DAMAGE, PROP_DAMAGE_BONUS,
     PROP_DAMAGE_BONUS_COLD, PROP_DAMAGE_BONUS_ELECTRICITY, PROP_DAMAGE_BONUS_FIRE, PROP_DAMAGE_BONUS_NATURE,
-    PROP_DAMAGE_BONUS_SPIRIT, PROP_DISPLACEMENT, PROP_FATIGUE, PROP_HEALTH_REGEN, PROP_SPELL_RESISTANCE,
-    PROP_STAMINA_REGEN,
+    PROP_DAMAGE_BONUS_SPIRIT, PROP_DAMAGE_TAKEN, PROP_DISPLACEMENT, PROP_FATIGUE, PROP_HEALTH_REGEN,
+    PROP_SPELL_RESISTANCE, PROP_STAMINA_REGEN,
 };
 use super::{SpecBuilder, elem_formula};
 
@@ -53,16 +53,26 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_note("(vs. darkspawn)");
             b.sub_duration(6.0);
         }
-        // Blood Thirst (310020): +5 Damage Bonus, +10% Melee/Ranged Crit, +20% Move Speed, +17.6% Attack Speed,
-        // +20% Damage Taken, -10 Health every 2s
+        // Blood Thirst (310020): probe-driven so modded modal scripts (e.g. Dain's Fixes changing Attack Speed to -0.2
+        // and removing Damage Bonus) surface their exact active modifiers.
         310_020 => {
             b.section("Effects (Self)");
-            b.prop(PROP_DAMAGE_BONUS, 5.0);
-            b.prop(MELEE_CRIT_CHANCE, 10.0);
-            b.prop(RANGED_CRIT_CHANCE, 10.0);
-            b.good("Movement speed", "+20%");
-            b.prop(PROP_ATTACK_SPEED, -0.15);
-            b.bad("Damage taken", "+20%");
+            if let Some(dmg) = ctx.probed_mod_or_unprobed(PROP_DAMAGE_BONUS, 5.0) {
+                b.prop(PROP_DAMAGE_BONUS, dmg);
+            }
+            if let Some(mc) = ctx.probed_mod_or_unprobed(MELEE_CRIT_CHANCE, 10.0) {
+                b.prop(MELEE_CRIT_CHANCE, mc);
+            }
+            if let Some(rc) = ctx.probed_mod_or_unprobed(RANGED_CRIT_CHANCE, 10.0) {
+                b.prop(RANGED_CRIT_CHANCE, rc);
+            }
+            let move_pct = ctx.probed_movement().map_or(20.0, |(p, _)| p);
+            b.signed("Movement speed", move_pct, true, true);
+            if let Some(spd) = ctx.probed_mod_or_unprobed(PROP_ATTACK_SPEED, -0.15) {
+                b.prop(PROP_ATTACK_SPEED, spd);
+            }
+            let dmg_taken = ctx.probed_mod(PROP_DAMAGE_TAKEN, 0.2);
+            b.bad("Damage taken", format!("+{}%", format_num(dmg_taken * 100.0)));
             b.bad("Health", "-10 / 2s");
         }
         // Blood Fury (310021): Self -40 Health; Enemies Knockback (Physical resistance check) in 5m
@@ -223,13 +233,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop(PROP_DISPLACEMENT, 100.0);
             b.sub_duration(15.0);
         }
-        // Weak Points (400202, itemprps 401010 power 5): On hit +5% damage taken for 9s
-        // (`rules_core.ncs` 0x1d6f8 does not scale `Float0=0.05` by `nPower` for MODIFY_PROPERTY, only duration 4+5=9s)
+        // Weak Points (400202, itemprps 401010 power 5): vanilla applies +5% damage taken for 9s on hit;
+        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts (e.g. `iohmanager.ncs`) scale by power (+25% for 12s).
         400_202 => {
             b.section("Effects (Target)");
-            b.bad("Damage taken", "+5%");
+            let probed_debuff = ctx.probed.and_then(|p| {
+                p.modifiers
+                    .iter()
+                    .find(|m| !m.on_self && m.property == PROP_DAMAGE_TAKEN)
+            });
+            let dmg_taken = probed_debuff.map_or(0.05, |m| m.amount);
+            let dur = probed_debuff.and_then(|m| m.duration_secs).unwrap_or(9.0);
+            b.bad("Damage taken", format!("+{}%", format_num(dmg_taken * 100.0)));
             b.sub_note("(On hit)");
-            b.sub_duration(9.0);
+            b.sub_duration(dur);
         }
         // Flicker (400203): Teleports and backstabs every enemy in 7.5m radius
         400_203 => {
@@ -245,25 +262,47 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         // Beyond the Veil (401100): +50% Displacement, Knockdown/Stun/Slip Immune, -10 Regen, -10 Combat Regen; synergies w/ Soulbrand & Blessing
         401_100 => {
             b.section("Effects (Self)");
-            b.prop(PROP_DISPLACEMENT, 50.0);
+            b.prop(PROP_DISPLACEMENT, ctx.probed_mod(PROP_DISPLACEMENT, 50.0));
             b.good("Knockdown", "Immune");
             b.good("Stun", "Immune");
             b.good("Slip", "Immune");
-            let mut spell_res = 0.0;
+            let mut default_sr = 0.0;
             if ctx.has_ability(401_101) {
-                spell_res += 20.0;
+                default_sr += 20.0;
             }
             if ctx.has_ability(401_103) {
-                spell_res += 25.0;
+                default_sr += 25.0;
             }
+            let spell_res = ctx.probed_mod(PROP_SPELL_RESISTANCE, default_sr);
             if spell_res > 0.0 {
                 b.prop(PROP_SPELL_RESISTANCE, spell_res);
             }
-            if ctx.has_ability(401_103) {
-                b.prop(PROP_ATTACK_SPEED, -0.2);
+            if let Some((pct, _)) = ctx.probed_movement() {
+                b.signed("Movement speed", pct, true, true);
             }
-            b.prop(PROP_STAMINA_REGEN, -10.0);
-            b.prop(PROP_COMBAT_STAMINA_REGEN, -10.0);
+            if ctx.has_ability(401_103)
+                && let Some(spd) = ctx.probed_mod_or_unprobed(PROP_ATTACK_SPEED, -0.2)
+            {
+                b.prop(PROP_ATTACK_SPEED, spd);
+            } else if let Some(spd) = ctx.probed_mod_opt(PROP_ATTACK_SPEED) {
+                b.prop(PROP_ATTACK_SPEED, spd);
+            }
+            if let Some(regen) = ctx.probed_mod_or_unprobed(PROP_STAMINA_REGEN, -10.0) {
+                b.prop(PROP_STAMINA_REGEN, regen);
+            }
+            if let Some(combat_regen) = ctx.probed_mod_or_unprobed(PROP_COMBAT_STAMINA_REGEN, -10.0) {
+                b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
+            }
+            b.emit_extra_probed_mods(
+                Some(true),
+                &[
+                    PROP_DISPLACEMENT,
+                    PROP_SPELL_RESISTANCE,
+                    PROP_ATTACK_SPEED,
+                    PROP_STAMINA_REGEN,
+                    PROP_COMBAT_STAMINA_REGEN,
+                ],
+            );
             if ctx.has_ability(401_101) {
                 b.good("Weapon attacks", "Spirit damage");
                 b.sub_note("(Ignores armor)");
@@ -525,8 +564,13 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if ctx.has_ability(401_312) {
                 b.good("Backstab damage", "+50%");
             }
-            b.prop(PROP_STAMINA_REGEN, -10.0);
-            b.prop(PROP_COMBAT_STAMINA_REGEN, -10.0);
+            if let Some(regen) = ctx.probed_mod_or_unprobed(PROP_STAMINA_REGEN, -10.0) {
+                b.prop(PROP_STAMINA_REGEN, regen);
+            }
+            if let Some(combat_regen) = ctx.probed_mod_or_unprobed(PROP_COMBAT_STAMINA_REGEN, -10.0) {
+                b.prop(PROP_COMBAT_STAMINA_REGEN, combat_regen);
+            }
+            b.emit_extra_probed_mods(Some(true), &[PROP_STAMINA_REGEN, PROP_COMBAT_STAMINA_REGEN]);
         }
         // Decoy (401311): Enters Stealth, summons Decoy for 10s, transfers threat from up to 20 nearest enemies
         401_311 => {
@@ -794,14 +838,40 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Spirit damage", "30");
             b.aoe_or("Radius", 2.5);
         }
-        // Dispel Coating (430050, itemprps 401012): rules_core.ncs 0x1d1d3 checks 401013 instead, so produces no effect
-        430_050 => {}
-        // Elemental Coating (430051, itemprps 401013): rules_core.ncs 0x1d1d3 matches 401013 in the dispel branch
+        // Dispel Coating (430050, itemprps 401012): no effect in vanilla `rules_core.ncs`; modded/fixed
+        // `EVENT_TYPE_ITEM_ONHIT` scripts (e.g. `iohmanager.ncs`) dispel magical effects on hit.
+        430_050 => {
+            if ctx.probed_dispelled() {
+                b.section("Effects (Enemies)");
+                b.note("Dispels magical effects");
+                b.sub_note("(On hit)");
+                b.duration(60.0);
+            }
+        }
+        // Elemental Coating (430051, itemprps 401013): vanilla `rules_core.ncs` 0x1d1d3 matches 401013 in the dispel
+        // branch; modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts deal elemental damage on hit instead.
         430_051 => {
-            b.section("Effects (Self)");
-            b.note("Dispels magical effects");
-            b.sub_note("(On hit)");
-            b.duration(60.0);
+            let probed_dmgs: Vec<(i32, f32)> = ctx
+                .probed
+                .map_or_default(|p| p.damages.iter().map(|d| (d.damage_type, d.amount)).collect());
+            if ctx.probed.is_some() && !ctx.probed_dispelled() && !probed_dmgs.is_empty() {
+                b.section("Effects (Self)");
+                for (dtype, amount) in probed_dmgs {
+                    let elem = super::super::probe::damage_type_label(dtype).to_ascii_lowercase();
+                    let label = if elem.is_empty() {
+                        "Melee elemental damage".to_owned()
+                    } else {
+                        format!("Melee {elem} damage")
+                    };
+                    b.good(&label, format!("+{}", format_num(amount)));
+                }
+                b.duration(60.0);
+            } else if ctx.probed.is_none() || ctx.probed_dispelled() {
+                b.section("Effects (Enemies)");
+                b.note("Dispels magical effects");
+                b.sub_note("(On hit)");
+                b.duration(60.0);
+            }
         }
         // Dworkin the Mad's Explosives (430120): 120 Fire Damage + 120 Fire DoT (5s) + Knockback (normal rank), 5m
         430_120 => {

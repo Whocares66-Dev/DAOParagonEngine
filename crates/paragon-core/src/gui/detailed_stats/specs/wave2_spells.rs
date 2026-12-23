@@ -112,15 +112,21 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop(PROP_FATIGUE, 5.0);
             b.duration(20.0);
         }
-        // Haste (spell_modal 10208): Self -3 Combat Mana Regen; Party +30% Movement Speed, +33.3% Attack Speed, -5 Attack, +0.8s Aim Speed
+        // Haste (spell_modal 10208): Self Combat Mana Regen; Party Movement Speed, Attack Speed, Attack (and Ranged Aim Speed in vanilla)
         10_208 => {
             b.section("Effects (Self)");
-            b.prop(PROP_COMBAT_MANA_REGEN, -3.0);
+            b.prop(PROP_COMBAT_MANA_REGEN, b.ctx.probed_mod(PROP_COMBAT_MANA_REGEN, -3.0));
             b.section("Effects (Party)");
-            b.good("Movement speed", "+30%");
-            b.prop(PROP_ATTACK_SPEED, -0.25);
-            b.prop(ATTACK, -5.0);
-            b.prop(PROP_RANGED_AIM_SPEED, 0.8);
+            b.signed("Movement speed", b.ctx.probed_movement_pct(30.0), true, true);
+            b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, -0.25));
+            b.prop(ATTACK, b.ctx.probed_mod(ATTACK, -5.0));
+            if let Some(aim) = b.ctx.probed_mod_or_unprobed(PROP_RANGED_AIM_SPEED, 0.8) {
+                b.prop(PROP_RANGED_AIM_SPEED, aim);
+            }
+            b.emit_extra_probed_mods(
+                None,
+                &[PROP_COMBAT_MANA_REGEN, PROP_ATTACK_SPEED, ATTACK, PROP_RANGED_AIM_SPEED],
+            );
         }
         // Glyph of Paralysis (spell_singletarget 11001, trap 301): Paralyze 10s (Physical resist), 2.5m, 60s;
         // Paralysis Explosion (w/ Glyph of Repulsion): Automatic Paralyze 20s (area, hits allies), 7.5m
@@ -312,14 +318,29 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.plain("Petrify (Physical resistance check)", "20s");
             b.note("Target can be shattered");
         }
-        // Winter's Grasp (spell_singletarget 13001): (100 + Spellpower) * 0.36 Cold + Freeze 2.5s (level-based chance; else -20% Move Speed 5s)
+        // Winter's Grasp (spell_singletarget 13001): (100 + Spellpower) * 0.36 Cold + Freeze 2.5s (level-based chance)
+        // in vanilla, or solid shatterable Freeze (Paralyze + Petrify, Physical resistance check, e.g. 8s under Dain's
+        // Fixes) when probed.
         13_001 => {
             let (dmg, formula) = sp_elem_damage(b, 0.36, Some((PROP_DAMAGE_BONUS_COLD, "Cold")));
             b.plain_formula("Cold damage", format_num(dmg), &formula);
-            b.plain_formula("Freeze", "2.5s", "Chance: Max(5%, 100% - Target Level x 5%)");
-            b.bad("Movement speed", "-20%");
-            b.sub_note("(If resisted)");
-            b.sub_duration(5.0);
+            let petrify_dur = b
+                .ctx
+                .probed
+                .and_then(|p| p.statuses.iter().find(|s| s.name == "Petrify"))
+                .and_then(|s| s.duration_secs);
+            if let Some(dur) = petrify_dur {
+                b.plain("Freeze (Physical resistance check)", format!("{}s", format_num(dur)));
+                b.bad("Movement speed", "-20%");
+                b.sub_note("(If resisted)");
+                b.sub_duration(5.0);
+                b.note("Target can be shattered");
+            } else {
+                b.plain_formula("Freeze", "2.5s", "Chance: Max(5%, 100% - Target Level x 5%)");
+                b.bad("Movement speed", "-20%");
+                b.sub_note("(If resisted)");
+                b.sub_duration(5.0);
+            }
         }
         // Frost Weapons (spell_modal 11007): Party Melee +floor(clamp(Spellpower / 7.5, 1, 10)) Cold Damage
         11_007 => {
@@ -411,13 +432,22 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.sub_plain("Radius", format!("{}m", format_num(storm_rad)));
             b.sub_duration(30.0);
         }
-        // Chain Lightning (spell_chainlightning 10211): initial cast omits SetEventInteger(1) so jump 1 arrives with
-        // nJump = 0 (20 dmg again), followed by jumps 2..=4 (10, 6.67, 5) within 10m
+        // Chain Lightning (spell_chainlightning 10211): vanilla deals unscaled `20 / (nJump + 1)` with jump 1 repeating
+        // `nJump = 0` (20, 20, 10, 6.67, 5); modded/fixed scripts (e.g. Dain's Fixes) scale with Spellpower
+        // `((100 + Spellpower) x 0.2) / (nJump + 1)` and increment jump 1 cleanly (initial, /2, /3, /4).
         10_211 => {
             let bonus = b.ctx.prop_total(PROP_DAMAGE_BONUS_ELECTRICITY);
             let mult = 1.0 + bonus / 100.0;
-            let base_formula = |n_jump: usize, note: Option<&str>| -> String {
-                let raw = format!("20 / ({n_jump} + 1)");
+            let sp_scaled_base = (100.0 + sp) * 0.2;
+            let (base_dmg, base_expr, fixed_jumps) = match b.ctx.probed_damage(0) {
+                Some(p) if (p - 20.0).abs() > 0.5 && (p - sp_scaled_base).abs() <= 0.5 => {
+                    (sp_scaled_base, "((100 + Spellpower) x 0.2)".to_owned(), true)
+                }
+                Some(p) if (p - 20.0).abs() > 0.5 => (p, format_num(p), true),
+                _ => (20.0, "20".to_owned(), false),
+            };
+            let jump_formula = |n_jump: usize, note: Option<&str>| -> String {
+                let raw = format!("{base_expr} / ({n_jump} + 1)");
                 let scaled = if bonus.abs() >= 0.005 {
                     format!(
                         "{raw} x {} (Electricity Damage Bonus +{}%)",
@@ -432,31 +462,30 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                     None => scaled,
                 }
             };
-            b.plain_formula(
-                "Electricity damage (initial)",
-                format_num(20.0 * mult),
-                &base_formula(0, None),
-            );
-            b.plain_formula(
-                "Electricity damage (jump 1)",
-                format_num(20.0 * mult),
-                &base_formula(0, Some("Jump counter starts at 0 on first fork")),
-            );
-            b.plain_formula(
-                "Electricity damage (jump 2)",
-                format_num(10.0 * mult),
-                &base_formula(1, None),
-            );
-            b.plain_formula(
-                "Electricity damage (jump 3)",
-                format_num((20.0 / 3.0) * mult),
-                &base_formula(2, None),
-            );
-            b.plain_formula(
-                "Electricity damage (jump 4)",
-                format_num(5.0 * mult),
-                &base_formula(3, None),
-            );
+            let jumps: &[(&str, usize, Option<&str>)] = if fixed_jumps {
+                &[
+                    ("Electricity damage (initial)", 0, None),
+                    ("Electricity damage (jump 1)", 1, None),
+                    ("Electricity damage (jump 2)", 2, None),
+                    ("Electricity damage (jump 3)", 3, None),
+                ]
+            } else {
+                &[
+                    ("Electricity damage (initial)", 0, None),
+                    (
+                        "Electricity damage (jump 1)",
+                        0,
+                        Some("Jump counter starts at 0 on first fork"),
+                    ),
+                    ("Electricity damage (jump 2)", 1, None),
+                    ("Electricity damage (jump 3)", 2, None),
+                    ("Electricity damage (jump 4)", 3, None),
+                ]
+            };
+            for &(label, n_jump, note) in jumps {
+                let val = (base_dmg / (n_jump + 1) as f32) * mult;
+                b.plain_formula(label, format_num(val), &jump_formula(n_jump, note));
+            }
             b.plain("Fork radius", "10m");
         }
 
@@ -697,11 +726,20 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.note(&format!("{cname} (vs. Vulnerability Hex)"));
             b.sub_plain_formula("Mana drain", format_num(combo_mana), "(100 + Spellpower) x 0.3");
         }
-        // Mana Cleanse (spell_aoe_instant 11004): passes +(100 + Spellpower) * 0.4 to EffectModifyManaStamina in 10m
+        // Mana Cleanse (spell_aoe_instant 11004): vanilla restores +(100 + SP) * 0.4; modded/fixed scripts drain -(100 + SP) * 0.4.
         11_004 => {
-            let mana = (100.0 + sp) * 0.4;
+            let default_mana = (100.0 + sp) * 0.4;
+            let mana = b.ctx.probed_mana_stamina(false).unwrap_or(default_mana);
             b.section("Effects (Enemies)");
-            b.good_formula("Mana", format!("+{}", format_num(mana)), "(100 + Spellpower) x 0.4");
+            if mana < 0.0 {
+                b.bad_formula(
+                    "Mana",
+                    format!("-{}", format_num(mana.abs())),
+                    "-(100 + Spellpower) x 0.4",
+                );
+            } else {
+                b.good_formula("Mana", format!("+{}", format_num(mana)), "(100 + Spellpower) x 0.4");
+            }
             b.aoe_or("Radius", 10.0);
         }
         // Spell Might (spell_modal 17001): +(100 + Spellpower) * 0.1 Spellpower, -4 Mana Regen, -4 Combat Mana Regen
@@ -876,7 +914,9 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             );
             b.plain("Paralyze", "9s");
             b.sub_note("(Automatic)");
-            b.sub_note("(Non-boss)");
+            if !super::super::dains_fixes::crushing_prison_disables_bosses(b.ctx.tables) {
+                b.sub_note("(Non-boss)");
+            }
             b.blank_line();
             let shock_name = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
             b.note(&format!("{shock_name} (vs. Force Field)"));

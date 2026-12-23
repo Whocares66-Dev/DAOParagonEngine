@@ -418,13 +418,18 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let has_con = b.ctx.has_ability(3006);
             b.prop(PROP_DAMAGE_BONUS, b.ctx.probed_mod(PROP_DAMAGE_BONUS, 8.0));
             b.prop(PROP_MENTAL_RESISTANCE, b.ctx.probed_mod(PROP_MENTAL_RESISTANCE, 10.0));
-            b.prop(PROP_MANA_REGEN, -17.5);
-            if !has_con {
-                b.prop(PROP_COMBAT_MANA_REGEN, -2.0);
+            if let Some(regen) = b.ctx.probed_mod_or_unprobed(PROP_MANA_REGEN, -17.5) {
+                b.prop(PROP_MANA_REGEN, regen);
+            }
+            if !has_con && let Some(combat_regen) = b.ctx.probed_mod_or_unprobed(PROP_COMBAT_MANA_REGEN, -2.0) {
+                b.prop(PROP_COMBAT_MANA_REGEN, combat_regen);
             }
             if has_res {
-                b.prop(PROP_HEALTH_REGEN, 1.5);
-                b.prop(PROP_COMBAT_HEALTH_REGEN, 1.5);
+                b.prop(PROP_HEALTH_REGEN, b.ctx.probed_mod(PROP_HEALTH_REGEN, 1.5));
+                b.prop(
+                    PROP_COMBAT_HEALTH_REGEN,
+                    b.ctx.probed_mod(PROP_COMBAT_HEALTH_REGEN, 1.5),
+                );
             }
         }
         // Resilience (48): Passive GDA (+5% Nature Resistance) + synergy on Berserk
@@ -800,12 +805,15 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.prop(PROP_MENTAL_RESISTANCE, -10.0);
             b.duration(120.0);
         }
-        // Swift Salve (200042): +20% Movement Speed, -0.2 Attack Speed (+25%), +0.9s Ranged Aim Speed, 60s
+        // Swift Salve (200042): +20% Movement Speed, -0.2 Attack Speed (+25%), +0.9s Ranged Aim Speed (vanilla), 60s
         200_042 => {
-            b.good("Movement speed", "+20%");
-            b.prop(PROP_ATTACK_SPEED, -0.2);
-            b.prop(PROP_RANGED_AIM_SPEED, 0.9);
-            b.duration(60.0);
+            b.signed("Movement speed", b.ctx.probed_movement_pct(20.0), true, true);
+            b.prop(PROP_ATTACK_SPEED, b.ctx.probed_mod(PROP_ATTACK_SPEED, -0.2));
+            if let Some(aim) = b.ctx.probed_mod_or_unprobed(PROP_RANGED_AIM_SPEED, 0.9) {
+                b.prop(PROP_RANGED_AIM_SPEED, aim);
+            }
+            b.emit_extra_probed_mods(Some(true), &[PROP_ATTACK_SPEED, PROP_RANGED_AIM_SPEED]);
+            b.duration(b.ctx.probed_mod_dur(PROP_ATTACK_SPEED, 60.0));
         }
         // Mabari Crunch (200044) & Double-Baked Mabari Crunch (200045)
         200_044 => {
@@ -941,17 +949,21 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             }
             b.plain("Duration", "60s");
         }
-        // Soldier's Bane / Concentrated Soldier's Bane (3011 power 1/2): restores +5/+10 Stamina to non-mages on hit
+        // Soldier's Bane / Concentrated Soldier's Bane (3011 power 1/2): vanilla restores +5/+10 Stamina on hit;
+        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts drain -5/-10 Stamina.
         200_240 | 200_246 => {
-            let gain = if b.ctx.ability == 200_240 { 5 } else { 10 };
-            b.good("Stamina", format!("+{gain}"));
+            let default_delta = if b.ctx.ability == 200_240 { 5.0 } else { 10.0 };
+            let delta = b.ctx.probed_mana_stamina(false).unwrap_or(default_delta);
+            b.signed("Stamina", delta, false, true);
             b.sub_note("(vs. non-mages)");
             b.plain("Duration", "60s");
         }
-        // Magebane / Concentrated Magebane (3012 power 1/2): restores +5/+10 Mana to mages on hit
+        // Magebane / Concentrated Magebane (3012 power 1/2): vanilla restores +5/+10 Mana on hit;
+        // modded/fixed `EVENT_TYPE_ITEM_ONHIT` scripts drain -5/-10 Mana.
         200_241 | 200_247 => {
-            let gain = if b.ctx.ability == 200_241 { 5 } else { 10 };
-            b.good("Mana", format!("+{gain}"));
+            let default_delta = if b.ctx.ability == 200_241 { 5.0 } else { 10.0 };
+            let delta = b.ctx.probed_mana_stamina(false).unwrap_or(default_delta);
+            b.signed("Mana", delta, false, true);
             b.sub_note("(vs. mages)");
             b.plain("Duration", "60s");
         }

@@ -408,6 +408,9 @@ pub(crate) fn property_name(tables: &dyn Data, property: i32) -> String {
     if property == 30 {
         return "Combat stamina regen".to_owned();
     }
+    if property == super::props::PROP_THREAT_DECREASE_RATE {
+        return "Threat decrease rate".to_owned();
+    }
     if property == 51 {
         return "Healing received".to_owned();
     }

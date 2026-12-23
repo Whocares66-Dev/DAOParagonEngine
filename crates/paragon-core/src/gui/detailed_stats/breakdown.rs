@@ -510,7 +510,11 @@ pub(crate) fn weapon_damage_breakdown(
     let known_sum: f32 = contributions.iter().map(StatContribution::combined_amount).sum();
     let residual = total - known_sum;
     if residual.abs() >= 0.05 {
-        let label = if base_item != BASE_ITEM_STAFF && !has_offhand_weapon && slot == SLOT_MAIN {
+        let label = if base_item != BASE_ITEM_STAFF
+            && !has_offhand_weapon
+            && slot == SLOT_MAIN
+            && !super::dains_fixes::true_display_damage_enabled(tables)
+        {
             "Weapon speed"
         } else {
             "Other"

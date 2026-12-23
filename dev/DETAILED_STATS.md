@@ -108,6 +108,15 @@ The following patterns are intentional and permitted when the underlying mechani
 - **Multi-jump labels** (`Electricity damage (initial)`, `Electricity damage (jump 1)` .. `(jump 3)`): allowed on Chain Lightning to distinguish diminishing per-jump values cleanly.
 - **Weapon-hit hand qualifiers** (`Physical damage (main hand)`, `Physical damage (offhand)`, `Physical damage (shield)`): inline parens identify the weapon hand while crit/maximized qualifiers move to indented sub-lines.
 
-## 13. Automated Verification
+## 13. Mod Compatibility & Dain's Fixes Isolation
+
+- **Prefer automatic discovery over mod-specific checks**: Detailed Stats reads live merged GDAs (`abi_base`, `properties`, `passive_abilities`, `item_sets`, `itemprps`, `engineevents`) and probes the loaded `.ncs` scripts directly (including `EVENT_TYPE_ABILITY_CAST_IMPACT`, `EVENT_TYPE_ITEM_ONHIT` weapon coatings/poisons, `HasAbility` synergy flips, and multi-point target level/rank scaling). Specs should prefer `probed_mod` / `probed_mod_or_unprobed` / `probed_damage` / `emit_extra_probed_mods` / `emit_target_scaling` so modded scripts and balance packs work out of the box without hardcoding mod names.
+- **Isolated Dain's Fixes hooks (`dains_fixes.rs`)**: Any compatibility check specific to **Dain's Fixes** (`m2da_dfopts.gda`, M2DA table `453_215_378`) MUST stay isolated inside `crates/paragon-core/src/gui/detailed_stats/dains_fixes.rs` and MUST only be added for tweaks implemented in non-cast engine event hooks (`EVENT_TYPE_COMMAND_PENDING`, `EVENT_TYPE_EQUIP`, `EVENT_TYPE_ATTACK_IMPACT`, `EVENT_TYPE_DAMAGED`) that a single-cast sandbox probe cannot observe directly. Every helper must return `false` / `0` cleanly when `m2da_dfopts` is absent:
+  - `OPT_EVASION_NO_INTERRUPT` (`5`): hides Evasion's animation-interrupting dodge roll.
+  - `OPT_TRUE_DISPLAY_DAMAGE` (`7`): suppresses the vanilla `"Weapon speed"` residual adjustment in character-sheet damage breakdowns when true damage or DPS display is enabled.
+  - `OPT_CRUSHING_PRISON_BOSSES` (`64`): omits `(Non-boss)` on Crushing Prison's paralysis.
+  - `OPT_DUAL_STRIKING_ANIM_SPEED` (`66`): shows Dual Striking's reduced attack animation speed penalty.
+
+## 14. Automated Verification
 
 - `crates/paragon-core/src/gui/detailed_stats/tests.rs` includes a style-compliance audit test (`detailed_stats_specs_comply_with_style_guide`) that evaluates every spec across all 7 waves and fails on section-order violations, forbidden abbreviations (`HP`, `MP`, `Crit`), `(Within Xm)` spatial prose, `Daze` instead of `Disorient`, `(On resist)`, title-cased `Regen`, or non-canonical rank labels (`Normal rank only`, `Normal rank or weaker`, `Normal or lower`, `Bosses immune`).
