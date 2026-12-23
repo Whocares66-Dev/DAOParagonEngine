@@ -157,7 +157,12 @@ pub fn item_view(
         })
     };
     let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
-    let description = template.description.clone().unwrap_or_default();
+    let description = paragon_core::gui::detailed_stats::annotate_item_description(
+        w,
+        &crate::install_data::InstallData::new(install, Some(talks)),
+        id,
+        template.description.clone().unwrap_or_default(),
+    );
     let slots = base.slots;
     let panel = base.panel;
     let size = base.size;

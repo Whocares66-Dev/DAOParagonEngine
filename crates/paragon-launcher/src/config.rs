@@ -466,6 +466,7 @@ pub struct ParagonConfig {
     pub bloom: BloomOption,
     pub bindless: BindlessMode,
     pub controlled_tactics: bool,
+    pub detailed_stats: bool,
     pub show_stats: bool,
 }
 
@@ -490,6 +491,7 @@ impl Default for ParagonConfig {
             bloom: BloomOption::default(),
             bindless: BindlessMode::Auto,
             controlled_tactics: false,
+            detailed_stats: false,
             show_stats: false,
         }
     }
@@ -602,6 +604,11 @@ impl LauncherConfig {
             {
                 config.paragon.controlled_tactics = enabled;
             }
+            if let Some(raw) = doc.get("Gameplay", "DetailedStats")
+                && let Some(enabled) = parse_bool_ini(raw)
+            {
+                config.paragon.detailed_stats = enabled;
+            }
             if let Some(raw) = doc.get("Debug", "ShowStats")
                 && let Some(enabled) = parse_bool_ini(raw)
             {
@@ -706,6 +713,7 @@ impl LauncherConfig {
             bool_str(self.paragon.controlled_tactics),
             true,
         );
+        doc.set("Gameplay", "DetailedStats", bool_str(self.paragon.detailed_stats), true);
         doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
         doc.set("Graphics", "LodDistance", self.paragon.lod_distance.label(), true);
         doc.set("Graphics", "Upscaling", self.paragon.upscaling.label(), true);
@@ -815,6 +823,9 @@ impl LauncherConfig {
                 bool_str(self.paragon.controlled_tactics),
                 true,
             );
+        }
+        if self.paragon.detailed_stats != baseline.detailed_stats {
+            doc.set("Gameplay", "DetailedStats", bool_str(self.paragon.detailed_stats), true);
         }
         if self.paragon.smaa != baseline.smaa {
             doc.set("Graphics", "EnhancedSmaa", bool_str(self.paragon.smaa), true);
@@ -1023,6 +1034,7 @@ CustomFlag = enabled
                 bloom: BloomOption::Highlights,
                 bindless: BindlessMode::Enabled,
                 controlled_tactics: true,
+                detailed_stats: true,
                 show_stats: true,
             },
         };
@@ -1157,6 +1169,7 @@ AntialiasingLevel=4
                 bloom: BloomOption::Natural,
                 bindless: BindlessMode::Disabled,
                 controlled_tactics: true,
+                detailed_stats: false,
                 show_stats: false,
             },
         };

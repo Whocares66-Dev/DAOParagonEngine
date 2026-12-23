@@ -40,6 +40,7 @@ impl InventoryCache {
 
 pub(super) fn hash_item_state(w: &paragon_core::world::World, id: u32, hasher: &mut DefaultHasher) {
     id.hash(hasher);
+    w.detailed_stats().hash(hasher);
     let (Some(o), Some(d)) = (w.get(id), w.item(id)) else {
         0u8.hash(hasher);
         return;

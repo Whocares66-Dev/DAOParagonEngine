@@ -24,6 +24,19 @@ impl ScriptCache {
     pub fn clear(&self) {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
+
+    /// Runs `call` with a [`paragon_core::scripting::events::Scripts`] loader backed by `install` and this cache.
+    pub(crate) fn with_scripts<R>(
+        &self,
+        install: &paragon_assets::Index,
+        call: impl FnOnce(&mut dyn paragon_core::scripting::events::Scripts) -> R,
+    ) -> R {
+        let mut scripts = InstallScripts {
+            install,
+            cache: &self.0,
+        };
+        call(&mut scripts)
+    }
 }
 
 #[cfg(test)]

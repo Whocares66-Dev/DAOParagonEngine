@@ -1,9 +1,10 @@
-//! Native Paragon tab Gameplay options (`Gameplay` → `Controlled character tactics`), live sync into
-//! `paragon_core`'s [`ControlledTactics`] resource, and the `DragonAge.ini`-backed **Interface → Skip intro movies**
-//! toggle descriptor.
+//! Native Paragon tab Gameplay options (`Gameplay` → `Controlled character tactics`, `Detailed stats`), live sync
+//! into `paragon_core`'s [`ControlledTactics`] and [`DetailedStats`] resources, and the `DragonAge.ini`-backed
+//! **Interface → Skip intro movies** toggle descriptor.
 
 use bevy::prelude::*;
 use paragon_core::ai::tactics::controlled::ControlledTactics;
+use paragon_core::gui::detailed_stats::DetailedStats;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use paragon_plugin::paragon_gui::options_movie::Toggle;
 
@@ -11,6 +12,8 @@ use paragon_plugin::paragon_gui::options_movie::Toggle;
 pub const GAMEPLAY_MOD_ID: &str = "paragon_gameplay";
 /// Option key for automatic combat tactics on the controlled character.
 pub const KEY_CONTROLLED_TACTICS: &str = "ControlledCharacterTactics";
+/// Option key for dynamic detailed stat, ability, and item breakdowns in tooltips.
+pub const KEY_DETAILED_STATS: &str = "DetailedStats";
 /// Vanilla client option key (`[Movies] DisableIntroMovies` in `DragonAge.ini`, on by default) exposed on the
 /// Paragon tab under **Interface → Skip intro movies** (above **UI Scale**).
 pub const KEY_DISABLE_INTRO_MOVIES: &str = "Movies.DisableIntroMovies";
@@ -25,7 +28,7 @@ pub(crate) fn intro_movies_toggle() -> Toggle {
     }
 }
 
-/// Registers the native **Gameplay → Controlled character tactics** checkbox on the Paragon options tab.
+/// Registers the native **Gameplay** checkboxes on the Paragon options tab.
 pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     let Some(mut registry) = registry else {
         return;
@@ -35,12 +38,20 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
         title: "Gameplay".to_owned(),
         tab: ModOptionsTab::Paragon,
         column: Some(ModOptionsColumn::Left),
-        entries: vec![ModOptionEntry::toggle(
-            KEY_CONTROLLED_TACTICS,
-            "Controlled character tactics",
-            "Run tactics automatically for the controlled character.",
-            false,
-        )],
+        entries: vec![
+            ModOptionEntry::toggle(
+                KEY_CONTROLLED_TACTICS,
+                "Controlled character tactics",
+                "Run tactics automatically for the controlled character.",
+                false,
+            ),
+            ModOptionEntry::toggle(
+                KEY_DETAILED_STATS,
+                "Detailed stats",
+                "Show in-depth breakdowns of attributes, talents, etc.",
+                false,
+            ),
+        ],
     });
 }
 
@@ -60,6 +71,19 @@ pub(crate) fn sync_controlled_tactics(
     }
 }
 
+/// Synchronizes `Gameplay -> Detailed stats` into [`DetailedStats`] live.
+pub(crate) fn sync_detailed_stats(registry: Option<Res<ModOptionsRegistry>>, detailed: Option<ResMut<DetailedStats>>) {
+    let (Some(registry), Some(mut detailed)) = (registry, detailed) else {
+        return;
+    };
+    let Some(enabled) = registry.get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS) else {
+        return;
+    };
+    if detailed.enabled() != enabled {
+        detailed.set_enabled(enabled);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,25 +94,37 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .init_resource::<ControlledTactics>()
+            .init_resource::<DetailedStats>()
             .add_systems(Startup, register_options)
-            .add_systems(Update, sync_controlled_tactics);
+            .add_systems(Update, (sync_controlled_tactics, sync_detailed_stats));
 
         app.update();
         assert!(!app.world().resource::<ControlledTactics>().enabled());
+        assert!(!app.world().resource::<DetailedStats>().enabled());
         assert_eq!(
             app.world()
                 .resource::<ModOptionsRegistry>()
                 .get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS),
             Some(false)
         );
+        assert_eq!(
+            app.world()
+                .resource::<ModOptionsRegistry>()
+                .get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS),
+            Some(false)
+        );
 
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
             .set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true);
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true);
         app.update();
         assert!(app.world().resource::<ControlledTactics>().enabled());
+        assert!(app.world().resource::<DetailedStats>().enabled());
 
-        // Restore Defaults on Tab::Paragon (group 1) resets the toggle back to false.
+        // Restore Defaults on Tab::Paragon (group 1) resets both toggles back to false.
         let retained = app
             .world_mut()
             .resource_mut::<ModOptionsRegistry>()
@@ -96,6 +132,7 @@ mod tests {
         assert!(retained.is_empty());
         app.update();
         assert!(!app.world().resource::<ControlledTactics>().enabled());
+        assert!(!app.world().resource::<DetailedStats>().enabled());
     }
 
     #[cfg(feature = "gui")]

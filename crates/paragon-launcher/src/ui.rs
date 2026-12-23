@@ -102,7 +102,7 @@ const DISPLAY_AUDIO_ROWS: [(&str, SettingId); 8] = [
 
 const BINDLESS_MODES: [BindlessMode; 3] = [BindlessMode::Disabled, BindlessMode::Auto, BindlessMode::Enabled];
 
-const PARAGON_OPTION_ROWS: [(&str, SettingId); 8] = [
+const PARAGON_OPTION_ROWS: [(&str, SettingId); 9] = [
     ("LOD Distance", SettingId::LodDistance),
     ("Upscaling", SettingId::Upscaling),
     ("SMAA Anti-Aliasing", SettingId::Smaa),
@@ -110,6 +110,7 @@ const PARAGON_OPTION_ROWS: [(&str, SettingId); 8] = [
     ("Bloom", SettingId::Bloom),
     ("Bindless Rendering", SettingId::Bindless),
     ("Controlled Tactics", SettingId::ControlledTactics),
+    ("Detailed Stats", SettingId::DetailedStats),
     ("Show Stats", SettingId::ShowStats),
 ];
 
@@ -502,6 +503,9 @@ impl LauncherState {
             SettingId::ControlledTactics => {
                 self.draft.paragon.controlled_tactics = !self.draft.paragon.controlled_tactics;
             }
+            SettingId::DetailedStats => {
+                self.draft.paragon.detailed_stats = !self.draft.paragon.detailed_stats;
+            }
             SettingId::ShowStats => {
                 self.draft.paragon.show_stats = !self.draft.paragon.show_stats;
             }
@@ -527,6 +531,7 @@ impl LauncherState {
             SettingId::Sound => Some(self.draft.options.sound_enabled),
             SettingId::Smaa => Some(self.draft.paragon.smaa),
             SettingId::ControlledTactics => Some(self.draft.paragon.controlled_tactics),
+            SettingId::DetailedStats => Some(self.draft.paragon.detailed_stats),
             SettingId::ShowStats => Some(self.draft.paragon.show_stats),
             _ => None,
         }
@@ -538,6 +543,7 @@ impl LauncherState {
             SettingId::Sound => self.draft.options.sound_enabled = value,
             SettingId::Smaa => self.draft.paragon.smaa = value,
             SettingId::ControlledTactics => self.draft.paragon.controlled_tactics = value,
+            SettingId::DetailedStats => self.draft.paragon.detailed_stats = value,
             SettingId::ShowStats => self.draft.paragon.show_stats = value,
             _ => {}
         }
@@ -566,6 +572,7 @@ impl LauncherState {
                 .catalog
                 .tr(on_off(self.draft.paragon.controlled_tactics))
                 .to_owned(),
+            SettingId::DetailedStats => self.catalog.tr(on_off(self.draft.paragon.detailed_stats)).to_owned(),
             SettingId::ShowStats => self.catalog.tr(on_off(self.draft.paragon.show_stats)).to_owned(),
         }
     }
@@ -592,6 +599,7 @@ enum SettingId {
     Bloom,
     Bindless,
     ControlledTactics,
+    DetailedStats,
     ShowStats,
 }
 
@@ -2076,15 +2084,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_columns_cover_all_sixteen_settings_uniquely() {
+    fn settings_columns_cover_all_seventeen_settings_uniquely() {
         let all: Vec<SettingId> = DISPLAY_AUDIO_ROWS
             .iter()
             .chain(PARAGON_OPTION_ROWS.iter())
             .map(|&(_, id)| id)
             .collect();
-        assert_eq!(all.len(), 16);
+        assert_eq!(all.len(), 17);
         let unique: HashSet<SettingId> = all.into_iter().collect();
-        assert_eq!(unique.len(), 16);
+        assert_eq!(unique.len(), 17);
     }
 
     #[test]

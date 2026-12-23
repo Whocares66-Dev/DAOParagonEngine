@@ -190,6 +190,9 @@ pub(super) struct Kept {
     invokes: Vec<Invoke>,
     portraits: PortraitTargets,
     front_end_nav: FrontEndGamepadNav,
+    /// Currently displayed Detailed Stats formula hover URL (`paragon-formula:...`) on a parchment menu, so moving
+    /// off the number clears only our tooltip without disturbing native movie tooltips.
+    formula_tooltip: Option<String>,
 }
 
 /// Host-driven gamepad focus state for vanilla PC front-end movies (`startmenu2`, `newgame`, `credits`) that ship
@@ -1144,6 +1147,48 @@ fn drive_movies(
                 }
             }
         }
+        // Detailed Stats formula hover tooltips: when hovering an `<a href='paragon-formula:...'>` number on an
+        // interactive parchment menu (`abilities`, `levelup`, `chargen`, `skills`), display its formula in DAO's
+        // native `tooltips.gfx` FloatingTooltip anchored next to the cursor (never writing `GUI.TooltipText`, which
+        // drives the fixed bottom-right corner tooltip).
+        let hovered_formula = movies.list.iter_mut().enumerate().rev().find_map(|(idx, movie)| {
+            if !keep.open[idx] || !super::movies::is_parchment_ability_movie(&movie.name) {
+                return None;
+            }
+            let url = movie.gui.as_mut()?.hovered_link_url(at.0, at.1)?;
+            url.starts_with(paragon_core::gui::detailed_stats::FORMULA_URL_PREFIX)
+                .then_some(url)
+        });
+        if hovered_formula != keep.formula_tooltip {
+            let stage_pos = movies
+                .list
+                .iter_mut()
+                .enumerate()
+                .find(|(idx, m)| keep.open[*idx] && m.name == "tooltips")
+                .and_then(|(_, m)| m.gui.as_mut())
+                .map_or((f64::from(at.0), f64::from(at.1)), |g| {
+                    g.viewport_to_stage(f64::from(at.0), f64::from(at.1))
+                });
+            let mut t = tree.lock();
+            if let Some(ref url) = hovered_formula
+                && let Some(html) = paragon_core::gui::detailed_stats::format_formula_tooltip_html(url)
+            {
+                t.set_attribute("GUITooltips.HostX", &format!("{}", stage_pos.0.round() as i32));
+                t.set_attribute("GUITooltips.HostY", &format!("{}", stage_pos.1.round() as i32));
+                t.set_attribute("GUITooltips.HostWidth", "16");
+                t.set_attribute("GUITooltips.HostHeight", "16");
+                t.set_attribute("GUITooltips.HostAnchor", "9"); // ANCHOR_BOTTOMRIGHT
+                t.set_attribute("GUITooltips.TooltipAnchor", "6"); // ANCHOR_TOPLEFT
+                t.set_attribute("GUITooltips.TooltipType", "2"); // TOOLTIP_TYPE_MULTILINE_FLOATING
+                t.set_attribute("GUITooltips.MinTooltipWidth", "140");
+                t.set_attribute("GUITooltips.MaxTooltipWidth", "230");
+                t.set_attribute("GUITooltips.TooltipText", &html);
+            } else if keep.formula_tooltip.is_some() {
+                t.set_attribute("GUITooltips.TooltipText", "");
+            }
+            keep.formula_tooltip = hovered_formula;
+        }
+
         // `GUISystem::Update` (0x00523B80) runs in three global phases across all movies:
         // 1) `ScaleformManager::Update` (0x00516760): step & start every open movie;
         // 2) `MessageRegistry::DeliverPosted` (0x004D8380): deliver posted invokes & stops across all loaded movies;

@@ -18,6 +18,13 @@ impl Hook {
 
     pub(super) fn worksheet_value(&self, name: &str, args: &str) -> Option<Reply> {
         let ask = system::gui_fs_command_cell_ask(name, args)?;
+        if ask.table == paragon_core::tables::abi_base::ID && !ask.row_is_index && ask.row > 0 {
+            let _ = self.lend.with(|lent| {
+                if lent.world.detailed_stats() {
+                    lent.world.note_inspected_ability(ask.row);
+                }
+            });
+        }
         let mut text = String::new();
         let cell = self.worksheet_cell(ask, &mut text);
         let value = if ask.typed {

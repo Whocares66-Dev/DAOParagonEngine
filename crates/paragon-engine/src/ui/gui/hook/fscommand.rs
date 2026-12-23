@@ -22,6 +22,33 @@ impl Hook {
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
                     paragon_core::gui::panels::options::annotate(id, text)
+                } else if id != 0 && !text.is_empty() {
+                    let mut out = text;
+                    let _ = self.lend.with(|lent| {
+                        if lent.world.detailed_stats() {
+                            let selected_char = self.tree.lock().selected_char;
+                            let install = self.current_install();
+                            let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
+                            let cache = lent.cache.clone();
+                            let theme = if super::super::movies::is_parchment_ability_movie(&self.movie) {
+                                paragon_core::gui::detailed_stats::TooltipTheme::Parchment
+                            } else {
+                                paragon_core::gui::detailed_stats::TooltipTheme::Dark
+                            };
+                            out = cache.with_scripts(&install, |scripts| {
+                                paragon_core::gui::detailed_stats::annotate_tlk_string_themed(
+                                    &mut lent.world,
+                                    &data,
+                                    Some(scripts),
+                                    selected_char,
+                                    id,
+                                    std::mem::take(&mut out),
+                                    theme,
+                                )
+                            });
+                        }
+                    });
+                    out
                 } else {
                     text
                 };
@@ -270,6 +297,13 @@ impl Hook {
                     });
                     return None;
                 }
+                let value = if matches!(path.as_str(), "GUITooltips.TooltipText" | "GUI.TooltipText")
+                    && (value.contains("tooltip_linebreak") || value.contains("<paragon-total "))
+                {
+                    paragon_core::gui::detailed_stats::deduplicate_breakdown_summary_lines(&value)
+                } else {
+                    value
+                };
                 let message = self.tree.lock().set_attribute(&path, &value);
                 if let Some(message) = message {
                     self.messages.lock().unwrap().push(message);

@@ -12,6 +12,15 @@ use paragon_gui::player::{ExternalValue, Gui, InitValue};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// Returns `true` for interactive light-parchment ability/level-up movies that use the dark-ink parchment Detailed
+/// Stats theme, export `parchment_linebreak`, and support formula hover tooltips on their description text fields.
+pub(super) fn is_parchment_ability_movie(name: &str) -> bool {
+    name.eq_ignore_ascii_case("abilities")
+        || name.eq_ignore_ascii_case("levelup")
+        || name.eq_ignore_ascii_case("chargen")
+        || name.eq_ignore_ascii_case("skills")
+}
+
 /// A movie made plain SWF, or why it could not be.
 type Converted = Result<Arc<[u8]>, String>;
 
@@ -272,6 +281,17 @@ impl MovieCache {
             }
             if stem.eq_ignore_ascii_case("gp_floatylayer")
                 && let Some(patched) = paragon_gui::patch::attach_console_pause_indicator(&swf)
+            {
+                swf = patched;
+            }
+            // Export a parchment-colored horizontal rule for Detailed Stats section dividers on light-parchment screens.
+            if is_parchment_ability_movie(stem)
+                && let Some(patched) = paragon_gui::patch::inject_horizontal_rule_export(
+                    &swf,
+                    "parchment_linebreak",
+                    280,
+                    [0x4A, 0x33, 0x1C],
+                )
             {
                 swf = patched;
             }

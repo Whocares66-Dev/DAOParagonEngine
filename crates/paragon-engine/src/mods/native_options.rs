@@ -406,6 +406,8 @@ pub(crate) fn sync_native_options_and_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "gui")]
+    use crate::mods::gameplay_options::KEY_DETAILED_STATS;
     use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
     use crate::render::enhancements::{self, GraphicsEnhancements};
     #[cfg(feature = "gui")]
@@ -489,6 +491,7 @@ mod tests {
         {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
+            assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false));
@@ -535,6 +538,8 @@ mod tests {
 [Gameplay]
 # Run tactics automatically for the controlled character.
 ControlledCharacterTactics = true
+# Show in-depth breakdowns of attributes, talents, etc.
+DetailedStats = true
 
 [Graphics]
 # Use HDR when the current display supports it.
@@ -569,6 +574,7 @@ ui_scale = Large (115%)
         app2.update();
         let reg2 = app2.world().resource::<ModOptionsRegistry>();
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS), Some(true));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_SMAA), Some(false));
         assert_eq!(
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE),
