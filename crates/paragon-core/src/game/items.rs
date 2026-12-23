@@ -53,10 +53,10 @@ pub(crate) use inventory::NO_ITEM_LIMIT;
 #[cfg(test)]
 pub(crate) use ops::stats_of;
 pub(crate) use ops::{
-    active_set, add_item_to, hand_types, material_type_material, release, remove_before_destroy, stat_of,
+    active_set, add_item_to, for_each_stat, hand_types, material_type_material, release, remove_before_destroy, stat_of,
 };
 pub use ops::{destroy_item, get_inventory_size, give_placeable_items, make_ammo, switch_weapon_set};
-use ops::{for_each_stat, in_slot, resolve_set};
+use ops::{in_slot, resolve_set};
 
 use crate::world::World;
 

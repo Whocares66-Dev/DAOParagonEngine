@@ -159,6 +159,22 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.tree_clip(tree, row)
     }
 
+    fn clip_ability_impact_events(&self, clip: &str) -> Option<Vec<String>> {
+        self.files.clip_ability_impact_events(clip)
+    }
+
+    fn clip_length(&self, clip: &str) -> Option<f32> {
+        self.files.clip_length(clip)
+    }
+
+    fn clip_cast_seconds(&self, clip: &str) -> Option<f32> {
+        self.files.clip_cast_seconds(clip)
+    }
+
+    fn anim_cast_seconds(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        self.files.anim_cast_seconds(appearance, gender, row)
+    }
+
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
         self.files.model_takes_appearance(first, new)
     }

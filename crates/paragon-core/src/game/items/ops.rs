@@ -213,12 +213,7 @@ pub(crate) fn material_type_material(tables: &dyn Data, material_type: i32) -> i
 /// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
 /// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
 /// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
-pub(in crate::game::items) fn for_each_stat(
-    tables: &dyn Data,
-    base_item: i32,
-    material_type: i32,
-    mut f: impl FnMut(i32, f32),
-) {
+pub(crate) fn for_each_stat(tables: &dyn Data, base_item: i32, material_type: i32, mut f: impl FnMut(i32, f32)) {
     let ids = itemstatdefines::ids(tables);
     let ids = ids.as_deref().unwrap_or(&DEFAULT_STAT_IDS);
     let material = material_type_material(tables, material_type);

@@ -11,6 +11,8 @@ table! { cla_data = 3 {
     /// where the read does not answer (the `TEST AL, AL` at 0x00628EE4 past the copy), so it answers none and that
     /// reader's port says what it leaves.
     name_str_ref: Int "NameStrRef" 0x3273F70D, absent by reader;
+    /// The talk table's string of the class or specialization description; 0 where absent.
+    desc_str_ref: Int "DescStrRef" 0x50A903B6, absent 0;
     /// The class's icon; empty where absent: 0x00628E10 reads it into an empty string it makes first (0x00628F33).
     icon: Text "Icon" 0xBCDDB871, absent "";
     /// The base class of a specialisation row (`CCCreature::CanLevelUp` 0x006ACBC0 checks `ok && rowVal != 0 && rowVal

@@ -52,6 +52,8 @@ table! { abi_base = 1 {
     /// The area of effect's radius where it has no persistent row; 0.0 where absent (0x00671980: `local_120` stored 0
     /// first, the `GetFloat` at 0x006719F9).
     aoe_param1: Float "AOE_Param1" 0x5E269FD0, absent 0.0;
+    /// Cone length in meters when `AOE_Type == 2` (`AOE_Param1` holds the cone width/angle in degrees); 0.0 where absent.
+    aoe_param2: Float "AOE_Param2", absent 0.0;
     /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read; explore targeting uses 0;
     /// PartyTactics skips absent cells.
     target_type: Int "TargetType" 0x0F642429, absent by reader;
@@ -95,9 +97,24 @@ table! { abi_base = 1 {
     /// The talk table's string of the ability's name; 0 where absent (`GuiAbilityRecords::Find` 0x0062C730 at
     /// 0x0062CA5B, `Notifications::AddUberAbilityAlert` 0x006291C0).
     name_str_ref: Int "NameStrRef" 0x3273F70D, absent 0;
+    /// The talk table's string of the ability's description; 0 where absent.
+    desc_str_ref: Int "DescStrRef" 0x50A903B6, absent 0;
+    /// The talk table's string of the ability's short tooltip; 0 where absent.
+    tooltip_str_ref: Int "TooltipStrRef" 0xCA603B31, absent 0;
+    /// The sustained upkeep cost of a modal ability; 0.0 where absent.
+    cost_upkeep: Float "CostUpkeep" 0x277E5E68, absent 0.0;
+    /// The cooldown in seconds; 0.0 where absent.
+    cooldown: Float "Cooldown" 0x17F393BA, absent 0.0;
+    /// The fatigue penalty of a modal ability; 0.0 where absent.
+    fatigue: Float "Fatigue" 0x77CFF3E3, absent 0.0;
+    /// The compiled script handling this ability; empty where absent.
+    spell_script: Text "SpellScript" 0x06296D47, absent "";
     /// Whether the ability is shown on the tactics screen; 0 where absent, hidden (`PartyTactics::ListItems`
     /// 0x007AF6C0, `ListAbilities` 0x007AED50, `ListModalAbilities` 0x007AEF50).
     show_in_tactics: Int "ShowInTactics" 0x50A30845, absent 0;
+    /// Base threat multiplier applied on hostile effect impact (`rules_core.ncs` multiplies by `10.0`, or `20.0` for
+    /// Walking Bomb on Hard/Nightmare); 0.0 where absent.
+    threat_impact: Float "threat_impact", absent 0.0;
 } }
 
 /// Row ids in order, stopping if a row has no id, as in `AbilityChains::Build` 0x0062E050.

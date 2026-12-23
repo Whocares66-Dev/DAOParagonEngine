@@ -159,6 +159,27 @@ pub trait Data {
     fn tree_clip(&self, _tree: &str, _row: i32) -> Option<String> {
         None
     }
+    /// The chronological `ANIMATION_EVENT_ABILITY_IMPACT` (event id 7) text payloads from `clip`'s `.evt` file
+    /// (e.g. `["", "Left", ""]` for a 3-hit dual-weapon talent). None where the host has no `.evt` files or the clip
+    /// has no event track.
+    fn clip_ability_impact_events(&self, _clip: &str) -> Option<Vec<String>> {
+        None
+    }
+    /// The full duration in seconds of `clip` (an `.ani` filename from [`Self::tree_clip`]). None where the host has
+    /// no animation clips or the clip cannot be read.
+    fn clip_length(&self, _clip: &str) -> Option<f32> {
+        None
+    }
+    /// The cast-fire time in seconds for `clip`: the earliest `ANIMATION_EVENT_ABILITY_IMPACT` (7), projectile
+    /// load (9), or projectile fire (10) timestamp in `clip`'s `.evt` file, falling back to the `.ani` clip length.
+    fn clip_cast_seconds(&self, _clip: &str) -> Option<f32> {
+        None
+    }
+    /// The cast-fire time in seconds for `row` in `(appearance, gender)`'s animation tree, matching
+    /// [`Self::clip_cast_seconds`] on the resolved clip.
+    fn anim_cast_seconds(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
+        None
+    }
     /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
     /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the
     /// row's tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById`

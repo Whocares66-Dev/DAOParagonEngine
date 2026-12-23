@@ -116,6 +116,11 @@ impl Passive {
     }
 }
 
+/// Active `(property, amount)` modifiers contributed by `ability`'s passive under `style`.
+pub(crate) fn active_passive_amounts(tables: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
+    Passive::read(tables, ability).map_or_default(|p| p.amounts(style).filter(|&(_, v)| v != 0.0).collect())
+}
+
 /// Whether a health passive put on raises the current with it: the property is health, the maximum (health's total,
 /// truncated: `CCCreature::GetMaxHealth` 0x006AB530) moved with the pair, and the current after the add, truncated, is
 /// the maximum from before it (0x0071B873..0x0071B897). So a creature at full health stays full.

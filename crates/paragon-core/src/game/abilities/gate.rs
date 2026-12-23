@@ -75,7 +75,7 @@ const FATIGUE_PER_CENT: f32 = 0.01;
 /// The cost the gate compares with mana or stamina: abi_base's `Cost` × (1 + fatigue's modifier / 100), whole, with no
 /// difficulty term (0x0071D032..0x0071D06D; the scripts' own `Ability_GetAbilityCost` rounds and is the scripts'). The
 /// product at 0x0071D055 and the following sum both round to 24 bits (0x00865D67).
-fn engine_cost(cost: f32, fatigue: f32) -> f32 {
+pub(crate) fn engine_cost(cost: f32, fatigue: f32) -> f32 {
     let factor = fatigue * FATIGUE_PER_CENT + 1.0;
     factor * cost
 }

@@ -5,9 +5,13 @@ use super::table;
 use crate::world::game::Data;
 
 table! { properties = 98 {
+    /// The talk table's string of the property's display name; 0 where absent.
+    name_str_id: Int "NameStrID" 0xB133F6F9, absent 0;
     /// The talk table's string of the property's name in lower case, which a requirement's line shows; 0 where absent,
     /// the line falls back to the property's stat (`GuiFSCommand::GetItemRequirements` 0x00715440 at 0x007156BB).
     name_lower_str_id: Int "NameLowerStrID" 0xAFEA8EFB, absent 0;
+    /// The talk table's string of the property's tooltip description; 0 where absent.
+    desc_str_id: Int "DescStrID" 0x3593B3FD, absent 0;
     /// The property's stat name, a requirement's line where the property has no name; empty where absent (0x007156EE).
     stat: Text "Stat" 0x1F872A59, absent "";
     /// The most a property may be. `CCParty::CCParty` 0x0063A3C0 works out no level cap where the read of the

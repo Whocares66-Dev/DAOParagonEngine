@@ -130,6 +130,65 @@ impl Data for InstallData<'_> {
         }
     }
 
+    fn clip_ability_impact_events(&self, clip: &str) -> Option<Vec<String>> {
+        let stem = clip
+            .strip_suffix(".ani")
+            .or_else(|| clip.strip_suffix(".ANI"))
+            .unwrap_or(clip);
+        let bytes = self.install.read(&format!("{stem}.evt")).ok()?;
+        let events = paragon_assets::clip_events(&bytes).ok()?;
+        let mut marks: Vec<(f64, String)> = events
+            .into_iter()
+            .filter(|e| e.id == paragon_core::game::combat::ability::ANIMATION_EVENT_ABILITY_IMPACT)
+            .map(|e| (e.time, e.text))
+            .collect();
+        marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Some(marks.into_iter().map(|(_, text)| text).collect())
+    }
+
+    fn clip_length(&self, clip: &str) -> Option<f32> {
+        crate::animation_clips::read_clip(self.install, clip)
+            .ok()
+            .map(|c| c.length)
+    }
+
+    fn clip_cast_seconds(&self, clip: &str) -> Option<f32> {
+        let stem = clip
+            .strip_suffix(".ani")
+            .or_else(|| clip.strip_suffix(".ANI"))
+            .unwrap_or(clip);
+        if let Ok(bytes) = self.install.read(&format!("{stem}.evt"))
+            && let Ok(events) = paragon_assets::clip_events(&bytes)
+        {
+            let impact_or_load = events
+                .iter()
+                .filter(|e| e.id == paragon_core::game::combat::ability::ANIMATION_EVENT_ABILITY_IMPACT || e.id == 9)
+                .map(|e| e.time)
+                .min_by(f64::total_cmp)
+                .filter(|&t| t > 0.0);
+            if let Some(t) = impact_or_load {
+                return Some(t as f32);
+            }
+            if let Some(t) = events
+                .iter()
+                .filter(|e| e.id == 10)
+                .map(|e| e.time)
+                .min_by(f64::total_cmp)
+                .filter(|&t| t > 0.0)
+            {
+                return Some(t as f32);
+            }
+        }
+        crate::animation_clips::read_clip(self.install, clip)
+            .ok()
+            .map(|c| c.length)
+    }
+
+    fn anim_cast_seconds(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        let file = self.install.anim_clip_exact(appearance, gender, row)?;
+        self.clip_cast_seconds(&file)
+    }
+
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE`
     /// 0x00674C80: the kind mask of the first row's ModelType, `character::CanTakeAppearance`).
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
@@ -398,6 +457,10 @@ impl Data for InstallTable {
 
     fn tree_clip(&self, tree: &str, row: i32) -> Option<String> {
         InstallData::new(&self.0, None).tree_clip(tree, row)
+    }
+
+    fn clip_ability_impact_events(&self, clip: &str) -> Option<Vec<String>> {
+        InstallData::new(&self.0, None).clip_ability_impact_events(clip)
     }
 }
 

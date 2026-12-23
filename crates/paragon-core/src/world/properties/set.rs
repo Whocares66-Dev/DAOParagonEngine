@@ -263,6 +263,11 @@ impl CreatureProperties {
         self.property(id).map(Property::kind)
     }
 
+    /// The engine-link formula number of `id`, or 0 when absent.
+    pub(crate) fn engine_link(&self, id: i32) -> i32 {
+        self.property(id).map_or(0, |p| p.link)
+    }
+
     /// The routing setters: a total or a base sets the base, a current a depletable's current, a modifier the modifier;
     /// nothing for an id the set holds no property for.
     pub(crate) fn set(&mut self, id: i32, value: PropertyValue, to: f32) {

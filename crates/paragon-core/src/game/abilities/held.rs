@@ -173,9 +173,8 @@ impl Abilities {
         self.of_type_mut(kind).push(ability);
     }
 
-    /// A test's creature given an ability as `AddAbility` files it, in its type's list with its timer, and nothing else
-    /// of the flow (no passive, no tree, no party tracking).
-    #[cfg(test)]
+    /// Files `ability` directly in its type's list with its timer, without running passive/tree/party flows
+    /// (for tests and sandbox probing).
     pub(crate) fn give(&mut self, kind: AbilityType, ability: i32) {
         if !self.of_type(kind).contains(&ability) {
             self.push(kind, ability);

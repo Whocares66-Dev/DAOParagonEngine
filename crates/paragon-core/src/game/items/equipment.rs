@@ -40,7 +40,7 @@ pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 pub(crate) const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 
 /// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
-pub(super) const EQUIPMENT_SLOTS: i32 = 20;
+pub(crate) const EQUIPMENT_SLOTS: i32 = 20;
 
 /// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
 const TYPE_MELEE: i32 = 2;
@@ -48,7 +48,7 @@ pub(crate) const TYPE_SHIELD: i32 = 3;
 const TYPE_STAFF: i32 = 5;
 pub(crate) const TYPE_AMMO: i32 = 7;
 
-fn slot_item(world: &World, creature: u32, slot: i32, set: i32) -> Option<(u32, &ItemData)> {
+pub(crate) fn slot_item(world: &World, creature: u32, slot: i32, set: i32) -> Option<(u32, &ItemData)> {
     let id = in_slot(world, creature, slot, set)?;
     Some((id, world.item(id)?))
 }

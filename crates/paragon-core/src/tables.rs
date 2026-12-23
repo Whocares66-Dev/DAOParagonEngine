@@ -104,6 +104,8 @@ pub mod globals;
 pub mod guitypes;
 pub mod heroicpartystats;
 pub mod heroicstats;
+pub mod injuries;
+pub mod item_sets;
 pub mod item_variations;
 pub mod itemprps;
 pub mod itemstatdefines;
@@ -188,6 +190,8 @@ pub const ALL: &[&[Column]] = &[
     guitypes::COLUMNS,
     heroicpartystats::COLUMNS,
     heroicstats::COLUMNS,
+    injuries::COLUMNS,
+    item_sets::COLUMNS,
     item_variations::COLUMNS,
     itemprps::COLUMNS,
     itemstatdefines::COLUMNS,
