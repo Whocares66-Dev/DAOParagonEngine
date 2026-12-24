@@ -271,6 +271,30 @@ fn inject_builtin_client_options(sections: &mut [Section]) {
     }
 }
 
+/// Translates display strings on projected `optionsmenu` / `gp_optionsmenu` sections using the active locale,
+/// leaving `ModOptionsRegistry` and `paragon.ini` persistence strictly English-keyed and locale-independent.
+fn localize_option_sections(sections: &mut [Section]) {
+    let tr = |s: &str| paragon_core::i18n::tr(s).into_owned();
+    for section in sections {
+        section.title = tr(&section.title);
+        for toggle in &mut section.toggles {
+            toggle.label = tr(&toggle.label);
+            toggle.tooltip = tr(&toggle.tooltip);
+        }
+        for choice in &mut section.choices {
+            choice.label = tr(&choice.label);
+            choice.tooltip = tr(&choice.tooltip);
+            for value in &mut choice.values {
+                *value = tr(value);
+            }
+        }
+        for button in &mut section.buttons {
+            button.label = tr(&button.label);
+            button.tooltip = tr(&button.tooltip);
+        }
+    }
+}
+
 /// Syncs mod options & keybindings into `ModScaleform`'s `optionsmenu` SWF patcher, `ActionKeys`, `InputModes`, and
 /// `SharedTree`.
 pub(crate) fn sync_native_options_and_keys(
@@ -293,6 +317,7 @@ pub(crate) fn sync_native_options_and_keys(
         *last_section_version = Some(version);
         let mut sections = registry.native_option_sections();
         inject_builtin_client_options(&mut sections);
+        localize_option_sections(&mut sections);
         let key_sections = registry.native_key_sections();
         let changed = state
             .patched_signature
@@ -306,6 +331,26 @@ pub(crate) fn sync_native_options_and_keys(
                 "paragon_native_optionsmenu",
                 0,
                 Arc::new(move |movie_name, mut swf| {
+                    if movie_name.eq_ignore_ascii_case("gp_optionsmenu") {
+                        // Console UI already uses large 18pt TV-sized fonts, so hide the PC-only Font Scale slider.
+                        let console_sections: Vec<Section> = patch_sections
+                            .iter()
+                            .map(|s| {
+                                let mut s = s.clone();
+                                s.choices.retain(|c| c.option != crate::ui::ui_scale::KEY_FONT_SCALE);
+                                s
+                            })
+                            .collect();
+                        if let Some(patched) = options_movie::patch_console_options(&swf, &console_sections) {
+                            info!(
+                                "mods: patched gp_optionsmenu.gfx with {} Paragon option section(s)",
+                                console_sections.len()
+                            );
+                            return patched;
+                        }
+                        warn!("mods: could not patch Paragon tab into gp_optionsmenu.gfx");
+                        return swf;
+                    }
                     if !movie_name.eq_ignore_ascii_case("optionsmenu") {
                         return swf;
                     }
@@ -509,7 +554,7 @@ mod tests {
             }
             assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
             assert!(reg.set_bool(DEBUG_MOD_ID, crate::ui::stats_overlay::KEY_ENABLE_CONSOLE, true));
-            assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
+            assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // 115%
         }
         app.update();
 
@@ -565,7 +610,9 @@ EnableConsole = true
 
 [UI]
 # Keep the interface the same visual size regardless of game resolution.
-ui_scale = Large (115%)
+ui_scale = 115%
+# Multiply text size across PC menus, tooltips, journal, and dialogue independently of UI scale.
+font_scale = 1.0x
 "
         );
         assert_eq!(written, expected);
@@ -621,7 +668,7 @@ ui_scale = Large (115%)
         )
         .unwrap();
         std::fs::write(dir.mod_ini(DEBUG_MOD_ID), "[paragon_debug]\nShowStats = true\n").unwrap();
-        std::fs::write(dir.mod_ini(UI_MOD_ID), "[paragon_ui]\nui_scale = Compact (85%)\n").unwrap();
+        std::fs::write(dir.mod_ini(UI_MOD_ID), "[paragon_ui]\nui_scale = 85%\n").unwrap();
 
         let mut app = test_app_with_all_builtins(&dir);
         app.update();
@@ -636,7 +683,7 @@ ui_scale = Large (115%)
             );
             assert_eq!(reg.get_choice(GRAPHICS_MOD_ID, KEY_AO), Some(AoMode::Low.to_choice()));
             assert_eq!(reg.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
-            assert_eq!(reg.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(2));
+            assert_eq!(reg.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(1));
         }
 
         // Changing any built-in option writes all migrated settings into paragon.ini.
@@ -656,7 +703,7 @@ ui_scale = Large (115%)
         assert!(saved.contains("[Debug]\n"));
         assert!(saved.contains("ShowStats = false\n"));
         assert!(saved.contains("[UI]\n"));
-        assert!(saved.contains("ui_scale = Compact (85%)\n"));
+        assert!(saved.contains("ui_scale = 85%\n"));
 
         // Legacy file still says ShowStats = true, but next load must prefer paragon.ini (ShowStats = false).
         let mut app2 = test_app_with_all_builtins(&dir);
@@ -664,7 +711,7 @@ ui_scale = Large (115%)
         let reg2 = app2.world().resource::<ModOptionsRegistry>();
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(false));
-        assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(2));
+        assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(1));
     }
 
     #[test]
@@ -746,7 +793,7 @@ ui_scale = Large (115%)
         let dir = TempSettingsDir::new("preserve-unregistered");
         std::fs::write(
             dir.paragon_ini(),
-            "[Gameplay]\nControlledCharacterTactics = false\n\n[UI]\nui_scale = Compact (85%)\n",
+            "[Gameplay]\nControlledCharacterTactics = false\n\n[UI]\nui_scale = 85%\n",
         )
         .unwrap();
 
@@ -772,7 +819,7 @@ ui_scale = Large (115%)
         let saved = std::fs::read_to_string(dir.paragon_ini()).unwrap();
         assert!(saved.contains("[Gameplay]\n"));
         assert!(saved.contains("ControlledCharacterTactics = true\n"));
-        assert!(saved.contains("[UI]\nui_scale = Compact (85%)\n"));
+        assert!(saved.contains("[UI]\nui_scale = 85%\n"));
     }
 
     #[test]

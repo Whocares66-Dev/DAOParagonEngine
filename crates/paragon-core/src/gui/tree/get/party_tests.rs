@@ -170,6 +170,16 @@ fn the_selected_creature_has_two_names_and_the_quickbar() {
         t.get("GUI.SelectedChar.Stats.QuickSlots.0.ItemIcon").as_deref(),
         Some("ab_fire")
     );
+    assert_eq!(
+        t.get("GUI.SelectedChar.Stats.QuickSlots.0.AbilityTemplate.Icon")
+            .as_deref(),
+        Some("ab_fire")
+    );
+    assert_eq!(
+        t.get("GUI.SelectedChar.Stats.QuickSlots.1.AbilityTemplate.Icon")
+            .as_deref(),
+        None
+    );
     // The slot's ability instance's Status (SetAbilityGuiAttribute 0x00719A40): 1 for a mode on, as the movie's
     // ActiveHighlight reads it (AbilityIcon.as:144-155).
     assert_eq!(

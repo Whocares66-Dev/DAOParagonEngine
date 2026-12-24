@@ -148,6 +148,45 @@ impl UiScale {
     }
 }
 
+/// Independent PC Scaleform font scale multiplier in percent (`85..=150`, default `100` = `1.0x`), layered on top
+/// of [`UiScale`].
+///
+/// Scales all embedded vector fonts (`$BodyFont` / `"Dragon Text"`, `$TitleFont` / `"Nogard"`, and inline movie
+/// `DefineFont2`/`DefineFont3` subsets) on PC movies independently of resolution-independent UI scaling, while
+/// leaving console (`gp_*` / `radialquickbar`) movies at their authored `1.0x` TV font size.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiFontScale(pub u16);
+
+impl UiFontScale {
+    pub const MIN: u16 = 85;
+    pub const DEFAULT: u16 = 100;
+    pub const MAX: u16 = 150;
+
+    /// Returns the font scale percentage clamped to [`Self::MIN`]..=[`Self::MAX`].
+    #[must_use]
+    pub const fn clamped(self) -> u16 {
+        if self.0 < Self::MIN {
+            Self::MIN
+        } else if self.0 > Self::MAX {
+            Self::MAX
+        } else {
+            self.0
+        }
+    }
+
+    /// Floating-point multiplier (`1.0` at [`Self::DEFAULT`], `1.25` at `125`, `1.5` at `150`).
+    #[must_use]
+    pub fn scale_factor(self) -> f64 {
+        f64::from(self.clamped()) / f64::from(Self::DEFAULT)
+    }
+}
+
+impl Default for UiFontScale {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
+}
+
 impl GuiTaken {
     /// Whether the interface took the press of this mouse button that is held, or was released this frame.
     pub fn took_press(&self, button: MouseButton) -> bool {

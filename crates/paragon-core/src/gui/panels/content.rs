@@ -355,11 +355,13 @@ impl ContentManager {
         self.active_tab
     }
 
-    /// Switches between `Installed Content` and `Paragon Mods`, bumping `DirtyStatusCount` when changed.
+    /// Switches between `Installed Content` and `Paragon Mods`, bumping `DirtyStatusCount` (PC `StatusList`) and
+    /// `DirtyOfferCount` (console `gp_prccontentmanager`'s `OfferGroupList`) when changed.
     pub fn select_tab(&mut self, tab: ContentTab) {
         if self.active_tab != tab {
             self.active_tab = tab;
             self.dirty_status_count += 1;
+            self.dirty_offer_count += 1;
         }
     }
 
@@ -420,6 +422,7 @@ impl ContentManager {
             self.paragon_mods = next;
             if self.active_tab == ContentTab::ParagonMods {
                 self.dirty_status_count += 1;
+                self.dirty_offer_count += 1;
             }
         }
     }
@@ -670,10 +673,12 @@ mod tests {
             .parse()
             .unwrap();
 
-        // Switching to Paragon Mods bumps DirtyStatusCount and serves mod rows with disjoint UniqueIds.
-        let dirty_before = cm.dirty_status_count;
+        // Switching to Paragon Mods bumps DirtyStatusCount + DirtyOfferCount and serves mod rows with disjoint UniqueIds.
+        let dirty_status_before = cm.dirty_status_count;
+        let dirty_offer_before = cm.dirty_offer_count;
         cm.select_tab(ContentTab::ParagonMods);
-        assert_eq!(cm.dirty_status_count, dirty_before + 1);
+        assert_eq!(cm.dirty_status_count, dirty_status_before + 1);
+        assert_eq!(cm.dirty_offer_count, dirty_offer_before + 1);
         assert_eq!(cm.get(&["ActiveTab"]).as_deref(), Some("ParagonMods"));
         assert_eq!(cm.count("ContentManager.PRCInstalledContentList"), Some(1));
         assert_eq!(

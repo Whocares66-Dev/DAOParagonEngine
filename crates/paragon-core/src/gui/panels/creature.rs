@@ -143,6 +143,11 @@ impl Tree {
         match rest {
             ["AbilityTemplate", "ID"] => Some(s.ability.to_string()),
             ["AbilityTemplate", "Name"] => Some(s.name.clone()),
+            ["AbilityTemplate", "Icon"] => Some(if s.icon.is_empty() {
+                s.source.as_ref().map_or_default(|i| i.icon.clone())
+            } else {
+                s.icon.clone()
+            }),
             ["AbilityTemplate", "AbilityType"] => column("AbilityType"),
             ["AbilityTemplate", "UseType"] => column("UseType"),
             ["AbilityTemplate", "NameStrRef"] => column("NameStrRef"),

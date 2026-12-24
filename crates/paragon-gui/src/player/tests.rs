@@ -330,3 +330,494 @@ fn character_record_binds_the_page_button() {
     };
     assert!(gui.resolves("CharacterRecord.mcPageFlipButton"));
 }
+
+/// On letterboxed aspect ratios (`m_nLetterboxHeight >= 40`, e.g. 16:10), `conversation.gfx`
+/// `InitBackground` hides `ResponseBackground_mc` during `StartSceneFromGame` while `m_nNumResponses == 0`,
+/// which makes `ButtonContainer_mc._height == 0` under `GFxSprite::GetBounds` (0x0096A660).
+/// `StartSceneFromGame` alone (matching `OpenMovie` 0x00514B10 -> 0x00518D2D) keeps `ButtonContainer_mc`
+/// aligned at the bottom of the stage so responses appear on-screen, whereas an extra post-start
+/// `MovieUtils.UpdateAllLayouts()` would push `m_nResponseListOriginalY` 175 px below the viewport.
+#[test]
+fn conversation_letterbox_keeps_response_list_on_screen_after_start_scene() {
+    use crate::player::Host;
+    use paragon_core::gui::{GameMode, tree::Tree, views::ConversationView};
+    use ruffle_render::backend::null::NullRenderer;
+
+    struct PcHost(std::sync::Arc<std::sync::Mutex<Tree>>);
+    impl Host for PcHost {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetValue" => {
+                    if args == "Scaleform.Platform" {
+                        return Some(ExternalValue::String("PC".to_owned()).into());
+                    }
+                    let t = self.0.lock().unwrap();
+                    Some(t.get(args).map_or(ExternalValue::Null, ExternalValue::String).into())
+                }
+                "GetNumMembers" => {
+                    let count = self.0.lock().unwrap().member_count(args)?;
+                    Some(ExternalValue::Number(count as f64).into())
+                }
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[Value]) -> Value {
+            let Some(Value::String(path)) = args.first() else {
+                return Value::Undefined;
+            };
+            match name {
+                "GetValue" | "GetString" => {
+                    if path == "Scaleform.Platform" {
+                        return Value::String("PC".to_owned());
+                    }
+                    let t = self.0.lock().unwrap();
+                    t.get(path).map_or(Value::Null, Value::String)
+                }
+                "GetNumMembers" => {
+                    let count = self.0.lock().unwrap().member_count(path).unwrap_or(0);
+                    Value::Number(count as f64)
+                }
+                _ => Value::Undefined,
+            }
+        }
+    }
+
+    let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let index = std::sync::Arc::new(
+        paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install"),
+    );
+    let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
+    let raw = index.read("conversation.gfx").expect("read conversation");
+    let (swf, _) = crate::gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert");
+    let own = crate::gfx::stage_size(&swf).unwrap_or((1024, 768));
+
+    let view = (2844u32, 1814u32);
+    let scale_factor = crate::scale::auto_ui_scale(view, 1.15);
+    let tree = std::sync::Arc::new(std::sync::Mutex::new(Tree {
+        front_end: 2,
+        game_mode: GameMode::Dialog,
+        conversation: Some(ConversationView {
+            line: "What do you wish of me?".to_owned(),
+            responses: vec![
+                ("I have a few questions for you.".to_owned(), 0),
+                ("Tell me about the Circle.".to_owned(), 0),
+                ("Never mind.".to_owned(), 0),
+            ],
+            has_voice: true,
+            voice_over: true,
+            picture: String::new(),
+            slideshow: false,
+        }),
+        ..Tree::default()
+    }));
+    tree.lock().unwrap().lists.responses_shown();
+
+    let idx = index;
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = idx.read(&file.replace(".swf", ".gfx")).ok()?;
+        crate::gfx::to_swf(&bytes, &mut |_| None)
+            .ok()
+            .map(|(s, _)| Arc::from(s))
+    });
+    let init = [
+        ("_root.Filename".to_owned(), Init::Str("conversation".to_owned())),
+        ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
+        ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
+    ];
+    let renderer = NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor,
+    });
+    let mut gui = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "conversation.swf",
+        view,
+        files,
+        Some(Box::new(PcHost(tree.clone()))),
+        &init,
+    )
+    .expect("build conversation");
+    gui.resize_with_scale(view, scale_factor);
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+    gui.start_scene_from_game();
+
+    let Value::Number(stage_h) = gui.get_variable("Stage.height") else {
+        panic!("missing Stage.height");
+    };
+    let stage_bottom = f64::from(own.1) + (stage_h - f64::from(own.1)) / 2.0;
+    let Value::Number(post_start_y) = gui.get_variable("_root.ButtonContainer_mc._y") else {
+        panic!("missing ButtonContainer_mc._y");
+    };
+    assert!(
+        (post_start_y - stage_bottom).abs() < 1.0,
+        "ButtonContainer_mc._y ({post_start_y}) should align to stage bottom ({stage_bottom})"
+    );
+
+    for _ in 0..20 {
+        gui.pump_tokens(0.0167, || tree.lock().unwrap(), |t, path| t.walk(path));
+        gui.tick(16.7);
+        gui.process_observer_batches();
+    }
+    let Value::Number(orig_y) = gui.get_variable("Conversation.m_nResponseListOriginalY") else {
+        panic!("missing m_nResponseListOriginalY");
+    };
+    assert!(
+        (orig_y - stage_bottom).abs() < 1.0,
+        "m_nResponseListOriginalY ({orig_y}) should stay at stage bottom ({stage_bottom})"
+    );
+    assert_eq!(gui.get_variable("_root.ButtonContainer_mc._visible"), Value::Bool(true));
+}
+
+/// Real `gp_inventory.gfx` places `ItemCategories_mc` on Frame 2 (where `ItemCategoryButton.OnButtonAction` fires
+/// while `_root.InventoryContents_mc.Scrollable_mc` does not yet exist) and `InventoryContents_mc` on Frame 11.
+/// Without suppressing `_root.GPCatDone`, `GPCatRetry_mc` applies the selected tab's `SetItemListFilter` once
+/// `InventoryContents_mc.Scrollable_mc` is on stage.
+#[test]
+fn gp_inventory_sends_initial_category_filter_after_list_loads() {
+    use paragon_core::gui::tree::Tree;
+    use ruffle_render::backend::null::NullRenderer;
+
+    struct InvHost {
+        tree: std::sync::Arc<std::sync::Mutex<Tree>>,
+        sent: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    impl Host for InvHost {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            match name {
+                "GetValue" => Some(
+                    self.tree
+                        .lock()
+                        .unwrap()
+                        .get(args)
+                        .map_or(Value::Null, Value::String)
+                        .into(),
+                ),
+                "GetNumMembers" => Some(Value::Number(self.tree.lock().unwrap().count(args) as f64).into()),
+                "SetValue" | "SetValueUnicode" => {
+                    self.tree.lock().unwrap().set_value(args);
+                    None
+                }
+                "SendMessage" => {
+                    self.sent.lock().unwrap().push(args.to_owned());
+                    if let Some(rest) = args.strip_prefix("GUIInventory.SetItemListFilter ")
+                        && let Ok(key) = rest.trim().parse::<i32>()
+                    {
+                        self.tree
+                            .lock()
+                            .unwrap()
+                            .handle_message_inventory_set_item_list_filter_message(key);
+                    }
+                    None
+                }
+                "GetTlkString" => Some(Value::String(format!("tlk_{args}")).into()),
+                _ => None,
+            }
+        }
+        fn external(&mut self, name: &str, args: &[Value]) -> Value {
+            let path = match args.first() {
+                Some(Value::String(s)) => s.as_str(),
+                _ => "",
+            };
+            match name {
+                "GetValue" | "GetString" | "DAOGP_Get" => {
+                    self.tree.lock().unwrap().get(path).map_or(Value::Null, Value::String)
+                }
+                "GetNumber" => self
+                    .tree
+                    .lock()
+                    .unwrap()
+                    .get(path)
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .map_or(Value::Null, Value::Number),
+                _ => Value::Undefined,
+            }
+        }
+    }
+
+    let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let profile = paragon_assets::profile_folder();
+    let index = std::sync::Arc::new(
+        paragon_assets::Index::build(std::path::Path::new(&game_dir), profile.as_deref(), None).expect("open install"),
+    );
+    let Ok(raw) = index.read("gp_inventory.gfx") else {
+        return;
+    };
+    let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
+    let (mut swf, _) = crate::gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert gp_inventory");
+    if let Some(patched) = crate::patch::disable_stagger_initial_load(&swf) {
+        swf = patched;
+    }
+    swf = crate::patch::fix_gp_inventory_category_icons(&swf).expect("patch gp_inventory category icons");
+    let own = crate::gfx::stage_size(&swf).unwrap_or((1280, 720));
+
+    let run = |written_category: Option<&str>, suppress_gp_cat_done: bool| -> (Vec<String>, Value) {
+        let mut tree = Tree {
+            front_end: 2,
+            ..Tree::default()
+        };
+        tree.controller.console_movies_available = true;
+        tree.controller.active = true;
+        if let Some(cat) = written_category {
+            tree.written.insert("GUIInventory.Category".into(), cat.into());
+        }
+        let tree = std::sync::Arc::new(std::sync::Mutex::new(tree));
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let idx = index.clone();
+        let files = Box::new(move |url: &str| {
+            let file = url.rsplit('/').next().unwrap_or("");
+            let bytes = idx.read(&file.replace(".swf", ".gfx")).ok()?;
+            crate::gfx::to_swf(&bytes, &mut |_| None)
+                .ok()
+                .map(|(s, _)| Arc::from(s))
+        });
+        let init = [
+            ("_root.Filename".to_owned(), Init::Str("gp_inventory".to_owned())),
+            ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
+            ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
+        ];
+        let renderer = NullRenderer::new(ViewportDimensions {
+            width: 1280,
+            height: 720,
+            scale_factor: 1.0,
+        });
+        let mut gui = Gui::new(
+            Box::new(renderer),
+            &swf,
+            "gp_inventory.swf",
+            (1280, 720),
+            files,
+            Some(Box::new(InvHost {
+                tree: tree.clone(),
+                sent: sent.clone(),
+            })),
+            &init,
+        )
+        .expect("build gp_inventory");
+        for _ in 0..20 {
+            gui.tick(16.7);
+            if gui.is_ready() {
+                break;
+            }
+        }
+        assert!(gui.is_ready());
+        gui.set_variable("ExternalCommands.GPOwns", Value::Undefined);
+        if suppress_gp_cat_done {
+            gui.set_variable("_root.GPCatDone", Value::Bool(true));
+        }
+        gui.start_scene_from_game();
+        let mut early_positions = None;
+        for frame in 0..70 {
+            gui.pump_tokens(0.0167, || tree.lock().unwrap(), |t, path| t.walk(path));
+            gui.tick(33.4);
+            gui.process_observer_batches();
+            if frame == 3 {
+                early_positions = Some((
+                    gui.get_variable("_root.ItemCategories_mc.icon6._x"),
+                    gui.get_variable("_root.ItemCategories_mc.icon7._x"),
+                    gui.get_variable("_root.ItemCategories_mc.icon8._x"),
+                    gui.get_variable("_root.ItemCategories_mc.icon6._visible"),
+                    gui.get_variable("_root.ItemCategories_mc.onEnterFrame"),
+                ));
+            }
+        }
+        let late_positions = (
+            gui.get_variable("_root.ItemCategories_mc.icon7._x"),
+            gui.get_variable("_root.ItemCategories_mc.icon8._x"),
+            gui.get_variable("_root.ItemCategories_mc.icon7._visible"),
+            gui.get_variable("_root.ItemCategories_mc.icon8._visible"),
+        );
+        if let Some((x6, x7, x8, vis6, oef)) = early_positions {
+            assert_eq!(vis6, Value::Bool(false), "icon6 should be hidden");
+            assert_eq!(oef, Value::Undefined, "delayed onEnterFrame timer should be removed");
+            assert_eq!(
+                x7, x6,
+                "icon7 (Quest) should start in icon6's slot immediately, not at frame 30"
+            );
+            assert_eq!(
+                x8,
+                Value::Number(298.0),
+                "icon8 (Trash) should start in icon7's old slot immediately"
+            );
+            assert_eq!(late_positions.0, x6, "icon7 should stay in icon6's slot past frame 60");
+            assert_eq!(
+                late_positions.1,
+                Value::Number(298.0),
+                "icon8 should stay in icon7's old slot past frame 60"
+            );
+            assert_eq!(late_positions.2, Value::Bool(true));
+            assert_eq!(late_positions.3, Value::Bool(true));
+        }
+        let eq_cat = gui.get_variable("ExternalCommands.GPEqCat");
+        let msgs = sent.lock().unwrap().clone();
+        (msgs, eq_cat)
+    };
+
+    // Suppressing `_root.GPCatDone` reproduces the bug: `SetItemListFilter` is never sent.
+    let (bug_msgs, _) = run(None, true);
+    assert!(
+        !bug_msgs.iter().any(|m| m.starts_with("GUIInventory.SetItemListFilter")),
+        "with _root.GPCatDone=true, SetItemListFilter was unexpectedly sent: {bug_msgs:?}"
+    );
+
+    // Without `_root.GPCatDone=true`, first open filters Weapons (1).
+    let (weapons_msgs, weapons_cat) = run(None, false);
+    assert!(
+        weapons_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 1"),
+        "expected SetItemListFilter 1 on first open, got: {weapons_msgs:?}"
+    );
+    assert_eq!(weapons_cat, Value::Number(1.0));
+
+    // Reopen on Accessories (index 2) filters Accessories (3).
+    let (acc_msgs, acc_cat) = run(Some("2"), false);
+    assert!(
+        acc_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 3"),
+        "expected SetItemListFilter 3 on Accessories reopen, got: {acc_msgs:?}"
+    );
+    assert_eq!(acc_cat, Value::Number(3.0));
+
+    // Reopen on Junk (index 6) sends ALL (0) and sets GPEqCat = 9 so AS2 filters junk.
+    let (junk_msgs, junk_cat) = run(Some("6"), false);
+    assert!(
+        junk_msgs.iter().any(|m| m == "GUIInventory.SetItemListFilter 0"),
+        "expected SetItemListFilter 0 on Junk reopen, got: {junk_msgs:?}"
+    );
+    assert_eq!(junk_cat, Value::Number(9.0));
+}
+
+/// Real `gp_abilities.gfx`: `dim_book_ability_icons_via_color_transform` replaces `BookAbilityIcon`'s 75%-alpha
+/// black `Unavailable_mc` overlay with a 25% RGB `ColorTransform` on `AbilityIconImage_mc`, so unlearned icons stay
+/// uniformly dimmed from the very first fade-in frame instead of appearing bright and darkening as the screen appears.
+#[test]
+fn gp_abilities_dims_inactive_icons_via_color_transform() {
+    use ruffle_render::backend::null::NullRenderer;
+
+    let Ok(game_dir) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let profile = paragon_assets::profile_folder();
+    let index = std::sync::Arc::new(
+        paragon_assets::Index::build(std::path::Path::new(&game_dir), profile.as_deref(), None).expect("open install"),
+    );
+    let Ok(raw) = index.read("gp_abilities.gfx") else {
+        return;
+    };
+    let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert gp_abilities");
+    let swf = crate::patch::dim_book_ability_icons_via_color_transform(&swf).expect("patch gp_abilities");
+    let own = crate::gfx::stage_size(&swf).unwrap_or((1280, 720));
+
+    let idx = index;
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = idx.read(&file.replace(".swf", ".gfx")).ok()?;
+        crate::gfx::to_swf(&bytes, &mut |_| None)
+            .ok()
+            .map(|(s, _)| Arc::from(s))
+    });
+    let init = [
+        ("_root.Filename".to_owned(), Init::Str("gp_abilities".to_owned())),
+        ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
+        ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
+    ];
+    let renderer = NullRenderer::new(ViewportDimensions {
+        width: 1280,
+        height: 720,
+        scale_factor: 1.0,
+    });
+    let mut gui = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "gp_abilities.swf",
+        (1280, 720),
+        files,
+        None,
+        &init,
+    )
+    .expect("build gp_abilities");
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+
+    // Attach two real `AbilityIcon` clips (`BookAbilityIcon`) directly on `_root`: one learned, one unlearned.
+    gui.invoke(
+        "_root",
+        "attachMovie",
+        &[
+            Value::String("AbilityIcon".into()),
+            Value::String("ic_have".into()),
+            Value::Number(9001.0),
+        ],
+    );
+    gui.invoke(
+        "_root",
+        "attachMovie",
+        &[
+            Value::String("AbilityIcon".into()),
+            Value::String("ic_locked".into()),
+            Value::Number(9002.0),
+        ],
+    );
+    let have_state = gui.get_variable("SharedLibrary.Ability.DISPLAYSTATE_HAVE");
+    let locked_state = gui.get_variable("SharedLibrary.Ability.DISPLAYSTATE_UNLOCKABLE");
+    gui.set_variable(
+        "_root.ic_have.m_oAbility",
+        Value::Object(std::collections::BTreeMap::from([
+            ("bChargenMode".into(), Value::Bool(false)),
+            ("nDisplayState".into(), have_state),
+        ])),
+    );
+    gui.set_variable(
+        "_root.ic_locked.m_oAbility",
+        Value::Object(std::collections::BTreeMap::from([
+            ("bChargenMode".into(), Value::Bool(false)),
+            ("nDisplayState".into(), locked_state),
+        ])),
+    );
+
+    gui.invoke("_root.ic_have", "UpdateState", &[Value::Bool(true)]);
+    gui.invoke("_root.ic_locked", "UpdateState", &[Value::Bool(true)]);
+
+    assert_eq!(
+        gui.get_variable("_root.ic_have.Unavailable_mc._visible"),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        gui.get_variable("_root.ic_locked.Unavailable_mc._visible"),
+        Value::Bool(false)
+    );
+
+    // Verify ColorTransform on AbilityIconImage_mc directly via `transform.colorTransform.redMultiplier`.
+    let check_ra = |gui: &mut Gui, clip: &str| -> Value {
+        gui.get_variable(&format!(
+            "{clip}.AbilityIconImage_mc.transform.colorTransform.redMultiplier"
+        ))
+    };
+    assert_eq!(check_ra(&mut gui, "_root.ic_have"), Value::Number(1.0));
+    assert_eq!(check_ra(&mut gui, "_root.ic_locked"), Value::Number(0.25));
+
+    // Transitioning locked -> learned restores full brightness (1.0).
+    let have_state = gui.get_variable("SharedLibrary.Ability.DISPLAYSTATE_HAVE");
+    gui.set_variable("_root.ic_locked.m_oAbility.nDisplayState", have_state);
+    gui.invoke("_root.ic_locked", "UpdateState", &[Value::Bool(false)]);
+    assert_eq!(
+        gui.get_variable("_root.ic_locked.Unavailable_mc._visible"),
+        Value::Bool(false)
+    );
+    assert_eq!(check_ra(&mut gui, "_root.ic_locked"), Value::Number(1.0));
+}

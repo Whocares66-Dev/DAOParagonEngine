@@ -64,15 +64,16 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 
     // Find highest character ID already used in destination SWF so remapped dependencies never collide.
     let mut next_id: CharacterId = max_character_id(&parsed.tags).saturating_add(1).max(1);
-    let mut existing_exports: HashSet<String> = HashSet::new();
+    let mut existing_exports: HashMap<String, CharacterId> = HashMap::new();
     for tag in &parsed.tags {
         if let Tag::ExportAssets(assets) = tag {
             for asset in assets {
-                existing_exports.insert(asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase());
+                existing_exports.insert(asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase(), asset.id);
             }
         }
     }
 
+    let mut defined_so_far: HashSet<CharacterId> = HashSet::new();
     let mut new_tags: Vec<Tag<'_>> = Vec::with_capacity(parsed.tags.len() + 64);
     let mut any_inlined = false;
 
@@ -81,6 +82,9 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
             Tag::ImportAssets { url, imports } => (false, url, imports),
             Tag::ImportAssets2 { url, imports } => (true, url, imports),
             other => {
+                if let Some(id) = defined_character_id(&other) {
+                    defined_so_far.insert(id);
+                }
                 new_tags.push(other);
                 continue;
             }
@@ -101,29 +105,49 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 
             // Verify every transitive dependency exists in `lib.emitted` or `lib.defs` before mutating `lib.id_map`
             // or removing the import; unsupported character tags (e.g. `DefineSound`) stay in `remaining_imports`.
+            // Transitive dependencies whose export name is already defined in the destination movie (e.g.
+            // `BtnXboxAction` / `Xbox_ActionButton` when `gp_abilities.gfx` imports `BM_ButtonSet` from
+            // `BattleMenu.swf`) reuse the destination movie's character ID so AVM1 `Object.registerClass`
+            // constructors bind properly instead of leaving an unexported duplicate sprite.
             let mut plans = Vec::with_capacity(imports.len());
             for asset in &imports {
                 let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
                 let plan = lib.exports.get(&key).copied().and_then(|src_root| {
                     let mut order = Vec::new();
                     let mut visiting = HashSet::new();
-                    lib.collect_postorder(src_root, &mut visiting, &mut order);
+                    let mut reused = HashMap::new();
+                    lib.collect_postorder(
+                        src_root,
+                        true,
+                        &existing_exports,
+                        &defined_so_far,
+                        &mut visiting,
+                        &mut reused,
+                        &mut order,
+                    );
                     let complete = order
                         .iter()
                         .all(|id| lib.emitted.contains(id) || lib.defs.contains_key(id));
-                    complete.then_some((src_root, order))
+                    complete.then_some((src_root, order, reused))
                 });
-                if let Some((src_root, _)) = &plan {
+                if let Some((src_root, _, reused)) = &plan {
                     lib.id_map.entry(*src_root).or_insert(asset.id);
+                    for (&src_dep, &dst_existing) in reused {
+                        lib.id_map.entry(src_dep).or_insert(dst_existing);
+                    }
                 }
                 plans.push((key, plan));
             }
 
             for (asset, (key, plan)) in imports.into_iter().zip(plans) {
-                let Some((src_root, order)) = plan else {
+                let Some((src_root, order, reused)) = plan else {
                     remaining_imports.push(asset);
                     continue;
                 };
+                for (src_dep, dst_existing) in reused {
+                    lib.id_map.entry(src_dep).or_insert(dst_existing);
+                    lib.emitted.insert(src_dep);
+                }
                 for src_id in order {
                     if !lib.emitted.insert(src_id) {
                         continue;
@@ -135,6 +159,7 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
                     });
                     if let Some(mut owned) = lib.defs.remove(&src_id) {
                         remap_tag(&mut owned, dst_id, &mut lib.id_map, &mut next_id);
+                        defined_so_far.insert(dst_id);
                         new_tags.push(owned);
                     }
                     // Also copy any companion tags (font zones/names, 9-slice grids, DoInitAction) for this character.
@@ -144,9 +169,23 @@ fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
                             new_tags.push(extra);
                         }
                     }
+                    // Emit `ExportAssets` for newly copied transitive exported dependencies so any inlined
+                    // `DoInitAction` (`Object.registerClass`) binds to `dst_id`.
+                    if src_id != src_root
+                        && let Some(names) = lib.export_names.get(&src_id)
+                    {
+                        for &name in names {
+                            let dep_key = name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
+                            if let std::collections::hash_map::Entry::Vacant(slot) = existing_exports.entry(dep_key) {
+                                slot.insert(dst_id);
+                                exports_to_add.push(ExportedAsset { id: dst_id, name });
+                            }
+                        }
+                    }
                 }
-                if existing_exports.insert(key) {
-                    let mapped_id = lib.id_map.get(&src_root).copied().unwrap_or(asset.id);
+                let mapped_id = lib.id_map.get(&src_root).copied().unwrap_or(asset.id);
+                if let std::collections::hash_map::Entry::Vacant(slot) = existing_exports.entry(key) {
+                    slot.insert(mapped_id);
                     exports_to_add.push(ExportedAsset {
                         id: mapped_id,
                         name: asset.name,
@@ -192,6 +231,7 @@ struct Library<'a> {
     defs: HashMap<CharacterId, Tag<'a>>,
     companions: HashMap<CharacterId, Vec<Tag<'a>>>,
     exports: HashMap<String, CharacterId>,
+    export_names: HashMap<CharacterId, Vec<&'a swf::SwfStr>>,
     id_map: HashMap<CharacterId, CharacterId>,
     emitted: HashSet<CharacterId>,
 }
@@ -201,11 +241,13 @@ impl<'a> Library<'a> {
         let mut defs = HashMap::new();
         let mut companions: HashMap<CharacterId, Vec<Tag<'a>>> = HashMap::new();
         let mut exports = HashMap::new();
+        let mut export_names: HashMap<CharacterId, Vec<&'a swf::SwfStr>> = HashMap::new();
         for tag in tags {
             match &tag {
                 Tag::ExportAssets(assets) => {
                     for a in assets {
                         exports.insert(a.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase(), a.id);
+                        export_names.entry(a.id).or_default().push(a.name);
                     }
                 }
                 Tag::DefineFontAlignZones { id, .. }
@@ -229,20 +271,47 @@ impl<'a> Library<'a> {
             defs,
             companions,
             exports,
+            export_names,
             id_map: HashMap::new(),
             emitted: HashSet::new(),
         }
     }
 
-    fn collect_postorder(&self, id: CharacterId, visited: &mut HashSet<CharacterId>, order: &mut Vec<CharacterId>) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "post-order traversal tracks destination reuse state"
+    )]
+    fn collect_postorder(
+        &self,
+        id: CharacterId,
+        is_root: bool,
+        existing_exports: &HashMap<String, CharacterId>,
+        defined_so_far: &HashSet<CharacterId>,
+        visited: &mut HashSet<CharacterId>,
+        reused: &mut HashMap<CharacterId, CharacterId>,
+        order: &mut Vec<CharacterId>,
+    ) {
         if !visited.insert(id) {
+            return;
+        }
+        if !is_root
+            && let Some(names) = self.export_names.get(&id)
+            && let Some(dst_existing) = names.iter().find_map(|name| {
+                let key = name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
+                existing_exports
+                    .get(&key)
+                    .copied()
+                    .filter(|dst_id| defined_so_far.contains(dst_id))
+            })
+        {
+            reused.insert(id, dst_existing);
             return;
         }
         if let Some(tag) = self.defs.get(&id) {
             let mut deps = Vec::new();
             collect_tag_deps(tag, &mut deps);
             for dep in deps {
-                self.collect_postorder(dep, visited, order);
+                self.collect_postorder(dep, false, existing_exports, defined_so_far, visited, reused, order);
             }
         }
         order.push(id);
@@ -802,5 +871,150 @@ mod tests {
             _ => None,
         });
         assert_eq!(fill_id, Some(u16::MAX), "0xFFFF bitmap sentinel must be preserved");
+    }
+
+    #[test]
+    fn reuses_destination_exported_sprites_and_exports_new_transitive_dependencies() {
+        // Library exports:
+        // - `BtnXboxAction` (id 20): already defined & exported in destination as id 49 -> must be REUSED (not duplicated).
+        // - `UniqueBadge` (id 21): NOT in destination -> must be copied AND exported so `DoInitAction` binds its class.
+        // - `BM_ButtonSet` (id 22): places both id 20 and id 21 -> imported by destination as id 309.
+        let place = |depth, id| {
+            Tag::PlaceObject(Box::new(swf::PlaceObject {
+                version: 2,
+                action: PlaceObjectAction::Place(id),
+                depth,
+                matrix: None,
+                color_transform: None,
+                ratio: None,
+                name: None,
+                clip_depth: None,
+                class_name: None,
+                filters: None,
+                background_color: None,
+                blend_mode: None,
+                clip_actions: None,
+                has_image: false,
+                is_bitmap_cached: None,
+                is_visible: None,
+                amf_data: None,
+            }))
+        };
+        let lib_tags = vec![
+            Tag::DefineSprite(swf::Sprite {
+                id: 20,
+                num_frames: 1,
+                tags: vec![Tag::ShowFrame],
+            }),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 20,
+                name: SwfStr::from_utf8_str("BtnXboxAction"),
+            }]),
+            Tag::DoInitAction {
+                id: 20,
+                action_data: &[0],
+            },
+            Tag::DefineSprite(swf::Sprite {
+                id: 21,
+                num_frames: 1,
+                tags: vec![Tag::ShowFrame],
+            }),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 21,
+                name: SwfStr::from_utf8_str("UniqueBadge"),
+            }]),
+            Tag::DoInitAction {
+                id: 21,
+                action_data: &[0],
+            },
+            Tag::DefineSprite(swf::Sprite {
+                id: 22,
+                num_frames: 1,
+                tags: vec![place(1, 20), place(2, 21), Tag::ShowFrame],
+            }),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 22,
+                name: SwfStr::from_utf8_str("BM_ButtonSet"),
+            }]),
+            Tag::ShowFrame,
+        ];
+        let lib_bytes = build_swf(&lib_tags);
+
+        // Destination already defines and exports `BtnXboxAction` as id 49 before the ImportAssets2 tag.
+        let mod_tags = vec![
+            Tag::DefineSprite(swf::Sprite {
+                id: 49,
+                num_frames: 1,
+                tags: vec![Tag::ShowFrame],
+            }),
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 49,
+                name: SwfStr::from_utf8_str("BtnXboxAction"),
+            }]),
+            Tag::ImportAssets2 {
+                url: SwfStr::from_utf8_str("BattleMenu.swf"),
+                imports: vec![ExportedAsset {
+                    id: 309,
+                    name: SwfStr::from_utf8_str("BM_ButtonSet"),
+                }],
+            },
+            Tag::ShowFrame,
+        ];
+        let mod_bytes = build_swf(&mod_tags);
+
+        let inlined = inline_imported_assets(&mod_bytes, &mut |url| {
+            (url == "BattleMenu.swf").then(|| lib_bytes.clone())
+        });
+        let buf = swf::decompress_swf(inlined.as_slice()).expect("decompress");
+        let parsed = swf::parse_swf(&buf).expect("parse");
+
+        let mut exports: HashMap<String, CharacterId> = HashMap::new();
+        for tag in &parsed.tags {
+            if let Tag::ExportAssets(assets) = tag {
+                for a in assets {
+                    exports.insert(a.name.to_str_lossy(swf::UTF_8).into_owned(), a.id);
+                }
+            }
+        }
+        assert_eq!(exports.get("BtnXboxAction"), Some(&49));
+        assert_eq!(exports.get("BM_ButtonSet"), Some(&309));
+        let badge_id = *exports
+            .get("UniqueBadge")
+            .expect("newly copied exported transitive dependency must receive ExportAssets");
+        assert_ne!(badge_id, 49);
+        assert_ne!(badge_id, 309);
+
+        // `BM_ButtonSet` (309) must place destination's existing `BtnXboxAction` (49) and the exported `UniqueBadge`.
+        let placed_ids: Vec<CharacterId> = parsed
+            .tags
+            .iter()
+            .find_map(|t| match t {
+                Tag::DefineSprite(s) if s.id == 309 => Some(
+                    s.tags
+                        .iter()
+                        .filter_map(|st| match st {
+                            Tag::PlaceObject(po) => match po.action {
+                                PlaceObjectAction::Place(id) => Some(id),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .expect("BM_ButtonSet sprite present");
+        assert_eq!(placed_ids, vec![49, badge_id]);
+
+        // Only one `BtnXboxAction` sprite definition (id 49) should exist—never an unexported duplicate.
+        let sprite_ids: Vec<CharacterId> = parsed
+            .tags
+            .iter()
+            .filter_map(|t| match t {
+                Tag::DefineSprite(s) => Some(s.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sprite_ids, vec![49, badge_id, 309]);
     }
 }

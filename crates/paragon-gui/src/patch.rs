@@ -18,6 +18,7 @@ const TAG_DO_ACTION: u16 = 12;
 const TAG_PLACE_OBJECT2: u16 = 26;
 const TAG_REMOVE_OBJECT2: u16 = 28;
 const TAG_DEFINE_BITS_LOSSLESS2: u16 = 36;
+const TAG_DEFINE_EDIT_TEXT: u16 = 37;
 const TAG_DEFINE_SPRITE: u16 = 39;
 const TAG_FRAME_LABEL: u16 = 43;
 const TAG_EXPORT_ASSETS: u16 = 56;
@@ -93,13 +94,18 @@ pub enum Op {
     Not = 0x12,
     Pop = 0x17,
     GetVariable = 0x1C,
+    Delete = 0x3A,
     CallFunction = 0x3D,
     Return = 0x3E,
+    NewObject = 0x40,
     InitArray = 0x42,
+    InitObject = 0x43,
+    Add2 = 0x47,
     Equals2 = 0x49,
     GetMember = 0x4E,
     SetMember = 0x4F,
     CallMethod = 0x52,
+    Greater = 0x67,
 }
 
 /// One ActionScript statement of the form `function(argument);`.
@@ -326,6 +332,284 @@ pub fn disable_stagger_initial_load(movie: &[u8]) -> Option<Vec<u8>> {
         push(&[Value::text("addProperty")]),
         do_op(Op::CallMethod),
         do_op(Op::Pop),
+    ]);
+    append_do_action(movie, &code)
+}
+
+/// Shifts `icon7` (Plot) and `icon8` (Junk) directly into their final slots inside `gp_inventory.gfx`'s
+/// `ItemCategories_mc` timeline when Ferelden on the Couch hides `icon6` and uses a delayed `m_nGPFrames == 30`
+/// `onEnterFrame` timer to snap them left after the menu finishes opening.
+///
+/// Rewrites every `PlaceObject2` translation for `icon7` and `icon8` inside `ItemCategories_mc` in place so they pop
+/// in directly at their final slots from Frame 1, and deletes the redundant `onEnterFrame` timer right after
+/// `ItemCategories_mc_init` runs. A no-op on untouched vanilla movies (no `m_nGPJunkX`).
+pub fn fix_gp_inventory_category_icons(movie: &[u8]) -> Option<Vec<u8>> {
+    if !movie.windows(b"m_nGPJunkX".len()).any(|w| w == b"m_nGPJunkX") {
+        return None;
+    }
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader)?;
+    let mut sprite_id = None;
+    let mut sprites: Vec<(u16, usize, usize)> = Vec::new();
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        at = tag.body + tag.length;
+        match tag.code {
+            TAG_DEFINE_SPRITE if tag.length >= 4 => {
+                sprites.push((reader.u16(tag.body), tag.body + 4, tag.body + tag.length));
+            }
+            TAG_PLACE_OBJECT2 if sprite_id.is_none() && tag.length >= 3 => {
+                let placed = read_placed(&mut reader, tag);
+                if reader.good && placed.name == "ItemCategories_mc" {
+                    sprite_id = placed.character;
+                }
+                reader.good = true;
+            }
+            TAG_PLACE_OBJECT3 if sprite_id.is_none() && tag.length >= 4 => {
+                let placed = read_placed3(&mut reader, tag);
+                if reader.good && placed.name == "ItemCategories_mc" {
+                    sprite_id = placed.character;
+                }
+                reader.good = true;
+            }
+            _ => {}
+        }
+    }
+    let sprite_id = sprite_id.or_else(|| find_instance(movie, "ItemCategories_mc").map(|i| i.character))?;
+    let (_, start, end) = sprites.into_iter().find(|&(id, _, _)| id == sprite_id)?;
+
+    let mut icon6: Option<(i32, i32)> = None;
+    let mut icon7: Option<(u16, i32, i32)> = None;
+    let mut icon8: Option<(u16, i32, i32)> = None;
+    let mut updates: Vec<(u16, Field, Field, i32, i32)> = Vec::new();
+    let mut pos = start;
+    while pos < end {
+        let tag = read_tag(&mut reader, pos);
+        if !reader.good || tag.length > end.saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        pos = tag.body + tag.length;
+        if tag.code != TAG_PLACE_OBJECT2 || tag.length < 3 {
+            continue;
+        }
+        let placed = read_placed(&mut reader, tag);
+        if !reader.good {
+            reader.good = true;
+            continue;
+        }
+        match placed.name {
+            "icon6" if icon6.is_none() => icon6 = Some((placed.x, placed.y)),
+            "icon7" if icon7.is_none() => icon7 = Some((placed.depth, placed.x, placed.y)),
+            "icon8" if icon8.is_none() => icon8 = Some((placed.depth, placed.x, placed.y)),
+            _ => {}
+        }
+        if let Some((fx, fy)) = placed.place {
+            updates.push((placed.depth, fx, fy, placed.x, placed.y));
+        }
+    }
+
+    let (x6, y6) = icon6?;
+    let (d7, x7, y7) = icon7?;
+    let (d8, x8, y8) = icon8?;
+    let (dx7, dy7) = (x6 - x7, y6 - y7);
+    let (dx8, dy8) = (x7 - x8, y7 - y8);
+
+    let mut out = movie.to_vec();
+    for (depth, fx, fy, x, y) in updates {
+        let (dx, dy) = if depth == d7 {
+            (dx7, dy7)
+        } else if depth == d8 {
+            (dx8, dy8)
+        } else {
+            continue;
+        };
+        let (nx, ny) = (x + dx, y + dy);
+        if bits_for(nx).max(bits_for(ny)) > fx.count {
+            return None;
+        }
+        write_field(&mut out, fx, nx);
+        write_field(&mut out, fy, ny);
+    }
+
+    // Wrap `Inventory.SetupInitFunctions` -> `_root.ItemCategories_mc_init` to delete FotC's delayed
+    // `onEnterFrame` handler so it does not re-shift `icon8` on top of `icon7` at frame 30.
+    let init_wrapper = function(&join(&[
+        // _root.__daoOrigCatInit.call(this);
+        push(&[Value::Register(1), Value::Integer(1), Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("__daoOrigCatInit")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("call")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        // delete this.onEnterFrame;
+        push(&[Value::Register(1), Value::text("onEnterFrame")]),
+        do_op(Op::Delete),
+        do_op(Op::Pop),
+    ]));
+    let setup_wrapper = function(&join(&[
+        // Inventory.__daoOrigSetup();
+        push(&[Value::Integer(0), Value::text("Inventory")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("__daoOrigSetup")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+        // _root.__daoOrigCatInit = _root.ItemCategories_mc_init;
+        push(&[Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("__daoOrigCatInit"), Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("ItemCategories_mc_init")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        // _root.ItemCategories_mc_init = init_wrapper;
+        push(&[Value::text("_root")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("ItemCategories_mc_init")]),
+        init_wrapper,
+        do_op(Op::SetMember),
+    ]));
+    let code = join(&[
+        // Inventory.__daoOrigSetup = Inventory.SetupInitFunctions;
+        push(&[Value::text("Inventory")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("__daoOrigSetup"), Value::text("Inventory")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("SetupInitFunctions")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        // Inventory.SetupInitFunctions = setup_wrapper;
+        push(&[Value::text("Inventory")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("SetupInitFunctions")]),
+        setup_wrapper,
+        do_op(Op::SetMember),
+    ]);
+    append_do_action(&out, &code)
+}
+
+/// Replaces `BookAbilityIcon`'s 75%-alpha black `Unavailable_mc` overlay with an equivalent 25% RGB `ColorTransform`
+/// (`ra/ga/ba = 25`) on `AbilityIconImage_mc`.
+///
+/// Because `gp_abilities.gfx` fades `ScrollingAbilities_mc` (23 frames) and `AbilityChain` (10 frames) from alpha 0
+/// to 100%, a child black overlay at alpha 0.75 composites as `t * (1 - 0.75 * t)` — starting almost as bright as
+/// learned icons during early fade-in, peaking around frame 15, and visibly darkening as the screen finishes appearing.
+/// Multiplying `AbilityIconImage_mc`'s RGB channels by 25% produces `0.25 * t` monotonically on every frame with the
+/// exact same final appearance at 100% alpha.
+pub fn dim_book_ability_icons_via_color_transform(movie: &[u8]) -> Option<Vec<u8>> {
+    if !movie.windows(b"BookAbilityIcon".len()).any(|w| w == b"BookAbilityIcon")
+        || !movie.windows(b"Unavailable_mc".len()).any(|w| w == b"Unavailable_mc")
+    {
+        return None;
+    }
+    let set_rgb_scale = |scale: i32| -> Vec<u8> {
+        join(&[
+            // {ra: scale, ga: scale, ba: scale, aa: 100}
+            push(&[
+                Value::text("ra"),
+                Value::Integer(scale),
+                Value::text("ga"),
+                Value::Integer(scale),
+                Value::text("ba"),
+                Value::Integer(scale),
+                Value::text("aa"),
+                Value::Integer(100),
+                Value::Integer(4),
+            ]),
+            do_op(Op::InitObject),
+            // new Color(this.AbilityIconImage_mc).setTransform(...)
+            push(&[
+                Value::Integer(1),
+                Value::Register(1),
+                Value::text("AbilityIconImage_mc"),
+            ]),
+            do_op(Op::GetMember),
+            push(&[Value::Integer(1), Value::text("Color")]),
+            do_op(Op::NewObject),
+            push(&[Value::text("setTransform")]),
+            do_op(Op::CallMethod),
+            do_op(Op::Pop),
+        ])
+    };
+    let dim_branch = set_rgb_scale(25);
+    let full_branch = set_rgb_scale(100);
+    let jump_over_full = jump(i16::try_from(full_branch.len()).expect("AS2 jump fits"));
+    let branch_to_full = branch_if(i16::try_from(dim_branch.len() + jump_over_full.len()).expect("AS2 branch fits"));
+
+    let update_inner = join(&[
+        // Push `this.Unavailable_mc._visible == true`
+        push(&[Value::Register(1), Value::text("Unavailable_mc")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("_visible")]),
+        do_op(Op::GetMember),
+        push(&[Value::Bool(true)]),
+        do_op(Op::Equals2),
+        // Hide `this.Unavailable_mc` unconditionally (keeping the dim bool on the stack underneath).
+        push(&[Value::Register(1), Value::text("Unavailable_mc")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("_visible"), Value::Bool(false)]),
+        do_op(Op::SetMember),
+        // if (!dim) goto full_branch;
+        do_op(Op::Not),
+        branch_to_full,
+        dim_branch,
+        jump_over_full,
+        full_branch,
+    ]);
+    let skip_if_missing_unavail = branch_if(i16::try_from(update_inner.len()).expect("AS2 branch fits"));
+    let check_unavail = join(&[
+        push(&[Value::Register(1), Value::text("Unavailable_mc")]),
+        do_op(Op::GetMember),
+        do_op(Op::Not),
+        skip_if_missing_unavail,
+        update_inner,
+    ]);
+    let skip_if_missing_img = branch_if(i16::try_from(check_unavail.len()).expect("AS2 branch fits"));
+
+    let wrapper = function_with_params(
+        &["bInit"],
+        &join(&[
+            // this.__daoOrigUpdateState(bInit);
+            push(&[
+                Value::Register(2),
+                Value::Integer(1),
+                Value::Register(1),
+                Value::text("__daoOrigUpdateState"),
+            ]),
+            do_op(Op::CallMethod),
+            do_op(Op::Pop),
+            // if (this.AbilityIconImage_mc && this.Unavailable_mc) { ... }
+            push(&[Value::Register(1), Value::text("AbilityIconImage_mc")]),
+            do_op(Op::GetMember),
+            do_op(Op::Not),
+            skip_if_missing_img,
+            check_unavail,
+        ]),
+    );
+    let proto = join(&[
+        push(&[Value::text("SharedLibrary")]),
+        do_op(Op::GetVariable),
+        push(&[Value::text("BookAbilityIcon")]),
+        do_op(Op::GetMember),
+        push(&[Value::text("prototype")]),
+        do_op(Op::GetMember),
+    ]);
+    let code = join(&[
+        // proto.__daoOrigUpdateState = proto.UpdateState;
+        proto.clone(),
+        push(&[Value::text("__daoOrigUpdateState")]),
+        proto.clone(),
+        push(&[Value::text("UpdateState")]),
+        do_op(Op::GetMember),
+        do_op(Op::SetMember),
+        // proto.UpdateState = wrapper;
+        proto,
+        push(&[Value::text("UpdateState")]),
+        wrapper,
+        do_op(Op::SetMember),
     ]);
     append_do_action(movie, &code)
 }
@@ -807,6 +1091,55 @@ pub fn exported_character(movie: &[u8], name: &str) -> Option<u16> {
     None
 }
 
+/// Appends an `ExportAssets` tag on the main timeline's first frame exporting existing `character` under `export_name`
+/// so ActionScript `attachMovie(export_name, ...)` can instantiate it dynamically.
+pub fn export_character(movie: &[u8], character: u16, export_name: &str) -> Option<Vec<u8>> {
+    if export_name.is_empty() {
+        return None;
+    }
+    if exported_character(movie, export_name).is_some() {
+        return Some(movie.to_vec());
+    }
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader)?;
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            return None;
+        }
+        if tag.code == TAG_SHOW_FRAME {
+            break;
+        }
+        at = tag.body + tag.length;
+    }
+    if at >= movie.len() {
+        return None;
+    }
+    let mut body = Vec::with_capacity(5 + export_name.len());
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(&character.to_le_bytes());
+    body.extend_from_slice(export_name.as_bytes());
+    body.push(0);
+
+    let mut tag = Vec::with_capacity(6 + body.len());
+    if body.len() < 63 {
+        let hdr = (TAG_EXPORT_ASSETS << 6) | (body.len() as u16);
+        tag.extend_from_slice(&hdr.to_le_bytes());
+    } else {
+        let hdr = (TAG_EXPORT_ASSETS << 6) | 0x3F;
+        tag.extend_from_slice(&hdr.to_le_bytes());
+        tag.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    }
+    tag.extend_from_slice(&body);
+
+    let header_len = reader.u32(4);
+    let new_len = header_len.checked_add(tag.len() as u32)?;
+    let mut out = movie.to_vec();
+    out.splice(at..at, tag);
+    out[4..8].copy_from_slice(&new_len.to_le_bytes());
+    Some(out)
+}
+
 /// Injects a crisp 1px-tall tapered horizontal rule bitmap (`DefineBitsLossless2`) and exports it under `export_name`
 /// so Flash HTML `<img src='...'/>` dividers work on movies (like `abilities.gfx`, `levelup.gfx`, `chargen.gfx`) that
 /// do not ship `tooltip_linebreak`. Returns `None` if `export_name` is already exported or the SWF is invalid.
@@ -895,6 +1228,48 @@ pub fn inject_horizontal_rule_export(movie: &[u8], export_name: &str, width: u16
     let mut out = movie.to_vec();
     out.splice(insert_at..insert_at, injected);
     out[4..8].copy_from_slice(&new_header_len.to_le_bytes());
+    Some(out)
+}
+
+/// Enables `EditTextFlag::HTML` (`0x0200`) on any `DefineEditText` character placed directly inside the sprite
+/// instantiated as `instance_name` (e.g. `Description_mc` in `gp_crafting.gfx` / `crafting.gfx`), so Flash's
+/// `Text_mc.SetText` writes `TextField.htmlText` instead of dumping raw HTML tags into plain `TextField.text`.
+///
+/// Idempotent: returns `Some(copy)` if the instance exists (even when HTML is already enabled), or `None` if
+/// `instance_name` is not found or the SWF is invalid.
+pub fn enable_edit_text_html(movie: &[u8], instance_name: &str) -> Option<Vec<u8>> {
+    let inst = find_instance(movie, instance_name)?;
+    let target_ids: HashSet<u16> = instances_of(movie, inst.character)
+        .into_iter()
+        .map(|child| child.character)
+        .collect();
+    if target_ids.is_empty() {
+        return None;
+    }
+
+    let mut out = movie.to_vec();
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader)?;
+    while at < movie.len() {
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        if tag.code == TAG_DEFINE_EDIT_TEXT && tag.length >= 5 {
+            let cid = reader.u16(tag.body);
+            if target_ids.contains(&cid) {
+                let rect_start = tag.body + 2;
+                let nbits = usize::from(movie[rect_start] >> 3);
+                let rect_len = (5 + 4 * nbits).div_ceil(8);
+                let flags_off = rect_start + rect_len;
+                if flags_off + 2 <= tag.body + tag.length {
+                    // SWF DefineEditText flags byte 1, bit 1 (`0x02`, u16 LE `0x0200`) is `HTML`.
+                    out[flags_off + 1] |= 0x02;
+                }
+            }
+        }
+        at = tag.body + tag.length;
+    }
     Some(out)
 }
 
@@ -2241,5 +2616,55 @@ mod tests {
         );
         assert!(patched.windows(b"GetTlkString".len()).any(|w| w == b"GetTlkString"));
         assert!(attach_console_pause_indicator(b"NOT_SWF").is_none());
+    }
+
+    #[cfg(feature = "ruffle")]
+    #[test]
+    fn enable_edit_text_html_sets_html_flag_on_crafting_descriptions() {
+        use ruffle_core::swf::{self, EditTextFlag, Tag};
+
+        let Some(game_dir) = std::env::var_os("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .or_else(paragon_assets::detect_install)
+        else {
+            return;
+        };
+        let profile = paragon_assets::profile_folder();
+        let Ok(index) = paragon_assets::Index::build(&game_dir, profile.as_deref(), None) else {
+            return;
+        };
+        for file in ["gp_crafting.gfx", "crafting.gfx"] {
+            let Ok(raw) = index.read(file) else {
+                continue;
+            };
+            let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert crafting movie");
+            let patched = enable_edit_text_html(&swf, "Description_mc").expect("patch Description_mc");
+            assert_eq!(
+                enable_edit_text_html(&patched, "Description_mc").as_deref(),
+                Some(patched.as_slice()),
+                "{file}: enable_edit_text_html must be idempotent"
+            );
+            let desc = find_instance(&patched, "Description_mc").expect("Description_mc");
+            let child_ids: HashSet<u16> = instances_of(&patched, desc.character)
+                .into_iter()
+                .map(|c| c.character)
+                .collect();
+            let buf = swf::decompress_swf(patched.as_slice()).unwrap();
+            let parsed = swf::parse_swf(&buf).unwrap();
+            let mut checked = 0usize;
+            for tag in &parsed.tags {
+                if let Tag::DefineEditText(edit) = tag
+                    && child_ids.contains(&edit.id())
+                {
+                    assert!(
+                        edit.flags().contains(EditTextFlag::HTML),
+                        "{file}: Description_mc EditText id={} must have HTML enabled",
+                        edit.id()
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "{file}: expected at least one Description_mc EditText");
+        }
     }
 }

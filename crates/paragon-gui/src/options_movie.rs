@@ -4,6 +4,10 @@
 //! `Key Bindings` rows directly into `optionsmenu`'s own sprites and ActionScript 2 setup code so mod settings match
 //! the game's built-in controls pixel-for-pixel (tooltips, click sounds, scrollbars, and layout included).
 
+mod console;
+
+pub use console::patch_console_options;
+
 use crate::patch::{self, Call, Instance, MemberSet, Op, Placement, Value};
 
 const ROW_PITCH: i32 = 35;
@@ -174,14 +178,14 @@ const VIDEO_TAB: [ColumnLayout; 2] = [
 const PARAGON_TAB: [ColumnLayout; 2] = [
     ColumnLayout {
         last: "",
-        last_row: 381,
+        last_row: 420,
         bar_left: 15,
         slider_right: 40,
         dropdown_right: 4,
     },
     ColumnLayout {
         last: "",
-        last_row: 381,
+        last_row: 420,
         bar_left: 37,
         slider_right: 40,
         dropdown_right: 4,
@@ -1235,7 +1239,7 @@ mod tests {
         let slots = free_slots(&prepared, Tab::Paragon).expect("free slots on Paragon tab");
         for (column, x) in [(0, -2), (1, 23)] {
             let available: Vec<_> = slots.iter().filter(|s| s.column == column).collect();
-            assert_eq!(available.len(), 14);
+            assert_eq!(available.len(), 15);
             for (row, slot) in available.iter().enumerate() {
                 assert_eq!((slot.x, slot.y), (x, -97 + 35 * row as i32));
             }

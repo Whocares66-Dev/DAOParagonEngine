@@ -1211,7 +1211,13 @@ mod tests {
         let original_fbfx =
             paragon_gui::patch::find_instance(&prepared, "OptFBFX_mc").expect("original Video FBFX control");
 
-        let sections = app.world().resource::<ModOptionsRegistry>().native_option_sections();
+        let mut sections = app.world().resource::<ModOptionsRegistry>().native_option_sections();
+        // Match runtime `native_options::inject_builtin_client_options` (adds `Skip intro movies` to Interface).
+        if let Some(interface) = sections.iter_mut().find(|s| s.title == "Interface") {
+            interface
+                .toggles
+                .insert(0, crate::mods::gameplay_options::intro_movies_toggle());
+        }
         assert_eq!(sections.len(), 4);
         let (patched, shown) =
             paragon_gui::options_movie::add_sections(&prepared, &sections).expect("patch Paragon sections");
@@ -1240,7 +1246,9 @@ mod tests {
         let gameplay = paragon_gui::patch::find_instance(&patched, "OptControlledCharacterTactics_mc")
             .expect("Gameplay checkbox placed");
         let ui_scale =
-            paragon_gui::patch::find_instance(&patched, "Optui_scale_mc").expect("Interface UI Scale dropdown placed");
+            paragon_gui::patch::find_instance(&patched, "Optui_scale_mc").expect("Interface UI Scale slider placed");
+        let font_scale = paragon_gui::patch::find_instance(&patched, "Optfont_scale_mc")
+            .expect("Interface Font Scale slider placed");
         let show_stats =
             paragon_gui::patch::find_instance(&patched, "OptShowStats_mc").expect("Debug Show stats checkbox placed");
         let enable_console = paragon_gui::patch::find_instance(&patched, "OptEnableConsole_mc")
@@ -1250,6 +1258,10 @@ mod tests {
             "Gameplay and Interface should share the Paragon left column"
         );
         assert_eq!(
+            ui_scale.sprite, font_scale.sprite,
+            "UI Scale and Font Scale should share the Paragon left column"
+        );
+        assert_eq!(
             gameplay.sprite, show_stats.sprite,
             "Gameplay, Interface, and Debug should share the Paragon left column"
         );
@@ -1257,10 +1269,19 @@ mod tests {
             show_stats.sprite, enable_console.sprite,
             "Debug Show stats and Enable console commands should share the Paragon left column"
         );
+        assert_eq!(
+            font_scale.y - ui_scale.y,
+            41,
+            "UI Scale and Font Scale sliders should use consistent vanilla 41px slider pitch"
+        );
         assert!(
-            ui_scale.y > gameplay.y && show_stats.y > ui_scale.y && enable_console.y > show_stats.y,
-            "Interface ({}) should sit below Gameplay ({}) and above Debug ({}, {})",
+            ui_scale.y > gameplay.y
+                && font_scale.y > ui_scale.y
+                && show_stats.y > font_scale.y
+                && enable_console.y > show_stats.y,
+            "Interface ({}, {}) should sit below Gameplay ({}) and above Debug ({}, {})",
             ui_scale.y,
+            font_scale.y,
             gameplay.y,
             show_stats.y,
             enable_console.y
