@@ -6,9 +6,117 @@ use bevy::prelude::*;
 use paragon_core::gui::tree::{Slot, Tree};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::{Cell, Tables};
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+
+/// Cached per-selected-creature `CanUseItem` (`0x006AE8B0`) results for party backpack consumables so
+/// `GUI.HasPotions`, `GUI.HasPoisons`, `GUI.HasLitany`, and `Party.HealingPotionCount` reflect items
+/// the selected character can actually use without running item restriction scripts on idle frames.
+#[derive(Resource, Default)]
+pub(in crate::ui::gui) struct RadialConsumableCache {
+    pub(super) populated: bool,
+    pub(super) selected_id: u32,
+    fingerprint: u64,
+    pub(super) usable_items: HashSet<u32>,
+}
+
+/// Fingerprint of the selected character's usability-relevant state and the party backpack's
+/// consumable items so [`refresh_radial_consumable_cache`] only executes item restriction scripts
+/// when character stats, learned skills/talents, quickbar lock, or backpack consumables change.
+fn radial_consumable_fingerprint(w: &paragon_core::world::World, selected_id: u32) -> u64 {
+    use paragon_core::game::abilities::held::AbilityType;
+    use paragon_core::world::properties::PropertyValue;
+
+    let mut hasher = DefaultHasher::new();
+    selected_id.hash(&mut hasher);
+    paragon_core::game::party::membership::in_pool(w, selected_id).hash(&mut hasher);
+    w.get(selected_id).map(|o| o.tag.as_str()).hash(&mut hasher);
+    if let Some(c) = w.creature(selected_id) {
+        c.gear.can_change_equipment.hash(&mut hasher);
+    }
+    w.interface()
+        .quickbars
+        .get(&selected_id)
+        .is_some_and(|b| b.locked)
+        .hash(&mut hasher);
+    if let Some(held) = w.abilities(selected_id) {
+        for kind in [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill] {
+            held.of_type(kind).hash(&mut hasher);
+        }
+    }
+    for prop in [1, 2, 3, 4, 5, 6, 27, 28, 29] {
+        w.property(selected_id, prop, PropertyValue::Base)
+            .to_bits()
+            .hash(&mut hasher);
+        w.property(selected_id, prop, PropertyValue::Modifier)
+            .to_bits()
+            .hash(&mut hasher);
+    }
+    for item_id in w.party_backpack() {
+        let Some(item) = w.item(item_id) else {
+            continue;
+        };
+        if item.ability <= 0 {
+            continue;
+        }
+        item_id.hash(&mut hasher);
+        item.ability.hash(&mut hasher);
+        item.base_item.hash(&mut hasher);
+        item.material.hash(&mut hasher);
+        item.damaged.hash(&mut hasher);
+        item.stack.hash(&mut hasher);
+        item.props.properties.hash(&mut hasher);
+        item.reservations.len().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Evaluates `CCCreature::ForScript_CanUseItem` (`0x006AE8B0`) for each party backpack consumable
+/// whenever the selected character or backpack consumable state changes.
+pub(crate) fn refresh_radial_consumable_cache(
+    game: &mut paragon_core::game::Game<'_>,
+    cache: &mut RadialConsumableCache,
+    selected_id: u32,
+) {
+    let fingerprint = radial_consumable_fingerprint(game.world, selected_id);
+    if cache.populated && cache.selected_id == selected_id && cache.fingerprint == fingerprint {
+        return;
+    }
+    let candidates: Vec<u32> = game
+        .world
+        .party_backpack()
+        .into_iter()
+        .filter(|&item_id| game.world.item(item_id).is_some_and(|item| item.ability > 0))
+        .collect();
+    cache.usable_items.clear();
+    for item_id in candidates {
+        if paragon_core::game::items::can_use::can_use_item(game, selected_id, item_id) {
+            cache.usable_items.insert(item_id);
+        }
+    }
+    cache.selected_id = selected_id;
+    cache.fingerprint = fingerprint;
+    cache.populated = true;
+}
+
+fn update_radial_consumable_cache(world: &mut World, selected_id: u32) {
+    if !rules::has_rules(world) || !world.contains_resource::<RadialConsumableCache>() {
+        return;
+    }
+    let fingerprint = radial_consumable_fingerprint(rules::rules(world), selected_id);
+    {
+        let cache = world.resource::<RadialConsumableCache>();
+        if cache.populated && cache.selected_id == selected_id && cache.fingerprint == fingerprint {
+            return;
+        }
+    }
+    let mut cache = std::mem::take(world.resource_mut::<RadialConsumableCache>().into_inner());
+    rules::with_game(world, |f| {
+        refresh_radial_consumable_cache(&mut f.game, &mut cache, selected_id);
+    });
+    *world.resource_mut::<RadialConsumableCache>() = cache;
+}
 
 /// Fingerprints of quickbar and inventory-instance item views so idle frames skip per-frame
 /// `ItemView` construction (strings, properties, and socketed runes).
@@ -86,8 +194,9 @@ pub(in crate::ui::gui) fn quickbars_update(
             .map_unchanged(|interface| &mut interface.selected_char)
             .set_if_neq(Some(selected));
         if run_update {
-            commands.queue(|world: &mut World| {
+            commands.queue(move |world: &mut World| {
                 rules::with_game(world, |f| paragon_core::gui::quickbar::update_quickbars(&mut f.game));
+                update_radial_consumable_cache(world, selected);
             });
         }
     } else {
@@ -103,6 +212,9 @@ pub(in crate::ui::gui) fn quickbars_update(
                     paragon_core::gui::quickbar::update_quickbars(&mut f.game);
                 }
             });
+            if run_update {
+                update_radial_consumable_cache(world, selected);
+            }
         });
     }
 }
@@ -115,6 +227,7 @@ pub(super) fn refresh(
     selected_id: u32,
     (cache, item_names, quickbar_cache): (&mut HashMap<i32, Slot>, &mut ItemCache, &mut QuickbarCache),
     pressed: Option<usize>,
+    usable_consumables: Option<&RadialConsumableCache>,
 ) {
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but
     // for the screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the bar
@@ -261,11 +374,22 @@ pub(super) fn refresh(
         let depleted = slot.source.as_ref().is_some_and(|v| v.stack == 0);
         slot.cooling = cooling(slot.ability, &tag);
         slot.pending = !depleted && quickbar.is_some_and(|bar| bar.pending(slot.ability, &tag));
-        slot.error = if depleted {
-            paragon_core::game::abilities::gate::REASON_NO_ITEM
-        } else {
-            quickbar.map_or(-1, |bar| bar.error(slot.ability, &tag))
-        };
+        if depleted {
+            slot.error = paragon_core::game::abilities::gate::REASON_NO_ITEM;
+        } else if let Some(ref view) = slot.source
+            && let Some(usable) = usable_consumables.filter(|c| c.populated && c.selected_id == selected_id)
+        {
+            if !usable.usable_items.contains(&view.id) {
+                slot.error = 0;
+            } else if slot.error == 0 {
+                slot.error = -1;
+            }
+        } else if let Some(bar) = quickbar {
+            let bar_err = bar.error(slot.ability, &tag);
+            if bar_err != -1 {
+                slot.error = bar_err;
+            }
+        }
         slot.unusable = slot.error != -1;
         slot.status = creature.map_or(0, |c| c.ability_status(slot.ability));
     }
@@ -302,15 +426,20 @@ fn abi_base_label(install: &paragon_assets::Index, ability: i32) -> String {
 }
 
 /// Builds the dynamic slot list served under `GPRadial.Stats.QuickSlots.12..23` when `radialquickbar.gfx`
-/// sends `GUI.RMUpdateAbilitiesMessage <category>`, classified directly from `abi_base.gda` and `bitm_base.gda`.
+/// sends `GUI.RMUpdateAbilitiesMessage <category>`, classified directly from `abi_base.gda` and `bitm_base.gda`
+/// and evaluating `CanUseAbility` (`0x0071CE90`) / `CanUseItem` (`0x006AE8B0`) for every slot (including
+/// unbound abilities and consumables not bound to the 6-slot Battle Menu).
 pub(in crate::ui::gui) fn build_radial_subwheel_slots(
-    w: &paragon_core::world::World,
+    w: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
+    cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     selected_id: u32,
     category: i32,
 ) -> Vec<Slot> {
+    use paragon_core::game::abilities::gate::{REASON_NO_ITEM, can_use_ability};
     use paragon_core::game::abilities::held::AbilityType;
+    use paragon_core::game::items::can_use::can_use_item;
     use paragon_core::gui::controller::{ability_category, consumable_radial_category, radial_page};
     use paragon_core::tables::abi_base;
 
@@ -318,12 +447,6 @@ pub(in crate::ui::gui) fn build_radial_subwheel_slots(
         return Vec::new();
     }
 
-    let creature = w.creature(selected_id);
-    let quickbar = w.interface().quickbars.get(&selected_id);
-    let cooldowns = w
-        .abilities(selected_id)
-        .map(paragon_core::game::abilities::held::Abilities::cooldowns);
-    let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
     let data = InstallData::new(install, Some(talks));
     let mut item_names = ItemCache::default();
     let mut slots = Vec::new();
@@ -335,7 +458,8 @@ pub(in crate::ui::gui) fn build_radial_subwheel_slots(
             } else {
                 ability_category::USE_TYPE_ACTIVATED
             };
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
+            let mut abilities = Vec::new();
             if let Some(held) = w.abilities(selected_id) {
                 for kind in [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill] {
                     for &ability in held.of_type(kind) {
@@ -355,19 +479,39 @@ pub(in crate::ui::gui) fn build_radial_subwheel_slots(
                         ) {
                             continue;
                         }
-                        let mut slot = ability_slot(install, talks, ability);
-                        slot.cooling = cooling(ability, "");
-                        slot.pending = quickbar.is_some_and(|bar| bar.pending(ability, ""));
-                        slot.error = quickbar.map_or(-1, |bar| bar.error(ability, ""));
-                        slot.unusable = slot.error != -1;
-                        slot.status = creature.map_or(0, |c| c.ability_status(ability));
-                        slots.push(slot);
+                        abilities.push(ability);
                     }
                 }
             }
+            let mut errors = Vec::with_capacity(abilities.len());
+            crate::scripting::with_world_functions(w, install, cache, Some(talks), |f| {
+                for &ability in &abilities {
+                    let error = match can_use_ability(&mut f.game, selected_id, ability, Some("")) {
+                        Ok(_) => -1,
+                        Err(refusal) => refusal.reason.unwrap_or(-1),
+                    };
+                    errors.push(error);
+                }
+            });
+            let creature = w.creature(selected_id);
+            let quickbar = w.interface().quickbars.get(&selected_id);
+            let cooldowns = w
+                .abilities(selected_id)
+                .map(paragon_core::game::abilities::held::Abilities::cooldowns);
+            let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
+            for (ability, error) in abilities.into_iter().zip(errors) {
+                let mut slot = ability_slot(install, talks, ability);
+                slot.cooling = cooling(ability, "");
+                slot.pending = quickbar.is_some_and(|bar| bar.pending(ability, ""));
+                slot.error = error;
+                slot.unusable = slot.error != -1;
+                slot.status = creature.map_or(0, |c| c.ability_status(ability));
+                slots.push(slot);
+            }
         }
         radial_page::POTIONS | radial_page::TRAPS | radial_page::POISONS | radial_page::PLOT => {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
+            let mut items = Vec::new();
             for item_id in w.party_backpack() {
                 let (Some(obj), Some(item)) = (w.get(item_id), w.item(item_id)) else {
                     continue;
@@ -382,18 +526,46 @@ pub(in crate::ui::gui) fn build_radial_subwheel_slots(
                 if !seen.insert((item.ability, obj.tag.to_ascii_lowercase())) {
                     continue;
                 }
+                items.push((item_id, item.ability, obj.tag.clone(), obj.resref.clone()));
+            }
+            let mut errors = Vec::with_capacity(items.len());
+            crate::scripting::with_world_functions(w, install, cache, Some(talks), |f| {
+                for (item_id, ability, tag, _) in &items {
+                    let error = if can_use_item(&mut f.game, selected_id, *item_id) {
+                        match can_use_ability(&mut f.game, selected_id, *ability, Some(tag)) {
+                            Ok(_) => -1,
+                            Err(refusal)
+                                if refusal.reason == Some(REASON_NO_ITEM) && f.game.world.item(*item_id).is_some() =>
+                            {
+                                -1
+                            }
+                            Err(refusal) => refusal.reason.unwrap_or(-1),
+                        }
+                    } else {
+                        0
+                    };
+                    errors.push(error);
+                }
+            });
+            let creature = w.creature(selected_id);
+            let quickbar = w.interface().quickbars.get(&selected_id);
+            let cooldowns = w
+                .abilities(selected_id)
+                .map(paragon_core::game::abilities::held::Abilities::cooldowns);
+            let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
+            for ((item_id, ability, tag, resref), error) in items.into_iter().zip(errors) {
                 let view = item_view(w, install, talks, &mut item_names, item_id);
-                let mut slot = ability_slot(install, talks, item.ability);
+                let mut slot = ability_slot(install, talks, ability);
                 if let Some(ref v) = view {
                     slot.icon.clone_from(&v.icon);
                 }
                 slot.source = view;
-                slot.ref_template.clone_from(&obj.resref);
-                slot.cooling = cooling(item.ability, &obj.tag);
-                slot.pending = quickbar.is_some_and(|bar| bar.pending(item.ability, &obj.tag));
-                slot.error = quickbar.map_or(-1, |bar| bar.error(item.ability, &obj.tag));
+                slot.ref_template = resref;
+                slot.cooling = cooling(ability, &tag);
+                slot.pending = quickbar.is_some_and(|bar| bar.pending(ability, &tag));
+                slot.error = error;
                 slot.unusable = slot.error != -1;
-                slot.status = creature.map_or(0, |c| c.ability_status(item.ability));
+                slot.status = creature.map_or(0, |c| c.ability_status(ability));
                 slots.push(slot);
             }
         }
@@ -405,13 +577,15 @@ pub(in crate::ui::gui) fn build_radial_subwheel_slots(
 
 /// Refreshes console radial-wheel availability flags (`GUI.HasAbilities`, `GUI.HasModalAbilities`,
 /// `GUI.HasPotions`, `GUI.HasPoisons`, `GUI.HasLitany`, `Party.HealingPotionCount`) directly from live
-/// `World` creature abilities and party backpack items via `abi_base.gda` and `bitm_base.gda`.
+/// `World` creature abilities and party backpack items via `abi_base.gda`, `bitm_base.gda`, and cached
+/// `CanUseItem` (`0x006AE8B0`) usability results for `selected_id`.
 pub(super) fn refresh_radial_availability(
     tree: &mut Tree,
     w: &paragon_core::world::World,
     install: &paragon_assets::Index,
     talks: &Talks,
     selected_id: u32,
+    usable_consumables: Option<&RadialConsumableCache>,
 ) {
     use paragon_core::game::abilities::held::AbilityType;
     use paragon_core::gui::controller::{
@@ -453,11 +627,16 @@ pub(super) fn refresh_radial_availability(
     let mut has_poisons = false;
     let mut has_litany = false;
     let mut healing_potions = 0i32;
+    let item_usable = |item_id: u32| -> bool {
+        usable_consumables
+            .filter(|c| c.populated && c.selected_id == selected_id)
+            .is_none_or(|c| c.usable_items.contains(&item_id))
+    };
     for item_id in w.party_backpack() {
         let Some(item) = w.item(item_id) else {
             continue;
         };
-        if item.ability <= 0 {
+        if item.ability <= 0 || !item_usable(item_id) {
             continue;
         }
         let abi_gui = abi_base::gui_type(&data, item.ability);
@@ -591,6 +770,7 @@ mod tests {
                 hero,
                 (&mut cache, &mut items, &mut quickbar_cache),
                 pressed,
+                None,
             );
             let field = |name: &str| tree.get(&format!("GUI.SelectedChar.Stats.QuickSlots.0.{name}"));
             assert_eq!(field("SourceItem.ID"), Some(OBJECT_INVALID.to_string()));
@@ -656,6 +836,7 @@ mod tests {
             hero,
             (&mut cache, &mut items, &mut quickbar_cache),
             None,
+            None,
         );
         assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
         assert_eq!(tree.slots[0].source.as_ref().unwrap().stack, 2);
@@ -670,6 +851,7 @@ mod tests {
             hero,
             (&mut cache, &mut items, &mut quickbar_cache),
             None,
+            None,
         );
         assert!(tree.slots[0].source.as_ref().unwrap().name.is_empty());
 
@@ -682,6 +864,7 @@ mod tests {
             &talks,
             hero,
             (&mut cache, &mut items, &mut quickbar_cache),
+            None,
             None,
         );
         assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
@@ -697,6 +880,7 @@ mod tests {
             &talks,
             hero,
             (&mut cache, &mut items, &mut quickbar_cache),
+            None,
             None,
         );
         assert_eq!(tree.slots[0].source.as_ref().unwrap().name, "potion");
@@ -801,5 +985,206 @@ mod tests {
         expected.insert("RequiresCombatTraining", 1.0);
         expected.insert("UseType", 8.5);
         assert_eq!(slot.columns, expected);
+    }
+
+    #[test]
+    fn radial_availability_and_subwheel_respect_item_restrictions_and_ability_usability() {
+        use crate::scripting::install_data::test_table;
+        use paragon_core::game::items::ItemData;
+        use paragon_core::gui::controller::{ability_category, consumable_base_item, radial_page};
+        use paragon_core::scripting::machine::{Op, Script};
+        use paragon_core::world::properties::PropertyValue;
+        use paragon_core::world::state::object::ObjectType;
+        use paragon_formats::gda::Cell::{Float, Int, Text};
+
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-radial-usability"), None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(
+                &["ID", "Worksheet"],
+                &[
+                    &[Int(1), Text("abi_base".into())],
+                    &[Int(6), Text("bitm_base".into())],
+                    &[Int(107), Text("itemprps".into())],
+                ],
+            ),
+        );
+        // Abilities:
+        // - 500: War Cry (activated talent, cost 30)
+        // - 200010: Lesser Health Poultice (item ability, herbalism potion)
+        // - 200020: Lesser Lyrium Potion (item ability, herbalism potion with Mage restriction)
+        // - 200030: Venom (item ability, poison with Poison-Making restriction)
+        install.add_virtual_file(
+            "test",
+            "abi_base.gda",
+            test_table(
+                &["ID", "Label", "AbilityType", "GUIType", "UseType", "Cost"],
+                &[
+                    &[
+                        Int(500),
+                        Text("WAR_CRY".into()),
+                        Int(1),
+                        Int(1),
+                        Int(i64::from(ability_category::USE_TYPE_ACTIVATED)),
+                        Float(30.0),
+                    ],
+                    &[
+                        Int(200_010),
+                        Text("HEALTH_POULTICE".into()),
+                        Int(4),
+                        Int(i64::from(ability_category::GUI_TYPE_ITEM_ACTIVE_HIDDEN)),
+                        Int(1),
+                        Float(0.0),
+                    ],
+                    &[
+                        Int(200_020),
+                        Text("LYRIUM_POTION".into()),
+                        Int(4),
+                        Int(i64::from(ability_category::GUI_TYPE_ITEM_ACTIVE_HIDDEN)),
+                        Int(1),
+                        Float(0.0),
+                    ],
+                    &[
+                        Int(200_030),
+                        Text("VENOM".into()),
+                        Int(4),
+                        Int(i64::from(ability_category::GUI_TYPE_ITEM_ACTIVE_HIDDEN)),
+                        Int(1),
+                        Float(0.0),
+                    ],
+                ],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "bitm_base.gda",
+            test_table(
+                &["ID", "EquippableSlots", "ReqProp1", "ReqProp1Val"],
+                &[
+                    &[
+                        Int(i64::from(consumable_base_item::HERBALISM)),
+                        Int(0),
+                        Int(0),
+                        Float(0.0),
+                    ],
+                    &[Int(i64::from(consumable_base_item::POISON)), Int(0), Int(0), Float(0.0)],
+                ],
+            ),
+        );
+        // Restriction property 9001: leaves `item_condition_result` at 0 (simulates missing Poison-Making / non-Mage Lyrium).
+        install.add_virtual_file(
+            "test",
+            "itemprps.gda",
+            test_table(
+                &["ID", "IPType", "ConditionScript"],
+                &[&[Int(9001), Int(3), Text("deny_restrict".into())]],
+            ),
+        );
+        let deny_script = Script::assemble("deny_restrict", vec![Op::Retn]);
+        let cache = crate::scripting::ScriptCache::default();
+        cache.insert_for_test("deny_restrict", deny_script);
+
+        let talks = Talks::from_tables(default());
+        let mut w = paragon_core::world::World::default();
+        let hero = w.hero();
+        crate::scripting::with_world_functions(&mut w, &install, &cache, Some(&talks), |f| {
+            paragon_core::game::abilities::lists::load_from_struct(&mut f.game, hero, &[500], &[], &[], &[]);
+        });
+        // Give hero only 10 stamina so War Cry (cost 30) is unusable even when unbound from quickbar.
+        w.store_property(
+            hero,
+            paragon_core::game::combat::MANA_STAMINA,
+            PropertyValue::Base,
+            10.0,
+        );
+        w.store_property(
+            hero,
+            paragon_core::game::combat::MANA_STAMINA,
+            PropertyValue::Current,
+            10.0,
+        );
+
+        let party = w.party();
+        let add_consumable = |w: &mut paragon_core::world::World,
+                              tag: &str,
+                              base_item: i32,
+                              ability: i32,
+                              stack: i32,
+                              restricted: bool|
+         -> u32 {
+            let id = w.add(ObjectType::Item, tag, tag, party, default());
+            let mut item = ItemData::of(&default());
+            item.owner = party;
+            item.base_item = base_item;
+            item.ability = ability;
+            item.stack = stack;
+            if restricted {
+                item.props.properties.push(9001);
+            }
+            w.insert_part(id, item);
+            w.holdings_mut(party).unwrap().inventory.push(id);
+            id
+        };
+
+        let lyrium_id = add_consumable(&mut w, "lyrium_pot", consumable_base_item::HERBALISM, 200_020, 2, true);
+        let poison_id = add_consumable(&mut w, "venom_flask", consumable_base_item::POISON, 200_030, 3, true);
+
+        // 1. With only restricted Lyrium Potion and restricted Poison in backpack, neither inner-ring button is active.
+        let mut consumable_cache = RadialConsumableCache::default();
+        crate::scripting::with_world_functions(&mut w, &install, &cache, Some(&talks), |f| {
+            refresh_radial_consumable_cache(&mut f.game, &mut consumable_cache, hero);
+        });
+        assert!(!consumable_cache.usable_items.contains(&lyrium_id));
+        assert!(!consumable_cache.usable_items.contains(&poison_id));
+
+        let mut tree = Tree::default();
+        refresh_radial_availability(&mut tree, &w, &install, &talks, hero, Some(&consumable_cache));
+        assert!(
+            !tree.controller.has_poisons,
+            "unusable poisons must leave GUI.HasPoisons off"
+        );
+        assert!(
+            !tree.controller.has_potions,
+            "unusable lyrium potions alone must leave GUI.HasPotions off"
+        );
+        assert_eq!(tree.controller.healing_potion_count, 0);
+
+        // 2. Add a usable Health Poultice: HasPotions turns on while HasPoisons stays off.
+        let poultice_id = add_consumable(
+            &mut w,
+            "health_poultice",
+            consumable_base_item::HERBALISM,
+            200_010,
+            4,
+            false,
+        );
+        crate::scripting::with_world_functions(&mut w, &install, &cache, Some(&talks), |f| {
+            refresh_radial_consumable_cache(&mut f.game, &mut consumable_cache, hero);
+        });
+        assert!(consumable_cache.usable_items.contains(&poultice_id));
+        refresh_radial_availability(&mut tree, &w, &install, &talks, hero, Some(&consumable_cache));
+        assert!(!tree.controller.has_poisons);
+        assert!(tree.controller.has_potions);
+        assert_eq!(tree.controller.healing_potion_count, 4);
+
+        // 3. Potions sub-wheel marks Health Poultice usable and Lyrium Potion unusable (`IsError = 1`).
+        let potion_slots = build_radial_subwheel_slots(&mut w, &install, &cache, &talks, hero, radial_page::POTIONS);
+        let lyrium_slot = potion_slots.iter().find(|s| s.ability == 200_020).expect("lyrium slot");
+        let poultice_slot = potion_slots
+            .iter()
+            .find(|s| s.ability == 200_010)
+            .expect("poultice slot");
+        assert!(lyrium_slot.unusable && lyrium_slot.error == 0);
+        assert!(!poultice_slot.unusable && poultice_slot.error == -1);
+
+        // 4. Unbound talent sub-wheel evaluates CanUseAbility (War Cry costs 30 > 10 stamina -> unusable).
+        let ability_slots = build_radial_subwheel_slots(&mut w, &install, &cache, &talks, hero, radial_page::ABILITIES);
+        let war_cry = ability_slots.iter().find(|s| s.ability == 500).expect("war cry slot");
+        assert!(
+            war_cry.unusable && war_cry.error != -1,
+            "unbound talent lacking stamina must be marked unusable in radial sub-wheel: {war_cry:?}"
+        );
     }
 }

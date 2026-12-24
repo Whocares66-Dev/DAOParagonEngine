@@ -28,11 +28,18 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
         ));
     }
+    let default_plugins = DefaultPlugins
+        .build()
+        // audio_device.rs plays in its place and survives the output going (#221).
+        .disable::<bevy::audio::AudioPlugin>();
+    #[cfg(target_os = "macos")]
+    let default_plugins = default_plugins
+        // `gilrs-core` on macOS hard-requires `kIOHIDLocationIDKey` and drops Apple's synthetic USB Xbox
+        // HID device (`GamePad-1`). `MacosGamepadPlugin` polls Apple's `GameController.framework` directly so
+        // wired USB and Bluetooth Xbox/PlayStation/Switch controllers all work natively without duplicates.
+        .disable::<bevy::gilrs::GilrsPlugin>();
     app.add_plugins(
-        DefaultPlugins
-            .build()
-            // audio_device.rs plays in its place and survives the output going (#221).
-            .disable::<bevy::audio::AudioPlugin>()
+        default_plugins
             .set(bevy::log::LogPlugin {
                 filter: format!("{},ruffle_core=warn", bevy::log::DEFAULT_FILTER),
                 // PARAGON_LOG_JSON=<file> and PARAGON_TRACE_SPANS=1 custom tracing layers.
@@ -101,6 +108,8 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         .edit_schedule(StateTransition, run_inline)
         .edit_schedule(Last, run_inline);
     app.add_plugins(render::hdr_output::HdrOutputPlugin);
+    #[cfg(target_os = "macos")]
+    app.add_plugins(input::macos_gamepad::MacosGamepadPlugin);
     if gpu_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }

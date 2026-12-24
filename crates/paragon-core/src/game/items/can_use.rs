@@ -241,7 +241,7 @@ fn restrictions(world: &World, d: &dyn Data, item: u32) -> Snapshot<i32, 4> {
 /// element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened the list
 /// mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null check of the
 /// event's allocation (0x006AEA8F, C++ storage).
-pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
+pub fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
     if !crate::game::combat::is_creature(game.world, creature) {
         return false;
     }

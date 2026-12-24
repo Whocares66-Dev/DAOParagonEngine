@@ -65,6 +65,7 @@ pub(super) fn pressed_slot(world: &mut World, n: u8) {
         selected,
         (slots, items, quickbar),
         Some(usize::from(n.saturating_sub(1))),
+        world.get_resource::<quickbar::RadialConsumableCache>(),
     );
 }
 
@@ -275,6 +276,7 @@ pub(super) fn refresh_tree(
 
     let selected = party::refresh(&mut tree, w, &install.0, &talks, &portraits, party, text, items);
     tree.gui_highlights = w.interface().gui_highlights;
+    let usable_consumables = world.get_resource::<quickbar::RadialConsumableCache>();
     quickbar::refresh(
         &mut tree,
         w,
@@ -283,8 +285,9 @@ pub(super) fn refresh_tree(
         selected,
         (slots, items, quickbar),
         None,
+        usable_consumables,
     );
-    quickbar::refresh_radial_availability(&mut tree, w, &install.0, &talks, selected);
+    quickbar::refresh_radial_availability(&mut tree, w, &install.0, &talks, selected, usable_consumables);
     Refreshed {
         world_map,
         loading_closed,

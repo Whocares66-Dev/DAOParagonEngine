@@ -26,11 +26,16 @@ impl Hook {
                     let mut out = text;
                     let _ = self.lend.with(|lent| {
                         if lent.world.detailed_stats() {
-                            let selected_char = self.tree.lock().selected_char;
+                            let (selected_char, console_ui) = {
+                                let t = self.tree.lock();
+                                (t.selected_char, t.controller.console_ui_active())
+                            };
                             let install = self.current_install();
                             let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
                             let cache = lent.cache.clone();
-                            let theme = if super::super::movies::is_parchment_ability_movie(&self.movie) {
+                            let theme = if console_ui && !self.movie.eq_ignore_ascii_case("tooltips") {
+                                paragon_core::gui::detailed_stats::TooltipTheme::ConsolePanel
+                            } else if super::super::movies::is_parchment_ability_movie(&self.movie) {
                                 paragon_core::gui::detailed_stats::TooltipTheme::Parchment
                             } else {
                                 paragon_core::gui::detailed_stats::TooltipTheme::Dark
@@ -301,6 +306,22 @@ impl Hook {
                     && (value.contains("tooltip_linebreak") || value.contains("<paragon-total "))
                 {
                     paragon_core::gui::detailed_stats::deduplicate_breakdown_summary_lines(&value)
+                } else if path == "GUIPopupLayer.ExamineHeader" {
+                    paragon_core::gui::detailed_stats::normalize_console_examine_header(&value)
+                } else if path == "GUIPopupLayer.ExamineText"
+                    && (value.contains("<paragon-total ")
+                        || value.contains("daogp_abilities_IB2")
+                        || value.contains("tooltip_linebreak"))
+                {
+                    let existing_hdr = self.tree.lock().written.get("GUIPopupLayer.ExamineHeader").cloned();
+                    let (new_hdr, cleaned_text) =
+                        paragon_core::gui::detailed_stats::finalize_console_examine(existing_hdr.as_deref(), &value);
+                    if let Some(hdr) = new_hdr
+                        && existing_hdr.as_deref() != Some(hdr.as_str())
+                    {
+                        self.tree.lock().set_attribute("GUIPopupLayer.ExamineHeader", &hdr);
+                    }
+                    cleaned_text
                 } else {
                     value
                 };

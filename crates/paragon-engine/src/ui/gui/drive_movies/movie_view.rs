@@ -84,6 +84,7 @@ pub(super) struct CreateView<'a> {
     pub(super) view: (u32, u32),
     pub(super) scale_factor: f64,
     pub(super) smooth_bitmaps: bool,
+    pub(super) font_scale: u16,
 }
 
 impl CreateView<'_> {
@@ -98,6 +99,7 @@ impl CreateView<'_> {
             view,
             scale_factor,
             smooth_bitmaps,
+            font_scale,
         } = *self;
         let (index, cache, registered, talks, calls, messages, contexts) = lend
             .with(|lent| {
@@ -131,6 +133,11 @@ impl CreateView<'_> {
                 index.has(&format!("{candidate}.swf")) || index.has(&format!("{candidate}.gfx"))
             });
         let file = format!("{resolved_stem}.swf");
+        let effective_font_scale = if crate::ui::gui::movies::is_console_movie_stem(resolved_stem) {
+            paragon_plugin::gui::UiFontScale::DEFAULT
+        } else {
+            font_scale
+        };
         let mut movie_size = view;
         // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
         let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
@@ -145,7 +152,7 @@ impl CreateView<'_> {
                     && matches!(scale_mode, MovieScaleMode::NoScale | MovieScaleMode::NoScaleScriptAlign);
                 cache.converted_mod_movie(&index, &movie.name, &mod_movie.swf, scaleform, smooth)
             } else {
-                cache.converted_patched(&index, &file, scaleform, smooth_bitmaps)?
+                cache.converted_patched(&index, &file, scaleform, smooth_bitmaps, effective_font_scale)?
             };
             // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
             // Track the live `Install` index via `Talks` so long-lived movies (`popuplayer`, `gp_popuplayer`,
@@ -215,7 +222,7 @@ impl CreateView<'_> {
                 // Returns the cached `Arc<[u8]>` directly without cloning `gfxfontlib.swf` on every movie load.
                 let install = assets.index.clone();
                 files_cache
-                    .converted_patched(&install, file, files_scaleform.as_ref(), false)
+                    .converted_patched(&install, file, files_scaleform.as_ref(), false, effective_font_scale)
                     .ok()
             });
             // Direct decoded-RGBA path for HTML `<img src="img://...">`: bypasses PNG encode→decode
@@ -288,7 +295,7 @@ impl CreateView<'_> {
             // Localized embedded vector fonts (`fonts_<locale>.gfx` -> fallback `fonts_en-us.gfx`) registered in
             // Ruffle's `global_fonts` so both `gfxfontlib.swf` imports and inline ASCII-only `DefineFont3` subsets
             // resolve full Cyrillic and Latin-Extended glyphs (issue #622).
-            if let Some(font_lib) = cache.font_library(&index) {
+            if let Some(font_lib) = cache.font_library(&index, effective_font_scale) {
                 gui.register_global_font_library(&font_lib);
             }
             // The game's two TTF device fonts, as its GFxFontMap names them (cached once per overlay generation).
@@ -309,6 +316,7 @@ impl CreateView<'_> {
                 movie.loaded_stem = resolved_stem.to_owned();
                 movie.loaded_platform = platform_name;
                 movie.loaded_overlay_generation = index.overlay_generation();
+                movie.loaded_font_scale = effective_font_scale;
             }
             Err(e) => {
                 error!("gui {}: {e}", movie.name);

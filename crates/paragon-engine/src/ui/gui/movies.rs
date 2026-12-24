@@ -19,6 +19,7 @@ pub(super) fn is_parchment_ability_movie(name: &str) -> bool {
         || name.eq_ignore_ascii_case("levelup")
         || name.eq_ignore_ascii_case("chargen")
         || name.eq_ignore_ascii_case("skills")
+        || name.eq_ignore_ascii_case("crafting")
 }
 
 /// A movie made plain SWF, or why it could not be.
@@ -57,8 +58,9 @@ struct MovieCacheState {
     overlay_generation: Option<u64>,
     patch_generation: Option<u64>,
     converted: HashMap<String, Arc<OnceLock<Converted>>>,
-    /// Patched/smoothed vanilla movies for the active `(overlay_generation, patch_generation)`.
-    final_swf: HashMap<(String, bool), Arc<OnceLock<Converted>>>,
+    /// Patched/smoothed vanilla movies for the active `(overlay_generation, patch_generation)`,
+    /// keyed by `(resolved_lower, smooth_bitmaps, font_scale_pct)`.
+    final_swf: HashMap<(String, bool, u16), Arc<OnceLock<Converted>>>,
     /// Processed standalone mod movies for the active `(overlay_generation, patch_generation)`,
     /// keyed by `(movie_name_lower, swf_hash, swf_len, smooth)`.
     mod_swf: HashMap<(String, u64, usize, bool), Arc<OnceLock<Arc<[u8]>>>>,
@@ -67,8 +69,8 @@ struct MovieCacheState {
     atlases: Option<Atlases>,
     fonts: Option<Option<(Arc<[u8]>, Arc<[u8]>)>>,
     /// Cached localized Scaleform font library (`fonts_<locale>.gfx` -> fallback `fonts_en-us.gfx`) converted to SWF
-    /// with `$TitleFont` / `$BodyFont` `ExportAssets`, keyed by active locale and invalidated on overlay reload.
-    font_lib: Option<(String, Option<Arc<[u8]>>)>,
+    /// with `$TitleFont` / `$BodyFont` `ExportAssets`, scaled for `(locale, font_scale_pct)` and invalidated on overlay reload.
+    font_lib: Option<(String, u16, Option<Arc<[u8]>>)>,
     dialog_tags: Option<Arc<[(String, String)]>>,
 }
 
@@ -172,34 +174,38 @@ impl MovieCache {
 
     /// Reads, converts, and caches the active locale's Scaleform font library (`fonts_<locale>.gfx`, falling back to
     /// `fonts_en-us.gfx`, matching `ScaleformManager::Initialize` 0x00515FE0) with `$TitleFont` and `$BodyFont`
-    /// `ExportAssets` synthesized so it can back both `gfxfontlib.swf` imports and Ruffle's `Library::global_fonts`.
-    pub(super) fn font_library(&self, index: &Arc<paragon_assets::Index>) -> Option<Arc<[u8]>> {
+    /// `ExportAssets` synthesized and all embedded fonts scaled to `font_scale_pct` (`85..=200`, default `100` = `1.0x`).
+    pub(super) fn font_library(&self, index: &Arc<paragon_assets::Index>, font_scale_pct: u16) -> Option<Arc<[u8]>> {
+        let font_scale_pct = paragon_plugin::gui::UiFontScale(font_scale_pct).clamped();
         let locale = index.language().to_ascii_lowercase();
         let (reset_gen, generation) = {
             let mut state = self.0.state.lock().unwrap();
             Self::sync_overlay(index, &mut state);
-            if let Some((cached_locale, cached)) = &state.font_lib
+            if let Some((cached_locale, cached_scale, cached)) = &state.font_lib
                 && *cached_locale == locale
+                && *cached_scale == font_scale_pct
             {
                 return cached.clone();
             }
             (state.reset_generation, index.overlay_generation())
         };
+        let font_scale = paragon_plugin::gui::UiFontScale(font_scale_pct).scale_factor();
         let candidates = [format!("fonts_{locale}.gfx"), "fonts_en-us.gfx".to_owned()];
         let loaded: Option<Arc<[u8]>> = candidates.iter().find_map(|candidate| {
             let resolved = Self::resolve_movie_file(index, candidate);
             let bytes = index.read(&resolved).ok()?;
             let (swf, _) = gfx::to_swf(&bytes, &mut |_| None).ok()?;
             let exported = paragon_gui::fonts::with_font_lib_exports(&swf)?;
+            let scaled = paragon_gui::fonts::scale_fonts_in_swf(&exported, font_scale).unwrap_or(exported);
             info!(
-                "gui: loaded localized font library {resolved} ({} bytes)",
-                exported.len()
+                "gui: loaded localized font library {resolved} ({} bytes, font_scale={font_scale_pct}%)",
+                scaled.len()
             );
-            Some(Arc::from(exported))
+            Some(Arc::from(scaled))
         });
         let mut state = self.0.state.lock().unwrap();
         if state.reset_generation == reset_gen && state.overlay_generation == Some(generation) {
-            state.font_lib = Some((locale, loaded.clone()));
+            state.font_lib = Some((locale, font_scale_pct, loaded.clone()));
         }
         loaded
     }
@@ -269,8 +275,18 @@ impl MovieCache {
             {
                 swf = patched;
             }
-            if stem.eq_ignore_ascii_case("gp_inventory")
-                && let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf)
+            if stem.eq_ignore_ascii_case("gp_inventory") {
+                if let Some(patched) = paragon_gui::patch::disable_stagger_initial_load(&swf) {
+                    swf = patched;
+                }
+                if let Some(patched) = paragon_gui::patch::fix_gp_inventory_category_icons(&swf) {
+                    swf = patched;
+                }
+            }
+            // Console `gp_abilities`/`gp_levelup` dim unlearned icons with a 75% black quad (`#000000`) that visibly
+            // darkens during fade-in; PC `abilities`/`levelup` use a 60% parchment wash (`#D7C58C`) and must keep it.
+            if (stem.eq_ignore_ascii_case("gp_abilities") || stem.eq_ignore_ascii_case("gp_levelup"))
+                && let Some(patched) = paragon_gui::patch::dim_book_ability_icons_via_color_transform(&swf)
             {
                 swf = patched;
             }
@@ -303,8 +319,33 @@ impl MovieCache {
                 }
             }
             // Replace the dead EA store & download progress tabs in Downloadable Content with `Installed Content` + `Paragon Mods`.
-            if stem.eq_ignore_ascii_case("prccontentmanager")
-                && let Some(patched) = paragon_gui::content_movie::patch_content_manager(&swf)
+            if stem.eq_ignore_ascii_case("prccontentmanager") || stem.eq_ignore_ascii_case("gp_prccontentmanager") {
+                let tab_lbl = paragon_core::i18n::tr("Paragon Mods");
+                let ver_lbl = paragon_core::i18n::tr("Version:");
+                let link_lbl = paragon_core::i18n::tr("Link:");
+                let labels = paragon_gui::content_movie::ContentLabels {
+                    paragon_tab: &tab_lbl,
+                    version: &ver_lbl,
+                    link: &link_lbl,
+                };
+                let patched = if stem.eq_ignore_ascii_case("prccontentmanager") {
+                    paragon_gui::content_movie::patch_content_manager_with_labels(&swf, labels)
+                } else {
+                    paragon_gui::content_movie::patch_console_content_manager_with_labels(&swf, labels)
+                };
+                if let Some(patched) = patched {
+                    swf = patched;
+                }
+            }
+            if stem.eq_ignore_ascii_case("journal")
+                && let Some(patched) = paragon_gui::content_movie::strip_journal_bioware_points(&swf)
+            {
+                swf = patched;
+            }
+            // Enable HTML on Crafting's `Description_mc` (`gp_crafting.gfx` and `crafting.gfx`) so Detailed Stats
+            // annotations on potions, poisons, traps, and runes render formatted instead of raw HTML tags.
+            if (stem.eq_ignore_ascii_case("gp_crafting") || stem.eq_ignore_ascii_case("crafting"))
+                && let Some(patched) = paragon_gui::patch::enable_edit_text_html(&swf, "Description_mc")
             {
                 swf = patched;
             }
@@ -328,7 +369,9 @@ impl MovieCache {
         file: &str,
         scaleform: Option<&paragon_plugin::gui::ModScaleform>,
         smooth_bitmaps: bool,
+        font_scale_pct: u16,
     ) -> Converted {
+        let font_scale_pct = paragon_plugin::gui::UiFontScale(font_scale_pct).clamped();
         let resolved = Self::resolve_movie_file(index, file);
         if let Some(sf) = scaleform
             && let Some(child) = sf.child_swf(file).or_else(|| sf.child_swf(&resolved))
@@ -338,17 +381,22 @@ impl MovieCache {
         }
         let stem = resolved.rsplit_once('.').map_or(resolved.as_str(), |(s, _)| s);
         if stem.eq_ignore_ascii_case("gfxfontlib")
-            && let Some(font_lib) = self.font_library(index)
+            && let Some(font_lib) = self.font_library(index, font_scale_pct)
         {
             return Ok(font_lib);
         }
+        let effective_font_scale_pct = if is_console_movie_stem(stem) {
+            paragon_plugin::gui::UiFontScale::DEFAULT
+        } else {
+            font_scale_pct
+        };
         let patch_generation = scaleform.map_or(0, paragon_plugin::gui::ModScaleform::patch_generation);
         let cell = {
             let mut state = self.0.state.lock().unwrap();
             Self::sync_generations(index, patch_generation, &mut state);
             state
                 .final_swf
-                .entry((resolved.to_ascii_lowercase(), smooth_bitmaps))
+                .entry((resolved.to_ascii_lowercase(), smooth_bitmaps, effective_font_scale_pct))
                 .or_default()
                 .clone()
         };
@@ -364,10 +412,18 @@ impl MovieCache {
             } else {
                 base
             };
-            if smooth_bitmaps {
-                Ok(Arc::from(paragon_gui::smooth::smooth_bitmap_fills(&patched)))
+            let font_scale = paragon_plugin::gui::UiFontScale(effective_font_scale_pct).scale_factor();
+            let font_scaled = if (font_scale - 1.0).abs() > 1e-4
+                && let Some(scaled) = paragon_gui::fonts::scale_movie_fonts_and_edit_texts(&patched, font_scale)
+            {
+                Arc::from(scaled)
             } else {
-                Ok(patched)
+                patched
+            };
+            if smooth_bitmaps {
+                Ok(Arc::from(paragon_gui::smooth::smooth_bitmap_fills(&font_scaled)))
+            } else {
+                Ok(font_scaled)
             }
         })
         .clone()
@@ -409,9 +465,15 @@ impl MovieCache {
                 {
                     return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                 }
-                self.converted_patched(index, lib_file, scaleform, false)
-                    .ok()
-                    .map(|s| s.to_vec())
+                self.converted_patched(
+                    index,
+                    lib_file,
+                    scaleform,
+                    false,
+                    paragon_plugin::gui::UiFontScale::DEFAULT,
+                )
+                .ok()
+                .map(|s| s.to_vec())
             });
             let patched = match scaleform {
                 Some(sf) => sf.apply_movie_patches(movie_name, inlined),
@@ -557,7 +619,13 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
                     paragon_assets::profile::on_pool(|| {
                         let file = format!("{movie}.swf");
                         let _ = cache.converted(&index, &file);
-                        let _ = cache.converted_patched(&index, &file, None, true);
+                        let _ = cache.converted_patched(
+                            &index,
+                            &file,
+                            None,
+                            true,
+                            paragon_plugin::gui::UiFontScale::DEFAULT,
+                        );
                     });
                 }
             });
@@ -629,7 +697,16 @@ pub(super) struct DormantVariant {
     pub(super) loaded_stem: String,
     pub(super) loaded_platform: &'static str,
     pub(super) overlay_generation: u64,
+    pub(super) font_scale: u16,
     pub(super) had_gamepad_listener: bool,
+}
+
+/// Whether `stem` is a Console / Ferelden on the Couch movie (`gp_*`, `radialquickbar`, `battlemenu`), which already
+/// uses large 18pt TV-sized fonts and therefore stays at `1.0x` regardless of PC [`UiFontScale`].
+pub(in crate::ui::gui) fn is_console_movie_stem(stem: &str) -> bool {
+    stem.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("gp_"))
+        || stem.eq_ignore_ascii_case("radialquickbar")
+        || stem.eq_ignore_ascii_case("battlemenu")
 }
 
 /// Whether `name` is a persistent HUD/overlay movie whose alternate input-mode variant stays warm while inactive.
@@ -690,6 +767,8 @@ pub(super) struct Movie {
     pub(super) loaded_platform: &'static str,
     /// Asset overlay generation (`Install::overlay_generation`) under which [`Self::gui`] was created.
     pub(super) loaded_overlay_generation: u64,
+    /// Independent PC font scale percentage (`UiFontScale`) under which [`Self::gui`] was created.
+    pub(super) loaded_font_scale: u16,
     /// Warm alternate-mode player (`PC` vs `XBOX`/`PS3`) retained across live input-mode switches.
     pub(super) dormant: Option<Box<DormantVariant>>,
 }
@@ -828,6 +907,7 @@ impl Movie {
             loaded_stem: String::new(),
             loaded_platform: "",
             loaded_overlay_generation: 0,
+            loaded_font_scale: paragon_plugin::gui::UiFontScale::DEFAULT,
             dormant: None,
         }
     }
@@ -1272,6 +1352,7 @@ mod playback {
             desired_platform: &'static str,
             platform_sensitive: bool,
             overlay_generation: u64,
+            font_scale: u16,
             had_gamepad_listener: bool,
             shared: &Shared,
             i: usize,
@@ -1291,11 +1372,13 @@ mod playback {
                 loaded_stem: std::mem::take(&mut self.loaded_stem),
                 loaded_platform: self.loaded_platform,
                 overlay_generation: self.loaded_overlay_generation,
+                font_scale: self.loaded_font_scale,
                 had_gamepad_listener,
             });
             shared.0.frames.lock().unwrap()[i] = None;
             let matches_dormant = self.dormant.as_ref().is_some_and(|d| {
                 d.overlay_generation == overlay_generation
+                    && d.font_scale == font_scale
                     && d.loaded_stem == desired_stem
                     && (!platform_sensitive || d.loaded_platform == desired_platform)
             });
@@ -1313,6 +1396,7 @@ mod playback {
                 self.loaded_stem = incoming.loaded_stem;
                 self.loaded_platform = incoming.loaded_platform;
                 self.loaded_overlay_generation = incoming.overlay_generation;
+                self.loaded_font_scale = incoming.font_scale;
                 self.double = [false; 3];
                 self.held = [false; 3];
                 self.outro_played = false;
@@ -1378,6 +1462,7 @@ mod playback {
                 self.loaded_stem.clear();
                 self.loaded_platform = "";
                 self.loaded_overlay_generation = 0;
+                self.loaded_font_scale = paragon_plugin::gui::UiFontScale::DEFAULT;
             }
         }
 
@@ -2023,9 +2108,9 @@ mod tests {
         index.add_override_folder("fonts", &overrides);
 
         let cache = MovieCache::default();
-        let lib = cache.font_library(&index).expect("localized font_library");
+        let lib = cache.font_library(&index, 100).expect("localized font_library");
         let via_gfxfontlib = cache
-            .converted_patched(&index, "gfxfontlib.swf", None, false)
+            .converted_patched(&index, "gfxfontlib.swf", None, false, 100)
             .expect("gfxfontlib.swf resolves via localized font library");
         assert!(Arc::ptr_eq(&lib, &via_gfxfontlib));
         assert!(lib.windows(b"$TitleFont".len()).any(|w| w == b"$TitleFont"));
@@ -2223,10 +2308,10 @@ mod tests {
 
         // Vanilla final_swf caches per active patch generation and evicts older generations.
         let v1 = cache
-            .converted_patched(&index, "quickbar.swf", Some(&sf), false)
+            .converted_patched(&index, "quickbar.swf", Some(&sf), false, 12)
             .expect("vanilla gen 1");
         let v1_again = cache
-            .converted_patched(&index, "quickbar.swf", Some(&sf), false)
+            .converted_patched(&index, "quickbar.swf", Some(&sf), false, 12)
             .expect("vanilla gen 1 cached");
         assert!(Arc::ptr_eq(&v1, &v1_again));
         assert_eq!(cache.0.state.lock().unwrap().final_swf.len(), 1);
@@ -2235,7 +2320,7 @@ mod tests {
         // Advancing patch_generation evicts stale final_swf and mod_swf entries instead of retaining them.
         sf.bump_patch_generation();
         let v2 = cache
-            .converted_patched(&index, "quickbar.swf", Some(&sf), true)
+            .converted_patched(&index, "quickbar.swf", Some(&sf), true, 12)
             .expect("vanilla gen 2");
         assert!(!Arc::ptr_eq(&v1, &v2));
         {
@@ -2512,7 +2597,7 @@ mod tests {
 
         // First switch to Console: stashes PC player into `dormant` and returns None (cache miss).
         assert_eq!(
-            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, false, &shared, 0),
+            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, 100, false, &shared, 0),
             None
         );
         assert!(movie.gui.is_none());
@@ -2530,10 +2615,11 @@ mod tests {
         movie.loaded_stem = "gp_popuplayer".into();
         movie.loaded_platform = "XBOX";
         movie.loaded_overlay_generation = 7;
+        movie.loaded_font_scale = 100;
 
         // Second switch back to PC: instant cache hit, stashes Console player with its gamepad listener flag.
         assert_eq!(
-            movie.swap_dormant_variant("popuplayer", "PC", true, 7, true, &shared, 0),
+            movie.swap_dormant_variant("popuplayer", "PC", true, 7, 100, true, &shared, 0),
             Some(false)
         );
         assert!(movie.gui.is_some());
@@ -2552,7 +2638,7 @@ mod tests {
 
         // Third switch back to Console: instant cache hit, restores `had_gamepad_listener == true`.
         assert_eq!(
-            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, false, &shared, 0),
+            movie.swap_dormant_variant("gp_popuplayer", "XBOX", true, 7, 100, false, &shared, 0),
             Some(true)
         );
         assert_eq!(
@@ -2562,7 +2648,7 @@ mod tests {
 
         // Overlay generation mismatch (campaign switch) forces cache miss instead of waking a stale dormant player.
         assert_eq!(
-            movie.swap_dormant_variant("popuplayer", "PC", true, 8, true, &shared, 0),
+            movie.swap_dormant_variant("popuplayer", "PC", true, 8, 100, true, &shared, 0),
             None
         );
         assert!(movie.gui.is_none());

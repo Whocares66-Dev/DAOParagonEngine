@@ -173,6 +173,9 @@ impl Plugin for GuiPlugin {
                 .unwrap_or_default();
             app.insert_resource(scale);
         }
+        if !app.world().contains_resource::<paragon_plugin::gui::UiFontScale>() {
+            app.init_resource::<paragon_plugin::gui::UiFontScale>();
+        }
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
@@ -185,6 +188,7 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
             .init_resource::<SharedTree>()
+            .init_resource::<tree_refresh::quickbar::RadialConsumableCache>()
             .init_resource::<paragon_core::gui::panels::item_list::NewlyAcquiredShown>()
             // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).

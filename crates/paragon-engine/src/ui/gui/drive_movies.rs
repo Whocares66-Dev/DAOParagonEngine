@@ -190,6 +190,9 @@ pub(super) struct Kept {
     invokes: Vec<Invoke>,
     portraits: PortraitTargets,
     front_end_nav: FrontEndGamepadNav,
+    /// Active `OptionsMenu.ms_nCurrentTab` captured across PC <-> Console `optionsmenu` hot-swaps so switching input
+    /// modes keeps the player on the same tab (`Game` / `Controls` / `Audio` / `Video` / `Paragon`).
+    pending_options_tab: Option<i32>,
     /// Currently displayed Detailed Stats formula hover URL (`paragon-formula:...`) on a parchment menu, so moving
     /// off the number clears only our tooltip without disturbing native movie tooltips.
     formula_tooltip: Option<String>,
@@ -641,12 +644,17 @@ fn drive_movies(
         .unwrap_or_default();
     let ui_scale_factor = ui_scale.factor_for(view);
     let smooth_bitmaps = ui_scale.auto || (ui_scale_factor - 1.0).abs() > 1e-4;
+    let font_scale = world
+        .get_resource::<paragon_plugin::gui::UiFontScale>()
+        .copied()
+        .unwrap_or_default()
+        .clamped();
     let delta = world.resource::<Time<Real>>().delta_secs();
     // After a long frame the interface's animation runs slower than real time rather than jumping.
     let dt = delta.min(GUI_FRAME_STEP_LIMIT);
-    let gamepad_mode = world
+    let (gamepad_mode, mode_switched_this_frame) = world
         .get_resource::<crate::input::controller::ControllerState>()
-        .is_some_and(crate::input::controller::ControllerState::is_gamepad);
+        .map_or((false, false), |c| (c.is_gamepad(), c.mode_switched_this_frame));
     // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
     // rectangle (`MouseToViewport` 0x00510850); outside it, or with the pointer out of the window, there is none.
     // In Gamepad mode the OS cursor is hidden, so ignore the stationary window cursor (keeping explicit test cursors)
@@ -700,6 +708,12 @@ fn drive_movies(
         ime_messages,
         ..
     } = keep;
+    let pointer_buttons = if mode_switched_this_frame {
+        typed.clear();
+        [false; 3]
+    } else {
+        pointer_buttons
+    };
     let tree = world.resource::<SharedTree>().clone();
     let shared = world.resource::<Shared>().clone();
     portrait_targets(world, &shared, &mut keep.portraits);
@@ -710,11 +724,9 @@ fn drive_movies(
         .get_resource::<crate::input::controller::GamepadGuiBridge>()
         .cloned();
     let install_index = world.resource::<Install>().0.clone();
-    let (gamepad_events, pending_radial_invoke) = world
-        .get_resource_mut::<crate::input::controller::ControllerState>()
-        .map_or((Vec::new(), None), |mut c| {
-            (c.movie_events.clone(), c.pending_radial_invoke.take())
-        });
+    let gamepad_events = world
+        .get_resource::<crate::input::controller::ControllerState>()
+        .map_or_else(Vec::new, |c| c.movie_events.clone());
     // Flush mod sound requests into Paragon's real interface sound system.
     if let Some(sf) = &scaleform {
         for req in sf.drain_sounds() {
@@ -894,18 +906,29 @@ fn drive_movies(
                 )
                 .to_owned();
                 let platform_sensitive = paragon_core::gui::controller::movie_uses_console_platform(logical_stem);
+                let effective_font_scale = if super::movies::is_console_movie_stem(&desired_stem) {
+                    paragon_plugin::gui::UiFontScale::DEFAULT
+                } else {
+                    font_scale
+                };
+                let font_changed = movie.loaded_font_scale != effective_font_scale
+                    && (logical_stem != "optionsmenu"
+                        || top_screen != paragon_core::gui::full_screen::Screen::Options
+                        || !movie.held[0]);
                 if !buried_under_pushed
                     && !popup_busy
                     && (movie.loaded_stem != desired_stem
-                        || (platform_sensitive && movie.loaded_platform != desired_platform))
+                        || (platform_sensitive && movie.loaded_platform != desired_platform)
+                        || font_changed)
                 {
-                    if retains_dormant_variant(&movie.name) {
+                    if !font_changed && retains_dormant_variant(&movie.name) {
                         let had_listener = gamepad_bridge.as_ref().is_some_and(|gb| gb.has_listener(&movie.name));
                         let woken = movie.swap_dormant_variant(
                             &desired_stem,
                             desired_platform,
                             platform_sensitive,
                             overlay_generation,
+                            effective_font_scale,
                             had_listener,
                             &shared,
                             i,
@@ -940,8 +963,28 @@ fn drive_movies(
                             tree.lock().floaty_variant_reset(mode);
                         }
                     } else {
+                        if logical_stem == "optionsmenu"
+                            && let Some(gui) = movie.gui.as_mut()
+                            && let ExternalValue::Number(tab) = gui.get_variable("OptionsMenu.ms_nCurrentTab")
+                        {
+                            let tab = tab as i32;
+                            if options_tab_to_console_index(tab).is_some() {
+                                keep.pending_options_tab = Some(tab);
+                            }
+                        }
                         let prior_invokes = tree.lock().invokes.len();
                         movie.close_and_remove(at, &tree, &shared, i);
+                        if movie.name == "floatylayer" {
+                            let mode = if use_console_ui {
+                                paragon_core::gui::controller::UiMode::Console
+                            } else {
+                                paragon_core::gui::controller::UiMode::Pc
+                            };
+                            tree.lock().floaty_variant_reset(mode);
+                        }
+                        if movie.name == "minimap" {
+                            keep.map_batch.0 = 0;
+                        }
                         // Hot-swapping an active pushed screen (e.g. `SaveLoad`/`Options` over `MainMenu`/`StartMenu`)
                         // is not closing the scene: discard `ShowContents` invokes queued by `FinishSceneFromGame` so
                         // buried parent menus do not reappear behind the swapped screen or re-register gamepad input.
@@ -1023,6 +1066,7 @@ fn drive_movies(
                     view,
                     scale_factor: ui_scale_factor,
                     smooth_bitmaps,
+                    font_scale,
                 };
                 if !create.make(movie, i, device) {
                     continue;
@@ -1200,6 +1244,20 @@ fn drive_movies(
         keep.outro_done.clear();
         keep.outro_done.resize(movie_count, false);
 
+        // Reconcile Flash's `RadialQuickbar.s_bVisible` against `tree.controller.radial_open` BEFORE Phase 1 steps
+        // any timeline (and again right after Phase 1 if `radialquickbar` just finished starting on its first open).
+        // Running `SafeShowRadialQuickbar()` before `step()` clears any stale `s_PrimaryController.OnFinished`
+        // closing tween before it can fire `HideGUIScreen RadialQuickbar`, and level-triggered sync guarantees
+        // `SafeHideRadialQuickbar()` always runs whenever the host closes the wheel (including Hold-LT AoE casts).
+        let (want_radial_open, radial_toggle) = {
+            let t = tree.lock();
+            (
+                t.controller.radial_open,
+                t.options.number("GameOptions.RadialToggle") != 0.0,
+            )
+        };
+        sync_radial_quickbar(movies, &keep.open, &mut keep.touched, want_radial_open, radial_toggle);
+
         // Phase 1: sync portrait targets across loaded movies, then step, initialize, lay out, and advance outro state.
         for (i, movie) in movies.list.iter_mut().enumerate() {
             // Unbind removed/resized portrait textures on every loaded movie (including hidden HUD movies),
@@ -1277,7 +1335,9 @@ fn drive_movies(
                 movie.size = view;
                 movie.scale = ui_scale_factor;
                 movie.last_hit = None;
-                update_movie_layouts(&movie.name, gui, &tree);
+                if movie.started {
+                    update_movie_layouts(&movie.name, gui, &tree);
+                }
             }
             let just_started = !movie.started;
             keep.just_started[i] = just_started;
@@ -1316,10 +1376,6 @@ fn drive_movies(
                     // (`Abilities.INCREMENTAL = 1`), which creates only 1 talent/spell row every 4 frames (~1+ s pop-in).
                     gui.set_variable("Abilities.INCREMENTAL", ExternalValue::Number(0.0));
                 }
-                if movie.loaded_stem.eq_ignore_ascii_case("gp_inventory") {
-                    // Skip Ferelden-On-The-Couch's `GPCatRetry_mc` 12-frame category re-filter; a no-op on vanilla movies.
-                    gui.set_variable("_root.GPCatDone", ExternalValue::Bool(true));
-                }
                 gui.start_scene_from_game();
                 if movie.loaded_stem.eq_ignore_ascii_case("gp_chargen")
                     && gui.get_variable("CharGen.bShowPreChargenChoices") == ExternalValue::Bool(true)
@@ -1336,22 +1392,22 @@ fn drive_movies(
                         &[ExternalValue::String("CharacterGeneration".into())],
                     );
                 }
-                update_movie_layouts(&movie.name, gui, &tree);
-                if movie.name == "radialquickbar" {
-                    let (radial_open, radial_toggle) = {
-                        let t = tree.lock();
-                        (
-                            t.controller.radial_open,
-                            t.options.number("GameOptions.RadialToggle") != 0.0,
-                        )
-                    };
-                    if radial_open {
-                        gui.set_variable(
-                            "_root.RadialQuickbar_mc.m_bIsToggle",
-                            ExternalValue::Bool(radial_toggle),
-                        );
-                        gui.invoke("RadialQuickbarScene", "SafeShowRadialQuickbar", &[]);
-                    }
+                // `OpenMovie` (0x00514B10) -> `StartSceneFromGame` (0x00518D2D) does not call
+                // `MovieUtils.UpdateAllLayouts()` (`0x00511D20` runs only on resize/viewport changes):
+                // `SceneManager.BeginScene` sets `SafeZone(1.0)` for `"PC"` movies and lays out each
+                // `GUIElement` once in parent-before-child order before child `_init` callbacks can hide
+                // children (e.g. `conversation.gfx` `InitBackground` hiding `ResponseBackground_mc` when
+                // `m_nLetterboxHeight >= 40`, which zeroes `ButtonContainer_mc._height` under
+                // `GFxSprite::GetBounds` and would push the response list 175 px off-screen if
+                // `UpdateAllLayouts` re-ran before responses appeared). Console-platform movies
+                // (`Scaleform.Platform != "PC"`) still need `update_movie_layouts` to replace
+                // `BeginScene`'s hardcoded `0.9` safe zone with Paragon's `CONSOLE_SAFE_ZONE` (0.85) or `1.0`.
+                let needs_post_start_layout = tree.lock().controller.console_ui_active()
+                    && paragon_core::gui::controller::movie_uses_console_platform(&movie.name);
+                if needs_post_start_layout {
+                    update_movie_layouts(&movie.name, gui, &tree);
+                } else if movie.name == "floatylayer" {
+                    sync_floaty_stage(gui, &tree);
                 }
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {
@@ -1406,6 +1462,9 @@ fn drive_movies(
         }
 
         // Phase 2: deliver sounds, posted invokes, and posted stops across all loaded movies before token delivery.
+        // Reconcile `radialquickbar` again in case Phase 1 just started it for the first time.
+        sync_radial_quickbar(movies, &keep.open, &mut keep.touched, want_radial_open, radial_toggle);
+        sync_pending_options_tab(movies, &keep.open, &mut keep.touched, &mut keep.pending_options_tab);
         for row in tree.lock().gui_sounds.drain(..) {
             sounds.push(row, "Click");
         }
@@ -1417,19 +1476,23 @@ fn drive_movies(
             at,
             &mut keep.touched,
         );
-        let radial_toggle = tree.lock().options.number("GameOptions.RadialToggle") != 0.0;
+        let radial_page = tree.lock().controller.radial_page;
         deliver_gamepad_input(
             movies,
             &keep.open,
-            &keep.just_started,
             &mut keep.touched,
             &mut keep.front_end_nav,
             gamepad_bridge.as_ref(),
             gamepad_mode,
             &gamepad_events,
-            pending_radial_invoke,
-            radial_toggle,
+            radial_page,
         );
+        // If Flash hid the radial wheel synchronously during gamepad input (e.g. B or skill activation in Toggle-LT
+        // mode), mirror that to `tree.controller.radial_open` immediately instead of waiting ~10 tween frames for
+        // `OnFinished -> HideGUIScreen RadialQuickbar`.
+        if want_radial_open && radial_quickbar_visible(movies, &keep.open) == Some(false) {
+            tree.lock().controller.radial_open = false;
+        }
 
         // Phase 3: deliver token updates (`DeliverAllTokens`), host batches, external drag, and draw visible movies.
         tree.lock().resolution = size;
@@ -1522,9 +1585,60 @@ fn drive_movies(
     }
 }
 
-/// Delivers radial quickbar show/hide invokes and native Scaleform `_global.Gamepad` button events to the frontmost
-/// open movie that registered via `EnableGamepadEvents` (cascading `ForwardGamepadInput` to lower listening movies,
-/// and invoking `RadialQuickbarScene.DoAction` when `radialquickbar` forwards `BOTTOM_ACTION`).
+/// Level-triggered reconciliation between host `want_open` (`tree.controller.radial_open`) and Flash's
+/// `RadialQuickbar.s_bVisible`, invoking `SafeShowRadialQuickbar` / `SafeHideRadialQuickbar` only when they differ.
+fn sync_radial_quickbar(
+    movies: &mut Movies,
+    open: &[bool],
+    touched: &mut [bool],
+    want_open: bool,
+    radial_toggle: bool,
+) {
+    let Some((idx, movie)) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(i, m)| m.name == "radialquickbar" && m.started && (!want_open || open.get(*i) == Some(&true)))
+    else {
+        return;
+    };
+    let Some(gui) = movie.gui.as_mut().filter(|g| g.is_ready()) else {
+        return;
+    };
+    let is_visible = matches!(gui.get_variable("RadialQuickbar.s_bVisible"), ExternalValue::Bool(true));
+    if want_open == is_visible {
+        return;
+    }
+    gui.set_variable(
+        "_root.RadialQuickbar_mc.m_bIsToggle",
+        ExternalValue::Bool(radial_toggle),
+    );
+    let method = if want_open {
+        "SafeShowRadialQuickbar"
+    } else {
+        "SafeHideRadialQuickbar"
+    };
+    gui.invoke("RadialQuickbarScene", method, &[]);
+    touched[idx] = true;
+}
+
+/// Returns `RadialQuickbar.s_bVisible` if the movie is started, open, and ready.
+fn radial_quickbar_visible(movies: &mut Movies, open: &[bool]) -> Option<bool> {
+    let (_, movie) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(i, m)| m.name == "radialquickbar" && m.started && open.get(*i) == Some(&true))?;
+    let gui = movie.gui.as_mut().filter(|g| g.is_ready())?;
+    Some(matches!(
+        gui.get_variable("RadialQuickbar.s_bVisible"),
+        ExternalValue::Bool(true)
+    ))
+}
+
+/// Delivers native Scaleform `_global.Gamepad` button events to the frontmost open movie that registered via
+/// `EnableGamepadEvents` (cascading `ForwardGamepadInput` to lower listening movies, and invoking
+/// `RadialQuickbarScene.DoAction` when `radialquickbar` forwards `BOTTOM_ACTION`).
 /// When in gamepad mode over vanilla PC front-end screens that do not register `_global.Gamepad` (`startmenu2`,
 /// `newgame`), drives their native button clips (`StartMenu.ms_StartMenuButtons.*`, `GameButton*_mc`) directly so
 /// controller navigation works on unmodded front-end movies.
@@ -1535,37 +1649,33 @@ fn drive_movies(
 fn deliver_gamepad_input(
     movies: &mut Movies,
     open: &[bool],
-    just_started: &[bool],
     touched: &mut [bool],
     front_end_nav: &mut FrontEndGamepadNav,
     gamepad_bridge: Option<&crate::input::controller::GamepadGuiBridge>,
     gamepad_mode: bool,
     events: &[paragon_core::gui::controller::GamepadMovieEvent],
-    pending_radial_invoke: Option<bool>,
-    radial_toggle: bool,
+    radial_page: i32,
 ) {
     use paragon_core::gui::controller::{button_id, event_type};
 
-    if let Some(show) = pending_radial_invoke
-        && let Some((idx, movie)) = movies
-            .list
-            .iter_mut()
-            .enumerate()
-            .find(|(i, m)| m.name == "radialquickbar" && m.started && (!show || open.get(*i) == Some(&true)))
-        && !(show && just_started.get(idx) == Some(&true))
+    // Keep `RadialQuickbar.m_BMPage` synchronized with the Right Trigger Battle Menu page (`0` = slots 1..3,
+    // `1` = slots 4..6) before delivering button events so radial ability assignment (`s_bIsAssigning`) maps
+    // X/Y/B to the visible slot trio.
+    if let Some((idx, movie)) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(i, m)| m.name == "radialquickbar" && m.started && open.get(*i) == Some(&true))
         && let Some(gui) = movie.gui.as_mut().filter(|g| g.is_ready())
     {
-        gui.set_variable(
-            "_root.RadialQuickbar_mc.m_bIsToggle",
-            ExternalValue::Bool(radial_toggle),
-        );
-        let method = if show {
-            "SafeShowRadialQuickbar"
-        } else {
-            "SafeHideRadialQuickbar"
-        };
-        gui.invoke("RadialQuickbarScene", method, &[]);
-        touched[idx] = true;
+        let want_bm_page = f64::from(radial_page);
+        if matches!(
+            gui.get_variable("RadialQuickbar.m_BMPage"),
+            ExternalValue::Number(cur) if cur != want_bm_page
+        ) {
+            gui.invoke("RadialQuickbar", "BMTogglePage", &[]);
+            touched[idx] = true;
+        }
     }
 
     let start_menu_open = movies
@@ -1779,6 +1889,83 @@ fn new_game_buttons(gui: &mut Gui) -> Vec<String> {
             clip_focusable(gui, &clip).then_some(clip)
         })
         .collect()
+}
+
+/// Maps shared `OptionsMenu.ms_nCurrentTab` values (`0=Game, 2=Controls, 3=Audio, 4=Video, 1=Paragon`) to the
+/// 0-based `OptionsMenu.OptionGroups` index in `gp_optionsmenu.gfx`.
+fn options_tab_to_console_index(tab: i32) -> Option<usize> {
+    match tab {
+        0 => Some(0), // Game
+        2 => Some(1), // Controls
+        3 => Some(2), // Audio
+        4 => Some(3), // Video (OnlineTab_mc relabeled by Ferelden on the Couch)
+        1 => Some(4), // Paragon (ParagonTab_mc)
+        _ => None,
+    }
+}
+
+/// Maps shared `OptionsMenu.ms_nCurrentTab` values (`0=Game, 2=Controls, 3=Audio, 4=Video, 1=Paragon`) to the tab
+/// button instance name inside `optionsmenu.gfx`'s `OptionTabsGroup_mc`.
+fn options_tab_to_pc_clip(tab: i32) -> Option<&'static str> {
+    match tab {
+        0 => Some("GameTab_mc"),
+        2 => Some("ControlsTab_mc"),
+        3 => Some("AudioTab_mc"),
+        4 => Some("VideoTab_mc"),
+        1 => Some("OnlineTab_mc"),
+        _ => None,
+    }
+}
+
+/// Restores a captured `OptionsMenu.ms_nCurrentTab` after a PC <-> Console `optionsmenu` hot-swap once the newly
+/// created movie's tab buttons have finished initializing.
+fn sync_pending_options_tab(movies: &mut Movies, open: &[bool], touched: &mut [bool], pending: &mut Option<i32>) {
+    let Some(tab) = *pending else {
+        return;
+    };
+    let Some((i, movie)) = movies
+        .list
+        .iter_mut()
+        .enumerate()
+        .find(|(i, m)| open.get(*i) == Some(&true) && m.name == "optionsmenu")
+    else {
+        *pending = None;
+        return;
+    };
+    let Some(gui) = movie.gui.as_mut().filter(|g| movie.started && g.is_ready()) else {
+        return;
+    };
+    if movie.loaded_stem.eq_ignore_ascii_case("gp_optionsmenu") {
+        let ExternalValue::Number(len) = gui.get_variable("_global.OptionsMenu.OptionGroups.length") else {
+            return;
+        };
+        if len < 5.0
+            || gui.get_variable("_global.OptionsMenu.OptionGroups.4.OnButtonAction") == ExternalValue::Undefined
+        {
+            return;
+        }
+        if let Some(target_idx) = options_tab_to_console_index(tab) {
+            for _ in 0..target_idx {
+                gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
+            }
+            touched[i] = true;
+        }
+        *pending = None;
+    } else if let Some(tab_clip) = options_tab_to_pc_clip(tab) {
+        let Some(clip_path) = gui.find_clip_path(tab_clip) else {
+            return;
+        };
+        if gui.get_variable(&format!("{clip_path}.OnButtonAction")) == ExternalValue::Undefined {
+            return;
+        }
+        if tab != 0 {
+            gui.invoke(&clip_path, "SimulateButtonPush", &[]);
+            touched[i] = true;
+        }
+        *pending = None;
+    } else {
+        *pending = None;
+    }
 }
 
 /// Tracks the currently mouse-hovered (or selected) item on shared front-end menus (`startmenu2`, `newgame`) while in
@@ -2489,6 +2676,7 @@ mod tests {
             loaded_stem: String::new(),
             loaded_platform: "",
             loaded_overlay_generation: 0,
+            loaded_font_scale: paragon_plugin::gui::UiFontScale::DEFAULT,
             dormant: None,
         });
 
@@ -2640,6 +2828,7 @@ mod tests {
             loaded_stem: String::new(),
             loaded_platform: "",
             loaded_overlay_generation: 0,
+            loaded_font_scale: paragon_plugin::gui::UiFontScale::DEFAULT,
             dormant: None,
         };
         let mut movies = Movies::default();
@@ -2739,6 +2928,7 @@ mod tests {
             loaded_stem: String::new(),
             loaded_platform: "",
             loaded_overlay_generation: 0,
+            loaded_font_scale: paragon_plugin::gui::UiFontScale::DEFAULT,
             dormant: None,
         };
         let mut targets = PortraitTargets::default();
@@ -2941,6 +3131,7 @@ mod tests {
             loaded_stem: String::new(),
             loaded_platform: "",
             loaded_overlay_generation: 0,
+            loaded_font_scale: paragon_plugin::gui::UiFontScale::DEFAULT,
             dormant: None,
         });
 

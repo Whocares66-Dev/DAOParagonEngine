@@ -128,8 +128,6 @@ pub struct ControllerState {
     dpad_repeater: DirectionRepeater,
     left_stick_repeater: DirectionRepeater,
     right_stick_repeater: DirectionRepeater,
-    /// Pending radial show/hide invoke request for `radialquickbar.gfx`.
-    pub pending_radial_invoke: Option<bool>,
     /// Target auto-selected by proximity in Gamepad mode so leaving Gamepad mode clears only auto-targets.
     auto_target: Option<u32>,
     /// Seconds remaining where a manually D-Pad-cycled target is preserved over proximity auto-targeting.
@@ -137,6 +135,20 @@ pub struct ControllerState {
     /// Brief post-transition grace (seconds) after leaving Dialog/Cutscene/Movie/FullScreen/Popup/Radial
     /// so mashing B/X/Y to close a screen or skip dialogue does not fire a Battle Menu quickslot on return.
     world_action_grace: f32,
+    /// Latched when the radial wheel closes so trailing left-stick deflection from picking a wedge does
+    /// not inject `DirectMove` and immediately cancel the ability cast from the wheel; cleared once the
+    /// left stick returns inside `deadzone_left`.
+    pub require_left_stick_neutral: bool,
+    /// Latched when `radialquickbar.gfx` closes itself in Hold-LT mode (e.g. entering AoE ground targeting)
+    /// so holding LT does not immediately reopen the wheel on the same frame; cleared once LT is released.
+    require_lt_release_for_radial: bool,
+    /// True on the single frame `mode` transitioned (`KeyboardMouse <-> Gamepad`) so the triggering input only
+    /// switches the UI modality without also executing an action (such as `B` closing Inventory or `Esc` closing a
+    /// console menu).
+    pub mode_switched_this_frame: bool,
+    /// Digital button IDs pressed on the `KeyboardMouse -> Gamepad` switch frame whose matching release should also
+    /// be swallowed so movies never see an orphan `RELEASED` event.
+    suppressed_release_buttons: Vec<u8>,
 }
 
 impl Default for ControllerState {
@@ -158,10 +170,13 @@ impl Default for ControllerState {
             dpad_repeater: DirectionRepeater::default(),
             left_stick_repeater: DirectionRepeater::default(),
             right_stick_repeater: DirectionRepeater::default(),
-            pending_radial_invoke: None,
             auto_target: None,
             manual_target_timer: 0.0,
             world_action_grace: 0.0,
+            require_left_stick_neutral: false,
+            require_lt_release_for_radial: false,
+            mode_switched_this_frame: false,
+            suppressed_release_buttons: Vec::new(),
         }
     }
 }
@@ -349,6 +364,7 @@ pub fn poll_controller(
     state.movie_events.clear();
     state.left_trigger_just_pressed = false;
     state.left_trigger_just_released = false;
+    state.mode_switched_this_frame = false;
 
     let dt = time.delta_secs().min(0.1);
     let focused = pointer.focused();
@@ -397,6 +413,9 @@ pub fn poll_controller(
         }
     }
 
+    let mode_switched = state.mode != prev_mode;
+    state.mode_switched_this_frame = mode_switched;
+
     if let Some((entity, pad, name)) = active_entry {
         state.active_gamepad = Some(entity);
         if !matches!(config.preference, ControllerPreference::ForceGamepad(_)) {
@@ -410,64 +429,105 @@ pub fn poll_controller(
         let lt = trigger_value(pad, GamepadButton::LeftTrigger2);
         let rt = trigger_value(pad, GamepadButton::RightTrigger2);
 
-        state.analog = ControllerAnalog {
-            thumb_lx: lx,
-            thumb_ly: ly,
-            thumb_rx: rx,
-            thumb_ry: ry,
-            left_trigger: lt,
-            right_trigger: rt,
+        state.analog = if mode_switched {
+            ControllerAnalog::default()
+        } else {
+            ControllerAnalog {
+                thumb_lx: lx,
+                thumb_ly: ly,
+                thumb_rx: rx,
+                thumb_ry: ry,
+                left_trigger: lt,
+                right_trigger: rt,
+            }
         };
+        if state.require_left_stick_neutral && !state.radial_open && lx == 0.0 && ly == 0.0 {
+            state.require_left_stick_neutral = false;
+        }
 
         if state.mode == InputDeviceMode::Gamepad {
-            let mut events = Vec::new();
-            for (button, id) in DIGITAL_MOVIE_BUTTONS {
-                if pad.just_pressed(button) {
-                    events.push(GamepadMovieEvent::pressed(id));
-                }
-                if pad.just_released(button) {
-                    events.push(GamepadMovieEvent::released(id));
-                }
-            }
-
             let lt_down = lt >= config.trigger_threshold;
-            if lt_down && !state.left_trigger_held {
-                state.left_trigger_just_pressed = true;
-                events.push(GamepadMovieEvent::pressed(button_id::LEFT_TRIGGER));
-            } else if !lt_down && state.left_trigger_held {
-                state.left_trigger_just_released = true;
-                events.push(GamepadMovieEvent::released(button_id::LEFT_TRIGGER));
-            }
-            state.left_trigger_held = lt_down;
-
             let rt_down = rt >= config.trigger_threshold;
-            if rt_down && !state.right_trigger_held {
-                events.push(GamepadMovieEvent::pressed(button_id::RIGHT_TRIGGER));
-            } else if !rt_down && state.right_trigger_held {
-                events.push(GamepadMovieEvent::released(button_id::RIGHT_TRIGGER));
-            }
-            state.right_trigger_held = rt_down;
-
             let dpad = [
                 pad.pressed(GamepadButton::DPadUp),
                 pad.pressed(GamepadButton::DPadDown),
                 pad.pressed(GamepadButton::DPadLeft),
                 pad.pressed(GamepadButton::DPadRight),
             ];
-            state.dpad_repeater.update(dpad, DPAD_BUTTONS, dt, &mut events);
-            state
-                .left_stick_repeater
-                .update_stick(lx, ly, LEFT_STICK_BUTTONS, dt, &mut events);
-            state
-                .right_stick_repeater
-                .update_stick(rx, ry, RIGHT_STICK_BUTTONS, dt, &mut events);
-            state.movie_events = events;
+            if mode_switched {
+                // Consume the press/deflection that switched from Keyboard/Mouse to Gamepad so the first input
+                // only transitions the UI modality instead of also triggering an action (e.g. B closing Inventory).
+                state.suppressed_release_buttons.clear();
+                for (button, id) in DIGITAL_MOVIE_BUTTONS {
+                    if pad.pressed(button) || pad.just_pressed(button) {
+                        state.suppressed_release_buttons.push(id);
+                    }
+                }
+                state.left_trigger_held = lt_down;
+                state.right_trigger_held = rt_down;
+                if lt_down {
+                    state.require_lt_release_for_radial = true;
+                }
+                let mut discarded = Vec::new();
+                state.dpad_repeater.update(dpad, DPAD_BUTTONS, dt, &mut discarded);
+                state
+                    .left_stick_repeater
+                    .update_stick(lx, ly, LEFT_STICK_BUTTONS, dt, &mut discarded);
+                state
+                    .right_stick_repeater
+                    .update_stick(rx, ry, RIGHT_STICK_BUTTONS, dt, &mut discarded);
+            } else {
+                let mut events = Vec::new();
+                for (button, id) in DIGITAL_MOVIE_BUTTONS {
+                    if pad.just_pressed(button) {
+                        state.suppressed_release_buttons.retain(|&b| b != id);
+                        events.push(GamepadMovieEvent::pressed(id));
+                    }
+                    if pad.just_released(button) {
+                        if let Some(pos) = state.suppressed_release_buttons.iter().position(|&b| b == id) {
+                            state.suppressed_release_buttons.swap_remove(pos);
+                        } else {
+                            events.push(GamepadMovieEvent::released(id));
+                        }
+                    }
+                }
+
+                if lt_down && !state.left_trigger_held {
+                    state.left_trigger_just_pressed = true;
+                    events.push(GamepadMovieEvent::pressed(button_id::LEFT_TRIGGER));
+                } else if !lt_down && state.left_trigger_held {
+                    state.left_trigger_just_released = true;
+                    events.push(GamepadMovieEvent::released(button_id::LEFT_TRIGGER));
+                }
+                state.left_trigger_held = lt_down;
+                if !lt_down {
+                    state.require_lt_release_for_radial = false;
+                }
+
+                if rt_down && !state.right_trigger_held {
+                    events.push(GamepadMovieEvent::pressed(button_id::RIGHT_TRIGGER));
+                } else if !rt_down && state.right_trigger_held {
+                    events.push(GamepadMovieEvent::released(button_id::RIGHT_TRIGGER));
+                }
+                state.right_trigger_held = rt_down;
+
+                state.dpad_repeater.update(dpad, DPAD_BUTTONS, dt, &mut events);
+                state
+                    .left_stick_repeater
+                    .update_stick(lx, ly, LEFT_STICK_BUTTONS, dt, &mut events);
+                state
+                    .right_stick_repeater
+                    .update_stick(rx, ry, RIGHT_STICK_BUTTONS, dt, &mut events);
+                state.movie_events = events;
+            }
         } else {
+            state.suppressed_release_buttons.clear();
             release_held_repeaters(&mut state);
         }
     } else {
         state.active_gamepad = None;
         state.analog = ControllerAnalog::default();
+        state.suppressed_release_buttons.clear();
         release_held_repeaters(&mut state);
     }
 
@@ -488,6 +548,8 @@ fn release_held_repeaters(state: &mut ControllerState) {
         .release_all(RIGHT_STICK_BUTTONS, &mut released);
     state.left_trigger_held = false;
     state.right_trigger_held = false;
+    state.require_left_stick_neutral = false;
+    state.require_lt_release_for_radial = false;
     if state.mode == InputDeviceMode::Gamepad {
         state.movie_events.extend(released);
     }
@@ -718,29 +780,66 @@ fn dispatch_world_actions(
         });
     };
 
-    // Check if a modal screen or popup is currently open over Explore/Combat, and whether
+    // Check if a modal screen, popup, or tutorial box is currently open over Explore/Combat, and whether
     // `radialquickbar` dismissed itself via `HideGUIScreen RadialQuickbar`.
     #[cfg(feature = "gui")]
-    let (screen_blocks_world, top_full_screen, radial_dismissed_by_movie) =
-        tree.as_deref()
-            .map_or((false, paragon_core::gui::full_screen::Screen::None, false), |t| {
+    let (screen_blocks_world, top_full_screen, popup_open, examine_open, tutorial_open, radial_dismissed_by_movie) =
+        tree.as_deref().map_or(
+            (
+                false,
+                paragon_core::gui::full_screen::Screen::None,
+                false,
+                false,
+                false,
+                false,
+            ),
+            |t| {
                 let guard = t.lock();
+                let popup_open = guard.popup;
+                let examine_open = guard.controller.examine.open
+                    || !guard.controller.examine.text.is_empty()
+                    || guard
+                        .written
+                        .get("GUIPopupLayer.ExamineText")
+                        .is_some_and(|s| !s.is_empty());
+                let tutorial_open = guard.tutorials.enabled
+                    && !guard.tutorials.entries.is_empty()
+                    && !popup_open
+                    && !examine_open
+                    && guard.full_screens.is_empty();
                 (
-                    !guard.full_screens.is_empty() || guard.popup,
+                    !guard.full_screens.is_empty() || popup_open,
                     guard.full_screens.top(),
-                    state.radial_open && !guard.controller.radial_open && state.pending_radial_invoke != Some(true),
+                    popup_open,
+                    examine_open,
+                    tutorial_open,
+                    state.radial_open && !guard.controller.radial_open,
                 )
-            });
+            },
+        );
     #[cfg(not(feature = "gui"))]
-    let (screen_blocks_world, top_full_screen, radial_dismissed_by_movie) =
-        (false, paragon_core::gui::full_screen::Screen::None, false);
+    let (screen_blocks_world, top_full_screen, popup_open, examine_open, tutorial_open, radial_dismissed_by_movie) = (
+        false,
+        paragon_core::gui::full_screen::Screen::None,
+        false,
+        false,
+        false,
+        false,
+    );
 
     // Close the radial wheel automatically if we leave Explore/Combat, leave Gamepad mode,
-    // open a full-screen panel (e.g. selecting Inventory from the radial wheel), or the movie dismissed itself.
-    if state.radial_open && (!in_explore || !state.is_gamepad() || screen_blocks_world || radial_dismissed_by_movie) {
+    // open a full-screen panel/tutorial (e.g. selecting Inventory from the radial wheel), or the movie dismissed itself.
+    if state.radial_open
+        && (!in_explore || !state.is_gamepad() || screen_blocks_world || tutorial_open || radial_dismissed_by_movie)
+    {
         state.radial_open = false;
-        if !radial_dismissed_by_movie {
-            state.pending_radial_invoke = Some(false);
+        #[cfg(feature = "gui")]
+        if let Some(tree) = tree.as_deref() {
+            tree.lock().controller.radial_open = false;
+        }
+        state.require_left_stick_neutral = true;
+        if radial_dismissed_by_movie && !radial_toggle && state.left_trigger_held {
+            state.require_lt_release_for_radial = true;
         }
         if state.radial_paused_world {
             state.radial_paused_world = false;
@@ -749,13 +848,17 @@ fn dispatch_world_actions(
                     return;
                 }
                 let rules = crate::scripting::rules::rules_mut(world);
-                if rules.game_mode_controller().mode() == GameMode::Gui {
-                    // Opening a full-screen menu (e.g. Inventory) from the radial wheel already paused the world in
-                    // `GameModeGUI::Enter`. Keep the world paused while the menu is open, and clear `gui_was_paused`
-                    // so `GameModeGUI::Leave` resumes play once the menu closes — matching opening via View/Back.
-                    rules.interface_mut().gui_was_paused = false;
-                } else {
-                    rules.set_paused(false, false);
+                match rules.game_mode_controller().mode() {
+                    // Matches `DAOrigins.exe` `0x006930BE`: unpause only in Explore/Combat, and clear `was_paused`
+                    // for pause-saving modal modes / dialogue so leaving them resumes play instead of sticking paused.
+                    GameMode::Explore | GameMode::Combat => {
+                        rules.set_paused(false, false);
+                    }
+                    GameMode::Gui => rules.interface_mut().gui_was_paused = false,
+                    GameMode::CharGen => rules.interface_mut().chargen.was_paused = false,
+                    GameMode::PartyPicker => rules.interface_mut().picker_was_paused = false,
+                    GameMode::Dialog => rules.mode_states_mut().clear_dialog_was_paused(),
+                    _ => {}
                 }
             });
         }
@@ -766,12 +869,24 @@ fn dispatch_world_actions(
     }
 
     // Allow Back/Start to close the Book menu / Map / MainMenu cleanly, and LT/RT to cycle console Book tabs
-    // (`Journal <-> Map <-> Inventory <-> CharacterRecord <-> Skills <-> SpellsTalents`) whenever the active
-    // movie's input contexts allow `CycleFullScreenGUILeftMessage` / `CycleFullScreenGUIRightMessage`.
+    // (`Journal <-> Map <-> Inventory <-> CharacterRecord <-> Skills <-> SpellsTalents`) whenever no popup or
+    // examine overlay is on top and the active movie's input contexts allow cycling.
     if screen_blocks_world {
         use paragon_core::gui::full_screen::{CONSOLE_CYCLE, Screen};
         state.world_action_grace = WORLD_ACTION_TRANSITION_GRACE_SECONDS;
-        let in_console_book = console_ui_active && CONSOLE_CYCLE.contains(&top_full_screen);
+        if popup_open || examine_open {
+            return;
+        }
+        #[cfg(feature = "gui")]
+        let triggers_disabled = matches!(top_full_screen, Screen::Skills | Screen::SpellsTalents)
+            && tree.as_deref().is_some_and(|t| {
+                t.lock()
+                    .get("GUIBookback.DisableTriggers")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            });
+        #[cfg(not(feature = "gui"))]
+        let triggers_disabled = false;
+        let in_console_book = console_ui_active && CONSOLE_CYCLE.contains(&top_full_screen) && !triggers_disabled;
         let can_cycle_left = in_console_book
             && input_state
                 .as_deref()
@@ -786,7 +901,9 @@ fn dispatch_world_actions(
             }
             match (event.button, top_full_screen) {
                 (button_id::BACK, top)
-                    if console_ui_active && (CONSOLE_CYCLE.contains(&top) || top == Screen::WorldMap) =>
+                    if console_ui_active
+                        && (CONSOLE_CYCLE.contains(&top) || top == Screen::WorldMap)
+                        && !(triggers_disabled && top == Screen::SpellsTalents) =>
                 {
                     key_messages.write(KeyMessage::Other("HideFullScreenGUIMessage"));
                 }
@@ -803,6 +920,26 @@ fn dispatch_world_actions(
                     key_messages.write(KeyMessage::ToggleScreen("MainMenu"));
                 }
                 _ => {}
+            }
+        }
+        return;
+    }
+
+    // Console `gp_popuplayer.gfx`'s `PopupLayer.DoAction` only dispatches `BottomAction` to dialog boxes
+    // (`ms_mcPopup`); tutorial boxes (`Tutorial_mc`) rely on the `TutorialActive` context / host consuming the
+    // head tutorial entry on A / Cross (`PopupLayer.ConsumeTutorial` -> `Tutorials.ConsumeTutorial 0`).
+    if tutorial_open {
+        state.world_action_grace = WORLD_ACTION_TRANSITION_GRACE_SECONDS;
+        for event in &state.movie_events {
+            if event.event_type == paragon_core::gui::controller::event_type::PRESSED
+                && event.button == button_id::BOTTOM_ACTION
+            {
+                commands.queue(|world: &mut World| {
+                    if crate::scripting::rules::has_rules(world) {
+                        crate::scripting::rules::rules_mut(world)
+                            .consume_tutorial(paragon_core::gui::tutorials::Consume::Head);
+                    }
+                });
             }
         }
         return;
@@ -855,11 +992,17 @@ fn dispatch_world_actions(
                 state.radial_open
             }
         } else {
-            state.left_trigger_held
+            state.left_trigger_held && !state.require_lt_release_for_radial
         };
         if want_radial != state.radial_open {
             state.radial_open = want_radial;
-            state.pending_radial_invoke = Some(want_radial);
+            #[cfg(feature = "gui")]
+            if let Some(tree) = tree.as_deref() {
+                tree.lock().controller.radial_open = want_radial;
+            }
+            if !want_radial {
+                state.require_left_stick_neutral = true;
+            }
             if let Some(clock) = clock.as_deref() {
                 if want_radial {
                     if !clock.paused() {
@@ -874,11 +1017,12 @@ fn dispatch_world_actions(
         }
     }
 
-    // Sync Battle Menu page shift with Right Trigger hold while radial wheel is closed,
-    // and invoke `BattleMenu.TogglePage(1|2)` so `battlemenu.gfx` animates cleanly between pages.
+    // Sync Battle Menu page shift with Right Trigger hold in Explore/Combat (including while the radial
+    // wheel is open so assigning an ability from the radial menu can flip the centered Battle Menu
+    // between slot trios 1..3 and 4..6), and invoke `BattleMenu.TogglePage(1|2)` so `battlemenu.gfx`
+    // animates cleanly between pages.
     #[cfg(feature = "gui")]
     if let Some(tree) = tree.as_deref()
-        && !state.radial_open
         && console_ui_active
     {
         let desired_page = i32::from(state.right_trigger_held);
@@ -1041,6 +1185,13 @@ mod tests {
         app
     }
 
+    /// Test app already in Gamepad mode for testing controller actions after switching modality.
+    fn gamepad_test_app() -> App {
+        let mut app = test_app(ControllerPreference::Auto);
+        app.world_mut().resource_mut::<ControllerState>().mode = InputDeviceMode::Gamepad;
+        app
+    }
+
     #[test]
     fn auto_switches_between_gamepad_and_keyboard_mouse() {
         let mut app = test_app(ControllerPreference::Auto);
@@ -1055,15 +1206,39 @@ mod tests {
         let state = app.world().resource::<ControllerState>();
         assert_eq!(state.mode, InputDeviceMode::Gamepad);
         assert_eq!(state.glyphs, ControllerGlyphs::PlayStation);
-        assert_eq!(
-            state.movie_events,
-            [GamepadMovieEvent::pressed(button_id::BOTTOM_ACTION)]
+        assert!(state.mode_switched_this_frame);
+        assert!(
+            state.movie_events.is_empty(),
+            "first press that switches from Keyboard/Mouse to Gamepad must not execute an action"
         );
 
-        // Clear gamepad press, then press a keyboard key -> switches back to KeyboardMouse.
+        // Releasing the button that triggered the switch must not emit an orphan RELEASED event.
         let mut pad = app.world_mut().get_mut::<Gamepad>(pad_entity).unwrap();
         pad.digital_mut().clear();
         pad.digital_mut().release(GamepadButton::South);
+        app.world_mut().run_schedule(PreUpdate);
+        let state = app.world().resource::<ControllerState>();
+        assert!(!state.mode_switched_this_frame);
+        assert!(
+            state.movie_events.is_empty(),
+            "release of mode-switching button must also be suppressed"
+        );
+
+        // A subsequent press while already in Gamepad mode fires normally.
+        let mut pad = app.world_mut().get_mut::<Gamepad>(pad_entity).unwrap();
+        pad.digital_mut().clear();
+        pad.digital_mut().press(GamepadButton::East);
+        app.world_mut().run_schedule(PreUpdate);
+        let state = app.world().resource::<ControllerState>();
+        assert_eq!(
+            state.movie_events,
+            [GamepadMovieEvent::pressed(button_id::RIGHT_ACTION)]
+        );
+
+        // Clear gamepad press, then press a keyboard key -> switches back to KeyboardMouse with mode_switched_this_frame.
+        let mut pad = app.world_mut().get_mut::<Gamepad>(pad_entity).unwrap();
+        pad.digital_mut().clear();
+        pad.digital_mut().release(GamepadButton::East);
         app.world_mut().run_schedule(PreUpdate);
         app.world_mut()
             .get_mut::<Gamepad>(pad_entity)
@@ -1075,10 +1250,9 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.world_mut().run_schedule(PreUpdate);
-        assert_eq!(
-            app.world().resource::<ControllerState>().mode,
-            InputDeviceMode::KeyboardMouse
-        );
+        let state = app.world().resource::<ControllerState>();
+        assert_eq!(state.mode, InputDeviceMode::KeyboardMouse);
+        assert!(state.mode_switched_this_frame);
     }
 
     #[test]
@@ -1109,7 +1283,7 @@ mod tests {
 
     #[test]
     fn explore_gamepad_controls_drive_radial_pause_and_battle_menu_quickslots() {
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1163,12 +1337,15 @@ mod tests {
             assert!(app.world().resource::<ControllerState>().radial_open);
             assert!(
                 app.world()
+                    .resource::<crate::ui::gui::SharedTree>()
+                    .lock()
+                    .controller
+                    .radial_open
+            );
+            assert!(
+                app.world()
                     .resource::<paragon_core::world::state::timer::WorldClock>()
                     .paused()
-            );
-            assert_eq!(
-                app.world().resource::<ControllerState>().pending_radial_invoke,
-                Some(true)
             );
         }
 
@@ -1184,19 +1361,22 @@ mod tests {
             assert!(!app.world().resource::<ControllerState>().radial_open);
             assert!(
                 !app.world()
+                    .resource::<crate::ui::gui::SharedTree>()
+                    .lock()
+                    .controller
+                    .radial_open
+            );
+            assert!(
+                !app.world()
                     .resource::<paragon_core::world::state::timer::WorldClock>()
                     .paused()
-            );
-            assert_eq!(
-                app.world().resource::<ControllerState>().pending_radial_invoke,
-                Some(false)
             );
         }
     }
 
     #[test]
     fn gamepad_b_and_x_skip_dialogue_and_b_skips_cutscene() {
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1244,7 +1424,7 @@ mod tests {
     fn gamepad_back_opens_and_closes_book_and_triggers_cycle_tabs() {
         use paragon_core::gui::full_screen::Screen;
 
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1314,7 +1494,7 @@ mod tests {
 
     #[test]
     fn gamepad_right_thumb_emits_smooth_camera_center_behind() {
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1469,7 +1649,7 @@ mod tests {
     fn opening_inventory_from_radial_wheel_keeps_world_paused_and_clears_gui_was_paused() {
         use paragon_core::gui::full_screen::Screen;
 
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1571,7 +1751,7 @@ mod tests {
 
     #[test]
     fn gamepad_aoe_targeting_confirms_on_a_or_repressing_spell_and_cancels_on_b() {
-        let mut app = test_app(ControllerPreference::Auto);
+        let mut app = gamepad_test_app();
         let mut w = paragon_core::world::World::default();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         crate::scripting::rules::rules_into(app.world_mut(), w);
@@ -1717,5 +1897,403 @@ mod tests {
             after_grace.contains(&KeyMessage::ActivateQuickslot(3)),
             "B quickslot must fire normally after grace expires: {after_grace:?}"
         );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn bottom_action_dismisses_active_tutorial_without_triggering_world_interact() {
+        let mut app = gamepad_test_app();
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        w.interface_mut().tutorials.enabled = true;
+        w.interface_mut().tutorials.add_tutorial(
+            paragon_core::gui::tutorials::Tutorial {
+                title: 1,
+                text: 2,
+                codex: "tut_fatigue".into(),
+                allow_pausing: true,
+            },
+            GameMode::Explore,
+        );
+        w.set_paused(true, false);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+            t.tutorials.enabled = true;
+            t.tutorials.entries.push(paragon_core::gui::panels::tutorials::Entry {
+                title: "Fatigue".into(),
+                text: "Armor increases fatigue.".into(),
+                codex: "tut_fatigue".into(),
+            });
+        }
+        app.insert_resource(tree)
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::South);
+        app.update();
+
+        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(
+            msgs.is_empty(),
+            "pressing A on an active tutorial must not emit world interact/quickslot messages: {msgs:?}"
+        );
+        let rules = crate::scripting::rules::rules(app.world());
+        assert!(
+            rules.interface().tutorials.entries.is_empty(),
+            "pressing A must consume the active tutorial page"
+        );
+        assert!(
+            !rules.clock().paused(),
+            "consuming the final pausing tutorial must unpause the world"
+        );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn closing_radial_latches_left_stick_until_neutral() {
+        let mut app = gamepad_test_app();
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+        }
+        app.insert_resource(tree.clone())
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        // Hold LT + tilt left stick to select a radial wedge (e.g. War Cry).
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
+            pad.analog_mut().set(GamepadButton::LeftTrigger2, 1.0);
+            pad.analog_mut().set(GamepadAxis::LeftStickX, 0.9);
+        }
+        app.update();
+        assert!(app.world().resource::<ControllerState>().radial_open);
+
+        // Release LT while left stick is still tilted from picking the wedge: radial closes and latches left stick.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::LeftTrigger2, 0.0);
+        app.update();
+        {
+            let state = app.world().resource::<ControllerState>();
+            assert!(!state.radial_open);
+            assert!(
+                state.require_left_stick_neutral,
+                "closing radial must latch left stick until it returns inside deadzone"
+            );
+        }
+
+        // Next frame with left stick still tilted: latch remains engaged so DirectMove cannot cancel the cast.
+        app.update();
+        assert!(app.world().resource::<ControllerState>().require_left_stick_neutral);
+
+        // Once left stick returns to center, the latch clears immediately.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, 0.0);
+        app.update();
+        assert!(!app.world().resource::<ControllerState>().require_left_stick_neutral);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn right_trigger_shifts_battle_menu_page_while_radial_is_open() {
+        let mut app = gamepad_test_app();
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+        }
+        app.insert_resource(tree.clone())
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        // Hold LT to open the radial wheel (e.g. assigning an ability from the radial menu).
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::LeftTrigger2, 1.0);
+        app.update();
+        assert!(app.world().resource::<ControllerState>().radial_open);
+        assert_eq!(tree.lock().controller.radial_page, 0);
+
+        // Hold RT while radial is open: Battle Menu must shift to page 1 (slots 4..6) and invoke TogglePage("2").
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::RightTrigger2, 1.0);
+        app.update();
+        {
+            let mut t = tree.lock();
+            assert_eq!(t.controller.radial_page, 1);
+            assert!(
+                t.invokes.iter().any(|inv| inv.movie == "battlemenu"
+                    && inv.object == "BattleMenu"
+                    && inv.method == "TogglePage"
+                    && inv.argument.as_deref() == Some("2")),
+                "holding RT in radial assign mode must invoke BattleMenu.TogglePage(2)"
+            );
+            t.invokes.clear();
+        }
+
+        // Release RT while radial is still open: shifts back to page 0 (slots 1..3) and invokes TogglePage("1").
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::RightTrigger2, 0.0);
+        app.update();
+        {
+            let t = tree.lock();
+            assert_eq!(t.controller.radial_page, 0);
+            assert!(
+                t.invokes.iter().any(|inv| inv.movie == "battlemenu"
+                    && inv.object == "BattleMenu"
+                    && inv.method == "TogglePage"
+                    && inv.argument.as_deref() == Some("1")),
+                "releasing RT in radial assign mode must invoke BattleMenu.TogglePage(1)"
+            );
+        }
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn bookback_disable_triggers_blocks_console_book_tab_cycling() {
+        use paragon_core::gui::full_screen::Screen;
+
+        let mut app = test_app(ControllerPreference::Auto);
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+            t.full_screens.show_only(Screen::SpellsTalents);
+            t.set_attribute("GUIBookback.DisableTriggers", "1");
+        }
+        app.insert_resource(tree.clone())
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::RightTrigger2, 1.0);
+        app.update();
+        let msgs: Vec<_> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(
+            !msgs.iter().any(|m| matches!(m, KeyMessage::CycleScreen(_))),
+            "RT must not cycle Book tabs while GUIBookback.DisableTriggers=1 (e.g. gp_abilities MiniBattleMenu)"
+        );
+
+        // Back (Select/View) must also pass through to `gp_abilities.gfx`'s `MiniBattleMenu` instead of closing the
+        // whole Book.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::Select);
+        app.update();
+        let msgs: Vec<_> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert!(
+            !msgs.contains(&KeyMessage::Other("HideFullScreenGUIMessage")),
+            "Back must not close the Book while GUIBookback.DisableTriggers=1 on SpellsTalents"
+        );
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn radial_self_dismiss_latches_lt_release_until_trigger_released() {
+        let mut app = gamepad_test_app();
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+        }
+        app.insert_resource(tree.clone())
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        // Open radial wheel via Hold-LT.
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut()
+            .get_mut::<Gamepad>(pad_id)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadButton::LeftTrigger2, 0.9);
+        app.update();
+        assert!(app.world().resource::<ControllerState>().radial_open);
+        assert!(tree.lock().controller.radial_open);
+
+        // Simulate Hold-LT AoE spell selection firing `ToggleRadialTargetingMessage` (which clears
+        // `tree.controller.radial_open`). `controller.rs` closes radial and latches LT release so holding LT
+        // does not reopen it while level-triggered `sync_radial_quickbar` hides Flash's wheel.
+        tree.lock().controller.radial_open = false;
+
+        app.update();
+        let state = app.world().resource::<ControllerState>();
+        assert!(!state.radial_open);
+        assert!(!tree.lock().controller.radial_open);
+        assert!(state.require_lt_release_for_radial);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn popup_and_examine_overlays_block_book_back_and_trigger_shortcuts() {
+        use paragon_core::gui::full_screen::Screen;
+
+        for is_popup in [true, false] {
+            let mut app = test_app(ControllerPreference::Auto);
+            let mut w = paragon_core::world::World::default();
+            w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+            crate::scripting::rules::rules_into(app.world_mut(), w);
+            let tree = crate::ui::gui::SharedTree::default();
+            {
+                let mut t = tree.lock();
+                t.controller.console_movies_available = true;
+                t.controller.active = true;
+                t.full_screens.show_only(Screen::Inventory);
+                if is_popup {
+                    t.popup = true;
+                } else {
+                    t.controller.examine.open = true;
+                }
+            }
+            app.insert_resource(tree.clone())
+                .add_message::<KeyMessage>()
+                .add_message::<CameraTarget>()
+                .add_systems(Update, dispatch_world_actions);
+
+            let mut pad = Gamepad::default();
+            pad.digital_mut().press(GamepadButton::Select);
+            pad.analog_mut().set(GamepadButton::LeftTrigger2, 1.0);
+            pad.analog_mut().set(GamepadButton::RightTrigger2, 1.0);
+            app.world_mut().spawn(pad);
+            app.update();
+
+            let msgs: Vec<_> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+            assert!(
+                msgs.is_empty(),
+                "overlay (popup={is_popup}) over Inventory must block Back/LT/RT Book shortcuts, got {msgs:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn radial_paused_world_clears_was_paused_for_chargen_picker_and_dialog() {
+        struct AcceptDialogHost;
+        impl paragon_core::game_modes::game_mode_controller::FrameHost for AcceptDialogHost {
+            fn accept_conversation(
+                &mut self,
+                _world: &mut paragon_core::world::World,
+                _request: paragon_core::gui::ConversationRequest,
+            ) -> bool {
+                true
+            }
+        }
+
+        for mode in [GameMode::CharGen, GameMode::PartyPicker, GameMode::Dialog] {
+            let mut app = test_app(ControllerPreference::Auto);
+            let mut w = paragon_core::world::World::default();
+            w.game_mode_controller_mut().set_mode_for_test(mode);
+            w.set_paused(mode != GameMode::Dialog, false);
+            match mode {
+                GameMode::CharGen => w.interface_mut().chargen.was_paused = true,
+                GameMode::PartyPicker => w.interface_mut().picker_was_paused = true,
+                GameMode::Dialog => {
+                    // Enter dialogue from a paused Explore state so `GameModeDialog::Enter` records `was_paused = true`.
+                    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+                    w.set_paused(true, false);
+                    w.ask_conversation(paragon_core::gui::ConversationRequest {
+                        owner: 1,
+                        other: 2,
+                        tag: String::new(),
+                        file: String::new(),
+                        forced: true,
+                    });
+                    w.update_game_mode(&mut AcceptDialogHost);
+                    assert_eq!(w.game_mode_controller().mode(), GameMode::Dialog);
+                    assert!(w.mode_states().dialog_was_paused());
+                }
+                _ => unreachable!(),
+            }
+            crate::scripting::rules::rules_into(app.world_mut(), w);
+
+            let tree = crate::ui::gui::SharedTree::default();
+            {
+                let mut t = tree.lock();
+                t.controller.console_movies_available = true;
+                t.controller.active = true;
+                t.controller.radial_open = true;
+            }
+            app.insert_resource(tree.clone())
+                .add_message::<KeyMessage>()
+                .add_message::<CameraTarget>()
+                .add_systems(Update, dispatch_world_actions);
+            {
+                let mut state = app.world_mut().resource_mut::<ControllerState>();
+                state.mode = InputDeviceMode::Gamepad;
+                state.radial_open = true;
+                state.radial_paused_world = true;
+            }
+
+            app.update();
+
+            let rules = crate::scripting::rules::rules(app.world());
+            match mode {
+                GameMode::CharGen => {
+                    assert!(rules.paused(), "CharGen must stay paused while open");
+                    assert!(!rules.interface().chargen.was_paused);
+                }
+                GameMode::PartyPicker => {
+                    assert!(rules.paused(), "PartyPicker must stay paused while open");
+                    assert!(!rules.interface().picker_was_paused);
+                }
+                GameMode::Dialog => {
+                    assert!(!rules.mode_states().dialog_was_paused());
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }

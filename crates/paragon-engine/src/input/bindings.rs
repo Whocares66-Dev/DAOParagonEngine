@@ -155,6 +155,8 @@ struct Held<'a> {
     pad: Option<&'a Gamepad>,
     deadzone_left: f32,
     deadzone_right: f32,
+    /// Suppresses left-stick movement while the radial wheel is open or waiting to return to center after closing.
+    suppress_left_stick: bool,
     /// `SwapMouseButtons`.
     swapped: bool,
     /// False on a focus-loss frame after `ReleaseHeldKeys`/`ReleaseHeldMouseButtons` cleared the device states.
@@ -168,6 +170,9 @@ impl Pressed for Held<'_> {
         // Apply radial deadzone so resting stick drift above Bevy's 0.05 default never causes ghost walking.
         match code {
             32 | 33 => {
+                if self.suppress_left_stick {
+                    return Some(Answer::Float(0.0));
+                }
                 let left = pad.left_stick();
                 let (lx, ly) = paragon_core::gui::controller::apply_radial_deadzone(left.x, left.y, self.deadzone_left);
                 Some(Answer::Float(if code == 32 { lx } else { ly }))
@@ -403,6 +408,9 @@ pub fn read(
         .as_deref()
         .is_some_and(|c| c.preference == paragon_core::gui::controller::ControllerPreference::Disabled);
     let radial_captures_pad = controller.as_deref().is_some_and(|c| c.radial_open);
+    let suppress_left_stick = controller
+        .as_deref()
+        .is_some_and(|c| c.radial_open || c.require_left_stick_neutral);
     let pad = if pointer.focused() && !focus_lost && !radial_captures_pad && !controller_disabled {
         pads.iter().find(|pad| {
             let left = pad.left_stick();
@@ -438,10 +446,13 @@ pub fn read(
         action_keys.set_changed();
         remap.set_changed();
     }
-    messages.write_batch(dispatched.messages.into_iter().filter_map(KeyMessage::from_text));
-    if let Some(mut mod_actions) = mod_actions {
-        for action in dispatched.custom_actions {
-            mod_actions.write(paragon_plugin::hooks::ModKeyActionFired { action });
+    let mode_switched = controller.as_deref().is_some_and(|c| c.mode_switched_this_frame);
+    if !mode_switched {
+        messages.write_batch(dispatched.messages.into_iter().filter_map(KeyMessage::from_text));
+        if let Some(mut mod_actions) = mod_actions {
+            for action in dispatched.custom_actions {
+                mod_actions.write(paragon_plugin::hooks::ModKeyActionFired { action });
+            }
         }
     }
 
@@ -451,6 +462,7 @@ pub fn read(
         pad,
         deadzone_left,
         deadzone_right,
+        suppress_left_stick,
         swapped,
         focused: !focus_lost,
     };
@@ -517,6 +529,7 @@ mod tests {
                 pad: None,
                 deadzone_left: 0.24,
                 deadzone_right: 0.27,
+                suppress_left_stick: false,
                 swapped,
                 focused: true,
             };
@@ -810,6 +823,7 @@ mod tests {
             pad: Some(&pad),
             deadzone_left: 0.24,
             deadzone_right: 0.27,
+            suppress_left_stick: false,
             swapped: false,
             focused: true,
         };
@@ -819,6 +833,7 @@ mod tests {
         // Full deflection still reads exact -1.0, and LB/RB are not bound to legacy PC targeting inputs.
         pad.analog_mut().set(GamepadAxis::LeftStickX, -1.0);
         pad.analog_mut().set(GamepadAxis::LeftStickY, 0.0);
+        pad.analog_mut().set(GamepadAxis::RightStickX, 0.8);
         pad.digital_mut().press(GamepadButton::LeftTrigger);
         pad.digital_mut().press(GamepadButton::RightTrigger);
         let pressed = Held {
@@ -827,6 +842,7 @@ mod tests {
             pad: Some(&pad),
             deadzone_left: 0.24,
             deadzone_right: 0.27,
+            suppress_left_stick: false,
             swapped: false,
             focused: true,
         };
@@ -834,5 +850,20 @@ mod tests {
         assert_eq!(pressed.gamepad(33), Some(Answer::Float(0.0)));
         assert_eq!(pressed.gamepad(8), None);
         assert_eq!(pressed.gamepad(9), None);
+
+        // Post-radial neutral latch suppresses left-stick movement while leaving right-stick camera free.
+        let latched = Held {
+            keys: &keys,
+            buttons: &buttons,
+            pad: Some(&pad),
+            deadzone_left: 0.24,
+            deadzone_right: 0.27,
+            suppress_left_stick: true,
+            swapped: false,
+            focused: true,
+        };
+        assert_eq!(latched.gamepad(32), Some(Answer::Float(0.0)));
+        assert_eq!(latched.gamepad(33), Some(Answer::Float(0.0)));
+        assert!(matches!(latched.gamepad(34), Some(Answer::Float(v)) if v > 0.5));
     }
 }

@@ -348,7 +348,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()))
         };
         let slots = crate::ui::gui::tree_refresh::quickbar::build_radial_subwheel_slots(
-            world, install, talks, selected, category,
+            world, install, cache, talks, selected, category,
         );
         let mut t = tree.lock();
         t.controller.radial_category = category;
@@ -365,8 +365,15 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         t.written.insert("GUI.KeyboardCanceled".into(), "0".into());
         t.written.insert("GUI.ConsoleString".into(), default_str);
     } else if message == "GameModeExplore.ToggleRadialTargetingMessage" {
-        // Sent by `radialquickbar.gfx` (`DidAction` in Toggle mode) when the wheel closes itself after an action.
-        tree.lock().controller.radial_open = false;
+        // Sent by `radialquickbar.gfx` (`DidAction`) after activating a radial action.
+        // Close the radial wheel only in Toggle mode (`GameOptions.RadialToggle != 0`) or when the
+        // action entered AoE ground targeting; in Hold-LT mode, instant/targeted abilities keep the
+        // wheel open and the world paused until the player releases Left Trigger.
+        let mut t = tree.lock();
+        let radial_toggle = t.options.number("GameOptions.RadialToggle") != 0.0;
+        if radial_toggle || world.input().aim.is_in_targeting_mode() {
+            t.controller.radial_open = false;
+        }
     } else if message.starts_with("GUI.StartRumbleMessage") {
         // Console haptic helper message: no-op gracefully.
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
@@ -571,4 +578,63 @@ fn dialogue_response(
         return;
     }
     input.0 = Some(response);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_radial_targeting_keeps_wheel_open_in_hold_lt_mode_unless_aiming() {
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-radial-toggle-msg"), None, None).unwrap();
+        let talks = Talks::from_tables(default());
+        let mut cache = crate::scripting::ScriptCache::default();
+        let tree = SharedTree::default();
+        let mut w = paragon_core::world::World::default();
+        let mut job = crate::ui::saves::SaveJob::default();
+        let mut chargen = CharGenState::default();
+
+        // Hold-LT mode (`RadialToggle = 0`) + non-aimed instant talent (War Cry): must stay open & paused.
+        tree.lock().controller.radial_open = true;
+        {
+            let mut cx = Cx {
+                tree: &tree,
+                world: &mut w,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            assert!(dispatch(&mut cx, "GameModeExplore.ToggleRadialTargetingMessage"));
+        }
+        assert!(
+            tree.lock().controller.radial_open,
+            "Hold-LT instant ability must keep radial open until LT is released"
+        );
+
+        // Toggle mode (`RadialToggle = 1`): closes radial wheel immediately on action.
+        {
+            let mut t = tree.lock();
+            t.options.set("GameOptions.RadialToggle", "1");
+            t.controller.radial_open = true;
+        }
+        {
+            let mut cx = Cx {
+                tree: &tree,
+                world: &mut w,
+                install: &install,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            };
+            assert!(dispatch(&mut cx, "GameModeExplore.ToggleRadialTargetingMessage"));
+        }
+        assert!(
+            !tree.lock().controller.radial_open,
+            "Toggle mode must close radial wheel on ToggleRadialTargetingMessage"
+        );
+    }
 }
