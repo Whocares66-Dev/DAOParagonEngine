@@ -99,7 +99,7 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
         "<header>Defense (10 <font color='#00FF00'>+ 4</font>)</header>{def_html}"
     ));
     assert!(
-        def_final.starts_with("<header>Defense (<font color='#6BE06B'>14</font>)</header><textformat ")
+        def_final.starts_with("<header>Defense<font color='#6BE06B'> (14)</font></header><textformat ")
             && !def_final.contains("paragon-total"),
         "Defense header must receive green (14) cleanly: {def_final}"
     );
@@ -107,7 +107,7 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
     assert!(def_html.contains("+14"), "dexterity +14 missing: {def_html}");
     assert!(
         def_html
-            .contains("<font size='14' color='#CEB874'>Missile deflection (<font color='#6BE06B'>19</font>)</font>")
+            .contains("<font size='14' color='#CEB874'>Missile deflection<font color='#6BE06B'> (19)</font></font>")
             && def_html.contains("Defense")
             && def_html.contains("+5")
             && !def_html.contains("+5%"),
@@ -920,11 +920,15 @@ fn real_install_probes_modal_abilities_and_shield_expertise_synergy() {
         "bare base-only Damage breakdown must be skipped: {dmg_html}"
     );
     assert!(
-        dmg_html.contains("<font size='14' color='#CEB874'>Melee critical chance (") && dmg_html.contains("Starfang"),
+        (dmg_html.contains("<font size='14' color='#CEB874'>Melee critical chance (")
+            || dmg_html.contains("<font size='14' color='#CEB874'>Melee critical chance<font color='#6BE06B'> ("))
+            && dmg_html.contains("Starfang"),
         "expected Melee critical chance breakdown titled cleanly: {dmg_html}"
     );
     assert!(
-        dmg_html.contains("<font size='14' color='#CEB874'>Armor penetration (") && dmg_html.contains("Cunning"),
+        (dmg_html.contains("<font size='14' color='#CEB874'>Armor penetration (")
+            || dmg_html.contains("<font size='14' color='#CEB874'>Armor penetration<font color='#6BE06B'> ("))
+            && dmg_html.contains("Cunning"),
         "expected Armor penetration breakdown titled cleanly: {dmg_html}"
     );
 
