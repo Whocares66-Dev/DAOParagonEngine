@@ -162,6 +162,18 @@ pub(super) fn read_install(
     }
     paragon_assets::set_language(&settled.locale);
     paragon_assets::set_voice(&settled.voice);
+    let mut i18n_dirs = Vec::new();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    if let Some(dir) = exe_dir.as_deref() {
+        i18n_dirs.push(dir);
+    }
+    let paragon_profile_dir = documents.as_deref().map(|d| d.join("Paragon"));
+    if let Some(dir) = paragon_profile_dir.as_deref() {
+        i18n_dirs.push(dir);
+    }
+    paragon_core::i18n::set_locale(&settled.locale, &i18n_dirs);
     Index::build_with_copies(game, documents.as_deref(), Some(&cache), addins.as_deref())
         .map(Arc::new)
         .map_err(|e| format!("no install read at {}: {e}", game.display()))
@@ -246,24 +258,27 @@ pub(super) fn script_world(
     settings: &crate::settings::Settings,
 ) -> Result<paragon_core::world::World, String> {
     let profile = save::profile::profile_file_from(settings.saves_dir.as_deref());
+    let client_options = paragon_core::gui::ClientOptionsState::from_options(options);
     let mut world = if let Some(l) = loaded {
-        // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
-        // built ([`super::take_the_load`]): the area's build is the load's routine, in the loading mode.
-        let mut world = l.world_with_profile(
+        // `world_with_profile` enters `GameMode::Loading` (9) via `ask_game_load` + `update_game_mode`
+        // before running `restore_world` (`UpdateGameLoad` 0x006C76F0), so synchronous load-time scripts
+        // and the startup area build both execute in the loading mode with the from-a-save mark set.
+        let world = l.world_with_profile(
             game,
             index,
             talks,
             (0.0, None),
             &scripting::ScriptCache::default(),
             &profile,
+            client_options,
         );
         if world.interface().loading_error != 0 {
             return Err(format!("PARAGON_LOAD: failed to restore the hero of {}", l.name));
         }
-        world.ask_game_load();
         world
     } else {
         let mut world = scripting::world_of_campaign_with_profile(game, index, &profile);
+        world.interface_mut().apply_client_options_state(client_options);
         // Initialize the menu/new-game timer here. A direct save load already restored its
         // clock (WorldTimer::Load, 0x00A36010) before queuing the module and party events.
         paragon_core::world::state::timer::world_timer(world.clock_mut(), microseconds());

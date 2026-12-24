@@ -25,6 +25,14 @@ impl ScriptCache {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, name: &str, script: paragon_core::scripting::machine::Script) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_ascii_lowercase(), Some(Arc::new(script)));
+    }
+
     /// Runs `call` with a [`paragon_core::scripting::events::Scripts`] loader backed by `install` and this cache.
     pub(crate) fn with_scripts<R>(
         &self,

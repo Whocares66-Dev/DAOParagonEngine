@@ -308,14 +308,14 @@ pub fn let_go_requests(world: &mut World) {
         // Core owns the queue and removes only conversation requests, preserving the remaining order.
         crate::scripting::rules::rules_mut(world).drop_conversations();
     }
-    let mut messages = world.resource_mut::<Messages<StartConversation>>();
-    if !messages.is_empty() {
+    if let Some(mut messages) = world.get_resource_mut::<Messages<StartConversation>>()
+        && !messages.is_empty()
+    {
         messages.clear();
     }
-    world
-        .resource_mut::<OpenAt>()
-        .map_unchanged(|open| &mut open.0)
-        .set_if_neq(None);
+    if let Some(open) = world.get_resource_mut::<OpenAt>() {
+        open.map_unchanged(|open| &mut open.0).set_if_neq(None);
+    }
 }
 
 #[cfg(test)]

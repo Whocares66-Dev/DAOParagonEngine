@@ -54,6 +54,7 @@ impl LoadedGame {
             (now, frame_clock),
             &crate::scripting::ScriptCache::default(),
             &crate::save::profile::profile_file(),
+            paragon_core::gui::ClientOptionsState::default(),
         )
     }
 
@@ -65,8 +66,9 @@ impl LoadedGame {
         clocks: (f64, Option<f64>),
         cache: &crate::scripting::ScriptCache,
         profile: &std::path::Path,
+        client_options: paragon_core::gui::ClientOptionsState,
     ) -> paragon_core::world::World {
-        world_restore::world_from_save_running(game, install, talks, &self.save, clocks, cache, profile)
+        world_restore::world_from_save_running(game, install, talks, &self.save, clocks, cache, profile, client_options)
     }
 }
 

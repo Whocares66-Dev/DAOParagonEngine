@@ -37,6 +37,73 @@ pub const TOURNAMENT_SLOTS: usize = 15;
 /// resources. This resource is reached through
 /// [`World::interface`](crate::world::World::interface) and
 /// [`World::interface_mut`](crate::world::World::interface_mut).
+/// Process-wide client options belonging to `g_ClientOptions` (`0x00C32938`), never a single module.
+///
+/// Carried across `CClientExoApp::UnloadModule` (`0x005D6A50`) and seeded onto a newly constructed
+/// save-load `World` *before* `restore_world` runs synchronous step `0x8` / `0xB` / `0x10` scripts
+/// (matching the exe where `g_ClientOptions` is already live before `UpdateGameLoad` `0x006C76F0` runs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClientOptionsState {
+    pub completed_training: u32,
+    pub game_difficulty: i32,
+    pub show_gore: bool,
+    pub loot_shimmer: bool,
+    pub graphics_detail_level: i32,
+    pub creature_show_distance: f32,
+    pub auto_pause_combat: bool,
+    pub target_required: bool,
+    pub show_special_move_floaties: bool,
+    pub plot_assist: i32,
+    pub show_tutorials: bool,
+}
+
+impl Default for ClientOptionsState {
+    fn default() -> Self {
+        Self {
+            completed_training: 0,
+            game_difficulty: 1,
+            show_gore: true,
+            loot_shimmer: true,
+            graphics_detail_level: 3,
+            creature_show_distance: crate::world::objects::scene::creature_show_distance(
+                crate::rendering::shadow_maps::DETAIL_MOST,
+            ),
+            auto_pause_combat: false,
+            target_required: false,
+            show_special_move_floaties: false,
+            plot_assist: 0,
+            show_tutorials: true,
+        }
+    }
+}
+
+impl ClientOptionsState {
+    /// Builds the process-wide `g_ClientOptions` snapshot from parsed `DragonAge.ini` / live [`panels::options::Options`].
+    pub fn from_options(options: &panels::options::Options) -> Self {
+        let read = options.script_read();
+        let saved = options.saved();
+        let detail = saved.number("VideoOptions.GraphicsDetailLevel") as i32;
+        let completed_training = options
+            .get(&["GameOptions", "CompletedTraining"])
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        Self {
+            completed_training,
+            game_difficulty: options.difficulty(),
+            show_gore: saved.number("GameOptions.ShowGore") != 0.0,
+            loot_shimmer: options.number("GameOptions.LootShimmer") != 0.0,
+            graphics_detail_level: read.graphics_detail_level,
+            creature_show_distance: crate::world::objects::scene::creature_show_distance(detail),
+            auto_pause_combat: read.auto_pause_combat,
+            target_required: false,
+            show_special_move_floaties: read.show_special_move_floaties,
+            plot_assist: read.plot_assist,
+            show_tutorials: options.number("GameOptions.ShowTutorials") != 0.0,
+        }
+    }
+}
+
+/// The interface's state, owned by the script world.
 #[derive(Clone, Debug, bevy_ecs::resource::Resource)]
 pub struct Interface {
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its
@@ -301,6 +368,41 @@ pub struct Interface {
     /// (16295, 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
     pub map_zoom: f32,
     pub legend_visible: bool,
+}
+
+impl Interface {
+    /// Captures the process-wide `g_ClientOptions` (`0x00C32938`) fields that survive `CClientExoApp::UnloadModule`
+    /// (`0x005D6A50`) and must be live before save-load scripts run.
+    pub fn client_options_state(&self) -> ClientOptionsState {
+        ClientOptionsState {
+            completed_training: self.completed_training,
+            game_difficulty: self.game_difficulty,
+            show_gore: self.show_gore,
+            loot_shimmer: self.loot_shimmer,
+            graphics_detail_level: self.graphics_detail_level,
+            creature_show_distance: self.creature_show_distance,
+            auto_pause_combat: self.auto_pause_combat,
+            target_required: self.target_required,
+            show_special_move_floaties: self.show_special_move_floaties,
+            plot_assist: self.plot_assist,
+            show_tutorials: self.tutorials.show,
+        }
+    }
+
+    /// Applies process-wide `g_ClientOptions` (`0x00C32938`) fields onto this interface.
+    pub fn apply_client_options_state(&mut self, options: ClientOptionsState) {
+        self.completed_training = options.completed_training;
+        self.game_difficulty = options.game_difficulty;
+        self.show_gore = options.show_gore;
+        self.loot_shimmer = options.loot_shimmer;
+        self.graphics_detail_level = options.graphics_detail_level;
+        self.creature_show_distance = options.creature_show_distance;
+        self.auto_pause_combat = options.auto_pause_combat;
+        self.target_required = options.target_required;
+        self.show_special_move_floaties = options.show_special_move_floaties;
+        self.plot_assist = options.plot_assist;
+        self.tutorials.show = options.show_tutorials;
+    }
 }
 
 impl crate::world::World {

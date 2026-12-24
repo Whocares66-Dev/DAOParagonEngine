@@ -1,4 +1,5 @@
 use super::world_from_save_running;
+use paragon_core::gui::ClientOptionsState;
 use paragon_formats::save::{Save, SavedCreature};
 
 /// The game load's steps in order (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the hero is read at step 0xB, its
@@ -105,6 +106,7 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
         (0.0, None),
         &cache,
         &crate::save::profile::profile_file(),
+        ClientOptionsState::default(),
     );
     assert_eq!(
         world.script_state(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
@@ -171,6 +173,7 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
         (0.0, None),
         &cache,
         &crate::save::profile::profile_file(),
+        ClientOptionsState::default(),
     );
     for (who, id) in [("the hero", HERO), ("the pool's member", MEMBER)] {
         assert!(
@@ -231,6 +234,7 @@ fn hero_morph_survives_startup_capture_and_reload() {
             (0.0, None),
             &cache,
             &crate::save::profile::profile_file(),
+            ClientOptionsState::default(),
         );
         if iteration == 0 {
             rules_into(&mut app, made);
@@ -264,4 +268,139 @@ fn hero_morph_survives_startup_capture_and_reload() {
         bytes = capture.write_original(&bytes).unwrap().bytes;
     }
     assert!(Save::parse(&bytes).unwrap().hero.unwrap().morph == file);
+}
+
+/// Process-wide `g_ClientOptions` (`0x00C32938`, e.g. `ShowTutorials=0` and `DifficultyLevel`) and
+/// `GameMode::Loading` (9) must already be active before step `0xB` (`CCPlayer::LoadFromSavegame`)
+/// runs synchronous `EQUIP` scripts; otherwise load-time equipment triggers tutorials (such as Fatigue)
+/// or mod equip handlers (e.g. Dain's Fixes conditional modal checks) mid-load.
+#[test]
+fn save_restore_runs_equip_scripts_in_loading_mode_with_client_options() {
+    use paragon_core::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_GAME_DIFFICULTY, GET_GAME_MODE, SET_LOCAL_INT,
+    };
+    use paragon_core::scripting::machine::{Op, Pair, Script};
+    use paragon_core::scripting::value::Value;
+
+    const SCRIPT: &str = "test_reads_difficulty_and_mode_at_equip";
+    const EVENT_TYPE_EQUIP: i32 = 11;
+    const SEEN_DIFFICULTY: &str = "CREATURE_COUNTER_1";
+    const SEEN_MODE: &str = "CREATURE_COUNTER_2";
+    const HERO: u32 = 0x0100_0001;
+    const PARTY: u32 = 0x0100_0002;
+    const MODULE: u32 = 0x0100_0003;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let game = paragon_assets::game_install();
+    let body = vec![
+        Op::Action {
+            command: GET_GAME_DIFFICULTY,
+            args: 0,
+        },
+        Op::Const(Value::Int(1)),
+        Op::Add(Pair::IntInt),
+        Op::Const(Value::String(SEEN_DIFFICULTY.into())),
+        Op::SelfObject,
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+        Op::Action {
+            command: GET_GAME_MODE,
+            args: 0,
+        },
+        Op::Const(Value::Int(1)),
+        Op::Add(Pair::IntInt),
+        Op::Const(Value::String(SEEN_MODE.into())),
+        Op::SelfObject,
+        Op::Action {
+            command: SET_LOCAL_INT,
+            args: 3,
+        },
+    ];
+    let skipped: u32 = body.iter().map(Op::encoded_size).sum();
+    let mut ops = vec![
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
+        Op::Const(Value::Int(EVENT_TYPE_EQUIP)),
+        Op::Equal(Pair::IntInt),
+        Op::Jz((Op::Jz(0).encoded_size() + skipped) as i32),
+    ];
+    ops.extend(body);
+    ops.push(Op::Retn);
+    let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
+    let chest = paragon_formats::save::SavedItem {
+        template: Some("gen_im_arm_cht_lgt_rlr".into()),
+        position: Some([4.0, 0.0, 0.0]),
+        stack: Some(1),
+        ..Default::default()
+    };
+    let hero = SavedCreature {
+        id: Some(HERO),
+        template: Some("default_player".into()),
+        event_script: Some(SCRIPT.into()),
+        equipment: Some(vec![chest]),
+        ..Default::default()
+    };
+    let party = paragon_formats::save::SavedParty {
+        id: PARTY,
+        ..Default::default()
+    };
+    let campaign = paragon_formats::save::SavedCampaign {
+        id: MODULE,
+        ..Default::default()
+    };
+    let save = Save::from_parts(campaign, hero, party, Vec::new(), 0, 0);
+    let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
+    let opts = ClientOptionsState {
+        game_difficulty: 3,
+        show_tutorials: false,
+        ..ClientOptionsState::default()
+    };
+    let world = world_from_save_running(
+        &game,
+        &install,
+        &talks,
+        &save,
+        (0.0, None),
+        &cache,
+        &crate::save::profile::profile_file(),
+        opts,
+    );
+    assert_eq!(
+        world
+            .script_state(HERO)
+            .and_then(|h| h.locals.ints.get(SEEN_DIFFICULTY))
+            .copied(),
+        Some(4),
+        "step 0xB EQUIP script must observe seeded g_ClientOptions difficulty (3 + 1)"
+    );
+    assert_eq!(
+        world
+            .script_state(HERO)
+            .and_then(|h| h.locals.ints.get(SEEN_MODE))
+            .copied(),
+        Some(paragon_core::gui::GameMode::Loading as i32 + 1),
+        "step 0xB EQUIP script must observe GameMode::Loading (9 + 1)"
+    );
+    assert_eq!(
+        world.game_mode_controller().mode(),
+        paragon_core::gui::GameMode::Loading,
+        "direct startup save load must stay in GameMode::Loading until area load steps finish"
+    );
+    assert!(
+        !world.interface().tutorials.show,
+        "ShowTutorials=0 must remain applied on the restored world"
+    );
+    assert!(
+        world.interface().tutorials.entries.is_empty(),
+        "no tutorial may be queued during save restore when ShowTutorials=0"
+    );
 }

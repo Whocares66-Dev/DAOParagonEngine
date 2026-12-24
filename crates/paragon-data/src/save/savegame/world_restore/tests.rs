@@ -983,3 +983,46 @@ fn restore_world_runs_cif_client_scripts_in_order_before_module_state_is_read() 
     assert_eq!(locals.ints.get("camp_valid"), Some(&0));
     assert_eq!(locals.objects.get("camp_self"), Some(&OBJECT_INVALID));
 }
+
+/// `GameModeLoading::UpdateGameLoad` (`0x006C76F0`) enters `GameMode::Loading` (9) before running
+/// `restore_world`; every synchronous load-time script step (`0x8`, `0xB`, `0x10`) must observe that
+/// live `GameMode::Loading` without mutating the controller.
+#[test]
+fn restore_world_preserves_game_mode_loading_across_load_steps() {
+    let root = std::env::temp_dir().join(format!("restore-loading-mode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let install = paragon_assets::Index::build(&root, None, None).unwrap();
+    let talks = crate::talk_tables::Talks::default();
+    let data = crate::save::test_support::PartyTemplates;
+    let save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    world.ask_game_load();
+    world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    assert_eq!(
+        world.game_mode_controller().mode(),
+        paragon_core::gui::GameMode::Loading
+    );
+
+    let mut modes_seen = Vec::new();
+    let failure = super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        modes_seen.push(w.game_mode_controller().mode());
+        let mut f = paragon_core::scripting::delivery::functions(w);
+        f.game.tables = &data;
+        call(&mut f);
+    });
+
+    assert!(failure.is_none());
+    assert!(
+        !modes_seen.is_empty(),
+        "restore_world must invoke its script runner for load steps"
+    );
+    assert!(
+        modes_seen.iter().all(|&m| m == paragon_core::gui::GameMode::Loading),
+        "every synchronous load-time script step must observe GameMode::Loading (9): {modes_seen:?}"
+    );
+    assert_eq!(
+        world.game_mode_controller().mode(),
+        paragon_core::gui::GameMode::Loading,
+        "restore_world must leave the world in GameMode::Loading until area load steps finish"
+    );
+}

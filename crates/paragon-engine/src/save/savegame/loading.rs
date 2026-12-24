@@ -735,15 +735,22 @@ pub(crate) fn install_saved_game(world: &mut World, loaded: LoadedGame) {
     world.insert_resource(loaded);
 }
 
-/// Teardown and level spawn step of a saved game load's atomic swap: tear down conversations/cutscenes/level,
-/// unload the old script world and install the save's script world, populate area resources, and spawn the level.
+/// Teardown and level spawn step of a saved game load's atomic swap, following `DAOrigins.exe`'s
+/// `GameModeLoading::UpdateGameLoad` (`0x006C76F0`) order: tear down the previous session and run
+/// `CClientExoApp::UnloadModule` (`0x006C78CB`) first, then restore the save (`0x5`..`0x10`) directly
+/// on the live world (already in `GameMode::Loading` with live `g_ClientOptions`, `Randoms`, and
+/// `Achievements`), populate area resources, and spawn the level.
+///
+/// On failure returns `(code, message, already_failed)`: when step `0xB` failed inside `restore_world`,
+/// `World::fail_load(FAIL_CHARACTER)` has already run on the live world and `already_failed` carries its
+/// [`LoadFailure`] so callers do not call `fail_load` a second time.
 pub(crate) fn teardown_and_level_from_save(
     world: &mut World,
     loaded: LoadedGame,
     area: Area,
     grade: Option<crate::render::grade::AreaGrade>,
     level_assets: Option<crate::world::level::layout::PreparsedLevel>,
-) -> Result<(), (i32, String)> {
+) -> Result<(), (i32, String, Option<LoadFailure>)> {
     use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName};
 
     let install = world.resource::<Install>().0.clone();
@@ -753,23 +760,44 @@ pub(crate) fn teardown_and_level_from_save(
     // was entered (`GameModeController::SwitchMode` 0x00641D30), so a line's cut is all that can remain.
     let now = world.resource::<Time>().elapsed_secs_f64();
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
-    let game = &world.resource::<GameDir>().0;
-    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
+    let game = world.resource::<GameDir>().0.clone();
+    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
     let profile = crate::save::profile::profile_file_in(world);
     let cache = world
         .get_resource::<crate::scripting::ScriptCache>()
         .cloned()
         .unwrap_or_default();
-    let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &cache, &profile);
-    // A failed player load (UpdateGameLoad 0x006C76F0, step 0xB) must reach the running controller and
-    // the load tracker. Never install the incomplete world or advance it to the area-list step.
-    let code = script.interface().loading_error;
-    if code != 0 {
-        return Err((code, format!("failed to restore the hero of {}", loaded.name)));
-    }
+    let module_name = crate::scripting::normalize_module_name(&loaded.save.campaign.resource);
+    let mut incoming = crate::scripting::world_of_module_with_profile(&game, &install, &profile, &module_name);
+    incoming
+        .ecs_mut()
+        .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+        .embed_morph(loaded.save.hero.as_ref().map_or_default(|h| h.morph.clone()));
+    // Step 1 (`GameLoadUnloadModule`, 0x006C78CB -> `CClientExoApp::UnloadModule` 0x005D6A50):
+    // unload the old module into the incoming campaign's blank module first, preserving process-wide
+    // state (`GameMode::Loading`, `g_ClientOptions`, `Randoms`, `Achievements`, `FrameClock`, `SaveMarks`).
     teardown_session(world);
-    // The random streams and the achievements are the process's, not the save's: the unload carries them over.
-    rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
+    rules::unload_module(world, incoming);
+    // Steps 5..0x10 (`UpdateGameLoad`, 0x006C76F0): restore world timer, module state, hero (`0xB` EQUIP),
+    // and party (`0x10`) directly on the live world so every load-time script observes `GameMode::Loading` (9)
+    // and live process-wide state.
+    if let Some(failure) = crate::save::savegame::world_restore::restore_world_in_place(
+        rules::rules_mut(world),
+        &install,
+        &talks,
+        &loaded.save,
+        (now, Some(frame_clock)),
+        &cache,
+    ) {
+        // Match `GameModeLoading::FailLoad` (0x006C5A60): unload the partial module (`UnloadModule` preserves
+        // `loading_error`, `loading_kind`, and the `GameMode::Pregame` request queued by `fail_load`).
+        rules::unload_module(world, RulesWorld::default());
+        return Err((
+            paragon_core::gui::mode_effects::FAIL_CHARACTER,
+            format!("failed to restore the hero of {}", loaded.name),
+            Some(failure),
+        ));
+    }
     // Step 0xD (`LoadPhase::AreaList`, 0x006C7F9F): ensure interruptible is clear as area loading begins.
     rules::rules_mut(world).update_game_load_phase(paragon_core::gui::mode_effects::LoadPhase::AreaList, false);
     // The process keeps g_selectedTarget across module loads. Core and the HUD resolve the id
@@ -783,8 +811,13 @@ pub(crate) fn teardown_and_level_from_save(
     // free camera left it where the viewer had it, over the level's middle.
     world.resource_mut::<crate::camera::GameCamera>().set_on(true);
     world.insert_resource(AreaToShow(Some(area)));
-    spawn_prepared_level(world, level_assets)
-        .map_err(|e| (paragon_core::gui::mode_effects::FAIL_LOAD_AREA, format!("load: {e}")))
+    spawn_prepared_level(world, level_assets).map_err(|e| {
+        (
+            paragon_core::gui::mode_effects::FAIL_LOAD_AREA,
+            format!("load: {e}"),
+            None,
+        )
+    })
 }
 
 /// Runs `spawn_level` with optional off-thread [`PreparsedLevel`] assets. Shared by save loads and area transitions.
@@ -1676,5 +1709,222 @@ mod tests {
             0,
             "zero Acting entities may survive session teardown"
         );
+    }
+
+    /// `GameModeLoading::UpdateGameLoad` (`0x006C76F0`) runs `CClientExoApp::UnloadModule` (`0x006C78CB`)
+    /// BEFORE restoring the save, so synchronous step `0xB` (`EQUIP`) scripts execute directly on the live
+    /// world and observe `GameMode::Loading` (9), live `g_ClientOptions` (`DifficultyLevel`, `ShowTutorials=0`),
+    /// and live process-wide achievements — and a step `0xB` hero failure (`FAIL_CHARACTER`) unloads the
+    /// partial module and queues exactly one `GameMode::Pregame` failure request.
+    #[test]
+    fn in_game_save_load_unloads_before_restore_and_handles_step_0xb_failure_once() {
+        use paragon_core::gui::mode_effects::FAIL_CHARACTER;
+        use paragon_core::scripting::commands::names::{
+            GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_GAME_DIFFICULTY, GET_GAME_MODE, SET_LOCAL_INT,
+        };
+        use paragon_core::scripting::machine::{Op, Pair, Script};
+        use paragon_core::scripting::value::Value;
+        use paragon_formats::save::{SavedCampaign, SavedCreature, SavedItem, SavedParty};
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let game = paragon_assets::game_install();
+
+        const SCRIPT: &str = "test_in_game_load_order";
+        const EVENT_TYPE_EQUIP: i32 = 11;
+        const SEEN_DIFFICULTY: &str = "CREATURE_COUNTER_1";
+        const SEEN_MODE: &str = "CREATURE_COUNTER_2";
+        const HERO: u32 = 0x0100_0001;
+        const PARTY: u32 = 0x0100_0002;
+        const MODULE: u32 = 0x0100_0003;
+
+        let body = vec![
+            Op::Action {
+                command: GET_GAME_DIFFICULTY,
+                args: 0,
+            },
+            Op::Const(Value::Int(1)),
+            Op::Add(Pair::IntInt),
+            Op::Const(Value::String(SEEN_DIFFICULTY.into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+            Op::Action {
+                command: GET_GAME_MODE,
+                args: 0,
+            },
+            Op::Const(Value::Int(1)),
+            Op::Add(Pair::IntInt),
+            Op::Const(Value::String(SEEN_MODE.into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+        ];
+        let skipped: u32 = body.iter().map(Op::encoded_size).sum();
+        let mut ops = vec![
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Const(Value::Int(EVENT_TYPE_EQUIP)),
+            Op::Equal(Pair::IntInt),
+            Op::Jz((Op::Jz(0).encoded_size() + skipped) as i32),
+        ];
+        ops.extend(body);
+        ops.push(Op::Retn);
+
+        let setup_world = || {
+            let mut world = bevy::ecs::world::World::new();
+            let mut base = RulesWorld::default();
+            base.interface_mut().game_difficulty = 3;
+            base.interface_mut().tutorials.show = false;
+            base.interface_mut().unlock_achievement(7, "kept_ach".into());
+            base.ask_game_load();
+            base.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            rules::rules_into(&mut world, base);
+            world.insert_resource(crate::world::level::Install(install.clone()));
+            world.insert_resource(GameDir(game.clone()));
+            world.insert_resource(Talks::new(install.clone()));
+            world.insert_resource(crate::scripting::ScriptCache::holding(Script::assemble(
+                SCRIPT,
+                ops.clone(),
+            )));
+            world.insert_resource(Time::<()>::default());
+            world.insert_resource(Time::<crate::frame::Frame>::default());
+            world.init_resource::<Messages<crate::conversation::dialogue::StartConversation>>();
+            world.init_resource::<crate::conversation::dialogue::open_conversation::OpenAt>();
+            world.init_resource::<crate::conversation::cutscene::Cutscenes>();
+            world.init_resource::<crate::camera::GameCamera>();
+            world.init_resource::<crate::settings::Settings>();
+            world
+        };
+
+        // 1. Success path: EQUIP runs directly on the live world after `UnloadModule`.
+        {
+            let mut world = setup_world();
+            let chest = SavedItem {
+                template: Some("gen_im_arm_cht_lgt_rlr".into()),
+                position: Some([4.0, 0.0, 0.0]),
+                stack: Some(1),
+                ..Default::default()
+            };
+            let save = Save::from_parts(
+                SavedCampaign {
+                    id: MODULE,
+                    ..Default::default()
+                },
+                SavedCreature {
+                    id: Some(HERO),
+                    template: Some("default_player".into()),
+                    event_script: Some(SCRIPT.into()),
+                    equipment: Some(vec![chest]),
+                    ..Default::default()
+                },
+                SavedParty {
+                    id: PARTY,
+                    ..Default::default()
+                },
+                Vec::new(),
+                0,
+                0,
+            );
+            let loaded = LoadedGame {
+                name: "live_order".into(),
+                save: Arc::new(save),
+                raw: None,
+            };
+            let area = Area {
+                tag: "test_area".into(),
+                layout: String::new(),
+                ..Default::default()
+            };
+            let _ = teardown_and_level_from_save(&mut world, loaded, area, None, None);
+            let r = rules::rules(&world);
+            assert_eq!(
+                r.script_state(HERO)
+                    .and_then(|h| h.locals.ints.get(SEEN_DIFFICULTY))
+                    .copied(),
+                Some(4),
+                "step 0xB EQUIP must observe live world's g_ClientOptions difficulty (3 + 1)"
+            );
+            assert_eq!(
+                r.script_state(HERO).and_then(|h| h.locals.ints.get(SEEN_MODE)).copied(),
+                Some(GameMode::Loading as i32 + 1),
+                "step 0xB EQUIP must observe live world's GameMode::Loading (9 + 1)"
+            );
+            assert!(!r.interface().tutorials.show);
+            assert_eq!(r.interface().achievements_sorted().1, [7]);
+        }
+
+        // 2. Failure path (step 0xB missing hero template): unloads partial module, records FAIL_CHARACTER once,
+        // and queues exactly one GameMode::Pregame request with the popup.
+        {
+            let mut world = setup_world();
+            let save = Save::from_parts(
+                SavedCampaign {
+                    id: MODULE,
+                    ..Default::default()
+                },
+                SavedCreature {
+                    id: Some(HERO),
+                    template: Some("paragon_missing_hero_template".into()),
+                    ..Default::default()
+                },
+                SavedParty {
+                    id: PARTY,
+                    ..Default::default()
+                },
+                Vec::new(),
+                0,
+                0,
+            );
+            let loaded = LoadedGame {
+                name: "bad_hero".into(),
+                save: Arc::new(save),
+                raw: None,
+            };
+            let area = Area {
+                tag: "test_area".into(),
+                layout: String::new(),
+                ..Default::default()
+            };
+            let err = teardown_and_level_from_save(&mut world, loaded, area, None, None)
+                .expect_err("missing hero template must fail step 0xB");
+            assert_eq!(err.0, FAIL_CHARACTER);
+            assert!(
+                err.2.is_some(),
+                "restore_world already invoked fail_load and must return its LoadFailure"
+            );
+            let r = rules::rules(&world);
+            assert_eq!(r.interface().loading_error, FAIL_CHARACTER);
+            assert!(r.get(HERO).is_none(), "partial hero/module must be unloaded on failure");
+            let pregame_requests: Vec<_> = r
+                .game_mode_controller()
+                .requests()
+                .iter()
+                .filter(|req| req.mode == GameMode::Pregame)
+                .collect();
+            assert_eq!(
+                pregame_requests.len(),
+                1,
+                "exactly one GameMode::Pregame request must be queued"
+            );
+            assert!(
+                matches!(
+                    pregame_requests[0].data,
+                    Some(ModeData::Pregame(ref data)) if data.popup.is_some()
+                ),
+                "queued Pregame request must carry the GameLoad + FAIL_CHARACTER popup"
+            );
+        }
     }
 }

@@ -76,6 +76,12 @@ pub(crate) fn settle(
         if let (Some(mut player), Some(mut transitions), Some(mut performer), Some(mut recorded)) =
             (player, transitions, performer, bodies.of_mut(entity))
         {
+            // Keep the drawing's clip cache aligned with `PlayingRows::trees` (which `BindLookAt`'s
+            // `UpdateWeaponTrees(false)` / `SetCombatTrees(false)` mutates synchronously in `paragon-core`)
+            // before resolving the release/pause clip.
+            if performer.clips.trees().stamp() != recorded.trees().stamp() {
+                crate::scripting::performer::clips::follow_trees(Some(&install.0), &mut performer, recorded.trees());
+            }
             player.stop_all();
             let rows = if let Some((shown, before)) = release {
                 paragon_core::conversation::cutscene::follower_ani_hack::release_rows(shown, before, recorded.current())

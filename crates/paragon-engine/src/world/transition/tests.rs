@@ -260,7 +260,19 @@ fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
     world.resource_mut::<LoadTracker>().take_pending();
     finish_save_load_job(world, Some(id), None, PendingLoad::Opened(loaded), Ok(prepared));
 
-    assert!(world.get_entity(old_level).is_ok());
+    // Following `GameModeLoading::UpdateGameLoad` (0x006C76F0) + `FailLoad` (0x006C5A60):
+    // `GameLoadUnloadModule` tears down the old level before step 0xB, and a missing hero template
+    // unloads the partial module, records `FAIL_CHARACTER`, and queues `GameMode::Pregame` without
+    // advancing to the area-list step.
+    assert!(world.get_entity(old_level).is_err());
+    assert!(rules::rules(world).get(9001).is_none());
+    assert!(
+        world
+            .resource::<GameModeController>()
+            .requests()
+            .iter()
+            .any(|req| req.mode == GameMode::Pregame)
+    );
     assert_eq!(world.resource::<Interface>().loading_error, FAIL_CHARACTER);
     assert!(matches!(
         world.resource::<LoadTracker>().latest().unwrap().outcome,

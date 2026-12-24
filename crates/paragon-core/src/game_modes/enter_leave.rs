@@ -34,6 +34,17 @@ impl ModeStates {
     pub fn finish_gui(&mut self) {
         self.gui.finished = true;
     }
+
+    /// Clears the saved pre-dialogue pause state so `GameModeDialog::Leave` resumes play.
+    pub fn clear_dialog_was_paused(&mut self) {
+        self.dialog.was_paused = false;
+    }
+
+    /// Whether `GameModeDialog::Leave` will re-pause the world when the current conversation ends.
+    #[must_use]
+    pub fn dialog_was_paused(&self) -> bool {
+        self.dialog.was_paused
+    }
 }
 
 /// `GameModeDialog`'s bytes the controller, the leave and the abort read.

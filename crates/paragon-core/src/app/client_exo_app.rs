@@ -83,37 +83,14 @@ impl World {
         self.take_resource::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(&mut made);
         self.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut made);
         self.take_resource::<crate::game::performing::LayoutOrigin>(&mut made);
+        let client_options = records.client_options_state();
         let ui = self.interface_mut();
         ui.achievements = records.achievements;
         ui.achievement_names = records.achievement_names;
         ui.achievement_counts = records.achievement_counts;
         // Client options belong to the process-wide `g_ClientOptions` singleton (0x00C32938), never the module:
         // `CClientExoApp::UnloadModule` (0x005D6A50) does not touch them, so they survive module unloads intact.
-        (
-            ui.completed_training,
-            ui.game_difficulty,
-            ui.show_gore,
-            ui.loot_shimmer,
-            ui.graphics_detail_level,
-            ui.creature_show_distance,
-            ui.auto_pause_combat,
-            ui.target_required,
-            ui.show_special_move_floaties,
-            ui.plot_assist,
-            ui.tutorials.show,
-        ) = (
-            records.completed_training,
-            records.game_difficulty,
-            records.show_gore,
-            records.loot_shimmer,
-            records.graphics_detail_level,
-            records.creature_show_distance,
-            records.auto_pause_combat,
-            records.target_required,
-            records.show_special_move_floaties,
-            records.plot_assist,
-            records.tutorials.show,
-        );
+        ui.apply_client_options_state(client_options);
         // The controller and its loading mode are `CClientExoApp`'s, made once (0x005DC030), not the module's: the game
         // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's
         // load, with the load's kind, state and marks), and so does the save proxy's saving flag. The controller and

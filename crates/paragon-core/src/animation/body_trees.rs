@@ -137,16 +137,13 @@ pub fn set_combat_trees(world: &mut World, data: &dyn Data, object: u32, on: boo
     let Some(entity) = world.entity_of(object) else {
         return false;
     };
-    let Some((already, current)) = world
-        .ecs()
-        .get::<PlayingRows>(entity)
-        .map(|rows| (rows.combat_trees(), rows.current()))
-    else {
+    let Some(current) = world.ecs().get::<PlayingRows>(entity).map(PlayingRows::current) else {
         return false;
     };
-    if already == on {
-        return true;
-    }
+    // `CCCreature::SetCombatTrees` (0x006A7F30) always reorders the trees even when the combat flag
+    // already equals `on` (e.g. a modal `BlendTree` such as Shield Wall pushed to index 0 by
+    // `APPLY_FIRST` while out of combat must be moved behind `ModelTree` on `SetCombatTrees(false)`).
+    // Replay still fires only when the root tree resolving `current` actually changed (0x006A82DA).
     let appearance_id = appearance_of(world, object);
     let appearance = AppearanceTrees::of(data, appearance_id);
     let modes = mode_trees(world, data, object);
@@ -289,5 +286,41 @@ mod tests {
                 .told_iter::<Played>()
                 .any(|p| p.object == c && p.row == PAUSE && (p.blend - COMBAT_TREES_REPLAY_BLEND).abs() < 1e-6)
         );
+    }
+
+    #[test]
+    fn set_combat_trees_false_moves_model_ahead_of_modal_tree_even_when_already_false() {
+        let mut world = World::default();
+        let area = world.module();
+        let c = world.add(ObjectType::Creature, "hero", "", area, Default::default());
+        world.model_state_mut(c).unwrap().appearance = 1;
+        let mut rows = PlayingRows::default();
+        rows.trees_mut().add("humanoid");
+        rows.trees_mut().add("combat_humanoid");
+        rows.play(PAUSE, Some(&TwoTrees));
+        world.insert_part(c, rows);
+
+        // Modal BlendTree (e.g. Shield Wall) applied with APPLY_FIRST while out of combat (combat_trees == false).
+        assert!(apply_animation_tree(
+            &mut world,
+            &TwoTrees,
+            c,
+            crate::animation::trees::APPLY_FIRST,
+            "mode_a"
+        ));
+        assert!(!world.playing_rows(c).unwrap().combat_trees());
+        assert_eq!(world.playing_rows(c).unwrap().trees().names().next(), Some("mode_a"));
+        world.take_told::<Played>();
+
+        // `SetCombatTrees(false)` (0x006A7F30, e.g. from `BindLookAt` 0x007F2657) still moves `humanoid`
+        // back to index 0 ahead of the modal tree and replays `PAUSE` because the root tree changed.
+        assert!(set_combat_trees(&mut world, &TwoTrees, c, false));
+        assert_eq!(world.playing_rows(c).unwrap().trees().names().next(), Some("humanoid"));
+        assert!(world.told_iter::<Played>().any(|p| p.object == c && p.row == PAUSE));
+
+        // A second `SetCombatTrees(false)` with `humanoid` already at index 0 emits no redundant replay.
+        world.take_told::<Played>();
+        assert!(set_combat_trees(&mut world, &TwoTrees, c, false));
+        assert!(world.told_iter::<Played>().next().is_none());
     }
 }

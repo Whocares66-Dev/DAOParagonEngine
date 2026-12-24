@@ -23,8 +23,11 @@ pub use party::{restore_hero, restore_inventory, restore_party_settings, restore
 /// The race table whose Appearance column supplies the original creature type.
 pub(super) const RACES_TABLE: i32 = 5;
 
-/// Restore the rules world in load order. The host supplies script execution and its data for the
-/// hero and party steps, where equipment can deliver events synchronously.
+/// Restore the rules world in load order (`GameModeLoading::UpdateGameLoad` `0x006C76F0`, steps `0x5`..`0x10`).
+/// The caller must already have unloaded the prior module (`CClientExoApp::UnloadModule`, `0x006C78CB`) and entered
+/// `GameMode::Loading` (9) with live process-wide state (`g_ClientOptions`, `Randoms`, `Achievements`), so synchronous
+/// load-time scripts (`0x8` `CCModule::Load`, `0xB` `EQUIP`, `0x10` `CCParty::Load`) observe the real running mode and
+/// client options. Returns `Some(LoadFailure)` if step `0xB` called `World::fail_load(FAIL_CHARACTER)`.
 pub fn restore_world(
     world: &mut World,
     install: &Index,
@@ -33,7 +36,7 @@ pub fn restore_world(
     clocks: (f64, Option<f64>),
     data: &dyn Data,
     mut run: impl FnMut(&mut World, &mut dyn FnMut(&mut Functions<'_>)),
-) {
+) -> Option<paragon_core::gui::mode_effects::LoadFailure> {
     world.save_marks_mut().mark_loaded_from_save();
     prepare_module(world, save, clocks);
     read_counters(world, save);
@@ -77,8 +80,7 @@ pub fn restore_world(
     // The rest of step 0xB (`CCPlayer::LoadFromSavegame` 0x0069DBB0): the hero's entry events, queued before the party
     // is read; a hero that is not the party's fails the load (`FailLoad(0x23)`).
     if made != Some(world.hero()) || !paragon_core::game::party::player::load_from_savegame(world) {
-        world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
-        return;
+        return Some(world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER));
     }
 
     // Step 0x10: the party's pool, plots, backpack, lines seen and settings.
@@ -89,4 +91,5 @@ pub fn restore_world(
         id => id,
     };
     world.hold_for_game_load(saved_events(save), selected);
+    None
 }

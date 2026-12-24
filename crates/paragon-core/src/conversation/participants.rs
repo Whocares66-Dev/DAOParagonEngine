@@ -280,11 +280,21 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
         world.destroy_physics_controller(object); // 0x007F25EE
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither
-    // class has none.
+    // class has none. For a creature, `BindLookAt` then raises `HandleEquipAnimationEvent(5)` (0x007F2645) and `(6)`
+    // (0x007F264E) to sheathe both hands and reorder weapon trees, followed by `SetCombatTrees(0)` (0x007F2657) so
+    // `ModelTree` moves back ahead of any combat or modal `BlendTree` (such as Shield Wall).
     if matches!(kind, Some(ObjectType::Creature | ObjectType::Placeable)) {
         scripts.with_game(world, &mut |game| {
             let tables = game.tables;
             game.world.clear_all_commands_hard(tables, object);
+            if kind == Some(ObjectType::Creature) {
+                if let Some(c) = game.world.creature_mut(object) {
+                    crate::world::creature::drawn_weapons::equip_animation_event(c, 5);
+                    crate::world::creature::drawn_weapons::equip_animation_event(c, 6);
+                }
+                crate::animation::body_trees::drain_tree_orders(game.world, tables, object);
+                crate::animation::body_trees::set_combat_trees(game.world, tables, object, false);
+            }
         });
     }
     world.insert_frozen(object)

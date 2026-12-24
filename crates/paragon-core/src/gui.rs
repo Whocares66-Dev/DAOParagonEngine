@@ -56,8 +56,8 @@ pub use game_mode::{
     may_autosave,
 };
 pub use interface::{
-    BracketEntry, CHAMPIONSHIP_SLOTS, GUI_HIGHLIGHTS, Interface, ScoreboardEntry, TARGET_REQUIRED_COLOUR,
-    TOURNAMENT_SLOTS,
+    BracketEntry, CHAMPIONSHIP_SLOTS, ClientOptionsState, GUI_HIGHLIGHTS, Interface, ScoreboardEntry,
+    TARGET_REQUIRED_COLOUR, TOURNAMENT_SLOTS,
 };
 pub use notifications::{
     AlertRequest, ApprovalNotice, FloatyRequest, ItemsReceived, LevelUpNotice, Notice, PartyMade, PopAllFullScreens,

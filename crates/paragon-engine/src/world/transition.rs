@@ -725,10 +725,22 @@ fn finish_save_load_job(
         return;
     };
     // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
-    if let Err((code, message)) =
+    if let Err((code, message, already_failed)) =
         teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets)
     {
-        fail(world, code, message);
+        if let Some(failure) = already_failed {
+            LoadTracker::finish_in(
+                world,
+                request_id,
+                LoadOutcome::Failed {
+                    error: message.clone(),
+                    code,
+                },
+            );
+            error!("load {name}: {message} ({:?})", failure.reason);
+        } else {
+            fail(world, code, message);
+        }
         return;
     }
     // Unlike area transitions (which spawn the hero at `StartAt` before `party_arrives` + `begin_load_steps`),
