@@ -33,6 +33,14 @@ See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentiona
 2. Run **`paragon.exe`** directly — Paragon automatically detects standard GOG, Steam, and EA App installs, reads DLC keys from your installed executable's unencrypted `.rdata`, and shares your existing `Documents\BioWare\Dragon Age\` saves and `override/` mods.
 3. *(Optional)* Run **`paragon-launcher.exe`** whenever you want to choose a custom game folder, change display resolution, or tweak video/audio settings outside the game. You do not need to go through the launcher every time you play.
 
+### Hardware ray tracing on Windows
+
+Run **Play-RT.cmd** from this checkout after building. It starts the separate Paragon executable with `PARAGON_RT=1` and reads the game from `E:\steam\steamapps\common\Dragon Age Ultimate Edition` unless you set `PARAGON_GAME`. Paragon uses the usual shared Documents save and profile folders. Launching Paragon directly without the variable restores the standard screen-space effect.
+
+In **Options → Paragon**, Ambient Occlusion controls the ray pass. Low, Medium and High trace 2, 4 and 8 ambient rays per working pixel. Start with Medium. Off disables both ray AO and the additional light shadows. Standard shadow maps still follow your other settings.
+
+This experimental Vulkan path uses hardware ray queries for ambient occlusion and short-range sun shadows outdoors, or shadows toward the dominant nearby practical light indoors. It traces rigid opaque DAO architecture and terrain, including off-camera surfaces. Animated characters, transparent and alpha-tested materials are excluded as ray occluders. Visible surfaces can receive shading. For indirect color, hits borrow frame color only where the projected depth matches. This is a hybrid effect with no full-scene path tracing. When ray queries are unavailable or the scene is empty, Paragon uses its regular GTAO pass.
+
 ### macOS
 
 Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup has a single one-time preparation step (automated by scripts under `tools/`):

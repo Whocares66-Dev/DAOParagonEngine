@@ -19,6 +19,7 @@
 //! (`@if(GTAO_MSAA)`), requires no `NormalPrepass`, skips completely at zero cost when `AoMode::Off`,
 //! and preserves DAO's fog veil and bright HDR emissives.
 
+use super::ray_scene::RayScene;
 use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
@@ -76,16 +77,17 @@ pub(crate) struct GtaoQuality {
     pub(crate) contact_range: f32,
     /// Subtle indirect color bounce composite gain.
     pub(crate) bounce_strength: f32,
+    pub(crate) rays: u32,
 }
 
 /// Returns the combined GTAO + contact shadow + indirect bounce parameters for `mode`, or `None` when disabled.
 pub(crate) fn gtao_quality(mode: AoMode) -> Option<GtaoQuality> {
     let (ao_strength, ao_radius) = mode.params()?;
-    let (contact_strength, contact_range, bounce_strength) = match mode {
+    let (contact_strength, contact_range, bounce_strength, rays) = match mode {
         AoMode::Off => return None,
-        AoMode::Low => (0.25, 0.42, 0.12),
-        AoMode::Medium => (0.42, 0.52, 0.17),
-        AoMode::High => (0.55, 0.62, 0.22),
+        AoMode::Low => (0.25, 0.42, 0.12, 2),
+        AoMode::Medium => (0.42, 0.52, 0.17, 4),
+        AoMode::High => (0.55, 0.62, 0.22, 8),
     };
     Some(GtaoQuality {
         ao_strength,
@@ -93,6 +95,7 @@ pub(crate) fn gtao_quality(mode: AoMode) -> Option<GtaoQuality> {
         contact_strength,
         contact_range,
         bounce_strength,
+        rays,
     })
 }
 
@@ -185,12 +188,13 @@ pub(crate) struct GtaoUniform {
     /// Dominant nearby indoor/night practical light position in GTAO view space (`+X` right, `+Y` up,
     /// `+Z` into screen), with `w = reach` when active indoors and `w == 0.0` outdoors.
     pub(crate) point_view_pos: Vec4,
-    /// `(contact_strength, contact_range_meters, bounce_strength, 0.0)`.
+    /// `(contact_strength, contact_range_meters, bounce_strength, rays)`.
     pub(crate) lighting: Vec4,
     /// Active level fog colour (sanitized authored RGB) and squared fog intensity in `w` (`SceneFogRow::colour`).
     pub(crate) fog_colour: Vec4,
     /// Active level fog parameters: `x = 1.0 - cap`, `y = 1.0` when fog is active (`SceneFogRow::params`).
     pub(crate) fog_params: Vec4,
+    pub(crate) world_from_gtao: Mat4,
 }
 
 /// Computes `dao_gtao.wesl`'s projection, sun direction, fog, and quality uniform from the camera and [`GtaoQuality`].
@@ -247,10 +251,11 @@ pub(crate) fn gtao_uniform_with_lights(
             quality.contact_strength,
             quality.contact_range,
             quality.bounce_strength,
-            0.0,
+            quality.rays as f32,
         ),
         fog_colour: level_fog.colour,
         fog_params: level_fog.params,
+        world_from_gtao: world_from_view * Mat4::from_scale(Vec3::new(1., 1., -1.)),
     }
 }
 
@@ -261,6 +266,7 @@ pub struct GtaoPlugin;
 impl Plugin for GtaoPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_gtao.wesl");
+        embedded_asset!(app, "shaders/dao_ray_lighting.wesl");
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -282,6 +288,9 @@ impl Plugin for GtaoPlugin {
                     .before(crate::render::super_resolution::super_resolution_upscale)
                     .in_set(Core3dSystems::EarlyPostProcess),
             );
+    }
+    fn finish(&self, app: &mut App) {
+        super::ray_scene::install(app);
     }
 }
 
@@ -330,6 +339,7 @@ pub(crate) struct GtaoPipelines {
     single: GtaoDepthLayouts,
     msaa: GtaoDepthLayouts,
     shared: GtaoSharedLayouts,
+    ray: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
     shared_pipelines: Option<GtaoSharedPipelines>,
     linear_sampler: Sampler,
     shader: Handle<Shader>,
@@ -478,6 +488,8 @@ fn make_shared_layouts() -> GtaoSharedLayouts {
 }
 
 fn init_gtao_pipelines(
+    scene: Option<Res<RayScene>>,
+    cache: Res<PipelineCache>,
     mut commands: Commands,
     device: Res<RenderDevice>,
     assets: Res<AssetServer>,
@@ -489,7 +501,36 @@ fn init_gtao_pipelines(
         min_filter: FilterMode::Linear,
         ..default()
     });
+    let ray = scene.map(|_| {
+        let layout = BindGroupLayoutDescriptor::new(
+            "dao_ray_lighting",
+            &BindGroupLayoutEntries::with_indices(
+                ShaderStages::FRAGMENT,
+                (
+                    (1, uniform_buffer::<GtaoUniform>(false)),
+                    (4, texture_2d(TextureSampleType::Float { filterable: true })),
+                    (5, texture_2d(TextureSampleType::Float { filterable: false })),
+                    (
+                        6,
+                        bevy::render::render_resource::binding_types::acceleration_structure(),
+                    ),
+                ),
+            ),
+        );
+        let shader = assets.load("embedded://paragon_engine/render/shaders/dao_ray_lighting.wesl");
+        let id = cache.queue_render_pipeline(fullscreen_pipeline(
+            "dao_ray_lighting".into(),
+            &layout,
+            &fullscreen.to_vertex_state(),
+            &shader,
+            "ray_lighting",
+            vec![ShaderDefVal::Bool("GTAO_MSAA".into(), false)],
+            GTAO_FORMAT.into(),
+        ));
+        (layout, id)
+    });
     commands.insert_resource(GtaoPipelines {
+        ray,
         single: make_depth_layouts("single", texture_depth_2d()),
         msaa: make_depth_layouts("msaa", texture_depth_2d_multisampled()),
         shared: make_shared_layouts(),
@@ -718,6 +759,8 @@ impl GtaoBindGroups {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gtao_pass(
     view: GtaoView,
+    scene: Option<Res<RayScene>>,
+    mut reported: Local<bool>,
     enhancements: Option<Res<GraphicsEnhancements>>,
     pipelines: Res<GtaoPipelines>,
     scratch: Res<GtaoScratch>,
@@ -810,20 +853,44 @@ pub(crate) fn gtao_pass(
                 )),
             )
         });
-    let trace_bg = bgs
-        .trace
-        .get_or_create((uniform_id, bounce.view.id(), depth_chain.full_view.id()), || {
-            device.create_bind_group(
-                "dao_gtao_trace_bg",
-                &cache.get_bind_group_layout(&pipelines.shared.trace),
-                &BindGroupEntries::with_indices((
-                    (1, uniform_binding.clone()),
-                    (3, &pipelines.linear_sampler),
-                    (4, &bounce.view),
-                    (5, &depth_chain.full_view),
-                )),
-            )
-        });
+    let ray = pipelines.ray.as_ref().and_then(|(layout, id)| {
+        let tlas = scene.as_ref()?.tlas.as_ref()?;
+        let pipeline = cache.get_render_pipeline(*id)?;
+        let group = device.create_bind_group(
+            "dao_ray_lighting",
+            &cache.get_bind_group_layout(layout),
+            &BindGroupEntries::with_indices((
+                (1, uniform_binding.clone()),
+                (4, &bounce.view),
+                (5, depth_mip0),
+                (6, tlas.as_binding()),
+            )),
+        );
+        Some((pipeline, group))
+    });
+    let (trace_pipe, trace_bg) = if let Some((pipeline, group)) = &ray {
+        if !*reported {
+            info!("PARAGON_RT: tracing ambient occlusion and light visibility");
+            *reported = true;
+        }
+        (*pipeline, group)
+    } else {
+        let trace_bg = bgs
+            .trace
+            .get_or_create((uniform_id, bounce.view.id(), depth_chain.full_view.id()), || {
+                device.create_bind_group(
+                    "dao_gtao_trace_bg",
+                    &cache.get_bind_group_layout(&pipelines.shared.trace),
+                    &BindGroupEntries::with_indices((
+                        (1, uniform_binding.clone()),
+                        (3, &pipelines.linear_sampler),
+                        (4, &bounce.view),
+                        (5, &depth_chain.full_view),
+                    )),
+                )
+            });
+        (trace_pipe, trace_bg)
+    };
     let blur_layout = cache.get_bind_group_layout(&pipelines.shared.blur);
     let blur_h_bg = bgs
         .blur_h
@@ -874,7 +941,7 @@ pub(crate) fn gtao_pass(
         .depth_mips
         .iter_mut()
         .zip(depth_chain.mip_views.iter())
-        .take(mip_count.saturating_sub(1))
+        .take(if ray.is_some() { 0 } else { mip_count.saturating_sub(1) })
         .map(|(slot, src)| {
             slot.get_or_create(src.id(), || {
                 device.create_bind_group(
@@ -937,8 +1004,8 @@ pub(crate) fn gtao_pass(
         );
     }
 
-    // Pass 1: XeGTAO horizon march + contact shadows + half-res bounce (zero MSAA depth loads).
-    let slot = timer_ref.and_then(|t| t.allocate("gtao_trace"));
+    // The two trace paths produce the same visibility and indirect radiance channels.
+    let slot = timer_ref.and_then(|t| t.allocate(if ray.is_some() { "ray_lighting" } else { "gtao_trace" }));
     draw_fullscreen_timed(
         encoder,
         "dao_gtao_trace",
@@ -1123,6 +1190,7 @@ mod tests {
         let med = gtao_quality(AoMode::Medium).expect("medium");
         let high = gtao_quality(AoMode::High).expect("high");
 
+        assert_eq!([low.rays, med.rays, high.rays], [2, 4, 8]);
         assert!(low.ao_strength < med.ao_strength && med.ao_strength < high.ao_strength);
         assert!(low.ao_radius < med.ao_radius && med.ao_radius < high.ao_radius);
         assert!(low.contact_strength < med.contact_strength && med.contact_strength < high.contact_strength);
@@ -1140,8 +1208,14 @@ mod tests {
         assert_eq!(u.params.y, high.ao_radius);
         assert_eq!(
             u.lighting,
-            Vec4::new(high.contact_strength, high.contact_range, high.bounce_strength, 0.0)
+            Vec4::new(
+                high.contact_strength,
+                high.contact_range,
+                high.bounce_strength,
+                high.rays as f32
+            )
         );
+        assert_eq!(u.world_from_gtao.transform_vector3(Vec3::Z), Vec3::NEG_Z);
         assert_eq!(u.sun_view_dir.w, 1.0);
         assert_eq!(u.fog_colour, fog.colour);
         assert_eq!(u.fog_params, fog.params);

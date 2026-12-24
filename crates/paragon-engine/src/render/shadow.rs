@@ -246,7 +246,7 @@ pub(crate) struct Sorted;
 /// sparse-set tag instead of walking `ChildOf` ancestors repeatedly.
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-struct UnderSkyDome;
+pub(super) struct UnderSkyDome;
 
 #[derive(Default)]
 struct SkyDomeScratch {

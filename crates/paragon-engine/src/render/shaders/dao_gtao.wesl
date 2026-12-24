@@ -40,12 +40,13 @@ struct GtaoUniform {
     // x: contact shadow max darkening strength (0..1)
     // y: contact shadow base world-space range in meters
     // z: subtle indirect bounce composite gain
-    // w: reserved
+    // w: rays per pixel in hardware mode
     lighting: vec4<f32>,
     // xyz: level fog colour in authored γ=2.2 RGB; w: squared fog intensity (SceneFogRow::colour)
     fog_colour: vec4<f32>,
     // x: 1.0 - fog_cap; y: > 0.0 when level fog is active (SceneFogRow::params)
     fog_params: vec4<f32>,
+    world_from_gtao: mat4x4<f32>,
 };
 
 @if(GTAO_MSAA)
