@@ -249,7 +249,7 @@ fn spawn_overlay(
                         .spawn((
                             StatsOverlayTitle,
                             Pickable::IGNORE,
-                            Text::new("Performance"),
+                            Text::new(paragon_core::i18n::tr("Performance").into_owned()),
                             TextFont {
                                 font: font_source.clone(),
                                 font_size: FontSize::Px((BASE_TITLE_SIZE * scale).round()),
@@ -540,12 +540,13 @@ fn format_stats_body(stats: &StatsDisplay) -> String {
         .map(|(_, total)| total)
         .or_else(paragon_assets::cache::system_ram_bytes);
 
+    let mem_lbl = paragon_core::i18n::tr("Memory");
     if let Some(rss) = stats.metrics.process_rss_bytes {
         if let Some(total) = total_ram.filter(|&t| t > 0) {
             let pct = (rss as f64 / total as f64) * 100.0;
-            let _ = writeln!(out, "Memory: {} ({pct:.1}%)", format_bytes(rss));
+            let _ = writeln!(out, "{mem_lbl}: {} ({pct:.1}%)", format_bytes(rss));
         } else {
-            let _ = writeln!(out, "Memory: {}", format_bytes(rss));
+            let _ = writeln!(out, "{mem_lbl}: {}", format_bytes(rss));
         }
     }
 
@@ -553,23 +554,25 @@ fn format_stats_body(stats: &StatsDisplay) -> String {
         && total > 0
     {
         let pct = ((used as f64 / total as f64) * 100.0).round();
+        let ram_lbl = paragon_core::i18n::tr("System RAM");
         let _ = writeln!(
             out,
-            "System RAM: {} / {} ({pct:.0}%)",
+            "{ram_lbl}: {} / {} ({pct:.0}%)",
             format_gib(used),
             format_gib(total)
         );
     }
 
+    let sys_lbl = paragon_core::i18n::tr("Sys");
     match (stats.metrics.process_cpu_pct, stats.metrics.system_cpu_pct) {
         (Some(proc_cpu), Some(sys_cpu)) => {
-            let _ = writeln!(out, "CPU: {proc_cpu:.1}% (Sys {sys_cpu:.0}%)");
+            let _ = writeln!(out, "CPU: {proc_cpu:.1}% ({sys_lbl} {sys_cpu:.0}%)");
         }
         (Some(proc_cpu), None) => {
             let _ = writeln!(out, "CPU: {proc_cpu:.1}%");
         }
         (None, Some(sys_cpu)) => {
-            let _ = writeln!(out, "CPU: -- (Sys {sys_cpu:.0}%)");
+            let _ = writeln!(out, "CPU: -- ({sys_lbl} {sys_cpu:.0}%)");
         }
         (None, None) => {
             let _ = writeln!(out, "CPU: --");
@@ -580,15 +583,17 @@ fn format_stats_body(stats: &StatsDisplay) -> String {
         && budget > 0
     {
         let pct = ((used as f64 / budget as f64) * 100.0).round();
+        let tex_lbl = paragon_core::i18n::tr("Textures");
         let _ = writeln!(
             out,
-            "Textures: {} / {} ({pct:.0}%)",
+            "{tex_lbl}: {} / {} ({pct:.0}%)",
             format_bytes(used as u64),
             format_bytes(budget as u64)
         );
     }
 
-    let _ = write!(out, "Entities: {}", format_count(stats.entities));
+    let ent_lbl = paragon_core::i18n::tr("Entities");
+    let _ = write!(out, "{ent_lbl}: {}", format_count(stats.entities));
     out
 }
 

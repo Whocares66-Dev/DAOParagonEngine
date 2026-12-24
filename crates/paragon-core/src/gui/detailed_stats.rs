@@ -40,7 +40,8 @@ use self::breakdown::{
     ContributionKind, StatContribution, stat_breakdown, stat_breakdown_with_weapon_stat, weapon_damage_breakdown,
 };
 pub use self::format::{
-    TooltipTheme, deduplicate_breakdown_summary_lines, format_stat_breakdown_html, format_stat_breakdown_titled_html,
+    TooltipTheme, deduplicate_breakdown_summary_lines, finalize_console_examine, format_stat_breakdown_html,
+    format_stat_breakdown_titled_html, normalize_console_examine_header,
 };
 use self::format::{
     breakdown_header_total, escape_html, format_num, format_stat_breakdown_inline_html,
@@ -436,7 +437,7 @@ fn compute_tlk_annotation(
     //     effect's `creator` when available so ally-cast buffs like Song of Courage or Heroic Offense reflect the
     //     caster's stats) so status icons and talent descriptions never drift out of sync. For effects without an
     //     ability spec (e.g. `Item Set Bonus` `200253` or monster debuffs), fall back to live `EffectData` summary.
-    if theme == TooltipTheme::Dark && !tooltip_abilities.is_empty() {
+    if matches!(theme, TooltipTheme::Dark | TooltipTheme::ConsolePanel) && !tooltip_abilities.is_empty() {
         let party_members = membership::members(world);
         let mut candidates = Vec::new();
         if let Some(c) = creature {

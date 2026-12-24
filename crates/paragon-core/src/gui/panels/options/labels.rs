@@ -25,11 +25,9 @@ pub fn annotate(id: u32, text: String) -> String {
     if NOT_USED.iter().any(|(_, label, _)| *label == id) {
         format!("{text} *")
     } else if NOT_USED.iter().any(|(_, _, tooltip)| *tooltip == id) {
-        format!(
-            "{text}
-
-* Paragon does not use this setting yet: it shows the game's value and changes nothing."
-        )
+        let note =
+            crate::i18n::tr("* Paragon does not use this setting yet: it shows the game's value and changes nothing.");
+        format!("{text}\n\n{note}")
     } else {
         text
     }

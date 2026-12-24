@@ -516,7 +516,9 @@ pub(crate) fn describe_target_scaling(scaling: &ProbedTargetScaling) -> TargetSc
         } else if (hi - lo).abs() < 0.05 {
             format_num(lo)
         } else {
-            format!("{} to {}", format_num(lo), format_num(hi))
+            let a = format_num(lo);
+            let b = format_num(hi);
+            crate::i18n::trf("{0} to {1}", &[&a, &b])
         }
     };
     let headline = if (headline_hi - headline_lo).abs() < 0.05 {
@@ -538,15 +540,20 @@ pub(crate) fn describe_target_scaling(scaling: &ProbedTargetScaling) -> TargetSc
 
     let mut formula_lines: Vec<String> = Vec::new();
     let diff_label = |d: usize| match d {
-        0 => "Same level".to_owned(),
-        1 => "1 level lower".to_owned(),
-        n => format!("{n} levels lower"),
+        0 => crate::i18n::tr("Same level").into_owned(),
+        1 => crate::i18n::tr("1 level lower").into_owned(),
+        n => {
+            let ns = n.to_string();
+            crate::i18n::trf("{0} levels lower", &[&ns])
+        }
     };
 
     if const_from_0 {
-        formula_lines.push(format!("{} (same level or lower)", fmt_range(vals[0].0, vals[0].1)));
+        let r = fmt_range(vals[0].0, vals[0].1);
+        formula_lines.push(crate::i18n::trf("{0} (same level or lower)", &[&r]));
     } else if const_from_1 {
-        formula_lines.push(format!("{} (lower level than caster)", fmt_range(vals[1].0, vals[1].1)));
+        let r = fmt_range(vals[1].0, vals[1].1);
+        formula_lines.push(crate::i18n::trf("{0} (lower level than caster)", &[&r]));
     } else {
         let mut matched_basis: Option<(&str, [f32; 5], bool, f32, f32)> = None;
         for &(expr, factors, show_d0) in &BASES {
@@ -617,41 +624,44 @@ pub(crate) fn describe_target_scaling(scaling: &ProbedTargetScaling) -> TargetSc
     let mut sub_notes = Vec::new();
     let mut rank_footer = Vec::new();
     let cond_label = if const_from_0 {
-        "Same level or lower".to_owned()
+        crate::i18n::tr("Same level or lower").into_owned()
     } else if const_from_1 {
-        "Lower level than caster".to_owned()
+        crate::i18n::tr("Lower level than caster").into_owned()
     } else {
         diff_label(headline_d)
     };
     if primary_rank == "Normal" {
         sub_notes.push(format!("({cond_label})"));
         if let Some(r) = rank_ratio_text(scaling.boss) {
-            sub_notes.push(format!("(Boss: {r})"));
-            rank_footer.push(format!("Boss: {r}"));
+            sub_notes.push(crate::i18n::trf("(Boss: {0})", &[&r]));
+            rank_footer.push(crate::i18n::trf("Boss: {0}", &[&r]));
         }
         if let Some(r) = rank_ratio_text(scaling.elite_boss) {
-            sub_notes.push(format!("(Elite Boss: {r})"));
-            rank_footer.push(format!("Elite Boss: {r}"));
+            sub_notes.push(crate::i18n::trf("(Elite Boss: {0})", &[&r]));
+            rank_footer.push(crate::i18n::trf("Elite Boss: {0}", &[&r]));
         }
     } else if primary_rank == "Boss" {
+        let boss_lbl = crate::i18n::tr("Boss");
         match rank_ratio_text(scaling.elite_boss).as_deref() {
             Some("0") => {
-                sub_notes.push(format!("(Boss, {cond_label})"));
-                rank_footer.push("Boss only".to_owned());
+                sub_notes.push(format!("({boss_lbl}, {cond_label})"));
+                rank_footer.push(crate::i18n::tr("Boss only").into_owned());
             }
             Some(r) => {
-                sub_notes.push(format!("(Boss, {cond_label})"));
-                sub_notes.push(format!("(Elite Boss: {r})"));
-                rank_footer.push(format!("Boss: 100% | Elite Boss: {r}"));
+                sub_notes.push(format!("({boss_lbl}, {cond_label})"));
+                sub_notes.push(crate::i18n::trf("(Elite Boss: {0})", &[r]));
+                rank_footer.push(crate::i18n::trf("Boss: 100% | Elite Boss: {0}", &[r]));
             }
             None => {
-                sub_notes.push(format!("(Boss+, {cond_label})"));
-                rank_footer.push("Boss+".to_owned());
+                let bp = crate::i18n::tr("Boss+");
+                sub_notes.push(format!("({bp}, {cond_label})"));
+                rank_footer.push(bp.into_owned());
             }
         }
     } else {
-        sub_notes.push(format!("({primary_rank}, {cond_label})"));
-        rank_footer.push(format!("{primary_rank} only"));
+        let rank_lbl = crate::i18n::tr(primary_rank);
+        sub_notes.push(format!("({rank_lbl}, {cond_label})"));
+        rank_footer.push(rank_lbl.into_owned());
     }
     if !rank_footer.is_empty() {
         formula_lines.push(rank_footer.join(" | "));
@@ -2383,32 +2393,41 @@ pub(crate) fn format_probed_ability_html(
     for dmg in &probed.damages {
         let dtype = damage_type_label(dmg.damage_type);
         let base_label = if dtype.is_empty() {
-            "Damage".to_owned()
+            crate::i18n::tr("Damage").into_owned()
         } else {
-            format!("{dtype} damage")
+            let dt = crate::i18n::tr(dtype);
+            crate::i18n::trf("{0} damage", &[&dt])
         };
         let hand_tag = match (dual_hands, dmg.hand) {
-            (true, DamageHand::Main) => Some("main hand"),
-            (true, DamageHand::Off) => Some("offhand"),
+            (true, DamageHand::Main) => Some(crate::i18n::tr("main hand")),
+            (true, DamageHand::Off) => Some(crate::i18n::tr("offhand")),
             _ => None,
         };
         let val = format_num(dmg.amount);
-        rows.push((format_row_label(&base_label, hand_tag, theme), val.clone(), val));
+        rows.push((
+            format_row_label(&base_label, hand_tag.as_deref(), theme),
+            val.clone(),
+            val,
+        ));
     }
     if let Some(scaling) = probed.target_scaling {
         let display = describe_target_scaling(&scaling);
         if !display.instant_kill_notes.is_empty() {
-            rows.push(("Instant kill".to_owned(), String::new(), String::new()));
+            rows.push((
+                crate::i18n::tr("Instant kill").into_owned(),
+                String::new(),
+                String::new(),
+            ));
             for note in display.instant_kill_notes {
-                rows.push((format!("  {note}"), String::new(), String::new()));
+                rows.push((format!("  {}", crate::i18n::tr(&note)), String::new(), String::new()));
             }
         }
         if let Some((headline, formula, notes)) = display.bonus {
             let styled = colored_delta(&headline, true, theme);
             let value_html = super::specs::wrap_formula_link(&styled, &formula, theme);
-            rows.push(("Bonus damage".to_owned(), value_html, headline));
+            rows.push((crate::i18n::tr("Bonus damage").into_owned(), value_html, headline));
             for note in notes {
-                rows.push((format!("  {note}"), String::new(), String::new()));
+                rows.push((format!("  {}", crate::i18n::tr(&note)), String::new(), String::new()));
             }
         }
     }
@@ -2429,9 +2448,10 @@ pub(crate) fn format_probed_ability_html(
     for enc in &probed.enchant_damages {
         let dtype = damage_type_label(enc.damage_type);
         let label = if dtype.is_empty() {
-            "Melee damage".to_owned()
+            crate::i18n::tr("Melee damage").into_owned()
         } else {
-            format!("Melee {dtype} damage")
+            let dt = crate::i18n::tr(dtype);
+            crate::i18n::trf("Melee {0} damage", &[&dt])
         };
         let dur_tag = if shared_enchant_dur.is_none() {
             enc.duration_secs.map(|s| format!("{}s", format_num(s)))
@@ -2466,9 +2486,10 @@ pub(crate) fn format_probed_ability_html(
     for dot in &probed.dots {
         let dtype = damage_type_label(dot.damage_type);
         let base_label = if dtype.is_empty() {
-            "Damage".to_owned()
+            crate::i18n::tr("Damage").into_owned()
         } else {
-            format!("{dtype} damage")
+            let dt = crate::i18n::tr(dtype);
+            crate::i18n::trf("{0} damage", &[&dt])
         };
         let dur_tag = if shared_dot_dur.is_none() && probed.aoe_duration_secs.is_none() {
             dot.duration_secs.map(|s| format!("{}s", format_num(s)))
@@ -2490,7 +2511,11 @@ pub(crate) fn format_probed_ability_html(
     // Healing.
     for &heal in &probed.heals {
         let plain = format!("+{}", format_num(heal));
-        rows.push(("Health".to_owned(), colored_delta(&plain, true, theme), plain));
+        rows.push((
+            crate::i18n::tr("Health").into_owned(),
+            colored_delta(&plain, true, theme),
+            plain,
+        ));
     }
 
     // Mana / Stamina restoration or drain (`EFFECT_TYPE_MODIFYMANASTAMINA`, e.g. Lyrium Potions, Mana Drain).
@@ -2498,9 +2523,10 @@ pub(crate) fn format_probed_ability_html(
     for ms in &probed.mana_stamina {
         let sign = if ms.amount >= 0.0 { "+" } else { "-" };
         let plain = format!("{sign}{}", format_num(ms.amount.abs()));
-        let tag = (mixed_ms && !ms.on_self).then_some("Target");
+        let tag = (mixed_ms && !ms.on_self).then(|| crate::i18n::tr("Target"));
+        let ms_lbl = crate::i18n::tr(ms.label);
         rows.push((
-            format_row_label(ms.label, tag, theme),
+            format_row_label(&ms_lbl, tag.as_deref(), theme),
             colored_delta(&plain, ms.amount >= 0.0, theme),
             plain,
         ));
@@ -2508,12 +2534,17 @@ pub(crate) fn format_probed_ability_html(
 
     // Direct threat generation or reduction (e.g. Taunt -> `+1000`, Disengage -> `-100`).
     if probed.threat_cleared {
-        rows.push(("Threat".to_owned(), "Cleared".to_owned(), "Cleared".to_owned()));
+        let cleared = crate::i18n::tr("Cleared").into_owned();
+        rows.push((crate::i18n::tr("Threat").into_owned(), cleared.clone(), cleared));
     } else if let Some(flat) = probed.threat_flat {
         let sign = if flat >= 0.0 { "+" } else { "-" };
         let val = format!("{sign}{}", format_num(flat.abs()));
         // Higher threat is colored red (detrimental); threat reduction is colored green.
-        rows.push(("Threat".to_owned(), colored_delta(&val, flat <= 0.0, theme), val));
+        rows.push((
+            crate::i18n::tr("Threat").into_owned(),
+            colored_delta(&val, flat <= 0.0, theme),
+            val,
+        ));
     }
 
     // Movement speed multiplier.
@@ -2521,8 +2552,9 @@ pub(crate) fn format_probed_ability_html(
         let dur_tag = dur.map(|s| format!("{}s", format_num(s)));
         let sign = if pct >= 0.0 { "+" } else { "-" };
         let plain = format!("{sign}{}%", format_num(pct.abs()));
+        let move_lbl = crate::i18n::tr("Movement speed");
         rows.push((
-            format_row_label("Movement speed", dur_tag.as_deref(), theme),
+            format_row_label(&move_lbl, dur_tag.as_deref(), theme),
             colored_delta(&plain, pct >= 0.0, theme),
             plain,
         ));
@@ -2530,13 +2562,18 @@ pub(crate) fn format_probed_ability_html(
 
     // Crowd-control statuses and dispels.
     if probed.dispelled {
-        rows.push(("Dispels magical effects".to_owned(), String::new(), String::new()));
+        rows.push((
+            crate::i18n::tr("Dispels magical effects").into_owned(),
+            String::new(),
+            String::new(),
+        ));
     }
     for status in &probed.statuses {
-        let val = status
-            .duration_secs
-            .map_or_else(|| "Applied".to_owned(), |s| format!("{}s", format_num(s)));
-        rows.push((status.name.to_owned(), val.clone(), val));
+        let val = status.duration_secs.map_or_else(
+            || crate::i18n::tr("Applied").into_owned(),
+            |s| format!("{}s", format_num(s)),
+        );
+        rows.push((crate::i18n::tr(status.name).into_owned(), val.clone(), val));
     }
 
     // Immunity effects (`Flanking`, `Spells`, `Damage`): fold a shared duration into the footer when no modifiers or
@@ -2552,16 +2589,18 @@ pub(crate) fn format_probed_ability_html(
     } else {
         None
     };
+    let immune_lbl = crate::i18n::tr("Immune");
     for imm in &probed.immunities {
         let dur_tag = if shared_imm_dur.is_none() {
             imm.duration_secs.map(|s| format!("{}s", format_num(s)))
         } else {
             None
         };
+        let imm_name = crate::i18n::tr(imm.name);
         rows.push((
-            format_row_label(imm.name, dur_tag.as_deref(), theme),
-            colored_delta("Immune", true, theme),
-            "Immune".to_owned(),
+            format_row_label(&imm_name, dur_tag.as_deref(), theme),
+            colored_delta(&immune_lbl, true, theme),
+            immune_lbl.clone().into_owned(),
         ));
     }
 
@@ -2584,7 +2623,7 @@ pub(crate) fn format_probed_ability_html(
     for m in &probed.modifiers {
         let mut tags = Vec::new();
         if mixed_targets && !m.on_self {
-            tags.push("Target".to_owned());
+            tags.push(crate::i18n::tr("Target").into_owned());
         }
         if shared_mod_dur.is_none()
             && let Some(secs) = m.duration_secs
@@ -2610,7 +2649,8 @@ pub(crate) fn format_probed_ability_html(
         && effect_count > 0
     {
         let val = format!("{}m", format_num(radius));
-        rows.push((format!("{cond_prefix}{aoe_label}"), val.clone(), val));
+        let aoe_tr = crate::i18n::tr(aoe_label);
+        rows.push((format!("{cond_prefix}{aoe_tr}"), val.clone(), val));
     }
     let footer_dur = probed
         .aoe_duration_secs
@@ -2622,7 +2662,8 @@ pub(crate) fn format_probed_ability_html(
         && effect_count > 0
     {
         let val = format!("{}s", format_num(secs));
-        rows.push((format!("{cond_prefix}Duration"), val.clone(), val));
+        let dur_tr = crate::i18n::tr("Duration");
+        rows.push((format!("{cond_prefix}{dur_tr}"), val.clone(), val));
     }
 
     format_section_html(title, &rows, theme)
@@ -2659,9 +2700,10 @@ pub(crate) fn format_reverse_synergies_html(
         if let Some((dt, delta)) = syn.damage_delta {
             let dtype = damage_type_label(dt);
             let dmg_label = if dtype.is_empty() {
-                "  Damage".to_owned()
+                format!("  {}", crate::i18n::tr("Damage"))
             } else {
-                format!("  {dtype} damage")
+                let dtr = crate::i18n::tr(dtype);
+                format!("  {}", crate::i18n::trf("{0} damage", &[&dtr]))
             };
             let plain = format!("+{}", format_num(delta));
             group.push((
@@ -2671,22 +2713,24 @@ pub(crate) fn format_reverse_synergies_html(
             ));
         }
         for status in &syn.added_statuses {
-            let val = status
-                .duration_secs
-                .map_or_else(|| "Applied".to_owned(), |s| format!("{}s", format_num(s)));
-            group.push((format!("  {}", status.name), val.clone(), val));
+            let val = status.duration_secs.map_or_else(
+                || crate::i18n::tr("Applied").into_owned(),
+                |s| format!("{}s", format_num(s)),
+            );
+            group.push((format!("  {}", crate::i18n::tr(status.name)), val.clone(), val));
         }
+        let imm_tr = crate::i18n::tr("Immune");
         for imm in &syn.added_immunities {
             group.push((
-                format!("  {}", imm.name),
-                colored_delta("Immune", true, theme),
-                "Immune".to_owned(),
+                format!("  {}", crate::i18n::tr(imm.name)),
+                colored_delta(&imm_tr, true, theme),
+                imm_tr.clone().into_owned(),
             ));
         }
         if let Some(threat) = syn.threat_delta {
             let sign = if threat >= 0.0 { "+" } else { "-" };
             let val = format!("{sign}{}", format_num(threat.abs()));
-            group.push(("  Threat".to_owned(), val.clone(), val));
+            group.push((format!("  {}", crate::i18n::tr("Threat")), val.clone(), val));
         }
     }
     let mut rows = Vec::new();

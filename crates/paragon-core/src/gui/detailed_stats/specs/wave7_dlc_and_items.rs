@@ -86,7 +86,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                     &format!("Max Health x {}", format_num(restore_mult)),
                 );
             } else {
-                b.good("Health", format!("+{pct_label} Max Health"));
+                b.good("Health", crate::i18n::trf("+{0} Max Health", &[pct_label]));
             }
             if max_mp > 0.0 {
                 b.good_formula(
@@ -95,7 +95,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                     &format!("Max Mana x {}", format_num(restore_mult)),
                 );
             } else {
-                b.good("Mana", format!("+{pct_label} Max Mana"));
+                b.good("Mana", crate::i18n::trf("+{0} Max Mana", &[pct_label]));
             }
             b.prop_formula(SPELLPOWER, sp_bonus, sp_formula);
             b.prop(PROP_MANA_REGEN, regen);

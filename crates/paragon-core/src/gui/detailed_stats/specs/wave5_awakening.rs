@@ -857,11 +857,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             if ctx.probed.is_some() && !ctx.probed_dispelled() && !probed_dmgs.is_empty() {
                 b.section("Effects (Self)");
                 for (dtype, amount) in probed_dmgs {
-                    let elem = super::super::probe::damage_type_label(dtype).to_ascii_lowercase();
+                    let elem = super::super::probe::damage_type_label(dtype);
                     let label = if elem.is_empty() {
-                        "Melee elemental damage".to_owned()
+                        crate::i18n::tr("Melee damage").into_owned()
                     } else {
-                        format!("Melee {elem} damage")
+                        let elem_tr = crate::i18n::tr(elem).to_lowercase();
+                        crate::i18n::trf("Melee {0} damage", &[&elem_tr])
                     };
                     b.good(&label, format!("+{}", format_num(amount)));
                 }

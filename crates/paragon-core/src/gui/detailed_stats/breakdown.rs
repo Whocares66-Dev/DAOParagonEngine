@@ -317,7 +317,7 @@ pub fn stat_breakdown_with_weapon_stat(
     if residual.abs() >= EPSILON {
         contributions.push(StatContribution {
             kind: ContributionKind::Other,
-            label: "Other".to_owned(),
+            label: crate::i18n::tr("Other").into_owned(),
             amount: residual,
             detail: None,
             bonus: None,
@@ -487,7 +487,7 @@ pub(crate) fn weapon_damage_breakdown(
                 let detail = (lvl >= 1.0).then(|| format_num(lvl));
                 contributions.push(StatContribution {
                     kind: ContributionKind::Attribute,
-                    label: "Level".to_owned(),
+                    label: crate::i18n::tr("Level").into_owned(),
                     amount: bonus_bd.base,
                     detail,
                     bonus: None,
@@ -521,7 +521,7 @@ pub(crate) fn weapon_damage_breakdown(
         };
         contributions.push(StatContribution {
             kind: ContributionKind::Other,
-            label: label.to_owned(),
+            label: crate::i18n::tr(label).into_owned(),
             amount: residual,
             detail: None,
             bonus: None,
@@ -735,7 +735,7 @@ fn describe_effect_source(
     if INJURY_ABILITY_RANGE.contains(&eff_ability) {
         let row = eff_ability - INJURY_ABILITY_BASE;
         if let Some(name) = injury_display_name(tables, row) {
-            return (name, Some("Injury".to_owned()));
+            return (name, Some(crate::i18n::tr("Injury").into_owned()));
         }
     }
 
@@ -743,7 +743,7 @@ fn describe_effect_source(
     //    worn set name from `item_sets.gda` over the generic "Item Set Bonus" label.
     if eff_ability == ABILITY_ITEM_SET {
         if let Some(name) = match_item_set_name(world, tables, creature, property, amount) {
-            return (name, Some("Set Bonus".to_owned()));
+            return (name, Some(crate::i18n::tr("Set Bonus").into_owned()));
         }
         return (ability_display_name(tables, ABILITY_ITEM_SET), None);
     }
@@ -756,12 +756,12 @@ fn describe_effect_source(
 
     // 4. Unlabeled injury fallback (`effect.ability == 0`) matched via `injuries.gda`.
     if let Some(name) = match_injury_name(tables, effect, property, amount) {
-        return (name, Some("Injury".to_owned()));
+        return (name, Some(crate::i18n::tr("Injury").into_owned()));
     }
 
     // 5. Unlabeled item set bonus fallback matched via `item_sets.gda`.
     if let Some(name) = match_item_set_name(world, tables, creature, property, amount) {
-        return (name, Some("Set Bonus".to_owned()));
+        return (name, Some(crate::i18n::tr("Set Bonus").into_owned()));
     }
 
     // 6. Named status effect fallback when `effect.ability == 0` (e.g. scripted Disorient, Stun, Sleep, Dominance).
@@ -774,7 +774,7 @@ fn describe_effect_source(
         _ => None,
     };
     if let Some(name) = status_name {
-        return (name.to_owned(), effect_remaining_detail(effect));
+        return (crate::i18n::tr(name).into_owned(), effect_remaining_detail(effect));
     }
 
     // 7. Fallback to external creator name if distinct from holder.
@@ -785,7 +785,10 @@ fn describe_effect_source(
         );
     }
 
-    ("Active Effect".to_owned(), effect_remaining_detail(effect))
+    (
+        crate::i18n::tr("Active Effect").into_owned(),
+        effect_remaining_detail(effect),
+    )
 }
 
 fn injury_display_name(tables: &dyn Data, row: i32) -> Option<String> {
@@ -874,10 +877,10 @@ pub(crate) fn ability_display_name(tables: &dyn Data, ability: i32) -> String {
         return name;
     }
     if (90_224..=90_229).contains(&ability) {
-        return "Approval".to_owned();
+        return crate::i18n::tr("Approval").into_owned();
     }
     if (310_000..=310_002).contains(&ability) {
-        return "Power of Blood".to_owned();
+        return crate::i18n::tr("Power of Blood").into_owned();
     }
     let str_ref = abi_base::name_str_ref(tables, ability);
     if str_ref > 0
@@ -902,13 +905,14 @@ pub(crate) fn ability_display_name(tables: &dyn Data, ability: i32) -> String {
             return pretty;
         }
     }
-    format!("Ability #{ability}")
+    let id_str = ability.to_string();
+    crate::i18n::trf("Ability #{0}", &[&id_str])
 }
 
 fn prettify_ability_label(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.starts_with("FOLLOWER_APP_HIDDEN_") {
-        return "Approval".to_owned();
+        return crate::i18n::tr("Approval").into_owned();
     }
     let stripped = trimmed
         .strip_prefix("GWB_HIDDEN_")
@@ -943,7 +947,7 @@ fn prettify_ability_label(raw: &str) -> String {
 /// Resolves an object's display name from its `LocString`, falling back to its tag or `fallback`.
 pub(crate) fn object_display_name(world: &World, tables: &dyn Data, id: u32, fallback: &str) -> String {
     let Some(obj) = world.get(id) else {
-        return fallback.to_owned();
+        return crate::i18n::tr(fallback).into_owned();
     };
     let text = obj.name.get_text(|strref| tables.string(strref as i32));
     if !text.is_empty() {
@@ -952,5 +956,5 @@ pub(crate) fn object_display_name(world: &World, tables: &dyn Data, id: u32, fal
     if !obj.tag.is_empty() {
         return obj.tag.clone();
     }
-    fallback.to_owned()
+    crate::i18n::tr(fallback).into_owned()
 }

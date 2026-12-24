@@ -2,6 +2,7 @@
 
 use paragon_types::constants::{class, property};
 
+use crate::i18n;
 use crate::tables::properties;
 use crate::world::game::Data;
 
@@ -117,6 +118,7 @@ fn estimate_label_px(label_html: &str, theme: TooltipTheme) -> f32 {
     let px_per_unit = match theme {
         TooltipTheme::Dark => 6.4,
         TooltipTheme::Parchment => 7.6,
+        TooltipTheme::ConsolePanel => 11.4,
     };
     units * px_per_unit
 }
@@ -125,20 +127,25 @@ fn estimate_label_px(label_html: &str, theme: TooltipTheme) -> f32 {
 /// integer-only columns) aligns vertically across every row of a stat breakdown.
 fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, theme: TooltipTheme) -> f32 {
     let right_edge_px = theme.right_edge_px();
+    let num_scale = match theme {
+        TooltipTheme::Dark => 1.0,
+        TooltipTheme::Parchment => 7.6 / 6.4,
+        TooltipTheme::ConsolePanel => 11.4 / 6.4,
+    };
     let suffix_px = if decimals > 0 {
         // Reserve room for `.` + `decimals` wide digits (`6.05` each) + optional `%`.
-        3.05 + (decimals as f32) * 6.05 + if percent { 7.05 } else { 0.0 }
+        (3.05 + (decimals as f32) * 6.05 + if percent { 7.05 } else { 0.0 }) * num_scale
     } else if percent {
-        7.05
+        7.05 * num_scale
     } else {
         0.0
     };
     let anchor_x = right_edge_px - suffix_px;
     let use_kerning = matches!(theme, TooltipTheme::Dark);
     let prefix_px: f32 = if let Some((before_dot, _)) = plain_value.split_once('.') {
-        numeric_prefix_px(before_dot, true, use_kerning)
+        numeric_prefix_px(before_dot, true, use_kerning) * num_scale
     } else {
-        numeric_prefix_px(plain_value.trim_end_matches('%'), false, use_kerning)
+        numeric_prefix_px(plain_value.trim_end_matches('%'), false, use_kerning) * num_scale
     };
     (anchor_x - prefix_px).max(theme.min_value_stop_px())
 }
@@ -149,34 +156,38 @@ fn decimal_aligned_tab_stop(plain_value: &str, decimals: usize, percent: bool, t
 /// - `Parchment`: light parchment panels (`abilities.gfx` `351px`, `levelup.gfx` `347px`, `chargen.gfx` `250px`) with
 ///   DAO's unmet-requirement crimson (`#990000`), matching deep forest green (`#1E6B24`), and a wider label column so
 ///   longer stat names like `Combat Stamina Regen` display in full without ellipses.
+/// - `ConsolePanel`: dark console cards (`gp_abilities.gfx`, `gp_levelup.gfx`, `gp_chargen.gfx`, `gp_popuplayer.gfx`)
+///   authored at `18pt` (`1.5×` PC's `12pt` parchment body font) with `#CEB874` warm gold text, bright green/red
+///   deltas, `<font size='20'>` section headers, and the console's own `img://daogp_abilities_IB2` header divider.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TooltipTheme {
     #[default]
     Dark,
     Parchment,
+    ConsolePanel,
 }
 
 impl TooltipTheme {
     const fn good_color(self) -> &'static str {
         match self {
-            Self::Dark => "#6BE06B",
+            Self::Dark | Self::ConsolePanel => "#6BE06B",
             Self::Parchment => "#1E6B24",
         }
     }
 
     const fn bad_color(self) -> &'static str {
         match self {
-            Self::Dark => "#E05555",
+            Self::Dark | Self::ConsolePanel => "#E05555",
             Self::Parchment => "#990000",
         }
     }
 
-    /// Explicit base text color for dark floating tooltips (`#CEB874`, matching `tooltips.gfx`'s native
-    /// `DefineEditText` color) so appended sections never inherit green `<font>` styling from inventory `"Use: ..."`
-    /// descriptions while staying identical to DAO's warm gold tooltip text.
+    /// Explicit base text color for dark floating tooltips and dark console cards (`#CEB874`, matching `tooltips.gfx`
+    /// and `gp_abilities.gfx`'s native `DefineEditText` color) so appended sections never inherit green `<font>`
+    /// styling from inventory `"Use: ..."` descriptions.
     const fn base_text_color(self) -> Option<&'static str> {
         match self {
-            Self::Dark => Some("#CEB874"),
+            Self::Dark | Self::ConsolePanel => Some("#CEB874"),
             Self::Parchment => None,
         }
     }
@@ -184,7 +195,7 @@ impl TooltipTheme {
     const fn right_edge_px(self) -> f32 {
         match self {
             Self::Dark => 186.0,
-            Self::Parchment => 315.0,
+            Self::Parchment | Self::ConsolePanel => 315.0,
         }
     }
 
@@ -192,6 +203,7 @@ impl TooltipTheme {
         match self {
             Self::Dark => 136.0,
             Self::Parchment => 255.0,
+            Self::ConsolePanel => 220.0,
         }
     }
 
@@ -199,6 +211,7 @@ impl TooltipTheme {
         match self {
             Self::Dark => 150.0,
             Self::Parchment => 270.0,
+            Self::ConsolePanel => 250.0,
         }
     }
 
@@ -206,6 +219,7 @@ impl TooltipTheme {
         match self {
             Self::Dark => 20.5,
             Self::Parchment => 36.0,
+            Self::ConsolePanel => 21.5,
         }
     }
 }
@@ -374,13 +388,13 @@ pub(crate) fn property_name_for_creature(
         .filter(|&cls| cls > 0)
         .map(|cls| cls == class::WIZARD);
     match (property, is_mage) {
-        (8, Some(true)) => return "Mana".to_owned(),
-        (8, Some(false)) => return "Stamina".to_owned(),
-        (8, None) => return "Mana / Stamina".to_owned(),
-        (29, Some(true)) => return "Mana regen".to_owned(),
-        (29, Some(false)) => return "Stamina regen".to_owned(),
-        (30, Some(true)) => return "Combat mana regen".to_owned(),
-        (30, Some(false)) => return "Combat stamina regen".to_owned(),
+        (8, Some(true)) => return i18n::tr("Mana").into_owned(),
+        (8, Some(false)) => return i18n::tr("Stamina").into_owned(),
+        (8, None) => return i18n::tr("Mana / Stamina").into_owned(),
+        (29, Some(true)) => return i18n::tr("Mana regen").into_owned(),
+        (29, Some(false)) => return i18n::tr("Stamina regen").into_owned(),
+        (30, Some(true)) => return i18n::tr("Combat mana regen").into_owned(),
+        (30, Some(false)) => return i18n::tr("Combat stamina regen").into_owned(),
         _ => {}
     }
     property_name(tables, property)
@@ -391,31 +405,31 @@ pub(crate) fn property_name_for_creature(
 /// column.
 pub(crate) fn property_name(tables: &dyn Data, property: i32) -> String {
     if property == PROP_ATTACK_SPEED {
-        return "Attack speed".to_owned();
+        return i18n::tr("Attack speed").into_owned();
     }
     if property == 8 {
-        return "Mana / Stamina".to_owned();
+        return i18n::tr("Mana / Stamina").into_owned();
     }
     if property == 14 {
-        return "Health regen".to_owned();
+        return i18n::tr("Health regen").into_owned();
     }
     if property == 28 {
-        return "Combat health regen".to_owned();
+        return i18n::tr("Combat health regen").into_owned();
     }
     if property == 29 {
-        return "Stamina regen".to_owned();
+        return i18n::tr("Stamina regen").into_owned();
     }
     if property == 30 {
-        return "Combat stamina regen".to_owned();
+        return i18n::tr("Combat stamina regen").into_owned();
     }
     if property == super::props::PROP_THREAT_DECREASE_RATE {
-        return "Threat decrease rate".to_owned();
+        return i18n::tr("Threat decrease rate").into_owned();
     }
     if property == 51 {
-        return "Healing received".to_owned();
+        return i18n::tr("Healing received").into_owned();
     }
     if property == 54 {
-        return "Critical damage".to_owned();
+        return i18n::tr("Critical damage").into_owned();
     }
     let str_id = properties::name_str_id(tables, property);
     if str_id > 0
@@ -442,7 +456,8 @@ pub(crate) fn property_name(tables: &dyn Data, property: i32) -> String {
     if !stat.is_empty() {
         return stat.replace('_', " ");
     }
-    format!("Property #{property}")
+    let id_str = property.to_string();
+    i18n::trf("Property #{0}", &[&id_str])
 }
 
 /// Converts DAO's fractional attack-duration modifier (`AttackSpeedModifier`, property 31, where swing duration scales
@@ -529,11 +544,13 @@ impl SectionColumns {
         let num_scale = match theme {
             TooltipTheme::Dark => 1.0,
             TooltipTheme::Parchment => 7.6 / 6.4,
+            TooltipTheme::ConsolePanel => 11.4 / 6.4,
         };
         let use_kerning = matches!(theme, TooltipTheme::Dark);
         let min_gap = match theme {
             TooltipTheme::Dark => 10.0,
             TooltipTheme::Parchment => 18.0,
+            TooltipTheme::ConsolePanel => 20.0,
         };
         let mut max_label_px = 0.0_f32;
         let mut max_int_px = 0.0_f32;
@@ -564,6 +581,10 @@ impl SectionColumns {
                 let content_anchor = (max_label_px + 30.0 + max_int_px).max(110.0);
                 content_anchor.min(max_anchor)
             }
+            TooltipTheme::ConsolePanel => {
+                let content_anchor = (max_label_px + 30.0 + max_int_px).max(150.0);
+                content_anchor.min(max_anchor)
+            }
         };
         let text_stop = (anchor_x - max_text_val_px.min(max_int_px))
             .max(
@@ -571,6 +592,7 @@ impl SectionColumns {
                     + match theme {
                         TooltipTheme::Dark => 16.0,
                         TooltipTheme::Parchment => 24.0,
+                        TooltipTheme::ConsolePanel => 20.0,
                     },
             )
             .min(theme.default_tab_stop_px());
@@ -622,19 +644,24 @@ fn format_section_with_columns(
     cols: &SectionColumns,
     theme: TooltipTheme,
 ) -> String {
+    let localized_title = i18n::tr(title);
     let base_color = theme.base_text_color();
     let mut out = match (theme, base_color) {
         (TooltipTheme::Dark, Some(color)) => format!(
             "<br><br><font size='12' color='{color}'>{}</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
-            escape_html(title)
+            escape_html(&localized_title)
         ),
         (TooltipTheme::Dark, None) => format!(
             "<br><br><font size='12'>{}</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
-            escape_html(title)
+            escape_html(&localized_title)
         ),
         (TooltipTheme::Parchment, _) => format!(
             "<br><br><font size='14'>{}</font><br><img src='parchment_linebreak' align='baseline' vspace='5'/><br>",
-            escape_html(title)
+            escape_html(&localized_title)
+        ),
+        (TooltipTheme::ConsolePanel, _) => format!(
+            "<br><br><font size='20' color='#CEB874'>{}</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>",
+            escape_html(&localized_title)
         ),
     };
     for (idx, (label, value_html, plain)) in rows.iter().enumerate() {
@@ -739,7 +766,7 @@ fn format_stat_breakdown_rows_html(
 
     if breakdown.base.abs() >= EPSILON {
         let base_display = fmt_total(breakdown.base);
-        body_rows.push(("Base".to_owned(), base_display.clone(), base_display));
+        body_rows.push((i18n::tr("Base").into_owned(), base_display.clone(), base_display));
     }
 
     for entry in &breakdown.contributions {
@@ -753,7 +780,8 @@ fn format_stat_breakdown_rows_html(
         }
         if let Some(bonus) = entry.bonus {
             let (bval, bgood) = format_property_delta_fixed(breakdown.property, bonus, decimals);
-            body_rows.push(("  Bonus".to_owned(), colored_delta(&bval, bgood, theme), bval));
+            let bonus_lbl = format!("  {}", i18n::tr("Bonus"));
+            body_rows.push((bonus_lbl, colored_delta(&bval, bgood, theme), bval));
         }
     }
 
@@ -761,8 +789,28 @@ fn format_stat_breakdown_rows_html(
         return None;
     }
 
+    if let Some(raw) = breakdown.clamped_from {
+        let raw_text = fmt_total(raw);
+        body_rows.push((i18n::tr("Uncapped").into_owned(), raw_text.clone(), raw_text));
+    }
+
+    let console_cols = (theme == TooltipTheme::ConsolePanel).then(|| SectionColumns::measure(body_rows.iter(), theme));
     let append_row = |out: &mut String, label: &str, value_html: &str, plain: &str| {
-        let stop = decimal_aligned_tab_stop(plain, decimals, percent, theme);
+        let stop = if let Some(cols) = &console_cols {
+            let label_px = estimate_label_px(label, theme);
+            if let Some((int_part, suffix)) = split_numeric_value(plain) {
+                let int_px = numeric_prefix_px(int_part, suffix.starts_with('.'), cols.use_kerning) * cols.num_scale;
+                let suf_px: f32 = suffix.chars().map(numeric_glyph_px).sum::<f32>() * cols.num_scale;
+                let max_stop = (theme.right_edge_px() - int_px - suf_px).max(label_px + cols.min_gap);
+                (cols.anchor_x - int_px).min(max_stop).max(label_px + cols.min_gap)
+            } else {
+                let val_px = estimate_label_px(plain, theme);
+                let max_stop = (theme.right_edge_px() - val_px).max(label_px + cols.min_gap);
+                cols.text_stop.min(max_stop).max(label_px + cols.min_gap)
+            }
+        } else {
+            decimal_aligned_tab_stop(plain, decimals, percent, theme)
+        };
         out.push_str(&format!(
             "<textformat tabstops='{stop:.1}'>{label}\t{value_html}</textformat>"
         ));
@@ -774,13 +822,6 @@ fn format_stat_breakdown_rows_html(
             rows_html.push_str("<br>");
         }
         append_row(&mut rows_html, label, val_html, plain);
-    }
-    if let Some(raw) = breakdown.clamped_from {
-        let raw_text = fmt_total(raw);
-        if !rows_html.is_empty() {
-            rows_html.push_str("<br>");
-        }
-        append_row(&mut rows_html, "Uncapped", &raw_text, &raw_text);
     }
     Some(rows_html)
 }
@@ -818,15 +859,20 @@ fn format_stat_breakdown_section_html(
         Some(good) => colored_delta(&escape_html(&header_total), good, theme),
         None => escape_html(&header_total),
     };
+    let localized_title = i18n::tr(title);
     let base_color = theme.base_text_color();
-    match base_color {
-        Some(color) => format!(
-            "<br><br><font size='14' color='{color}'>{} ({total_html})</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
-            escape_html(title),
+    match (theme, base_color) {
+        (TooltipTheme::ConsolePanel, _) => format!(
+            "<br><br><font size='20' color='#CEB874'>{} ({total_html})</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
+            escape_html(&localized_title),
         ),
-        None => format!(
+        (_, Some(color)) => format!(
+            "<br><br><font size='14' color='{color}'>{} ({total_html})</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
+            escape_html(&localized_title),
+        ),
+        (_, None) => format!(
             "<br><br><font size='14'>{} ({total_html})</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
-            escape_html(title),
+            escape_html(&localized_title),
         ),
     }
 }
@@ -873,6 +919,101 @@ fn is_empty_or_numeric_prefix(before_tag: &str) -> bool {
         .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '+' | '-' | '.' | '%' | '(' | ')' | '/'))
 }
 
+/// Collapses `gp_characterrecord.gfx`'s wide multi-space separator (`"Mana    (45 / 146)"`) to a single space
+/// (`"Mana (45 / 146)"`).
+pub fn normalize_console_examine_header(header: &str) -> String {
+    if let Some((prefix, rest)) = header.rsplit_once("  (") {
+        format!("{} ({rest}", prefix.trim_end())
+    } else {
+        header.to_owned()
+    }
+}
+
+/// Returns `true` when `header` already carries a current/max ratio parenthetical like `"Mana (45 / 146)"`.
+fn header_has_ratio_parens(header: &str) -> bool {
+    let trimmed = header.trim_end();
+    if trimmed.ends_with(')')
+        && let Some((_, inside_with_close)) = trimmed.rsplit_once(" (")
+    {
+        let inside = &inside_with_close[..inside_with_close.len() - 1];
+        return strip_html_tags(inside).contains('/');
+    }
+    false
+}
+
+/// Finalizes `GUIPopupLayer.ExamineHeader` and `GUIPopupLayer.ExamineText` for console Character Record / inspect
+/// popups (`gp_popuplayer.gfx`), mirroring [`deduplicate_breakdown_summary_lines`] for PC `tooltips.gfx`:
+/// - Collapses `gp_characterrecord.gfx`'s 4-space `"    ("` header gap to a single space.
+/// - Hoists `<paragon-total title='...' value='...' tone='...'/>` into `ExamineHeader` as `Stat (total)` (stripping
+///   `(base + bonus)` math while preserving `(current / max)` ratios like `Mana (45 / 146)`).
+/// - Strips redundant leading numeric prefixes (`14 + 2`) and leading blank lines from `ExamineText`, plus any
+///   duplicate trailing `StatName: value` summary lines.
+pub fn finalize_console_examine(header: Option<&str>, text: &str) -> (Option<String>, String) {
+    const TOTAL_OPEN: &str = "<paragon-total ";
+    const TOTAL_CLOSE: &str = "/>";
+
+    let mut updated_header = header.map(normalize_console_examine_header);
+    let cleaned_text = if let Some(start) = text.find(TOTAL_OPEN)
+        && let Some(rel_end) = text[start + TOTAL_OPEN.len()..].find(TOTAL_CLOSE)
+    {
+        let attrs = &text[start + TOTAL_OPEN.len()..start + TOTAL_OPEN.len() + rel_end];
+        let after_tag = &text[start + TOTAL_OPEN.len() + rel_end + TOTAL_CLOSE.len()..];
+        let before_tag = &text[..start];
+        let attr = |key: &str| -> Option<&str> {
+            let pat = format!("{key}='");
+            let s = attrs.find(&pat)? + pat.len();
+            let e = attrs[s..].find('\'')?;
+            Some(&attrs[s..s + e])
+        };
+        if let Some(total) = attr("value") {
+            let total_html = match attr("tone") {
+                Some("good") => colored_delta(total, true, TooltipTheme::ConsolePanel),
+                Some("bad") => colored_delta(total, false, TooltipTheme::ConsolePanel),
+                _ => total.to_owned(),
+            };
+            if let Some(hdr) = updated_header.as_deref()
+                && !hdr.is_empty()
+                && !header_has_ratio_parens(hdr)
+            {
+                updated_header = Some(
+                    if attr("replace-header") == Some("1")
+                        && let Some(title) = attr("title")
+                        && !title.is_empty()
+                    {
+                        format!("{title} ({total_html})")
+                    } else {
+                        let hdr_clean = strip_header_math_parens(hdr);
+                        format!("{hdr_clean} ({total_html})")
+                    },
+                );
+            }
+        }
+        if is_empty_or_numeric_prefix(before_tag) {
+            let mut rest = after_tag;
+            loop {
+                let trimmed = rest.trim_start();
+                if let Some(after_br) = trimmed
+                    .strip_prefix("<br>")
+                    .or_else(|| trimmed.strip_prefix("<BR>"))
+                    .or_else(|| trimmed.strip_prefix("<br/>"))
+                {
+                    rest = after_br;
+                } else {
+                    break;
+                }
+            }
+            rest.trim_start().to_owned()
+        } else {
+            format!("{before_tag}{after_tag}")
+        }
+    } else {
+        text.to_owned()
+    };
+
+    let deduped = deduplicate_breakdown_summary_lines(&cleaned_text);
+    (updated_header, deduped)
+}
+
 /// Finalizes a `FloatingTooltip` HTML string before sending it to `tooltips.gfx`:
 /// 1. Hoists any inline `<paragon-total title='...' value='...' tone='good'|'bad'/>` marker emitted by a primary
 ///    stat tooltip into `<header>Stat (total)</header>` — stripping DAO's `(base + bonus)` math from existing headers
@@ -884,7 +1025,10 @@ fn is_empty_or_numeric_prefix(before_tag: &str) -> bool {
 pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
     const TOTAL_OPEN: &str = "<paragon-total ";
     const TOTAL_CLOSE: &str = "/>";
-    const TITLE_CLOSE: &str = "</font><br><img src='tooltip_linebreak'";
+    const TITLE_CLOSES: &[&str] = &[
+        "</font><br><img src='tooltip_linebreak'",
+        "</font><br><img src='img://daogp_abilities_IB2'",
+    ];
     const ROW_CLOSE: &str = "</textformat>";
 
     let owned;
@@ -937,44 +1081,46 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
         tooltip
     };
 
-    if !working.contains(TITLE_CLOSE) {
-        return working.to_owned();
-    }
-
     let mut titles: Vec<String> = Vec::new();
-    let mut scan = working;
-    while let Some(close) = scan.find(TITLE_CLOSE) {
-        let before_close = &scan[..close];
-        if let Some(font_start) = before_close.rfind("<font size='")
-            && let Some(rel_gt) = before_close[font_start..].find('>')
-        {
-            let inner = &before_close[font_start + rel_gt + 1..];
-            // Strip any inner `<font color='...'>...</font>` wrapping the total inside parentheses.
-            let mut stripped = String::with_capacity(inner.len());
-            let mut in_tag = false;
-            for ch in inner.chars() {
-                match ch {
-                    '<' => in_tag = true,
-                    '>' => in_tag = false,
-                    _ if !in_tag => stripped.push(ch),
-                    _ => {}
+    for &title_close in TITLE_CLOSES {
+        let mut scan = working;
+        while let Some(close) = scan.find(title_close) {
+            let before_close = &scan[..close];
+            if let Some(font_start) = before_close.rfind("<font size='")
+                && let Some(rel_gt) = before_close[font_start..].find('>')
+            {
+                let inner = &before_close[font_start + rel_gt + 1..];
+                // Strip any inner `<font color='...'>...</font>` wrapping the total inside parentheses.
+                let mut stripped = String::with_capacity(inner.len());
+                let mut in_tag = false;
+                for ch in inner.chars() {
+                    match ch {
+                        '<' => in_tag = true,
+                        '>' => in_tag = false,
+                        _ if !in_tag => stripped.push(ch),
+                        _ => {}
+                    }
+                }
+                let raw_title = stripped.trim();
+                // Breakdown headers include the total in parens (`Melee critical chance (11.2%)`); strip that trailing
+                // parenthetical total so we match `characterrecord.gfx`'s `Melee critical chance: 11.20%` summary line.
+                let title = if raw_title.ends_with(')')
+                    && let Some((base, _)) = raw_title.rsplit_once(" (")
+                {
+                    base.trim()
+                } else {
+                    raw_title
+                };
+                let breakdown_localized = i18n::tr("Breakdown");
+                if !title.is_empty()
+                    && !title.eq_ignore_ascii_case("Breakdown")
+                    && title.to_lowercase() != breakdown_localized.to_lowercase()
+                {
+                    titles.push(title.to_owned());
                 }
             }
-            let raw_title = stripped.trim();
-            // Breakdown headers include the total in parens (`Melee critical chance (11.2%)`); strip that trailing
-            // parenthetical total so we match `characterrecord.gfx`'s `Melee critical chance: 11.20%` summary line.
-            let title = if raw_title.ends_with(')')
-                && let Some((base, _)) = raw_title.rsplit_once(" (")
-            {
-                base.trim()
-            } else {
-                raw_title
-            };
-            if !title.is_empty() && !title.eq_ignore_ascii_case("Breakdown") {
-                titles.push(title.to_owned());
-            }
+            scan = &scan[close + title_close.len()..];
         }
-        scan = &scan[close + TITLE_CLOSE.len()..];
     }
     if titles.is_empty() {
         return working.to_owned();
@@ -998,11 +1144,12 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
         if trimmed.is_empty() {
             continue;
         }
+        let trimmed_lower = trimmed.to_lowercase();
         let is_duplicate = titles.iter().any(|title| {
-            trimmed
-                .get(..title.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(title))
-                && trimmed[title.len()..].trim_start().starts_with(':')
+            let title_lower = title.to_lowercase();
+            trimmed_lower
+                .strip_prefix(&title_lower)
+                .is_some_and(|rest| rest.trim_start().starts_with(':'))
         });
         if is_duplicate {
             removed_any = true;

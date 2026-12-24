@@ -648,6 +648,105 @@ fn ranged_aim_speed_treats_negative_as_good_and_themes_use_legible_colors() {
         colored_delta(&pos_val, pos_good, TooltipTheme::Dark),
         "<font color='#E05555'>+1.5s</font>"
     );
+    assert_eq!(
+        colored_delta(&neg_val, neg_good, TooltipTheme::ConsolePanel),
+        "<font color='#6BE06B'>-1s</font>"
+    );
+    assert_eq!(
+        colored_delta(&pos_val, pos_good, TooltipTheme::ConsolePanel),
+        "<font color='#E05555'>+1.5s</font>"
+    );
+}
+
+#[test]
+fn console_panel_theme_uses_18pt_columns_gold_header_and_no_formula_underline() {
+    let html = super::format::format_section_html(
+        "Effects (Area)",
+        &[
+            ("Fire damage".into(), "69.8".into(), "69.8".into()),
+            ("Duration".into(), "5.5s".into(), "5.5s".into()),
+            ("Cone length".into(), "10m".into(), "10m".into()),
+        ],
+        TooltipTheme::ConsolePanel,
+    );
+    assert!(
+        html.contains("<font size='20' color='#CEB874'>Effects (Area)</font>"),
+        "console section header must be 20pt gold above 18pt body: {html}"
+    );
+    assert!(
+        html.contains("<img src='img://daogp_abilities_IB2'"),
+        "console section must use native console header divider: {html}"
+    );
+    // Extract Fire damage tabstop and ensure it clears the 18pt label (~116px) with comfortable margin.
+    let marker = "<textformat tabstops='";
+    let start = html.find(marker).expect("tabstops") + marker.len();
+    let end = start + html[start..].find('\'').expect("closing quote");
+    let stop: f32 = html[start..end].parse().expect("float tabstop");
+    assert!(
+        stop >= 140.0,
+        "18pt 'Fire damage' tabstop must leave clear separation before '69.8', got {stop}: {html}"
+    );
+    assert_eq!(
+        super::specs::wrap_formula_link("69.8", "100 + Spellpower", TooltipTheme::ConsolePanel),
+        "69.8",
+        "console panel must not add mouse-hover formula underlines"
+    );
+}
+
+#[test]
+fn console_examine_hoists_totals_strips_math_prefix_and_tightens_columns() {
+    // 1. Attribute (`Strength`): hoists colored `(16)` into header and drops redundant `14 + 2` prefix.
+    let (hdr, body) = super::finalize_console_examine(
+        Some("Strength"),
+        "14 <font color='#00FF00'>+ 2</font>\n\n<paragon-total title='Strength' value='16' tone='good'/><textformat tabstops='160.0'>Base\t14</textformat><br><br>Strength measures prowess.",
+    );
+    assert_eq!(hdr.as_deref(), Some("Strength (<font color='#6BE06B'>16</font>)"));
+    assert!(
+        !body.contains("14 <font") && body.starts_with("<textformat"),
+        "redundant 14 + 2 prefix must be stripped cleanly: {body}"
+    );
+
+    // 2. Resistance (`Physical Resistance`): hoists `(32)` into header.
+    let (hdr, body) = super::finalize_console_examine(
+        Some("Physical Resistance"),
+        "<paragon-total title='Physical Resistance' value='32'/>Resists knockback.",
+    );
+    assert_eq!(hdr.as_deref(), Some("Physical Resistance (32)"));
+    assert_eq!(body, "Resists knockback.");
+
+    // 3. Mana / Health: collapses 4-space `"    ("` gap and keeps `(45 / 146)` ratio intact.
+    let (hdr, body) = super::finalize_console_examine(
+        Some("Mana    (45 / 146)"),
+        "<paragon-total title='Mana' value='146' tone='bad'/>Base\t211",
+    );
+    assert_eq!(hdr.as_deref(), Some("Mana (45 / 146)"));
+    assert_eq!(body, "Base\t211");
+
+    // 4. Console stat breakdown columns fit content tightly rather than pinning numbers out to 315px.
+    let bd = super::breakdown::StatBreakdown {
+        property: paragon_types::constants::property::STRENGTH,
+        base: 14.0,
+        contributions: vec![super::breakdown::StatContribution {
+            kind: super::breakdown::ContributionKind::Equipment,
+            label: "Lloyd's Magic Ring".into(),
+            amount: 2.0,
+            detail: None,
+            bonus: None,
+        }],
+        raw_total: 16.0,
+        total: 16.0,
+        clamped_from: None,
+        is_percent: false,
+    };
+    let rows = super::format::format_stat_breakdown_inline_html(&bd, TooltipTheme::ConsolePanel).expect("rows");
+    let marker = "<textformat tabstops='";
+    let start = rows.find(marker).expect("tabstops") + marker.len();
+    let end = start + rows[start..].find('\'').expect("quote");
+    let stop: f32 = rows[start..end].parse().expect("float");
+    assert!(
+        (140.0..=230.0).contains(&stop),
+        "console stat breakdown tabstop should sit near widest label instead of 315px edge, got {stop}: {rows}"
+    );
 }
 
 #[test]

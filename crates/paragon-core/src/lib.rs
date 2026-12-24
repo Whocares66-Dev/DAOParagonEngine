@@ -44,6 +44,7 @@ pub mod frame;
 pub mod game;
 pub mod game_modes;
 pub mod gui;
+pub mod i18n;
 pub mod input;
 pub mod modding;
 pub use paragon_math::{math, msvc_sort, random};

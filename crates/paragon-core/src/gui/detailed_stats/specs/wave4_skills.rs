@@ -100,7 +100,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let total_range = 10 + rank;
             b.good("Lockpicking / disarm", "+10");
             b.sub_plain_formula(
-                &format!("Score at Rank {rank}"),
+                &crate::i18n::trf("Score at Rank {0}", &[&rank.to_string()]),
                 format_num(score),
                 &format!("Max(0, Cunning - 10) + {bonus}\n\nLock tiers: 1 / 20 / 40 / 60"),
             );
@@ -237,12 +237,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let intimidate = str_mod + bonus as f32;
             b.good("Persuade / intimidate", "+25");
             b.sub_plain_formula(
-                &format!("Persuade (Rank {rank})"),
+                &crate::i18n::trf("Persuade (Rank {0})", &[&rank.to_string()]),
                 format_num(persuade),
                 &format!("Max(0, Cunning - 10) + {bonus}\n\nCheck tiers: 25 / 50 / 75 / 100"),
             );
             b.sub_plain_formula(
-                &format!("Intimidate (Rank {rank})"),
+                &crate::i18n::trf("Intimidate (Rank {0})", &[&rank.to_string()]),
                 format_num(intimidate),
                 &format!("Max(0, Strength - 10) + {bonus}\n\nCheck tiers: 25 / 50 / 75 / 100"),
             );
@@ -263,7 +263,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section("Effects (Self)");
             b.good("Stealing bonus", "+5");
             b.sub_plain_formula(
-                &format!("Score at Rank {rank}"),
+                &crate::i18n::trf("Score at Rank {0}", &[&rank.to_string()]),
                 format_num(score),
                 &format!(
                     "Max(0, Cunning - 10) + {bonus}\n\nStealthed: +5 per Stealth Rank\nRoll: x0.8 to x1.2 vs. Mental Resistance"
@@ -359,12 +359,12 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
         100_100..=100_103 => {
             let rank = ctx.ability - 100_099;
             b.passive_gda();
-            b.plain("Weapon talents", format!("Tier {rank}"));
+            b.plain("Weapon talents", crate::i18n::trf("Tier {0}", &[&rank.to_string()]));
             if rank <= 3 {
                 let threshold = 5.0 + (level / 2.0).floor() + 10.0 * rank as f32;
                 b.good("Spell interrupt threshold", "+10");
                 b.sub_plain_formula(
-                    &format!("Threshold at Rank {rank}"),
+                    &crate::i18n::trf("Threshold at Rank {0}", &[&rank.to_string()]),
                     format_num(threshold),
                     &format!("5 + Floor(Level / 2) + {}", 10 * rank),
                 );

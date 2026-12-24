@@ -137,7 +137,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(60.0);
             b.blank_line();
             let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
-            b.note(&format!("{cname} (w/ Glyph of Repulsion)"));
+            b.note(&crate::i18n::trf("{0} (w/ Glyph of Repulsion)", &[&cname]));
             b.sub_plain("Paralyze", "20s");
             b.sub_sub_note("(Automatic, hits allies)");
             b.sub_plain("Radius", "7.5m");
@@ -160,7 +160,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(20.0);
             b.blank_line();
             let cname = combo_name(b, COMBO_PARALYSIS_EXPLOSION, "Paralysis Explosion");
-            b.note(&format!("{cname} (w/ Glyph of Paralysis)"));
+            b.note(&crate::i18n::trf("{0} (w/ Glyph of Paralysis)", &[&cname]));
             b.sub_plain("Paralyze", "20s");
             b.sub_sub_note("(Automatic, hits allies)");
             b.sub_plain("Radius", "7.5m");
@@ -200,7 +200,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(20.0);
             b.blank_line();
             let cname = combo_name(b, COMBO_GREASE_FIRE, "Grease Fire");
-            b.note(&format!("{cname} (w/ Fire spells)"));
+            b.note(&crate::i18n::trf("{0} (w/ Fire spells)", &[&cname]));
             b.sub_plain_formula("Fire damage", format_num(fire_dmg), &fire_formula);
             b.sub_duration(20.0);
         }
@@ -382,7 +382,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(30.0);
             b.blank_line();
             let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
-            b.note(&format!("{storm_name} (w/ Tempest + Spell Might)"));
+            b.note(&crate::i18n::trf("{0} (w/ Tempest + Spell Might)", &[&storm_name]));
             b.sub_plain_formula(
                 "Electricity damage",
                 format!("{} / 2s", format_num(storm_tick)),
@@ -393,8 +393,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.blank_line();
             let quench_name = combo_name(b, COMBO_FLAME_QUENCHER, "Flame-Quencher");
             let gf_name = combo_name(b, COMBO_GREASE_FIRE, "Grease Fire");
-            b.note(&format!("{quench_name} (vs. {gf_name})"));
-            b.sub_note(&format!("Extinguishes {gf_name}"));
+            b.note(&crate::i18n::trf("{0} (vs. {1})", &[&quench_name, &gf_name]));
+            b.sub_note(&crate::i18n::trf("Extinguishes {0}", &[&gf_name]));
         }
         // Lightning (spell_singletarget 14001): (100 + Spellpower) * 0.3 Electricity Damage
         14_001 => {
@@ -423,7 +423,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(30.0);
             b.blank_line();
             let storm_name = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
-            b.note(&format!("{storm_name} (w/ Blizzard + Spell Might)"));
+            b.note(&crate::i18n::trf("{0} (w/ Blizzard + Spell Might)", &[&storm_name]));
             b.sub_plain_formula(
                 "Electricity damage",
                 format!("{} / 2s", format_num(storm_tick)),
@@ -536,7 +536,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(20.0);
             b.blank_line();
             let drain = combo_name(b, COMBO_IMPROVED_DRAIN, "Improved Drain");
-            b.note(&format!("{drain} (w/ Drain Life or Mana Drain)"));
+            b.note(&crate::i18n::trf("{0} (w/ Drain Life or Mana Drain)", &[&drain]));
             b.sub_good("Drain multiplier", "0.3x (up from 0.2x)");
         }
         // Affliction Hex (spell_singletarget + spell_aoe_duration 11111, aoe 223): Enemies -(100 + Spellpower) * 0.2 Elemental Res, 10m, 20s
@@ -564,7 +564,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.duration(10.0);
             b.blank_line();
             let cname = combo_name(b, COMBO_ENTROPIC_DEATH, "Entropic Death");
-            b.note(&format!("{cname} (w/ Death Cloud)"));
+            b.note(&crate::i18n::trf("{0} (w/ Death Cloud)", &[&cname]));
             b.sub_plain_formula("Spirit damage", format_num(combo), &combo_formula);
         }
         // Disorient (spell_singletarget 11115): Automatic Disorient 10s (-5 Attack, -5 Defense)
@@ -580,7 +580,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.blank_line();
             let (dmg, formula) = sp_elem_damage(b, 1.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             let cname = combo_name(b, COMBO_NIGHTMARE, "Nightmare");
-            b.note(&format!("{cname} (vs. Sleeping)"));
+            b.note(&crate::i18n::trf("{0} (vs. Sleeping)", &[&cname]));
             b.sub_plain_formula("Spirit damage", format_num(dmg), &formula);
             b.sub_plain("Fear", "10s");
             b.sub_sub_note("(Automatic)");
@@ -593,7 +593,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.aoe_or("Radius", 10.0);
             b.blank_line();
             let cname = combo_name(b, COMBO_NIGHTMARE, "Nightmare");
-            b.note(&format!("{cname} (w/ Horror)"));
+            b.note(&crate::i18n::trf("{0} (w/ Horror)", &[&cname]));
             b.sub_plain_formula("Spirit damage", format_num(dmg), &formula);
             b.blank_line();
             b.note("Waking Nightmare (w/ Waking Nightmare)");
@@ -622,7 +622,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 "(100 + Spellpower) x 0.2",
             );
             b.blank_line();
-            b.note(&format!("{cname} (vs. Vulnerability Hex)"));
+            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
             b.sub_good_formula(
                 "Health",
                 format!("+{}", format_num(combo_heal)),
@@ -631,7 +631,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section("Effects (Target)");
             b.plain_formula("Spirit damage", format_num(dmg), &formula);
             b.blank_line();
-            b.note(&format!("{cname} (vs. Vulnerability Hex)"));
+            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
             b.sub_plain_formula("Spirit damage", format_num(combo_dmg), &combo_formula);
         }
         // Death Magic (spell_deathmagic 17002, aoe 221): Consumes nearby corpses (5m) every 2s to heal (100 + Spellpower) * 0.1 each
@@ -675,7 +675,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.blank_line();
             let (combo, combo_formula) = sp_elem_damage(b, 2.0, Some((PROP_DAMAGE_BONUS_SPIRIT, "Spirit")));
             let cname = combo_name(b, COMBO_ENTROPIC_DEATH, "Entropic Death");
-            b.note(&format!("{cname} (vs. Death Hex)"));
+            b.note(&crate::i18n::trf("{0} (vs. Death Hex)", &[&cname]));
             b.sub_plain_formula("Spirit damage", format_num(combo), &combo_formula);
         }
 
@@ -714,7 +714,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 "(100 + Spellpower) x 0.2",
             );
             b.blank_line();
-            b.note(&format!("{cname} (vs. Vulnerability Hex)"));
+            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
             b.sub_good_formula(
                 "Mana",
                 format!("+{}", format_num(combo_mana)),
@@ -723,7 +723,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.section("Effects (Target)");
             b.plain_formula("Mana drain", format_num(base_mana), "(100 + Spellpower) x 0.2");
             b.blank_line();
-            b.note(&format!("{cname} (vs. Vulnerability Hex)"));
+            b.note(&crate::i18n::trf("{0} (vs. Vulnerability Hex)", &[&cname]));
             b.sub_plain_formula("Mana drain", format_num(combo_mana), "(100 + Spellpower) x 0.3");
         }
         // Mana Cleanse (spell_aoe_instant 11004): vanilla restores +(100 + SP) * 0.4; modded/fixed scripts drain -(100 + SP) * 0.4.
@@ -751,8 +751,8 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.blank_line();
             let reanim = combo_name(b, COMBO_ADVANCED_REANIMATION, "Advanced Reanimation");
             let storm = combo_name(b, COMBO_STORM_OF_THE_CENTURY, "Storm of the Century");
-            b.note(&format!("{reanim} (w/ Animate Dead)"));
-            b.note(&format!("{storm} (w/ Blizzard + Tempest)"));
+            b.note(&crate::i18n::trf("{0} (w/ Animate Dead)", &[&reanim]));
+            b.note(&crate::i18n::trf("{0} (w/ Blizzard + Tempest)", &[&storm]));
         }
         // Mana Clash (spell_aoe_instant 11000): Drains all enemy Mana in 10m; deals Mana x (0.5 + Spellpower x 0.01) Spirit Damage
         11_000 => {
@@ -855,7 +855,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             let cname = combo_name(b, COMBO_ADVANCED_REANIMATION, "Advanced Reanimation");
             b.section("Effects (Self)");
             if b.ctx.is_modal_active(ABILITY_SPELL_MIGHT) {
-                b.note(&format!("{cname} (w/ Spell Might)"));
+                b.note(&crate::i18n::trf("{0} (w/ Spell Might)", &[&cname]));
                 b.sub_good_formula("Skeleton level", format_num(might_lvl), "Max(1, Floor(Level x 0.9))");
                 b.sub_good_formula("Armor", format_num(might_armor), &armor_formula);
                 b.sub_note("Extra talent (Shield Pummel / Mighty Blow / Pinning Shot)");
@@ -864,7 +864,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
                 b.plain_formula("Skeleton level", format_num(base_lvl), "Max(1, Floor(Level x 0.75))");
                 b.plain_formula("Armor", format_num(base_armor), &armor_formula);
                 b.blank_line();
-                b.note(&format!("{cname} (w/ Spell Might)"));
+                b.note(&crate::i18n::trf("{0} (w/ Spell Might)", &[&cname]));
                 b.sub_good_formula("Skeleton level", format_num(might_lvl), "Max(1, Floor(Level x 0.9))");
                 b.sub_good_formula("Armor", format_num(might_armor), &armor_formula);
                 b.sub_note("Extra talent & upgraded weapon tier");
@@ -887,7 +887,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             b.good("Threat", "Cleared");
             b.blank_line();
             let cname = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
-            b.note(&format!("{cname} (w/ Crushing Prison)"));
+            b.note(&crate::i18n::trf("{0} (w/ Crushing Prison)", &[&cname]));
             b.sub_plain_formula("Physical damage", format_num(shock_dmg), "(100 + Spellpower) x 0.5");
             b.sub_note("Knockdown");
             b.sub_sub_note("(Automatic, hits allies)");
@@ -919,7 +919,7 @@ pub(super) fn build(b: &mut SpecBuilder<'_>) -> bool {
             }
             b.blank_line();
             let shock_name = combo_name(b, COMBO_SHOCKWAVE, "Shockwave");
-            b.note(&format!("{shock_name} (vs. Force Field)"));
+            b.note(&crate::i18n::trf("{0} (vs. Force Field)", &[&shock_name]));
             b.sub_plain_formula("Physical damage", format_num(shock_dmg), "(100 + Spellpower) x 0.5");
             b.sub_note("Knockdown");
             b.sub_sub_note("(Automatic, hits allies)");

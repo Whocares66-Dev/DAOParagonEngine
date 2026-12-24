@@ -330,9 +330,9 @@ pub(crate) fn format_item_set_details(tables: &dyn Data, set_id: i32, theme: Too
     }
     let label = item_sets::label(tables, set_id);
     let title = if label.is_empty() {
-        "Set Bonus".to_owned()
+        crate::i18n::tr("Set Bonus").into_owned()
     } else {
-        format!("Set Bonus ({label})")
+        crate::i18n::trf("Set Bonus ({0})", &[&label])
     };
     format_section_html(&title, &rows, theme)
 }
@@ -388,10 +388,10 @@ pub(crate) fn format_ability_gda_details(
     let mut rows = passive_rows(world, tables, creature, ability, theme);
     if include_aoe_fallback && let Some((label, radius)) = ability_aoe_info(tables, ability) {
         let val = format!("{}m", format_num(radius));
-        rows.push((label.to_owned(), val.clone(), val));
+        rows.push((crate::i18n::tr(label).into_owned(), val.clone(), val));
         if let Some(angle) = ability_cone_angle(tables, ability) {
             let aval = format!("{}°", format_num(angle));
-            rows.push(("Cone angle".to_owned(), aval.clone(), aval));
+            rows.push((crate::i18n::tr("Cone angle").into_owned(), aval.clone(), aval));
         }
     }
     let title = if include_aoe_fallback && abi_base::passive_id(tables, ability) <= 0 {
@@ -441,19 +441,19 @@ fn weapon_style_condition_label(mask: i32) -> Option<String> {
     }
     let mut styles = Vec::new();
     if mask & 1 != 0 {
-        styles.push("Single weapon");
+        styles.push(crate::i18n::tr("Single weapon").into_owned());
     }
     if mask & 2 != 0 {
-        styles.push("Weapon & shield");
+        styles.push(crate::i18n::tr("Weapon & shield").into_owned());
     }
     if mask & 4 != 0 {
-        styles.push("Two-handed");
+        styles.push(crate::i18n::tr("Two-handed").into_owned());
     }
     if mask & 8 != 0 {
-        styles.push("Dual weapons");
+        styles.push(crate::i18n::tr("Dual weapons").into_owned());
     }
     if mask & 16 != 0 {
-        styles.push("Ranged / staff");
+        styles.push(crate::i18n::tr("Ranged / staff").into_owned());
     }
     (!styles.is_empty()).then(|| styles.join(", "))
 }

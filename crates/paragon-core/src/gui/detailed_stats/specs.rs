@@ -346,15 +346,18 @@ impl<'a> SpecBuilder<'a> {
     /// resistance check onto an indented sub-line (`  (...)` or `    (...)`).
     fn push_row(&mut self, indent: bool, tone: Option<bool>, label: &str, value: String, formula: Option<&str>) {
         let (base, check) = split_resistance_check(label);
-        let base_lbl = format_row_label(base, None, self.ctx.theme);
+        let localized_base = crate::i18n::tr(base);
+        let base_lbl = format_row_label(&localized_base, None, self.ctx.theme);
         let lbl = if indent { format!("  {base_lbl}") } else { base_lbl };
-        let escaped = escape_html(&value);
+        let localized_val = crate::i18n::tr(&value).into_owned();
+        let escaped = escape_html(&localized_val);
         let styled = match tone {
             Some(good) => colored_delta(&escaped, good, self.ctx.theme),
             None => escaped,
         };
-        let html = wrap_formula(styled, formula, self.ctx.theme);
-        self.rows.push((lbl, html, value));
+        let localized_formula = formula.map(crate::i18n::tr);
+        let html = wrap_formula(styled, localized_formula.as_deref(), self.ctx.theme);
+        self.rows.push((lbl, html, localized_val));
         if let Some(note) = check {
             if indent {
                 self.sub_sub_note(note);
@@ -375,9 +378,15 @@ impl<'a> SpecBuilder<'a> {
             Some(t @ ("Physical resistance check" | "Mental resistance check")) => (None, Some(t)),
             other => (other, None),
         };
-        let base_lbl = format_row_label(&name, inline_tag, self.ctx.theme);
+        let localized_tag = inline_tag.map(crate::i18n::tr);
+        let base_lbl = format_row_label(&name, localized_tag.as_deref(), self.ctx.theme);
         let lbl = if indent { format!("  {base_lbl}") } else { base_lbl };
-        let html = wrap_formula(colored_delta(&plain, good, self.ctx.theme), formula, self.ctx.theme);
+        let localized_formula = formula.map(crate::i18n::tr);
+        let html = wrap_formula(
+            colored_delta(&plain, good, self.ctx.theme),
+            localized_formula.as_deref(),
+            self.ctx.theme,
+        );
         self.rows.push((lbl, html, plain));
         if let Some(check) = folded_check {
             if indent {
@@ -504,7 +513,8 @@ impl<'a> SpecBuilder<'a> {
     /// Appends a full-width header or note line, folding any trailing resistance check onto an indented sub-line.
     pub(crate) fn note(&mut self, text: &str) {
         let (base, check) = split_resistance_check(text);
-        self.rows.push((escape_html(base), String::new(), String::new()));
+        let localized = crate::i18n::tr(base);
+        self.rows.push((escape_html(&localized), String::new(), String::new()));
         if let Some(note) = check {
             self.sub_note(note);
         }
@@ -514,8 +524,9 @@ impl<'a> SpecBuilder<'a> {
     /// check onto a 4-space sub-line.
     pub(crate) fn sub_note(&mut self, text: &str) {
         let (base, check) = split_resistance_check(text);
+        let localized = crate::i18n::tr(base);
         self.rows
-            .push((format!("  {}", escape_html(base)), String::new(), String::new()));
+            .push((format!("  {}", escape_html(&localized)), String::new(), String::new()));
         if let Some(note) = check {
             self.sub_sub_note(note);
         }
@@ -523,8 +534,9 @@ impl<'a> SpecBuilder<'a> {
 
     /// Appends a 4-space indented note line beneath a 2-space sub-row (e.g. `    (Physical resistance check)`).
     pub(crate) fn sub_sub_note(&mut self, text: &str) {
+        let localized = crate::i18n::tr(text);
         self.rows
-            .push((format!("    {}", escape_html(text)), String::new(), String::new()));
+            .push((format!("    {}", escape_html(&localized)), String::new(), String::new()));
     }
 
     /// Appends the `Shattering (vs. Frozen / Petrified)` combo block using DAO's exact `Effects_TryShatter` rules
@@ -534,7 +546,7 @@ impl<'a> SpecBuilder<'a> {
     pub(crate) fn shatter_combo(&mut self) {
         const COMBO_SHATTERING: i32 = 373_729;
         let cname = combo_name(self, COMBO_SHATTERING, "Shattering");
-        self.note(&format!("{cname} (vs. Frozen / Petrified)"));
+        self.note(&crate::i18n::trf("{0} (vs. Frozen / Petrified)", &[&cname]));
         self.sub_plain("Instant kill (normal)", "100%");
         let is_ep1 = self.ctx.world.is_package_loaded("core_ep1");
         if !is_ep1 {
@@ -566,7 +578,9 @@ impl<'a> SpecBuilder<'a> {
                 Some("shield, Crit") => (Some("shield"), Some("(Critical hit)")),
                 other => (other, None),
             };
-            let lbl = format_row_label("Physical damage", inline_tag, self.ctx.theme);
+            let localized_tag = inline_tag.map(crate::i18n::tr);
+            let phys = crate::i18n::tr("Physical damage");
+            let lbl = format_row_label(&phys, localized_tag.as_deref(), self.ctx.theme);
             let val = format_num(dmg);
             self.rows.push((lbl, val.clone(), val));
             if let Some(note) = sub_note {
@@ -668,11 +682,15 @@ impl<'a> SpecBuilder<'a> {
         // the caster upon hostile impact) under `Effects (Self)` on full talent/quickbar tooltips (not status icons).
         let threat_impact = abi_base::threat_impact(self.ctx.tables, self.ctx.ability);
         if filter == EffectScopeFilter::All && threat_impact.abs() >= 0.005 {
+            let threat_lbl_text = crate::i18n::tr("Threat");
             let has_threat = self
                 .sections
                 .iter()
                 .flat_map(|(_, rows)| rows.iter())
-                .any(|(lbl, _, _)| lbl.trim_start().starts_with("Threat"));
+                .any(|(lbl, _, _)| {
+                    let trimmed = lbl.trim_start();
+                    trimmed.starts_with("Threat") || trimmed.starts_with(threat_lbl_text.as_ref())
+                });
             let has_hostile = self
                 .sections
                 .iter()
@@ -682,7 +700,7 @@ impl<'a> SpecBuilder<'a> {
                 let sign = if threat >= 0.0 { "+" } else { "-" };
                 let val = format!("{sign}{}", format_num(threat.abs()));
                 let good = threat <= 0.0;
-                let lbl = format_row_label("Threat", None, self.ctx.theme);
+                let lbl = format_row_label(&threat_lbl_text, None, self.ctx.theme);
                 let html = colored_delta(&escape_html(&val), good, self.ctx.theme);
                 if let Some((_, self_rows)) = self.sections.iter_mut().find(|(t, _)| t == "Effects (Self)") {
                     let mut insert_at = self_rows
