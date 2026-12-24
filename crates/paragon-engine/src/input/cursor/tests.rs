@@ -509,3 +509,107 @@ fn object_cursor_pressed_reads_gated_pre_perform_action_input() {
     world.run_schedule(PreUpdate);
     assert_eq!(hotspot(world), Some(5));
 }
+
+#[test]
+fn cursor_scaling_scales_vanilla_32px_and_avoids_double_scaling_modded_hd_cursors() {
+    use super::assets::{build_cursor_image, scale_cursor};
+    use paragon_data::cursor_file::CursorImage;
+
+    let mut images = Assets::<Image>::default();
+    let vanilla = vec![CursorImage {
+        rgba: vec![255u8; 32 * 32 * 4],
+        size: (32, 32),
+        hotspot: (4, 6),
+    }];
+    for (scale, expected_size, expected_spot) in [
+        (1.0, (32, 32), (4, 6)),
+        (1.5, (48, 48), (6, 9)),
+        (2.0, (64, 64), (8, 12)),
+    ] {
+        let cursor = build_cursor_image(&vanilla, scale, &mut images).unwrap();
+        let img = images.get(&cursor.handle).unwrap();
+        assert_eq!((img.width(), img.height()), expected_size, "scale {scale}");
+        assert_eq!(cursor.hotspot, expected_spot, "scale {scale}");
+    }
+
+    // Single-entry 64×64 modded cursor: kept at 64×64 at 1×/1.5×/2×, upscaled only above 2×.
+    let modded_64 = vec![CursorImage {
+        rgba: vec![255u8; 64 * 64 * 4],
+        size: (64, 64),
+        hotspot: (8, 10),
+    }];
+    for (scale, expected_size, expected_spot) in [
+        (1.0, (64, 64), (8, 10)),
+        (1.5, (64, 64), (8, 10)),
+        (2.0, (64, 64), (8, 10)),
+        (3.0, (96, 96), (12, 15)),
+    ] {
+        let cursor = build_cursor_image(&modded_64, scale, &mut images).unwrap();
+        let img = images.get(&cursor.handle).unwrap();
+        assert_eq!((img.width(), img.height()), expected_size, "modded scale {scale}");
+        assert_eq!(cursor.hotspot, expected_spot, "modded scale {scale}");
+    }
+
+    // Multi-entry [32, 64] picks 32×32 at 1× and native 64×64 at 2×.
+    let multi = vec![
+        CursorImage {
+            rgba: vec![100u8; 32 * 32 * 4],
+            size: (32, 32),
+            hotspot: (2, 2),
+        },
+        CursorImage {
+            rgba: vec![200u8; 64 * 64 * 4],
+            size: (64, 64),
+            hotspot: (4, 4),
+        },
+    ];
+    let at_1x = build_cursor_image(&multi, 1.0, &mut images).unwrap();
+    let at_2x = build_cursor_image(&multi, 2.0, &mut images).unwrap();
+    assert_eq!(images.get(&at_1x.handle).unwrap().size(), UVec2::splat(32));
+    assert_eq!(at_1x.hotspot, (2, 2));
+    assert_eq!(images.get(&at_2x.handle).unwrap().size(), UVec2::splat(64));
+    assert_eq!(at_2x.hotspot, (4, 4));
+
+    // Premultiplied alpha blending: transparent black next to opaque white must stay white (no dark halo).
+    let src = [0, 0, 0, 0, 255, 255, 255, 255];
+    let (scaled, size, _) = scale_cursor(&src, (2, 1), (0, 0), 2.0);
+    assert_eq!(size, (4, 2));
+    for px in scaled.as_chunks::<4>().0 {
+        if px[3] > 0 {
+            assert_eq!(&px[0..3], &[255, 255, 255], "unexpected dark fringe in {px:?}");
+        }
+    }
+}
+
+#[test]
+fn rebuild_for_scale_replaces_image_handles_and_resets_active_cursor() {
+    let mut app = loaded_from("rescale", &[("standard.cur", two_by_two_cur())]);
+    let old_handle = app.world().resource::<Cursors>().by_name[STANDARD].handle.clone();
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<Cursors>()
+            .set_cursor_by_name(STANDARD, true, false)
+            .map(|c| c.hotspot),
+        Some((1, 0))
+    );
+
+    let previous = app.world_mut().resource_scope(|world, mut cursors: Mut<Cursors>| {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        cursors.rebuild_for_scale(2.0, &mut images)
+    });
+    assert_eq!(previous, STANDARD);
+    let new_cursor = app.world().resource::<Cursors>().by_name[STANDARD].clone();
+    assert_ne!(new_cursor.handle.id(), old_handle.id());
+    assert_eq!(new_cursor.hotspot, (2, 0));
+    let image = app.world().resource::<Assets<Image>>().get(&new_cursor.handle).unwrap();
+    assert_eq!((image.width(), image.height()), (4, 4));
+    assert!(app.world().resource::<Assets<Image>>().get(&old_handle).is_none());
+    // Active cursor was cleared so the next set_cursor_by_name re-applies the new scaled handle.
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<Cursors>()
+            .set_cursor_by_name(STANDARD, true, false)
+            .map(|c| c.hotspot),
+        Some((2, 0))
+    );
+}

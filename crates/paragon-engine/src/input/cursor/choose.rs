@@ -60,6 +60,7 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
         .iter()
         .any(|(_, window)| window.cursor_position().is_some());
     let held = f.camera.as_ref().is_some_and(|c| c.cursor_held);
+    f.window.sync_scale(in_client, held);
     let ended = f.input.bypass_change_detection().aim.take_ended_cursor();
     if ended.is_some() {
         f.input.set_changed();
