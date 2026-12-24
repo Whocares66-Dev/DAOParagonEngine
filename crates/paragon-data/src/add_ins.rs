@@ -235,6 +235,10 @@ pub fn update_add_ins_xml_enabled(xml: &str, uid: &str, enabled: bool) -> Option
     let bytes = xml.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
+        let Some(rel) = xml[i..].find('<') else {
+            break;
+        };
+        i += rel;
         if xml[i..].starts_with("<![CDATA[") {
             let end = xml[i + 9..].find("]]>").map_or(bytes.len(), |off| i + 9 + off + 3);
             i = end;
@@ -586,6 +590,81 @@ mod tests {
         assert_eq!(recs.len(), 1);
         assert!(!recs[0].enabled);
         assert!(recs[0].requires_authorization && recs[0].authorized);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_add_ins_xml_enabled_handles_multibyte_utf8() {
+        let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+            <AddInsList>\n\
+            <!-- Rückkehr – Kommentar -->\n\
+            <AddInItem UID=\"DAO_PRC_CP_1\" Name=\"Rückkehr\" Enabled=\"0\" Format=\"1\">\n\
+              <Title DefaultText=\"Rückkehr nach Ostagar\">\n\
+                <en-us><![CDATA[Return to Ostagar]]></en-us>\n\
+                <de-de><![CDATA[Rückkehr nach Ostagar – Erweiterung]]></de-de>\n\
+                <ru-ru><![CDATA[Возвращение в Остагар]]></ru-ru>\n\
+              </Title>\n\
+              <Type>1</Type>\n\
+            </AddInItem>\n\
+            <AddInItem UID=\"DAO_TEST\" Name=\"Übung\" Enabled=\"0\" Format=\"1\">\n\
+              <Title DefaultText=\"Test\"/><Type>1</Type>\n\
+            </AddInItem>\n\
+            <AddInItem UID=\"DAO_NO_ATTR\" Format=\"1\"/>\n\
+            </AddInsList>";
+
+        let out = update_add_ins_xml_enabled(xml, "DAO_TEST", true).expect("target item found");
+        assert!(out.contains(r#"UID="DAO_TEST" Name="Übung" Enabled="1""#));
+        assert!(out.contains(r#"UID="DAO_PRC_CP_1" Name="Rückkehr" Enabled="0""#));
+        assert!(out.contains("Rückkehr nach Ostagar – Erweiterung"));
+        assert!(out.contains("Возвращение в Остагар"));
+
+        let inserted = update_add_ins_xml_enabled(xml, "DAO_NO_ATTR", true).expect("self-closing item found");
+        assert!(inserted.contains(r#"UID="DAO_NO_ATTR" Format="1" Enabled="1"/>"#));
+
+        assert_eq!(update_add_ins_xml_enabled(xml, "MISSING_UID", false), None);
+    }
+
+    #[test]
+    fn set_add_in_enabled_in_profile_generates_and_updates_utf8_add_ins_xml() {
+        let root = std::env::temp_dir().join(format!("paragon-addins-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+
+        let manifest_dir = game.join("Addins/dao_prc_cp_1");
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(
+            manifest_dir.join("manifest.xml"),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <AddInsList>
+    <AddInItem UID="DAO_PRC_CP_1" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" Format="1">
+      <Title DefaultText="Rückkehr nach Ostagar"/>
+      <Type>1</Type>
+    </AddInItem>
+    <AddInItem UID="DAO_PRC_CP_2" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1">
+      <Title DefaultText="Wächter-Festung"/>
+      <Type>1</Type>
+    </AddInItem>
+  </AddInsList>
+</Manifest>"#,
+        )
+        .unwrap();
+
+        set_add_in_enabled_in_profile(&profile, &game, "DAO_PRC_CP_2", false).expect("writes AddIns.xml");
+        let written = std::fs::read_to_string(profile.join("Settings/AddIns.xml")).unwrap();
+        assert!(written.contains("Rückkehr nach Ostagar"));
+        assert!(written.contains(r#"UID="DAO_PRC_CP_2""#));
+        assert!(written.contains(r#"Enabled="0""#));
+
+        // Toggling again reads the persisted UTF-8 AddIns.xml from disk and updates it cleanly.
+        set_add_in_enabled_in_profile(&profile, &game, "DAO_PRC_CP_2", true).expect("updates AddIns.xml");
+        let updated = std::fs::read_to_string(profile.join("Settings/AddIns.xml")).unwrap();
+        assert!(updated.contains("Rückkehr nach Ostagar"));
+        let items = paragon_formats::addins::read(updated.as_bytes(), "de-de").unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item.enabled));
 
         let _ = std::fs::remove_dir_all(&root);
     }
