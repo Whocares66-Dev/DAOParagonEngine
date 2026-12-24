@@ -218,6 +218,7 @@ fn dressed_copy(with_face: bool) {
                   cloned_from: Query<&'static ClonedFrom>,
                   skins: Query<&'static SkinnedMesh>,
                   meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  hidden: Query<&'static crate::creature::model_lod::NodeHidden>,
                   materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
                   path_materials: Query<&'static crate::render::render_path::PathMaterials>,
                   models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
@@ -226,6 +227,7 @@ fn dressed_copy(with_face: bool) {
                     children: &children,
                     skins: &skins,
                     meshes: &meshes,
+                    hidden: &hidden,
                     materials: &materials,
                     path_materials: &path_materials,
                     models: &models,
@@ -373,6 +375,7 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
                   cloned_from: Query<&'static ClonedFrom>,
                   skins: Query<&'static SkinnedMesh>,
                   meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  hidden: Query<&'static crate::creature::model_lod::NodeHidden>,
                   materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
                   path_materials: Query<&'static PathMaterials>,
                   models: crate::creature::figure::Figured<&'static crate::creature::model_lod::ModelLods>| {
@@ -381,6 +384,7 @@ fn paperdoll_dress_strips_world_vfx_remote_material_fade_and_glow_overrides() {
                     children: &children,
                     skins: &skins,
                     meshes: &meshes,
+                    hidden: &hidden,
                     materials: &materials,
                     path_materials: &path_materials,
                     models: &models,
@@ -642,6 +646,7 @@ fn copy_of_sheathes_drawn_weapons_without_moving_live_world_weapons() {
                   cloned_from: Query<&'static ClonedFrom>,
                   skins: Query<&'static SkinnedMesh>,
                   meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  hidden: Query<&'static crate::creature::model_lod::NodeHidden>,
                   materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
                   path_materials: Query<&'static crate::render::render_path::PathMaterials>,
                   models: crate::creature::figure::Figured<&'static ModelLods>| {
@@ -650,6 +655,7 @@ fn copy_of_sheathes_drawn_weapons_without_moving_live_world_weapons() {
                     children: &children,
                     skins: &skins,
                     meshes: &meshes,
+                    hidden: &hidden,
                     materials: &materials,
                     path_materials: &path_materials,
                     models: &models,
@@ -708,4 +714,130 @@ fn copy_of_drops_attached_world_projectiles_and_their_meshes() {
     assert!(!map.contains_key(&arrow), "projectile root must not be cloned");
     assert!(!map.contains_key(&arrow_mesh), "projectile child mesh must be pruned");
     assert!(world.get_entity(arrow).is_ok(), "live world projectile stays intact");
+}
+
+#[test]
+fn dress_keeps_neck_stump_and_semantically_hidden_meshes_hidden_while_selecting_lod0() {
+    use super::dress::{Pair, Parts, dress};
+    use crate::creature::figure::FigureOf;
+    use crate::creature::model_lod::{ModelLods, NodeHidden};
+    use crate::render::material::character::DaoCharacter;
+    use crate::ui::portrait::{ClonedFrom, copy_of};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::skinning::SkinnedMesh;
+    use paragon_core::rendering::model_node::level_bit;
+
+    let mut world = World::new();
+    world.init_resource::<Assets<DaoCharacter>>();
+    let source = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+    let figure = world
+        .spawn((Transform::IDENTITY, Visibility::default(), ChildOf(source)))
+        .id();
+
+    // Live world figure is currently at LOD2: LOD0 body is hidden, LOD2 body is shown.
+    let body_l0 = world
+        .spawn((
+            Name::new("BodyM1"),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            Mesh3d::default(),
+            ChildOf(figure),
+        ))
+        .id();
+    let body_l2 = world
+        .spawn((
+            Name::new("BodyM1_2"),
+            Transform::IDENTITY,
+            Visibility::Inherited,
+            Mesh3d::default(),
+            ChildOf(figure),
+        ))
+        .id();
+    // `NeckM1` decapitation stump: hidden at spawn (`Visibility::Hidden` + `NodeHidden(true)`) and omitted from `ModelLods`.
+    let neck_stump = world
+        .spawn((
+            Name::new("NeckM1"),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NodeHidden(true),
+            Mesh3d::default(),
+            ChildOf(figure),
+        ))
+        .id();
+    // A `default_hidden` / `HideNode` mesh that is tracked in `ModelLods` at LOD0 but semantically hidden.
+    let default_hidden = world
+        .spawn((
+            Name::new("HiddenAccessoryM1"),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NodeHidden(true),
+            Mesh3d::default(),
+            ChildOf(figure),
+        ))
+        .id();
+
+    world.entity_mut(figure).insert((
+        FigureOf(source),
+        ModelLods::new(vec![
+            (body_l0, level_bit(0)),
+            (body_l2, level_bit(2)),
+            (default_hidden, level_bit(0)),
+        ]),
+    ));
+
+    let copy = world
+        .run_system_once(move |mut commands: Commands| copy_of(&mut commands, source, 2, Vec3::ZERO, Quat::IDENTITY))
+        .unwrap();
+    let map = &world.get::<ClonedFrom>(copy).expect("ClonedFrom attached").0;
+    let cloned_l0 = *map.get(&body_l0).unwrap();
+    let cloned_l2 = *map.get(&body_l2).unwrap();
+    let cloned_stump = *map.get(&neck_stump).unwrap();
+    let cloned_hidden = *map.get(&default_hidden).unwrap();
+
+    world
+        .run_system_once(
+            move |mut commands: Commands,
+                  mut characters: ResMut<Assets<DaoCharacter>>,
+                  children: Query<&'static Children>,
+                  cloned_from: Query<&'static ClonedFrom>,
+                  skins: Query<&'static SkinnedMesh>,
+                  meshes: Query<(), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+                  hidden: Query<&'static NodeHidden>,
+                  materials: Query<&'static MeshMaterial3d<DaoCharacter>>,
+                  path_materials: Query<&'static crate::render::render_path::PathMaterials>,
+                  models: crate::creature::figure::Figured<&'static ModelLods>| {
+                let cloned = cloned_from.get(copy).expect("ClonedFrom present");
+                let parts = Parts {
+                    children: &children,
+                    skins: &skins,
+                    meshes: &meshes,
+                    hidden: &hidden,
+                    materials: &materials,
+                    path_materials: &path_materials,
+                    models: &models,
+                    default_white: None,
+                };
+                let pair = Pair {
+                    root: source,
+                    copy,
+                    layer: 2,
+                };
+                dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |m| m);
+            },
+        )
+        .unwrap();
+
+    assert_eq!(world.get::<Visibility>(cloned_l0), Some(&Visibility::Inherited));
+    assert_eq!(world.get::<Visibility>(cloned_l2), Some(&Visibility::Hidden));
+    assert_eq!(
+        world.get::<Visibility>(cloned_stump),
+        Some(&Visibility::Hidden),
+        "decapitation neck stump must stay hidden on paperdoll clone"
+    );
+    assert_eq!(
+        world.get::<Visibility>(cloned_hidden),
+        Some(&Visibility::Hidden),
+        "semantically hidden (NodeHidden) meshes must stay hidden on paperdoll clone"
+    );
+    assert_eq!(world.get::<NodeHidden>(cloned_stump), Some(&NodeHidden(true)));
 }

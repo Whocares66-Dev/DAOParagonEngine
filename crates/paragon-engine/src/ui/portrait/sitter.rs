@@ -133,6 +133,7 @@ pub(crate) fn copy_of(
             (
                 Transform,
                 Visibility,
+                crate::creature::model_lod::NodeHidden,
                 Name,
                 bevy::animation::AnimationTargetId,
                 ChildOf,

@@ -11,6 +11,7 @@ pub(super) struct Parts<'a, 'w, 's> {
     pub(super) children: &'a Query<'w, 's, &'static Children>,
     pub(super) skins: &'a Query<'w, 's, &'static SkinnedMesh>,
     pub(super) meshes: &'a Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
+    pub(super) hidden: &'a Query<'w, 's, &'static crate::creature::model_lod::NodeHidden>,
     pub(super) materials: &'a Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     pub(super) path_materials: &'a Query<'w, 's, &'static PathMaterials>,
     pub(super) models: &'a crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
@@ -38,12 +39,18 @@ pub(super) fn dress(
 ) -> Vec<Handle<DaoCharacter>> {
     // The copy draws level 0 whatever the figure's band: `RefreshPaperCreature` gives its clone
     // `SetUnavailableLevels(0xE)` (0x007B86B3, CALL 0x00695220 at 0x007B86BE), where the figure in the world shows the
-    // meshes of its band's level.
+    // meshes of its band's level. Only meshes tracked by `ModelLods` are switched, and semantically hidden nodes
+    // (`NodeHidden`, e.g. decapitation stumps, `default_hidden` sub-meshes, `HideNode` clip events) stay hidden,
+    // matching `show_lod`.
     let clone_level = lod_of_band_unavailable(None, CLONE_UNAVAILABLE_LEVELS); // CALL 0x00A5D5D5
     if let Some(lods) = parts.models.of(pair.root) {
-        for (&own_entity, &copied) in of {
+        for own_entity in lods.mesh_entities() {
+            let Some(&copied) = of.get(&own_entity) else {
+                continue;
+            };
             if copied != pair.copy && parts.meshes.get(copied).is_ok() {
-                let shown = lods.shows_at(own_entity, clone_level);
+                let semantically_hidden = parts.hidden.get(own_entity).is_ok_and(|h| h.0);
+                let shown = !semantically_hidden && lods.shows_at(own_entity, clone_level);
                 commands.entity(copied).insert(if shown {
                     Visibility::Inherited
                 } else {
