@@ -2,9 +2,10 @@
 //! Super Resolution / HDR Bloom.
 //!
 //! Two MSAA-compatible linear HDR passes (`@if(SUN_GLARE_MSAA)`):
-//! 1. `1×1` `R16Float` visibility pass sampling a 25-tap Gaussian-weighted Vogel disk around the
-//!    projected sun in `ViewDepthStencilTexture` (averaging all MSAA subsamples so occlusion behind
-//!    foliage, towers, and cliffs fades smoothly without popping).
+//! 1. `1×1` `R16Float` visibility pass sampling a 64-tap Gaussian-weighted Vogel disk around the
+//!    projected sun in `ViewDepthStencilTexture` (averaging all MSAA subsamples and temporally
+//!    smoothing against the previous frame's `1×1` ping-pong visibility target so occlusion behind
+//!    swaying foliage, towers, and cliffs fades smoothly without flickering or popping).
 //! 2. Fullscreen analytical additive lens-flare pass onto the linear HDR `ViewTarget` (preserving
 //!    alpha): physical inverse-square solar bloom + constant-width tapered optical streaks around
 //!    the sun, paired with compact curved prismatic halo arcs, hollow chromatic rings, and
@@ -35,7 +36,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
-use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
 
@@ -52,8 +53,15 @@ const OFFSCREEN_FADE_END: f32 = 0.30;
 const SUN_LUMA_MIN: f32 = 0.05;
 /// Linear sun luminance at which daylight glare reaches full response.
 const SUN_LUMA_FULL: f32 = 0.24;
-/// Apparent solar disc radius in screen-height UV units for the 25-tap depth occlusion test.
-const OCCLUSION_DISC_RADIUS: f32 = 0.022;
+/// Apparent solar disc radius in screen-height UV units for the 64-tap depth occlusion test.
+const OCCLUSION_DISC_RADIUS: f32 = 0.028;
+/// Exponential smoothing time constant (seconds) for the `1×1` sun visibility scalar, damping
+/// high-frequency foliage wind flicker while remaining responsive to camera movement.
+const VISIBILITY_SMOOTH_TAU: f32 = 0.12;
+/// Screen-space sun UV jump that snaps visibility immediately (e.g. camera cut).
+const CAMERA_CUT_SUN_UV_JUMP: f32 = 0.25;
+/// World-space camera translation (metres) that snaps visibility immediately (e.g. teleport/cut).
+const CAMERA_CUT_DISTANCE: f32 = 5.0;
 /// Linear HDR lens flare intensity (~1.3× over the 0.75 baseline when combined with `GLARE_RING_GAIN`).
 const GLARE_INTENSITY: f32 = 0.94;
 /// Relative gain for optical rings and polygonal aperture bokeh.
@@ -68,8 +76,25 @@ pub(crate) struct SunGlareUniform {
     pub(crate) sun_screen: Vec4,
     /// `(color.r, color.g, color.b, offscreen_core_fade)` scaled by intensity and visibility fade.
     pub(crate) color_core: Vec4,
-    /// `(ring_ghost_gain, occlusion_disc_radius, 0.0, 0.0)`.
+    /// `(ring_ghost_gain, occlusion_disc_radius, temporal_blend, 0.0)`.
     pub(crate) params: Vec4,
+}
+
+/// Computes the temporal EMA blend weight in `[0, 1]` for sun visibility smoothing (`1.0` snaps
+/// immediately to the instantaneous depth-test visibility with no prior history).
+pub(crate) fn temporal_visibility_blend(prev_pose: Option<(Vec2, Vec3)>, sun_uv: Vec2, cam_pos: Vec3, dt: f32) -> f32 {
+    let Some((prev_sun_uv, prev_cam_pos)) = prev_pose else {
+        return 1.0;
+    };
+    if !dt.is_finite() || dt <= 0.0 {
+        return 0.0;
+    }
+    if (sun_uv - prev_sun_uv).length() > CAMERA_CUT_SUN_UV_JUMP
+        || cam_pos.distance_squared(prev_cam_pos) > CAMERA_CUT_DISTANCE * CAMERA_CUT_DISTANCE
+    {
+        return 1.0;
+    }
+    1.0 - (-dt / VISIBILITY_SMOOTH_TAU).exp()
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -150,7 +175,7 @@ pub(crate) fn sun_glare_uniform(
         viewport: crate::render::pre_render::viewport_uv(viewport, size),
         sun_screen: Vec4::new(sun_uv.x, sun_uv.y, aspect, sky_depth_threshold(clip_from_view)),
         color_core: scaled_color.extend(offscreen_core_fade),
-        params: Vec4::new(GLARE_RING_GAIN, OCCLUSION_DISC_RADIUS, 0.0, 0.0),
+        params: Vec4::new(GLARE_RING_GAIN, OCCLUSION_DISC_RADIUS, 1.0, 0.0),
     })
 }
 
@@ -167,8 +192,10 @@ pub(crate) fn register(app: &mut App) {
         return;
     };
     render_app
+        .init_resource::<SunGlareDelta>()
         .init_resource::<SunGlareScratch>()
         .add_systems(RenderStartup, init_sun_glare_pipelines)
+        .add_systems(ExtractSchedule, extract_sun_glare_delta)
         .add_systems(
             Render,
             (
@@ -183,6 +210,17 @@ pub(crate) fn register(app: &mut App) {
                 .before(crate::render::super_resolution::super_resolution_upscale)
                 .in_set(Core3dSystems::EarlyPostProcess),
         );
+}
+
+/// Real-clock frame delta extracted from `MainWorld` so visibility smoothing continues during
+/// tactical pause when the player orbits the camera around trees or buildings.
+#[derive(Resource, Default)]
+struct SunGlareDelta(f32);
+
+fn extract_sun_glare_delta(mut delta: ResMut<SunGlareDelta>, main_world: Res<MainWorld>) {
+    delta.0 = main_world
+        .get_resource::<Time<Real>>()
+        .map_or(1.0 / 60.0, Time::delta_secs);
 }
 
 #[derive(Clone, Copy)]
@@ -214,7 +252,11 @@ struct VisibilityTarget {
 
 #[derive(Resource, Default)]
 pub(crate) struct SunGlareScratch {
-    vis_tex: Option<VisibilityTarget>,
+    /// Ping-pong `1×1` `R16Float` visibility targets (`vis_index` is written this frame, `1 - vis_index`
+    /// holds the previous frame's smoothed visibility).
+    vis_tex: Option<[VisibilityTarget; 2]>,
+    vis_index: usize,
+    prev_pose: Option<(Vec2, Vec3)>,
     uniform: UniformBuffer<SunGlareUniform>,
     active: bool,
 }
@@ -227,7 +269,11 @@ fn make_vis_layout(
         format!("dao_sun_glare_vis_{label_suffix}"),
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
-            (depth, uniform_buffer::<SunGlareUniform>(false)),
+            (
+                depth,
+                uniform_buffer::<SunGlareUniform>(false),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
         ),
     )
 }
@@ -311,9 +357,14 @@ fn prepare_sun_glare_pipelines(
     }
 }
 
-fn create_visibility_target(device: &RenderDevice) -> VisibilityTarget {
+fn create_visibility_target(device: &RenderDevice, slot: usize) -> VisibilityTarget {
+    let label = if slot == 0 {
+        "dao_sun_glare_vis_0"
+    } else {
+        "dao_sun_glare_vis_1"
+    };
     let texture = device.create_texture(&TextureDescriptor {
-        label: Some("dao_sun_glare_vis"),
+        label: Some(label),
         size: Extent3d {
             width: 1,
             height: 1,
@@ -333,15 +384,20 @@ fn create_visibility_target(device: &RenderDevice) -> VisibilityTarget {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy render prepare system")]
 fn prepare_sun_glare_resources(
     enhancements: Option<Res<GraphicsEnhancements>>,
     area_look: Option<Res<AreaLook>>,
+    delta: Res<SunGlareDelta>,
+    pipelines: Res<SunGlarePipelines>,
+    cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<SunGlareScratch>,
     views: Query<
         (
             &ViewTarget,
+            &Msaa,
             &ExtractedView,
             Option<&bevy::camera::MainPassResolutionOverride>,
         ),
@@ -351,16 +407,18 @@ fn prepare_sun_glare_resources(
     scratch.active = false;
     let enabled = enhancements.as_ref().is_some_and(|e| e.lens_flare);
     let sun = area_look.as_deref().and_then(AreaLook::daytime_sun);
-    let Some((target, view, resolution_override)) = (enabled && sun.is_some()).then(|| views.iter().next()).flatten()
+    let Some((target, msaa, view, resolution_override)) =
+        (enabled && sun.is_some()).then(|| views.iter().next()).flatten()
     else {
         scratch.vis_tex = None;
+        scratch.prev_pose = None;
         return;
     };
     let size = target.main_texture().size();
     let effective_viewport = resolution_override.map_or(view.viewport, |r| {
         UVec4::new(view.viewport.x, view.viewport.y, r.0.x, r.0.y)
     });
-    let Some(uniform) = sun_glare_uniform(
+    let Some(mut uniform) = sun_glare_uniform(
         view.world_from_view,
         view.clip_from_view,
         view.clip_from_world,
@@ -369,11 +427,33 @@ fn prepare_sun_glare_resources(
         size,
         effective_viewport,
     ) else {
+        scratch.prev_pose = None;
         return;
     };
-    if scratch.vis_tex.is_none() {
-        scratch.vis_tex = Some(create_visibility_target(&device));
+    // Only advance temporal ping-pong state once both render pipelines are compiled so `prev_vis`
+    // is guaranteed to contain a previously rendered frame whenever `temporal_blend < 1.0`.
+    let key = (target.main_texture_format(), msaa.samples() > 1);
+    let ready = pipelines.variants.get(&key).is_some_and(|ids| {
+        cache.get_render_pipeline(ids.visibility).is_some() && cache.get_render_pipeline(ids.composite).is_some()
+    });
+    if !ready {
+        scratch.prev_pose = None;
+        return;
     }
+    if scratch.vis_tex.is_none() {
+        scratch.vis_tex = Some([
+            create_visibility_target(&device, 0),
+            create_visibility_target(&device, 1),
+        ]);
+        scratch.vis_index = 0;
+        scratch.prev_pose = None;
+    } else {
+        scratch.vis_index = 1 - scratch.vis_index;
+    }
+    let sun_uv = uniform.sun_screen.truncate().truncate();
+    let cam_pos = view.world_from_view.translation();
+    uniform.params.z = temporal_visibility_blend(scratch.prev_pose, sun_uv, cam_pos, delta.0);
+    scratch.prev_pose = Some((sun_uv, cam_pos));
     scratch.uniform.set(uniform);
     scratch.uniform.write_buffer(&device, &queue);
     scratch.active = true;
@@ -385,15 +465,19 @@ type SunGlareView<'w, 's> =
 #[derive(Default)]
 pub(crate) struct SunGlareBindGroups {
     depth_cache: Option<(TextureId, TextureView)>,
-    visibility: CachedBindGroup<(bool, TextureViewId, BufferId)>,
-    composite: CachedBindGroup<(BufferId, TextureViewId)>,
+    visibility: [CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>; 2],
+    composite: [CachedBindGroup<(BufferId, TextureViewId)>; 2],
 }
 
 impl SunGlareBindGroups {
     fn clear(&mut self) {
         self.depth_cache = None;
-        self.visibility.clear();
-        self.composite.clear();
+        for bg in &mut self.visibility {
+            bg.clear();
+        }
+        for bg in &mut self.composite {
+            bg.clear();
+        }
     }
 }
 
@@ -424,13 +508,16 @@ pub(crate) fn sun_glare_pass(
     ) else {
         return;
     };
-    let (Some(vis_tex), Some(uniform_binding), Some(uniform_id)) = (
+    let (Some(vis_pair), Some(uniform_binding), Some(uniform_id)) = (
         scratch.vis_tex.as_ref(),
         scratch.uniform.binding(),
         scratch.uniform.buffer().map(Buffer::id),
     ) else {
         return;
     };
+    let curr_idx = scratch.vis_index;
+    let curr_vis = &vis_pair[curr_idx];
+    let prev_vis = &vis_pair[1 - curr_idx];
 
     let bgs = &mut *bind_groups;
     let id = depth_tex.id();
@@ -450,18 +537,19 @@ pub(crate) fn sun_glare_pass(
     let device = ctx.render_device();
     let depth_id = depth_view.id();
 
-    let vis_bg = bgs.visibility.get_or_create((multisampled, depth_id, uniform_id), || {
-        device.create_bind_group(
-            "dao_sun_glare_vis_bg",
-            &cache.get_bind_group_layout(vis_layout),
-            &BindGroupEntries::sequential((depth_view, uniform_binding.clone())),
-        )
-    });
-    let composite_bg = bgs.composite.get_or_create((uniform_id, vis_tex.view.id()), || {
+    let vis_bg =
+        bgs.visibility[curr_idx].get_or_create((multisampled, depth_id, uniform_id, prev_vis.view.id()), || {
+            device.create_bind_group(
+                "dao_sun_glare_vis_bg",
+                &cache.get_bind_group_layout(vis_layout),
+                &BindGroupEntries::sequential((depth_view, uniform_binding.clone(), &prev_vis.view)),
+            )
+        });
+    let composite_bg = bgs.composite[curr_idx].get_or_create((uniform_id, curr_vis.view.id()), || {
         device.create_bind_group(
             "dao_sun_glare_composite_bg",
             &cache.get_bind_group_layout(&pipelines.composite),
-            &BindGroupEntries::with_indices(((1, uniform_binding), (2, &vis_tex.view))),
+            &BindGroupEntries::with_indices(((1, uniform_binding), (2, &curr_vis.view))),
         )
     });
 
@@ -470,7 +558,7 @@ pub(crate) fn sun_glare_pass(
     draw_fullscreen(
         encoder,
         "dao_sun_glare_visibility",
-        &vis_tex.view,
+        &curr_vis.view,
         AttachmentLoad::Clear,
         vis_pipe,
         vis_bg,
@@ -665,6 +753,35 @@ mod tests {
     }
 
     #[test]
+    fn temporal_visibility_blend_smooths_steady_frames_and_snaps_on_first_frame_or_camera_cut() {
+        let uv = Vec2::new(0.4, 0.2);
+        let pos = Vec3::new(1.0, 2.0, 3.0);
+        // First active frame snaps immediately with no prior history.
+        assert_eq!(temporal_visibility_blend(None, uv, pos, 1.0 / 60.0), 1.0);
+        // Zero dt holds previous visibility steady.
+        assert_eq!(temporal_visibility_blend(Some((uv, pos)), uv, pos, 0.0), 0.0);
+        // Normal 60 fps frame strongly damps single-frame foliage needle oscillations.
+        let frame_60 = temporal_visibility_blend(Some((uv, pos)), uv, pos, 1.0 / 60.0);
+        assert!(
+            frame_60 > 0.08 && frame_60 < 0.20,
+            "expected smooth 60fps EMA weight, got {frame_60}"
+        );
+        // Frame-rate independence: two 120 fps steps equal one 60 fps step.
+        let frame_120 = temporal_visibility_blend(Some((uv, pos)), uv, pos, 1.0 / 120.0);
+        let two_120 = 1.0 - (1.0 - frame_120) * (1.0 - frame_120);
+        assert!((two_120 - frame_60).abs() < 1e-5, "{two_120} != {frame_60}");
+        // Large sun screen jump or camera teleport snaps immediately with no stale ghosting.
+        assert_eq!(
+            temporal_visibility_blend(Some((uv, pos)), uv + Vec2::new(0.3, 0.0), pos, 1.0 / 60.0),
+            1.0
+        );
+        assert_eq!(
+            temporal_visibility_blend(Some((uv, pos)), uv, pos + Vec3::X * 6.0, 1.0 / 60.0),
+            1.0
+        );
+    }
+
+    #[test]
     fn gpu_sun_glare_renders_rings_and_bokeh_and_respects_occlusion_and_daytime_flag() {
         use bevy::camera::{Hdr, RenderTarget};
         use bevy::render::{
@@ -729,24 +846,27 @@ mod tests {
         target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let target = images.add(target);
 
-        app.world_mut().spawn((
-            Camera3d {
-                depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(),
-                ..default()
-            },
-            Hdr,
-            GameFrameEffects,
-            Msaa::Off,
-            Tonemapping::None,
-            bevy::render::view::DebandDither::Disabled,
-            Projection::Perspective(proj),
-            Transform::IDENTITY,
-            Camera {
-                clear_color: ClearColorConfig::Custom(Color::BLACK),
-                ..default()
-            },
-            RenderTarget::Image(target.clone().into()),
-        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d {
+                    depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(),
+                    ..default()
+                },
+                Hdr,
+                GameFrameEffects,
+                Msaa::Off,
+                Tonemapping::None,
+                bevy::render::view::DebandDither::Disabled,
+                Projection::Perspective(proj),
+                Transform::IDENTITY,
+                Camera {
+                    clear_color: ClearColorConfig::Custom(Color::BLACK),
+                    ..default()
+                },
+                RenderTarget::Image(target.clone().into()),
+            ))
+            .id();
 
         crate::render::test_gpu::warm_up(&mut app, |app| {
             let render = app.sub_app(RenderApp).world();
@@ -802,7 +922,7 @@ mod tests {
             "expected visible compact prismatic optical ring opposite the sun at ({ring_u:.3}, {ring_v:.3}), got {ring_rgb:?}"
         );
 
-        // 2. Solid occluder directly in front of the sun blocks the glare completely.
+        // 2a. Spawning an occluder decays visibility smoothly over real time (preventing single-frame foliage strobe).
         let mesh = app
             .world_mut()
             .resource_mut::<Assets<Mesh>>()
@@ -823,6 +943,22 @@ mod tests {
                 Transform::from_translation(to_sun_bevy * 5.0),
             ))
             .id();
+        app.update();
+        let decaying = capture(&mut app);
+        let decaying_glint = pixel(&decaying, 0.30, 0.30);
+        assert!(
+            decaying_glint[0] < glint_rgb[0],
+            "occluded sun glint must start decaying immediately ({decaying_glint:?} vs {glint_rgb:?})"
+        );
+
+        // 2b. Camera cut (> 5 m jump) snaps temporal history immediately so a solid occluder blocks glare completely.
+        let cut_offset = Vec3::X * 10.0;
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(Transform::from_translation(cut_offset));
+        app.world_mut()
+            .entity_mut(occluder)
+            .insert(Transform::from_translation(cut_offset + to_sun_bevy * 5.0));
         app.update();
         let occluded = capture(&mut app);
         assert_eq!(

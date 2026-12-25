@@ -2,9 +2,11 @@
 // Resolution / HDR Bloom.
 //
 // Two linear HDR passes:
-// 1. `sun_glare_visibility` -> 1x1 R16Float (25-tap Gaussian-weighted Vogel-disk depth occlusion
+// 1. `sun_glare_visibility` -> 1x1 R16Float (64-tap Gaussian-weighted Vogel-disk depth occlusion
 //                                            test around the projected sun, averaging all MSAA
-//                                            subsamples when `SUN_GLARE_MSAA` is active)
+//                                            subsamples when `SUN_GLARE_MSAA` is active, and
+//                                            temporally smoothed against the previous frame's
+//                                            visibility to eliminate foliage wind flicker)
 // 2. `sun_glare_composite`  -> ViewTarget HDR (additive optical lens flare: inverse-square solar
 //                                              bloom + constant-width tapered optical streaks,
 //                                              compact curved prismatic halo arcs, hollow chromatic
@@ -19,7 +21,8 @@ struct SunGlareUniform {
     sun_screen: vec4<f32>,
     // rgb: conditioned linear HDR sun tint * intensity * visibility, w: offscreen_core_fade
     color_core: vec4<f32>,
-    // x: ring_ghost_gain, y: occlusion_disc_radius (UV height units), zw: unused
+    // x: ring_ghost_gain, y: occlusion_disc_radius (UV height units),
+    // z: temporal_blend in [0, 1] (1.0 snaps immediately with no history), w: unused
     params: vec4<f32>,
 };
 
@@ -33,7 +36,7 @@ struct SunGlareUniform {
 
 const PI: f32 = 3.14159265;
 const GOLDEN_ANGLE: f32 = 2.39996323;
-const OCCLUSION_TAPS: i32 = 25;
+const OCCLUSION_TAPS: i32 = 64;
 
 // Convert camera-local UV into clamped full-target UV inside the active camera viewport.
 fn sample_target_uv(uv: vec2<f32>, texel: vec2<f32>) -> vec2<f32> {
@@ -84,12 +87,18 @@ fn sun_glare_visibility(_in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             vec2<i32>(0, 0),
             vec2<i32>(size) - vec2<i32>(1, 1),
         );
-        let w = exp(-2.2 * frac);
+        let w = exp(-1.5 * frac);
         vis_sum += sky_fraction_at(px, sky_threshold) * w;
         weight_sum += w;
     }
 
-    let visibility = vis_sum / max(weight_sum, 1e-5);
+    let raw_visibility = vis_sum / max(weight_sum, 1e-5);
+    let temporal_blend = saturate(u.params.z);
+    var visibility = raw_visibility;
+    if (temporal_blend < 0.999) {
+        let prev_visibility = textureLoad(vis_tex, vec2<i32>(0, 0), 0).r;
+        visibility = mix(prev_visibility, raw_visibility, temporal_blend);
+    }
     return vec4<f32>(visibility, 0.0, 0.0, 1.0);
 }
 
