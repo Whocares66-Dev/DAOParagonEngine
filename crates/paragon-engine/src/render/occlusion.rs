@@ -666,40 +666,25 @@ fn map_creature_occlusion_readback(mut prepared: ResMut<PreparedOcclusionBuffers
     let copy_bytes = pending.copy_bytes;
     let queue = inbox.queue.clone();
     buffer.slice(..copy_bytes).map_async(MapMode::Read, move |result| {
-        let Ok(()) = result else {
-            if let Ok(mut guard) = queue.lock() {
-                guard.returned_slots.push(StagingSlot {
-                    buffer: mapped_buffer,
-                    capacity_words,
-                    creatures,
-                });
-            }
-            return;
+        let snapshot = if result.is_ok() {
+            let words: Option<Vec<u32>> = mapped_buffer.slice(..copy_bytes).get_mapped_range().ok().map(|mapped| {
+                mapped
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u32::from_ne_bytes)
+                    .collect()
+            });
+            mapped_buffer.unmap();
+            words.map(|words| build_occlusion_snapshot(pending.camera, pending.frame, &creatures, &words))
+        } else {
+            None
         };
-        let words: Vec<u32> = {
-            let Ok(mapped) = mapped_buffer.slice(..copy_bytes).get_mapped_range() else {
-                mapped_buffer.unmap();
-                if let Ok(mut guard) = queue.lock() {
-                    guard.returned_slots.push(StagingSlot {
-                        buffer: mapped_buffer,
-                        capacity_words,
-                        creatures,
-                    });
-                }
-                return;
-            };
-            mapped
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .copied()
-                .map(u32::from_ne_bytes)
-                .collect()
-        };
-        mapped_buffer.unmap();
-        let snapshot = build_occlusion_snapshot(pending.camera, pending.frame, &creatures, &words);
         if let Ok(mut guard) = queue.lock() {
-            publish_newer(&mut guard.latest_snapshot, snapshot);
+            if let Some(snapshot) = snapshot {
+                publish_newer(&mut guard.latest_snapshot, snapshot);
+            }
             guard.returned_slots.push(StagingSlot {
                 buffer: mapped_buffer,
                 capacity_words,

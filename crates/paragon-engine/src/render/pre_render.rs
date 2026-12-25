@@ -6,14 +6,18 @@
 //!   in post-processing and occlusion passes while supporting ping-pong [`ViewTarget`] textures.
 
 use crate::render::frame::GameFrameEffects;
+use bevy::camera::MainPassResolutionOverride;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupLayoutDescriptor, Buffer, BufferDescriptor, BufferUsages, ColorTargetState, CommandEncoder,
-    CommandEncoderDescriptor, FragmentState, LoadOp, MapMode, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StoreOp, TextureView, VertexState, WgpuFeatures,
+    BindGroup, BindGroupLayoutDescriptor, BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer,
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, CommandEncoderDescriptor, Extent3d,
+    FragmentState, LoadOp, MapMode, Operations, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
+    RenderPipelineDescriptor, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureId, TextureUsages, TextureView, TextureViewDescriptor, VertexState, WgpuFeatures,
 };
 use bevy::render::renderer::{PendingCommandBuffers, RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::view::ViewDepthStencilTexture;
 use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use std::borrow::Cow;
@@ -22,11 +26,107 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wgpu::{QuerySet, QuerySetDescriptor, QueryType, RenderPassTimestampWrites};
 
+/// Additive RGB blend state that preserves destination alpha.
+pub(super) const ADDITIVE_RGB_BLEND: BlendState = BlendState {
+    color: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+    alpha: BlendComponent {
+        src_factor: BlendFactor::Zero,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
+
+/// Color target state for additive RGB compositing onto an HDR render target without modifying alpha.
+pub(super) fn additive_rgb_target(format: TextureFormat) -> ColorTargetState {
+    ColorTargetState {
+        format,
+        blend: Some(ADDITIVE_RGB_BLEND),
+        write_mask: ColorWrites::COLOR,
+    }
+}
+
+/// Camera viewport rectangle adjusted for temporal super-resolution's [`MainPassResolutionOverride`].
+pub(super) fn effective_viewport(viewport: UVec4, resolution_override: Option<&MainPassResolutionOverride>) -> UVec4 {
+    resolution_override.map_or(viewport, |r| UVec4::new(viewport.x, viewport.y, r.0.x, r.0.y))
+}
+
 /// Camera origin and size in normalized coordinates of a full-target post-process texture.
-pub(super) fn viewport_uv(viewport: UVec4, target: bevy::render::render_resource::Extent3d) -> Vec4 {
+pub(super) fn viewport_uv(viewport: UVec4, target: Extent3d) -> Vec4 {
     let width = target.width.max(1) as f32;
     let height = target.height.max(1) as f32;
     viewport.as_vec4() / Vec4::new(width, height, width, height)
+}
+
+/// `(lens_x, lens_y, proj_c22, proj_c32)` extracted from `clip_from_view` for screen-space depth
+/// unprojection in post-processing shaders.
+pub(super) fn lens_proj(clip_from_view: Mat4) -> Vec4 {
+    let m00 = clip_from_view.x_axis.x.abs().max(1e-5);
+    let m11 = clip_from_view.y_axis.y.abs().max(1e-5);
+    Vec4::new(2.0 / m00, 2.0 / m11, clip_from_view.z_axis.z, clip_from_view.w_axis.z)
+}
+
+/// Single-sample 2D scratch render target used by post-processing passes.
+pub(super) struct ScratchTarget {
+    _texture: Texture,
+    pub(super) view: TextureView,
+}
+
+impl ScratchTarget {
+    pub(super) fn new(device: &RenderDevice, size: Extent3d, format: TextureFormat, label: &'static str) -> Self {
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        Self {
+            _texture: texture,
+            view,
+        }
+    }
+}
+
+/// Cached `DepthOnly` [`TextureView`] keyed by [`TextureId`] so post-process passes do not
+/// recreate a depth view every frame.
+#[derive(Default)]
+pub(super) struct CachedDepthView(Option<(TextureId, TextureView)>);
+
+impl CachedDepthView {
+    /// Returns a depth-only view for `depth` if it has `TEXTURE_BINDING` usage, recreating only
+    /// when the underlying texture identity changes.
+    pub(super) fn get_or_create(
+        &mut self,
+        depth: &ViewDepthStencilTexture,
+        label: &'static str,
+    ) -> Option<&TextureView> {
+        let texture = depth.texture();
+        if !texture.usage().contains(TextureUsages::TEXTURE_BINDING) {
+            return None;
+        }
+        let id = texture.id();
+        if !self.0.as_ref().is_some_and(|(cached_id, _)| *cached_id == id) {
+            let created = texture.create_view(&TextureViewDescriptor {
+                label: Some(label),
+                aspect: TextureAspect::DepthOnly,
+                ..default()
+            });
+            self.0 = Some((id, created));
+        }
+        self.0.as_ref().map(|(_, view)| view)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 pub(super) fn fullscreen_pipeline(
@@ -68,32 +168,7 @@ pub(super) fn draw_fullscreen(
     group: &BindGroup,
     offsets: &[u32],
 ) {
-    draw_fullscreen_timed(encoder, label, destination, load, pipeline, group, offsets, None);
-}
-
-/// Record a fullscreen triangle with optional hardware pass-boundary GPU timestamps.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn draw_fullscreen_timed(
-    encoder: &mut CommandEncoder,
-    label: &str,
-    destination: &TextureView,
-    load: AttachmentLoad,
-    pipeline: &RenderPipeline,
-    group: &BindGroup,
-    offsets: &[u32],
-    timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
-) {
-    draw_fullscreen_scissored_timed(
-        encoder,
-        label,
-        destination,
-        load,
-        pipeline,
-        group,
-        offsets,
-        None,
-        timestamp_writes,
-    );
+    draw_fullscreen_scissored_timed(encoder, label, destination, load, pipeline, group, offsets, None, None);
 }
 
 /// Record a fullscreen triangle with an optional scissor rectangle and GPU pass timestamps.
@@ -229,25 +304,21 @@ pub(crate) struct GpuPassTimer {
 }
 
 impl GpuPassTimer {
-    /// Reserves a `(begin, end)` timestamp query pair for a render pass, returning `None` while
-    /// the previous frame's readback is in flight or the query set is full.
-    pub(crate) fn allocate(&self, label: &'static str) -> Option<(u32, u32)> {
+    /// Reserves a `(begin, end)` timestamp query pair and returns `RenderPassTimestampWrites`
+    /// for a render pass, or `None` while the previous frame's readback is in flight or the query
+    /// set is full.
+    pub(crate) fn pass_writes(&self, label: &'static str) -> Option<RenderPassTimestampWrites<'_>> {
         let mut inner = self.inner.lock().expect("gpu pass timer lock");
         let begin = inner.query_count();
         if !matches!(inner.state, TimerReadback::Idle) || begin + 2 > MAX_PASS_TIMESTAMPS {
             return None;
         }
         inner.labels.push(label);
-        Some((begin, begin + 1))
-    }
-
-    /// Builds a `RenderPassTimestampWrites` referencing a slot reserved by [`Self::allocate`].
-    pub(crate) fn writes(&self, slot: (u32, u32)) -> RenderPassTimestampWrites<'_> {
-        RenderPassTimestampWrites {
+        Some(RenderPassTimestampWrites {
             query_set: &self.query_set,
-            beginning_of_pass_write_index: Some(slot.0),
-            end_of_pass_write_index: Some(slot.1),
-        }
+            beginning_of_pass_write_index: Some(begin),
+            end_of_pass_write_index: Some(begin + 1),
+        })
     }
 }
 
@@ -451,27 +522,8 @@ impl<K: PartialEq, const N: usize> CachedBindGroup<K, N> {
 
 #[test]
 fn fullscreen_descriptors_preserve_color_and_msaa_state() {
-    use bevy::render::render_resource::{
-        BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, TextureFormat,
-    };
-    let additive = BlendState {
-        color: BlendComponent {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::One,
-            operation: BlendOperation::Add,
-        },
-        alpha: BlendComponent {
-            src_factor: BlendFactor::Zero,
-            dst_factor: BlendFactor::One,
-            operation: BlendOperation::Add,
-        },
-    };
     let hdr = TextureFormat::Rgba16Float;
-    let composite = ColorTargetState {
-        format: hdr,
-        blend: Some(additive),
-        write_mask: ColorWrites::COLOR,
-    };
+    let composite = additive_rgb_target(hdr);
     let fade = ColorTargetState {
         format: hdr,
         blend: Some(BlendState::ALPHA_BLENDING),

@@ -2,13 +2,13 @@
 
 use super::{Blend, FadeMasks, Family, FramePipelines, FrameTargets, PassValues, SEMANTICS};
 use crate::render::frame::FramePlan;
-use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen};
+use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, CachedDepthView, draw_fullscreen};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::{Handle, Image, Res, With, default};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, PipelineCache, TextureAspect, TextureFormat,
-    TextureId, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
+    BindGroupEntries, BindingResource, BufferId, ComputePassDescriptor, PipelineCache, RenderPipeline, TextureFormat,
+    TextureView, TextureViewId,
 };
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -149,9 +149,9 @@ fn can_elide_backbuffer_copy(steps: &[PlannedStep], at: usize) -> bool {
 /// after resize, image replacement, or uniform-buffer growth; dynamic offsets are supplied at draw time.
 #[derive(Default)]
 pub(super) struct DispatchCache {
-    depth: Option<(TextureId, Option<TextureView>)>,
+    depth: CachedDepthView,
     groups: Vec<CachedBindGroup<GroupKey>>,
-    compute_groups: Vec<Option<(GroupKey, BindGroup)>>,
+    compute_groups: Vec<CachedBindGroup<GroupKey, 1>>,
     shoulder: CachedBindGroup<TextureViewId>,
     written: WrittenTargets,
     pub(super) last_values: Vec<Option<PassValues>>,
@@ -162,20 +162,67 @@ impl DispatchCache {
     fn clear_step_resources(&mut self) {
         self.groups.clear();
         self.compute_groups.clear();
-        self.depth = None;
+        self.depth.clear();
     }
 }
 
-/// The depth-only view for DoF. The pipeline binds either single-sample or multisampled depth.
-fn depth_view(depth: &ViewDepthStencilTexture) -> Option<TextureView> {
-    let texture = depth.texture();
-    texture.usage().contains(TextureUsages::TEXTURE_BINDING).then(|| {
-        texture.create_view(&TextureViewDescriptor {
-            label: Some("dao_dof_depth"),
-            aspect: TextureAspect::DepthOnly,
-            ..default()
-        })
-    })
+#[allow(clippy::too_many_arguments)]
+fn draw_raster_step(
+    group_cache: &mut CachedBindGroup<GroupKey>,
+    compute_cache: &mut CachedBindGroup<GroupKey, 1>,
+    pipelines: &FramePipelines,
+    cache: &PipelineCache,
+    binding: &BindingResource<'_>,
+    family: Family,
+    multisampled_depth: bool,
+    first: &TextureView,
+    second: &TextureView,
+    depth: Option<&TextureView>,
+    buffer: BufferId,
+    destination: &TextureView,
+    load: AttachmentLoad,
+    pipeline: &RenderPipeline,
+    offset: u32,
+    ctx: &mut RenderContext,
+) {
+    let key = GroupKey {
+        family,
+        inputs: [first.id(), second.id()],
+        depth: (family == Family::Dof).then(|| depth.map(TextureView::id)).flatten(),
+        buffer,
+        output: None,
+    };
+    compute_cache.clear();
+    let group = group_cache.get_or_create(key, || {
+        let layout = cache.get_bind_group_layout(pipelines.layouts.get(family, multisampled_depth));
+        match family {
+            Family::Frame => ctx.render_device().create_bind_group(
+                "dao_frame_group",
+                &layout,
+                &BindGroupEntries::sequential((first, second, &pipelines.point, &pipelines.linear, binding.clone())),
+            ),
+            Family::Dof => ctx.render_device().create_bind_group(
+                "dao_dof_group",
+                &layout,
+                &BindGroupEntries::sequential((
+                    first,
+                    second,
+                    depth.expect("dof depth was checked"),
+                    &pipelines.point,
+                    binding.clone(),
+                )),
+            ),
+        }
+    });
+    draw_fullscreen(
+        ctx.command_encoder(),
+        "dao_frame_pass",
+        destination,
+        load,
+        pipeline,
+        group,
+        &[offset],
+    );
 }
 
 type GameView<'w, 's> = ViewQuery<
@@ -272,31 +319,27 @@ fn draw_effects(
         .steps
         .iter()
         .any(|step| matches!(step, PlannedStep::Draw(draw) if SEMANTICS[draw.semantic].family == Family::Dof));
-    let depth_msaa = if needs_depth {
-        let depth_id = depth.texture().id();
-        if dispatch.depth.as_ref().is_none_or(|(id, _)| *id != depth_id) {
-            dispatch.depth = Some((depth_id, depth_view(depth)));
-        }
-        depth.texture().sample_count() > 1
-    } else {
-        dispatch.depth = None;
-        false
-    };
     let DispatchCache {
-        depth,
+        depth: depth_cache,
         groups,
         compute_groups,
         shoulder,
         written,
         ..
     } = &mut *dispatch;
+    let depth_msaa = if needs_depth {
+        depth.texture().sample_count() > 1
+    } else {
+        depth_cache.clear();
+        false
+    };
     let depth = if needs_depth {
-        depth.as_ref().and_then(|(_, view)| view.as_ref())
+        depth_cache.get_or_create(depth, "dao_dof_depth")
     } else {
         None
     };
     groups.resize_with(plan.steps.len(), CachedBindGroup::default);
-    compute_groups.resize_with(plan.steps.len(), || None);
+    compute_groups.resize_with(plan.steps.len(), CachedBindGroup::default);
     let buffer = pipelines.values.buffer().expect("uniform binding has a buffer").id();
     let image = |handle: Option<&Handle<Image>>| handle.and_then(|h| images.get(h)).map(|g| &g.texture_view);
     let view_of = |texture: &Texture| -> Option<&TextureView> {
@@ -312,7 +355,7 @@ fn draw_effects(
     run_planned_steps(&plan.steps, written, |at, step, graded| match step {
         PlannedStep::Copy { source, destination } => {
             groups[at].clear();
-            compute_groups[at] = None;
+            compute_groups[at].clear();
             elided_copy = None;
             let (Surface::BackBuffer, Surface::Target(name)) = (source, destination) else {
                 return false;
@@ -376,56 +419,23 @@ fn draw_effects(
                     return false;
                 };
                 let post = frame.post_process_write();
-                let first = opt_first.unwrap_or(post.source);
-                let second = opt_second.unwrap_or(post.source);
-                let key = GroupKey {
-                    family: semantic.family,
-                    inputs: [first.id(), second.id()],
-                    depth: if semantic.family == Family::Dof {
-                        depth.map(TextureView::id)
-                    } else {
-                        None
-                    },
+                draw_raster_step(
+                    &mut groups[at],
+                    &mut compute_groups[at],
+                    pipelines,
+                    cache,
+                    &binding,
+                    semantic.family,
+                    multisampled_depth,
+                    opt_first.unwrap_or(post.source),
+                    opt_second.unwrap_or(post.source),
+                    depth,
                     buffer,
-                    output: None,
-                };
-                compute_groups[at] = None;
-                let group = groups[at].get_or_create(key, || {
-                    let layout =
-                        cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));
-                    match semantic.family {
-                        Family::Frame => ctx.render_device().create_bind_group(
-                            "dao_frame_group",
-                            &layout,
-                            &BindGroupEntries::sequential((
-                                first,
-                                second,
-                                &pipelines.point,
-                                &pipelines.linear,
-                                binding.clone(),
-                            )),
-                        ),
-                        Family::Dof => ctx.render_device().create_bind_group(
-                            "dao_dof_group",
-                            &layout,
-                            &BindGroupEntries::sequential((
-                                first,
-                                second,
-                                depth.expect("dof depth was checked"),
-                                &pipelines.point,
-                                binding.clone(),
-                            )),
-                        ),
-                    }
-                });
-                draw_fullscreen(
-                    ctx.command_encoder(),
-                    "dao_frame_pass",
                     post.destination,
                     AttachmentLoad::Clear,
                     pipeline,
-                    group,
-                    &[pipelines.offsets[at]],
+                    pipelines.offsets[at],
+                    ctx,
                 );
                 return true;
             }
@@ -442,17 +452,6 @@ fn draw_effects(
             let format = output.map_or(format, |output| output.format);
             let multisampled_depth = semantic.family == Family::Dof && depth_msaa;
             let pipeline_key = (draw.semantic, format, multisampled_depth);
-            let key = GroupKey {
-                family: semantic.family,
-                inputs: [first.id(), second.id()],
-                depth: if semantic.family == Family::Dof {
-                    depth.map(TextureView::id)
-                } else {
-                    None
-                },
-                buffer,
-                output: None,
-            };
             if let Some(output) = output
                 && let Some(compute) = pipelines.compute.get(&output.format)
                 && first.id() != output.view.id()
@@ -464,14 +463,18 @@ fn draw_effects(
                     .and_then(|id| cache.get_compute_pipeline(*id))
             {
                 let key = GroupKey {
+                    family: semantic.family,
+                    inputs: [first.id(), second.id()],
+                    depth: (semantic.family == Family::Dof)
+                        .then(|| depth.map(TextureView::id))
+                        .flatten(),
+                    buffer,
                     output: Some(output.view.id()),
-                    ..key
                 };
                 groups[at].clear();
-                let cached = &mut compute_groups[at];
-                if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
+                let group = compute_groups[at].get_or_create(key, || {
                     let layout = cache.get_bind_group_layout(compute.layouts.get(semantic.family, multisampled_depth));
-                    let group = match semantic.family {
+                    match semantic.family {
                         Family::Frame => ctx.render_device().create_bind_group(
                             "dao_frame_compute_group",
                             &layout,
@@ -497,10 +500,8 @@ fn draw_effects(
                                 depth.expect("compute depth was checked"),
                             )),
                         ),
-                    };
-                    *cached = Some((key, group));
-                }
-                let group = &cached.as_ref().expect("compute group was prepared").1;
+                    }
+                });
                 let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
                     label: Some("dao_frame_compute_pass"),
                     ..default()
@@ -518,47 +519,28 @@ fn draw_effects(
             else {
                 return false;
             };
-            compute_groups[at] = None;
-            let group = groups[at].get_or_create(key, || {
-                let layout = cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));
-                match semantic.family {
-                    Family::Frame => ctx.render_device().create_bind_group(
-                        "dao_frame_group",
-                        &layout,
-                        &BindGroupEntries::sequential((
-                            first,
-                            second,
-                            &pipelines.point,
-                            &pipelines.linear,
-                            binding.clone(),
-                        )),
-                    ),
-                    Family::Dof => ctx.render_device().create_bind_group(
-                        "dao_dof_group",
-                        &layout,
-                        &BindGroupEntries::sequential((
-                            first,
-                            second,
-                            depth.expect("dof depth was checked"),
-                            &pipelines.point,
-                            binding.clone(),
-                        )),
-                    ),
-                }
-            });
             let load = if semantic.blend == Blend::None {
                 AttachmentLoad::Clear
             } else {
                 AttachmentLoad::Load
             };
-            draw_fullscreen(
-                ctx.command_encoder(),
-                "dao_frame_pass",
+            draw_raster_step(
+                &mut groups[at],
+                &mut compute_groups[at],
+                pipelines,
+                cache,
+                &binding,
+                semantic.family,
+                multisampled_depth,
+                first,
+                second,
+                depth,
+                buffer,
                 into,
                 load,
                 pipeline,
-                group,
-                &[pipelines.offsets[at]],
+                pipelines.offsets[at],
+                ctx,
             );
             true
         }

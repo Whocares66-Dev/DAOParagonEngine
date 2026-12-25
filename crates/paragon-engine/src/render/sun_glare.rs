@@ -18,9 +18,13 @@
 
 use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::frame::GameFrameEffects;
-use crate::render::pre_render::{AttachmentLoad, CachedBindGroup, draw_fullscreen, fullscreen_pipeline};
+use crate::render::frame_space::{luminance, srgb_to_linear_rgb};
+use crate::render::pre_render::{
+    AttachmentLoad, CachedBindGroup, CachedDepthView, ScratchTarget, additive_rgb_target, draw_fullscreen,
+    effective_viewport, fullscreen_pipeline, viewport_uv,
+};
 use crate::render::render_path::AreaLook;
-use crate::render::sun_shafts::sky_depth_threshold;
+use crate::render::sun_shafts::{project_sun, sky_depth_threshold, smoothstep};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -29,10 +33,8 @@ use bevy::render::render_resource::binding_types::{
     texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
 };
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, Buffer, BufferId, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, PipelineCache,
-    ShaderStages, ShaderType, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId, CachedRenderPipelineId,
+    Extent3d, PipelineCache, ShaderStages, ShaderType, TextureFormat, TextureSampleType, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -97,23 +99,18 @@ pub(crate) fn temporal_visibility_blend(prev_pose: Option<(Vec2, Vec3)>, sun_uv:
     1.0 - (-dt / VISIBILITY_SMOOTH_TAU).exp()
 }
 
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Conditions `AreaLook::sun`'s authored RGB into a warm linear HDR flare tint while gating out
 /// dim night/moonlight skies.
 fn condition_glare_color(sun_color_authored: Vec3) -> Option<Vec3> {
-    let raw = crate::render::frame_space::srgb_to_linear_rgb(sun_color_authored).max(Vec3::ZERO);
-    let luma = raw.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let raw = srgb_to_linear_rgb(sun_color_authored).max(Vec3::ZERO);
+    let luma = luminance(raw);
     if !luma.is_finite() || luma <= SUN_LUMA_MIN {
         return None;
     }
     let daylight_gate = smoothstep(SUN_LUMA_MIN, SUN_LUMA_FULL, luma);
     // Softly compress very bright HDR sun colors while keeping a rich golden Ferelden warmth.
     let compressed = raw / (1.0 + raw.max_element() * 0.40);
-    let compressed_luma = compressed.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let compressed_luma = luminance(compressed);
     let warm = compressed.lerp(Vec3::splat(compressed_luma), 0.16) * Vec3::new(1.06, 0.99, 0.88);
     Some(warm * daylight_gate)
 }
@@ -133,47 +130,28 @@ pub(crate) fn sun_glare_uniform(
         return None;
     }
     let (sun_dir_game, sun_color_authored) = sun?;
-
-    // `AreaLook::sun.0` is the light travel direction in DAO Z-up game space; negate after
-    // converting to Bevy Y-up world space to get the unit vector pointing toward the sun.
-    let to_sun = -crate::coords::to_bevy(sun_dir_game).normalize_or_zero();
-    if !to_sun.is_finite() || to_sun.length_squared() < 0.5 {
-        return None;
-    }
     let tint = condition_glare_color(sun_color_authored)?;
-
-    let forward = world_from_view.forward().as_vec3();
-    let sun_facing = forward.dot(to_sun);
-    if !sun_facing.is_finite() || sun_facing <= SUN_FACING_MIN {
-        return None;
-    }
-    let facing_fade = smoothstep(SUN_FACING_MIN, SUN_FACING_FULL, sun_facing);
-
-    let view_from_world = world_from_view.to_matrix().inverse();
-    let clip_from_world = clip_from_world.unwrap_or_else(|| clip_from_view * view_from_world);
-    let clip = clip_from_world * to_sun.extend(0.0);
-    if !clip.is_finite() || clip.w <= 1e-4 {
-        return None;
-    }
-    let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
-    // Bevy NDC is Y-up; texture UV is Y-down.
-    let sun_uv = Vec2::new(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-
-    let overshoot = ((sun_uv - Vec2::splat(0.5)).abs() - Vec2::splat(0.5)).max(Vec2::ZERO);
-    let overshoot_len = overshoot.length();
-    let offscreen_fade = 1.0 - smoothstep(OFFSCREEN_FADE_START, OFFSCREEN_FADE_END, overshoot_len);
-    let visibility = facing_fade * offscreen_fade;
-    if visibility <= 1e-4 {
-        return None;
-    }
+    let projected = project_sun(
+        world_from_view,
+        clip_from_view,
+        clip_from_world,
+        sun_dir_game,
+        (SUN_FACING_MIN, SUN_FACING_FULL),
+        (OFFSCREEN_FADE_START, OFFSCREEN_FADE_END),
+    )?;
     // Solar bloom fades slightly faster than rings/bokeh as the solar disc exits the viewport edge.
-    let offscreen_core_fade = 1.0 - smoothstep(0.0, 0.16, overshoot_len);
+    let offscreen_core_fade = 1.0 - smoothstep(0.0, 0.16, projected.overshoot_len);
     let aspect = (viewport.z.max(1) as f32) / (viewport.w.max(1) as f32);
-    let scaled_color = tint * (GLARE_INTENSITY * visibility);
+    let scaled_color = tint * (GLARE_INTENSITY * projected.visibility);
 
     Some(SunGlareUniform {
-        viewport: crate::render::pre_render::viewport_uv(viewport, size),
-        sun_screen: Vec4::new(sun_uv.x, sun_uv.y, aspect, sky_depth_threshold(clip_from_view)),
+        viewport: viewport_uv(viewport, size),
+        sun_screen: Vec4::new(
+            projected.sun_uv.x,
+            projected.sun_uv.y,
+            aspect,
+            sky_depth_threshold(clip_from_view),
+        ),
         color_core: scaled_color.extend(offscreen_core_fade),
         params: Vec4::new(GLARE_RING_GAIN, OCCLUSION_DISC_RADIUS, 1.0, 0.0),
     })
@@ -245,16 +223,11 @@ impl SunGlarePipelines {
     }
 }
 
-struct VisibilityTarget {
-    _texture: Texture,
-    view: TextureView,
-}
-
 #[derive(Resource, Default)]
 pub(crate) struct SunGlareScratch {
     /// Ping-pong `1×1` `R16Float` visibility targets (`vis_index` is written this frame, `1 - vis_index`
     /// holds the previous frame's smoothed visibility).
-    vis_tex: Option<[VisibilityTarget; 2]>,
+    vis_tex: Option<[ScratchTarget; 2]>,
     vis_index: usize,
     prev_pose: Option<(Vec2, Vec3)>,
     uniform: UniformBuffer<SunGlareUniform>,
@@ -308,18 +281,6 @@ fn prepare_sun_glare_pipelines(
     if !enhancements.as_ref().is_some_and(|e| e.lens_flare) {
         return;
     }
-    let additive_rgb = BlendState {
-        color: BlendComponent {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::One,
-            operation: BlendOperation::Add,
-        },
-        alpha: BlendComponent {
-            src_factor: BlendFactor::Zero,
-            dst_factor: BlendFactor::One,
-            operation: BlendOperation::Add,
-        },
-    };
     for (target, msaa) in &views {
         let format = target.main_texture_format();
         let multisampled = msaa.samples() > 1;
@@ -345,42 +306,11 @@ fn prepare_sun_glare_pipelines(
             &pipelines.shader,
             "sun_glare_composite",
             shader_defs,
-            ColorTargetState {
-                format,
-                blend: Some(additive_rgb),
-                write_mask: ColorWrites::COLOR,
-            },
+            additive_rgb_target(format),
         ));
         pipelines
             .variants
             .insert(key, SunGlarePipelineIds { visibility, composite });
-    }
-}
-
-fn create_visibility_target(device: &RenderDevice, slot: usize) -> VisibilityTarget {
-    let label = if slot == 0 {
-        "dao_sun_glare_vis_0"
-    } else {
-        "dao_sun_glare_vis_1"
-    };
-    let texture = device.create_texture(&TextureDescriptor {
-        label: Some(label),
-        size: Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: VISIBILITY_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&TextureViewDescriptor::default());
-    VisibilityTarget {
-        _texture: texture,
-        view,
     }
 }
 
@@ -415,9 +345,7 @@ fn prepare_sun_glare_resources(
         return;
     };
     let size = target.main_texture().size();
-    let effective_viewport = resolution_override.map_or(view.viewport, |r| {
-        UVec4::new(view.viewport.x, view.viewport.y, r.0.x, r.0.y)
-    });
+    let effective_viewport = effective_viewport(view.viewport, resolution_override);
     let Some(mut uniform) = sun_glare_uniform(
         view.world_from_view,
         view.clip_from_view,
@@ -441,9 +369,14 @@ fn prepare_sun_glare_resources(
         return;
     }
     if scratch.vis_tex.is_none() {
+        let one_by_one = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
         scratch.vis_tex = Some([
-            create_visibility_target(&device, 0),
-            create_visibility_target(&device, 1),
+            ScratchTarget::new(&device, one_by_one, VISIBILITY_FORMAT, "dao_sun_glare_vis_0"),
+            ScratchTarget::new(&device, one_by_one, VISIBILITY_FORMAT, "dao_sun_glare_vis_1"),
         ]);
         scratch.vis_index = 0;
         scratch.prev_pose = None;
@@ -464,14 +397,14 @@ type SunGlareView<'w, 's> =
 
 #[derive(Default)]
 pub(crate) struct SunGlareBindGroups {
-    depth_cache: Option<(TextureId, TextureView)>,
+    depth_cache: CachedDepthView,
     visibility: [CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>; 2],
     composite: [CachedBindGroup<(BufferId, TextureViewId)>; 2],
 }
 
 impl SunGlareBindGroups {
     fn clear(&mut self) {
-        self.depth_cache = None;
+        self.depth_cache.clear();
         for bg in &mut self.visibility {
             bg.clear();
         }
@@ -494,11 +427,7 @@ pub(crate) fn sun_glare_pass(
         return;
     }
     let (target, depth) = view.into_inner();
-    let depth_tex = depth.texture();
-    if !depth_tex.usage().contains(TextureUsages::TEXTURE_BINDING) {
-        return;
-    }
-    let multisampled = depth_tex.sample_count() > 1;
+    let multisampled = depth.texture().sample_count() > 1;
     let Some(ids) = pipelines.variants.get(&(target.main_texture_format(), multisampled)) else {
         return;
     };
@@ -520,17 +449,8 @@ pub(crate) fn sun_glare_pass(
     let prev_vis = &vis_pair[1 - curr_idx];
 
     let bgs = &mut *bind_groups;
-    let id = depth_tex.id();
-    let depth_view = match &mut bgs.depth_cache {
-        Some((cached_id, view)) if *cached_id == id => &*view,
-        slot => {
-            let created = depth_tex.create_view(&TextureViewDescriptor {
-                label: Some("dao_sun_glare_depth"),
-                aspect: TextureAspect::DepthOnly,
-                ..default()
-            });
-            &slot.insert((id, created)).1
-        }
+    let Some(depth_view) = bgs.depth_cache.get_or_create(depth, "dao_sun_glare_depth") else {
+        return;
     };
 
     let vis_layout = pipelines.vis_layout(multisampled);
@@ -580,6 +500,7 @@ pub(crate) fn sun_glare_pass(
 mod tests {
     use super::*;
     use bevy::camera::CameraProjection;
+    use bevy::render::render_resource::TextureUsages;
 
     fn test_proj(near: f32) -> (PerspectiveProjection, Mat4) {
         let proj = PerspectiveProjection {

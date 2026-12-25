@@ -418,6 +418,25 @@ fn extract_super_resolution(
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn apply_super_resolution_view_state(
+    camera_3d: &mut Camera3d,
+    temporal_jitter: &mut TemporalJitter,
+    mip_bias: &mut MipBias,
+    render_size: UVec2,
+    display_size: UVec2,
+    frame_index: u32,
+) {
+    let mut depth_usages = TextureUsages::from(camera_3d.depth_texture_usages);
+    depth_usages |= TextureUsages::TEXTURE_BINDING;
+    camera_3d.depth_texture_usages = depth_usages.into();
+
+    let phase_count = fsr3_jitter_phase_count(render_size.x, display_size.x);
+    let (jx, jy) = fsr3_jitter_offset(frame_index as i32, phase_count);
+    temporal_jitter.offset = Vec2::new(jx, jy);
+    mip_bias.0 = fsr3_mip_bias(render_size.x, display_size.x);
+}
+
 #[cfg(target_os = "macos")]
 #[allow(clippy::type_complexity)]
 fn prepare_super_resolution(
@@ -459,14 +478,14 @@ fn prepare_super_resolution(
         // disables Apple Silicon lossless framebuffer compression across the entire 3D pipeline.
         // MetalFX writes into a private `output_tex` in `MetalFxState` and blits into `ViewTarget`.
         main_usages.0 |= TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-        let mut depth_usages = TextureUsages::from(camera_3d.depth_texture_usages);
-        depth_usages |= TextureUsages::TEXTURE_BINDING;
-        camera_3d.depth_texture_usages = depth_usages.into();
-
-        let phase_count = fsr3_jitter_phase_count(render_size.x, display_size.x);
-        let (jx, jy) = fsr3_jitter_offset(frame_count.0 as i32, phase_count);
-        temporal_jitter.offset = Vec2::new(jx, jy);
-        mip_bias.0 = fsr3_mip_bias(render_size.x, display_size.x);
+        apply_super_resolution_view_state(
+            &mut camera_3d,
+            &mut temporal_jitter,
+            &mut mip_bias,
+            render_size,
+            display_size,
+            frame_count.0,
+        );
 
         if has_ctx {
             commands.entity(entity).insert(MainPassResolutionOverride(render_size));
@@ -519,14 +538,14 @@ fn prepare_super_resolution(
         let render_size = UVec2::new(rw.min(display_size.x), rh.min(display_size.y));
 
         main_usages.0 |= TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING;
-        let mut depth_usages = TextureUsages::from(camera_3d.depth_texture_usages);
-        depth_usages |= TextureUsages::TEXTURE_BINDING;
-        camera_3d.depth_texture_usages = depth_usages.into();
-
-        let phase_count = fsr3_jitter_phase_count(render_size.x, display_size.x);
-        let (jx, jy) = fsr3_jitter_offset(frame_count.0 as i32, phase_count);
-        temporal_jitter.offset = Vec2::new(jx, jy);
-        mip_bias.0 = fsr3_mip_bias(render_size.x, display_size.x);
+        apply_super_resolution_view_state(
+            &mut camera_3d,
+            &mut temporal_jitter,
+            &mut mip_bias,
+            render_size,
+            display_size,
+            frame_count.0,
+        );
 
         let needs_rebuild = match existing_ctx.as_deref() {
             Some(ctx) => {

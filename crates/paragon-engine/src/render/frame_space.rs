@@ -12,6 +12,11 @@ use bevy::prelude::{Vec3, Vec4};
 /// Pure power-law exponent used for DAO's working linear HDR space.
 pub(crate) const WORKING_GAMMA: f32 = 2.2;
 
+/// Rec.709 relative luminance for linear RGB values.
+pub(crate) fn luminance(rgb: Vec3) -> f32 {
+    rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
 const MAX_FINITE_CHANNEL: f32 = 1.0e6;
 
 /// Sanitizes an authored channel, replacing non-finite values with `0.0` and clamping huge

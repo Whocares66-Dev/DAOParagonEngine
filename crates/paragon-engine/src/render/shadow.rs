@@ -916,7 +916,7 @@ pub(crate) fn select_practical_shadow_lights(
             if light.reach < 2.5 {
                 return None;
             }
-            let luma = crate::render::practical_lights::luminance(light.color.max(Vec3::ZERO));
+            let luma = crate::render::frame_space::luminance(light.color.max(Vec3::ZERO));
             if luma < 0.14 {
                 return None;
             }
