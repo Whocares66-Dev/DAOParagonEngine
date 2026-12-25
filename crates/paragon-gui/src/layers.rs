@@ -71,6 +71,9 @@ struct Inner {
     in_flight: Vec<u64>,
     /// By player: frames handed on that have since been submitted or dropped, for its staging belts.
     done: HashMap<u64, usize>,
+    /// Monotonic counter bumped whenever any `Layer::Kept` texture is redrawn, so the render world can
+    /// reuse a cached composite of `picture` when no kept layer changed (even across dropped frames).
+    kept_generation: u64,
 }
 
 struct Extracted {
@@ -78,6 +81,7 @@ struct Extracted {
     origin: u32,
     blank: bool,
     hide_movies: bool,
+    kept_generation: u64,
     buffers: Vec<(usize, Layer)>,
 }
 
@@ -98,6 +102,13 @@ pub struct Kept {
     group: wgpu::BindGroup,
 }
 
+impl Kept {
+    /// The movie's off-screen texture laid over the shared frame picture.
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+}
+
 /// What the render world draws after a frame: the picture, whether it starts black (else as the frame), and the movies'
 /// command buffers in order, each with its movie's place (for what the engine draws between two movies).
 pub struct Over {
@@ -106,6 +117,8 @@ pub struct Over {
     pub origin: u32,
     pub blank: bool,
     pub hide_movies: bool,
+    /// Monotonic counter incremented whenever any kept layer's off-screen texture was redrawn.
+    pub kept_generation: u64,
     pub buffers: Vec<(usize, Layer)>,
     pub blend: Option<Arc<Blend>>,
 }
@@ -212,10 +225,13 @@ impl Layers {
         // `submit_for_target` hands one buffer.
         debug_assert!(buffers.next().is_none());
         let layer = match kept {
-            Some(picture) => Layer::Kept {
-                buffer: Some(buffer),
-                picture: picture.clone(),
-            },
+            Some(picture) => {
+                inner.kept_generation = inner.kept_generation.wrapping_add(1);
+                Layer::Kept {
+                    buffer: Some(buffer),
+                    picture: picture.clone(),
+                }
+            }
             None => Layer::Replay(buffer),
         };
         if let Some((old, old_layer)) = inner.recorded[place].replace((player, layer))
@@ -269,11 +285,13 @@ impl Layers {
             inner.hide_movies && inner.on,
         );
         let origin = inner.origin;
+        let kept_generation = inner.kept_generation;
         inner.extracted = Some(Extracted {
             picture,
             origin,
             blank,
             hide_movies,
+            kept_generation,
             buffers,
         });
     }
@@ -286,6 +304,7 @@ impl Layers {
             origin,
             blank,
             hide_movies,
+            kept_generation,
             buffers,
         } = inner.extracted.take()?;
         let picture = picture?;
@@ -298,6 +317,7 @@ impl Layers {
             origin,
             blank,
             hide_movies,
+            kept_generation,
             buffers,
             blend,
         })
@@ -448,11 +468,34 @@ impl Blend {
         target_view: &wgpu::TextureView,
         layers: impl IntoIterator<Item = &'a Kept>,
     ) {
+        self.lay_many_with_load(encoder, picture_size, target_view, wgpu::LoadOp::Load, layers);
+    }
+
+    /// Clears `target_view` to `clear` and lays multiple kept pictures over it in a single `RenderPass`.
+    pub fn lay_many_cleared<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        picture_size: wgpu::Extent3d,
+        target_view: &wgpu::TextureView,
+        clear: wgpu::Color,
+        layers: impl IntoIterator<Item = &'a Kept>,
+    ) {
+        self.lay_many_with_load(encoder, picture_size, target_view, wgpu::LoadOp::Clear(clear), layers);
+    }
+
+    fn lay_many_with_load<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        picture_size: wgpu::Extent3d,
+        target_view: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        layers: impl IntoIterator<Item = &'a Kept>,
+    ) {
         let mut iter = layers
             .into_iter()
             .filter(|layer| layer.texture.size() == picture_size)
             .peekable();
-        if iter.peek().is_none() {
+        if iter.peek().is_none() && matches!(load, wgpu::LoadOp::Load) {
             return;
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -462,7 +505,7 @@ impl Blend {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
+                    load,
                     store: wgpu::StoreOp::Store,
                 },
             })],

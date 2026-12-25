@@ -279,6 +279,14 @@ fn use_hdr_overlay(encoding: FrameEncoding, blank: bool, has_scene_blend: bool) 
 /// After tonemapping and Bevy UI, draw the movies in gamma space over the game's frame. Ruffle's replay and kept
 /// layers both target the same Rgba8Unorm picture, preserving the game's blends with the scene. Bevy still owns the
 /// final blit to the window, and the display gamma pass can still run after the movies.
+#[derive(Default)]
+pub(crate) struct CachedOverlayComposite {
+    picture: Option<wgpu::Texture>,
+    kept_generation: u64,
+    layers: Vec<wgpu::Texture>,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
     shared: Res<Shared>,
@@ -288,6 +296,7 @@ pub(crate) fn interface_over_frame(
     mut decode: Local<Option<SrgbBlit>>,
     mut overlay: Local<Option<SrgbBlit>>,
     mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
+    mut cached_overlay: Local<CachedOverlayComposite>,
 ) {
     let target = view.into_inner();
     let Some(mut over) = shared.0.layers.take() else { return };
@@ -333,7 +342,76 @@ pub(crate) fn interface_over_frame(
     // DisplayGamma applies the output reference white once, after this blend.
     let has_scene_blend = !over.hide_movies && over.buffers.iter().any(|(_, layer)| matches!(layer, Layer::Replay(_)));
     let use_overlay = use_hdr_overlay(encoding, over.blank, has_scene_blend);
-    if over.blank || use_overlay {
+    if use_overlay {
+        if over.hide_movies {
+            cached_overlay.picture = None;
+            return;
+        }
+        let kept_run: Vec<_> = over
+            .buffers
+            .into_iter()
+            .filter_map(|(_, layer)| match layer {
+                Layer::Kept { picture, .. } => Some(picture),
+                Layer::Replay(_) => None,
+            })
+            .collect();
+        if kept_run.is_empty() {
+            cached_overlay.picture = None;
+            return;
+        }
+        let can_reuse = cached_overlay.picture.as_ref() == Some(&over.picture)
+            && cached_overlay.kept_generation == over.kept_generation
+            && cached_overlay.layers.len() == kept_run.len()
+            && cached_overlay
+                .layers
+                .iter()
+                .zip(&kept_run)
+                .all(|(a, b)| a == b.texture());
+        if !can_reuse {
+            if let Some(blend) = &over.blend {
+                blend.lay_many_cleared(
+                    ctx.command_encoder(),
+                    picture_size,
+                    cached_picture_view,
+                    wgpu::Color::TRANSPARENT,
+                    &kept_run,
+                );
+            } else {
+                ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("paragon interface: clear movie backdrop"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: cached_picture_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            cached_overlay.picture = Some(over.picture.clone());
+            cached_overlay.kept_generation = over.kept_generation;
+            cached_overlay.layers.clear();
+            cached_overlay
+                .layers
+                .extend(kept_run.iter().map(|layer| layer.texture().clone()));
+        }
+        let post = target.post_process_write();
+        overlay
+            .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
+            .draw_overlay(
+                &mut ctx,
+                cached_picture_view,
+                post.source,
+                post.destination,
+                over.origin,
+            );
+        return;
+    }
+    cached_overlay.picture = None;
+    if over.blank {
         ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("paragon interface: clear movie backdrop"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -341,11 +419,7 @@ pub(crate) fn interface_over_frame(
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(if use_overlay {
-                        wgpu::Color::TRANSPARENT
-                    } else {
-                        wgpu::Color::BLACK
-                    }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -415,28 +489,15 @@ pub(crate) fn interface_over_frame(
                 .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
         }
         FrameEncoding::LinearHdr => {
-            if use_overlay {
-                let post = target.post_process_write();
-                overlay
-                    .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), BlitMode::Overlay))
-                    .draw_overlay(
-                        &mut ctx,
-                        cached_picture_view,
-                        post.source,
-                        post.destination,
-                        over.origin,
-                    );
-            } else {
-                decode
-                    .get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
-                    .draw(
-                        &mut ctx,
-                        cached_picture_view,
-                        target.main_texture_view(),
-                        over.origin,
-                        size,
-                    );
-            }
+            decode
+                .get_or_insert_with(|| SrgbBlit::decode(ctx.render_device()))
+                .draw(
+                    &mut ctx,
+                    cached_picture_view,
+                    target.main_texture_view(),
+                    over.origin,
+                    size,
+                );
         }
     }
 }
