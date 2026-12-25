@@ -6,6 +6,7 @@
 // - Cascade-texel-scaled depth bias (paired with receiver geometric normal-offset bias);
 // - Smooth cascade-to-cascade overlap cross-fade and graceful far-distance fade out.
 
+import paragon_engine::render::shaders::dao_common::interleaved_gradient_noise;
 import bevy_pbr::render::mesh_view_bindings::{
     view,
     lights,
@@ -46,11 +47,6 @@ fn sun_shadow_to_light() -> vec3<f32> {
 // (bit 2, `4u`, set by shadow.rs's `apply`). Unset, the maps are the game's own: 2x1024, the figures alone.
 fn sun_shadow_replaces_baked() -> bool {
     return lights.n_directional_lights != 0u && (lights.directional_lights[0].flags & 4u) != 0u;
-}
-
-// Jimenez (2014) Interleaved Gradient Noise for banding-free per-pixel PCF rotation.
-fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 fn screen_pixel_of(p: vec3<f32>) -> vec2<f32> {

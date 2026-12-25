@@ -698,7 +698,8 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     for (c, t) in [
         ("fragment", "sun_shadow_to_light"),
         ("fragment", "static_sun_shadow"),
-        ("fragment", "point_light_shadow_at"),
+        ("fragment", "accumulate_static_light"),
+        ("accumulate_static_light", "point_light_shadow_at"),
         ("static_sun_shadow", "sun_shadow_biased_fallback_at"),
     ] {
         assert!(st.calls(c, t), "dao_static::{c} -> {t}");
@@ -742,13 +743,15 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
         &[mat_group, ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true)],
     );
     assert!(
-        tp.calls("vertex", "wind_move")
+        tp.calls("vertex", "tree_world_pos_at")
+            && tp.calls("tree_world_pos_at", "wind_move_at")
             && tp.calls("fragment", "tree_prepass_discard")
             && tp.calls("tree_prepass_discard", "alpha_passes")
     );
     let tm = harness.link_module("dao_tree.wesl", tree_src, &point_defs);
     assert!(
-        tm.calls("vertex", "wind_move")
+        tm.calls("vertex", "tree_world_pos_at")
+            && tm.calls("tree_world_pos_at", "wind_move_at")
             && tm.calls("fragment", "sun_shadow_biased_at")
             && tm.calls("fragment", "sun_shadow_foliage_at")
             && tm.calls("fragment", "point_light_shadow_at")

@@ -8,7 +8,7 @@ import bevy_pbr::prepass::io as prepass_io;
 import bevy_pbr::prepass::bindings as prepass_bindings;
 @if(MOTION_VECTOR_PREPASS)
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_common::{alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw};
+import paragon_engine::render::shaders::dao_common::{a2c_prepass_alpha_test_discard, alpha_test_discard, prepass_motion_vector, sharpen_cutout_alpha_fw};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d};
 @if(BINDLESS)
@@ -95,11 +95,7 @@ fn static_prepass_discard(in: prepass_io::VertexOutput) {
         if ((variant == 2u || variant == 6u) && sharpen_cutout_alpha_fw(alpha, 0.3, alpha_fw) < 0.99) {
             discard;
         }
-        if (alpha_test_is_greater(material.alpha_test)) {
-            if (sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw) < 0.99) {
-                discard;
-            }
-        } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
+        if (a2c_prepass_alpha_test_discard(out_alpha, out_fw, material.alpha_test)) {
             discard;
         }
     }
@@ -123,12 +119,10 @@ fn fragment(in: prepass_io::VertexOutput) -> prepass_io::FragmentOutput {
     @if(NORMAL_PREPASS)
     out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
     @if(MOTION_VECTOR_PREPASS) {
-        let clip_position_t = view.unjittered_clip_from_world * in.world_position;
-        let clip_position = clip_position_t.xy / clip_position_t.w;
-        let previous_clip_position_t =
-            prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * in.previous_world_position;
-        let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
-        out.motion_vector = (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
+        out.motion_vector = prepass_motion_vector(
+            view.unjittered_clip_from_world * in.world_position,
+            prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * in.previous_world_position,
+        );
     }
     return out;
 }

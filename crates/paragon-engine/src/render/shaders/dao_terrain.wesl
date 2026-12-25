@@ -47,21 +47,11 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, metallic_roughness, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, apply_scene_fog, fog_authored, SceneFog, SceneLight, DynamicLights, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_sample_lightmap, srgb_to_linear_extended, authored_relief, lamp_falloff_dist, blinn_phong_light};
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback_at, sun_shadow_biased_visibility_at, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow_at};
-
-struct SceneLight {
-    pos_reach: vec4<f32>,
-    color: vec4<f32>,
-};
-
-struct DynamicLights {
-    count: vec4<u32>,
-    lights: array<SceneLight>,
-};
 
 struct DaoTerrain {
     lightmap_offset_scale: vec4<f32>, // c27, mml_vLightmapOffsetAndScale
@@ -118,11 +108,13 @@ fn terrain_lamp(p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let light = scene_lights[material.static_lamp - 1u];
     let to_light = light.pos_reach.xyz - p;
     let reach = light.pos_reach.w;
-    if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+    let dist_sq = dot(to_light, to_light);
+    if (reach <= 0.0 || dist_sq >= reach * reach) {
         return vec3<f32>(0.0);
     }
-    let cosine = saturate(dot(normal, to_light) / max(length(to_light), 0.001));
-    return light.color.rgb * cosine * lamp_falloff(to_light, reach);
+    let d = max(sqrt(dist_sq), 0.001);
+    let cosine = saturate(dot(normal, to_light) / d);
+    return light.color.rgb * cosine * lamp_falloff_dist(d, reach);
 }
 
 @vertex
@@ -451,7 +443,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         if (brightness <= 0.0) {
             continue;
         }
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
+        let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         dynamic_diffuse += brightness * fall * light.color.rgb;
     }
     var lit_authored: vec3<f32>;
@@ -602,7 +594,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (dot(n, l) < 0.0) {
             continue;
         }
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
+        let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
         let dl = blinn_phong_light(n, to_eye_unit, l, light.color.rgb, power);
         dynamic_diffuse += fall * dl.diffuse;
         dynamic_specular += fall * dl.specular;

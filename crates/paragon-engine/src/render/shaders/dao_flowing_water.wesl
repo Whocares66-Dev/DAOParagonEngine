@@ -17,9 +17,9 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, bevy_axes, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
+import paragon_engine::render::shaders::dao_ssr::{water_fresnel, water_ssr_reflection, water_refraction_and_shore, water_composite_surface};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -107,8 +107,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
     let n_dot_v = dot(v, n);
-    let fresnel_raw = pow(1.0 - saturate(n_dot_v), material.psh[1].x);
-    let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
+    let fresnel = water_fresnel(n_dot_v, material.psh[1].x);
 
     let reflected = normalize(2.0 * n_dot_v * n - v);
     let cube_authored = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
@@ -148,11 +147,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_texture,
         ssr_scene_sampler,
     );
-    let surface_alpha = saturate(alpha);
-    let surface_rgb = frame_colour(colour);
-    if (refr.has_scene > 0.5) {
-        return vec4<f32>(mix(refr.colour, surface_rgb, surface_alpha), refr.shore_fade);
-    }
     // The game's 8-bit target clamped the colour and alpha; a float target must.
-    return vec4<f32>(surface_rgb, surface_alpha * refr.shore_fade);
+    return water_composite_surface(frame_colour(colour), saturate(alpha), refr);
 }

@@ -16,7 +16,7 @@
 //                        upsample > 1080p + fog-preserving emissive-safe AO/contact/bounce composite
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{interleaved_gradient_noise, linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct GtaoUniform {
     // x: lens_x = 2 / clip_from_view[0].x
@@ -381,9 +381,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let rise = 0.004 + 0.001 * here.z;
     let pixel = in.position.xy;
-    let ig = vec2<f32>(0.06711056, 0.00583715);
-    let turn = fract(52.9829189 * fract(dot(pixel, ig)));
-    let shift = fract(52.9829189 * fract(dot(pixel + vec2<f32>(47.0), ig)));
+    let turn = interleaved_gradient_noise(pixel);
+    let shift = interleaved_gradient_noise(pixel + vec2<f32>(47.0));
 
     let max_mip = max(i32(textureNumLevels(linear_depth_tex)) - 1, 0);
     let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
@@ -439,7 +438,7 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var ao = max(pow(normalized, u.params.x), GTAO_LEAST);
     ao = mix(ao, 1.0, saturate(here.z / GTAO_FAR));
 
-    let contact_jitter = fract(52.9829189 * fract(dot(pixel + vec2<f32>(113.0, 29.0), ig)));
+    let contact_jitter = interleaved_gradient_noise(pixel + vec2<f32>(113.0, 29.0));
     let contact_vis = contact_shadow(here, normal, contact_jitter, ao_size);
     let vis = max(ao * contact_vis, CONTACT_VIS_FLOOR);
 
@@ -520,6 +519,17 @@ fn sample_ao_upsampled(full_px: vec2<i32>, center_depth: f32, ao_size: vec2<i32>
     return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
 }
 
+// Applies emissive-protected AO/contact darkening and reflectance-scaled indirect bounce to `rgb`.
+fn apply_ao_and_bounce(rgb: vec3<f32>, blurred: vec4<f32>, bounce_gain: f32) -> vec3<f32> {
+    let base = max(rgb, vec3<f32>(0.0));
+    let luma = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let protect = 1.0 / (1.0 + luma * 2.0);
+    let factor = mix(1.0, blurred.a, protect);
+    let albedo_proxy = base / (base + vec3<f32>(0.25));
+    let bounce = blurred.rgb * albedo_proxy * (bounce_gain * protect);
+    return rgb * factor + bounce;
+}
+
 // Pass 4: Full-res depth-aware upsample + fog-preserving, emissive-safe AO/contact/bounce composite.
 @fragment
 fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -547,29 +557,18 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     // Protect bright emissive/HDR pixels (magic flames, spells, sky glow) from AO/contact darkening,
     // and use a tone-compressed reflectance proxy so pure black voids never lift and highlights never blow out.
-    let base_rgb = max(color.rgb, vec3<f32>(0.0));
     if (kept < 0.9999) {
         // Invert DAO's sRGB fog mix (`dao_common.wesl::mix_hdr_fog`) so AO, contact shadows, and
         // indirect bounce act only on the un-fogged surface radiance while the foreground fog veil
         // stays untouched (exact identity when `factor == 1.0` and `bounce == 0.0`).
-        let c_srgb = linear_to_srgb_extended(base_rgb);
+        let c_srgb = linear_to_srgb_extended(max(color.rgb, vec3<f32>(0.0)));
         let veil_srgb = (1.0 - kept) * u.fog_colour.rgb;
         let actual_veil = min(c_srgb, veil_srgb);
         let surf_srgb = (c_srgb - actual_veil) / kept;
         let surf_lin = srgb_to_linear_extended(surf_srgb);
-        let luma = dot(surf_lin, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let protect = 1.0 / (1.0 + luma * 2.0);
-        let factor = mix(1.0, blurred.a, protect);
-        let albedo_proxy = surf_lin / (surf_lin + vec3<f32>(0.25));
-        let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect * kept);
-        let lit_surf_srgb = linear_to_srgb_extended(surf_lin * factor + bounce);
+        let lit_surf_srgb = linear_to_srgb_extended(apply_ao_and_bounce(surf_lin, blurred, u.lighting.z * kept));
         return vec4<f32>(srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
     }
 
-    let luma = dot(base_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let protect = 1.0 / (1.0 + luma * 2.0);
-    let factor = mix(1.0, blurred.a, protect);
-    let albedo_proxy = base_rgb / (base_rgb + vec3<f32>(0.25));
-    let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect);
-    return vec4<f32>(color.rgb * factor + bounce, color.a);
+    return vec4<f32>(apply_ao_and_bounce(color.rgb, blurred, u.lighting.z), color.a);
 }

@@ -34,7 +34,7 @@
 // The hardware depth buffer supplies cutscene DoF depth instead of vanilla's oC1; `speedtreert.dll`
 // populates g_amBBNormals/Tangents/Binormals with the same flat camera-facing basis built here per quad.
 
-import paragon_engine::render::shaders::dao_common::{game_axes, fog_authored, SceneFog, alpha_test_discard, frame_colour, srgb_to_linear_extended, lamp_falloff, dao_foliage_translucency, sharpen_cutout_alpha};
+import paragon_engine::render::shaders::dao_common::{bevy_axes, game_axes, fog_authored, SceneFog, SceneLight, DynamicLights, alpha_test_discard, frame_colour, prepass_motion_vector, srgb_to_linear_extended, lamp_falloff_dist, dao_foliage_translucency, sharpen_cutout_alpha};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_previous_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -51,16 +51,6 @@ import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_at, sun_s
 @group(0) @binding(0) var<uniform> view: View;
 @if(PREPASS_PIPELINE)
 @group(0) @binding(1) var<uniform> globals: Globals;
-
-struct SceneLight {
-    pos_reach: vec4<f32>,
-    color: vec4<f32>,
-};
-
-struct DynamicLights {
-    count: vec4<u32>,
-    lights: array<SceneLight>,
-};
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
@@ -225,23 +215,10 @@ fn wind_move_at(frame: WindFrame, p: vec3<f32>, vertex_wind: vec4<f32>, wind_inf
     return p_cur.xyz;
 }
 
-fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, wind_info: vec2<u32>) -> vec3<f32> {
-    return wind_move_at(wind_frame(), p, vertex_wind, wind_info);
-}
-
-// Bevy's axes (Y up) in the game's (Z up) and back, for the wind matrices are the game's.
-fn from_game(v: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(v.x, v.z, -v.y);
-}
-
 // A leaf angle (rock, rustle) in radians at the sample.
 fn leaf_angles_at(frame: WindFrame, wind_layer: u32, index: u32) -> vec2<f32> {
     let texel = wind_texel(frame, wind_layer, 24 + i32(index / 2u));
     return select(texel.xy, texel.zw, (index & 1u) == 1u);
-}
-
-fn leaf_angles(wind_layer: u32, index: u32) -> vec2<f32> {
-    return leaf_angles_at(wind_frame(), wind_layer, index);
 }
 
 // The eye's azimuth and pitch as spt_leafcards.vsh takes them (g_vCameraAngles): the card's right is (-sin a, cos a, 0)
@@ -275,10 +252,6 @@ fn card_corner_at(frame: WindFrame, corner: vec2<f32>, leaf: vec4<f32>, wind_lay
     return vec3<f32>(dot(ra, o), dot(rb, o), dot(rc, o));
 }
 
-fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, wind_layer: u32, leaf_scalars: vec2<f32>) -> vec3<f32> {
-    return card_corner_at(wind_frame(), corner, leaf, wind_layer, leaf_scalars);
-}
-
 // The vertex's corner (cards and billboards); a leaf mesh has none.
 @if(LEAF_MESH)
 fn corner_of(in: Vertex) -> vec2<f32> {
@@ -306,7 +279,7 @@ fn leaf_mesh_world_at(frame: WindFrame, in: Vertex, world_from_local: mat4x4<f32
     let at = world_from_local * vec4<f32>(in.centre, 1.0);
     let moved = wind_move_at(frame, game_axes(at.xyz - foot) / scale, in.wind, wind_info);
     let offset = (world_from_local * vec4<f32>(v, 0.0)).xyz;
-    return vec4<f32>(foot + from_game(moved * scale) + offset, (in.centre.z + v.z) * scale);
+    return vec4<f32>(foot + bevy_axes(moved * scale) + offset, (in.centre.z + v.z) * scale);
 }
 
 @if(!LEAF_MESH)
@@ -314,8 +287,50 @@ fn leaf_mesh_world_at(frame: WindFrame, in: Vertex, world_from_local: mat4x4<f32
     return vec4<f32>(0.0);
 }
 
-fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, wind_info: vec2<u32>, leaf_scalars: vec2<f32>) -> vec4<f32> {
-    return leaf_mesh_world_at(wind_frame(), in, world_from_local, scale, wind_info, leaf_scalars);
+// Evaluates world-space position (xyz) and height above the tree/tuft foot (w) at `frame`,
+// shared between current-frame shading and `MOTION_VECTOR_PREPASS` previous-frame reconstruction.
+fn tree_world_pos_at(
+    frame: WindFrame,
+    part: u32,
+    in: Vertex,
+    world_from_local: mat4x4<f32>,
+    scale: f32,
+    wind_info: vec2<u32>,
+    leaf_scalars: vec2<f32>,
+    chunked_tuft: bool,
+) -> vec4<f32> {
+    if (part == 3u) {
+        let foot = (world_from_local * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+        let up = normalize(world_from_local[2].xyz);
+        let eye_right = view.world_from_view[0].xyz;
+        let right = normalize(eye_right - up * dot(eye_right, up));
+        let corner = corner_of(in);
+        return vec4<f32>(foot + (right * corner.x + up * corner.y) * scale, corner.y * scale);
+    } else if (part == 4u) {
+        return leaf_mesh_world_at(frame, in, world_from_local, scale, wind_info, leaf_scalars);
+    } else if (part == 2u) {
+        // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
+        // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
+        let corner = corner_of(in);
+        let centre = in.position - (corner.x * in.tangent.xyz + vec3<f32>(0.0, 0.0, corner.y));
+        let foot = world_from_local[3].xyz;
+        let at = world_from_local * vec4<f32>(centre, 1.0);
+        // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
+        let moved = wind_move_at(frame, game_axes(at.xyz - foot) / scale, in.wind, wind_info);
+        let game = moved + card_corner_at(frame, corner, in.leaf, wind_info.x, leaf_scalars);
+        return vec4<f32>(foot + bevy_axes(game * scale), (centre.z + corner.y) * scale);
+    } else {
+        let pos = (world_from_local * vec4<f32>(in.position, 1.0)).xyz;
+        // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
+        // Merged grass chunks store each tuft's chunk-local foot in `in.leaf.xyz` and height in `in.leaf.w`.
+        let foot = select(
+            world_from_local[3].xyz,
+            (world_from_local * vec4<f32>(in.leaf.xyz, 1.0)).xyz,
+            chunked_tuft,
+        );
+        let moved = foot + bevy_axes(wind_move_at(frame, game_axes(pos - foot), in.wind, wind_info));
+        return vec4<f32>(moved, select(in.position.z * scale, in.leaf.w, chunked_tuft));
+    }
 }
 
 @vertex
@@ -323,7 +338,6 @@ fn vertex(in: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let world_from_local = get_world_from_local(in.instance_index);
     let scale = length(world_from_local[0].xyz); // g_fTreeScale: an instance scales evenly
-    var world: vec4<f32>;
     out.uv = in.uv;
     out.images = vec2<u32>(0u);
     // Low 16 bits: instance alpha reference or billboard fade (`tree_levels`); high 16 bits: row in `tree_instances`.
@@ -350,6 +364,9 @@ fn vertex(in: Vertex) -> VertexOutput {
         out.color_multiplier = color_multiplier;
     }
     out.alpha = vec2<f32>(lod);
+    let placed = tree_world_pos_at(wind_frame(), part, in, world_from_local, scale, wind_info, leaf_scalars, chunked_tuft);
+    let world = vec4<f32>(placed.xyz, 1.0);
+    out.height = placed.w;
     if (part == 3u) {
         // spt_billboards0.vsh and spt_billboards1.vsh: the quad turned about the tree's Z to the
         // eye's azimuth (g_vCameraAngles.x, the same for every billboard: the eye's right, level),
@@ -363,7 +380,6 @@ fn vertex(in: Vertex) -> VertexOutput {
         let up = normalize(world_from_local[2].xyz);
         let eye_right = view.world_from_view[0].xyz;
         let right = normalize(eye_right - up * dot(eye_right, up));
-        world = vec4<f32>(foot.xyz + (right * corner_of(in).x + up * corner_of(in).y) * scale, 1.0);
         let images = max(material.billboard_size.z, 1.0);
         // The game's (x, y) is Bevy's (x, -z); the heading is that of the mesh's own x axis.
         let to_tree = foot.xyz - view.world_position;
@@ -376,67 +392,24 @@ fn vertex(in: Vertex) -> VertexOutput {
         out.alpha = vec2<f32>(billboard_fade(1.0 - f, t, lod), billboard_fade(f, t, lod));
         // Left to right and bottom to top across the quad.
         out.uv = vec2<f32>(corner_of(in).x / material.billboard_size.x + 0.5, corner_of(in).y / material.billboard_size.y);
-        out.height = corner_of(in).y * scale;
         out.world_normal = normalize(cross(right, up));
         out.world_tangent = vec4<f32>(right, 1.0);
-    } else if (part == 4u) {
-        let placed = leaf_mesh_world(in, world_from_local, scale, wind_info, leaf_scalars);
-        world = vec4<f32>(placed.xyz, 1.0);
-        out.height = placed.w;
-    } else if (part == 2u) {
-        // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
-        // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
-        let centre = in.position - (corner_of(in).x * in.tangent.xyz + vec3<f32>(0.0, 0.0, corner_of(in).y));
-        let foot = world_from_local[3].xyz;
-        let at = world_from_local * vec4<f32>(centre, 1.0);
-        // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
-        let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, wind_info);
-        let game = moved + card_corner(corner_of(in), in.leaf, wind_info.x, leaf_scalars);
-        world = vec4<f32>(foot + from_game(game * scale), 1.0);
-        out.height = (centre.z + corner_of(in).y) * scale;
-    } else {
-        world = world_from_local * vec4<f32>(in.position, 1.0);
-        // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
-        // Merged grass chunks store each tuft's chunk-local foot in `in.leaf.xyz` and height in `in.leaf.w`.
-        let foot = select(
-            world_from_local[3].xyz,
-            (world_from_local * vec4<f32>(in.leaf.xyz, 1.0)).xyz,
-            chunked_tuft,
-        );
-        world = vec4<f32>(foot + from_game(wind_move(game_axes(world.xyz - foot), in.wind, wind_info)), 1.0);
-        out.height = select(in.position.z * scale, in.leaf.w, chunked_tuft);
     }
     out.world_position = world.xyz;
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
         let prev_world_from_local = get_previous_world_from_local(in.instance_index);
         let prev_scale = length(prev_world_from_local[0].xyz);
         let prev_frame = wind_frame_at(globals.time - globals.delta_time);
-        var prev_world: vec3<f32>;
-        if (part == 3u) {
-            let prev_foot = (prev_world_from_local * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
-            let prev_up = normalize(prev_world_from_local[2].xyz);
-            let eye_right = view.world_from_view[0].xyz;
-            let prev_right = normalize(eye_right - prev_up * dot(eye_right, prev_up));
-            prev_world = prev_foot + (prev_right * corner_of(in).x + prev_up * corner_of(in).y) * prev_scale;
-        } else if (part == 4u) {
-            prev_world = leaf_mesh_world_at(prev_frame, in, prev_world_from_local, prev_scale, wind_info, leaf_scalars).xyz;
-        } else if (part == 2u) {
-            let centre = in.position - (corner_of(in).x * in.tangent.xyz + vec3<f32>(0.0, 0.0, corner_of(in).y));
-            let prev_foot = prev_world_from_local[3].xyz;
-            let prev_at = prev_world_from_local * vec4<f32>(centre, 1.0);
-            let prev_moved = wind_move_at(prev_frame, game_axes(prev_at.xyz - prev_foot) / prev_scale, in.wind, wind_info);
-            let prev_game = prev_moved + card_corner_at(prev_frame, corner_of(in), in.leaf, wind_info.x, leaf_scalars);
-            prev_world = prev_foot + from_game(prev_game * prev_scale);
-        } else {
-            let prev_pos = (prev_world_from_local * vec4<f32>(in.position, 1.0)).xyz;
-            let prev_foot = select(
-                prev_world_from_local[3].xyz,
-                (prev_world_from_local * vec4<f32>(in.leaf.xyz, 1.0)).xyz,
-                chunked_tuft,
-            );
-            prev_world = prev_foot + from_game(wind_move_at(prev_frame, game_axes(prev_pos - prev_foot), in.wind, wind_info));
-        }
-        out.previous_world_position = prev_world;
+        out.previous_world_position = tree_world_pos_at(
+            prev_frame,
+            part,
+            in,
+            prev_world_from_local,
+            prev_scale,
+            wind_info,
+            leaf_scalars,
+            chunked_tuft,
+        ).xyz;
     }
     out.clip_position = view.clip_from_world * world;
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
@@ -497,12 +470,10 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     @if(NORMAL_PREPASS)
     out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
     @if(MOTION_VECTOR_PREPASS) {
-        let clip_position_t = view.unjittered_clip_from_world * vec4<f32>(in.world_position, 1.0);
-        let clip_position = clip_position_t.xy / clip_position_t.w;
-        let previous_clip_position_t =
-            prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(in.previous_world_position, 1.0);
-        let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
-        out.motion_vector = (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
+        out.motion_vector = prepass_motion_vector(
+            view.unjittered_clip_from_world * vec4<f32>(in.world_position, 1.0),
+            prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(in.previous_world_position, 1.0),
+        );
     }
     return out;
 }
@@ -728,7 +699,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             continue;
         }
         let pt_normal = select(geometric, -geometric, two_sided && dot(geometric, to_light) < 0.0);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(in.world_position, pt_normal, light.pos_reach.xyz, in.clip_position.xy);
+        let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(in.world_position, pt_normal, light.pos_reach.xyz, in.clip_position.xy);
         dynamic_diffuse += diffuse_term * fall * light.color.rgb;
     }
     let colour_authored = fog_authored(

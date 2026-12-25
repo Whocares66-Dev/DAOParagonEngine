@@ -135,6 +135,18 @@ fn vfx_output(rgb: vec3<f32>, alpha: f32) -> vec4<f32> {
     return vec4<f32>(srgb_to_linear_extended(colour), saturate(c.a));
 }
 
+// Outputs working-linear HDR normally, or authored γ=2.2 when blending in the composite pass
+// (`VFX_AUTHORED`, used by `FadeoutGeometry` / `FadeoutGeometry2` / `Occluder` so faded meshes
+// match vanilla DX9 blending).
+fn authored_or_linear_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
+    @if(VFX_AUTHORED) {
+        return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
+    }
+    @else {
+        return vec4<f32>(colour, saturate(alpha));
+    }
+}
+
 @if(ENHANCED_RELIEF)
 fn dao_enhanced_relief() -> bool {
     return true;
@@ -195,11 +207,39 @@ fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_pa
     return colour;
 }
 
-// Cosine squared over the reach, with the same near-light distance floor as DX9.
-fn lamp_falloff(to_light: vec3<f32>, reach: f32) -> f32 {
-    let d = max(length(to_light), 0.001);
+// Shared GPU point-light record (32 bytes, matching Rust `SceneLight` / `CharacterLightData`).
+struct SceneLight {
+    pos_reach: vec4<f32>,
+    color: vec4<f32>,
+};
+
+// Dynamic point-light list shared by static meshes, terrain, trees, and VFX meshes.
+struct DynamicLights {
+    count: vec4<u32>,
+    lights: array<SceneLight>,
+};
+
+// Cosine squared over the reach from an already-clamped light distance `d = max(length(to_light), 0.001)`.
+fn lamp_falloff_dist(d: f32, reach: f32) -> f32 {
     let fall = cos(saturate(d / reach) * PI * 0.5);
     return fall * fall;
+}
+
+// Cosine squared over the reach, with the same near-light distance floor as DX9.
+fn lamp_falloff(to_light: vec3<f32>, reach: f32) -> f32 {
+    return lamp_falloff_dist(max(length(to_light), 0.001), reach);
+}
+
+// Smoothstep rim falloff from `mml_vFalloffParams.zw` (`falloff_z` = width, `falloff_w` = strength).
+fn rim_falloff(n_dot_v: f32, falloff_z: f32, falloff_w: f32) -> f32 {
+    let start = 1.0 - falloff_z;
+    let s = saturate(((1.0 - n_dot_v) - start) / max(falloff_z, 1.0e-5));
+    return s * s * (3.0 - 2.0 * s) * falloff_w;
+}
+
+// Jimenez (2014) Interleaved Gradient Noise for banding-free per-pixel dithering/rotation.
+fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 // D3DCMPFUNC 26..33 against quantized 8-bit alpha; an absent test always passes.
@@ -257,6 +297,11 @@ fn tint_divide(colour: vec3<f32>, factors: vec4<f32>) -> vec3<f32> {
 // Bevy world axes to the original game's axes.
 fn game_axes(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(v.x, -v.z, v.y);
+}
+
+// Inverse of `game_axes`: DAO (x, -z, y) back to Bevy world axes (x, y, z).
+fn bevy_axes(g: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(g.x, g.z, -g.y);
 }
 
 // Baked-lightmap & ambient-probe normal-map relief (from DAOElgaraShaders bake.hlsl).
@@ -382,6 +427,23 @@ fn alpha_test_is_greater(params: vec4<f32>) -> bool {
     }
     let function = u32(params.x);
     return function == 30u || function == 32u;
+}
+
+// Alpha-test discard decision for `A2C_PREPASS_CORE` prepasses: keeps only fully covered interior
+// pixels (`>= 0.99`) when sharpening a `GREATER`/`GREATEREQUAL` cutout, otherwise falls back to
+// exact `alpha_test_discard`.
+fn a2c_prepass_alpha_test_discard(alpha: f32, fw: f32, params: vec4<f32>) -> bool {
+    if (alpha_test_is_greater(params)) {
+        return sharpen_cutout_alpha_fw(alpha, params.y, fw) < 0.99;
+    }
+    return alpha_test_discard(alpha, params);
+}
+
+// Screen-space motion vector (UV-space delta) from current and previous unjittered clip positions.
+fn prepass_motion_vector(clip_position_t: vec4<f32>, previous_clip_position_t: vec4<f32>) -> vec2<f32> {
+    let clip_position = clip_position_t.xy / clip_position_t.w;
+    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+    return (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
 }
 
 // Energy-conserving GGX + height-correlated Smith masking-shadowing + Schlick Fresnel specular
@@ -589,15 +651,7 @@ fn dao_sample_lightmap(
     uv: vec2<f32>,
     offset_scale: vec4<f32>,
 ) -> vec4<f32> {
-    let ddx_lm = dpdx(uv);
-    let ddy_lm = dpdy(uv);
-    let tex_size = vec2<f32>(textureDimensions(tex));
-    let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
-    let s00 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
-    let s10 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
-    let s01 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
-    let s11 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
-    return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+    return dao_sample_lightmap_grad(tex, samp, uv, dpdx(uv), dpdy(uv), offset_scale);
 }
 @else
 fn dao_sample_lightmap(

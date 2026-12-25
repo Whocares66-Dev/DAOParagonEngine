@@ -1705,7 +1705,7 @@ fn ssr_converts_game_axes_back_to_bevy() {
         .split_once("return ")
         .unwrap()
         .1;
-    let to_bevy = super::shader_fn_body(include_str!("shaders/dao_ssr.wesl"), "bevy_axes")
+    let to_bevy = super::shader_fn_body(include_str!("shaders/dao_common.wesl"), "bevy_axes")
         .split_once("return ")
         .unwrap()
         .1;

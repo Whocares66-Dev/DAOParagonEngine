@@ -1106,8 +1106,14 @@ mod static_instance_tests {
 
         let shader = include_str!("../shaders/dao_static.wesl");
         let (_, structs) = shader.split_once("struct StaticInstance").unwrap();
-        let (structs, _) = structs.split_once("@if(BINDLESS)").unwrap();
-        let module = naga::front::wgsl::parse_str(&format!("struct StaticInstance{structs}")).unwrap();
+        let (static_structs, _) = structs.split_once("@if(BINDLESS)").unwrap();
+        let common = include_str!("../shaders/dao_common.wesl");
+        let (_, common_lights) = common.split_once("struct SceneLight").unwrap();
+        let (common_lights, _) = common_lights.split_once("// Cosine squared").unwrap();
+        let module = naga::front::wgsl::parse_str(&format!(
+            "struct StaticInstance{static_structs}\nstruct SceneLight{common_lights}"
+        ))
+        .unwrap();
         let check_layout = |name, expected_size, expected_fields: &[(&str, u32)]| {
             let (_, ty) = module
                 .types

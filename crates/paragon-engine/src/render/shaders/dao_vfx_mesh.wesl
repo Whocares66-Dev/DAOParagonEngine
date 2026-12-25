@@ -18,11 +18,14 @@
 
 import paragon_engine::render::shaders::dao_common::{
     blinn_phong_light,
+    DynamicLights,
     fog_authored,
     game_axes,
     ground_decal_guard,
-    lamp_falloff,
+    lamp_falloff_dist,
+    rim_falloff,
     SceneFog,
+    SceneLight,
     UNIVERSAL_SOFT_PARTICLE_BIAS,
     universal_soft_particle_fade,
     vfx_output,
@@ -51,16 +54,6 @@ struct DaoVfxMesh {
     tint_factors: vec4<f32>,
     light_pos_reach: array<vec4<f32>, 3>,
     light_color: array<vec4<f32>, 3>,
-};
-
-struct SceneLight {
-    pos_reach: vec4<f32>,
-    color: vec4<f32>,
-};
-
-struct DynamicLights {
-    count: vec4<u32>,
-    lights: array<SceneLight>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoVfxMesh;
@@ -155,8 +148,9 @@ fn accumulate_point_light(
     if (d2 >= reach * reach) {
         return;
     }
-    let l_dir = to_light / max(sqrt(d2), 0.001);
-    let fall = lamp_falloff(to_light, reach);
+    let d = max(sqrt(d2), 0.001);
+    let l_dir = to_light / d;
+    let fall = lamp_falloff_dist(d, reach);
     let lit = blinn_phong_light(n, v, l_dir, color * fall, exponent);
     *diffuse_light += lit.diffuse;
     *specular_light += lit.specular;
@@ -177,11 +171,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let exponent = spec_sample.a * 255.0 + 1.0;
 
         // Fresnel falloff (mml_vFalloffParams.zw in material.misc.zw, default 2.0, 1.0).
-        let falloff_z = material.misc.z;
-        let falloff_w = material.misc.w;
-        let edge = 1.0 - falloff_z;
-        let t = saturate(((1.0 - dot(n, v)) - edge) / max(falloff_z, 1.0e-5));
-        let falloff = t * t * (3.0 - 2.0 * t) * falloff_w;
+        let falloff = rim_falloff(dot(n, v), material.misc.z, material.misc.w);
 
         var diffuse_light = material.ambient.rgb;
         var specular_light = vec3<f32>(0.0);

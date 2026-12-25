@@ -365,19 +365,29 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         );
 
         let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
-        let check_samples = |m: &crate::render::shader_validation::LinkedModule, func, tex, relief, label: &str| {
-            assert_eq!(m.calls(func, "dao_bicubic_lightmap_taps"), relief, "{label}");
-            assert_eq!(
-                m.sample_count(func, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Gradient { .. })),
-                if relief { 4 } else { 0 },
-                "{label}"
-            );
-            assert_eq!(
-                m.sample_count(func, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
-                if relief { 0 } else { 1 },
-                "{label}"
-            );
-        };
+        let check_samples =
+            |m: &crate::render::shader_validation::LinkedModule, func, grad_func, tex, relief, label: &str| {
+                let active_fn = if relief {
+                    assert!(m.calls(func, grad_func), "{label}: {func} -> {grad_func}");
+                    grad_func
+                } else {
+                    func
+                };
+                assert_eq!(m.calls(active_fn, "dao_bicubic_lightmap_taps"), relief, "{label}");
+                assert_eq!(
+                    m.sample_count(active_fn, tex, |lvl, _| matches!(
+                        lvl,
+                        naga::SampleLevel::Gradient { .. }
+                    )),
+                    if relief { 4 } else { 0 },
+                    "{label}"
+                );
+                assert_eq!(
+                    m.sample_count(active_fn, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
+                    if relief { 0 } else { 1 },
+                    "{label}"
+                );
+            };
 
         for relief in [false, true] {
             let label = format!("lightmap_caller (relief={relief})");
@@ -387,17 +397,32 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                 &label,
             );
             let m = validate_and_lower_with_caps(&label, &wgsl, Capabilities::empty(), msl_2_1_options());
-            check_samples(&m, "dao_sample_lightmap", None, relief, &label);
+            check_samples(
+                &m,
+                "dao_sample_lightmap",
+                "dao_sample_lightmap_grad",
+                None,
+                relief,
+                &label,
+            );
 
             let t_defs = [mat_group.clone(), ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief)];
             let tr = harness.link_module("dao_terrain.wesl", include_str!("../shaders/dao_terrain.wesl"), &t_defs);
             for fn_name in ["fragment", "terrain3"] {
                 assert!(tr.calls(fn_name, "dao_sample_lightmap") && !tr.calls(fn_name, "dao_bicubic_lightmap_taps"));
             }
-            check_samples(&tr, "dao_sample_lightmap", None, relief, "dao_terrain");
+            check_samples(
+                &tr,
+                "dao_sample_lightmap",
+                "dao_sample_lightmap_grad",
+                None,
+                relief,
+                "dao_terrain",
+            );
 
             // Non-bindless `dao_static` delegates to `dao_sample_lightmap`; bindless inlines bicubic taps
-            // directly on `bindless_textures_2d[...]` to avoid Naga's SPIR-V `OpFunctionCall` mismatch.
+            // directly on `bindless_textures_2d[...]` inside `sample_lightmap_grad` to avoid Naga's
+            // SPIR-V `OpFunctionCall` mismatch on `binding_array` arguments.
             for bindless in [false, true] {
                 let s_defs = [
                     mat_group.clone(),
@@ -410,6 +435,7 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                     check_samples(
                         &st,
                         "sample_lightmap",
+                        "sample_lightmap_grad",
                         Some("bindless_textures_2d"),
                         relief,
                         "dao_static_bindless",
@@ -417,7 +443,14 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                 } else {
                     assert!(st.calls("sample_lightmap", "dao_sample_lightmap"));
                     assert!(!st.calls("sample_lightmap", "dao_bicubic_lightmap_taps"));
-                    check_samples(&st, "dao_sample_lightmap", None, relief, "dao_static");
+                    check_samples(
+                        &st,
+                        "dao_sample_lightmap",
+                        "dao_sample_lightmap_grad",
+                        None,
+                        relief,
+                        "dao_static",
+                    );
                 }
             }
         }

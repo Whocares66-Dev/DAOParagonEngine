@@ -8,6 +8,7 @@
 // where `confidence` smoothly fades to 0 at screen edges, ray reach, camera-facing rays, and misses
 // so DAO's room probe cubemap seamlessly fills any unreflected region.
 
+import paragon_engine::render::shaders::dao_common::interleaved_gradient_noise;
 import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
@@ -18,9 +19,10 @@ const SSR_START_BIAS: f32 = 0.08;
 const SSR_MAX_DISTANCE: f32 = 42.0;
 const SSR_MAX_WEIGHT: f32 = 0.88;
 
-// Inverse of `dao_common::game_axes`: DAO (x, -z, y) back to Bevy world axes (x, y, z).
-fn bevy_axes(g: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(g.x, g.z, -g.y);
+// Water Fresnel term from eye angle to surface normal; zero when viewed from below.
+fn water_fresnel(n_dot_v: f32, power: f32) -> f32 {
+    let raw = pow(1.0 - saturate(n_dot_v), power);
+    return select(0.0, raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
 }
 
 // Smooth screen-border attenuation so reflections fade cleanly back to the room probe cubemap
@@ -83,7 +85,7 @@ fn water_ssr_reflection(
     }
 
     // Interleaved gradient noise breaks up linear step banding across gentle water ripples.
-    let jitter = fract(52.9829189 * fract(dot(frag_pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+    let jitter = interleaved_gradient_noise(frag_pos.xy);
     let max_px = vec2<f32>(tex_dims) - vec2<f32>(1.0);
 
     var prev_t = SSR_START_BIAS;
@@ -256,4 +258,12 @@ fn water_refraction_and_shore(
     out.has_scene = 0.0;
     out.depth = 100.0;
     return out;
+}
+
+// Composites water surface colour over refracted scene background when available, preserving soft shore fade.
+fn water_composite_surface(surface_rgb: vec3<f32>, surface_alpha: f32, refr: WaterRefraction) -> vec4<f32> {
+    if (refr.has_scene > 0.5) {
+        return vec4<f32>(mix(refr.colour, surface_rgb, surface_alpha), refr.shore_fade);
+    }
+    return vec4<f32>(surface_rgb, surface_alpha * refr.shore_fade);
 }

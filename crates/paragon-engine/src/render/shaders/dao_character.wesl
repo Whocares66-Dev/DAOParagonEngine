@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, PI, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
+import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_normal_texel, PI, Lit, blinn_phong_light, dao_specular_light_linear, dao_env_fresnel_boost, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, lamp_falloff_dist, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief, dao_relief_factor, dao_calmed_exponent, dao_skin_subsurface, dao_gore_wet_sheen};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -105,11 +105,6 @@ struct DaoCharacter {
     family: vec4<f32>,                  // x 1 for Ch2: the vertex's normal, no normal map
     alpha_test: vec4<f32>,              // the pass state's alpha test: x the function (26 to 33), y the reference, z 1 if tested
     light_slice: vec4<u32>,             // x permanent slot index in character_light_slices (0 = unlit sentinel)
-};
-
-struct CharacterLightData {
-    pos_reach: vec4<f32>,
-    color: vec4<f32>,
 };
 
 struct CharacterSlot {
@@ -161,7 +156,7 @@ struct DaoCharacterBindings {
 };
 
 struct CharacterLightsBuffer {
-    rows: array<CharacterLightData>,
+    rows: array<SceneLight>,
 };
 
 struct CharacterSlotsBuffer {
@@ -208,7 +203,7 @@ var<private> g_mat: u32;
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<CharacterLightData>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<SceneLight>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<CharacterSlot>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(33) var<storage, read> scene_fog: array<SceneFog>;
 }
@@ -238,7 +233,7 @@ fn load_scene_fog(idx: u32) -> SceneFog {
     @else { return scene_fog[idx]; }
 }
 
-fn load_character_light(idx: u32) -> CharacterLightData {
+fn load_character_light(idx: u32) -> SceneLight {
     @if(BINDLESS) { return character_lights_array[material_indices[g_slot].character_lights].rows[idx]; }
     @else { return character_lights[idx]; }
 }
@@ -525,7 +520,7 @@ fn face_lit(
         if (dot(n, l) > -0.32) {
             pt_sh = point_light_shadow_at(p, geometric, light.pos_reach.xyz, pixel);
         }
-        let f = lamp_falloff(to_light, reach) * pt_sh;
+        let f = lamp_falloff_dist(d, reach) * pt_sh;
         if (light.color.w >= 0.5) {
             let lit = face_light(p, n, v, l, light.color.rgb, f, strength, rim_view, m);
             total.diffuse_linear += lit.diffuse;
@@ -596,7 +591,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         }
         let d = max(sqrt(dist_sq), 0.001);
         let l = to_light / d;
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
+        let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         let wrap = fall * max(dot(n, l) * 0.75 + 0.25, 0.0);
@@ -654,19 +649,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
-    return character_output(colour, packed.b * mat_misc().x);
-}
-
-// Outputs working-linear HDR normally, or authored γ=2.2 when blending in the composite pass
-// (`VFX_AUTHORED`, used by `FadeoutGeometry` / `FadeoutGeometry2` so faded characters like Stealth
-// blend identically to vanilla DX9).
-fn character_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
-    @if(VFX_AUTHORED) {
-        return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
-    }
-    @else {
-        return vec4<f32>(colour, saturate(alpha));
-    }
+    return authored_or_linear_output(colour, packed.b * mat_misc().x);
 }
 
 struct RemoteBlend {
@@ -759,7 +742,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
         if (ndotl <= 0.0) {
             continue;
         }
-        let f = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
+        let f = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
         let weight = f * ndotl;
         if (light.color.w >= 0.5) {
             diffuse_linear += weight * light.color.rgb;
@@ -796,7 +779,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     if (any(diffuse_linear != vec3<f32>(0.0))) {
         colour = max(colour + diffuse_linear * srgb_to_linear_extended(albedo_authored), vec3<f32>(0.0));
     }
-    return character_output(remote(colour, geometric, v, in.uv), mat_misc().x);
+    return authored_or_linear_output(remote(colour, geometric, v, in.uv), mat_misc().x);
 }
 
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
@@ -833,7 +816,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     // Eyelash0.psh applies the remote material lerp to unlit decal.rgb in authored space before multiplying by probe ambient.
     let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));
     let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));
-    return character_output(srgb_to_linear_extended(base_authored * amb_authored), out_alpha);
+    return authored_or_linear_output(srgb_to_linear_extended(base_authored * amb_authored), out_alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -866,7 +849,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
         if (wrap <= 0.0) {
             continue;
         }
-        let f = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
+        let f = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         let weight = f * wrap;
         if (light.color.w >= 0.5) {
             lit_linear += weight * light.color.rgb;
@@ -895,7 +878,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
-    return character_output(colour, packed.b * mat_misc().x);
+    return authored_or_linear_output(colour, packed.b * mat_misc().x);
 }
 
 // Transfer the palette's change from the native atlas to the authored reflectance.
@@ -1199,7 +1182,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (dot(n, l) < 0.0) {
             continue;
         }
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
+        let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
         @if(DAO_PBR) {
             if (use_pbr) {
                 lights = add_equipment_light(lights, surface, coat, n, v, l, pbr_incident(light.color.rgb, light.color.w >= 0.5) * fall);
@@ -1479,7 +1462,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (cov <= 0.0) {
             discard;
         }
-        return character_output(colour, cov);
+        return authored_or_linear_output(colour, cov);
     }
     @else {
         if (variant.z > 0.5) {
@@ -1487,8 +1470,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             @if(!NO_DISCARD) {
                 if (alpha_test_discard(alpha, mat_alpha_test())) { discard; }
             }
-            return character_output(colour, alpha);
+            return authored_or_linear_output(colour, alpha);
         }
-        return character_output(colour, misc.x);
+        return authored_or_linear_output(colour, misc.x);
     }
 }
