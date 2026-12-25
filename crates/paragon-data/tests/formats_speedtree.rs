@@ -10,7 +10,7 @@ use paragon_assets::Index;
 use paragon_formats::hash::Fnv1a64;
 use paragon_formats::speedtree::branch::compute_tree_engine;
 use paragon_formats::speedtree::parse::SptFile;
-use paragon_formats::speedtree::wind::generate_wind_table_bytes;
+use paragon_formats::speedtree::wind::{WIND_BLEND, WIND_SAMPLES, WIND_TEXELS, generate_wind_table_bytes};
 
 fn wind_cache_hash(values: &[f32; 9]) -> u64 {
     let mut h = Fnv1a64::new();
@@ -19,6 +19,8 @@ fn wind_cache_hash(values: &[f32; 9]) -> u64 {
     h.finish()
 }
 
+/// The samples `speedtreert.dll` simulated match. The loop's cross-fade is Paragon's own and is left out: oracles baked
+/// before ce1394cc7 blend its matrices linearly, and their cache key is the same (#649).
 #[test]
 fn wind_tables_match_speedtreert_oracles() {
     let Some(game) = common::open::<std::path::PathBuf>() else {
@@ -66,6 +68,7 @@ fn wind_tables_match_speedtreert_oracles() {
             .iter()
             .zip(oracle_data.as_chunks::<4>().0)
             .enumerate()
+            .filter(|(idx, _)| idx / (WIND_TEXELS * 4) % WIND_SAMPLES >= WIND_BLEND)
         {
             let fa = f32::from_le_bytes(a);
             let fb = f32::from_le_bytes(b);
