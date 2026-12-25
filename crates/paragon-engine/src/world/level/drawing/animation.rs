@@ -180,6 +180,7 @@ pub(in crate::world::level) fn build_creature_body(
         .and_then(|_| tree_in(fighting, 1).or_else(|| combat_of(1)))
         .filter(|f| Some(f) != pause_file_name.as_ref());
     let combat_pause = combat_pause_file_name.as_deref().and_then(&mut make);
+    let movement_tree_file = moves.movement_tree_file();
     let combat_tree_file = moves.combat_move_tree_file();
     let combat_run = combat_tree_file
         .as_deref()
@@ -188,8 +189,9 @@ pub(in crate::world::level) fn build_creature_body(
         .as_deref()
         .and_then(&mut make);
     // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
-    let run_file = install
-        .tree_node_clip(&moves.movement_tree, "runf")
+    let run_file = movement_tree_file
+        .as_deref()
+        .and_then(|t| install.tree_node_clip(t, "runf"))
         .or_else(|| clip_of(70));
     let run = run_file.as_deref().and_then(&mut make);
     let walk_file = opts
@@ -197,8 +199,9 @@ pub(in crate::world::level) fn build_creature_body(
         .map(str::to_owned)
         .or_else(|| crate::creature::trees::walk_file(install, &moves.movement_tree));
     let walk = walk_file.as_deref().and_then(&mut make);
-    let walk_back = install
-        .tree_node_clip(&moves.movement_tree, "walkb")
+    let walk_back = movement_tree_file
+        .as_deref()
+        .and_then(|t| install.tree_node_clip(t, "walkb"))
         .as_deref()
         .and_then(&mut make);
     let mut chosen_files: Vec<(String, usize)> = Vec::new();
@@ -245,34 +248,38 @@ pub(in crate::world::level) fn build_creature_body(
         slot
     });
     // Transition clips for exploring (`MovementTree`) and combat (`CombatMoveTree`, e.g. Dragons / Desire Demon).
-    let mut explore_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
-    for row in TRANSITIONS {
-        if let Some(file) = install
-            .anim_clip_in_tree(&moves.movement_tree, row)
-            .or_else(|| clip_of(row))
-            && let Some((handle, length)) = make(&file)
+    // `MovementAnimController::PlayTransition` (0x00A6A300, `MovementAnimController.cpp:372-382`) only plays a row
+    // whose exact node belongs to the active movement tree that owns `"Transition"` (`transitionTree == clipTree`),
+    // never `anim_base.gda` `Replacement` fallbacks (which would populate transitions for creatures without them, such
+    // as Mabari dogs, with looping `rnf`/`wkf` or idle `p` clips).
+    let mut tree_transitions = |tree_file: &str| -> Vec<(i32, String, Handle<AnimationClip>, f32)> {
+        if !install
+            .animation_tree(tree_file)
+            .is_some_and(|tree| tree.find("Transition").is_some())
         {
-            explore_transitions.push((row, file, handle, length));
+            return Vec::new();
         }
-    }
-    let mut combat_transitions: Vec<(i32, String, Handle<AnimationClip>, f32)> = Vec::new();
-    if let Some(combat_tree) = combat_tree_file.as_deref() {
+        let mut out = Vec::new();
         for row in TRANSITIONS {
-            if let Some(file) = install.anim_clip_in_tree(combat_tree, row)
+            if let Some(file) = install.anim_clip_in_tree(tree_file, row)
                 && let Some((handle, length)) = make(&file)
             {
-                combat_transitions.push((row, file, handle, length));
+                out.push((row, file, handle, length));
             }
         }
-    }
-    // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
-    let lean_clips = match (
-        clip_of(66).as_deref().and_then(&mut make),
-        clip_of(65).as_deref().and_then(&mut make),
-    ) {
-        (Some(left), Some(right)) => Some((left, right)),
-        _ => None,
+        out
     };
+    let explore_transitions = movement_tree_file
+        .as_deref()
+        .map_or_else(Vec::new, &mut tree_transitions);
+    let combat_transitions = combat_tree_file.as_deref().map_or_else(Vec::new, &mut tree_transitions);
+    // The run's lean clips (`MovementAnimController::ComputeRunLean` 0x00A6A9A0 asks the active movement tree for
+    // exact `RunLeanLeft` = 66 and `RunLeanRight` = 65 without `Replacement` fallback).
+    let lean_clips = movement_tree_file.as_deref().and_then(|tree| {
+        let left = install.anim_clip_in_tree(tree, 66).as_deref().and_then(&mut make)?;
+        let right = install.anim_clip_in_tree(tree, 65).as_deref().and_then(&mut make)?;
+        Some((left, right))
+    });
     // The combat movement tree's strafe leaves (partial sets supported: Bears/Spiders/Ogres/Dragons/Golems).
     let strafe_handles: [Option<(Handle<AnimationClip>, f32)>; 6] = match combat_tree_file.as_deref() {
         Some(tree) => ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
@@ -328,10 +335,11 @@ pub(in crate::world::level) fn build_creature_body(
         )
     });
     exploring_tree.run_lean = lean_nodes;
-    let mut extra_files: Vec<(String, (AnimationNodeIndex, f32))> = Vec::new();
-    for (row, file, h, length) in explore_transitions {
+    // Transition nodes hang under `groups.transition` inside the movement blend tree and are looked up via
+    // `Performer::active_transition`; keep them out of `performer.clips` so a transition clip that shares an `.ani`
+    // filename with `PAUSE_ROW` (e.g. `c_rat_mvt.anb`) or an action row can never overwrite a `layers.base` node.
+    for (row, file, h, _length) in explore_transitions {
         let node = hang_in(&mut graph, &mut kinds, exploring_groups.transition, h);
-        extra_files.push((file.clone(), (node, length)));
         exploring_tree.transitions.insert(row, (node, file));
     }
     let mut strafe_nodes_opt: [Option<AnimationNodeIndex>; 6] = [None; 6];
@@ -354,9 +362,8 @@ pub(in crate::world::level) fn build_creature_body(
         tree.walk_backward = tree.strafe[3];
         let run = combat_run.map(|(h, _)| hang_in(&mut graph, &mut kinds, combat_groups.run, h));
         tree.run = run;
-        for (row, file, h, length) in combat_transitions {
+        for (row, file, h, _length) in combat_transitions {
             let node = hang_in(&mut graph, &mut kinds, combat_groups.transition, h);
-            extra_files.push((file.clone(), (node, length)));
             tree.transitions.insert(row, (node, file));
         }
         (Some(tree), run)
@@ -407,9 +414,6 @@ pub(in crate::world::level) fn build_creature_body(
         }
         for (file, at) in chosen_files {
             performer.clips.insert_file(&file, (nodes[at], lengths[at]));
-        }
-        for (file, clip) in extra_files {
-            performer.clips.insert_file(&file, clip);
         }
         performer.clips.know(crate::creature::clipset::PAUSE_ROW);
         for (row, _, _) in action_clips {
@@ -1486,5 +1490,238 @@ mod tests {
             Some(sheathed_combat_pause)
         );
         assert_eq!(perf.clips.get(&1).map(|&(n, _)| n), Some(sheathed_combat_pause));
+    }
+
+    /// `MovementAnimController::PlayTransition` (0x00A6A300) and `ComputeRunLean` (0x00A6A9A0): a creature whose
+    /// `MovementTree` has no `Transition` node (such as a Mabari dog) must never populate `exploring.transitions` or
+    /// `run_lean` via `anim_base.gda` `Replacement` fallbacks, and a legitimate movement transition that shares an
+    /// `.ani` filename with `PAUSE_ROW` (such as `c_rat_mvt.anb`) must never overwrite `PAUSE_ROW`'s `layers.base`
+    /// node in `performer.clips`.
+    #[test]
+    fn movement_transitions_ignore_replacements_and_preserve_base_pause_node() {
+        use crate::creature::clipset::ClipSetPlugin;
+        use crate::scripting::install_data::test_table;
+        use crate::scripting::performer::Performer;
+        use bevy::ecs::system::SystemState;
+        use paragon_core::animation::trees::TreeSet;
+        use paragon_formats::gda::Cell::{Float, Int, Text};
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let anb = |nodes: &[(&str, &str)]| {
+            let mut tree = Writer::new("ANBT", "V1.0");
+            let node = tree.add_template(
+                "NODE",
+                &[
+                    FieldSpec::scalar(4024, Type::String),
+                    FieldSpec::scalar(4025, Type::String),
+                    FieldSpec::scalar(4027, Type::U32),
+                ],
+            );
+            let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
+            for (at, &(name, file)) in tree.structs(root, 4021, nodes.len()).into_iter().zip(nodes) {
+                tree.string(at, 4024, name);
+                tree.string(at, 4025, file);
+                tree.u32(at, 4027, 1);
+            }
+            tree.save()
+        };
+        let ani = |length: f32| {
+            let mut clip = Writer::new("ANI", "V1.0");
+            let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
+            clip.f32(root, 4009, length);
+            clip.save()
+        };
+
+        let root_dir = std::env::temp_dir().join(format!("paragon-anim-idx-mabari-{}", std::process::id()));
+        let install = Arc::new(paragon_assets::Index::build(&root_dir, None, None).unwrap());
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(
+                &["ID", "Worksheet"],
+                &[&[Int(0), Text("anim_base".into())], &[Int(2), Text("apr_base".into())]],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "anim_base.gda",
+            test_table(
+                &["ID", "AnimName", "Type", "TransitionTo", "State", "Replacement"],
+                &[
+                    &[Int(1), Text("pause".into()), Int(1), Int(0), Int(0), Int(0)],
+                    &[Int(56), Text("walkf".into()), Int(1), Int(0), Int(0), Int(0)],
+                    &[Int(59), Text("turnr90".into()), Int(0), Int(0), Int(0), Int(56)],
+                    &[Int(65), Text("runleanr".into()), Int(1), Int(0), Int(0), Int(70)],
+                    &[Int(66), Text("runleanl".into()), Int(1), Int(0), Int(0), Int(70)],
+                    &[Int(70), Text("runf".into()), Int(1), Int(0), Int(0), Int(0)],
+                    &[Int(74), Text("runpausefl".into()), Int(0), Int(0), Int(0), Int(1)],
+                    &[Int(75), Text("runpausefr".into()), Int(0), Int(0), Int(0), Int(1)],
+                    &[Int(84), Text("pauserunf".into()), Int(0), Int(0), Int(0), Int(70)],
+                ],
+            ),
+        );
+        install.add_virtual_file(
+            "test",
+            "apr_base.gda",
+            test_table(
+                &[
+                    "ID",
+                    "ModelType",
+                    "ModelName",
+                    "ModelTree",
+                    "CombatModelTree",
+                    "MovementTree",
+                    "CombatMoveTree",
+                    "Game_WalkSpeed",
+                    "Anim_WalkSpeed",
+                    "Game_RunSpeed",
+                    "Anim_RunSpeed",
+                    "Game_CbtSpeed",
+                    "Anim_CbtSpeed",
+                ],
+                &[
+                    &[
+                        Int(34),
+                        Text("c".into()),
+                        Text("c_dog".into()),
+                        Text("c_doga_base.anb".into()),
+                        Text(String::new()),
+                        Text("c_doga_expmvt.anb".into()),
+                        Text(String::new()),
+                        Float(1.5),
+                        Float(1.5),
+                        Float(5.0),
+                        Float(5.0),
+                        Float(4.0),
+                        Float(4.0),
+                    ],
+                    &[
+                        Int(56),
+                        Text("c".into()),
+                        Text("c_rat".into()),
+                        Text("c_rat_base.anb".into()),
+                        Text(String::new()),
+                        Text("c_rat_mvt.anb".into()),
+                        Text(String::new()),
+                        Float(1.5),
+                        Float(1.5),
+                        Float(4.0),
+                        Float(4.0),
+                        Float(4.0),
+                        Float(4.0),
+                    ],
+                ],
+            ),
+        );
+        install.add_virtual_file("test", "c_doga_base.anb", anb(&[("pause", "c_dog.p.ani")]));
+        install.add_virtual_file(
+            "test",
+            "c_doga_expmvt.anb",
+            anb(&[("walkf", "c_dog.wkf.ani"), ("runf", "c_dog.rnf.ani")]),
+        );
+        install.add_virtual_file("test", "c_rat_base.anb", anb(&[("pause", "c_rat.pause.ani")]));
+        install.add_virtual_file(
+            "test",
+            "c_rat_mvt.anb",
+            anb(&[
+                ("Transition", ""),
+                ("walkf", "c_rat.run.ani"),
+                ("runf", "c_rat.run.ani"),
+                ("runpausefl", "c_rat.pause.ani"),
+            ]),
+        );
+        for file in [
+            "c_dog.p.ani",
+            "c_dog.wkf.ani",
+            "c_dog.rnf.ani",
+            "c_rat.pause.ani",
+            "c_rat.run.ani",
+        ] {
+            install.add_virtual_file("test", file, ani(1.0));
+        }
+
+        let materials = synthetic_materials("mabari_transitions");
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(ClipSetPlugin);
+        init_draw_resources(&mut app, install.clone(), materials);
+
+        let root = app.world_mut().spawn(LevelRoot).id();
+        let build_entity = |app: &mut App, appearance: i32, base_tree: &str| {
+            let entity = app.world_mut().spawn_empty().id();
+            let figure = app.world_mut().spawn_empty().id();
+            let mut base = TreeSet::default();
+            base.add(base_tree);
+            let built = Creature {
+                figure,
+                models: vec!["body".into()],
+                appearance: Some(appearance),
+                gender: 0,
+                drawn: 0,
+                rest: default(),
+                rest_rotations: default(),
+                animation_scale: Vec3::ONE,
+                bind: default(),
+                arrangements: [base.clone(), base.clone(), base.clone(), base.clone(), base],
+                look_bones: default(),
+                face: None,
+            };
+            let mut state = SystemState::<DrawBatch>::new(app.world_mut());
+            {
+                let mut batch = state.get_mut(app.world_mut()).unwrap();
+                batch.with_drawing(&install, root, |d| {
+                    let body = build_creature_body(
+                        d,
+                        &built,
+                        BodyOptions {
+                            allow_missing_pause: true,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("creature body");
+                    body.insert_onto(d.commands, entity, &built, false);
+                });
+            }
+            state.apply(app.world_mut());
+            entity
+        };
+
+        // 1. Mabari-like creature: no Transition node -> zero transitions, no fabricated leans, base pause intact.
+        let dog = build_entity(&mut app, 34, "c_doga_base");
+        let dog_perf = app.world().get::<Performer>(dog).unwrap();
+        let dog_mvt = dog_perf.movement.as_ref().unwrap();
+        assert!(
+            dog_mvt.exploring.transitions.is_empty(),
+            "movement tree without Transition node must not fabricate replacement transitions: {:?}",
+            dog_mvt.exploring.transitions
+        );
+        assert_eq!(
+            dog_mvt.exploring.run_lean, None,
+            "missing runleanl/runleanr must not fabricate replacement lean clips"
+        );
+        assert_eq!(
+            dog_perf.clips.get(&1).map(|&(n, _)| n),
+            Some(dog_perf.pause),
+            "PAUSE_ROW must remain bound to layers.base pause_node"
+        );
+
+        // 2. Rat-like creature: real Transition node sharing `c_rat.pause.ani` with PAUSE_ROW must keep them distinct.
+        let rat = build_entity(&mut app, 56, "c_rat_base");
+        let rat_perf = app.world().get::<Performer>(rat).unwrap();
+        let rat_mvt = rat_perf.movement.as_ref().unwrap();
+        let (trans_node, _) = rat_mvt
+            .exploring
+            .transitions
+            .get(&74)
+            .expect("explicit Transition node row 74 loaded");
+        assert_ne!(
+            *trans_node, rat_perf.pause,
+            "transition node under groups.transition must be separate from layers.base pause_node"
+        );
+        assert_eq!(
+            rat_perf.clips.get(&1).map(|&(n, _)| n),
+            Some(rat_perf.pause),
+            "PAUSE_ROW must stay bound to layers.base pause_node even when Transition uses the same .ani file"
+        );
     }
 }

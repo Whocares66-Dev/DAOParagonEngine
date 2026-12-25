@@ -263,37 +263,28 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         target_speed: f32,
     ) -> Option<Held<AnimationNodeIndex>> {
         let combat_tree = self.combat_tree();
-        if let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
+        let running = paragon_core::ai::movement::is_run_speed(target_speed, controller.run_speed);
+        let mut cached = controller
+            .start_clip(running)
+            .and_then(|(row, _)| transition_clip(self.motions, self.install, self.performer, self.tree, row));
+        if cached.is_some()
+            && let (Some(p), Some(transitions)) = (self.performer, self.transitions.as_deref_mut())
             && p.movement.is_some()
         {
             transitions.activate_transition_group(combat_tree, MOVE_BLEND);
         }
-        let Self {
-            commands,
-            entity,
-            at,
-            install,
-            tree,
-            performer,
-            motions,
-            player,
-            transitions,
-            rows,
-            root,
-            ..
-        } = self;
         enter_start(
-            commands,
-            *entity,
+            self.commands,
+            self.entity,
             controller,
-            at,
-            root,
+            &self.at,
+            self.root,
             remaining,
             target_speed,
-            &mut |row| transition_clip(motions, *install, *performer, *tree, row),
-            *performer,
-            player.as_deref_mut(),
-            transitions.as_deref_mut().zip(rows.as_deref_mut()),
+            &mut |_| cached.take(),
+            self.performer,
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut().zip(self.rows.as_deref_mut()),
         )
     }
 

@@ -48,11 +48,21 @@ pub struct AppearanceMovement {
 }
 
 impl AppearanceMovement {
+    /// The exploring movement tree's file (the name with the extension `LoadAppearance` cut off), none where the row
+    /// has no such tree.
+    pub fn movement_tree_file(&self) -> Option<String> {
+        tree_file(&self.movement_tree)
+    }
+
     /// The combat movement tree's file (the name with the extension `LoadAppearance` cut off), none where the row has
     /// no such tree.
     pub fn combat_move_tree_file(&self) -> Option<String> {
-        (!self.combat_move_tree.is_empty()).then(|| format!("{}{TREE_EXTENSION}", self.combat_move_tree))
+        tree_file(&self.combat_move_tree)
     }
+}
+
+fn tree_file(stem: &str) -> Option<String> {
+    (!stem.is_empty()).then(|| format!("{stem}{TREE_EXTENSION}"))
 }
 
 /// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row
