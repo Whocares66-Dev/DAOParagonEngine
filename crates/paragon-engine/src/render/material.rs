@@ -50,19 +50,23 @@ macro_rules! draw_state {
     };
 }
 
-/// Delegate the layout and binding machinery to the derived bindings, keeping Draw as the pipeline key.
+/// Delegate the layout and binding machinery to the derived bindings, keyed by `Draw` by default or a custom key type.
 macro_rules! delegate_draw_bindings {
     ($material:ident, $bindings:ident, |$m:ident| $build:expr) => {
+        delegate_draw_bindings!($material, $bindings, Draw, |m| m.state, |$m| $build);
+    };
+    ($material:ident, $bindings:ident, $data:ty, |$d:ident| $key:expr, |$m:ident| $build:expr) => {
         impl AsBindGroup for $material {
-            type Data = Draw;
+            type Data = $data;
             type Param = <$bindings as AsBindGroup>::Param;
 
             fn label() -> &'static str {
                 stringify!($material)
             }
 
-            fn bind_group_data(&self) -> Draw {
-                self.state
+            fn bind_group_data(&self) -> $data {
+                let $d = self;
+                $key
             }
 
             fn build_bind_group(
@@ -684,13 +688,18 @@ fn filled(layers: u32, dimension: TextureDimension, texel: &[u8], format: Textur
     Image::new_fill(size, dimension, texel, format, RenderAssetUsages::RENDER_WORLD)
 }
 
-fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+/// A 1x1x6 black cubemap image for objects with no probe cube.
+pub(crate) fn black_cube_image() -> Image {
     let mut black_cube = filled(6, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8Unorm);
     black_cube.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
         dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
         ..default()
     });
-    let black_cube = images.add(black_cube);
+    black_cube
+}
+
+fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let black_cube = images.add(black_cube_image());
     let gore = images.add(filled(1, TextureDimension::D3, &[255], TextureFormat::R8Unorm));
     let missing = images.add(filled(
         1,
@@ -742,7 +751,7 @@ mod shader_tests {
         use super::{effects::*, terrain::*, water::*};
         use bevy::render::{render_resource::AsBindGroup, renderer::RenderDevice};
 
-        fn compare<M: AsBindGroup<Data = super::Draw>, B: AsBindGroup>(device: &RenderDevice) {
+        fn compare<M: AsBindGroup, B: AsBindGroup>(device: &RenderDevice) {
             for force in [false, true] {
                 assert_eq!(
                     M::bind_group_layout_entries(device, force),

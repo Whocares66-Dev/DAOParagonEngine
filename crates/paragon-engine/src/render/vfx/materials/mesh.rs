@@ -5,25 +5,31 @@ use super::{
     mao::{LoadedMao, load_mao_pass},
     set_variation_tint,
 };
-use crate::render::frame_space::sanitize_authored_rgba;
+use crate::render::frame_space::{sanitize_authored_rgb, sanitize_authored_rgba, tint_divide_authored_factors};
 use crate::render::material::{
+    distortion::DistortionKind,
     effects::{DaoVfxMesh, DaoVfxMeshParams},
     scene_fog::FogScene,
 };
 use crate::render::render_path::{AreaLook, Vanilla};
 use crate::render::state::{AlphaTest, Sampler};
-use crate::render::vfx::asset::{EffectLibrary, EffectMesh, EffectMeshMaterial, EffectMeshMode, WHITE, node_meshes};
-use crate::world::level::surface_materials::{StandaloneSurfaceAssets, build_standalone_surface_material};
+use crate::render::vfx::asset::{
+    EffectLibrary, EffectMesh, EffectMeshMaterial, EffectMeshMode, VfxMeshMaterial, WHITE, node_meshes,
+};
+use crate::world::level::surface_materials::{
+    StandaloneSurfaceAssets, build_standalone_surface_material, sun_uniforms,
+};
 use bevy::{platform::collections::HashMap, prelude::*};
 use paragon_assets::{Effect, Emitter};
 
-/// Shader family index for [`DaoVfxMesh`]: the three pixel shaders drawn by the VFX mesh path (`VFXChunky0.psh`,
-/// `Reticle.psh`, `ReticleTint.psh`).
+/// Shader family index for [`DaoVfxMesh`]: the pixel shaders drawn by the VFX mesh path (`VFXChunky0.psh`,
+/// `Reticle.psh`, `ReticleTint.psh`, `VFXChunkyDD.psh`).
 fn vfx_mesh_family(pixel_shader: &str) -> Option<f32> {
     match pixel_shader {
-        "vfxchunky0.psh" => Some(0.0),
-        "reticle.psh" => Some(1.0),
-        "reticletint.psh" => Some(2.0),
+        "vfxchunky0.psh" => Some(DaoVfxMesh::FAMILY_CHUNKY),
+        "reticle.psh" => Some(DaoVfxMesh::FAMILY_RETICLE),
+        "reticletint.psh" => Some(DaoVfxMesh::FAMILY_RETICLE_TINT),
+        "vfxchunkydd.psh" => Some(DaoVfxMesh::FAMILY_CHUNKY_DD),
         _ => None,
     }
 }
@@ -103,8 +109,8 @@ impl EffectLibrary {
             return None;
         }
         // Its particles' colour is written over each draw (`draw_mesh_particles`).
-        let material = self.mesh_material(install, definitions, assets, &emitter.material, None, None, false, None)?;
-        Some(VfxMaterial::Mesh(chunks, material))
+        let made = self.mesh_material(install, definitions, assets, &emitter.material, None, None, false, None)?;
+        Some(VfxMaterial::Mesh(chunks, made.material))
     }
 
     /// The mesh nodes (`mshh`) of an effect's model, as any model's are read (its `.mmh`'s nodes and the chunks of its
@@ -173,7 +179,11 @@ impl EffectLibrary {
                 // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10
                 // of the node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is
                 // false by default.
-                let Some(material) = self.mesh_material(
+                let Some(VfxMeshMaterial {
+                    material,
+                    distortion,
+                    chunky_dd,
+                }) = self.mesh_material(
                     install,
                     definitions,
                     assets,
@@ -182,7 +192,8 @@ impl EffectLibrary {
                     tint,
                     mesh.use_variation_tint,
                     material_colour,
-                ) else {
+                )
+                else {
                     continue;
                 };
                 made.push(EffectMesh {
@@ -191,6 +202,8 @@ impl EffectLibrary {
                     material: EffectMeshMaterial::Vfx {
                         material,
                         material_colour,
+                        distortion,
+                        chunky_dd,
                     },
                 });
             } else {
@@ -216,9 +229,11 @@ impl EffectLibrary {
         made
     }
 
-    /// An effect mesh's `DaoVfxMesh` material: its material object's pass where its pixel shader is VFX.mat's Chunky
-    /// family (`VFXChunky0.psh`) or GeneralGui.mat's reticles (`Reticle.psh`, `ReticleTint.psh`). The row's tint is
-    /// laid on it only with `use_variation_tint`: `SetVariationTint` (0x00546700, [`set_variation_tint`]) writes the
+    /// An effect mesh's [`DaoVfxMesh`] material (and optional Pass 1 screen distortion): its material object's pass
+    /// where its pixel shader is `VFX.mat`'s Chunky family (`VFXChunky0.psh`, with `VFXChunky0.vsh` or
+    /// `VFXChunky0_scroll.vsh`), `DistortionMaskDiffuse.mat`'s `VFXChunkyDistortionDiffuse` (`VFXChunkyDD.psh` +
+    /// Pass 1 `DistortionGeom.psh`), or `GeneralGui.mat`'s reticles (`Reticle.psh`, `ReticleTint.psh`). The row's tint
+    /// is laid on it only with `use_variation_tint`: `SetVariationTint` (0x00546700, [`set_variation_tint`]) writes the
     /// tint into `mml_vUserColorMultiplier` of a mesh node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00)
     /// is set, as an emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core. A VFX mesh
     /// node's colour (`material_colour`, its +0x1D0) is the submission's +0xD0 each draw
@@ -230,6 +245,7 @@ impl EffectLibrary {
     /// exe's material selection (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050): in [`EffectMeshMode::VfxOnly`]
     /// they are left to `world/level/model_tree/meshes.rs` (which skips only [`is_vfx_mesh_shader`]), and in
     /// [`EffectMeshMode::All`] they are built as lit level [`Vanilla`] materials by [`Self::surface_mesh_material`].
+    #[expect(clippy::too_many_arguments, reason = "effect mesh material lookup parameters")]
     fn mesh_material(
         &mut self,
         install: &paragon_assets::Index,
@@ -240,7 +256,7 @@ impl EffectLibrary {
         tint: Option<Vec4>,
         use_variation_tint: bool,
         material_colour: Option<[f32; 4]>,
-    ) -> Option<Handle<DaoVfxMesh>> {
+    ) -> Option<VfxMeshMaterial> {
         let object = object.to_ascii_lowercase();
         let external_colour = Vec4::from_array(material_colour.unwrap_or(WHITE));
         let key = format!(
@@ -251,7 +267,7 @@ impl EffectLibrary {
         if let Some(found) = self.mesh_materials.get(&key) {
             return found.clone();
         }
-        let made = (|| -> Result<Handle<DaoVfxMesh>, String> {
+        let made = (|| -> Result<VfxMeshMaterial, String> {
             let owned;
             let loaded = if let Some(loaded) = preloaded {
                 loaded
@@ -272,27 +288,123 @@ impl EffectLibrary {
             let user_colour = sanitize_authored_rgba(loaded.user_colour(tint, use_variation_tint));
             // The pass state's alpha test: z 1 where it has one, y its reference over 255 (Reticle.sta's is 0).
             let alpha_test = AlphaTest::uniform(state.alpha_test);
-            Ok(assets.mesh_materials.add(DaoVfxMesh {
-                params: DaoVfxMeshParams {
-                    user_colour,
-                    external_colour: sanitize_authored_rgba(external_colour),
-                    fog_scene: FogScene::Level.uniform(),
-                    misc: Vec4::new(
+            let opacity = loaded.float("mml_fOpacityMultiplier", 1.0);
+            let uv_scroll = if loaded.vertex == "vfxchunky0_scroll.vsh" {
+                loaded.vector("mml_vUVScrollSpeed").unwrap_or(Vec4::ZERO)
+            } else {
+                Vec4::ZERO
+            };
+            let chunky_dd = family == DaoVfxMesh::FAMILY_CHUNKY_DD;
+            let (white_2d, _) = self.blanks(&mut assets.images);
+            let defaults = assets.defaults.as_deref();
+            let reflection = self.blank_cube(&mut assets.images, defaults);
+            let (
+                specular_mask,
+                emissive_mask,
+                misc,
+                family_vec,
+                ambient,
+                sun_direction,
+                sun_color,
+                tint_factors,
+                distortion,
+            ) = if chunky_dd {
+                let default_spec = defaults.map_or_else(|| white_2d.clone(), |d| d.specular_mask.clone());
+                let default_emissive = defaults.map_or_else(|| white_2d.clone(), |d| d.black.clone());
+                let specular_mask = self.optional_slot_image(
+                    install,
+                    &mut assets.images,
+                    defaults,
+                    loaded,
+                    "mml_tSpecularMask",
+                    default_spec,
+                );
+                let emissive_mask = self.optional_slot_image(
+                    install,
+                    &mut assets.images,
+                    defaults,
+                    loaded,
+                    "mml_tEmissiveMask",
+                    default_emissive,
+                );
+                let falloff = loaded
+                    .vector("mml_vFalloffParams")
+                    .unwrap_or(Vec4::new(0.0, 0.0, 2.0, 1.0));
+                let reflection_mult = loaded.float("mml_fSpecularReflectionMult", 1.0);
+                let tint_color = loaded.vector("mml_vTintColor").unwrap_or(Vec4::ZERO);
+                let area_ambient = assets.area_light.as_deref().map_or(Vec3::ZERO, |l| l.ambient);
+                let ambient =
+                    sanitize_authored_rgb(area_ambient + crate::render::lights::detail_ambient(definitions.detail()))
+                        .extend(1.0);
+                let (sun_direction, sun_color) = sun_uniforms(assets.area_look.as_deref().and_then(|l| l.sun_char))
+                    .unwrap_or((Vec4::ZERO, Vec4::ZERO));
+                let distortion = self.optional_pass1_distortion(
+                    install,
+                    definitions,
+                    assets,
+                    &object,
+                    DistortionKind::Geometry,
+                    None,
+                );
+                (
+                    specular_mask,
+                    emissive_mask,
+                    Vec4::new(0.0, opacity, falloff.z, falloff.w),
+                    Vec4::new(reflection_mult, family, alpha_test.z, alpha_test.y),
+                    ambient,
+                    sun_direction,
+                    sun_color,
+                    tint_divide_authored_factors(tint_color),
+                    distortion,
+                )
+            } else {
+                (
+                    white_2d.clone(),
+                    white_2d,
+                    Vec4::new(
                         0.0,
-                        loaded.float("mml_fOpacityMultiplier", 1.0),
+                        opacity,
                         loaded.float("mml_fStartAlphaFresnel", 0.0),
                         loaded.float("mml_fEndAlphaFresnel", 1.0),
                     ),
-                    family: Vec4::new(
+                    Vec4::new(
                         loaded.float("mml_fInvertAlphaFresnel", 0.0),
                         family,
                         alpha_test.z,
                         alpha_test.y,
                     ),
+                    Vec4::ZERO,
+                    Vec4::ZERO,
+                    Vec4::ZERO,
+                    Vec4::ONE,
+                    None,
+                )
+            };
+            let material = assets.mesh_materials.add(DaoVfxMesh {
+                params: DaoVfxMeshParams {
+                    user_colour,
+                    external_colour: sanitize_authored_rgba(external_colour),
+                    fog_scene: FogScene::Level.uniform(),
+                    misc,
+                    family: family_vec,
+                    uv_scroll,
+                    ambient,
+                    sun_direction,
+                    sun_color,
+                    tint_factors,
+                    ..DaoVfxMeshParams::default()
                 },
                 decal,
+                specular_mask,
+                emissive_mask,
+                reflection,
                 state,
-            }))
+            });
+            Ok(VfxMeshMaterial {
+                material,
+                distortion,
+                chunky_dd,
+            })
         })();
         let made = made.map_err(|e| warn!("{e}")).ok();
         self.mesh_materials.insert(key, made.clone());
@@ -409,7 +521,7 @@ mod tests {
     /// VFX-shader meshes) and `EffectLibrary::effect_meshes` (`EffectMeshMode::VfxOnly` taking only VFX-shader meshes).
     #[test]
     fn vfx_mesh_shader_predicate_partitions_vfx_and_lit_surface_shaders() {
-        for vfx in ["vfxchunky0.psh", "reticle.psh", "reticletint.psh"] {
+        for vfx in ["vfxchunky0.psh", "vfxchunkydd.psh", "reticle.psh", "reticletint.psh"] {
             assert!(is_vfx_mesh_shader(vfx), "{vfx} must use DaoVfxMesh");
         }
         for surface in [
@@ -486,14 +598,13 @@ mod tests {
         let mut commands = app.world_mut().commands();
         let _effect = spawn_effect(
             &mut commands,
-            &mut meshes,
-            asset,
+            super::super::SpawnResources::meshes_only(&mut meshes),
+            Arc::clone(&asset),
             owner,
             &[],
             level_root,
             None,
             1.0,
-            None,
         );
         app.world_mut().flush();
 
@@ -504,6 +615,145 @@ mod tests {
             .expect("surface effect mesh spawned with PathMaterials and DaoStatic");
         assert!(matches!(path.vanilla, Vanilla::Static(ref h) if h == &mat3d.0));
         assert_eq!(path.instance, None);
+
+        // When `StaticInstances` and `Assets<DaoStatic>` are provided (runtime `VfxAssets::spawn_resources()`),
+        // `Vanilla::Static` effect meshes allocate a dynamic lighting tag and clone their material handle per spawn.
+        let mut instances = crate::render::material::static_mesh::StaticInstances::default();
+        let mut statics = app
+            .world_mut()
+            .remove_resource::<Assets<DaoStatic>>()
+            .expect("DaoStatic store");
+        let base_handle = match &asset.meshes[0].material {
+            EffectMeshMaterial::Surface {
+                material: Vanilla::Static(h),
+                ..
+            } => h.clone(),
+            _ => unreachable!(),
+        };
+        let spawned_owner = app.world_mut().spawn_empty().id();
+        {
+            let mut commands = app.world_mut().commands();
+            let _effect = spawn_effect(
+                &mut commands,
+                super::super::SpawnResources {
+                    meshes: &mut meshes,
+                    statics: Some(&mut statics),
+                    characters: None,
+                    static_instances: Some(&mut instances),
+                    settings: None,
+                },
+                asset,
+                spawned_owner,
+                &[],
+                level_root,
+                None,
+                1.0,
+            );
+        }
+        app.world_mut().flush();
+        app.world_mut().insert_resource(statics);
+
+        let spawned: Vec<_> = app
+            .world_mut()
+            .query_filtered::<(&PathMaterials, &MeshMaterial3d<DaoStatic>), With<EffectVisualMesh>>()
+            .iter(app.world())
+            .filter(|(p, _)| p.instance.is_some())
+            .map(|(p, m)| (p.vanilla.clone(), p.instance, m.0.clone()))
+            .collect();
+        assert_eq!(spawned.len(), 1);
+        assert!(matches!(&spawned[0].0, Vanilla::Static(h) if h == &spawned[0].2 && h != &base_handle));
+        assert!(spawned[0].1.is_some());
+    }
+
+    /// Against an installed game with Shale's DLC (`prc_cp2`): Shale's crystal crusts (`fxc_shl_crys3_a_c` /
+    /// `fxc_shl_crys3_w_c`, `fx_c_dd_crys.mao`) resolve through `DaoVfxMesh` (`FAMILY_CHUNKY_DD`) with Fire variation
+    /// tint, rest `MaterialColor`, Pass 1 `DistortionDraw`, and `ChunkyDistortionMesh`.
+    #[test]
+    fn installed_shale_crystals_use_vfx_chunky_dd_with_tint_and_distortion() {
+        let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+            return;
+        };
+        if !install.has("fxc_shl_crys3_a_c.mmh") {
+            return;
+        }
+        let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+        let mut app = surface_app();
+        let mut state: SystemState<VfxAssets> = SystemState::new(app.world_mut());
+        let mut assets = state.get_mut(app.world_mut()).unwrap();
+        let mut library = EffectLibrary::default();
+
+        // Fire crystal tint (0xFFFF7F19) applied to Shale's tier-3 armor crust (`fxc_shl_crys3_a_c.mmh`).
+        let fire = Vec4::new(1.0, 0x7f as f32 / 255.0, 0x19 as f32 / 255.0, 1.0);
+        let bytes = install.read("fxc_shl_crys3_a_c.mmh").expect("fxc_shl_crys3_a_c.mmh");
+        let effect = Effect::parse(&bytes).expect("parse fxc_shl_crys3_a_c.mmh");
+        let meshes = library.effect_meshes(
+            (&install, &definitions),
+            &mut assets,
+            &effect,
+            "fxc_shl_crys3_a_c.mmh",
+            Some(fire),
+            EffectMeshMode::All,
+        );
+        assert!(!meshes.is_empty(), "fxc_shl_crys3_a_c must build its crystal meshes");
+        for m in &meshes {
+            let EffectMeshMaterial::Vfx {
+                material,
+                material_colour,
+                distortion,
+                chunky_dd,
+            } = &m.material
+            else {
+                panic!("shale crystal mesh must resolve to EffectMeshMaterial::Vfx, not Surface");
+            };
+            assert!(*chunky_dd);
+            assert!(distortion.is_some(), "fx_c_dd_crys must build Pass 1 DistortionDraw");
+            assert_eq!(*material_colour, Some([0.3, 0.3, 0.3, 0.5]));
+            let mat = assets.mesh_materials.get(material).expect("DaoVfxMesh stored");
+            assert!(mat.is_chunky_dd());
+            assert!(!mat.is_ring());
+            assert_eq!(mat.params.user_colour, fire);
+            assert_eq!(mat.params.external_colour, Vec4::new(0.3, 0.3, 0.3, 0.5));
+            assert_eq!(mat.params.misc.z, 2.0);
+            assert_eq!(mat.params.misc.w, 1.0);
+        }
+    }
+
+    /// Against an installed game: `VFX.mat::ChunkyScrollAddv` (`VFXChunky0_scroll.vsh`, e.g. `fx_m_orz_lb.mmh` /
+    /// `fx_c_vol_light01.mao`) populates non-zero `uv_scroll`.
+    #[test]
+    fn installed_chunky_scroll_populates_uv_scroll() {
+        let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+            return;
+        };
+        if !install.has("fx_m_orz_lb.mmh") {
+            return;
+        }
+        let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+        let mut app = surface_app();
+        let mut state: SystemState<VfxAssets> = SystemState::new(app.world_mut());
+        let mut assets = state.get_mut(app.world_mut()).unwrap();
+        let mut library = EffectLibrary::default();
+
+        let asset = library
+            .model_effect(
+                &install,
+                &definitions,
+                &mut assets,
+                "fx_m_orz_lb",
+                EffectMeshMode::VfxOnly,
+            )
+            .expect("fx_m_orz_lb loads");
+        assert!(
+            asset.meshes.iter().any(|m| match &m.material {
+                EffectMeshMaterial::Vfx { material, .. } =>
+                    assets
+                        .mesh_materials
+                        .get(material)
+                        .is_some_and(|mat| mat.params.uv_scroll.truncate().truncate() != Vec2::ZERO),
+                _ => false,
+            }),
+            "fx_m_orz_lb ChunkyScrollAddv mesh must populate non-zero uv_scroll"
+        );
     }
 
     /// Against an installed game: catapult boulders (`fxa_fire_ctplt_p`) and metal shards (`fxa_met_shrd_p`) are

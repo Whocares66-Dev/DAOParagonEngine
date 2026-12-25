@@ -1149,11 +1149,11 @@ fn environment_sky_and_water_shaders_link_and_validate() {
 
 #[test]
 fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
-    use crate::render::material::effects::VFX_AUTHORED;
+    use crate::render::material::effects::{VFX_AUTHORED, VFX_CHUNKY_DD};
 
     let mut harness = LinkedShaderCache::new();
     let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
-    let check_vfx = |label: &str, m: &LinkedModule, authored: bool| {
+    let check_vfx = |label: &str, m: &LinkedModule, authored: bool, allow_pow: bool| {
         assert_eq!(m.module.entry_points.len(), 2, "{label}");
         assert!(m.has_ro_storage(3, 40), "{label}");
         assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
@@ -1161,7 +1161,9 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         if authored {
             assert!(!m.calls_anywhere("linear_to_srgb_extended"), "{label}");
             assert!(!m.calls_anywhere("srgb_to_linear_extended"), "{label}");
-            assert!(!m.reachable_has_pow("fragment"), "{label}");
+            if !allow_pow {
+                assert!(!m.reachable_has_pow("fragment"), "{label}");
+            }
         }
     };
 
@@ -1169,12 +1171,14 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         let id = harness.register_shader(name, source);
         match name {
             "dao_vfx_mesh.wesl" => {
-                for (authored, prepass, msaa, disabled) in [
-                    (false, false, false, false),
-                    (true, false, false, false),
-                    (true, true, false, false),
-                    (true, true, true, false),
-                    (true, true, false, true),
+                for (authored, prepass, msaa, disabled, chunky_dd) in [
+                    (false, false, false, false, false),
+                    (true, false, false, false, false),
+                    (true, true, false, false, false),
+                    (true, true, true, false, false),
+                    (true, true, false, true, false),
+                    (false, false, false, true, true),
+                    (true, true, false, true, true),
                 ] {
                     let mut defs = vec![
                         mat_group.clone(),
@@ -1185,9 +1189,16 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                     if disabled {
                         defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
                     }
-                    let label = format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled})");
+                    if chunky_dd {
+                        defs.push(ShaderDefVal::Bool(VFX_CHUNKY_DD.into(), true));
+                    }
+                    let label =
+                        format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled}, dd={chunky_dd})");
                     let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
-                    check_vfx(&label, &m, authored);
+                    if chunky_dd {
+                        assert!(m.has_ro_storage(3, 41), "{label}");
+                    }
+                    check_vfx(&label, &m, authored, chunky_dd);
                 }
             }
             "dao_vfx.wesl" => {
@@ -1221,7 +1232,7 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                         let m =
                             validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
                         assert_eq!(m.has_binding(0, 18), prepass, "{label}");
-                        check_vfx(&label, &m, authored);
+                        check_vfx(&label, &m, authored, false);
                         defs.pop();
                     }
                 }

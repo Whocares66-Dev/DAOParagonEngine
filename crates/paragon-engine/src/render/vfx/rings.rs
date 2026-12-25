@@ -181,14 +181,13 @@ pub(crate) fn selection_rings(
         let follows = (!crate::render::vfx::remote::crust_attached(&asset)).then_some(asset.row.fixed_orientation);
         let mut effect = spawn_effect(
             &mut commands,
-            &mut assets.meshes,
+            assets.spawn_resources(),
             asset,
             entity,
             &[],
             level_root,
             None,
             scale,
-            assets.settings.as_deref(),
         );
         effect.life = kept_life_of(&effect.asset);
         effect.follows = follows;
@@ -371,14 +370,13 @@ pub(crate) fn aim_ring(
     );
     let mut effect = spawn_effect(
         &mut commands,
-        &mut assets.meshes,
+        assets.spawn_resources(),
         asset,
         anchor,
         &[],
         level_root,
         None,
         mark.scale * ratio,
-        assets.settings.as_deref(),
     );
     effect.life = kept_life_of(&effect.asset);
     effect.anchor = Some(anchor);
@@ -465,14 +463,13 @@ pub(crate) fn mod_move_targets(
     );
     let mut effect = spawn_effect(
         &mut commands,
-        &mut assets.meshes,
+        assets.spawn_resources(),
         asset,
         anchor,
         &[],
         level_root,
         None,
         ratio,
-        assets.settings.as_deref(),
     );
     effect.life = kept_life_of(&effect.asset);
     effect.anchor = Some(anchor);

@@ -4,8 +4,10 @@ use super::{FigureLit, detail_ambient, figure_light_colour, light_colour};
 use crate::creature::figure::FigureOf;
 use crate::render::frame_space::sanitize_authored_rgb;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
+use crate::render::material::effects::DaoVfxMesh;
 use crate::render::material::static_mesh::{DaoStatic, SceneLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla, material_handles};
+use crate::render::vfx::start::ChunkyDistortionMesh;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
@@ -158,9 +160,23 @@ pub(super) struct FigureMeshCache {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct FigureTopologyChanges<'w, 's> {
     added_figures: Query<'w, 's, (), Or<(Added<DrawnAs>, Added<Player>)>>,
-    added_meshes: Query<'w, 's, (), Added<PathMaterials>>,
-    changed_parents: Query<'w, 's, (), (Changed<ChildOf>, Or<(With<PathMaterials>, With<DrawnAs>, With<Player>)>)>,
+    added_meshes: Query<'w, 's, (), Or<(Added<PathMaterials>, Added<ChunkyDistortionMesh>)>>,
+    changed_parents: Query<
+        'w,
+        's,
+        (),
+        (
+            Changed<ChildOf>,
+            Or<(
+                With<PathMaterials>,
+                With<ChunkyDistortionMesh>,
+                With<DrawnAs>,
+                With<Player>,
+            )>,
+        ),
+    >,
     removed_meshes: RemovedComponents<'w, 's, PathMaterials>,
+    removed_chunky: RemovedComponents<'w, 's, ChunkyDistortionMesh>,
     removed_objects: RemovedComponents<'w, 's, FigureObject>,
     removed_figures: RemovedComponents<'w, 's, DrawnAs>,
     removed_players: RemovedComponents<'w, 's, Player>,
@@ -172,11 +188,13 @@ impl FigureTopologyChanges<'_, '_> {
             || !self.added_meshes.is_empty()
             || !self.changed_parents.is_empty()
             || !self.removed_meshes.is_empty()
+            || !self.removed_chunky.is_empty()
             || !self.removed_objects.is_empty()
             || !self.removed_figures.is_empty()
             || !self.removed_players.is_empty();
         if dirty {
             self.removed_meshes.clear();
+            self.removed_chunky.clear();
             self.removed_objects.clear();
             self.removed_figures.clear();
             self.removed_players.clear();
@@ -207,7 +225,15 @@ pub(super) fn light_figures(
     >,
     mut objects: Query<(&mut FigureObject, Option<&FigureOf>)>,
     nodes: Query<&GlobalTransform>,
-    meshes: Query<(&PathMaterials, &ViewVisibility, Option<&Aabb>)>,
+    meshes: Query<
+        (
+            Option<&PathMaterials>,
+            Has<ChunkyDistortionMesh>,
+            &ViewVisibility,
+            Option<&Aabb>,
+        ),
+        Or<(With<PathMaterials>, With<ChunkyDistortionMesh>)>,
+    >,
     mut topology: FigureTopologyChanges,
     mut mesh_cache: Local<FigureMeshCache>,
     mut scratch: Local<Arc<VisibleFigures>>,
@@ -241,7 +267,7 @@ pub(super) fn light_figures(
     if !needs_rebuild {
         parts.reserve(mesh_cache.entries.len());
         for &(owner, figure, mesh) in &mesh_cache.entries {
-            if let Ok((_, seen, _)) = meshes.get(mesh) {
+            if let Ok((_, _, seen, _)) = meshes.get(mesh) {
                 parts.push(FigureMesh {
                     owner,
                     figure,
@@ -269,12 +295,12 @@ pub(super) fn light_figures(
                 if let Ok(children) = children.get(mesh) {
                     descendants.extend(children.iter().map(|entity| (entity, owner)));
                 }
-                let Ok((path, seen, _)) = meshes.get(mesh) else {
+                let Ok((path, is_chunky_dd, seen, _)) = meshes.get(mesh) else {
                     continue;
                 };
                 let owner = match owner {
                     Some(owner) => owner,
-                    None if matches!(path.vanilla, Vanilla::Character(_)) => mesh,
+                    None if path.is_some_and(|p| matches!(p.vanilla, Vanilla::Character(_))) || is_chunky_dd => mesh,
                     None => continue,
                 };
                 parts.push(FigureMesh {
@@ -370,7 +396,7 @@ pub(super) fn light_figures(
             Body::of_object(&mut object.bounds, room)
         } else {
             let (centre, radius) = match meshes.get(object_entity) {
-                Ok((_, _, Some(aabb))) => (
+                Ok((_, _, _, Some(aabb))) => (
                     matrix.transform_point3(aabb.center.into()),
                     (Vec3::from(aabb.half_extents) * scale).length(),
                 ),
@@ -519,12 +545,15 @@ pub(super) fn fill_figures(
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut states: Query<&mut FigureLit>,
     meshes: Query<(
-        &PathMaterials,
+        Option<&PathMaterials>,
         Option<&MeshMaterial3d<DaoCharacter>>,
         Option<&MeshMaterial3d<DaoStatic>>,
+        Option<&MeshMaterial3d<DaoVfxMesh>>,
+        Has<ChunkyDistortionMesh>,
     )>,
     mut materials: ResMut<Assets<DaoCharacter>>,
     mut statics: ResMut<Assets<DaoStatic>>,
+    mut vfx_meshes: Option<ResMut<Assets<DaoVfxMesh>>>,
     mut instances: ResMut<StaticInstances>,
     mut computed: Local<Vec<ComputedFigureLight>>,
 ) -> Vec<SceneLight> {
@@ -619,7 +648,13 @@ pub(super) fn fill_figures(
         let static_count = slot.static_count;
         let mut static_slice = None;
         for part in &visible.meshes[figure.meshes.clone()] {
-            let Ok((path, character_draw, static_draw)) = meshes.get(part.mesh) else {
+            let Ok((path, character_draw, static_draw, vfx_draw, is_chunky_dd)) = meshes.get(part.mesh) else {
+                continue;
+            };
+            if is_chunky_dd && let (Some(vfx_draw), Some(vfx_meshes)) = (vfx_draw, vfx_meshes.as_deref_mut()) {
+                fill_chunky_dd(vfx_meshes, &vfx_draw.0, slot, cube);
+            }
+            let Some(path) = path else {
                 continue;
             };
             match &path.vanilla {
@@ -672,6 +707,36 @@ pub(super) fn fill_figures(
 const NO_IRRADIANCE: [f32; 48] = [0.0; 48];
 /// The ambient register's w (`FLD1` at 0x0046B2B0).
 pub(super) const AMBIENT_W: f32 = 1.0;
+
+/// Binds the figure's sun, room probe cubemap, and top-3 authored static point lights to a `VFXChunkyDD`
+/// effect mesh (e.g. Shale's crystals) without clobbering its area ambient or animated `external_colour`.
+fn fill_chunky_dd(
+    materials: &mut Assets<DaoVfxMesh>,
+    handle: &Handle<DaoVfxMesh>,
+    slot: &ComputedFigureLight,
+    cube: &Handle<Image>,
+) {
+    let mut light_pos_reach = [Vec4::ZERO; 3];
+    let mut light_color = [Vec4::ZERO; 3];
+    for (i, light) in slot.points.iter().filter(|l| l.color.w == 0.0).take(3).enumerate() {
+        light_pos_reach[i] = light.pos_reach;
+        light_color[i] = light.color;
+    }
+    if materials.get(handle).is_some_and(|material| {
+        material.reflection != *cube
+            || material.params.sun_direction != slot.sun_direction
+            || material.params.sun_color != slot.sun_colour
+            || material.params.light_pos_reach != light_pos_reach
+            || material.params.light_color != light_color
+    }) && let Some(mut material) = materials.get_mut(handle)
+    {
+        material.reflection = cube.clone();
+        material.params.sun_direction = slot.sun_direction;
+        material.params.sun_color = slot.sun_colour;
+        material.params.light_pos_reach = light_pos_reach;
+        material.params.light_color = light_color;
+    }
+}
 
 /// Bind the full point-light slice and the sun and probe uniforms to a figure's material.
 fn fill_figure(

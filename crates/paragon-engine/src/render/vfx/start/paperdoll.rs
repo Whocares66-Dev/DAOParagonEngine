@@ -85,14 +85,13 @@ pub(crate) fn start_paperdoll_effects(
             };
             let mut effect = spawn_effect(
                 &mut commands,
-                &mut assets.meshes,
+                assets.spawn_resources(),
                 asset,
                 owner,
                 &owner_hooks,
                 level_root,
                 Some(filter),
                 scale,
-                assets.settings.as_deref(),
             );
             effect.follows = (!crust_attached).then_some(effect.asset.row.fixed_orientation);
             if crust_attached {

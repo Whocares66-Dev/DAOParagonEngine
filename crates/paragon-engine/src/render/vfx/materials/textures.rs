@@ -50,6 +50,42 @@ impl EffectLibrary {
         made
     }
 
+    /// A 1x1x6 black cubemap handle for `DaoVfxMesh::reflection`, reusing `DefaultTextures::black_cube` when
+    /// available and lazily creating a stand-in otherwise (e.g. minimal unit-test worlds).
+    pub(super) fn blank_cube(
+        &mut self,
+        images: &mut Assets<Image>,
+        defaults: Option<&crate::render::material::DefaultTextures>,
+    ) -> Handle<Image> {
+        if let Some(defaults) = defaults {
+            return defaults.black_cube.clone();
+        }
+        self.blank_cube
+            .get_or_insert_with(|| images.add(crate::render::material::black_cube_image()))
+            .clone()
+    }
+
+    /// Resolves an optional texture slot from `loaded`: checks `DefaultTextures::named` first (so `.mat` defaults
+    /// like `Default_Black` or `Default_SpecularMask` never trigger missing-file warnings), then loads from the
+    /// install, falling back to `fallback`.
+    pub(super) fn optional_slot_image(
+        &mut self,
+        install: &paragon_assets::Index,
+        images: &mut Assets<Image>,
+        defaults: Option<&crate::render::material::DefaultTextures>,
+        loaded: &super::mao::LoadedMao,
+        slot: &str,
+        fallback: Handle<Image>,
+    ) -> Handle<Image> {
+        let Some(name) = loaded.texture(slot) else {
+            return fallback;
+        };
+        if let Some(default) = defaults.and_then(|d| d.named(&name)) {
+            return default.clone();
+        }
+        self.image(install, images, &name).unwrap_or(fallback)
+    }
+
     /// A tiling texture, sampled as authored bytes for both colour and distortion: the file
     /// `TexManager::TextureManager::Load` (0x00845D80) takes for `name` (core's `texture_manager_load_file`: the name's
     /// own file, or with none the first of `.dds`, `.tga`, `.png` and `.jpg` the install has, else

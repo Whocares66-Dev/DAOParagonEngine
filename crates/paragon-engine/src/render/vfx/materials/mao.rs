@@ -29,11 +29,14 @@ impl LoadedMao {
             .unwrap_or(default)
     }
 
+    pub(super) fn vector(&self, name: &str) -> Option<Vec4> {
+        self.values
+            .get(&name.to_ascii_lowercase())
+            .and_then(|v| crate::render::material::vector(v))
+    }
+
     pub(super) fn user_colour(&self, tint: Option<Vec4>, use_variation_tint: bool) -> Vec4 {
-        let own = self
-            .values
-            .get("mml_vusercolormultiplier")
-            .and_then(|v| crate::render::material::vector(v));
+        let own = self.vector("mml_vUserColorMultiplier");
         set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE)
     }
 }

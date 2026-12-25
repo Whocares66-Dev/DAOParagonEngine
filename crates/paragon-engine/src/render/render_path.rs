@@ -1353,14 +1353,11 @@ mod tests {
         });
         let _vfx_mesh_h = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(DaoVfxMesh {
             params: DaoVfxMeshParams {
-                user_colour: Vec4::ONE,
-                external_colour: Vec4::ONE,
                 fog_scene: level_fog,
                 misc: Vec4::ZERO,
-                family: Vec4::ZERO,
+                ..DaoVfxMeshParams::default()
             },
-            decal: default(),
-            state: Draw::opaque(),
+            ..DaoVfxMesh::default()
         });
 
         app.update();

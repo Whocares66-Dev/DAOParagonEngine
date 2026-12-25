@@ -1,9 +1,11 @@
 //! Instantiate an effect's hierarchy, meshes, lights, and emitter simulations.
 use super::hooks::{copy_counts, hooks_of, hooks_pair};
 use crate::render::material::effects::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
+use crate::render::material::static_mesh::StaticInstance;
+use crate::render::render_path::Vanilla;
 use crate::render::vfx::asset::{EffectAsset, EffectMeshMaterial};
 use crate::render::vfx::emitter::EmitterSim;
-use crate::render::vfx::materials::VfxMaterial;
+use crate::render::vfx::materials::{SpawnResources, VfxMaterial};
 use crate::render::vfx::playing::{VfxMeshNode, VisualEffect, life_of, node_of};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
@@ -18,6 +20,11 @@ use std::sync::Arc;
 /// attached beneath a figure so figure-mesh readiness checks and paperdoll/portrait cloning skip it.
 #[derive(Component)]
 pub(crate) struct EffectVisualMesh;
+
+/// Marks a `VFXChunkyDD` (`DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse`) mesh entity so figure lighting
+/// (`render/lights/figures.rs`) supplies its room reflection cubemap, sun, and point lights.
+#[derive(Component)]
+pub(crate) struct ChunkyDistortionMesh;
 
 fn spawn_hidden_mesh(
     commands: &mut Commands,
@@ -59,18 +66,18 @@ pub(crate) enum EmitterFilter {
 /// ([`hooks_pair`]) no copy is given a dependency (0x0056302C skips them all), and each stays in the effect where
 /// `Instantiate` (0x005B3080) made it: under its item's parent, below the crust node that holds the copies, which
 /// carries the item's transform as each copy does (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so twice.
+#[expect(clippy::too_many_arguments, reason = "effect instantiation inputs")]
 pub(crate) fn spawn_effect(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    mut res: SpawnResources<'_>,
     asset: Arc<EffectAsset>,
     owner: Entity,
     owner_hooks: &[(u8, Entity)],
     level_root: Entity,
     filter: Option<EmitterFilter>,
     scale: f32,
-    settings: Option<&crate::settings::Settings>,
 ) -> VisualEffect {
-    let skip_emitters = settings.map_or(&[][..], |s| s.graphics.vfx_skip.as_slice());
+    let skip_emitters = res.settings.map_or(&[][..], |s| s.graphics.vfx_skip.as_slice());
     let root = commands
         .spawn((
             Name::new(format!("vfx {}", asset.row.label)),
@@ -147,10 +154,17 @@ pub(crate) fn spawn_effect(
                 EffectMeshMaterial::Vfx {
                     material,
                     material_colour,
+                    distortion,
+                    chunky_dd,
                 } => {
-                    let entity = commands
-                        .spawn((base, Mesh3d(m.mesh.clone()), MeshMaterial3d(material.clone())))
-                        .id();
+                    let mut spawned = commands.spawn((base, Mesh3d(m.mesh.clone()), MeshMaterial3d(material.clone())));
+                    if let Some(distortion) = distortion {
+                        spawned.insert(crate::render::distortion_mask::DistortionDraw(distortion.clone()));
+                    }
+                    if *chunky_dd {
+                        spawned.insert(ChunkyDistortionMesh);
+                    }
+                    let entity = spawned.id();
                     if material_colour.is_some() {
                         vfx_meshes.push(VfxMeshNode {
                             item: m.item,
@@ -160,11 +174,38 @@ pub(crate) fn spawn_effect(
                     }
                 }
                 EffectMeshMaterial::Surface { material, casts_shadow } => {
+                    // Allocate a `StaticInstances` tag for `Vanilla::Static` effect meshes so `fill_figures` lights
+                    // crust-attached `Static.mat`/`Prop.mat` meshes (e.g. Entropy Root, Leliana's lute) with room
+                    // probe irradiance and point lights, and clone mutable lit material handles per spawned copy so
+                    // multiple figures never clobber one another's sun, cubemap, or character lights.
+                    let (material, tag) = match material {
+                        Vanilla::Static(handle) => {
+                            let handle = res
+                                .statics
+                                .as_deref_mut()
+                                .and_then(|store| store.get(handle).cloned().map(|cloned| store.add(cloned)))
+                                .unwrap_or_else(|| handle.clone());
+                            let tag = res
+                                .static_instances
+                                .as_deref_mut()
+                                .map(|instances| instances.add_indexed(StaticInstance::default(), std::iter::empty()));
+                            (Vanilla::Static(handle), tag)
+                        }
+                        Vanilla::Character(handle) => {
+                            let handle = res
+                                .characters
+                                .as_deref_mut()
+                                .and_then(|store| store.get(handle).cloned().map(|cloned| store.add(cloned)))
+                                .unwrap_or_else(|| handle.clone());
+                            (Vanilla::Character(handle), None)
+                        }
+                        other => (other.clone(), None),
+                    };
                     let mut entity = commands.spawn(base);
                     crate::render::render_path::insert_rendered_mesh(
                         &mut entity,
                         Mesh3d(m.mesh.clone()),
-                        crate::render::render_path::PathMaterials::new(material.clone(), None),
+                        crate::render::render_path::PathMaterials::new(material, tag),
                         *casts_shadow,
                     );
                 }
@@ -218,7 +259,7 @@ pub(crate) fn spawn_effect(
                 VfxMaterial::Sprite { sprite, distortion } => {
                     let (entity, mesh) = spawn_hidden_mesh(
                         commands,
-                        meshes,
+                        res.meshes,
                         name,
                         Some(emitter_mesh()),
                         level_root,
@@ -236,19 +277,19 @@ pub(crate) fn spawn_effect(
                 }
                 VfxMaterial::Distortion(m) => spawn_hidden_mesh(
                     commands,
-                    meshes,
+                    res.meshes,
                     name,
                     Some(emitter_mesh()),
                     level_root,
                     crate::render::distortion_mask::DistortionDraw(m.clone()),
                 ),
                 // Its own entities draw it ([`crate::render::vfx::emitter::mesh_particles::draw_mesh_particles`]).
-                VfxMaterial::Mesh(..) => spawn_hidden_mesh(commands, meshes, name, None, level_root, ()),
+                VfxMaterial::Mesh(..) => spawn_hidden_mesh(commands, res.meshes, name, None, level_root, ()),
             };
             let splat_mesh = asset.splat_materials.get(i).and_then(Option::as_ref).map(|material| {
                 spawn_hidden_mesh(
                     commands,
-                    meshes,
+                    res.meshes,
                     format!("splats {}", item.name),
                     Some(empty_mesh()),
                     level_root,

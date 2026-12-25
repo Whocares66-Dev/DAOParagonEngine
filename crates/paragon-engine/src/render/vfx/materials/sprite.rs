@@ -238,15 +238,17 @@ impl EffectLibrary {
         made
     }
 
-    /// Builds a particle screen-distortion pass (`DistortionVFX*.vsh` + `DistortionGeom.psh`), used both as Pass 0 of
-    /// `DADistortionMask.mat` and as Pass 1 of two-pass `DistortionMaskDiffuse.mat` emitters.
-    fn particle_distortion(
+    /// Builds a screen-distortion pass (`DistortionGeom.psh`), shared by Pass 0 of `DADistortionMask.mat`, Pass 1 of
+    /// two-pass `DistortionMaskDiffuse.mat` sprite emitters (`DistortionKind::Particle`), and Pass 1 of
+    /// `DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse` effect meshes (`DistortionKind::Geometry`).
+    pub(super) fn distortion_pass(
         &mut self,
         install: &paragon_assets::Index,
         assets: &mut VfxAssets,
         object: &str,
         loaded: &LoadedMao,
-        sheet: Vec3,
+        kind: DistortionKind,
+        sheet: Option<Vec3>,
     ) -> Result<Handle<DaoDistortion>, String> {
         let normal = loaded
             .texture("mml_tDistortion")
@@ -259,13 +261,36 @@ impl EffectLibrary {
             .texture("mml_tDistortionModifiers")
             .and_then(|m| self.image(install, &mut assets.images, &m))
             .unwrap_or(white);
-        let sheet_shader = loaded.vertex.contains("_cs");
+        let contact_sheet = match sheet {
+            Some(sheet) => sheet.extend(if loaded.vertex.contains("_cs") { 1.0 } else { 0.0 }),
+            None => Vec4::ZERO,
+        };
         Ok(assets.distortions.add(DaoDistortion {
-            params: distortion_params(loaded, sheet.extend(if sheet_shader { 1.0 } else { 0.0 })),
+            params: distortion_params(loaded, contact_sheet),
             distortion,
             modifiers,
-            kind: DistortionKind::Particle,
+            kind,
         }))
+    }
+
+    /// Loads Pass 1 (`DistortionGeom.psh`) of a two-pass `DistortionMaskDiffuse.mat` object when present.
+    pub(super) fn optional_pass1_distortion(
+        &mut self,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
+        assets: &mut VfxAssets,
+        object: &str,
+        kind: DistortionKind,
+        sheet: Option<Vec3>,
+    ) -> Option<Handle<DaoDistortion>> {
+        load_mao_pass_at(install, definitions, object, 1)
+            .ok()
+            .filter(|pass1| pass1.pixel == "distortiongeom.psh")
+            .and_then(|pass1| {
+                self.distortion_pass(install, assets, object, &pass1, kind, sheet)
+                    .map_err(|e| warn!("{e}"))
+                    .ok()
+            })
     }
 
     /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
@@ -298,20 +323,19 @@ impl EffectLibrary {
             let loaded = load_mao_pass(install, definitions, &object)?;
             // The node's sheet, or the material's own value where the node sets none (0x00560C65 skips SetParameter).
             let sheet = sheet
-                .or_else(|| {
-                    loaded
-                        .values
-                        .get("mml_vcontactsheetparams")
-                        .and_then(|v| crate::render::material::vector(v))
-                        .map(bevy::math::Vec4::truncate)
-                })
+                .or_else(|| loaded.vector("mml_vContactSheetParams").map(Vec4::truncate))
                 .unwrap_or(Vec3::ONE);
             if loaded.pixel == "distortiongeom.psh" {
                 // DADistortionMask.mat's Particle (DistortionVFX.vsh) and Particle_CS
                 // (DistortionVFX_CS.vsh).
-                return Ok(VfxMaterial::Distortion(
-                    self.particle_distortion(install, assets, &object, &loaded, sheet)?,
-                ));
+                return Ok(VfxMaterial::Distortion(self.distortion_pass(
+                    install,
+                    assets,
+                    &object,
+                    &loaded,
+                    DistortionKind::Particle,
+                    Some(sheet),
+                )?));
             }
             // The pixel shader's family: vfx0.psh (Blend, Blend_Atm), vfx0_dba.psh / sm2_vfx0_dba.psh
             // (Blend_DBA, Blend_ContactSheet_DBA, Additive_DBA, Additive_ContactSheet_DBA), vfx0_addv.psh,
@@ -360,14 +384,14 @@ impl EffectLibrary {
             };
             // Two-pass `DistortionMaskDiffuse.mat` emitters (`VFX*DistortionDiffuse`): Pass 0 draws the sprite and
             // Pass 1 draws `DistortionVFX*.vsh` + `DistortionGeom.psh` into `DistortionMask`.
-            let distortion = load_mao_pass_at(install, definitions, &object, 1)
-                .ok()
-                .filter(|pass1| pass1.pixel == "distortiongeom.psh")
-                .and_then(|pass1| {
-                    self.particle_distortion(install, assets, &object, &pass1, sheet)
-                        .map_err(|e| warn!("{e}"))
-                        .ok()
-                });
+            let distortion = self.optional_pass1_distortion(
+                install,
+                definitions,
+                assets,
+                &object,
+                DistortionKind::Particle,
+                Some(sheet),
+            );
             Ok(VfxMaterial::Sprite {
                 sprite: assets.materials.add(DaoVfx {
                     params,
