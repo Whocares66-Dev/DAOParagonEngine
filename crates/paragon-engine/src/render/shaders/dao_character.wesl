@@ -73,7 +73,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, PbrSurface, pbr_
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow_at};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_3d, bindless_textures_cube};
 @if(BINDLESS)
@@ -493,7 +493,7 @@ struct SplitLit {
 
 fn face_lit(
     p: vec3<f32>, n: vec3<f32>, geometric: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>,
-    strength: f32, m: f32,
+    strength: f32, m: f32, pixel: vec2<f32>,
 ) -> SplitLit {
     // The rim's view factor: sat(1.5 - distance to the eye) x max(sat(w), 0.01), w from the head
     // axis (the vertical here): pow(sat(1 - V.radial), 1.5).
@@ -513,15 +513,25 @@ fn face_lit(
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = load_character_light(light_slice.x + i);
+        let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
+        let l = to_light / d;
+        var pt_sh = 1.0;
+        if (dot(n, l) > -0.32) {
+            pt_sh = point_light_shadow_at(p, geometric, light.pos_reach.xyz, pixel);
+        }
+        let f = lamp_falloff(to_light, reach) * pt_sh;
         if (light.color.w >= 0.5) {
-            let lit = face_light(p, n, v, to_light / d, light.color.rgb, f, strength, rim_view, m);
+            let lit = face_light(p, n, v, l, light.color.rgb, f, strength, rim_view, m);
             total.diffuse_linear += lit.diffuse;
             total.specular_linear += lit.specular;
         } else {
-            let lit = face_light(p, n, v, to_light / d, light.color.rgb, f, strength, rim_view, m);
+            let lit = face_light(p, n, v, l, light.color.rgb, f, strength, rim_view, m);
             total.diffuse_authored += lit.diffuse;
             total.specular_authored += lit.specular;
         }
@@ -578,10 +588,15 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = load_character_light(light_slice.x + i);
+        let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
         let l = to_light / d;
-        let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, n, light.pos_reach.xyz);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         let wrap = fall * max(dot(n, l) * 0.75 + 0.25, 0.0);
@@ -733,10 +748,19 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = load_character_light(light_slice.x + i);
+        let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
-        let weight = f * max(dot(n, to_light / d), 0.0);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
+        let ndotl = dot(n, to_light / d);
+        if (ndotl <= 0.0) {
+            continue;
+        }
+        let f = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
+        let weight = f * ndotl;
         if (light.color.w >= 0.5) {
             diffuse_linear += weight * light.color.rgb;
         } else {
@@ -831,10 +855,19 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = load_character_light(light_slice.x + i);
+        let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, n, light.pos_reach.xyz);
-        let weight = f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
+        let wrap = dot(n, to_light / d) * 0.75 + 0.25;
+        if (wrap <= 0.0) {
+            continue;
+        }
+        let f = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
+        let weight = f * wrap;
         if (light.color.w >= 0.5) {
             lit_linear += weight * light.color.rgb;
         } else {
@@ -1155,20 +1188,29 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = load_character_light(light_slice.x + i);
+        let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, light.pos_reach.w) * point_light_shadow(p, geometric, light.pos_reach.xyz);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
+        let l = to_light / d;
+        if (dot(n, l) < 0.0) {
+            continue;
+        }
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
         @if(DAO_PBR) {
             if (use_pbr) {
-                lights = add_equipment_light(lights, surface, coat, n, v, to_light / d, pbr_incident(light.color.rgb, light.color.w >= 0.5) * fall);
+                lights = add_equipment_light(lights, surface, coat, n, v, l, pbr_incident(light.color.rgb, light.color.w >= 0.5) * fall);
             }
         }
         if (light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, direct_exponent);
+            let lit = dao_specular_light_linear(n, v, l, light.color.rgb, direct_exponent);
             diffuse_linear += fall * lit.diffuse;
             specular_linear += fall * lit.specular;
         } else {
-            let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, direct_exponent);
+            let lit = blinn_phong_light(n, v, l, light.color.rgb, direct_exponent);
             diffuse_authored += fall * lit.diffuse;
             specular_authored += fall * lit.specular;
         }
@@ -1377,7 +1419,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let se = mat_specular_exponents();
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
-        let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness);
+        let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness, in.position.xy);
         let face_authored_diffuse = max(ambient_authored + f.diffuse_authored, vec3<f32>(0.0)) * albedo_authored;
         let face_authored_specular = max(f.specular_authored * skin_spec, vec3<f32>(0.0));
         colour = srgb_to_linear_extended(face_authored_diffuse + face_authored_specular + emissive_authored);

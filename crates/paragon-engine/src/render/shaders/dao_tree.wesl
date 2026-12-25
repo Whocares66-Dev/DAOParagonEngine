@@ -45,7 +45,7 @@ import bevy_pbr::prepass::bindings as prepass_bindings;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased, sun_shadow_foliage, sun_shadow_replaces_baked, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_at, sun_shadow_foliage_at, sun_shadow_replaces_baked, point_light_shadow_at};
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -684,7 +684,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         shade_normal = n;
         var shadow = 1.0;
         if (reads_sun_maps) {
-            shadow = sun_shadow_biased(in.world_position, geometric, l);
+            shadow = sun_shadow_biased_at(in.world_position, geometric, l, in.clip_position.xy);
         }
         var sun_kept = 1.0;
         if (world_in_maps) {
@@ -699,7 +699,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // (`receives_sun_shadow` 0).
         var sh = 1.0;
         if (reads_sun_maps) {
-            sh = sun_shadow_foliage(in.world_position);
+            sh = sun_shadow_foliage_at(in.world_position, in.clip_position.xy);
         }
         var sun_kept = 1.0;
         if (world_in_maps) {
@@ -717,14 +717,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - in.world_position;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
             continue;
         }
-        let d = max(length(to_light), 0.001);
+        let d = max(sqrt(dist_sq), 0.001);
         let ndotl = dot(shade_normal, to_light / d);
         let diffuse_term = select(max(ndotl, 0.0), abs(ndotl), two_sided);
+        if (diffuse_term <= 0.0) {
+            continue;
+        }
         let pt_normal = select(geometric, -geometric, two_sided && dot(geometric, to_light) < 0.0);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow(in.world_position, pt_normal, light.pos_reach.xyz);
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(in.world_position, pt_normal, light.pos_reach.xyz, in.clip_position.xy);
         dynamic_diffuse += diffuse_term * fall * light.color.rgb;
     }
     let colour_authored = fog_authored(

@@ -51,7 +51,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, Pb
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback, sun_shadow_biased_visibility, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback_at, sun_shadow_biased_visibility_at, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow_at};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -139,8 +139,8 @@ fn vertex(input: Vertex) -> VertexOutput {
     return out;
 }
 
-fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, baked: f32) -> f32 {
-    return sun_shadow_biased_fallback(p, geometric, to_light, baked);
+fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, baked: f32, pixel: vec2<f32>) -> f32 {
+    return sun_shadow_biased_fallback_at(p, geometric, to_light, baked, pixel);
 }
 
 // DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
@@ -441,26 +441,30 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
             continue;
         }
-        let d = max(length(to_light), 0.001);
+        let d = max(sqrt(dist_sq), 0.001);
         let ndotl = dot(n, to_light / d);
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, n, light.pos_reach.xyz);
+        if (brightness <= 0.0) {
+            continue;
+        }
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         dynamic_diffuse += brightness * fall * light.color.rgb;
     }
     var lit_authored: vec3<f32>;
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
     } else if (sun_shadow_replaces_baked()) {
-        let lit_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), lightmap_raw.a);
+        let lit_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), lightmap_raw.a, in.position.xy);
         let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
         lit_authored = lm_srgb * (1.0 - REALTIME_LIGHTMAP_DARKEN * extra_darken) + sun * lit_shadow + dynamic_diffuse;
     } else {
         let split_blend = scene_fog[material.fog_scene.x].params.z;
         let darken = saturate(split_blend) * 0.35 + 0.15;
-        let char_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), 1.0);
+        let char_shadow = terrain_sun_shadow(p, n, sun_shadow_to_light(), 1.0, in.position.xy);
         lit_authored = lm_srgb * (darken * (char_shadow - 1.0) + 1.0) + sun * (char_shadow * lightmap_raw.a) + dynamic_diffuse;
     }
     let colour_authored = fog_authored(
@@ -558,7 +562,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lamp_shadow = 1.0;
     if (has_shadow_dir) {
         if (back_face < 1.0) {
-            let shadows = sun_shadow_biased_visibility(p, geometric, to_shadow_light, select(1.0, lightmap_raw.a, replaces_baked));
+            let shadows = sun_shadow_biased_visibility_at(p, geometric, to_shadow_light, select(1.0, lightmap_raw.a, replaces_baked), in.position.xy);
             lit_shadow = shadows.x;
             lamp_shadow = max(shadows.y, back_face);
         } else {
@@ -589,17 +593,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let light = dynamic_lights.lights[i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
             continue;
         }
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
-        let dl = blinn_phong_light(n, to_eye_unit, to_light / d, light.color.rgb, power);
+        let d = max(sqrt(dist_sq), 0.001);
+        let l = to_light / d;
+        if (dot(n, l) < 0.0) {
+            continue;
+        }
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
+        let dl = blinn_phong_light(n, to_eye_unit, l, light.color.rgb, power);
         dynamic_diffuse += fall * dl.diffuse;
         dynamic_specular += fall * dl.specular;
         @if(DAO_PBR) {
             if (use_pbr) {
-                pbr_dynamic += pbr_specular(n, to_eye_unit, to_light / d, pbr_incident(light.color.rgb * fall, false), surface);
+                pbr_dynamic += pbr_specular(n, to_eye_unit, l, pbr_incident(light.color.rgb * fall, false), surface);
             }
         }
     }

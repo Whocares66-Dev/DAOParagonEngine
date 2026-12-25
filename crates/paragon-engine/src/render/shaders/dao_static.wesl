@@ -45,11 +45,11 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, dao_sample_lightmap_grad, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback_at, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow_at};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -292,6 +292,33 @@ fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f3
     }
 }
 
+fn sample_lightmap_grad(slot: u32, uv: vec2<f32>, ddx_lm: vec2<f32>, ddy_lm: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        @if(ENHANCED_RELIEF) {
+            let tex_size = vec2<f32>(textureDimensions(bindless_textures_2d[b.lightmap_texture]));
+            let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+            let s00 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s10 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s01 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+            let s11 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+            return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+        }
+        @else {
+            return textureSampleGrad(
+                bindless_textures_2d[b.lightmap_texture],
+                bindless_samplers_filtering[b.lightmap_sampler],
+                uv,
+                ddx_lm,
+                ddy_lm,
+            );
+        }
+    }
+    @else {
+        return dao_sample_lightmap_grad(lightmap_texture, lightmap_sampler, uv, ddx_lm, ddy_lm, offset_scale);
+    }
+}
+
 fn sample_normal(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -436,8 +463,8 @@ fn relief_size(slot: u32) -> vec2<f32> {
     }
 }
 
-fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
-    return sun_shadow_biased_fallback(p, geometric, to_light, fallback);
+fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32, pixel: vec2<f32>) -> f32 {
+    return sun_shadow_biased_fallback_at(p, geometric, to_light, fallback, pixel);
 }
 
 // The least a prop's near-partition shadow leaves of the light (Prop1.psh's c31.z, `max r3.y, r2.w, c31.z`).
@@ -1087,22 +1114,31 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0u; i < light_slice.y; i++) {
         let light = mesh_lamp(slot, light_slice, i);
         let pos_reach = light.pos_reach;
+        let reach = pos_reach.w;
         let to_light = pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
+            continue;
+        }
+        let d = max(sqrt(dist_sq), 0.001);
+        let l_dir = to_light / d;
+        if (dot(n, l_dir) <= 0.0) {
+            continue;
+        }
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, pos_reach.xyz, in.position.xy);
         @if(DAO_PBR) {
             if (use_pbr) {
-                pbr_lamps += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+                pbr_lamps += pbr_specular(n, v, l_dir, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
             }
         }
         if (moving && light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, l_dir, light.color.rgb, exponent);
             lamp_diffuse_linear += fall * lit.diffuse;
             if (!fast) {
                 lamp_specular_linear += fall * lit.specular;
             }
         } else {
-            let lit = dao_specular_light_authored(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_authored(n, v, l_dir, light.color.rgb, exponent);
             lamp_diffuse += fall * lit.diffuse;
             // Static1_Fast.psh works out no highlight for the lamps.
             if (!fast) {
@@ -1132,24 +1168,29 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let light = load_dynamic_light(slot, dynamic_slice.x + i);
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        let dist_sq = dot(to_light, to_light);
+        if (reach <= 0.0 || dist_sq >= reach * reach) {
             continue;
         }
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
+        let d = max(sqrt(dist_sq), 0.001);
+        let l_dir = to_light / d;
+        if (dot(n, l_dir) <= 0.0) {
+            continue;
+        }
+        let fall = lamp_falloff(to_light, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, in.position.xy);
         @if(DAO_PBR) {
             if (use_pbr) {
-                pbr_dynamic += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+                pbr_dynamic += pbr_specular(n, v, l_dir, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
             }
         }
         if (moving && light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_linear(n, v, l_dir, light.color.rgb, exponent);
             dynamic_diffuse_linear += fall * lit.diffuse;
             if (!fast) {
                 dynamic_specular_linear += fall * lit.specular;
             }
         } else {
-            let lit = dao_specular_light_authored(n, v, to_light / d, light.color.rgb, exponent);
+            let lit = dao_specular_light_authored(n, v, l_dir, light.color.rgb, exponent);
             dynamic_diffuse += fall * lit.diffuse;
             if (!fast) {
                 dynamic_specular += fall * lit.specular;
@@ -1158,9 +1199,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
+    let ddx_lm = dpdx(lightmap_uv);
+    let ddy_lm = dpdy(lightmap_uv);
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
-    let lm_raw = select(sample_lightmap(slot, lightmap_uv, inst_lm_scale), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    var lm_raw = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (!prop) {
+        lm_raw = sample_lightmap_grad(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale);
+    }
     let lm_srgb = select(lm_raw.rgb, vec3<f32>(0.0), prop);
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
@@ -1183,7 +1229,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let samples_shadow = has_shadow_dir && (replaces_baked || variant != 5u);
     if (samples_shadow) {
         if (back_face < 1.0) {
-            shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback);
+            shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback, in.position.xy);
             if (!replaces_baked && (variant == 4u || variant == 6u)) {
                 shadow = max(shadow, prop_shadow_floor(p));
             }

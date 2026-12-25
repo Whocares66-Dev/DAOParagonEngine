@@ -657,22 +657,25 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     for f in [
         "sun_shadow_to_light",
         "sun_shadow_replaces_baked",
-        "sun_shadow_csm_visibility",
+        "sun_shadow_csm_visibility_at",
     ] {
         assert!(sh.uses_global(f, "lights"), "dao_shadow::{f}");
     }
     for (caller, callee) in [
-        ("sun_shadow_csm_visibility", "interleaved_gradient_noise"),
+        ("sun_shadow_csm_visibility_at", "interleaved_gradient_noise"),
+        ("sun_shadow_csm_visibility_at", "cascade_taps"),
+        ("sun_shadow_csm_visibility_at", "pcf_vogel"),
+        ("sun_shadow_csm_visibility", "sun_shadow_csm_visibility_at"),
         ("sun_shadow_csm_visibility", "screen_pixel_of"),
-        ("sun_shadow_csm_visibility", "cascade_taps"),
-        ("sun_shadow_csm_visibility", "pcf_vogel"),
         ("sun_shadow", "sun_shadow_csm_taps_fallback"),
         ("sun_shadow_taps", "sun_shadow_csm_taps_fallback"),
         ("sun_shadow_foliage", "sun_shadow_csm_taps_fallback"),
         ("sun_shadow_csm_taps_fallback", "sun_shadow_csm_visibility"),
         ("sun_shadow_biased", "sun_shadow_biased_fallback"),
         ("sun_shadow_biased_fallback", "sun_shadow_biased_visibility"),
-        ("sun_shadow_biased_visibility", "sun_shadow_csm_visibility"),
+        ("sun_shadow_biased_visibility", "sun_shadow_biased_visibility_at"),
+        ("sun_shadow_biased_visibility_at", "sun_shadow_csm_visibility_at"),
+        ("point_light_shadow", "point_light_shadow_at"),
     ] {
         assert!(sh.calls(caller, callee), "dao_shadow::{caller} -> {callee}");
     }
@@ -682,7 +685,7 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
             >= 1
     );
     assert!(
-        sh.sample_count("point_light_shadow", Some("point_shadow_textures"), |l, cmp| cmp
+        sh.sample_count("point_light_shadow_at", Some("point_shadow_textures"), |l, cmp| cmp
             && matches!(l, naga::SampleLevel::Zero))
             >= 1
     );
@@ -695,8 +698,8 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     for (c, t) in [
         ("fragment", "sun_shadow_to_light"),
         ("fragment", "static_sun_shadow"),
-        ("fragment", "point_light_shadow"),
-        ("static_sun_shadow", "sun_shadow_biased_fallback"),
+        ("fragment", "point_light_shadow_at"),
+        ("static_sun_shadow", "sun_shadow_biased_fallback_at"),
     ] {
         assert!(st.calls(c, t), "dao_static::{c} -> {t}");
     }
@@ -706,14 +709,14 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
         include_str!("../shaders/dao_terrain.wesl"),
         &point_defs,
     );
-    assert!(tr.calls("vertex", "terrain_lamp") && !tr.calls("terrain_lamp", "point_light_shadow"));
+    assert!(tr.calls("vertex", "terrain_lamp") && !tr.calls("terrain_lamp", "point_light_shadow_at"));
     for (c, t) in [
         ("fragment", "sun_shadow_to_light"),
-        ("fragment", "sun_shadow_biased_visibility"),
-        ("fragment", "point_light_shadow"),
+        ("fragment", "sun_shadow_biased_visibility_at"),
+        ("fragment", "point_light_shadow_at"),
         ("terrain3", "terrain_sun_shadow"),
-        ("terrain3", "point_light_shadow"),
-        ("terrain_sun_shadow", "sun_shadow_biased_fallback"),
+        ("terrain3", "point_light_shadow_at"),
+        ("terrain_sun_shadow", "sun_shadow_biased_fallback_at"),
     ] {
         assert!(tr.calls(c, t), "dao_terrain::{c} -> {t}");
     }
@@ -727,7 +730,7 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(ch.calls_conditionally("character_sun_shadow", "sun_shadow_biased"));
     for f in ["face_lit", "hair", "eye", "hair2", "fragment"] {
         assert!(
-            ch.calls(f, "character_sun_shadow") && ch.calls(f, "point_light_shadow"),
+            ch.calls(f, "character_sun_shadow") && ch.calls(f, "point_light_shadow_at"),
             "dao_character::{f}"
         );
     }
@@ -746,9 +749,9 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     let tm = harness.link_module("dao_tree.wesl", tree_src, &point_defs);
     assert!(
         tm.calls("vertex", "wind_move")
-            && tm.calls("fragment", "sun_shadow_biased")
-            && tm.calls("fragment", "sun_shadow_foliage")
-            && tm.calls("fragment", "point_light_shadow")
+            && tm.calls("fragment", "sun_shadow_biased_at")
+            && tm.calls("fragment", "sun_shadow_foliage_at")
+            && tm.calls("fragment", "point_light_shadow_at")
     );
 }
 

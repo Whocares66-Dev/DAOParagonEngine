@@ -550,6 +550,35 @@ fn dao_bicubic_lightmap_taps(
     return DaoBicubicTaps(uv0, uv1, g0);
 }
 
+@if(ENHANCED_RELIEF)
+fn dao_sample_lightmap_grad(
+    tex: texture_2d<f32>,
+    samp: sampler,
+    uv: vec2<f32>,
+    ddx_lm: vec2<f32>,
+    ddy_lm: vec2<f32>,
+    offset_scale: vec4<f32>,
+) -> vec4<f32> {
+    let tex_size = vec2<f32>(textureDimensions(tex));
+    let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+    let s00 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s10 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+    let s01 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+    let s11 = textureSampleGrad(tex, samp, vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+    return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+}
+@else
+fn dao_sample_lightmap_grad(
+    tex: texture_2d<f32>,
+    samp: sampler,
+    uv: vec2<f32>,
+    ddx_lm: vec2<f32>,
+    ddy_lm: vec2<f32>,
+    offset_scale: vec4<f32>,
+) -> vec4<f32> {
+    return textureSampleGrad(tex, samp, uv, ddx_lm, ddy_lm);
+}
+
 // Under `ENHANCED_RELIEF`, 4-tap cubic B-spline lightmap fetch clamped inside `offset_scale` with
 // continuous UV derivatives; otherwise vanilla single-tap bilinear sampling (`terrain1.psh:261`,
 // `static1.psh:278`) so 1-texel baked shadows keep full authored depth.
