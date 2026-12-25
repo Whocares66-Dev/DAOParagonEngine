@@ -7,9 +7,9 @@
 // Paragon keeps the material inputs and replaces the surface response with
 // filtered waves, depth-dependent transmission and a shared ray reflection pass.
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body};
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body, water_environment};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -111,8 +111,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_texture,
         ssr_scene_sampler,
     );
-    let env_authored = mix(cube_authored, linear_to_srgb_extended(ssr.rgb), ssr.a);
-    let mirrored_authored = (pow(highlight, material.psh[1].z) * sun_authored * water_sh + env_authored) * material.psh[1].y;
+    let relight = scene_fog[material.fog_scene.x].params.w>0.5;
+    let environment = water_environment(srgb_to_linear_extended(cube_authored),ssr,relight,material.psh[1].y);
+    let glint = pow(highlight,max(1.,material.psh[1].z))*sun_authored*water_sh*material.psh[1].y;
     let foam0 = textureSample(decal_texture, decal_sampler, uv_foam0);
     let foam1 = textureSample(decal_texture, decal_sampler, uv_foam1);
     let foam_alpha = foam0.a * foam1.a;
@@ -125,23 +126,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_texture,
         ssr_scene_sampler,
     );
-    let transmitted = water_body(refr,srgb_to_linear_extended(diffuse_authored),coverage_mask);
-    let reflection = srgb_to_linear_extended(max(mirrored_authored,vec3<f32>(0.)));
+    var transmitted = water_body(refr,srgb_to_linear_extended(diffuse_authored),coverage_mask);
+    // In replacement mode the opaque snapshot contains unlit albedo.
+    // Attenuate it before refraction. Preserve the authored shore transition.
+    if relight && refr.has_scene>0.5 {
+        transmitted *= vec3<f32>(0.28,0.39,0.44)*(0.46+0.54*water_sh);
+    }
+    let reflection = environment + srgb_to_linear_extended(glint);
     let shallow = 1.-smoothstep(0.04,0.65,refr.depth);
     let froth = saturate(foam_alpha*(1.25+shallow)+0.12*shallow*foam0.a);
     let foam_light = srgb_to_linear_extended((foam0.rgb+foam1.rgb)*0.68)*(0.45+0.55*water_sh);
     var colour = mix(mix(transmitted,reflection,fresnel),foam_light,froth);
     let coverage = refr.shore_fade*max(coverage_mask,froth*mask);
     let surface_alpha = 1.;
-    let strength = coverage*(1.-froth)*saturate(material.psh[1].y)*(0.10+0.60*fresnel);
+    let strength = coverage*(1.-froth)*saturate(material.psh[1].y)*(0.18+0.62*fresnel);
     var kept = 1.;
     if material.water_fog.x>0. && material.fog_scene.x!=0u {
         kept = saturate(max(fog_kept,material.water_fog.y));
         colour = mix(srgb_to_linear_extended(scene_fog[material.fog_scene.x].colour.rgb),colour,kept);
     }
-    if textureDimensions(water_surface).x>1u && coverage>0.001 && n_dot_v>0. {
+    // Sparse shore pixels are mostly terrain. Keep them in the terrain
+    // lighting pass so the exposed bed does not form an unlit bright border.
+    if textureDimensions(water_surface).x>1u && coverage>0.65 && n_dot_v>0. {
         let z = -(view.view_from_world*in.world_position).z;
-        textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept,z));
+        textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept*smoothstep(0.65,0.95,coverage),z));
     }
     return vec4<f32>(colour,coverage*surface_alpha);
 }

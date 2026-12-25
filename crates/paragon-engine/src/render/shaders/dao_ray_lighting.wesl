@@ -191,7 +191,11 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec3<f
         // through walls, even when the surface is outside the camera view.
         let sun_cos = max(dot(n,u.sun_view_dir.xyz),0.);
         if u.sun_view_dir.w>0. && sun_cos>0. && trace_distance(shadow_origin,u.sun_view_dir.xyz,80.,4u)>=80. {
-            radiance += throughput * intensity * (sun_cos*0.31831);
+            // Use the same diffuse units as the primary sun and the lamps.
+            // Cosine sampling already accounts for the Lambertian factor.
+            // Retain the smaller supplement when lightmaps supply indirect sun.
+            let sun_gain = select(0.31831, 1.0, u.gi.w>0.5);
+            radiance += throughput * intensity * (sun_cos*sun_gain);
         }
         let local = local_lighting(shadow_origin,to_world(n));
         // Cosine-weighted sampling cancels the Lambertian 1/pi. Local
@@ -256,7 +260,9 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let biased = here + n * 0.008;
     let origin = (u.world_from_gtao * vec4<f32>(biased, 1.0)).xyz;
     let radius = u.params.y;
-    let samples = i32(u.lighting.w);
+    // Replacement paths already sample hemisphere visibility. Only the
+    // lightmapped mode needs a separate short-range occlusion estimate.
+    let samples = select(i32(u.lighting.w), 0, relight);
     let spin = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
     var occlusion = 0.0;
     var bounce = vec3<f32>(0.0);
@@ -269,7 +275,7 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if d < radius {
             let weight = 1.0 - smoothstep(0.0, radius, d);
             occlusion += weight;
-            if !relight && here.z < BOUNCE_FADE_END {
+            if here.z < BOUNCE_FADE_END {
                 bounce += weight * hit_radiance(biased + dir*d);
             }
         }
@@ -296,8 +302,6 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             }
         }
     }
-    let open = max(0.001, 1.0 - occlusion / f32(samples));
-    let ao = mix(max(GTAO_LEAST, pow(open, u.params.x)), 1.0, saturate(here.z / GTAO_FAR));
     var local = vec4<f32>(0.);
     if relight || here.z < BOUNCE_FADE_END { local = local_lighting(origin,to_world(n)); }
     if relight {
@@ -308,11 +312,16 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if u.sun_view_dir.w>0. && sun_cos>0. && trace_distance(origin,u.sun_view_dir.xyz,160.,4u)>=160. {
             direct_light += u.path.yzw * sun_cos;
         }
-        // Keep the contrast of the original unbaked pass. Lift crevices
-        // only where traced light arrives, without a constant outdoor fill.
-        return vec4<f32>(direct_light + bounce * mix(1.,ao,0.75), 0.);
+        // Each path already tests visibility to the sky and light sources.
+        // Multiplying by AO again loses the colour carried into deep shade.
+        return vec4<f32>(direct_light + bounce, 0.);
     }
-    let vis = max(CONTACT_VIS_FLOOR, ao * light_visibility(origin, biased, n, local.a));
+    let open = max(0.001, 1.0 - occlusion / f32(samples));
+    let ao = mix(max(GTAO_LEAST, pow(open, u.params.x)), 1.0, saturate(here.z / GTAO_FAR));
+    // Contact and hemisphere rays often see the same blocker. Apply the
+    // stronger occlusion once to the already shaded lightmapped surface.
+    let contact = light_visibility(origin, biased, n, local.a);
+    let vis = max(CONTACT_VIS_FLOOR, min(ao, contact));
     let fade = 1.0 - smoothstep(BOUNCE_FADE_START, BOUNCE_FADE_END, here.z);
     // Retain the baked base and supplement it with a small visible direct
     // component, strongest near the emitting surface.
@@ -362,8 +371,12 @@ fn water_reflection(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var visible = false;
     if v.z>0. && all(screen>=vec2<f32>(0.)) && all(screen<vec2<f32>(1.)) {
         let z = textureLoad(linear_depth_tex,vec2<i32>(coord*work),0).r;
-        if abs(z-v.z)<0.04+0.012*v.z {
-            reflected = textureLoad(scene_tex,vec2<i32>(coord*dims),0).rgb;
+        let source_px = vec2<i32>(coord*dims);
+        let water_z = textureLoad(water_surface,source_px,0).w;
+        // Never borrow the precomposited water itself as the colour of
+        // the bank behind it at a shallow shoreline.
+        if abs(z-v.z)<0.04+0.012*v.z && (water_z<=0. || water_z>z+0.015+0.003*z) {
+            reflected = textureLoad(scene_tex,source_px,0).rgb;
             visible = true;
         }
     }

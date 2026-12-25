@@ -1,5 +1,5 @@
 //! Pose and wind inputs are extracted after transform propagation. The draw's
-//! actual GPU mesh supplies topology, weights, UVs and active SpeedTree LOD.
+//! actual GPU mesh supplies topology, weights, UVs and wind deformation.
 use super::enhancements::GraphicsEnhancements;
 use super::material::tree::{ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND, DaoTree, TREE_INSTANCES};
 use super::render_path::PathCamera;
@@ -49,6 +49,7 @@ pub(super) fn extract(
     settings: Extract<Option<Res<GraphicsEnhancements>>>,
     cameras: Extract<Query<&GlobalTransform, With<PathCamera>>>,
     transforms: Extract<Query<&GlobalTransform>>,
+    parents: Extract<Query<&InheritedVisibility>>,
     binds: Extract<Res<Assets<SkinnedMeshInverseBindposes>>>,
     materials: Extract<Res<Assets<DaoTree>>>,
     instances: Extract<
@@ -60,6 +61,9 @@ pub(super) fn extract(
                 Option<&SkinnedMesh>,
                 Option<&MeshMaterial3d<DaoTree>>,
                 Option<&MeshTag>,
+                Option<&super::trees::TreeLod>,
+                Has<super::shadow::EnhancedShadowCaster>,
+                Option<&ChildOf>,
             ),
             (
                 Without<UnderSkyDome>,
@@ -78,8 +82,12 @@ pub(super) fn extract(
     let up = game(*view.up());
     let yaw = (-right.x).atan2(right.y);
     poses.eye = Vec2::new(yaw, (up.x * yaw.cos() + up.y * yaw.sin()).atan2(up.z));
-    for (mesh, transform, visible, skin, material, tag) in &instances {
-        if !visible.get() {
+    for (mesh, transform, visible, skin, material, tag, lod, woody, parent) in &instances {
+        let caster = lod.filter(|_| woody && skin.is_none());
+        // Tree parts are hidden individually by the raster LOD system. Still
+        // honour the level root so unloaded/hidden rooms cannot cast shadows.
+        if !visible.get() && (caster.is_none()
+            || !parent.is_some_and(|p| parents.get(p.parent()).is_ok_and(|v| v.get()))) {
             continue;
         }
         let model = transform.to_matrix();
@@ -118,14 +126,27 @@ pub(super) fn extract(
         } else if let Some(tree) = material.and_then(|h| materials.get(&h.0)) {
             let variant = tree.params.variant;
             // Distant billboard impostors have no stable 3D silhouette.
-            if variant.x == 3.0 || variant.w <= 0.0 || draw.distance > 48.0 * 48.0 {
+            if variant.x == 3.0 || variant.w <= 0.0 {
                 continue;
             }
+            let ray_tag = if let Some(lod) = caster {
+                if draw.distance > 160.0 * 160.0 {
+                    continue;
+                }
+                let Some((mesh, tag)) = lod.ray_part() else { continue };
+                draw.mesh = mesh;
+                tag
+            } else {
+                if draw.distance > 48.0 * 48.0 {
+                    continue;
+                }
+                tag.map_or(0, |t| t.value)
+            };
             draw.tree = Some(Tree {
                 wind: tree.wind.id(),
                 diffuse: (variant.y > 0.).then_some(tree.diffuse.id()),
                 part: variant.x,
-                tag: tag.map_or(0, |t| t.value),
+                tag: ray_tag,
             });
         } else {
             continue;

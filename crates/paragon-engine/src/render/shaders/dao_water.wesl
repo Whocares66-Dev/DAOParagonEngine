@@ -7,9 +7,9 @@
 // Paragon keeps the material inputs and replaces the surface response with
 // filtered waves, depth-dependent transmission and a shared ray reflection pass.
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body};
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body, water_environment};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -93,7 +93,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let flat_mix = normalize(sum + vec3<f32>(0.0, 0.0, 2.0)) - vec3<f32>(0.0, 0.0, 1.0);
     let alpha_in = saturate(vertex_colour.w);
     let wave = flat_mix.xy*0.68 + water_swell(world.xy,t);
-    let n = normalize(vec3<f32>(sqrt(alpha_in)*wave,1.));
+    let n = normalize(vec3<f32>(sqrt(max(0.22,alpha_in))*wave,1.));
     let floor_alpha = pow(alpha_in, material.psh[1].w);         // r1.y
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
@@ -107,7 +107,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflected = normalize(2.0 * n_dot_v * n - v);
     let cube_authored = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
     let ssr = water_ssr_reflection(wp, bevy_axes(reflected), in.position, ssr_scene_texture, ssr_scene_sampler);
-    let env_authored = mix(cube_authored, linear_to_srgb_extended(ssr.rgb), ssr.a);
+    let relight = scene_fog[material.fog_scene.x].params.w>0.5;
+    let environment = water_environment(srgb_to_linear_extended(cube_authored),ssr,relight,material.psh[1].y);
 
     var water_sh = 1.0;
     if (material.sun_direction.w > 0.0 && sun_shadow_replaces_baked()) {
@@ -118,11 +119,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n_dot_l = dot(n, sun);
     let diffuse_authored = max(body_authored,vertex_colour.rgb*0.22)
         * (0.22+0.78*saturate(n_dot_l)*water_sh);
-    var mirrored_authored = env_authored * material.psh[1].y;
+    var glint = vec3<f32>(0.);
     if (material.variant.x > 0.5) {
         let h = normalize(v + sun);
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-        mirrored_authored = (pow(highlight, material.psh[1].z) * sun_authored * water_sh + env_authored) * material.psh[1].y;
+        glint = pow(highlight,max(1.,material.psh[1].z))*sun_authored*water_sh*material.psh[1].y;
     }
     let refr = water_refraction_and_shore(
         wp,
@@ -132,20 +133,28 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_sampler,
     );
     let body_linear = srgb_to_linear_extended(max(diffuse_authored,vec3<f32>(0.)));
-    let transmitted = water_body(refr,body_linear,saturate(floor_alpha));
-    let reflection = srgb_to_linear_extended(max(mirrored_authored,vec3<f32>(0.)));
+    var transmitted = water_body(refr,body_linear,saturate(floor_alpha));
+    // In replacement mode the opaque snapshot contains unlit albedo.
+    // Attenuate it before refraction. Preserve the authored shore transition.
+    if relight && refr.has_scene>0.5 {
+        transmitted *= vec3<f32>(0.28,0.39,0.44)*(0.46+0.54*water_sh);
+    }
+    let reflection = environment + srgb_to_linear_extended(glint);
     var colour = mix(transmitted,reflection,fresnel);
     let coverage = refr.shore_fade;
     let surface_alpha = select(saturate(alpha),1.,refr.has_scene>0.5);
-    let strength = coverage*sqrt(alpha_in)*saturate(material.psh[1].y)*(0.18+0.72*fresnel);
+    let near_normal = sqrt(max(0.45,alpha_in))*clamp(material.psh[1].y,0.75,1.)*0.34;
+    let strength = coverage*mix(near_normal,0.98,fresnel);
     var kept = 1.;
     if material.water_fog.x>0. && material.fog_scene.x!=0u {
         kept = saturate(max(fog_kept,material.water_fog.y));
         colour = mix(srgb_to_linear_extended(scene_fog[material.fog_scene.x].colour.rgb),colour,kept);
     }
-    if textureDimensions(water_surface).x>1u && coverage>0.001 && n_dot_v>0. {
+    // Sparse shore pixels are mostly terrain. Keep them in the terrain
+    // lighting pass so the exposed bed does not form an unlit bright border.
+    if textureDimensions(water_surface).x>1u && coverage>0.65 && n_dot_v>0. {
         let z = -(view.view_from_world*in.world_position).z;
-        textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept,z));
+        textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept*smoothstep(0.65,0.95,coverage),z));
     }
     return vec4<f32>(colour,coverage*surface_alpha);
 }

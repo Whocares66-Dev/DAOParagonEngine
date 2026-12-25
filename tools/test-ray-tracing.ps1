@@ -8,6 +8,7 @@ param(
     [switch]$PathTracing,
     [switch]$DisableBakedLighting,
     [ValidateSet('Lake','Falls')][string]$Water,
+    [ValidateSet('Road','Step','Bridge','Torch','Gate')][string]$Alienage,
     [switch]$NoReflections,
     [switch]$Store,
     [switch]$Indoor
@@ -56,6 +57,23 @@ $vars = @{
     PARAGON_FPS = '1'
     RUST_LOG = 'warn,paragon_engine::render=info,bevy_render::renderer=info,bevy_diagnostic=info'
 }
+if ($Alienage) {
+    if ($Water -or $Store -or $Indoor) { throw 'Select a single test area.' }
+    $start.Arguments = 'den200d'
+    $vars.Remove('PARAGON_FOLLOW')
+    $vars.PARAGON_CAMERA = switch ($Alienage) {
+        'Gate'   { '100,1.6,-104,99,1,-116' }
+        'Road'   { '21,2.6,-47.5,39,-0.6,-51.5' }
+        'Step'   { '23,2.6,-48,41,-0.6,-52' }
+        'Bridge' { '20,4,-47,20,0,-40' }
+        'Torch'  { '28,2.25,-52,30.3,2.3,-54.7' }
+    }
+    if ($Alienage -eq 'Gate') {
+        $vars.PARAGON_START = '99.6,108'
+        $vars.PARAGON_FACING = '0'
+    }
+    if ($Alienage -eq 'Torch') { $vars.PARAGON_SCREENSHOT_FRAMES = '18' }
+}
 if ($Water) {
     if ($Store -or $Indoor) { throw 'Select a single test area.' }
     $start.Arguments = 'lak100d'
@@ -97,7 +115,8 @@ if ($Store) {
     # Seven room lamps in den202d_0_ll. The three character fills belong to the figure pass.
     $checks += 'scene point lights=7\b'
 } elseif (-not $Indoor) { $checks += ', [1-9]\d* foliage meshes, [1-9]\d* cutout atlases' }
-if ($Water -and -not $NoReflections) { $checks += 'PARAGON_RT: tracing water reflections' }
+if ($Alienage -eq 'Gate') { $checks += '[1-9]\d* skinned meshes' }
+if (($Water -or $Alienage -in @('Bridge','Gate')) -and -not $NoReflections) { $checks += 'PARAGON_RT: tracing water reflections' }
 if ($NoReflections -and $text -match 'PARAGON_RT: tracing water reflections') { throw 'Unexpected reflection pass.' }
 if ($Upscaling -ne 'off') { $checks += 'created FSR 3\.1 .* context' }
 foreach ($pattern in $checks) {

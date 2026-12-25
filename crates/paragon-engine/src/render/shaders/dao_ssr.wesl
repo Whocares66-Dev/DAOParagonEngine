@@ -174,7 +174,7 @@ struct WaterRefraction {
     depth: f32,
 };
 
-const WATER_SHORE_FADE_METERS: f32 = 0.28;
+const WATER_SHORE_FADE_METERS: f32 = 0.11;
 const WATER_REFRACTION_MAX_UV: f32 = 0.018;
 
 @if(DEPTH_PREPASS)
@@ -207,10 +207,10 @@ fn water_refraction_and_shore(
     let dims_f = vec2<f32>(tex_dims);
     let base_uv = frag_pos.xy / dims_f;
     let ripple_vs = (view.view_from_world * vec4<f32>(wave_offset_world, 0.0)).xy;
-    let depth_scale = saturate(out.depth / 1.2);
+    let depth_scale = smoothstep(0.,0.55,out.depth);
     let dist_scale = clamp(6.0 / max(water_z, 1.0), 0.25, 1.0);
     let uv_offset = clamp(
-        vec2<f32>(ripple_vs.x, -ripple_vs.y) * (0.045 * depth_scale * dist_scale),
+        vec2<f32>(ripple_vs.x, -ripple_vs.y) * (0.072 * depth_scale * dist_scale),
         vec2<f32>(-WATER_REFRACTION_MAX_UV),
         vec2<f32>(WATER_REFRACTION_MAX_UV),
     );
@@ -265,7 +265,20 @@ fn water_swell(pos: vec2<f32>, clock: f32) -> vec2<f32> {
     let a = vec2<f32>(0.82,0.57);
     let b = vec2<f32>(-0.45,0.89);
     return a*(0.017*cos(dot(pos,a)*1.38+clock*1.24))+
-        b*(0.011*cos(dot(pos,b)*2.71-clock*1.87));
+        b*(0.011*cos(dot(pos,b)*2.71-clock*1.87))+
+        a*(0.026*sin(dot(pos,a)*12.8+clock*2.9+sin(dot(pos,b)*4.1)))+
+        b*(0.019*cos(dot(pos,b)*18.1-clock*4.3+sin(dot(pos,a)*5.3)));
+}
+
+// The opaque snapshot precedes path lighting. In replacement mode a
+// screen hit contains raw reflectance, not the wall's outgoing radiance.
+// Use a conservative sky estimate until the post-lighting ray can resolve
+// the hit. Roll off bright probe texels by luminance to preserve their hue.
+fn water_environment(probe: vec3<f32>, screen: vec4<f32>, relight: bool, gain: f32) -> vec3<f32> {
+    let wall = screen.rgb * select(1.,0.10,relight);
+    let light = mix(probe,wall,saturate(screen.a))*clamp(gain,0.,1.);
+    let y = dot(light,vec3<f32>(0.2126,0.7152,0.0722));
+    return light / (1.+y*select(4.,18.,relight));
 }
 
 fn water_fresnel(cosine: f32, power: f32) -> f32 {
@@ -276,7 +289,11 @@ fn water_fresnel(cosine: f32, power: f32) -> f32 {
 // In-scattering approaches the authored body colour with increasing depth.
 // Shallow refraction and surface reflection are independent contributions.
 fn water_body(refr: WaterRefraction, body: vec3<f32>, opacity: f32) -> vec3<f32> {
-    let absorption = 1.-exp(-min(refr.depth,24.)*vec3<f32>(0.42,0.19,0.135));
-    let fill = mix(absorption,vec3<f32>(1.),0.32*opacity);
-    return select(body,refr.colour*(1.-0.32*opacity)+body*fill,refr.has_scene>0.5);
+    let path = min(refr.depth,24.);
+    let extinction = exp(-path*vec3<f32>(0.68,0.37,0.29));
+    let transmission = extinction * (1.-0.56*opacity);
+    // The sampled bed already includes the first leg of absorption. Balance
+    // it against bounded in-scattering instead of adding both at full power.
+    let scatter = min(body,vec3<f32>(0.16))*vec3<f32>(0.38,0.64,0.70);
+    return select(body,refr.colour*transmission+scatter*(1.-transmission),refr.has_scene>0.5);
 }

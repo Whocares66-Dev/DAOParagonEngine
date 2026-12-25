@@ -248,11 +248,24 @@ fn add_flame(lights: &mut Vec<PracticalLight>, fx: &super::vfx::RoomEffect, at: 
     });
 }
 
+// Use the same simulation as the flame sprites. A particle contributes
+// most in mid-life, tapering continuously at birth and death. The animation
+// clock keeps off-camera flames alive when sprite simulation is culled.
+fn flame_gain(at: Vec3, seconds: f32, energy: f32) -> f32 {
+    let phase = at.dot(Vec3::new(1.73, 2.17, 0.89));
+    let flutter = 0.09 * (seconds * 13.7 + phase).sin()
+        + 0.055 * (seconds * 23.1 - phase).sin()
+        + 0.035 * (seconds * 37.3 + 2.1 * phase).sin();
+    0.94 + flutter + 0.14 * energy / (energy + 3.0)
+}
+
 fn extract_practical_lights(
     enhancements: Extract<Option<Res<crate::render::enhancements::GraphicsEnhancements>>>,
     lights: Extract<Option<Res<LevelLights>>>,
     roots: Extract<Query<&GlobalTransform, With<LevelRoot>>>,
-    effects: Extract<Query<(&super::vfx::RoomEffect, &GlobalTransform, &InheritedVisibility)>>,
+    effects: Extract<Query<(Entity, &super::vfx::RoomEffect, &GlobalTransform, &InheritedVisibility)>>,
+    visuals: Extract<Query<&super::vfx::playing::VisualEffect>>,
+    animation: Extract<Option<Res<Time<crate::frame::Animation>>>>,
     mut out: ResMut<ExtractedPracticalLights>,
 ) {
     out.lights.clear();
@@ -269,9 +282,30 @@ fn extract_practical_lights(
     collect_practical_lights(&lights.scene.manager, root, &mut out.lights);
     if enhancements.as_deref().is_some_and(|e| e.ray_ao) {
         collect_ray_lights(&lights.scene.manager, root, &mut out.ray_lights);
-        for (fx, transform, visible) in &effects {
+        let seconds = animation.as_ref().map_or(0., |t| t.elapsed_secs());
+        let mut energy = std::collections::HashMap::<Entity, f32>::new();
+        for effect in &visuals {
+            if effects.get(effect.owner).is_err() {
+                continue;
+            }
+            for emitter in &effect.emitters {
+                for particle in emitter.sim.particles() {
+                    let age = (particle.age * particle.inv_life).clamp(0., 1.);
+                    if age.is_finite() && age > 0. && age < 1. {
+                        *energy.entry(effect.owner).or_default() += 4. * age * (1. - age);
+                    }
+                }
+            }
+        }
+        for (owner, fx, transform, visible) in &effects {
             if visible.get() {
-                add_flame(&mut out.ray_lights, fx, transform.translation());
+                let at = transform.translation();
+                let start = out.ray_lights.len();
+                add_flame(&mut out.ray_lights, fx, at);
+                // Authored lamps already receive the light manager's flicker.
+                if let Some(lamp) = out.ray_lights.get_mut(start) {
+                    lamp.color *= flame_gain(at, seconds, energy.get(&owner).copied().unwrap_or_default());
+                }
             }
         }
         static DUMP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

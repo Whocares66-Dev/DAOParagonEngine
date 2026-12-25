@@ -178,6 +178,16 @@ impl TreeLevels {
     }
 }
 
+// Rays can reach a canopy long before the camera switches from its billboard.
+// Use a single mesh and its matching cutout threshold for each part, independent
+// of raster cross-fades. Ignore the second leaf slot unless occupied at full LOD.
+impl TreeLod {
+    pub(crate) fn ray_part(&self) -> Option<(AssetId<Mesh>, u32)> {
+        let (mesh, alpha) = self.levels.part(self.slot, 1.0)?;
+        Some((mesh.id(), lod_tag(alpha) | self.wind))
+    }
+}
+
 /// Minimum camera translation (metres, squared) before re-evaluating all SpeedTree LODs.
 const TREE_LOD_MOVE_THRESHOLD_SQ: f32 = 0.25 * 0.25;
 

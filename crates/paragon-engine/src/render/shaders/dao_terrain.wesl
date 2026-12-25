@@ -430,6 +430,12 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, n, light.pos_reach.xyz);
         dynamic_diffuse += brightness * fall * light.color.rgb;
     }
+    // Match Terrain1 when the ray pass supplies all lighting, including
+    // when distant terrain switches to an older material permutation.
+    if scene_fog[material.fog_scene.x].params.w > 0.5 {
+        let base = srgb_to_linear_extended(albedo * authored_relief(detail.z));
+        return vec4<f32>(apply_scene_fog(base,view.world_position-p,scene_fog[material.fog_scene.x]),1.);
+    }
     var lit_authored: vec3<f32>;
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
