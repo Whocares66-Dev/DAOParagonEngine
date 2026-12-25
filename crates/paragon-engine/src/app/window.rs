@@ -259,6 +259,25 @@ pub(crate) fn apply_window_mode(
     monitor: &bevy::window::Monitor,
 ) {
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
+    // Linux full screen is the desktop's own full screen (borderless), whatever the mode list says:
+    // winit lists X11's modes with the root window's depth (24 for RGB888, not 32 bits per pixel) and
+    // no modes at all on Wayland, so core's Direct3D-shaped match (32-bit modes only) finds none and
+    // would leave the window as it is. The requested size is kept for the log; the window takes the
+    // display's size in full screen.
+    #[cfg(target_os = "linux")]
+    if !mode.windowed {
+        let device = DeviceWindow::FullScreen(paragon_core::gui::panels::options::ListedMode {
+            width: mode.width,
+            height: mode.height,
+            // 32 bits per pixel is what core's full-screen match keeps (X8R8G8B8); the size and rate
+            // here only name the request in the log, the window takes the display's size.
+            bits: 32,
+            refresh_millihertz: monitor.refresh_rate_millihertz.unwrap_or(0),
+        });
+        set_device_window(window, Some(device), mode);
+        commands.remove_resource::<PendingWindowCenter>();
+        return;
+    }
     let device = device_window(
         mode,
         WindowedSize::Kept,
@@ -333,13 +352,18 @@ fn set_device_window(
 /// Using `WindowMode::BorderlessFullscreen` (with Bevy's default `borderless_game = true`) enters winit's
 /// `simple_fullscreen` with `NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar`, so the
 /// menu bar never pops down when the mouse hits the top edge while `Cmd+Tab` works immediately.
+///
+/// On Linux full screen is the desktop's own full screen as well: `BorderlessFullscreen` sets the window's
+/// `_NET_WM_STATE_FULLSCREEN` (X11) or `xdg_toplevel` fullscreen (Wayland) state. Exclusive full screen would
+/// switch the XRandR mode (winit's X11 `Fullscreen::Exclusive`), which a multi-monitor desktop rearranges, and
+/// winit cannot name a mode on Wayland at all; the window covers the display at its current mode instead.
 fn fullscreen_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let _ = m;
         bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         exclusive_window_mode(m)
     }
@@ -821,12 +845,12 @@ mod tests {
             refresh_millihertz: 60_000,
         };
         let chosen = fullscreen_window_mode(mode);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         assert_eq!(
             chosen,
             bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
         );
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         assert_eq!(chosen, exclusive_window_mode(mode));
 
         let mut app = App::new();
@@ -887,7 +911,7 @@ mod tests {
         );
 
         // Once in exclusive full screen, monitor reporting the switched mode must not overwrite DesktopDisplaySize.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let mut m = app.world_mut().get_mut::<bevy::window::Monitor>(mon).unwrap();
             m.physical_width = 1024;
