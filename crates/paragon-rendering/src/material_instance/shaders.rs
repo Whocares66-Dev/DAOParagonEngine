@@ -37,6 +37,7 @@ pub fn family_shader(pixel_shader: &str) -> &str {
         "waterflowing0.psh",
         "lava0.psh",
         "vfxchunky0.psh",
+        "vfxchunkydd.psh",
         "reticle.psh",
         "reticletint.psh",
         "vfx0_addv.psh",
@@ -394,5 +395,11 @@ mod tests {
             assert_eq!(shader.supports_pbr(), pbr, "{name}");
             assert_eq!(shader.variant.writes_decal_alpha(), coverage, "{name}");
         }
+    }
+
+    #[test]
+    fn family_shader_normalizes_sm2_vfx_chunky_dd_twin() {
+        assert_eq!(family_shader("sm2_vfxchunkydd.psh"), "vfxchunkydd.psh");
+        assert_eq!(family_shader("vfxchunkydd.psh"), "vfxchunkydd.psh");
     }
 }

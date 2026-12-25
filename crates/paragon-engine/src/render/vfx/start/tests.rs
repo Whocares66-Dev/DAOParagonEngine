@@ -1226,14 +1226,13 @@ fn attach_scaled(
         let mut commands = Commands::new(&mut queue, &ecs);
         spawn_effect(
             &mut commands,
-            &mut meshes,
+            crate::render::vfx::materials::SpawnResources::meshes_only(&mut meshes),
             asset,
             owner,
             &owner_hooks,
             level_root,
             None,
             scale,
-            None,
         )
     };
     queue.apply(&mut ecs);
@@ -1274,14 +1273,13 @@ fn suppressed_emitters_create_neither_particles_nor_splat_meshes() {
         let mut meshes = Assets::<Mesh>::default();
         let effect = spawn_effect(
             &mut world.commands(),
-            &mut meshes,
+            crate::render::vfx::materials::SpawnResources::meshes_only(&mut meshes),
             asset.clone(),
             owner,
             &[],
             level,
             filter,
             1.0,
-            None,
         );
         world.flush();
         assert!(effect.emitters.iter().map(|e| e.item()).eq(expected.iter().copied()));

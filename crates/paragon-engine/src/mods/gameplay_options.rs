@@ -1,10 +1,12 @@
-//! Native Paragon tab Gameplay options (`Gameplay` → `Controlled character tactics`, `Detailed stats`), live sync
-//! into `paragon_core`'s [`ControlledTactics`] and [`DetailedStats`] resources, and the `DragonAge.ini`-backed
-//! **Interface → Skip intro movies** toggle descriptor.
+//! Native Paragon tab Gameplay options (`Gameplay` → `Controlled character tactics`, `Detailed stats`,
+//! `Tap to highlight`), live sync into `paragon_core`'s [`ControlledTactics`] / [`DetailedStats`] and the engine's
+//! [`GlowLatch`] resources, and the `DragonAge.ini`-backed **Interface → Skip intro movies** toggle descriptor.
 
+use crate::render::glow::{GlowLatch, ObjectGlow};
 use bevy::prelude::*;
 use paragon_core::ai::tactics::controlled::ControlledTactics;
 use paragon_core::gui::detailed_stats::DetailedStats;
+use paragon_core::input::tables::NumberedInput;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use paragon_plugin::paragon_gui::options_movie::Toggle;
 
@@ -14,6 +16,8 @@ pub const GAMEPLAY_MOD_ID: &str = "paragon_gameplay";
 pub const KEY_CONTROLLED_TACTICS: &str = "ControlledCharacterTactics";
 /// Option key for dynamic detailed stat, ability, and item breakdowns in tooltips.
 pub const KEY_DETAILED_STATS: &str = "DetailedStats";
+/// Option key for tap-to-toggle object highlighting.
+pub const KEY_TAP_TO_HIGHLIGHT: &str = "TapToHighlight";
 /// Vanilla client option key (`[Movies] DisableIntroMovies` in `DragonAge.ini`, on by default) exposed on the
 /// Paragon tab under **Interface → Skip intro movies** (above **UI Scale**).
 pub const KEY_DISABLE_INTRO_MOVIES: &str = "Movies.DisableIntroMovies";
@@ -51,6 +55,12 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
                 "Show in-depth breakdowns of attributes, talents, etc.",
                 false,
             ),
+            ModOptionEntry::toggle(
+                KEY_TAP_TO_HIGHLIGHT,
+                "Tap to highlight",
+                "Tap the highlight key to toggle object highlights. Holding still works as before.",
+                false,
+            ),
         ],
     });
 }
@@ -84,6 +94,32 @@ pub(crate) fn sync_detailed_stats(registry: Option<Res<ModOptionsRegistry>>, det
     }
 }
 
+/// Synchronizes `Gameplay -> Tap to highlight` into [`GlowLatch`] live.
+pub(crate) fn sync_tap_to_highlight(
+    registry: Option<Res<ModOptionsRegistry>>,
+    latch: Option<ResMut<GlowLatch>>,
+    glow: Option<ResMut<ObjectGlow>>,
+    inputs: Option<Res<crate::input::Inputs>>,
+) {
+    let (Some(registry), Some(mut latch)) = (registry, latch) else {
+        return;
+    };
+    let Some(enabled) = registry.get_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT) else {
+        return;
+    };
+    if latch.enabled() != enabled {
+        let was_latched = latch.is_latched();
+        latch.set_enabled(enabled);
+        if was_latched
+            && !enabled
+            && !inputs.is_some_and(|i| i.is_down(NumberedInput::ObjectGlowEnabled))
+            && let Some(mut glow) = glow
+        {
+            glow.key = false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,12 +131,19 @@ mod tests {
         app.init_resource::<ModOptionsRegistry>()
             .init_resource::<ControlledTactics>()
             .init_resource::<DetailedStats>()
+            .init_resource::<GlowLatch>()
+            .init_resource::<ObjectGlow>()
+            .init_resource::<crate::input::Inputs>()
             .add_systems(Startup, register_options)
-            .add_systems(Update, (sync_controlled_tactics, sync_detailed_stats));
+            .add_systems(
+                Update,
+                (sync_controlled_tactics, sync_detailed_stats, sync_tap_to_highlight),
+            );
 
         app.update();
         assert!(!app.world().resource::<ControlledTactics>().enabled());
         assert!(!app.world().resource::<DetailedStats>().enabled());
+        assert!(!app.world().resource::<GlowLatch>().enabled());
         assert_eq!(
             app.world()
                 .resource::<ModOptionsRegistry>()
@@ -113,6 +156,12 @@ mod tests {
                 .get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS),
             Some(false)
         );
+        assert_eq!(
+            app.world()
+                .resource::<ModOptionsRegistry>()
+                .get_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT),
+            Some(false)
+        );
 
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
@@ -120,11 +169,15 @@ mod tests {
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
             .set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true);
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, true);
         app.update();
         assert!(app.world().resource::<ControlledTactics>().enabled());
         assert!(app.world().resource::<DetailedStats>().enabled());
+        assert!(app.world().resource::<GlowLatch>().enabled());
 
-        // Restore Defaults on Tab::Paragon (group 1) resets both toggles back to false.
+        // Restore Defaults on Tab::Paragon (group 1) resets all Gameplay toggles back to false.
         let retained = app
             .world_mut()
             .resource_mut::<ModOptionsRegistry>()
@@ -133,6 +186,67 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<ControlledTactics>().enabled());
         assert!(!app.world().resource::<DetailedStats>().enabled());
+        assert!(!app.world().resource::<GlowLatch>().enabled());
+    }
+
+    #[test]
+    fn disabling_tap_to_highlight_clears_latched_glow_unless_key_held() {
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<GlowLatch>()
+            .init_resource::<ObjectGlow>()
+            .init_resource::<crate::input::Inputs>()
+            .add_message::<crate::input::KeyMessage>()
+            .add_systems(Startup, register_options)
+            .add_systems(
+                Update,
+                (sync_tap_to_highlight, crate::render::glow::latch::latch_key).chain(),
+            );
+
+        app.update();
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, true);
+        app.update();
+
+        // Latch highlights on with a quick tap.
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(true));
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(false));
+        app.update();
+        assert!(app.world().resource::<ObjectGlow>().key);
+        assert!(app.world().resource::<GlowLatch>().is_latched());
+
+        // Disabling the option while not holding Tab turns glow off immediately.
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, false);
+        app.update();
+        assert!(!app.world().resource::<GlowLatch>().is_latched());
+        assert!(!app.world().resource::<ObjectGlow>().key);
+
+        // Re-enable, latch on, and disable while Tab is physically held: glow stays on until release.
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, true);
+        app.update();
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(true));
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(false));
+        app.update();
+        assert!(app.world().resource::<GlowLatch>().is_latched());
+
+        app.world_mut()
+            .resource_mut::<crate::input::Inputs>()
+            .hold(NumberedInput::ObjectGlowEnabled);
+        app.world_mut()
+            .resource_mut::<ModOptionsRegistry>()
+            .set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, false);
+        app.update();
+        assert!(!app.world().resource::<GlowLatch>().is_latched());
+        assert!(app.world().resource::<ObjectGlow>().key);
     }
 
     #[cfg(feature = "gui")]

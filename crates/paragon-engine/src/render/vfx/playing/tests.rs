@@ -95,14 +95,13 @@ fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>)
         let mut commands = Commands::new(&mut queue, &ecs);
         let mut effect = crate::render::vfx::start::spawn_effect(
             &mut commands,
-            &mut meshes,
+            crate::render::vfx::materials::SpawnResources::meshes_only(&mut meshes),
             Arc::new(made),
             owner,
             &[],
             level_root,
             None,
             1.0,
-            None,
         );
         if let Some(held) = held {
             effect.life = life_of(&effect.asset, held);

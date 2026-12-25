@@ -49,6 +49,14 @@ fn sized_model(sizes: &[(String, f32)], size: f32) -> Option<(usize, &str, f32)>
     Some((slot, name, ratio))
 }
 
+/// Resolved Pass 0 (`DaoVfxMesh`) and optional Pass 1 (`DaoDistortion`) for a VFX mesh material object.
+#[derive(Clone, Debug)]
+pub(crate) struct VfxMeshMaterial {
+    pub(crate) material: Handle<DaoVfxMesh>,
+    pub(crate) distortion: Option<Handle<DaoDistortion>>,
+    pub(crate) chunky_dd: bool,
+}
+
 /// How an effect model's mesh node (`mshh`) is shaded: either a VFX shader (`DaoVfxMesh`) or a lit level surface
 /// material (`Static.mat`, `Prop.mat`, `Weapon.mat`, `Character.mat`, or `StandardMaterial`) built in
 /// [`EffectMeshMode::All`], where no level mesh pass runs.
@@ -62,6 +70,10 @@ pub(crate) enum EffectMeshMaterial {
         /// (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None for a plain mesh node, which no such channel reaches
         /// (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above tag 27, 0x0055DBE9).
         material_colour: Option<[f32; 4]>,
+        /// Optional Pass 1 screen-distortion pass (`DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse`).
+        distortion: Option<Handle<DaoDistortion>>,
+        /// Whether this mesh uses `VFXChunkyDD` and participates in per-figure lighting (`fill_figures`).
+        chunky_dd: bool,
     },
     Surface {
         material: crate::render::render_path::Vanilla,
@@ -105,8 +117,8 @@ pub(crate) enum EffectMeshMode {
 #[derive(Resource, Default)]
 pub struct EffectLibrary {
     pub(crate) materials: HashMap<String, Option<VfxMaterial>>,
-    /// The effect meshes' materials, by material object and tint ("object/tint").
-    pub(crate) mesh_materials: HashMap<String, Option<Handle<DaoVfxMesh>>>,
+    /// The effect meshes' materials, by material object, tint, external colour, and detail.
+    pub(crate) mesh_materials: HashMap<String, Option<VfxMeshMaterial>>,
     /// Lit surface materials and shadow-group eligibility for effect meshes in [`EffectMeshMode::All`], by material
     /// object and detail level.
     pub(crate) surface_mesh_materials: HashMap<String, Option<(crate::render::render_path::Vanilla, bool)>>,
@@ -128,6 +140,24 @@ pub struct EffectLibrary {
     /// Each appearance's PerSpace (apr_base), by its row.
     spaces: HashMap<i32, f32>,
     pub(crate) blanks: Option<(Handle<Image>, Handle<Image>)>,
+    pub(crate) blank_cube: Option<Handle<Image>>,
+}
+
+/// Clones `handle` with `user_colour` multiplied by `multiplier`, promoting untinted `Reticle.psh` to
+/// `ReticleTint.psh` so the multiplier takes effect.
+fn multiply_vfx_mesh_colour(
+    mesh_materials: &mut Assets<DaoVfxMesh>,
+    handle: &Handle<DaoVfxMesh>,
+    multiplier: Vec4,
+) -> Handle<DaoVfxMesh> {
+    let Some(mut cloned) = mesh_materials.get(handle).cloned() else {
+        return handle.clone();
+    };
+    cloned.params.user_colour *= multiplier;
+    if (cloned.params.family.y - DaoVfxMesh::FAMILY_RETICLE).abs() < 0.5 {
+        cloned.params.family.y = DaoVfxMesh::FAMILY_RETICLE_TINT;
+    }
+    mesh_materials.add(cloned)
 }
 
 impl EffectLibrary {
@@ -200,18 +230,10 @@ impl EffectLibrary {
                             m.clone()
                         }
                     }
-                    VfxMaterial::Mesh(chunks, handle) => {
-                        if let Some(mut cloned) = assets.mesh_materials.get(handle).cloned() {
-                            cloned.params.user_colour *= multiplier;
-                            if (cloned.params.family.y - 1.0).abs() < 0.5 {
-                                // Promote untinted `Reticle.psh` (1.0) to `ReticleTint.psh` (2.0) so `user_colour` applies.
-                                cloned.params.family.y = 2.0;
-                            }
-                            VfxMaterial::Mesh(chunks.clone(), assets.mesh_materials.add(cloned))
-                        } else {
-                            m.clone()
-                        }
-                    }
+                    VfxMaterial::Mesh(chunks, handle) => VfxMaterial::Mesh(
+                        chunks.clone(),
+                        multiply_vfx_mesh_colour(&mut assets.mesh_materials, handle, multiplier),
+                    ),
                     VfxMaterial::Distortion(_) => m.clone(),
                 })
             })
@@ -224,22 +246,14 @@ impl EffectLibrary {
                     EffectMeshMaterial::Vfx {
                         material,
                         material_colour,
-                    } => {
-                        let new_mat = if let Some(mut cloned) = assets.mesh_materials.get(material).cloned() {
-                            cloned.params.user_colour *= multiplier;
-                            if (cloned.params.family.y - 1.0).abs() < 0.5 {
-                                // Promote untinted `Reticle.psh` (1.0) to `ReticleTint.psh` (2.0) so `user_colour` applies.
-                                cloned.params.family.y = 2.0;
-                            }
-                            assets.mesh_materials.add(cloned)
-                        } else {
-                            material.clone()
-                        };
-                        EffectMeshMaterial::Vfx {
-                            material: new_mat,
-                            material_colour: *material_colour,
-                        }
-                    }
+                        distortion,
+                        chunky_dd,
+                    } => EffectMeshMaterial::Vfx {
+                        material: multiply_vfx_mesh_colour(&mut assets.mesh_materials, material, multiplier),
+                        material_colour: *material_colour,
+                        distortion: distortion.clone(),
+                        chunky_dd: *chunky_dd,
+                    },
                     other => other.clone(),
                 };
                 EffectMesh {

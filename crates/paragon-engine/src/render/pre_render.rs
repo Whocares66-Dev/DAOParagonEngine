@@ -451,7 +451,9 @@ fn fullscreen_descriptors_preserve_color_and_msaa_state() {
     for (entry, flag, target) in [
         ("gtao_trace", "GTAO_MSAA", hdr.into()),
         ("sun_shafts_march", "SUN_SHAFTS_MSAA", TextureFormat::R16Float.into()),
-        ("sun_shafts_composite", "SUN_SHAFTS_MSAA", composite),
+        ("sun_shafts_composite", "SUN_SHAFTS_MSAA", composite.clone()),
+        ("sun_glare_visibility", "SUN_GLARE_MSAA", TextureFormat::R16Float.into()),
+        ("sun_glare_composite", "SUN_GLARE_MSAA", composite),
         ("color_fade", "DAO_DOF_MSAA", fade),
     ] {
         for msaa in [false, true] {

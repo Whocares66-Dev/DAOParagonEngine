@@ -83,42 +83,32 @@ impl FigureHierarchy<'_, '_> {
         }
     }
 
-    /// Builds a [`ModelPose`] from an unmapped `.utc` cutscene figure's live [`CrustHook`] descendants (matching
-    /// `places_to_world`'s level-space transform conversion) when no script `ModelState` holds posed hooks for it.
+    /// The [`ModelPose`] of an unmapped `.utc` cutscene figure, which has no script `ModelState` to hold one, from its
+    /// live [`CrustHook`] descendants (in level space, as `places_to_world` gives them).
     fn live_eye_pose(
         &self,
         actor_entity: Entity,
         actor_turn: paragon_core::math::Quat,
         to_level: bevy::math::Affine3A,
-        collected: &mut Vec<(u8, Entity)>,
-        hooks: &mut Vec<(i32, paragon_core::math::Vec3, paragon_core::math::Quat)>,
-    ) -> Option<ModelPose> {
+    ) -> ModelPose {
+        let mut nodes = Vec::new();
         collect_owner_hooks(
-            collected,
+            &mut nodes,
             actor_entity,
             &self.children,
             &self.crust_hooks,
             &self.weapon_holders,
         );
-        if collected.is_empty() {
-            return None;
-        }
-        hooks.clear();
-        for &(id, node) in collected.iter() {
-            let Some(global) = crate::transforms::world_transform(&self.transforms, node) else {
-                continue;
-            };
+        let hooks = nodes.into_iter().filter_map(|(id, node)| {
+            let global = crate::transforms::world_transform(&self.transforms, node)?;
             let at = to_level.transform_point3(global.translation());
             let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-            hooks.push((i32::from(id), at.core(), turn.core()));
-        }
-        if hooks.is_empty() {
-            return None;
-        }
-        Some(ModelPose {
-            hooks: std::mem::take(hooks),
+            Some((i32::from(id), at.core(), turn.core()))
+        });
+        ModelPose {
+            hooks: hooks.collect(),
             turn: actor_turn,
-        })
+        }
     }
 }
 
@@ -127,8 +117,6 @@ pub(crate) fn update_look_at(
     frame: Option<LookFrame>,
     objects: Option<LookObjects>,
     mut tracks: Local<HashMap<Entity, Track>>,
-    mut hooks: Local<Vec<(i32, paragon_core::math::Vec3, paragon_core::math::Quat)>>,
-    mut raw_hooks: Local<Vec<(u8, Entity)>>,
     mut figure_bones: Local<HashMap<String, Entity>>,
 ) {
     let (Some(mut f), Some(objects)) = (frame, objects) else {
@@ -169,16 +157,8 @@ pub(crate) fn update_look_at(
                     // Unmapped `.utc` cutscene figure (`assembledEntity`, `object == None`): inspect its live eye hook
                     // (crust hook 5) if present; otherwise fall back directly to `position` (zero offset, matching
                     // `Actor::GetModelPlacement` 0x007D07A0).
-                    if let Some(pose) =
-                        f.hierarchy
-                            .live_eye_pose(t, at.rotation.core(), to_level, &mut raw_hooks, &mut hooks)
-                    {
-                        let placement =
-                            object_eye_placement(Some(&pose), position, orientation_of(at).core(), None, None);
-                        *hooks = pose.hooks;
-                        return placement.position;
-                    }
-                    position
+                    let pose = f.hierarchy.live_eye_pose(t, at.rotation.core(), to_level);
+                    object_eye_placement(Some(&pose), position, orientation_of(at).core(), None, None).position
                 })
             } else {
                 // Empty / undrawn target actor (camera or dummy point): aim at exact `track.target_position`.
@@ -264,32 +244,10 @@ pub(crate) fn update_look_at(
         });
         let level = object.map(|_| lods.map_or(-1, crate::creature::model_lod::ModelLods::level));
         let far = !model_level_at_most_2_or_null(level);
-        let pose = model
-            .filter(|_| owner.is_some_and(|e| objects.creatures.contains(e)))
-            .filter(|m| !m.posed.crust_nodes.is_empty())
-            .map(|m| {
-                hooks.clear();
-                hooks.extend(m.posed.crust_nodes.iter().enumerate().map(|(i, &(id, at))| {
-                    let turn = m
-                        .posed
-                        .crust_turns
-                        .get(i)
-                        .copied()
-                        .unwrap_or(paragon_core::math::Quat::IDENTITY);
-                    (id, at, turn)
-                }));
-                ModelPose {
-                    hooks: std::mem::take(&mut *hooks),
-                    turn: m.posed.model_turn.unwrap_or(paragon_core::math::Quat::IDENTITY),
-                }
-            })
-            .or_else(|| {
-                if object.is_some() {
-                    return None;
-                }
-                f.hierarchy
-                    .live_eye_pose(entity, at.rotation.core(), to_level, &mut raw_hooks, &mut hooks)
-            });
+        let pose = match object {
+            Some(_) => model.map(|m| ModelPose::of(&m.posed)),
+            None => Some(f.hierarchy.live_eye_pose(entity, at.rotation.core(), to_level)),
+        };
         let placement = object_eye_placement(
             pose.as_ref(),
             at.translation.core(),
@@ -334,9 +292,6 @@ pub(crate) fn update_look_at(
             track: tracks.get(&entity).copied().filter(|_| acting),
             cut_steps: &cut_steps,
         };
-        if let Some(pose) = pose {
-            *hooks = pose.hooks;
-        }
         update_look_at_frame(look, &step, &mut f.random, |[conversation, cursor, glance]| {
             let attack = match (object, owner, shots) {
                 (Some(id), Some(owner), Some(shots)) if objects.objects.contains(owner) => {
@@ -685,19 +640,9 @@ mod tests {
         let pose = app
             .world_mut()
             .run_system_once(move |hierarchy: FigureHierarchy| {
-                let to_level = hierarchy.to_level();
-                let mut raw = Vec::new();
-                let mut hooks = Vec::new();
-                hierarchy.live_eye_pose(
-                    actor,
-                    paragon_core::math::Quat::IDENTITY,
-                    to_level,
-                    &mut raw,
-                    &mut hooks,
-                )
+                hierarchy.live_eye_pose(actor, paragon_core::math::Quat::IDENTITY, hierarchy.to_level())
             })
-            .unwrap()
-            .expect("eye hook pose resolved");
+            .unwrap();
         assert_eq!(pose.hooks.len(), 1);
         assert_eq!(pose.hooks[0].0, 5);
         let expected = paragon_core::math::Vec3::new(3.0, -1.9, 4.2);

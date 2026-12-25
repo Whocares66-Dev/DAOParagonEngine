@@ -366,12 +366,12 @@ fn live_armor_breakdown_reconciles_all_sources_to_exact_total() {
     );
     assert!(!html.contains("Total\t"), "total lives in header parens: {html}");
     assert!(html.contains("<textformat tabstops='"), "{html}");
-    // Finalizing with the tooltip's `<header>Armor</header>` hoists green `(26)` into the header and strips the marker.
+    // Finalizing with the tooltip's `<header>Armor</header>` hoists green `(26)` as one span into the header and strips the marker.
     let finalized = deduplicate_breakdown_summary_lines(&format!("<header>Armor</header>{html}"));
     assert!(
-        finalized.starts_with("<header>Armor (<font color='#6BE06B'>26</font>)</header><textformat ")
+        finalized.starts_with("<header>Armor<font color='#6BE06B'> (26)</font></header><textformat ")
             && !finalized.contains("paragon-total"),
-        "header must receive green (26) without duplicating Armor: {finalized}"
+        "header must receive green (26) as a single unit without duplicating Armor: {finalized}"
     );
     // Unmodified stat still hoists a neutral `(total)` into `<header>` without emitting breakdown rows.
     let unmod = deduplicate_breakdown_summary_lines(
@@ -381,13 +381,96 @@ fn live_armor_breakdown_reconciles_all_sources_to_exact_total() {
         unmod,
         "<header>Health (140)</header>How much damage a character can sustain."
     );
-    // Penalized stat colors the header total red.
+    // Penalized stat colors the whole `(total)` unit red.
     let penalized = deduplicate_breakdown_summary_lines(
         "<header>Fatigue</header><paragon-total value='3.6%' tone='bad'/>Increases cost.",
     );
     assert_eq!(
         penalized,
-        "<header>Fatigue (<font color='#E05555'>3.6%</font>)</header>Increases cost."
+        "<header>Fatigue<font color='#E05555'> (3.6%)</font></header>Increases cost."
+    );
+    // Fatigue header total stays red whenever total Fatigue > 0 even when `-Fatigue` talents reduce armor's
+    // `EquipmentBase` fatigue (e.g. 23.2% armor + 2% Threaten - 10% Powerful + 6.32% Other = 21.52% -> red, not green).
+    let fatigue_bd = super::breakdown::StatBreakdown {
+        property: PROP_FATIGUE,
+        is_percent: true,
+        base: 0.0,
+        contributions: vec![
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::EquipmentBase,
+                label: "Wade's Superior Heavy Dragonscale".into(),
+                amount: 18.2,
+                detail: None,
+                bonus: None,
+            },
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::EquipmentBase,
+                label: "Boots of Diligence".into(),
+                amount: 2.81,
+                detail: None,
+                bonus: None,
+            },
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::EquipmentBase,
+                label: "Gloves of Diligence".into(),
+                amount: 2.19,
+                detail: None,
+                bonus: None,
+            },
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::Source,
+                label: "Threaten".into(),
+                amount: 2.0,
+                detail: None,
+                bonus: None,
+            },
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::Source,
+                label: "Powerful".into(),
+                amount: -10.0,
+                detail: None,
+                bonus: None,
+            },
+            super::breakdown::StatContribution {
+                kind: super::breakdown::ContributionKind::Other,
+                label: "Other".into(),
+                amount: 6.32,
+                detail: None,
+                bonus: None,
+            },
+        ],
+        raw_total: 21.52,
+        total: 21.52,
+        clamped_from: None,
+    };
+    assert_eq!(
+        super::format::breakdown_header_total(&fatigue_bd),
+        ("21.52%".to_owned(), Some(false)),
+        "positive net Fatigue must be red even when modifiers partially offset armor EquipmentBase"
+    );
+    let mut neg_fatigue_bd = fatigue_bd.clone();
+    neg_fatigue_bd.total = -5.0;
+    neg_fatigue_bd.raw_total = -5.0;
+    assert_eq!(
+        super::format::breakdown_header_total(&neg_fatigue_bd),
+        ("-5%".to_owned(), Some(true)),
+        "net negative Fatigue is beneficial and should be green"
+    );
+    let mut zero_fatigue_bd = fatigue_bd;
+    zero_fatigue_bd.total = 0.0;
+    zero_fatigue_bd.raw_total = 0.0;
+    assert_eq!(
+        super::format::breakdown_header_total(&zero_fatigue_bd),
+        ("0%".to_owned(), None),
+        "0% net Fatigue should be neutral"
+    );
+    // Negative totals use a non-breaking en-dash inside the colored `(–total)` unit so Ruffle never splits after `-`.
+    let neg_res = deduplicate_breakdown_summary_lines(
+        "<paragon-total title='Odolnost proti mentálnímu poškození' value='-21%' tone='bad'/>Desc.",
+    );
+    assert_eq!(
+        neg_res,
+        "<header>Odolnost proti mentálnímu poškození<font color='#E05555'> (\u{2013}21%)</font></header>Desc."
     );
     // Grouped bonus sits directly beneath Juggernaut Plate with consistent 1-decimal formatting across the column.
     let plate_pos = html.find("Juggernaut Plate").expect("plate");
@@ -695,12 +778,12 @@ fn console_panel_theme_uses_18pt_columns_gold_header_and_no_formula_underline() 
 
 #[test]
 fn console_examine_hoists_totals_strips_math_prefix_and_tightens_columns() {
-    // 1. Attribute (`Strength`): hoists colored `(16)` into header and drops redundant `14 + 2` prefix.
+    // 1. Attribute (`Strength`): hoists colored `(16)` as one span into header and drops redundant `14 + 2` prefix.
     let (hdr, body) = super::finalize_console_examine(
         Some("Strength"),
         "14 <font color='#00FF00'>+ 2</font>\n\n<paragon-total title='Strength' value='16' tone='good'/><textformat tabstops='160.0'>Base\t14</textformat><br><br>Strength measures prowess.",
     );
-    assert_eq!(hdr.as_deref(), Some("Strength (<font color='#6BE06B'>16</font>)"));
+    assert_eq!(hdr.as_deref(), Some("Strength<font color='#6BE06B'> (16)</font>"));
     assert!(
         !body.contains("14 <font") && body.starts_with("<textformat"),
         "redundant 14 + 2 prefix must be stripped cleanly: {body}"
@@ -825,7 +908,7 @@ fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() 
     );
     let cleaned_def = deduplicate_breakdown_summary_lines(def);
     assert!(
-        cleaned_def.starts_with("<header>Defense (<font color='#6BE06B'>52</font>)</header>")
+        cleaned_def.starts_with("<header>Defense<font color='#6BE06B'> (52)</font></header>")
             && !cleaned_def.contains("46 + 6")
             && !cleaned_def.contains("Missile deflection: 52"),
         "Defense header must drop (46 + 6) and replace tiny Missile deflection line: {cleaned_def}"
@@ -835,7 +918,7 @@ fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() 
     let dmg = "<header>Damage (main hand)</header><paragon-total title='Damage' value='22.8' tone='good'/>Desc.";
     let cleaned_dmg = deduplicate_breakdown_summary_lines(dmg);
     assert!(
-        cleaned_dmg.starts_with("<header>Damage (main hand) (<font color='#6BE06B'>22.8</font>)</header>"),
+        cleaned_dmg.starts_with("<header>Damage (main hand)<font color='#6BE06B'> (22.8)</font></header>"),
         "Damage header must keep (main hand): {cleaned_dmg}"
     );
 
@@ -844,14 +927,14 @@ fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() 
         "<header>Damage (main hand) / Damage (offhand)</header>",
         "<paragon-total title='Damage (main hand)' value='15.7' tone='good' replace-header='1'/>",
         "<textformat tabstops='174.0'>Oathkeeper\t8.50</textformat>",
-        "<br><br><font size='14' color='#CEB874'>Damage (offhand) (<font color='#6BE06B'>9.8</font>)</font>",
+        "<br><br><font size='14' color='#CEB874'>Damage (offhand)<font color='#6BE06B'> (9.8)</font></font>",
         "<br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
         "<textformat tabstops='174.0'>Dagger\t5.00</textformat><br><br>Desc."
     );
     let cleaned_dw = deduplicate_breakdown_summary_lines(dw_dmg);
     assert!(
-        cleaned_dw.starts_with("<header>Damage (main hand) (<font color='#6BE06B'>15.7</font>)</header><textformat")
-            && cleaned_dw.contains("Damage (offhand) (<font color='#6BE06B'>9.8</font>)")
+        cleaned_dw.starts_with("<header>Damage (main hand)<font color='#6BE06B'> (15.7)</font></header><textformat")
+            && cleaned_dw.contains("Damage (offhand)<font color='#6BE06B'> (9.8)</font>")
             && !cleaned_dw.contains("/ Damage (offhand)"),
         "Dual-wielding Damage must split main hand and offhand into separate headers: {cleaned_dw}"
     );
@@ -864,7 +947,7 @@ fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() 
     );
     let cleaned_dex = deduplicate_breakdown_summary_lines(dex);
     assert!(
-        cleaned_dex.starts_with("<header>Dexterity (<font color='#6BE06B'>16</font>)</header><textformat")
+        cleaned_dex.starts_with("<header>Dexterity<font color='#6BE06B'> (16)</font></header><textformat")
             && !cleaned_dex.contains("14 <font"),
         "Dexterity must replace tiny 14 + 2 with native header: {cleaned_dex}"
     );
@@ -877,8 +960,22 @@ fn deduplicates_trailing_character_sheet_summary_lines_when_breakdown_present() 
     let cleaned_mres = deduplicate_breakdown_summary_lines(mres);
     assert!(
         cleaned_mres
-            .starts_with("<header>Mental resistance check (<font color='#6BE06B'>32</font>)</header><textformat"),
+            .starts_with("<header>Mental resistance check<font color='#6BE06B'> (32)</font></header><textformat"),
         "Mental resistance check must synthesize native header: {cleaned_mres}"
+    );
+
+    // Secondary breakdown section with colored `(total)` still strips matching trailing summary line.
+    let colored_sub = concat!(
+        "<header>Defense<font color='#6BE06B'> (52)</font></header>Desc.",
+        "<br><br><font size='14' color='#CEB874'>Missile deflection<font color='#6BE06B'> (52)</font></font>",
+        "<br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>",
+        "<textformat tabstops='174.0'>Defense\t52</textformat>",
+        "\n\nMissile deflection: 52"
+    );
+    let cleaned_colored_sub = deduplicate_breakdown_summary_lines(colored_sub);
+    assert!(
+        !cleaned_colored_sub.contains("Missile deflection: 52"),
+        "colored section header total must still deduplicate trailing summary line: {cleaned_colored_sub}"
     );
 }
 

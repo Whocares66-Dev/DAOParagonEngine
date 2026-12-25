@@ -358,17 +358,14 @@ fn mesh_particles_are_drawn_on_their_emitters_layers() {
         let mut world = simulated_world();
         let base = world.resource_mut::<Assets<DaoVfxMesh>>().add(DaoVfxMesh {
             params: DaoVfxMeshParams {
-                user_colour: Vec4::ONE,
-                external_colour: Vec4::ONE,
-                fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
                 misc: Vec4::ZERO,
-                family: Vec4::ZERO,
+                ..DaoVfxMeshParams::default()
             },
-            decal: Handle::default(),
             state: crate::render::state::draw(&RenderState {
                 device: [None; STATE_COUNT],
                 samplers: [[None; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
             }),
+            ..DaoVfxMesh::default()
         });
         let material = VfxMaterial::Mesh(vec![Handle::default()], base);
         let (effect, mesh_entity) = spawn_one_emitter(&mut world, &emitter, Some(material), Vec3::new(0.0, 0.0, 0.5));

@@ -33,6 +33,7 @@ pub mod shadow;
 pub mod sky;
 pub mod ssr;
 pub mod state;
+pub(crate) mod sun_glare;
 pub(crate) mod sun_shafts;
 pub mod super_resolution;
 #[cfg(test)]

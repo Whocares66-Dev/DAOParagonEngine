@@ -107,7 +107,6 @@ pub(crate) fn draw_mesh_particles(
 mod tests {
     use super::*;
     use crate::render::material::effects::DaoVfxMeshParams;
-    use crate::render::state::Draw;
     use bevy::ecs::system::SystemState;
     use paragon_core::rendering::emitter::sim::{Frame, Lcg};
 
@@ -148,14 +147,11 @@ mod tests {
         let mut materials = Assets::<DaoVfxMesh>::default();
         let base = materials.add(DaoVfxMesh {
             params: DaoVfxMeshParams {
-                user_colour: Vec4::ONE,
-                external_colour: Vec4::ONE,
                 fog_scene: UVec4::ZERO,
                 misc: Vec4::ZERO,
-                family: Vec4::ZERO,
+                ..DaoVfxMeshParams::default()
             },
-            decal: Handle::default(),
-            state: Draw::opaque(),
+            ..DaoVfxMesh::default()
         });
         world.insert_resource(materials);
         let root = world.spawn_empty().id();

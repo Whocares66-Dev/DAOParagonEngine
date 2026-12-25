@@ -14,6 +14,7 @@ use bevy::diagnostic::{Diagnostic, DiagnosticsStore, FrameTimeDiagnosticsPlugin}
 use bevy::ecs::entity::Entities;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::text::{FontSize, FontSource, LineHeight};
 use bevy::window::PrimaryWindow;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
@@ -381,6 +382,8 @@ fn update_stats_overlay(
     mut fonts: Option<ResMut<Assets<Font>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<paragon_plugin::gui::UiScale>>,
+    render_device: Option<Res<RenderDevice>>,
+    render_adapter: Option<Res<RenderAdapter>>,
     mut nodes: OverlayNodes,
 ) {
     if !config.enabled {
@@ -488,7 +491,9 @@ fn update_stats_overlay(
     let display = StatsDisplay {
         frame_time_ms,
         fps,
-        metrics: state.sampler.sample(now),
+        metrics: state
+            .sampler
+            .sample(now, render_device.as_deref(), render_adapter.as_deref()),
         textures: picture_stats.as_deref().map(PictureStats::cache_usage),
         entities: entities.count_spawned(),
     };
@@ -520,7 +525,7 @@ fn resolve_fps_and_frame_time(
 }
 
 fn format_stats_body(stats: &StatsDisplay) -> String {
-    let mut out = String::with_capacity(192);
+    let mut out = String::with_capacity(256);
 
     match (stats.fps, stats.frame_time_ms) {
         (Some(fps), Some(ms)) => {
@@ -534,49 +539,81 @@ fn format_stats_body(stats: &StatsDisplay) -> String {
         }
     }
 
-    let total_ram = stats
-        .metrics
-        .system_ram_bytes
-        .map(|(_, total)| total)
-        .or_else(paragon_assets::cache::system_ram_bytes);
-
-    let mem_lbl = paragon_core::i18n::tr("Memory");
-    if let Some(rss) = stats.metrics.process_rss_bytes {
-        if let Some(total) = total_ram.filter(|&t| t > 0) {
-            let pct = (rss as f64 / total as f64) * 100.0;
-            let _ = writeln!(out, "{mem_lbl}: {} ({pct:.1}%)", format_bytes(rss));
-        } else {
-            let _ = writeln!(out, "{mem_lbl}: {}", format_bytes(rss));
+    match stats.metrics.process_cpu_pct {
+        Some(proc_cpu) => {
+            let _ = writeln!(out, "CPU: {proc_cpu:.1}%");
+        }
+        None => {
+            let _ = writeln!(out, "CPU: --");
         }
     }
 
-    if let Some((used, total)) = stats.metrics.system_ram_bytes
+    let total_ram = stats
+        .metrics
+        .device_ram_bytes
+        .map(|(_, total)| total)
+        .or_else(paragon_assets::cache::system_ram_bytes);
+
+    let ram_lbl = paragon_core::i18n::tr("RAM");
+    if let Some(ram) = stats.metrics.process_ram_bytes {
+        if let Some(total) = total_ram.filter(|&t| t > 0) {
+            let pct = (ram as f64 / total as f64) * 100.0;
+            let _ = writeln!(out, "{ram_lbl}: {} ({pct:.1}%)", format_bytes(ram));
+        } else {
+            let _ = writeln!(out, "{ram_lbl}: {}", format_bytes(ram));
+        }
+    }
+
+    let total_vram = stats
+        .metrics
+        .device_vram_bytes
+        .map(|(_, total)| total)
+        .or(stats.metrics.device_vram_total_bytes);
+
+    let vram_lbl = paragon_core::i18n::tr("VRAM");
+    if let Some(vram) = stats.metrics.process_vram_bytes {
+        if let Some(total) = total_vram.filter(|&t| t > 0) {
+            let pct = (vram as f64 / total as f64) * 100.0;
+            let _ = writeln!(out, "{vram_lbl}: {} ({pct:.1}%)", format_bytes(vram));
+        } else {
+            let _ = writeln!(out, "{vram_lbl}: {}", format_bytes(vram));
+        }
+    }
+
+    let dev_cpu_lbl = paragon_core::i18n::tr("Device CPU");
+    match stats.metrics.system_cpu_pct {
+        Some(sys_cpu) => {
+            let _ = writeln!(out, "{dev_cpu_lbl}: {sys_cpu:.0}%");
+        }
+        None => {
+            let _ = writeln!(out, "{dev_cpu_lbl}: --");
+        }
+    }
+
+    if let Some((used, total)) = stats.metrics.device_ram_bytes
         && total > 0
     {
         let pct = ((used as f64 / total as f64) * 100.0).round();
-        let ram_lbl = paragon_core::i18n::tr("System RAM");
+        let dev_ram_lbl = paragon_core::i18n::tr("Device RAM");
         let _ = writeln!(
             out,
-            "{ram_lbl}: {} / {} ({pct:.0}%)",
+            "{dev_ram_lbl}: {} / {} ({pct:.0}%)",
             format_gib(used),
             format_gib(total)
         );
     }
 
-    let sys_lbl = paragon_core::i18n::tr("Sys");
-    match (stats.metrics.process_cpu_pct, stats.metrics.system_cpu_pct) {
-        (Some(proc_cpu), Some(sys_cpu)) => {
-            let _ = writeln!(out, "CPU: {proc_cpu:.1}% ({sys_lbl} {sys_cpu:.0}%)");
-        }
-        (Some(proc_cpu), None) => {
-            let _ = writeln!(out, "CPU: {proc_cpu:.1}%");
-        }
-        (None, Some(sys_cpu)) => {
-            let _ = writeln!(out, "CPU: -- ({sys_lbl} {sys_cpu:.0}%)");
-        }
-        (None, None) => {
-            let _ = writeln!(out, "CPU: --");
-        }
+    if let Some((used, total)) = stats.metrics.device_vram_bytes
+        && total > 0
+    {
+        let pct = ((used as f64 / total as f64) * 100.0).round();
+        let dev_vram_lbl = paragon_core::i18n::tr("Device VRAM");
+        let _ = writeln!(
+            out,
+            "{dev_vram_lbl}: {} / {} ({pct:.0}%)",
+            format_gib(used),
+            format_gib(total)
+        );
     }
 
     if let Some((used, budget)) = stats.textures
@@ -812,8 +849,11 @@ mod tests {
             fps: Some(59.95),
             frame_time_ms: Some(16.68),
             metrics: MetricsSnapshot {
-                process_rss_bytes: Some((1.42 * GIB as f64) as u64),
-                system_ram_bytes: Some(((18.2 * GIB as f64) as u64, 32 * GIB)),
+                process_ram_bytes: Some((1.42 * GIB as f64) as u64),
+                device_ram_bytes: Some(((18.2 * GIB as f64) as u64, 32 * GIB)),
+                process_vram_bytes: Some((3.25 * GIB as f64) as u64),
+                device_vram_bytes: Some(((6.4 * GIB as f64) as u64, 16 * GIB)),
+                device_vram_total_bytes: Some(16 * GIB),
                 process_cpu_pct: Some(12.4),
                 system_cpu_pct: Some(26.2),
             },
@@ -824,11 +864,41 @@ mod tests {
             full,
             "\
 FPS: 60.0 (16.7 ms)
-Memory: 1.42 GiB (4.4%)
-System RAM: 18.2 GiB / 32.0 GiB (57%)
-CPU: 12.4% (Sys 26%)
+CPU: 12.4%
+RAM: 1.42 GiB (4.4%)
+VRAM: 3.25 GiB (20.3%)
+Device CPU: 26%
+Device RAM: 18.2 GiB / 32.0 GiB (57%)
+Device VRAM: 6.4 GiB / 16.0 GiB (40%)
 Textures: 412 MiB / 2.00 GiB (20%)
 Entities: 4,812"
+        );
+
+        let vram_without_device_used = format_stats_body(&StatsDisplay {
+            fps: Some(60.0),
+            frame_time_ms: Some(16.7),
+            metrics: MetricsSnapshot {
+                process_ram_bytes: Some(512 * MIB),
+                device_ram_bytes: Some((16 * GIB, 32 * GIB)),
+                process_vram_bytes: Some(2 * GIB),
+                device_vram_bytes: None,
+                device_vram_total_bytes: Some(8 * GIB),
+                process_cpu_pct: Some(5.0),
+                system_cpu_pct: Some(20.0),
+            },
+            textures: None,
+            entities: 100,
+        });
+        assert_eq!(
+            vram_without_device_used,
+            "\
+FPS: 60.0 (16.7 ms)
+CPU: 5.0%
+RAM: 512 MiB (1.6%)
+VRAM: 2.00 GiB (25.0%)
+Device CPU: 20%
+Device RAM: 16.0 GiB / 32.0 GiB (50%)
+Entities: 100"
         );
 
         let minimal = format_stats_body(&StatsDisplay {
@@ -843,6 +913,7 @@ Entities: 4,812"
             "\
 FPS: --
 CPU: --
+Device CPU: --
 Entities: 42"
         );
     }

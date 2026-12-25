@@ -451,14 +451,14 @@ pub(crate) fn sync_native_options_and_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "gui")]
-    use crate::mods::gameplay_options::KEY_DETAILED_STATS;
     use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
+    #[cfg(feature = "gui")]
+    use crate::mods::gameplay_options::{KEY_DETAILED_STATS, KEY_TAP_TO_HIGHLIGHT};
     use crate::render::enhancements::{self, GraphicsEnhancements};
     #[cfg(feature = "gui")]
     use crate::render::enhancements::{
-        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LOD_DISTANCE, KEY_REALTIME_SHADOWS,
-        KEY_SHARPENING, KEY_SMAA, LodDistanceMode, SharpeningMode,
+        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LENS_FLARE, KEY_LOD_DISTANCE,
+        KEY_REALTIME_SHADOWS, KEY_SHARPENING, KEY_SMAA, LodDistanceMode, SharpeningMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     #[cfg(feature = "gui")]
@@ -537,7 +537,9 @@ mod tests {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true));
+            assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, true));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, false));
+            assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
@@ -585,10 +587,14 @@ mod tests {
 ControlledCharacterTactics = true
 # Show in-depth breakdowns of attributes, talents, etc.
 DetailedStats = true
+# Tap the highlight key to toggle object highlights. Holding still works as before.
+TapToHighlight = true
 
 [Graphics]
 # Use HDR when the current display supports it.
 HdrOutput = false
+# Optical sun glare, halos, and bokeh.
+LensFlare = false
 # Dynamic sun and point-light shadows across terrain, foliage, and buildings.
 RealtimeShadows = false
 # Smooths jagged edges on foliage and geometry.
@@ -622,6 +628,7 @@ font_scale = 1.0x
         let reg2 = app2.world().resource::<ModOptionsRegistry>();
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS), Some(true));
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT), Some(true));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_SMAA), Some(false));
         assert_eq!(
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE),
@@ -643,6 +650,7 @@ font_scale = 1.0x
             );
         }
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
+        assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE), Some(false));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS), Some(false));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
         assert_eq!(

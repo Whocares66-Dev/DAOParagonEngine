@@ -189,14 +189,13 @@ fn apply_effect_plan(
         let crust_attached = crate::render::vfx::remote::crust_attached(&asset);
         let mut effect = spawn_effect(
             commands,
-            &mut assets.meshes,
+            assets.spawn_resources(),
             asset,
             owner,
             owner_hooks,
             level_root,
             no_hooks.then_some(EmitterFilter::HooklessWeapon),
             scale,
-            assets.settings.as_deref(),
         );
         effect.key = id.map(|id| (object, id));
         let model = if at_location { None } else { wearer.or(Some(object)) };
@@ -284,14 +283,13 @@ pub(crate) fn start_effects(
         }
         let mut effect = spawn_effect(
             &mut commands,
-            &mut assets.meshes,
+            assets.spawn_resources(),
             asset,
             owner,
             &[],
             level_root,
             None,
             1.0,
-            assets.settings.as_deref(),
         );
         if let Some(room) = room {
             effect.scale = room.scale;
@@ -345,14 +343,13 @@ pub(crate) fn start_effects(
         let crust_attached = crust && crate::render::vfx::remote::crust_attached(&asset);
         let mut effect = spawn_effect(
             &mut commands,
-            &mut assets.meshes,
+            assets.spawn_resources(),
             asset,
             owner,
             &owner_hooks,
             level_root,
             None,
             spawn_scale,
-            assets.settings.as_deref(),
         );
         effect.scale = cut.scale;
         effect.cutscene_actor = Some(actor);
@@ -392,14 +389,13 @@ pub(crate) fn start_effects(
         let fixed_orientation = asset.row.fixed_orientation;
         let mut effect = spawn_effect(
             &mut commands,
-            &mut assets.meshes,
+            assets.spawn_resources(),
             asset,
             owner,
             &owner_hooks,
             level_root,
             None,
             ratio,
-            assets.settings.as_deref(),
         );
         effect.follows = (!crust_attached).then_some(fixed_orientation);
         if crust_attached {

@@ -46,17 +46,15 @@ fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
     use paragon_assets::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
     DaoVfxMesh {
         params: DaoVfxMeshParams {
-            user_colour: Vec4::ONE,
             external_colour: Vec4::from_array(colour),
-            fog_scene: crate::render::material::scene_fog::FogScene::None.uniform(),
             misc: Vec4::ZERO,
-            family: Vec4::ZERO,
+            ..DaoVfxMeshParams::default()
         },
-        decal: Handle::default(),
         state: crate::render::state::draw(&RenderState {
             device: [None; STATE_COUNT],
             samplers: [[None; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
         }),
+        ..DaoVfxMesh::default()
     }
 }
 
@@ -68,6 +66,8 @@ fn vfx_mesh(material: Handle<DaoVfxMesh>, colour: [f32; 4]) -> crate::render::vf
         material: crate::render::vfx::asset::EffectMeshMaterial::Vfx {
             material,
             material_colour: Some(colour),
+            distortion: None,
+            chunky_dd: false,
         },
     }
 }

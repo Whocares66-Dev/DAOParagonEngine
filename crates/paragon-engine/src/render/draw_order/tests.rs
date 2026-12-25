@@ -53,23 +53,27 @@ fn both_reticle_families_use_the_gui_phase_and_keep_individual_draws() {
     use crate::render::state::Draw;
     let mut app = App::new();
     app.init_resource::<Assets<DaoVfxMesh>>().add_plugins(DrawOrderPlugin);
-    for family in [0., 1., 2.] {
+    for family in [
+        DaoVfxMesh::FAMILY_CHUNKY,
+        DaoVfxMesh::FAMILY_RETICLE,
+        DaoVfxMesh::FAMILY_RETICLE_TINT,
+        DaoVfxMesh::FAMILY_CHUNKY_DD,
+    ] {
         let material = DaoVfxMesh {
             params: DaoVfxMeshParams {
-                user_colour: Vec4::ONE,
-                external_colour: Vec4::ONE,
                 fog_scene: UVec4::ZERO,
                 misc: Vec4::ZERO,
                 family: Vec4::Y * family,
+                ..DaoVfxMeshParams::default()
             },
-            decal: default(),
             state: Draw {
                 depth_test: false,
                 depth_write: false,
                 ..Draw::opaque()
             },
+            ..DaoVfxMesh::default()
         };
-        let gui = family > 0.;
+        let gui = family == DaoVfxMesh::FAMILY_RETICLE || family == DaoVfxMesh::FAMILY_RETICLE_TINT;
         assert_eq!(material.alpha_mode() == AlphaMode::Opaque, gui);
         let handle = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(material);
         let entity = app.world_mut().spawn(MeshMaterial3d(handle));

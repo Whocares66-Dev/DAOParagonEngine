@@ -122,6 +122,26 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
     way
 }
 
+/// The feet's z a move starts from: `z`, or for a move with nothing level (a turn in place) the walkable `floor` over
+/// the feet, where that is higher than the skin holds the capsule from ([`SKIN`]) and no higher than the step a walking
+/// capsule is raised by ([`STEP_OFFSET`]).
+///
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (#638, documented in `docs/DIFFERENCES.md` — do not revert for vanilla
+/// parity): the exe starts every move at the creature's own z, and PhysX raises the capsule only for a move with a
+/// level part and sweeps down through a box it starts inside, so a creature placed a little under its floor falls
+/// through it where its first move is a turn.
+pub fn start_height(z: f32, way: Vec3, floor: impl FnOnce() -> f32) -> f32 {
+    if way.x != 0.0 || way.y != 0.0 {
+        return z;
+    }
+    let floor = floor();
+    if (SKIN..=STEP_OFFSET).contains(&(floor - z)) {
+        floor
+    } else {
+        z
+    }
+}
+
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest
 /// capsules (a bronto's 0.9 m) and the skin, with room to spare.

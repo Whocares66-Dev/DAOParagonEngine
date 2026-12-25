@@ -141,14 +141,13 @@ mod tests {
             let mut commands = Commands::new(&mut queue, app.world());
             let mut effect = spawn_effect(
                 &mut commands,
-                &mut meshes,
+                crate::render::vfx::materials::SpawnResources::meshes_only(&mut meshes),
                 Arc::new(EffectAsset::default()),
                 owner,
                 &[],
                 level_root,
                 None,
                 1.0,
-                None,
             );
             let root = effect.root;
             effect.lights.push(LightSim {
@@ -224,14 +223,13 @@ mod tests {
             let mut commands = Commands::new(&mut queue, app.world());
             let mut effect = spawn_effect(
                 &mut commands,
-                &mut meshes,
+                crate::render::vfx::materials::SpawnResources::meshes_only(&mut meshes),
                 Arc::new(EffectAsset::default()),
                 target,
                 &[],
                 level_root,
                 None,
                 1.0,
-                None,
             );
             let root = effect.root;
             effect.cutscene_actor = Some(actor);

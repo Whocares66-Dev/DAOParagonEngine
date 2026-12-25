@@ -2,6 +2,13 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use bevy::prelude::*;
 
+/// Returns `true` when a `Sky.mat` material object renders a daytime solar celestial body
+/// (`sky.psh` with a `*sun*` `CelestialBody` texture such as `DefaultSun.dds`), rejecting night
+/// moons (omitted `CelestialBody` / `DefaultMoon.dds`) and Fade tears (`fadesky.psh` / `fx_sb_tear.dds`).
+pub(crate) fn sky_material_has_sun(pixel_shader: &str, celestial_body: Option<&str>) -> bool {
+    pixel_shader == "sky.psh" && celestial_body.is_some_and(|name| name.to_ascii_lowercase().contains("sun"))
+}
+
 impl Loader<'_> {
     /// A distortion surface (DADistortionMask.mat's Default semantic: DistortionGeom.vsh with DistortionGeom.psh,
     /// `shaders/dao_distortion.wesl` with `geometry` set): the surface draws the frame behind it offset by its normal
@@ -56,6 +63,9 @@ impl Loader<'_> {
         key: &str,
         object: &MaterialObject,
     ) -> Handle<crate::render::material::sky::DaoSky> {
+        if sky_material_has_sun(&object.pixel_shader, object.texture("celestialbody")) {
+            self.look.sky_has_sun = true;
+        }
         if let Some(found) = self.cache.skies.get(key) {
             return found.clone();
         }

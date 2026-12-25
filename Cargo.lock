@@ -5903,6 +5903,7 @@ dependencies = [
  "paragon-assets",
  "paragon-core",
  "paragon-formats",
+ "png",
  "serde",
  "serde_json",
  "tracing",

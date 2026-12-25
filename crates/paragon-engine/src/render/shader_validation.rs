@@ -74,6 +74,7 @@ const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_dof.wesl", include_str!("shaders/dao_dof.wesl")),
     ("dao_frame.wesl", include_str!("shaders/dao_frame.wesl")),
     ("dao_gtao.wesl", include_str!("shaders/dao_gtao.wesl")),
+    ("dao_sun_glare.wesl", include_str!("shaders/dao_sun_glare.wesl")),
     ("dao_sun_shafts.wesl", include_str!("shaders/dao_sun_shafts.wesl")),
     ("dao_vfx_composite.wesl", include_str!("shaders/dao_vfx_composite.wesl")),
 ];
@@ -1037,10 +1038,15 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
                     );
                 }
             }
-            "dao_vfx_composite.wesl" | "dao_sun_shafts.wesl" | "dao_dof.wesl" | "dao_gtao.wesl" => {
+            "dao_vfx_composite.wesl"
+            | "dao_sun_shafts.wesl"
+            | "dao_sun_glare.wesl"
+            | "dao_dof.wesl"
+            | "dao_gtao.wesl" => {
                 let flag = match name {
                     "dao_vfx_composite.wesl" => "VFX_MSAA",
                     "dao_sun_shafts.wesl" => "SUN_SHAFTS_MSAA",
+                    "dao_sun_glare.wesl" => "SUN_GLARE_MSAA",
                     "dao_dof.wesl" => "DAO_DOF_MSAA",
                     _ => "GTAO_MSAA",
                 };
@@ -1060,6 +1066,9 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
                     if name == "dao_sun_shafts.wesl" {
                         let entries: Vec<_> = m.module.entry_points.iter().map(|e| e.name.as_str()).collect();
                         assert_eq!(entries, vec!["sun_shafts_march", "sun_shafts_composite"]);
+                    } else if name == "dao_sun_glare.wesl" {
+                        let entries: Vec<_> = m.module.entry_points.iter().map(|e| e.name.as_str()).collect();
+                        assert_eq!(entries, vec!["sun_glare_visibility", "sun_glare_composite"]);
                     } else if name == "dao_gtao.wesl" {
                         assert_eq!(m.module.entry_points.len(), 6);
                     }
@@ -1140,11 +1149,11 @@ fn environment_sky_and_water_shaders_link_and_validate() {
 
 #[test]
 fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
-    use crate::render::material::effects::VFX_AUTHORED;
+    use crate::render::material::effects::{VFX_AUTHORED, VFX_CHUNKY_DD};
 
     let mut harness = LinkedShaderCache::new();
     let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
-    let check_vfx = |label: &str, m: &LinkedModule, authored: bool| {
+    let check_vfx = |label: &str, m: &LinkedModule, authored: bool, allow_pow: bool| {
         assert_eq!(m.module.entry_points.len(), 2, "{label}");
         assert!(m.has_ro_storage(3, 40), "{label}");
         assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
@@ -1152,7 +1161,9 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         if authored {
             assert!(!m.calls_anywhere("linear_to_srgb_extended"), "{label}");
             assert!(!m.calls_anywhere("srgb_to_linear_extended"), "{label}");
-            assert!(!m.reachable_has_pow("fragment"), "{label}");
+            if !allow_pow {
+                assert!(!m.reachable_has_pow("fragment"), "{label}");
+            }
         }
     };
 
@@ -1160,12 +1171,14 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
         let id = harness.register_shader(name, source);
         match name {
             "dao_vfx_mesh.wesl" => {
-                for (authored, prepass, msaa, disabled) in [
-                    (false, false, false, false),
-                    (true, false, false, false),
-                    (true, true, false, false),
-                    (true, true, true, false),
-                    (true, true, false, true),
+                for (authored, prepass, msaa, disabled, chunky_dd) in [
+                    (false, false, false, false, false),
+                    (true, false, false, false, false),
+                    (true, true, false, false, false),
+                    (true, true, true, false, false),
+                    (true, true, false, true, false),
+                    (false, false, false, true, true),
+                    (true, true, false, true, true),
                 ] {
                     let mut defs = vec![
                         mat_group.clone(),
@@ -1176,9 +1189,16 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                     if disabled {
                         defs.push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
                     }
-                    let label = format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled})");
+                    if chunky_dd {
+                        defs.push(ShaderDefVal::Bool(VFX_CHUNKY_DD.into(), true));
+                    }
+                    let label =
+                        format!("{name} (auth={authored}, pre={prepass}, msaa={msaa}, dis={disabled}, dd={chunky_dd})");
                     let m = validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
-                    check_vfx(&label, &m, authored);
+                    if chunky_dd {
+                        assert!(m.has_ro_storage(3, 41), "{label}");
+                    }
+                    check_vfx(&label, &m, authored, chunky_dd);
                 }
             }
             "dao_vfx.wesl" => {
@@ -1212,7 +1232,7 @@ fn vfx_meshes_and_soft_particles_validate_in_both_colour_spaces() {
                         let m =
                             validate_and_lower_with_msl(&label, &harness.link(id, &defs, &label), msl_2_1_options());
                         assert_eq!(m.has_binding(0, 18), prepass, "{label}");
-                        check_vfx(&label, &m, authored);
+                        check_vfx(&label, &m, authored, false);
                         defs.pop();
                     }
                 }
@@ -1751,6 +1771,44 @@ fn sun_shafts_project_into_pillarboxed_viewport() {
                 .replace("u.", ""),
         );
     }
+    assert!((u.sun_screen.z - 16.0 / 9.0).abs() < 1e-5);
+}
+
+#[test]
+fn sun_glare_projects_into_pillarboxed_viewport() {
+    use super::sun_glare::sun_glare_uniform;
+    use bevy::prelude::*;
+    let (size, viewport, clip) = pillarboxed_view();
+    let to_sun = Vec3::new(0.5 / clip.x_axis.x, 0.0, -1.0);
+    let u = sun_glare_uniform(
+        GlobalTransform::IDENTITY,
+        clip,
+        None,
+        Some((crate::coords::to_game(-to_sun), Vec3::ONE)),
+        true,
+        size,
+        viewport,
+    )
+    .unwrap();
+    let shader = include_str!("shaders/dao_sun_glare.wesl");
+    let composite = shader.split_once("fn sun_glare_composite").unwrap().1;
+    let uv = shader_section(composite, "let uv =", "if (any(uv");
+    let sun_uv = shader_section(composite, "let sun_uv =", "let sun_tint");
+    let rel = shader_section(composite, "let rel =", "let dist");
+    let inputs = format!(
+        "
+        const target_uv = vec2f(1760.0/2560.0,0.5);
+        const viewport = {};
+        const sun_screen = {};
+    ",
+        wgsl_vec4(u.viewport),
+        wgsl_vec4(u.sun_screen)
+    );
+    check_constants(
+        &format!("{inputs} {uv} {sun_uv} {rel} const_assert abs(rel.x) < 0.00001 && abs(rel.y) < 0.00001;")
+            .replace("in.uv", "target_uv")
+            .replace("u.", ""),
+    );
     assert!((u.sun_screen.z - 16.0 / 9.0).abs() < 1e-5);
 }
 

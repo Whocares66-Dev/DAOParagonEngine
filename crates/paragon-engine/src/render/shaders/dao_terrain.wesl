@@ -5,8 +5,9 @@
 // shader never reads it).
 //
 // The game's ground shader out of doors: Terrain1.psh with Terrain2.vsh (Terrain.mat's "HighLod" draw: the SM3
-// block with Detail="MEDIUM" is Terrain2.vsh with Terrain1.psh, there is no HIGH block; that detail 3 takes it is
-// INFERRED, #169). Ported from the listing elgara-agent's tools made of the game's own pixel shader (DAOElgaraShaders,
+// block with Detail="MEDIUM" is Terrain2.vsh with Terrain1.psh, the first block, and detail 3 takes it as detail 2
+// does: `MaterialLogicBlock::TestsPass` 0x00507280 admits a block of its own level or any lower).
+// Ported from the listing elgara-agent's tools made of the game's own pixel shader (DAOElgaraShaders,
 // build/scratch/fog/terrain1.psh.txt, the fxc dump with its constant table, read 2026-10-18); the vertex shader's
 // outputs as reviewed on #370 (o8.w the specular's fade, v1 the tint). Its registers, where it reads them, are named
 // beside each line.
