@@ -1971,7 +1971,7 @@ mod tests {
             t.controller.console_movies_available = true;
             t.controller.active = true;
         }
-        app.insert_resource(tree.clone())
+        app.insert_resource(tree)
             .add_message::<KeyMessage>()
             .add_message::<CameraTarget>()
             .add_systems(Update, dispatch_world_actions);
@@ -2102,7 +2102,7 @@ mod tests {
             t.full_screens.show_only(Screen::SpellsTalents);
             t.set_attribute("GUIBookback.DisableTriggers", "1");
         }
-        app.insert_resource(tree.clone())
+        app.insert_resource(tree)
             .add_message::<KeyMessage>()
             .add_message::<CameraTarget>()
             .add_systems(Update, dispatch_world_actions);
@@ -2198,7 +2198,7 @@ mod tests {
                     t.controller.examine.open = true;
                 }
             }
-            app.insert_resource(tree.clone())
+            app.insert_resource(tree)
                 .add_message::<KeyMessage>()
                 .add_message::<CameraTarget>()
                 .add_systems(Update, dispatch_world_actions);
@@ -2266,7 +2266,7 @@ mod tests {
                 t.controller.active = true;
                 t.controller.radial_open = true;
             }
-            app.insert_resource(tree.clone())
+            app.insert_resource(tree)
                 .add_message::<KeyMessage>()
                 .add_message::<CameraTarget>()
                 .add_systems(Update, dispatch_world_actions);

@@ -390,13 +390,13 @@ mod tests {
 
     #[test]
     fn sync_snapshots_drives_bevy_gamepad_lifecycle_buttons_and_axes() {
+        #[derive(Default, Resource)]
+        struct Snapshots(Vec<ControllerSnapshot>);
+
         let mut app = App::new();
         app.add_plugins(InputPlugin)
             .init_resource::<MacosGamepads>()
             .init_resource::<Snapshots>();
-
-        #[derive(Default, Resource)]
-        struct Snapshots(Vec<ControllerSnapshot>);
 
         app.add_systems(
             PreUpdate,

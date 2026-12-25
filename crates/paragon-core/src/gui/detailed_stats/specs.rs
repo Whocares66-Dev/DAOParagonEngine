@@ -832,7 +832,7 @@ pub(crate) fn format_ability_spec_html(
     )
 }
 
-/// Like [`format_ability_spec_html`], with separate `creature` (caster for stat formulas), `label_creature`
+/// Like `format_ability_spec_html`, with separate `creature` (caster for stat formulas), `label_creature`
 /// (recipient for class-aware `Mana` vs. `Stamina` labels), and `filter` (so status-bar icons show only sections
 /// affecting that character).
 #[allow(clippy::too_many_arguments)]
