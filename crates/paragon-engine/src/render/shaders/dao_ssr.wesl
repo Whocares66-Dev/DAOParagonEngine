@@ -235,9 +235,9 @@ fn water_refraction_and_shore(
     }
 
     let bg = max(textureSampleLevel(scene_tex, scene_sampler, sample_uv, 0.0).rgb, vec3<f32>(0.0));
-    let transmittance = exp(-sample_depth * 0.22);
-    let tint = mix(vec3<f32>(0.55, 0.72, 0.78), vec3<f32>(1.0), transmittance);
-    out.colour = bg * tint;
+    // Beer-Lambert transmission. Preserve the shallow bed, then lose red
+    // before green and blue as the optical path through water increases.
+    out.colour = bg * exp(-min(sample_depth,24.) * vec3<f32>(0.42,0.19,0.135));
     out.has_scene = 1.0;
     return out;
 }
@@ -256,4 +256,27 @@ fn water_refraction_and_shore(
     out.has_scene = 0.0;
     out.depth = 100.0;
     return out;
+}
+
+
+// Two crossing long waves break up repetition in the scrolling normal maps.
+// Phase is anchored to the surface, independent of camera position.
+fn water_swell(pos: vec2<f32>, clock: f32) -> vec2<f32> {
+    let a = vec2<f32>(0.82,0.57);
+    let b = vec2<f32>(-0.45,0.89);
+    return a*(0.017*cos(dot(pos,a)*1.38+clock*1.24))+
+        b*(0.011*cos(dot(pos,b)*2.71-clock*1.87));
+}
+
+fn water_fresnel(cosine: f32, power: f32) -> f32 {
+    let edge = pow(1.-saturate(cosine),clamp(power,2.5,5.));
+    return select(0.,0.0204+0.9796*edge,cosine>0.);
+}
+
+// In-scattering approaches the authored body colour with increasing depth.
+// Shallow refraction and surface reflection are independent contributions.
+fn water_body(refr: WaterRefraction, body: vec3<f32>, opacity: f32) -> vec3<f32> {
+    let absorption = 1.-exp(-min(refr.depth,24.)*vec3<f32>(0.42,0.19,0.135));
+    let fill = mix(absorption,vec3<f32>(1.),0.32*opacity);
+    return select(body,refr.colour*(1.-0.32*opacity)+body*fill,refr.has_scene>0.5);
 }

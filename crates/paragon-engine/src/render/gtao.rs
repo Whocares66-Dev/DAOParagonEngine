@@ -104,6 +104,7 @@ pub(crate) fn gtao_quality(mode: AoMode) -> Option<GtaoQuality> {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ExtractedSunDir {
     pub(crate) to_sun_world: Option<Vec3>,
+    pub(crate) sun_color: Vec3,
     pub(crate) level_fog: SceneFogRow,
 }
 
@@ -195,6 +196,15 @@ pub(crate) struct GtaoUniform {
     /// Active level fog parameters: `x = 1.0 - cap`, `y = 1.0` when fog is active (`SceneFogRow::params`).
     pub(crate) fog_params: Vec4,
     pub(crate) world_from_gtao: Mat4,
+    /// Bounce count and sun radiance.
+    pub(crate) path: Vec4,
+    /// Samples per working pixel, BVH node count, and number of active local lights.
+    pub(crate) gi: Vec4,
+    /// Projection jitter in viewport UVs, matching Bevy's main pass.
+    pub(crate) jitter_uv: Vec4,
+    /// Current view to prior view, previous jitter and valid-history flag.
+    previous_view: Mat4,
+    history: Vec4,
 }
 
 /// Computes `dao_gtao.wesl`'s projection, sun direction, fog, and quality uniform from the camera and [`GtaoQuality`].
@@ -255,6 +265,12 @@ pub(crate) fn gtao_uniform_with_lights(
         ),
         fog_colour: level_fog.colour,
         fog_params: level_fog.params,
+        path: Vec4::ZERO,
+        gi: Vec4::ZERO,
+        jitter_uv: Vec4::ZERO,
+        previous_view: Mat4::IDENTITY,
+        history: Vec4::ZERO,
+
         world_from_gtao: world_from_view * Mat4::from_scale(Vec3::new(1., 1., -1.)),
     }
 }
@@ -280,6 +296,9 @@ impl Plugin for GtaoPlugin {
                 (
                     prepare_gtao_pipelines.in_set(RenderSystems::Prepare),
                     prepare_gtao_resources.in_set(RenderSystems::PrepareResources),
+                    prepare_relighting
+                        .in_set(RenderSystems::PrepareBindGroups)
+                        .after(prepare_gtao_pipelines),
                 ),
             )
             .add_systems(
@@ -303,7 +322,12 @@ fn extract_sun_dir(
     let next_fog = fogs
         .as_deref()
         .map_or_else(SceneFogRow::default, |f| f.row(FogScene::Level));
-    if target.to_sun_world != next_sun || target.level_fog != next_fog {
+    let color = look
+        .as_deref()
+        .and_then(AreaLook::outdoor_sun)
+        .map_or(Vec3::ZERO, |(_, rgb)| rgb);
+    if target.sun_color != color || target.to_sun_world != next_sun || target.level_fog != next_fog {
+        target.sun_color = color;
         target.to_sun_world = next_sun;
         target.level_fog = next_fog;
     }
@@ -339,7 +363,11 @@ pub(crate) struct GtaoPipelines {
     single: GtaoDepthLayouts,
     msaa: GtaoDepthLayouts,
     shared: GtaoSharedLayouts,
-    ray: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
+    ray: Option<(
+        BindGroupLayoutDescriptor,
+        CachedRenderPipelineId,
+        CachedRenderPipelineId,
+    )>,
     shared_pipelines: Option<GtaoSharedPipelines>,
     linear_sampler: Sampler,
     shader: Handle<Shader>,
@@ -408,7 +436,9 @@ pub(crate) struct GtaoScratch {
     targets: ScratchTargets<ScratchTarget>,
     depth_chain: Option<DepthMipChain>,
     bounce: Option<ScratchTarget>,
+    history: Option<(ScratchTarget, ScratchTarget)>,
     uniform: UniformBuffer<GtaoUniform>,
+    ray_lights: Option<bevy::render::render_resource::RawBufferVec<[f32; 4]>>,
 }
 
 impl GtaoScratch {
@@ -416,6 +446,8 @@ impl GtaoScratch {
         self.targets.release();
         self.depth_chain = None;
         self.bounce = None;
+        self.history = None;
+        self.ray_lights = None;
     }
 }
 
@@ -481,6 +513,8 @@ fn make_shared_layouts() -> GtaoSharedLayouts {
                 (1, uniform_buffer::<GtaoUniform>(false)),
                 (2, float_tex()),
                 (5, unfilterable_tex()),
+                (13, float_tex()),
+                (14, unfilterable_tex()),
             ),
         ),
     );
@@ -488,7 +522,7 @@ fn make_shared_layouts() -> GtaoSharedLayouts {
 }
 
 fn init_gtao_pipelines(
-    scene: Option<Res<RayScene>>,
+    poses: Option<Res<super::ray_dynamic::Poses>>,
     cache: Res<PipelineCache>,
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -501,7 +535,12 @@ fn init_gtao_pipelines(
         min_filter: FilterMode::Linear,
         ..default()
     });
-    let ray = scene.map(|_| {
+    let ray = poses.map(|_| {
+        use bevy::render::render_resource::binding_types::{
+            acceleration_structure, acceleration_structure_vertex_return, storage_buffer_read_only_sized,
+        };
+        let fetch = !super::ray_scene::fetch_flags(&device).is_empty();
+        let atlas = || texture_2d(TextureSampleType::Float { filterable: true });
         let layout = BindGroupLayoutDescriptor::new(
             "dao_ray_lighting",
             &BindGroupLayoutEntries::with_indices(
@@ -512,8 +551,19 @@ fn init_gtao_pipelines(
                     (5, texture_2d(TextureSampleType::Float { filterable: false })),
                     (
                         6,
-                        bevy::render::render_resource::binding_types::acceleration_structure(),
+                        if fetch {
+                            acceleration_structure_vertex_return()
+                        } else {
+                            acceleration_structure()
+                        },
                     ),
+                    (7, storage_buffer_read_only_sized(false, wgpu::BufferSize::new(32))),
+                    (8, atlas()),
+                    (9, atlas()),
+                    (10, atlas()),
+                    (11, atlas()),
+                    (12, storage_buffer_read_only_sized(false, wgpu::BufferSize::new(32))),
+                    (15, atlas()),
                 ),
             ),
         );
@@ -524,10 +574,25 @@ fn init_gtao_pipelines(
             &fullscreen.to_vertex_state(),
             &shader,
             "ray_lighting",
-            vec![ShaderDefVal::Bool("GTAO_MSAA".into(), false)],
+            vec![
+                ShaderDefVal::Bool("GTAO_MSAA".into(), false),
+                ShaderDefVal::Bool("RAY_FETCH".into(), fetch),
+            ],
             GTAO_FORMAT.into(),
         ));
-        (layout, id)
+        let reflection = cache.queue_render_pipeline(fullscreen_pipeline(
+            "dao_water_reflection".into(),
+            &layout,
+            &fullscreen.to_vertex_state(),
+            &shader,
+            "water_reflection",
+            vec![
+                ShaderDefVal::Bool("GTAO_MSAA".into(), false),
+                ShaderDefVal::Bool("RAY_FETCH".into(), fetch),
+            ],
+            GTAO_FORMAT.into(),
+        ));
+        (layout, id, reflection)
     });
     commands.insert_resource(GtaoPipelines {
         ray,
@@ -549,7 +614,11 @@ fn prepare_gtao_pipelines(
     cache: Res<PipelineCache>,
     views: Query<(&ViewTarget, &Msaa), With<GameFrameEffects>>,
 ) {
-    if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
+    if enhancements
+        .as_ref()
+        .and_then(|e| gtao_quality(e.effective_ao()))
+        .is_none()
+    {
         *pipelines.depth_cache.lock().expect("gtao depth cache") = None;
         return;
     }
@@ -626,7 +695,25 @@ fn create_scratch_target(device: &RenderDevice, size: Extent3d, label: &'static 
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: GTAO_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&TextureViewDescriptor::default());
+    ScratchTarget {
+        _texture: texture,
+        view,
+    }
+}
+
+fn history_target(device: &RenderDevice, size: Extent3d, format: TextureFormat) -> ScratchTarget {
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("dao_ray_history"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
@@ -645,7 +732,7 @@ fn create_depth_mip_chain(device: &RenderDevice, size: Extent3d) -> DepthMipChai
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: GTAO_DEPTH_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let full_view = texture.create_view(&TextureViewDescriptor {
@@ -671,6 +758,101 @@ fn create_depth_mip_chain(device: &RenderDevice, size: Extent3d) -> DepthMipChai
     }
 }
 
+/// Switch materials and the composite together. During shader warmup or an
+/// empty TLAS, retain the normal scene lighting, including on area changes.
+fn prepare_relighting(
+    enhancements: Option<Res<GraphicsEnhancements>>,
+    scene: Option<Res<RayScene>>,
+    pipelines: Res<GtaoPipelines>,
+    cache: Res<PipelineCache>,
+    views: Query<(&ViewTarget, &ViewDepthStencilTexture), With<GameFrameEffects>>,
+    buffers: Res<bevy::render::render_asset::RenderAssets<bevy::render::storage::GpuShaderBuffer>>,
+    mut scratch: ResMut<GtaoScratch>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    mut previous: Local<bool>,
+    mut last_frame: Local<Option<(TextureViewId, GtaoUniform)>>,
+    water: Option<Res<super::ssr::WaterSsrTarget>>,
+) {
+    let Some(gpu) = buffers.get(super::material::scene_fog::SCENE_FOG.id()) else {
+        return;
+    };
+    let ready = || -> Option<()> {
+        let e = enhancements.as_deref()?;
+        if !e.ray_ao || scratch.history.is_none() {
+            return None;
+        }
+        scene.as_deref()?.tlas.as_ref()?;
+        scratch.ray_lights.as_ref()?.buffer()?;
+        let (target, depth) = views.iter().next()?;
+        if !depth.texture().usage().contains(TextureUsages::TEXTURE_BINDING) {
+            return None;
+        }
+        let shared = pipelines.shared_pipelines.as_ref()?;
+        let ids = pipelines
+            .variants
+            .get(&(target.main_texture_format(), depth.texture().sample_count() > 1))?;
+        for id in [
+            shared.depth_mip,
+            shared.trace,
+            shared.blur_h,
+            shared.blur_v,
+            ids.prefilter,
+            ids.composite,
+            pipelines.ray.as_ref()?.1,
+        ] {
+            cache.get_render_pipeline(id)?;
+        }
+        Some(())
+    };
+    let tracing = ready().is_some();
+    let active = tracing
+        && enhancements
+            .as_deref()
+            .is_some_and(|e| e.disable_baked_lighting && e.path_tracing)
+        && scratch.uniform.get().path.x >= 1.5;
+    if active || *previous {
+        queue.write_buffer(
+            &gpu.buffer,
+            SceneFogRow::LEVEL_RELIGHT_OFFSET,
+            &f32::from(active).to_le_bytes(),
+        );
+    }
+    if tracing && let Some((color, _)) = scratch.history.as_ref() {
+        let id = color.view.id();
+        let mut params = *scratch.uniform.get();
+        params.gi.w = f32::from(active);
+        params.jitter_uv.z = f32::from(water.is_some_and(|w| w.reflecting));
+        static USE_HISTORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let enabled = *USE_HISTORY.get_or_init(|| std::env::var("PARAGON_RT_HISTORY").as_deref() != Ok("0"));
+        if enabled
+            && let Some((old_id, old)) = last_frame.take()
+            && id == old_id
+            && params.viewport == old.viewport
+            && params.lens_proj == old.lens_proj
+            && params.gi.x == old.gi.x
+            && params.gi.w == old.gi.w
+            && params.path.x == old.path.x
+            && params.lighting == old.lighting
+        {
+            let transform = old.world_from_gtao.inverse() * params.world_from_gtao;
+            if transform.z_axis.z > 0.95 && transform.w_axis.truncate().length_squared() < 1.0 {
+                params.previous_view = transform;
+                params.history = Vec4::new(old.jitter_uv.x, old.jitter_uv.y, 1., 0.);
+            }
+        }
+        *last_frame = Some((id, params));
+        scratch.uniform.set(params);
+        scratch.uniform.write_buffer(&device, &queue);
+    } else {
+        *last_frame = None;
+    }
+    if *previous != active {
+        info!("PARAGON_RT: baked lighting disabled={active}");
+        *previous = active;
+    }
+}
+
 fn prepare_gtao_resources(
     enhancements: Option<Res<GraphicsEnhancements>>,
     sun: Option<Res<ExtractedSunDir>>,
@@ -683,15 +865,16 @@ fn prepare_gtao_resources(
             &ViewTarget,
             &ExtractedView,
             Option<&bevy::camera::MainPassResolutionOverride>,
+            Option<&bevy::render::camera::TemporalJitter>,
         ),
         With<GameFrameEffects>,
     >,
 ) {
-    let Some(quality) = enhancements.as_ref().and_then(|e| gtao_quality(e.ao)) else {
+    let Some(quality) = enhancements.as_ref().and_then(|e| gtao_quality(e.effective_ao())) else {
         scratch.release_all();
         return;
     };
-    let Some((target, view, resolution_override)) = views.iter().next() else {
+    let Some((target, view, resolution_override, jitter)) = views.iter().next() else {
         scratch.release_all();
         return;
     };
@@ -707,10 +890,20 @@ fn prepare_gtao_resources(
         scratch.depth_chain = Some(create_depth_mip_chain(&device, scratch_size));
         scratch.bounce = Some(create_scratch_target(&device, scratch_size, "dao_gtao_bounce"));
     }
+    if enhancements.as_ref().is_some_and(|e| e.ray_ao) {
+        if reallocated || scratch.history.is_none() {
+            scratch.history = Some((
+                history_target(&device, scratch_size, GTAO_FORMAT),
+                history_target(&device, scratch_size, GTAO_DEPTH_FORMAT),
+            ));
+        }
+    } else {
+        scratch.history = None;
+    }
     let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
     let level_fog = sun.as_deref().map_or_else(SceneFogRow::default, |s| s.level_fog);
     let practical_slice = practicals.as_deref().map_or(&[][..], |p| p.lights.as_slice());
-    scratch.uniform.set(gtao_uniform_with_lights(
+    let mut params = gtao_uniform_with_lights(
         view.clip_from_view,
         view.world_from_view.to_matrix(),
         to_sun_world,
@@ -719,7 +912,53 @@ fn prepare_gtao_resources(
         quality,
         size,
         effective_viewport,
-    ));
+    );
+    // At 2:1 depth_px_for_ao picks the lower-right depth texel. Include
+    // its half-pixel centre offset when reconstructing and reprojecting rays.
+    let extent = effective_viewport.zw().as_vec2().max(Vec2::ONE);
+    let sample_offset = Vec2::new(
+        if size.width == 2 * scratch_size.width { 0.5 } else { 0. },
+        if size.height == 2 * scratch_size.height {
+            0.5
+        } else {
+            0.
+        },
+    );
+    let jitter_px = jitter.map_or(Vec2::ZERO, |j| j.offset);
+    params.jitter_uv = ((jitter_px + sample_offset) / extent).extend(0.).extend(0.);
+    if let Some(e) = enhancements.as_deref()
+        && e.gi_samples() > 0
+        && !super::ray_scene::fetch_flags(&device).is_empty()
+    {
+        let color = sun
+            .as_deref()
+            .filter(|_| to_sun_world.is_some())
+            .map_or(Vec3::ZERO, |s| s.sun_color);
+        params.path = Vec4::new(if e.path_tracing { 2. } else { 1. }, color.x, color.y, color.z);
+        params.gi.x = e.gi_samples() as f32;
+    }
+    if enhancements.as_ref().is_some_and(|e| e.ray_ao) {
+        if let Some(light) = sun.as_deref().filter(|_| to_sun_world.is_some()) {
+            params.path = Vec4::new(params.path.x, light.sun_color.x, light.sun_color.y, light.sun_color.z);
+        }
+        let mut lights = practicals.as_deref().map_or_else(Vec::new, |p| p.ray_lights.clone());
+        let mut rows = Vec::with_capacity(4 * lights.len());
+        super::practical_lights::pack_lights(&mut lights, &mut rows);
+        params.gi.y = (rows.len() / 2) as f32;
+        params.gi.z = lights.len() as f32;
+        let buffer = scratch
+            .ray_lights
+            .get_or_insert_with(|| bevy::render::render_resource::RawBufferVec::new(wgpu::BufferUsages::STORAGE));
+        buffer.clear();
+        if rows.is_empty() {
+            rows.resize(2, [0.; 4]);
+        }
+        for row in rows {
+            buffer.push(row);
+        }
+        buffer.write_buffer(&device, &queue);
+    }
+    scratch.uniform.set(params);
     scratch.uniform.write_buffer(&device, &queue);
 }
 
@@ -731,8 +970,8 @@ pub(crate) struct GtaoBindGroups {
     prefilter: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
     depth_mips: [CachedBindGroup<TextureViewId>; (GTAO_DEPTH_MAX_MIPS - 1) as usize],
     trace: CachedBindGroup<(BufferId, TextureViewId, TextureViewId)>,
-    blur_h: CachedBindGroup<(BufferId, TextureViewId, TextureViewId)>,
-    blur_v: CachedBindGroup<(BufferId, TextureViewId, TextureViewId)>,
+    blur_h: CachedBindGroup<(BufferId, TextureViewId, TextureViewId, TextureViewId)>,
+    blur_v: CachedBindGroup<(BufferId, TextureViewId, TextureViewId, TextureViewId)>,
     composite: CachedBindGroup<(
         bool,
         TextureViewId,
@@ -760,7 +999,9 @@ impl GtaoBindGroups {
 pub(crate) fn gtao_pass(
     view: GtaoView,
     scene: Option<Res<RayScene>>,
-    mut reported: Local<bool>,
+    dynamic: Option<Res<super::ray_dynamic::Dynamic>>,
+    mut reported: Local<Option<(u32, u32, u32)>>,
+    water: Option<Res<super::ssr::WaterSsrTarget>>,
     enhancements: Option<Res<GraphicsEnhancements>>,
     pipelines: Res<GtaoPipelines>,
     scratch: Res<GtaoScratch>,
@@ -769,7 +1010,11 @@ pub(crate) fn gtao_pass(
     mut bind_groups: Local<GtaoBindGroups>,
     mut ctx: RenderContext,
 ) {
-    if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
+    if enhancements
+        .as_ref()
+        .and_then(|e| gtao_quality(e.effective_ao()))
+        .is_none()
+    {
         bind_groups.clear();
         return;
     }
@@ -853,25 +1098,56 @@ pub(crate) fn gtao_pass(
                 )),
             )
         });
-    let ray = pipelines.ray.as_ref().and_then(|(layout, id)| {
-        let tlas = scene.as_ref()?.tlas.as_ref()?;
-        let pipeline = cache.get_render_pipeline(*id)?;
-        let group = device.create_bind_group(
-            "dao_ray_lighting",
-            &cache.get_bind_group_layout(layout),
-            &BindGroupEntries::with_indices((
-                (1, uniform_binding.clone()),
-                (4, &bounce.view),
-                (5, depth_mip0),
-                (6, tlas.as_binding()),
-            )),
-        );
-        Some((pipeline, group))
-    });
-    let (trace_pipe, trace_bg) = if let Some((pipeline, group)) = &ray {
-        if !*reported {
-            info!("PARAGON_RT: tracing ambient occlusion and light visibility");
-            *reported = true;
+    let surface = water
+        .as_deref()
+        .filter(|w| w.reflecting)
+        .and_then(|w| w.surface.as_ref());
+    let ray = pipelines
+        .ray
+        .as_ref()
+        .filter(|_| enhancements.as_ref().is_some_and(|e| e.ray_ao))
+        .and_then(|(layout, id, reflection)| {
+            let tlas = scene.as_ref()?.tlas.as_ref()?;
+            let animated = dynamic.as_ref()?;
+            let atlas = |i: usize| animated.textures.get(i).unwrap_or(&bounce.view);
+            let pipeline = cache.get_render_pipeline(*id)?;
+            let lamps = scratch.ray_lights.as_ref()?.buffer()?;
+            let bind = |source: &TextureView| {
+                device.create_bind_group(
+                    "dao_ray_lighting",
+                    &cache.get_bind_group_layout(layout),
+                    &BindGroupEntries::with_indices((
+                        (1, uniform_binding.clone()),
+                        (4, source),
+                        (5, depth_mip0),
+                        (6, tlas.as_binding()),
+                        (7, animated.stream.as_entire_binding()),
+                        (8, atlas(0)),
+                        (9, atlas(1)),
+                        (10, atlas(2)),
+                        (11, atlas(3)),
+                        (12, lamps.as_entire_binding()),
+                        (15, surface.unwrap_or(&bounce.view)),
+                    )),
+                )
+            };
+            let reflection_pass = surface
+                .filter(|_| target.main_texture_format() == GTAO_FORMAT)
+                .and_then(|_| cache.get_render_pipeline(*reflection))
+                .map(|pipe| (pipe, bind(post.destination)));
+            Some((pipeline, bind(&bounce.view), reflection_pass))
+        });
+    let (trace_pipe, trace_bg) = if let Some((pipeline, group, _)) = &ray {
+        let u = scratch.uniform.get();
+        let state = (u.path.x as u32, u.gi.x as u32, u.gi.z as u32);
+        if *reported != Some(state) {
+            info!(
+                "PARAGON_RT: tracing ambient occlusion and light visibility, path tracing={}, GI paths={}, scene point lights={}",
+                scratch.uniform.get().path.x > 1.5,
+                scratch.uniform.get().gi.x,
+                state.2
+            );
+            *reported = Some(state);
         }
         (*pipeline, group)
     } else {
@@ -891,23 +1167,39 @@ pub(crate) fn gtao_pass(
             });
         (trace_pipe, trace_bg)
     };
+    let (past, past_depth) = scratch
+        .history
+        .as_ref()
+        .map_or((&bounce.view, depth_mip0), |(c, d)| (&c.view, &d.view));
     let blur_layout = cache.get_bind_group_layout(&pipelines.shared.blur);
     let blur_h_bg = bgs
         .blur_h
-        .get_or_create((uniform_id, ao_a.view.id(), depth_mip0_id), || {
+        .get_or_create((uniform_id, ao_a.view.id(), depth_mip0_id, past.id()), || {
             device.create_bind_group(
                 "dao_gtao_blur_h_bg",
                 &blur_layout,
-                &BindGroupEntries::with_indices(((1, uniform_binding.clone()), (2, &ao_a.view), (5, depth_mip0))),
+                &BindGroupEntries::with_indices((
+                    (1, uniform_binding.clone()),
+                    (2, &ao_a.view),
+                    (5, depth_mip0),
+                    (13, past),
+                    (14, past_depth),
+                )),
             )
         });
     let blur_v_bg = bgs
         .blur_v
-        .get_or_create((uniform_id, ao_b.view.id(), depth_mip0_id), || {
+        .get_or_create((uniform_id, ao_b.view.id(), depth_mip0_id, past.id()), || {
             device.create_bind_group(
                 "dao_gtao_blur_v_bg",
                 &blur_layout,
-                &BindGroupEntries::with_indices(((1, uniform_binding.clone()), (2, &ao_b.view), (5, depth_mip0))),
+                &BindGroupEntries::with_indices((
+                    (1, uniform_binding.clone()),
+                    (2, &ao_b.view),
+                    (5, depth_mip0),
+                    (13, past),
+                    (14, past_depth),
+                )),
             )
         });
     let composite_bg = bgs.composite.get_or_create(
@@ -1043,6 +1335,15 @@ pub(crate) fn gtao_pass(
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
+    // Store resolved lighting and its matching depth only after all history reads.
+    if ray.is_some()
+        && let Some((color, z)) = scratch.history.as_ref()
+    {
+        let extent = ao_a._texture.size();
+        encoder.copy_texture_to_texture(ao_a._texture.as_image_copy(), color._texture.as_image_copy(), extent);
+        encoder.copy_texture_to_texture(depth_chain._texture.as_image_copy(), z._texture.as_image_copy(), extent);
+    }
+
     // Pass 4: Full-res 2x2 joint bilateral upsample + fog-preserving HDR composite.
     let slot = timer_ref.and_then(|t| t.allocate("gtao_composite"));
     draw_fullscreen_timed(
@@ -1055,6 +1356,23 @@ pub(crate) fn gtao_pass(
         &[],
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
+    // Resolve after diffuse lighting so reflected characters carry their
+    // final lighting, including when baked lighting has been disabled.
+    if let Some((_, _, Some((pipeline, group)))) = &ray {
+        bevy::log::info_once!("PARAGON_RT: tracing water reflections");
+        let output = target.post_process_write();
+        let slot = timer_ref.and_then(|t| t.allocate("water_reflection"));
+        draw_fullscreen_timed(
+            encoder,
+            "dao_water_reflection",
+            output.destination,
+            AttachmentLoad::Clear,
+            pipeline,
+            group,
+            &[],
+            slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+        );
+    }
 }
 
 #[cfg(test)]

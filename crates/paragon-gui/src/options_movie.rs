@@ -284,11 +284,34 @@ pub fn heading_instance(slot: Slot, tab: Tab) -> String {
     format!("{prefix}{}x{}_mc", slot.x, slot.y)
 }
 
+// Keep seven sliders above Restore Defaults on the full RT graphics tab.
+fn compact_graphics(section: &Section) -> bool {
+    section.tab == Tab::Paragon && section.toggles.iter().any(|t| t.option == "DisableBakedLighting")
+}
+
+fn slider_pitch(section: &Section) -> i32 {
+    if compact_graphics(section) {
+        return ROW_PITCH;
+    }
+    if section.tab == Tab::Paragon
+        && section.choices.len() >= 7
+        && section.choices.iter().any(|c| c.option == "RayTracedGi")
+    {
+        36
+    } else {
+        SLIDER_PITCH
+    }
+}
+
 /// Number of vertical grid rows a section occupies.
 pub fn rows_of(section: &Section) -> usize {
     let mut under = section.buttons.len() as i32 * BUTTON_PITCH;
     for choice in &section.choices {
-        under += if choice.dropdown { DROPDOWN_PITCH } else { SLIDER_PITCH };
+        under += if choice.dropdown {
+            DROPDOWN_PITCH
+        } else {
+            slider_pitch(section)
+        };
     }
     HEADING_ROWS + section.toggles.len() + ((under + ROW_PITCH - 1) / ROW_PITCH) as usize
 }
@@ -524,18 +547,30 @@ fn values_array(choice: &Choice) -> Vec<u8> {
     patch::join(&[patch::push(&values), patch::do_op(Op::InitArray)])
 }
 
-fn slider_setup(choice: &Choice) -> Vec<u8> {
+fn slider_setup(choice: &Choice, section: &Section) -> Vec<u8> {
+    // MakeSliderPickerInit accepts a controlling client option and its required state.
+    // The native observer handles dimming and disables the thumb and arrow buttons.
+    let tied = section.toggles.iter().any(|t| t.option == "RayTracedAo")
+        && matches!(
+            choice.option.as_str(),
+            "EnhancedAo" | "RayTracedAoQuality" | "RayTracedGi"
+        );
     patch::join(&[
         patch::push(&[
             Value::Register(SETUP_REGISTER),
             Value::text(format!("{}_init", control_instance(&choice.option))),
         ]),
+        if tied {
+            patch::push(&[Value::Bool(choice.option != "EnhancedAo"), Value::text("RayTracedAo")])
+        } else {
+            Vec::new()
+        },
         values_array(choice),
         patch::push(&[
             Value::text(choice.tooltip.clone()),
             Value::text(choice.label.clone()),
             Value::text(choice.option.clone()),
-            Value::Integer(4),
+            Value::Integer(if tied { 6 } else { 4 }),
             Value::text("OptionsUtils"),
         ]),
         patch::do_op(Op::GetVariable),
@@ -962,6 +997,11 @@ fn place_section(
             x: bar_x + TEXT_RIGHT,
             y: bar_y + TEXT_DOWN,
         });
+        let toggle_pitch = if compact_graphics(section) {
+            CONTROL_HEIGHT
+        } else {
+            ROW_PITCH
+        };
         for (i, toggle) in section.toggles.iter().enumerate() {
             let row = rows[HEADING_ROWS + i];
             placements.push(Placement {
@@ -969,10 +1009,10 @@ fn place_section(
                 character: columns[side].character,
                 depth: 0,
                 x: row.x,
-                y: row.y,
+                y: row.y - i as i32 * (ROW_PITCH - toggle_pitch),
             });
         }
-        let mut y = top.y + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH;
+        let mut y = top.y + HEADING_ROWS as i32 * ROW_PITCH + section.toggles.len() as i32 * toggle_pitch;
         for choice in &section.choices {
             let right = if choice.dropdown {
                 layout.dropdown_right
@@ -992,7 +1032,11 @@ fn place_section(
                 x: top.x + right,
                 y: y + down,
             });
-            y += if choice.dropdown { DROPDOWN_PITCH } else { SLIDER_PITCH };
+            y += if choice.dropdown {
+                DROPDOWN_PITCH
+            } else {
+                slider_pitch(section)
+            };
         }
         for button in &section.buttons {
             placements.push(Placement {
@@ -1014,7 +1058,7 @@ fn place_section(
         if choice.dropdown {
             additions.push_setup(&dropdown_setup(choice));
         } else {
-            additions.push_setup(&slider_setup(choice));
+            additions.push_setup(&slider_setup(choice, section));
         }
     }
     for button in &section.buttons {
@@ -1384,8 +1428,45 @@ mod tests {
             }],
             buttons: Vec::new(),
         };
-        let (patched, shown) = add_sections(&prepared, &[gameplay, interface]).expect("add Gameplay + Interface");
-        assert_eq!(shown, vec![true, true]);
+        let graphics = Section {
+            title: "Graphics".into(),
+            tab: Tab::Paragon,
+            column: Some(Column::Right),
+            toggles: [
+                "HdrOutput",
+                "RealtimeShadows",
+                "EnhancedSmaa",
+                "PathTracedIndirect",
+                "RayTracedAo",
+                "DisableBakedLighting",
+            ]
+            .map(|key| Toggle {
+                option: key.into(),
+                label: key.into(),
+                tooltip: key.into(),
+            })
+            .to_vec(),
+            choices: [
+                "LodDistance",
+                "EnhancedAo",
+                "RayTracedAoQuality",
+                "RayTracedGi",
+                "EnhancedBloom",
+                "EnhancedSharpening",
+                "Upscaling",
+            ]
+            .map(|key| Choice {
+                option: key.into(),
+                label: key.into(),
+                tooltip: key.into(),
+                values: vec!["Low".into(), "Medium".into(), "High".into()],
+                dropdown: false,
+            })
+            .to_vec(),
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay, interface, graphics]).expect("add Paragon sections");
+        assert_eq!(shown, vec![true, true, true]);
 
         let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let files: crate::player::Files = Box::new(move |url| {
@@ -1417,6 +1498,7 @@ mod tests {
         .expect("start optionsmenu in Ruffle");
 
         let token_value = Arc::new(Mutex::new("0".to_owned()));
+        let ray_active = std::cell::Cell::new("0");
         let seen_tokens = Arc::new(Mutex::new(Vec::<String>::new()));
         let pump = |gui: &mut Gui| {
             let tv = token_value.clone();
@@ -1429,6 +1511,8 @@ mod tests {
                     st.lock().unwrap().push(path.to_owned());
                     let text = if path == "ClientOptions.ControlledCharacterTactics" {
                         Some(tv.lock().unwrap().clone())
+                    } else if path == "ClientOptions.RayTracedAo" {
+                        Some(ray_active.get().to_owned())
                     } else {
                         Some("0".to_owned())
                     };
@@ -1480,6 +1564,30 @@ mod tests {
             pump(&mut gui);
         }
 
+        for state in ["0", "1", "0"] {
+            ray_active.set(state);
+            for _ in 0..4 {
+                pump(&mut gui);
+                gui.tick(33.0);
+            }
+            for (clip, enabled) in [
+                ("OptEnhancedAo_mc", state == "0"),
+                ("OptRayTracedAoQuality_mc", state == "1"),
+                ("OptRayTracedGi_mc", state == "1"),
+            ] {
+                let path = gui.find_clip_path(clip).unwrap();
+                assert_eq!(
+                    gui.get_variable(&format!("{path}.Slider_mc._alpha")),
+                    ExternalValue::Number(if enabled { 100.0 } else { 50.0 })
+                );
+                for arrow in ["UpArrow_mc", "DownArrow_mc"] {
+                    assert_eq!(
+                        gui.get_variable(&format!("{path}.{arrow}.enabled")),
+                        ExternalValue::Bool(enabled)
+                    );
+                }
+            }
+        }
         let current_tab = gui.get_variable("OptionsMenu.ms_nCurrentTab");
         assert_eq!(current_tab, ExternalValue::Number(1.0), "Paragon tab keeps tab index 1");
         assert_eq!(

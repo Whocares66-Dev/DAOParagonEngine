@@ -203,7 +203,7 @@ fn layer_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> 
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
-    let mip_scale = exp2(view.mip_bias);
+    let mip_scale = exp2(max(view.mip_bias,-0.75));
     let gx = ddx_uv * inside * scale * mip_scale;
     let gy = ddy_uv * inside * scale * mip_scale;
     var out: Layer;
@@ -549,6 +549,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let use_pbr = material.model.z > 0.5;
     let orm = a.orm * w.x + b.orm * w.y + c.orm * w.z;
     let albedo_authored = albedo.rgb * authored_relief(detail.z);
+    if scene_fog[material.fog_scene.x].params.w > 0.5 {
+        return vec4<f32>(apply_scene_fog(srgb_to_linear_extended(albedo_authored),view.world_position-p,scene_fog[material.fog_scene.x]),1.);
+    }
     let surface = metallic_roughness(srgb_to_linear_extended(albedo_authored), orm.b, orm.g);
     var pbr_dynamic = vec3<f32>(0.0);
 

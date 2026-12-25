@@ -34,6 +34,10 @@ use std::sync::OnceLock;
 /// Reserved render-world image ID bound by [`DaoWater`] and [`DaoFlowingWater`] for SSR scene color.
 pub(crate) static WATER_SSR_SCENE_IMAGE: Handle<Image> = uuid_handle!("9f4c1e2a-7b3d-4c8f-a1e2-5c6d8b90f312");
 
+/// XYZ holds the animated world normal scaled by reflection weight, W the
+/// water fragment's linear view depth. Never infer water from scene colour.
+pub(super) static WATER_SURFACE: Handle<Image> = uuid_handle!("32f41f50-61bb-451d-aac2-a79cb08bad2f");
+
 /// Parses `PARAGON_SSR` (default enabled; `0`/`off`/`false`/`vanilla` disables).
 pub(crate) fn parse_ssr_env(value: Option<&str>) -> bool {
     !matches!(
@@ -187,7 +191,9 @@ const SSR_FALLBACK_SIZE: Extent3d = Extent3d {
 };
 
 #[derive(Resource, Default)]
-struct WaterSsrTarget {
+pub(crate) struct WaterSsrTarget {
+    pub(super) surface: Option<bevy::render::render_resource::TextureView>,
+    pub(super) reflecting: bool,
     /// Currently allocated texture size (`None` before first allocation).
     allocated: Option<Extent3d>,
     texture: Option<Texture>,
@@ -209,6 +215,7 @@ fn reset_ssr_target(mut target: ResMut<WaterSsrTarget>) {
 
 fn allocate_water_ssr_scene(
     config: Res<WaterSsrConfig>,
+    poses: Option<Res<super::ray_dynamic::Poses>>,
     mut target: ResMut<WaterSsrTarget>,
     device: Res<RenderDevice>,
     mut images: ResMut<RenderAssets<GpuImage>>,
@@ -222,6 +229,11 @@ fn allocate_water_ssr_scene(
         },
         None => SSR_FALLBACK_SIZE,
     };
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let rt = poses.is_some()
+        && size != SSR_FALLBACK_SIZE
+        && *ENABLED.get_or_init(|| parse_ssr_env(std::env::var("PARAGON_RT_REFLECTIONS").ok().as_deref()));
+    target.reflecting = rt && config.capture;
     if target.allocated == Some(size) {
         return;
     }
@@ -252,6 +264,26 @@ fn allocate_water_ssr_scene(
             })
         })
         .clone();
+    let surface_desc = TextureDescriptor {
+        label: Some("dao_water_surface"),
+        size: if rt { size } else { SSR_FALLBACK_SIZE },
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+        ..descriptor.clone()
+    };
+    let surface = device.create_texture(&surface_desc);
+    let surface_view = surface.create_view(&TextureViewDescriptor::default());
+    target.surface = Some(surface_view.clone());
+    images.insert(
+        WATER_SURFACE.id(),
+        GpuImage {
+            texture: surface,
+            texture_view: surface_view,
+            sampler: sampler.clone(),
+            texture_descriptor: surface_desc,
+            texture_view_descriptor: None,
+            had_data: false,
+        },
+    );
     target.texture = Some(texture.clone());
     target.allocated = Some(size);
     images.insert(
@@ -279,6 +311,28 @@ fn capture_water_ssr_scene(
     let (Some(dst), Some(size)) = (&ssr_target.texture, ssr_target.allocated) else {
         return;
     };
+    if ssr_target.reflecting
+        && let Some(surface) = &ssr_target.surface
+    {
+        use bevy::render::render_resource::{
+            LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
+        };
+        // Transparent water writes only its covered pixels. Clear last frame's
+        // silhouette before drawing, including when the camera crosses a bank.
+        let _clear = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+            label: Some("dao_water_clear"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: surface,
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: LoadOp::Clear(default()),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..default()
+        });
+    }
     let target = view.into_inner();
     let src = target.main_texture();
     if src.size() != size

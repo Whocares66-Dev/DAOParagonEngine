@@ -1,10 +1,11 @@
-/*! Hardware ray queries over the actual GPU meshes. Only rigid, opaque surfaces are
-eligible. Inherited visibility deliberately includes off-camera occluders. */
-use super::enhancements::{AoMode, GraphicsEnhancements};
+//! Cached rigid geometry and a world-space stream of animated triangles.
+use super::enhancements::GraphicsEnhancements;
 use super::material::{static_mesh::DaoStatic, terrain::DaoTerrain};
+use super::ray_dynamic::{self, Dynamic, Poses};
 use super::shadow::{UnderSkyDome, is_opaque_architecture};
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
+use bevy::render::GpuResourceAppExt;
 use bevy::render::{
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
     mesh::{
@@ -26,7 +27,24 @@ struct Instances(Vec<Instance>);
 pub(crate) struct RayScene {
     meshes: HashMap<AssetId<Mesh>, Blas>,
     built: Vec<Instance>,
+    animated: bool,
     pub(super) tlas: Option<Tlas>,
+}
+
+#[derive(Resource)]
+pub(crate) struct RayTracingSupported;
+#[derive(Resource)]
+pub(crate) struct PathTracingSupported;
+
+pub(super) fn fetch_flags(device: &RenderDevice) -> AccelerationStructureFlags {
+    if device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)
+    {
+        AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN
+    } else {
+        AccelerationStructureFlags::empty()
+    }
 }
 
 pub(super) fn install(app: &mut App) {
@@ -48,16 +66,30 @@ pub(super) fn install(app: &mut App) {
         warn!("PARAGON_RT: hardware ray queries unavailable, using GTAO");
         return;
     }
+    let path = !fetch_flags(device).is_empty();
     render
         .world_mut()
         .resource_mut::<MeshAllocatorSettings>()
-        .extra_buffer_usages |= wgpu::BufferUsages::BLAS_INPUT;
+        .extra_buffer_usages |= wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE;
     render
         .init_resource::<Instances>()
-        .init_resource::<RayScene>()
+        .init_gpu_resource::<RayScene>()
+        .init_gpu_resource::<Dynamic>()
+        .init_resource::<Poses>()
+        .add_systems(ExtractSchedule, ray_dynamic::extract)
+        .add_systems(
+            Render,
+            ray_dynamic::prepare
+                .in_set(RenderSystems::PrepareResources)
+                .before(prepare_scene),
+        )
         .add_systems(ExtractSchedule, extract_instances)
         .add_systems(Render, prepare_scene.in_set(RenderSystems::PrepareResources));
-    info!("PARAGON_RT: native ray queries enabled");
+    app.insert_resource(RayTracingSupported);
+    if path {
+        app.insert_resource(PathTracingSupported);
+    }
+    info!("PARAGON_RT: native ray queries enabled, hit vertex return={path}");
 }
 
 fn instance_transform(matrix: Mat4) -> Option<[f32; 12]> {
@@ -95,7 +127,7 @@ fn extract_instances(
     >,
 ) {
     instances.0.clear();
-    if settings.as_ref().is_none_or(|s| s.ao == AoMode::Off) {
+    if settings.as_ref().is_none_or(|s| !s.ray_ao) {
         return;
     }
     for (mesh, transform, visible, material, terrain) in &meshes {
@@ -117,6 +149,7 @@ fn extract_instances(
 
 fn prepare_scene(
     mut scene: ResMut<RayScene>,
+    dynamic: Res<Dynamic>,
     instances: Res<Instances>,
     meshes: Res<RenderAssets<RenderMesh>>,
     changes: Res<ExtractedAssets<RenderMesh>>,
@@ -125,7 +158,8 @@ fn prepare_scene(
     queue: Res<RenderQueue>,
 ) {
     let scene = &mut *scene;
-    if instances.0.is_empty() {
+    let animated = dynamic.blas.as_ref();
+    if instances.0.is_empty() && animated.is_none() {
         *scene = RayScene::default();
         return;
     }
@@ -171,7 +205,7 @@ fn prepare_scene(
             slot.insert(gpu.create_blas(
                 &wgpu::CreateBlasDescriptor {
                     label: Some("dao rigid mesh"),
-                    flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
+                    flags: AccelerationStructureFlags::PREFER_FAST_TRACE | fetch_flags(&device),
                     update_mode: AccelerationStructureUpdateMode::Build,
                 },
                 wgpu::BlasGeometrySizeDescriptors::Triangles {
@@ -182,11 +216,12 @@ fn prepare_scene(
         }
         active.push((id, transform));
     }
-    if active.is_empty() || active.len() > limits.max_tlas_instance_count as usize {
+    let total = active.len() + usize::from(animated.is_some());
+    if total == 0 || total > limits.max_tlas_instance_count as usize {
         *scene = RayScene::default();
         return;
     }
-    if !invalidated && pending.is_empty() && active == scene.built {
+    if animated.is_none() && !scene.animated && !invalidated && pending.is_empty() && active == scene.built {
         return;
     }
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -213,13 +248,22 @@ fn prepare_scene(
     }
     let mut tlas = gpu.create_tlas(&wgpu::CreateTlasDescriptor {
         label: Some("dao world"),
-        max_instances: active.len() as u32,
-        flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
+        max_instances: total as u32,
+        flags: AccelerationStructureFlags::PREFER_FAST_TRACE | fetch_flags(&device),
         update_mode: AccelerationStructureUpdateMode::Build,
     });
     for (slot, (id, transform)) in active.iter().enumerate() {
         tlas[slot] = Some(wgpu::TlasInstance::new(&scene.meshes[id], *transform, 0, 0xff));
     }
+    if let Some(blas) = animated {
+        tlas[active.len()] = Some(wgpu::TlasInstance::new(
+            blas,
+            instance_transform(Mat4::IDENTITY).unwrap(),
+            1,
+            0xff,
+        ));
+    }
+    scene.animated = animated.is_some();
     encoder.build_acceleration_structures(&[], [&tlas]);
     queue.submit([encoder.finish()]);
     if scene.tlas.is_none() {

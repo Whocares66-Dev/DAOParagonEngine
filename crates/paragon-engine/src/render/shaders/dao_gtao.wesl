@@ -47,6 +47,12 @@ struct GtaoUniform {
     // x: 1.0 - fog_cap; y: > 0.0 when level fog is active (SceneFogRow::params)
     fog_params: vec4<f32>,
     world_from_gtao: mat4x4<f32>,
+    path: vec4<f32>,
+    gi: vec4<f32>,
+    jitter_uv: vec4<f32>,
+    previous_view: mat4x4<f32>,
+    history: vec4<f32>,
+
 };
 
 @if(GTAO_MSAA)
@@ -59,6 +65,8 @@ struct GtaoUniform {
 @group(0) @binding(3) var ao_sampler: sampler;
 @group(0) @binding(4) var scene_tex: texture_2d<f32>;
 @group(0) @binding(5) var linear_depth_tex: texture_2d<f32>;
+@group(0) @binding(13) var past_light: texture_2d<f32>;
+@group(0) @binding(14) var past_depth: texture_2d<f32>;
 
 const GTAO_FAR: f32 = 60.0;
 const GTAO_SKY_DEPTH: f32 = 10000.0;
@@ -439,7 +447,7 @@ fn bilateral_blur_1d(ao_px: vec2<i32>, axis: vec2<i32>) -> vec4<f32> {
     let ao_size = vec2<i32>(textureDimensions(ao_tex));
     let px = clamp(ao_px, vec2<i32>(0), ao_size - vec2<i32>(1));
     let center_depth = textureLoad(linear_depth_tex, px, 0).r;
-    if (center_depth >= GTAO_FAR) {
+    if (center_depth >= select(GTAO_FAR,GTAO_SKY_DEPTH,u.gi.w>0.5)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var sum = vec4<f32>(0.0);
@@ -465,13 +473,48 @@ fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 // Pass 3: Separable vertical depth-aware bilateral blur at scratch resolution.
 @fragment
 fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    return bilateral_blur_1d(vec2<i32>(in.position.xy), vec2<i32>(0, 1));
+    let px = vec2<i32>(in.position.xy);
+    let current = bilateral_blur_1d(px, vec2<i32>(0, 1));
+    if u.history.z<0.5 {return current;}
+    let depth = textureLoad(linear_depth_tex,px,0).r;
+    if depth<=0. || depth>=select(GTAO_FAR,GTAO_SKY_DEPTH,u.gi.w>0.5) {return current;}
+    let size = vec2<f32>(textureDimensions(past_depth));
+    let uv = (in.position.xy/size-u.viewport.xy)/u.viewport.zw;
+    let p = view_point_from_uv(uv+u.jitter_uv.xy,depth);
+    let old = (u.previous_view*vec4<f32>(p,1.)).xyz;
+    if old.z<=0. {return current;}
+    let projected = vec2<f32>(0.5) + vec2<f32>(old.x,-old.y)/(u.lens_proj.xy*old.z) - u.history.xy;
+    if any(projected<vec2<f32>(0.)) || any(projected>=vec2<f32>(1.)) {return current;}
+    let coord = (u.viewport.xy + projected*u.viewport.zw)*size-0.5;
+    let base = vec2<i32>(floor(coord));
+    let f = fract(coord);
+    var accum = vec4<f32>(0.);
+    var sum = 0.;
+    for (var i=0; i<4; i++) {
+        let step_px = vec2<i32>(i%2,i/2);
+        let tap = clamp(base+step_px,vec2<i32>(0),vec2<i32>(size)-vec2<i32>(1));
+        let delta = abs(textureLoad(past_depth,tap,0).r-old.z);
+        let w = mix(vec2<f32>(1.)-f,f,vec2<f32>(step_px));
+        let weight = w.x*w.y*(1.-smoothstep(0.008+0.002*old.z,0.025+0.009*old.z,delta));
+        accum += weight*textureLoad(past_light,tap,0);
+        sum += weight;
+    }
+    if sum<0.25 {return current;}
+    // Limit persistence on moving shadows, independent of depth rejection.
+    let prior = accum/sum;
+    let change = max(length(prior.rgb-current.rgb),abs(prior.a-current.a));
+    // Avoid dragging an old penumbra across the ground on a moving camera.
+    // Measure actual reprojection displacement, excluding projection jitter.
+    let displacement = (projected+u.history.xy-uv-u.jitter_uv.xy)*u.viewport.zw*size;
+    let motion = smoothstep(0.5,5.,length(displacement));
+    let trust = 0.8*(1.-0.8*motion)*(1.-smoothstep(0.055,0.30,change));
+    return mix(current,prior,trust*sum);
 }
 
 // Full-res joint bilateral 2x2 upsample comparing the single full-res MSAA depth sample against
 // the 4 surrounding half-res `linear_depth_tex` mip-0 texels (1:1 copy at <= 1080p).
 fn sample_ao_upsampled(full_px: vec2<i32>, center_depth: f32, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec4<f32> {
-    if (center_depth >= GTAO_FAR) {
+    if (center_depth >= select(GTAO_FAR,GTAO_SKY_DEPTH,u.gi.w>0.5)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     if (all(ao_size == depth_size)) {
@@ -505,6 +548,16 @@ fn sample_ao_upsampled(full_px: vec2<i32>, center_depth: f32, ao_size: vec2<i32>
         }
     }
     return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
+}
+
+// The raster colour already contains the room's lightmaps. For GI, estimate
+// diffuse reflectance with a soft toe in shadow so low illumination does not
+// also turn the receiving material black. Preserve zero and protect highlights.
+fn receiving_albedo(rgb: vec3<f32>) -> vec3<f32> {
+    let proxy = rgb/(rgb+vec3<f32>(0.25));
+    if u.gi.x < 0.5 { return proxy; }
+    let diffuse = sqrt(rgb/(rgb+vec3<f32>(0.09)));
+    return mix(proxy,diffuse,0.8);
 }
 
 // Pass 4: Full-res depth-aware upsample + fog-preserving, emissive-safe AO/contact/bounce composite.
@@ -547,16 +600,16 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let luma = dot(surf_lin, vec3<f32>(0.2126, 0.7152, 0.0722));
         let protect = 1.0 / (1.0 + luma * 2.0);
         let factor = mix(1.0, blurred.a, protect);
-        let albedo_proxy = surf_lin / (surf_lin + vec3<f32>(0.25));
+        let albedo_proxy = receiving_albedo(surf_lin);
         let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect * kept);
-        let lit_surf_srgb = linear_to_srgb_extended(surf_lin * factor + bounce);
+        let lit_surf_srgb = linear_to_srgb_extended(select(surf_lin * factor + bounce, surf_lin * blurred.rgb, u.gi.w>0.5));
         return vec4<f32>(srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
     }
 
     let luma = dot(base_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let protect = 1.0 / (1.0 + luma * 2.0);
     let factor = mix(1.0, blurred.a, protect);
-    let albedo_proxy = base_rgb / (base_rgb + vec3<f32>(0.25));
+    let albedo_proxy = receiving_albedo(base_rgb);
     let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect);
-    return vec4<f32>(color.rgb * factor + bounce, color.a);
+    return vec4<f32>(select(color.rgb * factor + bounce, base_rgb * blurred.rgb, u.gi.w>0.5), color.a);
 }

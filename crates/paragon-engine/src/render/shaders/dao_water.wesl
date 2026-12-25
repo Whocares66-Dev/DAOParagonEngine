@@ -4,23 +4,12 @@
 // and water0nospec.psh.asm, decompiled 2026-10-19). Its registers, where it reads them, are
 // named beside each line.
 //
-// What the pair does: three scrolling copies of one normal map (the vertex shader's TEXCOORD3 and
-// TEXCOORD4, the world's xy by a scale plus a drift by the clock) are weighted and summed to a
-// normal, flattened toward up by the square root of the vertex alpha; the colour is the water's
-// body (the sky's in-scattering along the sun's angle, as Sky.psh has it, by the vertex colour)
-// lit by N.L, mixed toward the probe's cube read along the reflected eye (times c5.y, plus the
-// sun's Blinn highlight in Water0) by a Fresnel term; the alpha is that term raised toward the
-// vertex alpha to a power (c5.w); fogged to the fog's colour by exp(-d^2 k), at least a floor.
-// In the game's gamma space, the colour written as it is (frame_space.rs).
-//
-// Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle);
-// its model-space position (the atan term, a factor of cos(1e-7 (1 - x^2 - y^2)), near 1) is
-// taken from the world's; the cube is the level's nearest probe's, as Static1's.
-// Not yet: the second render target (oC1, the depth for depth of field).
+// Paragon keeps the material inputs and replaces the surface response with
+// filtered waves, depth-dependent transmission and a shared ray reflection pass.
 
 import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, linear_to_srgb_extended, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore};
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -46,9 +35,11 @@ struct DaoWater {
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var ssr_scene_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var ssr_scene_sampler: sampler;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var water_surface: texture_storage_2d<rgba16float, write>;
+
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
-    return unpack_dx9_normal(textureSample(normal_texture, normal_sampler, uv)) - vec3<f32>(0.0, 0.0, 1.0);
+    return unpack_dx9_normal(textureSampleBias(normal_texture, normal_sampler, uv, 0.35)) - vec3<f32>(0.0, 0.0, 1.0);
 }
 
 @fragment
@@ -73,7 +64,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let c13 = material.sky[1];
     let c14 = material.sky[2];
     let c15 = material.sky[3];
-    let dir = normalize(world);                                // r3: the world position's direction, as written
+    let dir = world / max(length(world),0.001);                                // r3: the world position's direction, as written
     let cos_sun = dot(sun, dir);
     let gamma = acos(clamp(cos_sun, -1.0, 1.0));
     let theta = saturate(cos_sun);
@@ -100,15 +91,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     sum += material.psh[0].y * unpack(uv1);
     sum += material.psh[0].z * unpack(uv2);
     let flat_mix = normalize(sum + vec3<f32>(0.0, 0.0, 2.0)) - vec3<f32>(0.0, 0.0, 1.0);
-    let alpha_in = max(vertex_colour.w, 0.0);
-    let n = normalize(sqrt(alpha_in) * flat_mix + vec3<f32>(0.0, 0.0, 1.0));
+    let alpha_in = saturate(vertex_colour.w);
+    let wave = flat_mix.xy*0.68 + water_swell(world.xy,t);
+    let n = normalize(vec3<f32>(sqrt(alpha_in)*wave,1.));
     let floor_alpha = pow(alpha_in, material.psh[1].w);         // r1.y
 
     // The Fresnel term, from the eye's angle to the normal; none from below.
     let v = normalize(to_eye);
     let n_dot_v = dot(v, n);
-    let fresnel_raw = pow(1.0 - saturate(n_dot_v), material.psh[1].x);
-    let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
+    let fresnel = water_fresnel(n_dot_v,material.psh[1].x);
     let alpha = fresnel * (1.0 - floor_alpha) + floor_alpha;
 
     // The probe's cube along the eye reflected about the normal (the game's axes both), blended
@@ -125,23 +116,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let sun_authored = material.sun_color.rgb;
     let n_dot_l = dot(n, sun);
-    let diffuse_authored = n_dot_l * body_authored * mix(0.45, 1.0, water_sh);
+    let diffuse_authored = max(body_authored,vertex_colour.rgb*0.22)
+        * (0.22+0.78*saturate(n_dot_l)*water_sh);
     var mirrored_authored = env_authored * material.psh[1].y;
     if (material.variant.x > 0.5) {
         let h = normalize(v + sun);
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
         mirrored_authored = (pow(highlight, material.psh[1].z) * sun_authored * water_sh + env_authored) * material.psh[1].y;
     }
-    // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
-    // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
-    var colour_authored = frame_colour(fresnel * (mirrored_authored - diffuse_authored) + diffuse_authored);
-    if (material.water_fog.x > 0.0 && material.fog_scene.x != 0u) {
-        let fog = scene_fog[material.fog_scene.x];
-        let kept = max(fog_kept, material.water_fog.y);
-        colour_authored = mix(fog.colour.rgb, colour_authored, kept);
-    }
-    let colour = srgb_to_linear_extended(colour_authored);
-
     let refr = water_refraction_and_shore(
         wp,
         bevy_axes(vec3<f32>(n.x, n.y, 0.0)),
@@ -149,10 +131,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         ssr_scene_texture,
         ssr_scene_sampler,
     );
-    let surface_alpha = saturate(alpha);
-    if (refr.has_scene > 0.5) {
-        return vec4<f32>(mix(refr.colour, colour, surface_alpha), refr.shore_fade);
+    let body_linear = srgb_to_linear_extended(max(diffuse_authored,vec3<f32>(0.)));
+    let transmitted = water_body(refr,body_linear,saturate(floor_alpha));
+    let reflection = srgb_to_linear_extended(max(mirrored_authored,vec3<f32>(0.)));
+    var colour = mix(transmitted,reflection,fresnel);
+    let coverage = refr.shore_fade;
+    let surface_alpha = select(saturate(alpha),1.,refr.has_scene>0.5);
+    let strength = coverage*sqrt(alpha_in)*saturate(material.psh[1].y)*(0.18+0.72*fresnel);
+    var kept = 1.;
+    if material.water_fog.x>0. && material.fog_scene.x!=0u {
+        kept = saturate(max(fog_kept,material.water_fog.y));
+        colour = mix(srgb_to_linear_extended(scene_fog[material.fog_scene.x].colour.rgb),colour,kept);
     }
-    // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
-    return vec4<f32>(colour, surface_alpha * refr.shore_fade);
+    if textureDimensions(water_surface).x>1u && coverage>0.001 && n_dot_v>0. {
+        let z = -(view.view_from_world*in.world_position).z;
+        textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept,z));
+    }
+    return vec4<f32>(colour,coverage*surface_alpha);
 }

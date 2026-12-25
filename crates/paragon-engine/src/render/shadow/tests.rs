@@ -860,32 +860,38 @@ fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
 
     let focus = Vec3::ZERO;
     let a = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(2.0, 1.5, 0.0),
         reach: 10.0,
         color: Vec3::new(1.2, 0.7, 0.3),
     };
     // Paired flame in the same brazier (0.4 m away) must not consume the second slot.
     let a_twin = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(2.4, 1.5, 0.0),
         reach: 10.0,
         color: Vec3::new(1.1, 0.65, 0.25),
     };
     let b = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(-4.0, 1.5, 0.0),
         reach: 10.0,
         color: Vec3::new(1.0, 0.6, 0.2),
     };
     let c = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(0.0, 1.5, 6.0),
         reach: 10.0,
         color: Vec3::new(0.9, 0.5, 0.2),
     };
     let d = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(0.0, 1.5, -7.0),
         reach: 10.0,
         color: Vec3::new(0.85, 0.45, 0.2),
     };
     let e = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(8.0, 1.5, 0.0),
         reach: 10.0,
         color: Vec3::new(0.8, 0.4, 0.18),
@@ -900,6 +906,7 @@ fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
 
     // Hysteresis keeps `e` over slightly stronger `d` when `e` already holds a slot.
     let d_close = PracticalLight {
+        source_radius: 0.02,
         position: Vec3::new(0.0, 1.5, -7.8),
         reach: 10.0,
         color: Vec3::new(0.82, 0.42, 0.19),

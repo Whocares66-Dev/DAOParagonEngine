@@ -16,6 +16,7 @@ pub(crate) mod frame_space;
 pub mod glow;
 pub mod grade;
 pub mod gtao;
+mod ray_dynamic;
 mod ray_scene;
 pub mod hdr_output;
 pub mod lights;

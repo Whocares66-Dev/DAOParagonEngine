@@ -54,6 +54,11 @@ pub const KEY_SMAA: &str = "EnhancedSmaa";
 /// Option key for the unified distance-based LOD multiplier across trees, creatures, and terrain props.
 pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 /// Option key for screen-space ambient occlusion (XeGTAO).
+pub(crate) const KEY_RAY_AO: &str = "RayTracedAo";
+pub(crate) const KEY_RAY_QUALITY: &str = "RayTracedAoQuality";
+pub(crate) const KEY_GI: &str = "RayTracedGi";
+const KEY_DISABLE_BAKED: &str = "DisableBakedLighting";
+pub(crate) const KEY_PATH_TRACING: &str = "PathTracedIndirect";
 pub const KEY_AO: &str = "EnhancedAo";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
@@ -446,6 +451,11 @@ impl BloomMode {
 pub struct GraphicsEnhancements {
     pub lod_distance: LodDistanceMode,
     pub ao: AoMode,
+    pub ray_ao: bool,
+    pub ray_quality: AoMode,
+    pub gi_quality: AoMode,
+    pub path_tracing: bool,
+    pub disable_baked_lighting: bool,
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
     pub bloom: BloomMode,
@@ -457,11 +467,34 @@ pub struct GraphicsEnhancements {
     pub super_resolution: SuperResolutionMode,
 }
 
+impl GraphicsEnhancements {
+    pub(super) fn gi_samples(&self) -> u32 {
+        if !self.ray_ao {
+            return 0;
+        }
+        match self.gi_quality {
+            AoMode::Off => u32::from(self.path_tracing),
+            AoMode::Low => 1,
+            AoMode::Medium => 2,
+            AoMode::High => 4,
+        }
+    }
+
+    pub(super) fn effective_ao(&self) -> AoMode {
+        if self.ray_ao { self.ray_quality } else { self.ao }
+    }
+}
+
 impl Default for GraphicsEnhancements {
     fn default() -> Self {
         Self {
             lod_distance: LodDistanceMode::default(),
             ao: AoMode::default(),
+            ray_ao: false,
+            ray_quality: AoMode::Medium,
+            gi_quality: AoMode::Off,
+            path_tracing: false,
+            disable_baked_lighting: false,
             anisotropy: AnisotropyMode::default(),
             relief: true,
             bloom: BloomMode::default(),
@@ -488,6 +521,7 @@ fn parse_bool_env(value: &str) -> Option<bool> {
 pub(crate) struct EnvOverrides {
     lod_distance: Option<LodDistanceMode>,
     ao: Option<AoMode>,
+    path_tracing: Option<bool>,
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
     bloom: Option<BloomMode>,
@@ -503,6 +537,7 @@ impl EnvOverrides {
     pub(crate) fn from_lookup(text: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             lod_distance: text("PARAGON_LOD").as_deref().and_then(LodDistanceMode::parse_env),
+            path_tracing: text("PARAGON_PATH_TRACING").as_deref().and_then(parse_bool_env),
             ao: text("PARAGON_AO").as_deref().and_then(AoMode::parse_env),
             anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
             relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
@@ -526,6 +561,9 @@ impl EnvOverrides {
     fn apply(self, target: &mut GraphicsEnhancements) {
         if let Some(lod_distance) = self.lod_distance {
             target.lod_distance = lod_distance;
+        }
+        if let Some(enabled) = self.path_tracing {
+            target.path_tracing = enabled;
         }
         if let Some(ao) = self.ao {
             target.ao = ao;
@@ -626,6 +664,8 @@ impl Plugin for GraphicsEnhancementsPlugin {
 }
 
 pub(crate) fn register_graphics_options(
+    rays: Option<Res<super::ray_scene::RayTracingSupported>>,
+    path: Option<Res<super::ray_scene::PathTracingSupported>>,
     registry: Option<ResMut<ModOptionsRegistry>>,
     enhancements: Res<GraphicsEnhancements>,
 ) {
@@ -694,6 +734,46 @@ pub(crate) fn register_graphics_options(
                 .min(SUPER_RESOLUTION_LABELS.len() - 1),
         ));
     }
+    if path.is_some() {
+        entries.push(ModOptionEntry::toggle(
+            KEY_PATH_TRACING,
+            "Path-traced indirect lighting",
+            "Add a second diffuse bounce. Enables ray traced AO and at least Low global illumination.",
+            false,
+        ));
+    }
+    if rays.is_some() {
+        entries.push(ModOptionEntry::toggle(
+            KEY_RAY_AO,
+            "Ray traced ambient occlusion",
+            "Replace screen-space AO with ray traced shadows. Switching off also disables path tracing.",
+            true,
+        ));
+        let after_ao = entries.iter().position(|e| e.key == KEY_AO).unwrap() + 1;
+        entries.insert(
+            after_ao,
+            ModOptionEntry::choice(
+                KEY_RAY_QUALITY,
+                "Ray traced ambient occlusion",
+                "Trace 2, 4 or 8 ambient rays per pixel. Higher settings cost more GPU time.",
+                AO_LABELS[1..].iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.ray_quality.to_choice() - 1,
+            ),
+        );
+        if path.is_some() {
+            entries.push(ModOptionEntry::toggle(
+                KEY_DISABLE_BAKED,
+                "Disable baked lighting",
+                "Only active with path-traced indirect lighting. Replace baked lightmaps and ambient fills with traced lighting. Rooms without lights may go dark.",
+                false,
+            ));
+            entries.insert(after_ao + 1, ModOptionEntry::choice(
+                KEY_GI, "Ray traced global illumination",
+                "Bounce light from nearby surfaces. Low, Medium and High trace 1, 2 and 4 paths per pixel. Off also disables path tracing.",
+                AO_LABELS.iter().map(|s| (*s).to_owned()).collect(), 0,
+            ));
+        }
+    }
     registry.register_section(ModOptionSection {
         mod_id: GRAPHICS_MOD_ID.to_owned(),
         title: "Graphics".to_owned(),
@@ -725,6 +805,17 @@ pub(super) fn sync_graphics_options(
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE) {
         next.lod_distance = LodDistanceMode::from_choice(choice);
     }
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_PATH_TRACING) {
+        next.path_tracing = enabled;
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_GI) {
+        next.gi_quality = AoMode::from_choice(choice);
+    }
+    next.disable_baked_lighting = registry.get_bool(GRAPHICS_MOD_ID, KEY_DISABLE_BAKED).unwrap_or(false);
+    next.ray_ao = registry.get_bool(GRAPHICS_MOD_ID, KEY_RAY_AO).unwrap_or(false);
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_RAY_QUALITY) {
+        next.ray_quality = AoMode::from_choice(choice + 1);
+    }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_AO) {
         next.ao = AoMode::from_choice(choice);
     }
@@ -745,6 +836,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
+    }
+    if next.path_tracing && registry.get_bool(GRAPHICS_MOD_ID, KEY_PATH_TRACING).is_some() {
+        next.ray_ao = true;
     }
     if next != *enhancements {
         *enhancements = next;

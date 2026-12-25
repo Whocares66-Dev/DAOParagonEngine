@@ -27,6 +27,17 @@ if ($env:PARAGON_VCPKG_ROOT) { $env:VCPKG_ROOT = $env:PARAGON_VCPKG_ROOT }
 elseif (Test-Path 'C:\vcpkg\vcpkg.exe') { $env:VCPKG_ROOT = 'C:\vcpkg' }
 elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 
+# The Vulkan SDK installer can leave the headers and loader on disk without
+# exporting VULKAN_SDK. Resolve it before Cargo computes native build keys.
+if (-not $ParagonNoNative -and -not $env:VULKAN_SDK) {
+    $sdk = Get-ChildItem -LiteralPath 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -as [version] -and
+            (Test-Path (Join-Path $_.FullName 'Include\vulkan\vulkan.h')) -and
+            (Test-Path (Join-Path $_.FullName 'Lib\vulkan-1.lib')) } |
+        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+    if ($sdk) { $env:VULKAN_SDK = $sdk.FullName }
+}
+
 # Builds run at BelowNormal priority, which cargo, rustc, CMake and cl inherit: the desktop and a running game stay
 # responsive, and a build still has the cores when nothing else wants them (Idle would starve it while a game runs).
 # PARAGON_BUILD_PRIORITY names another class.

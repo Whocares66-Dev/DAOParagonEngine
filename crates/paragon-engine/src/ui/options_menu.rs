@@ -42,6 +42,32 @@ pub(crate) fn message_with_options(
             if let Some((option, value)) = args.split_once(' ') {
                 let mut t = tree.lock();
                 if t.mod_options.contains_key(option) {
+                    use crate::render::enhancements::{KEY_AO, KEY_GI, KEY_PATH_TRACING, KEY_RAY_AO, KEY_RAY_QUALITY};
+                    if let Some(ray) = t.mod_options.get(KEY_RAY_AO) {
+                        let active = ray == "1";
+                        if (option == KEY_AO && active) || (matches!(option, KEY_RAY_QUALITY | KEY_GI) && !active) {
+                            return true;
+                        }
+                        // Queue both changes together so the observer, OK and Cancel see the same pair.
+                        let checked = value == "1" || value.eq_ignore_ascii_case("true");
+                        if option == KEY_PATH_TRACING && checked && t.mod_options.get(KEY_GI).is_some_and(|v| v == "0")
+                        {
+                            t.mod_options.insert(KEY_GI.into(), "1".into());
+                            t.mod_option_changes.push((KEY_GI.into(), "1".into()));
+                        }
+                        let linked = match (option, checked) {
+                            (KEY_GI, _) if value == "0" => Some((KEY_PATH_TRACING, "0")),
+                            (KEY_PATH_TRACING, true) => Some((KEY_RAY_AO, "1")),
+                            (KEY_RAY_AO, false) => Some((KEY_PATH_TRACING, "0")),
+                            _ => None,
+                        };
+                        if let Some((key, state)) = linked
+                            && t.mod_options.contains_key(key)
+                        {
+                            t.mod_options.insert(key.into(), state.into());
+                            t.mod_option_changes.push((key.into(), state.into()));
+                        }
+                    }
                     t.mod_options.insert(option.to_owned(), value.to_owned());
                     t.mod_option_changes.push((option.to_owned(), value.to_owned()));
                 } else {
@@ -849,6 +875,43 @@ mod tests {
         let saved = fs::read_to_string(file).unwrap();
         fs::remove_dir_all(dir).unwrap();
         assert!(saved.lines().any(|line| line == "ToggleJournal_0=Keyboard::Button_F"));
+    }
+
+    #[test]
+    fn ray_ao_switches_sliders_and_links_path_tracing() {
+        use crate::render::enhancements::{KEY_AO, KEY_GI, KEY_PATH_TRACING, KEY_RAY_AO, KEY_RAY_QUALITY};
+        let tree = SharedTree::default();
+        for key in [KEY_AO, KEY_RAY_AO, KEY_RAY_QUALITY, KEY_PATH_TRACING, KEY_GI] {
+            tree.lock().mod_options.insert(key.into(), "0".into());
+        }
+        let edit = |key: &str, value: &str| {
+            assert!(message_with_options(
+                &format!("ClientOptions.SetClientOptionMessage {key} {value}"),
+                &tree,
+                None,
+                None
+            ));
+        };
+        edit(KEY_RAY_QUALITY, "1");
+        assert!(tree.lock().mod_option_changes.is_empty());
+        edit(KEY_PATH_TRACING, "1");
+        assert_eq!(tree.lock().mod_options[KEY_RAY_AO], "1");
+        assert_eq!(tree.lock().mod_options[KEY_GI], "1");
+        edit(KEY_GI, "3");
+        assert_eq!(tree.lock().mod_options[KEY_PATH_TRACING], "1");
+        edit(KEY_GI, "0");
+        assert_eq!(tree.lock().mod_options[KEY_PATH_TRACING], "0");
+        edit(KEY_AO, "3");
+        assert_eq!(tree.lock().mod_options[KEY_AO], "0");
+        edit(KEY_RAY_QUALITY, "2");
+        edit(KEY_PATH_TRACING, "0");
+        assert_eq!(tree.lock().mod_options[KEY_RAY_AO], "1");
+        edit(KEY_PATH_TRACING, "1");
+        edit(KEY_RAY_AO, "0");
+        assert_eq!(tree.lock().mod_options[KEY_PATH_TRACING], "0");
+        edit(KEY_AO, "1");
+        assert_eq!(tree.lock().mod_options[KEY_AO], "1");
+        assert_eq!(tree.lock().mod_options[KEY_RAY_QUALITY], "2");
     }
 
     #[test]

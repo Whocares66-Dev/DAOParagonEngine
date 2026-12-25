@@ -633,6 +633,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
             vec3<f32>(0.0),
         );
     }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(diffuse_of_authored); }
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
@@ -770,6 +771,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     if (any(diffuse_linear != vec3<f32>(0.0))) {
         colour = max(colour + diffuse_linear * srgb_to_linear_extended(albedo_authored), vec3<f32>(0.0));
     }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(albedo_authored); }
     return character_output(remote(colour, geometric, v, in.uv), mat_misc().x);
 }
 
@@ -807,7 +809,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     // Eyelash0.psh applies the remote material lerp to unlit decal.rgb in authored space before multiplying by probe ambient.
     let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));
     let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));
-    return character_output(srgb_to_linear_extended(base_authored * amb_authored), out_alpha);
+    return character_output(srgb_to_linear_extended(select(base_authored * amb_authored, base_authored, load_scene_fog(mat_fog_scene().x).params.w > 0.5)), out_alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -857,6 +859,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     if (any(lit_linear != vec3<f32>(0.0))) {
         colour = max(colour + lit_linear * srgb_to_linear_extended(colour_of_authored), vec3<f32>(0.0));
     }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(colour_of_authored); }
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
@@ -1370,6 +1373,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Gore (see the head): the lit colour times the blood's factor, plus wet clearcoat sheen, before the remote material.
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
+        colour = srgb_to_linear_extended(albedo_authored) + srgb_to_linear_extended(emissive_authored);
+        active_irradiance = vec3<f32>(0.);
+    }
     colour *= gore.rgb;
     colour += dao_gore_wet_sheen(gore.w, n, v, reflection_authored, active_irradiance);
 
