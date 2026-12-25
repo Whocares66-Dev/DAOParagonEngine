@@ -240,6 +240,12 @@ impl Inputs {
         self.down.insert(input);
     }
 
+    /// Releases a test's held input.
+    #[cfg(test)]
+    pub fn release(&mut self, input: NumberedInput) {
+        self.down.remove(&input);
+    }
+
     /// `Input::AxisPair` (0x00892670): the input's first binding's two keys' values as ints; (0, 0) when the groups on
     /// bar the input (`AllowsInput`), or the binding has no second key or no first. The chord flag is not read.
     pub fn axis_pair(&self, input: NumberedInput) -> (i32, i32) {

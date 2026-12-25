@@ -40,6 +40,8 @@
 //! context read, not a relation asked anew. The aimed ability's area (+0x42E) is aim.rs's (#340). Not ported: the
 //! families with no tint here (trees, water).
 
+pub(crate) mod latch;
+
 use crate::input::controls::UnderCursor;
 use crate::render::material::{
     character::DaoCharacter,
@@ -49,6 +51,7 @@ use crate::render::material_fade::{ActiveTint, MaterialOverride, sanitize_overri
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
+pub(crate) use latch::GlowLatch;
 use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
 use std::collections::VecDeque;
@@ -265,15 +268,27 @@ impl Plugin for GlowPlugin {
                     || placeables.iter().any(|p| p.trap_detected() != 0)
             };
         app.init_resource::<ObjectGlow>()
+            .init_resource::<GlowLatch>()
             .add_systems(
                 Update,
-                (highlight_key, hover.run_if(hover_active), draw.run_if(draw_active))
+                (
+                    highlight_key,
+                    latch::latch_key,
+                    hover.run_if(hover_active),
+                    draw.run_if(draw_active),
+                )
                     .chain()
                     .in_set(crate::frame::ModeUpdateSet)
                     .in_set(crate::frame::WorldLiveSet),
             )
-            .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
-            .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
+            .add_systems(
+                OnEnter(crate::modes::ExploreOrCombat),
+                (enter_explore, latch::enter_explore).chain(),
+            )
+            .add_systems(
+                OnExit(crate::modes::ExploreOrCombat),
+                (leave_explore, latch::leave_explore).chain(),
+            );
     }
 }
 

@@ -451,9 +451,9 @@ pub(crate) fn sync_native_options_and_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "gui")]
-    use crate::mods::gameplay_options::KEY_DETAILED_STATS;
     use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
+    #[cfg(feature = "gui")]
+    use crate::mods::gameplay_options::{KEY_DETAILED_STATS, KEY_TAP_TO_HIGHLIGHT};
     use crate::render::enhancements::{self, GraphicsEnhancements};
     #[cfg(feature = "gui")]
     use crate::render::enhancements::{
@@ -537,6 +537,7 @@ mod tests {
             let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true));
+            assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT, true));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false));
@@ -586,6 +587,8 @@ mod tests {
 ControlledCharacterTactics = true
 # Show in-depth breakdowns of attributes, talents, etc.
 DetailedStats = true
+# Tap the highlight key to toggle object highlights. Holding still works as before.
+TapToHighlight = true
 
 [Graphics]
 # Use HDR when the current display supports it.
@@ -625,6 +628,7 @@ font_scale = 1.0x
         let reg2 = app2.world().resource::<ModOptionsRegistry>();
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
         assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS), Some(true));
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_TAP_TO_HIGHLIGHT), Some(true));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_SMAA), Some(false));
         assert_eq!(
             reg2.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE),
