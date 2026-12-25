@@ -265,10 +265,21 @@ pub fn detect_glyphs_from_name(name: Option<&str>) -> ControllerGlyphs {
 }
 
 /// Reads an analog trigger value in `0.0..=1.0`, falling back to its digital press state.
+///
+/// A pad gilrs has no SDL mapping for (e.g. an Xbox 360 pad whose USB version is not in the
+/// database) uses gilrs's default mapping, where the analog triggers arrive as the `LeftZ` /
+/// `RightZ` axes instead of the `LeftTrigger2` / `RightTrigger2` buttons. Take whichever of the
+/// button value and the axis reports the pull.
 fn trigger_value(pad: &Gamepad, button: GamepadButton) -> f32 {
-    pad.get(button)
-        .unwrap_or_else(|| if pad.pressed(button) { 1.0 } else { 0.0 })
-        .clamp(0.0, 1.0)
+    let button_value = pad
+        .get(button)
+        .unwrap_or_else(|| if pad.pressed(button) { 1.0 } else { 0.0 });
+    let axis = match button {
+        GamepadButton::LeftTrigger2 => pad.get(GamepadAxis::LeftZ),
+        GamepadButton::RightTrigger2 => pad.get(GamepadAxis::RightZ),
+        _ => None,
+    };
+    button_value.max(axis.unwrap_or(0.0)).clamp(0.0, 1.0)
 }
 
 /// Whether `pad` produced any meaningful input this frame (button press, trigger pull, or stick past deadzone).
@@ -1490,6 +1501,60 @@ mod tests {
         app.update();
         let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
         assert_eq!(msgs, vec![KeyMessage::Other("HideFullScreenGUIMessage")]);
+    }
+
+    /// A pad gilrs only has the default mapping for reports its triggers as the `LeftZ` / `RightZ`
+    /// axes instead of the `LeftTrigger2` / `RightTrigger2` buttons; a pull on either must still
+    /// cycle the console Book tabs.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn gamepad_trigger_axes_cycle_the_book_tabs() {
+        use paragon_core::gui::full_screen::Screen;
+
+        let mut app = gamepad_test_app();
+        let mut w = paragon_core::world::World::default();
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.lock();
+            t.controller.console_movies_available = true;
+            t.controller.active = true;
+        }
+        app.insert_resource(tree.clone())
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_systems(Update, dispatch_world_actions);
+
+        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
+        tree.lock().full_screens.show_only(Screen::Inventory);
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Gui);
+        app.world_mut()
+            .resource_mut::<paragon_core::input::InputState>()
+            .modes
+            .activate(
+                paragon_core::input::modes::Slot::GameMode,
+                paragon_core::input::tables::Group::GameModeGUI,
+            );
+
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
+            pad.analog_mut().set(GamepadAxis::RightZ, 0.9);
+        }
+        app.update();
+        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert_eq!(msgs, vec![KeyMessage::CycleScreen(true)]);
+
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
+            pad.analog_mut().set(GamepadAxis::RightZ, 0.0);
+            pad.analog_mut().set(GamepadAxis::LeftZ, 0.9);
+        }
+        app.update();
+        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
+        assert_eq!(msgs, vec![KeyMessage::CycleScreen(false)]);
     }
 
     #[test]
