@@ -65,6 +65,7 @@ struct GtaoUniform {
 @group(0) @binding(3) var ao_sampler: sampler;
 @group(0) @binding(4) var scene_tex: texture_2d<f32>;
 @group(0) @binding(5) var linear_depth_tex: texture_2d<f32>;
+@group(0) @binding(6) var composite_water: texture_2d<f32>;
 @group(0) @binding(13) var past_light: texture_2d<f32>;
 @group(0) @binding(14) var past_depth: texture_2d<f32>;
 
@@ -507,7 +508,11 @@ fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // Measure actual reprojection displacement, excluding projection jitter.
     let displacement = (projected+u.history.xy-uv-u.jitter_uv.xy)*u.viewport.zw*size;
     let motion = smoothstep(0.5,5.,length(displacement));
-    let trust = 0.8*(1.-0.8*motion)*(1.-smoothstep(0.055,0.30,change));
+    // NRD already accumulates indirect light. Use this short second
+    // pass for subpixel shimmer only, rejecting moving shadow boundaries.
+    let nrd = u.jitter_uv.w>0.;
+    let persistence = select(0.8*(1.-0.8*motion),0.7*(1.-smoothstep(0.25,2.,length(displacement))),nrd);
+    let trust = persistence*(1.-smoothstep(0.055,select(0.30,0.18,nrd),change));
     return mix(current,prior,trust*sum);
 }
 
@@ -547,6 +552,11 @@ fn sample_ao_upsampled(full_px: vec2<i32>, center_depth: f32, ao_size: vec2<i32>
             weights += w;
         }
     }
+    // A thin foreground blade may be absent from every half-resolution
+    // tap. Sky samples are neutral for AO but expose raw albedo in relight.
+    if u.gi.w>0.5 && best_apart>0.08 {
+        return vec4<f32>(min(best_sample.rgb,vec3<f32>(0.09)),0.);
+    }
     return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
 }
 
@@ -567,8 +577,21 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth_size = vec2<i32>(textureDimensions(depth_tex));
     let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
     let center_depth = linear_depth_px(full_px);
-    let blurred = sample_ao_upsampled(full_px, center_depth, ao_size, depth_size);
-    let color = textureSampleLevel(scene_tex, ao_sampler, in.uv, 0.0);
+    let scene = textureSampleLevel(scene_tex, ao_sampler, in.uv, 0.0);
+    // Water is already shaded. Test coverage at native resolution after
+    // filtering, without allowing its lighting to spread to adjacent land.
+    if u.jitter_uv.z>0.5 {
+        let z = textureLoad(composite_water,full_px,0).w;
+        if z>0. && z<=center_depth+0.015+0.003*z { return scene; }
+    }
+    var blurred = sample_ao_upsampled(full_px, center_depth, ao_size, depth_size);
+    var color = scene;
+    // Opaque figures carry their own diffuse fill in signed HDR alpha.
+    // Add it after denoising so it follows the skinned mesh without trails.
+    if u.gi.w>0.5 && scene.a<0. {
+        blurred = vec4<f32>(blurred.rgb + vec3<f32>(-scene.a),blurred.a);
+        color.a = 1.;
+    }
     if (blurred.a >= 0.9999 && dot(blurred.rgb, blurred.rgb) <= 1e-8) {
         return color;
     }

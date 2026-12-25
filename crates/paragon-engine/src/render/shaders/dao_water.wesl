@@ -152,9 +152,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // Sparse shore pixels are mostly terrain. Keep them in the terrain
     // lighting pass so the exposed bed does not form an unlit bright border.
-    if textureDimensions(water_surface).x>1u && coverage>0.65 && n_dot_v>0. {
+    let marked = textureDimensions(water_surface).x>1u && coverage>0.65 && n_dot_v>0.;
+    if marked {
         let z = -(view.view_from_world*in.world_position).z;
         textureStore(water_surface,vec2<i32>(in.position.xy),vec4<f32>(bevy_axes(n)*strength*kept*smoothstep(0.65,0.95,coverage),z));
     }
-    return vec4<f32>(colour,coverage*surface_alpha);
+    // The composite bypasses bed lighting for marked pixels. Do not
+    // blend unlit terrain albedo into those pixels in replacement mode.
+    let opaque_water = relight && marked;
+    return vec4<f32>(colour,select(coverage*surface_alpha,1.,opaque_water));
 }

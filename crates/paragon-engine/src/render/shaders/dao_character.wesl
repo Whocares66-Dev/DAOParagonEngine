@@ -525,7 +525,7 @@ fn face_lit(
         }
     }
     let sun_dir = mat_sun_direction();
-    if (sun_dir.w > 0.0) {
+    if (sun_dir.w > 0.0 && load_scene_fog(mat_fog_scene().x).params.w <= 0.5) {
         let l = -sun_dir.xyz;
         let lit = face_light(p, n, v, l, mat_sun_color().rgb, 1.0, strength, rim_view, m);
         var sun_sh = 1.0;
@@ -597,7 +597,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         }
     }
     let sun_dir = mat_sun_direction();
-    if (sun_dir.w > 0.0) {
+    if (sun_dir.w > 0.0 && load_scene_fog(mat_fog_scene().x).params.w <= 0.5) {
         let l = -sun_dir.xyz;
         let colour = mat_sun_color().rgb;
         let along = dot(strand, normalize(v + l));
@@ -633,7 +633,10 @@ fn hair(in: VertexOutput) -> vec4<f32> {
             vec3<f32>(0.0),
         );
     }
-    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(diffuse_of_authored); }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
+        figure_fill = diffuse_authored + probe_authored(g) + mat_ambient().rgb;
+        colour = srgb_to_linear_extended(diffuse_of_authored);
+    }
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
@@ -644,11 +647,20 @@ fn hair(in: VertexOutput) -> vec4<f32> {
 // Outputs working-linear HDR normally, or authored γ=2.2 when blending in the composite pass
 // (`VFX_AUTHORED`, used by `FadeoutGeometry` / `FadeoutGeometry2` so faded characters like Stealth
 // blend identically to vanilla DX9).
+// Keep the authored figure lamps and the probe/rim fill separate from
+// traced sun and dynamic lamps. Alpha is available only on opaque HDR draws.
+var<private> figure_fill: vec3<f32>;
 fn character_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
     @if(VFX_AUTHORED) {
         return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
     }
     @else {
+        @if(NO_DISCARD) {
+            if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
+                let fill = srgb_to_linear_extended(max(figure_fill,vec3<f32>(0.)));
+                return vec4<f32>(colour,-dot(fill,vec3<f32>(0.2126,0.7152,0.0722)));
+            }
+        }
         return vec4<f32>(colour, saturate(alpha));
     }
 }
@@ -743,7 +755,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
         }
     }
     let sun_dir = mat_sun_direction();
-    if (sun_dir.w > 0.0) {
+    if (sun_dir.w > 0.0 && load_scene_fog(mat_fog_scene().x).params.w <= 0.5) {
         let l = -sun_dir.xyz;
         let ndotl = max(dot(n, l), 0.0);
         var sun_sh = 1.0;
@@ -771,7 +783,10 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     if (any(diffuse_linear != vec3<f32>(0.0))) {
         colour = max(colour + diffuse_linear * srgb_to_linear_extended(albedo_authored), vec3<f32>(0.0));
     }
-    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(albedo_authored); }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
+        figure_fill = diffuse_authored + probe_ambient_authored(geometric);
+        colour = srgb_to_linear_extended(albedo_authored);
+    }
     return character_output(remote(colour, geometric, v, in.uv), mat_misc().x);
 }
 
@@ -809,6 +824,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     // Eyelash0.psh applies the remote material lerp to unlit decal.rgb in authored space before multiplying by probe ambient.
     let base_authored = max(remote_authored(decal.rgb, geometric, v, in.uv), vec3<f32>(0.0));
     let amb_authored = max(probe_ambient_authored(geometric), vec3<f32>(0.0));
+    figure_fill = amb_authored;
     return character_output(srgb_to_linear_extended(select(base_authored * amb_authored, base_authored, load_scene_fog(mat_fog_scene().x).params.w > 0.5)), out_alpha);
 }
 
@@ -842,7 +858,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
         }
     }
     let sun_dir = mat_sun_direction();
-    if (sun_dir.w > 0.0) {
+    if (sun_dir.w > 0.0 && load_scene_fog(mat_fog_scene().x).params.w <= 0.5) {
         let sun_sh = character_sun_shadow(p, n, sun_shadow_to_light());
         lit_authored += max(dot(n, -sun_dir.xyz) * 0.75 + 0.25, 0.0) * mat_sun_color().rgb * sun_sh;
     }
@@ -859,7 +875,10 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     if (any(lit_linear != vec3<f32>(0.0))) {
         colour = max(colour + lit_linear * srgb_to_linear_extended(colour_of_authored), vec3<f32>(0.0));
     }
-    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 { colour = srgb_to_linear_extended(colour_of_authored); }
+    if load_scene_fog(mat_fog_scene().x).params.w > 0.5 {
+        figure_fill = lit_authored + probe_ambient_authored(n);
+        colour = srgb_to_linear_extended(colour_of_authored);
+    }
     colour = tint_divide(colour, mat_tint_factors());
     colour = remote(colour, n, v, in.uv * 0.5);
     colour = apply_scene_fog(colour, to_eye, load_scene_fog(mat_fog_scene().x));
@@ -1151,7 +1170,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let sun_dir = mat_sun_direction();
-    if (sun_dir.w > 0.0) {
+    if (sun_dir.w > 0.0 && load_scene_fog(mat_fog_scene().x).params.w <= 0.5) {
         let l = -sun_dir.xyz;
         let lit = blinn_phong_light(n, v, l, mat_sun_color().rgb, direct_exponent);
         var sun_sh = 1.0;
@@ -1281,6 +1300,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let gore = gore_factor(in, face, family.z > 0.5);
     var colour: vec3<f32>;
+    figure_fill = ambient_authored + diffuse_authored;
     var active_irradiance = vec3<f32>(0.0);
     if (use_pbr) {
         active_irradiance = max(srgb_to_linear_extended(ambient_authored + diffuse_authored) + diffuse_linear, vec3<f32>(0.0));
@@ -1342,6 +1362,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
         let f = face_lit(p, n, geometric, v, to_eye, decal.a * mat_face().y, roughness);
+        figure_fill = ambient_authored + f.diffuse_authored;
         let face_authored_diffuse = max(ambient_authored + f.diffuse_authored, vec3<f32>(0.0)) * albedo_authored;
         let face_authored_specular = max(f.specular_authored * skin_spec, vec3<f32>(0.0));
         colour = srgb_to_linear_extended(face_authored_diffuse + face_authored_specular + emissive_authored);

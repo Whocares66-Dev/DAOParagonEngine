@@ -110,20 +110,33 @@ fn local_lighting(origin: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         let contribution = node.color.xyz * (cosine*(1.-smoothstep(0.,reach,dist)));
         let power = dot(contribution,vec3<f32>(0.2126,0.7152,0.0722));
         total += power;
-        @if(RAY_FETCH)
-        var q: ray_query<vertex_return>;
-        @else
-        var q: ray_query;
-        // The centre of a flame can sit inside its metal holder. Stop at
-        // the emitting surface, keeping occluders between it and the receiver.
-        let end_distance = dist - min(max(0.02,node.color.w),0.5*dist);
-        rayQueryInitialize(&q,world,RayDesc(4u,255u,0.002,end_distance,origin,l));
-        while rayQueryProceed(&q) {
-            if covered(rayQueryGetCandidateIntersection(&q)) {rayQueryConfirmIntersection(&q);}
+        // Sample the luminous volume around a flame. A single ray to
+        // its centre projects the end of the holder across the entire floor.
+        let radius = node.color.w;
+        let count = select(1,4,radius>0.035);
+        var visible = 0.;
+        for (var j=0; j<count; j++) {
+            var target_delta = delta;
+            if count>1 {
+                let a = f32(j)*1.5707963+0.39;
+                target_delta += radius*vec3<f32>(cos(a),0.3+0.45*f32(j%2),sin(a));
+            }
+            let distance_to_sample = length(target_delta);
+            let stop = distance_to_sample-min(max(0.02,radius),0.5*distance_to_sample);
+            if stop<=0.002 {visible+=1.;continue;}
+            @if(RAY_FETCH)
+            var q: ray_query<vertex_return>;
+            @else
+            var q: ray_query;
+            rayQueryInitialize(&q,world,RayDesc(4u,255u,0.002,stop,origin,target_delta/distance_to_sample));
+            while rayQueryProceed(&q) {
+                if covered(rayQueryGetCandidateIntersection(&q)) {rayQueryConfirmIntersection(&q);}
+            }
+            if rayQueryGetCommittedIntersection(&q).kind==0u { visible+=1.; }
         }
-        if rayQueryGetCommittedIntersection(&q).kind==0u {
-            rgb += contribution;
-        } else {blocked += power;}
+        visible /= f32(count);
+        rgb += visible*contribution;
+        blocked += (1.-visible)*power;
     }
     return vec4<f32>(rgb,blocked/(0.18+total));
 }
@@ -145,7 +158,8 @@ fn light_visibility(origin: vec3<f32>, p: vec3<f32>, n: vec3<f32>, blocked: f32)
 // Fetch actual triangle vertices for geometric normals, including off-screen
 // hits. Use the visible frame as a color proxy and neutral diffuse elsewhere.
 @if(RAY_FETCH)
-fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
+fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec4<f32> {
+    var first_distance = 24.;
     var p = start;
     var dir = first_dir;
     var throughput = vec3<f32>(1.0);
@@ -170,6 +184,7 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec3<f
             }
             break;
         }
+        if bounce==0 {first_distance=hit.t;}
         let v = getCommittedHitVertexPositions(&q);
         let e1 = hit.object_to_world * vec4<f32>(v[1]-v[0],0.);
         let e2 = hit.object_to_world * vec4<f32>(v[2]-v[0],0.);
@@ -207,7 +222,7 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec3<f
         let angle = 6.28318531*seed.x;
         dir = sqrt(seed.y)*(cos(angle)*t+sin(angle)*cross(n,t))+sqrt(1.-seed.y)*n;
     }
-    return radiance;
+    return vec4<f32>(radiance,first_distance);
 }
 
 fn ray_point(px: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
@@ -216,23 +231,22 @@ fn ray_point(px: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(v.xy + offset*v.z,v.z);
 }
 
+// Keep the original combined output for the engine filter and NRD fallback.
+struct RayLightingOutput {
+    @location(0) combined: vec4<f32>,
+    @location(1) direct: vec4<f32>,
+}
 @fragment
-fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
     let size = vec2<i32>(textureDimensions(linear_depth_tex));
     let px = vec2<i32>(in.position.xy);
     let here = ray_point(px, size);
     let neutral = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     let relight = u.gi.w>0.5;
-    // Water already carries its own specular, transmission and sky lighting.
-    if u.jitter_uv.z>0.5 {
-        let dims = vec2<i32>(textureDimensions(water_surface));
-        let wp = ((px*2+vec2<i32>(1))*dims)/(size*2);
-        let z = textureLoad(water_surface,wp,0).w;
-        if z>0. && z<=here.z+0.015+0.003*z {
-            return select(neutral,vec4<f32>(1.,1.,1.,0.),relight);
-        }
-    }
-    if here.z >= select(GTAO_FAR,GTAO_SKY_DEPTH,relight) || here.z <= 0.0 { return neutral; }
+    var first_distance = 24.;
+    // Trace the bed through the shoreline. Unit irradiance here would
+    // bleed through the spatial and temporal filters onto the bank.
+    if here.z >= select(GTAO_FAR,GTAO_SKY_DEPTH,relight) || here.z <= 0.0 { return RayLightingOutput(neutral,vec4<f32>(0.,0.,0.,2047.)); }
     let x = vec2<i32>(1, 0);
     let y = vec2<i32>(0, 1);
     let left = ray_point(px-x, size);
@@ -285,7 +299,7 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if count>0 && (relight || here.z<BOUNCE_FADE_END) {
             // Stratify the cosine-weighted hemisphere independently of AO.
             // Keep the rotation fixed between frames to avoid temporal sparkle.
-            var indirect = vec3<f32>(0.);
+            var indirect = vec4<f32>(0.);
             let jitter = fract(52.9829189*fract(dot(in.position.yx,vec2<f32>(0.06711056,0.00583715))));
             for (var j=0; j<count; j++) {
                 let r2 = (f32(j)+jitter)/f32(count);
@@ -296,9 +310,10 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             }
             // Cancel the shared AO composite gain for this independent estimator.
             if relight {
-                bounce = indirect / f32(count);
+                bounce = indirect.rgb / f32(count);
+                first_distance = indirect.w/f32(count);
             } else {
-                bounce += indirect * (0.72*f32(samples)/(u.lighting.z*f32(count)));
+                bounce += indirect.rgb * (0.72*f32(samples)/(u.lighting.z*f32(count)));
             }
         }
     }
@@ -314,7 +329,8 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
         // Each path already tests visibility to the sky and light sources.
         // Multiplying by AO again loses the colour carried into deep shade.
-        return vec4<f32>(direct_light + bounce, 0.);
+        return RayLightingOutput(vec4<f32>(direct_light + bounce, select(0.,-first_distance,u.jitter_uv.w>0.)),
+                                 vec4<f32>(direct_light,2047.));
     }
     let open = max(0.001, 1.0 - occlusion / f32(samples));
     let ao = mix(max(GTAO_LEAST, pow(open, u.params.x)), 1.0, saturate(here.z / GTAO_FAR));
@@ -326,7 +342,11 @@ fn ray_lighting(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // Retain the baked base and supplement it with a small visible direct
     // component, strongest near the emitting surface.
     let direct = local.rgb / (vec3<f32>(1.)+local.rgb) * (0.19/u.lighting.z);
-    return vec4<f32>((bounce / f32(samples) + direct) * fade, vis);
+    // FP16 stores integers through 2048 exactly. Separate AO (6 bits)
+    // from contact visibility (5 bits) without adding a third target.
+    let packed_vis = round(saturate(ao)*63.) + 64.*round(saturate(max(CONTACT_VIS_FLOOR,contact))*31.);
+    return RayLightingOutput(vec4<f32>((bounce / f32(samples) + direct) * fade, vis),
+                             vec4<f32>(direct*fade,packed_vis));
 }
 
 
@@ -402,5 +422,5 @@ fn water_reflection(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         confidence = 0.72;
     }
     let amount = saturate(weight*confidence)*(1.-smoothstep(75.,120.,hit.t));
-    return vec4<f32>(mix(base.rgb,clamp(reflected,vec3<f32>(0.),vec3<f32>(5.)),amount),base.a);
+    return vec4<f32>(mix(base.rgb,clamp(reflected,vec3<f32>(0.),vec3<f32>(5.)),amount),select(base.a,-hit.t,u.jitter_uv.w>0.));
 }

@@ -284,14 +284,14 @@ pub fn heading_instance(slot: Slot, tab: Tab) -> String {
     format!("{prefix}{}x{}_mc", slot.x, slot.y)
 }
 
-// Keep seven sliders above Restore Defaults on the full RT graphics tab.
+// Fit the optional eighth slider above Restore Defaults on the full RT tab.
 fn compact_graphics(section: &Section) -> bool {
     section.tab == Tab::Paragon && section.toggles.iter().any(|t| t.option == "DisableBakedLighting")
 }
 
 fn slider_pitch(section: &Section) -> i32 {
     if compact_graphics(section) {
-        return ROW_PITCH;
+        return if section.choices.len() >= 8 { CONTROL_HEIGHT } else { ROW_PITCH };
     }
     if section.tab == Tab::Paragon
         && section.choices.len() >= 7
@@ -553,7 +553,7 @@ fn slider_setup(choice: &Choice, section: &Section) -> Vec<u8> {
     let tied = section.toggles.iter().any(|t| t.option == "RayTracedAo")
         && matches!(
             choice.option.as_str(),
-            "EnhancedAo" | "RayTracedAoQuality" | "RayTracedGi"
+            "EnhancedAo" | "RayTracedAoQuality" | "RayTracedGi" | "RayDenoiser"
         );
     patch::join(&[
         patch::push(&[
@@ -1451,6 +1451,7 @@ mod tests {
                 "EnhancedAo",
                 "RayTracedAoQuality",
                 "RayTracedGi",
+                "RayDenoiser",
                 "EnhancedBloom",
                 "EnhancedSharpening",
                 "Upscaling",
@@ -1574,6 +1575,7 @@ mod tests {
                 ("OptEnhancedAo_mc", state == "0"),
                 ("OptRayTracedAoQuality_mc", state == "1"),
                 ("OptRayTracedGi_mc", state == "1"),
+                ("OptRayDenoiser_mc", state == "1"),
             ] {
                 let path = gui.find_clip_path(clip).unwrap();
                 assert_eq!(

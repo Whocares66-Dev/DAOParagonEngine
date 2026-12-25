@@ -174,7 +174,11 @@ fn collect_ray_lights(
                 position,
                 color,
                 reach: point.radius,
-                source_radius: 0.02,
+                source_radius: if manager.is_flickering(id) {
+                    (0.02 * point.radius).clamp(0.02, 0.12)
+                } else {
+                    0.02
+                },
             });
         }
     }

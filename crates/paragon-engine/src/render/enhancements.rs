@@ -56,6 +56,7 @@ pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 /// Option key for screen-space ambient occlusion (XeGTAO).
 pub(crate) const KEY_RAY_AO: &str = "RayTracedAo";
 pub(crate) const KEY_RAY_QUALITY: &str = "RayTracedAoQuality";
+const KEY_NRD: &str = "RayDenoiser";
 pub(crate) const KEY_GI: &str = "RayTracedGi";
 const KEY_DISABLE_BAKED: &str = "DisableBakedLighting";
 pub(crate) const KEY_PATH_TRACING: &str = "PathTracedIndirect";
@@ -454,6 +455,7 @@ pub struct GraphicsEnhancements {
     pub ray_ao: bool,
     pub ray_quality: AoMode,
     pub gi_quality: AoMode,
+    pub ray_denoiser: u32,
     pub path_tracing: bool,
     pub disable_baked_lighting: bool,
     pub anisotropy: AnisotropyMode,
@@ -493,6 +495,7 @@ impl Default for GraphicsEnhancements {
             ray_ao: false,
             ray_quality: AoMode::Medium,
             gi_quality: AoMode::Off,
+            ray_denoiser: 0,
             path_tracing: false,
             disable_baked_lighting: false,
             anisotropy: AnisotropyMode::default(),
@@ -760,11 +763,18 @@ pub(crate) fn register_graphics_options(
                 enhancements.ray_quality.to_choice() - 1,
             ),
         );
+        #[cfg(windows)]
+        entries.insert(after_ao + 1, ModOptionEntry::choice(
+            KEY_NRD, "Ray tracing denoiser",
+            "NVIDIA NRD for lighting and water. Higher quality keeps more history. Off uses the engine filter.",
+            ["Off", "REBLUR Low", "REBLUR Medium", "REBLUR High", "RELAX Low", "RELAX Medium", "RELAX High"]
+                .iter().map(|s| (*s).to_owned()).collect(), 0,
+        ));
         if path.is_some() {
             entries.push(ModOptionEntry::toggle(
                 KEY_DISABLE_BAKED,
                 "Disable baked lighting",
-                "Only active with path-traced indirect lighting. Replace baked lightmaps and ambient fills with traced lighting. Rooms without lights may go dark.",
+                "Only active with path-traced indirect lighting. Replace level lightmaps with traced lighting and keep character fill. Rooms without lights may go dark.",
                 false,
             ));
             entries.insert(after_ao + 1, ModOptionEntry::choice(
@@ -811,6 +821,7 @@ pub(super) fn sync_graphics_options(
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_GI) {
         next.gi_quality = AoMode::from_choice(choice);
     }
+    next.ray_denoiser = registry.get_choice(GRAPHICS_MOD_ID, KEY_NRD).unwrap_or(0).min(6) as u32;
     next.disable_baked_lighting = registry.get_bool(GRAPHICS_MOD_ID, KEY_DISABLE_BAKED).unwrap_or(false);
     next.ray_ao = registry.get_bool(GRAPHICS_MOD_ID, KEY_RAY_AO).unwrap_or(false);
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_RAY_QUALITY) {

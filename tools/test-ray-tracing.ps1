@@ -5,11 +5,13 @@ param(
     [ValidateSet('off', 'native', 'quality', 'performance')][string]$Upscaling = 'quality',
     [ValidateSet('Low','Medium','High')][string]$RayQuality = 'Medium',
     [ValidateSet('Off','Low','Medium','High')][string]$GiQuality = 'Off',
+    [ValidateSet('Off','REBLUR Low','REBLUR Medium','REBLUR High','RELAX Low','RELAX Medium','RELAX High')][string]$Denoiser = 'Off',
     [switch]$PathTracing,
     [switch]$DisableBakedLighting,
     [ValidateSet('Lake','Falls')][string]$Water,
-    [ValidateSet('Road','Step','Bridge','Torch','Gate')][string]$Alienage,
+    [ValidateSet('Road','Step','Bridge','Torch','Gate','Bank','Stand','Run')][string]$Alienage,
     [switch]$NoReflections,
+    [switch]$CheckFlicker,
     [switch]$Store,
     [switch]$Indoor
 )
@@ -29,6 +31,7 @@ EnhancedAo = Off
 RayTracedAo = $(-not $PathTracing.IsPresent)
 RayTracedAoQuality = $RayQuality
 RayTracedGi = $GiQuality
+RayDenoiser = $Denoiser
 PathTracedIndirect = $($PathTracing.IsPresent)
 DisableBakedLighting = $($DisableBakedLighting.IsPresent)
 "@ | Set-Content -Encoding ascii -LiteralPath (Join-Path $dir 'Settings\paragon.ini')
@@ -62,17 +65,35 @@ if ($Alienage) {
     $start.Arguments = 'den200d'
     $vars.Remove('PARAGON_FOLLOW')
     $vars.PARAGON_CAMERA = switch ($Alienage) {
+        'Stand'  { '31,2.4,-105,30.17,1.65,-108.2' }
+        'Bank'   { '99,2.4,-107,95,0.4,-110' }
         'Gate'   { '100,1.6,-104,99,1,-116' }
         'Road'   { '21,2.6,-47.5,39,-0.6,-51.5' }
         'Step'   { '23,2.6,-48,41,-0.6,-52' }
         'Bridge' { '20,4,-47,20,0,-40' }
         'Torch'  { '28,2.25,-52,30.3,2.3,-54.7' }
     }
-    if ($Alienage -eq 'Gate') {
-        $vars.PARAGON_START = '99.6,108'
+    if ($Alienage -in @('Gate','Bank','Stand')) {
+        $vars.PARAGON_START = if ($Alienage -eq 'Stand') { '33,107' } else { '99.6,108' }
         $vars.PARAGON_FACING = '0'
     }
     if ($Alienage -eq 'Torch') { $vars.PARAGON_SCREENSHOT_FRAMES = '18' }
+    if ($Alienage -eq 'Run') {
+        $vars.Remove('PARAGON_CAMERA')
+        $vars.PARAGON_FOLLOW = '1'
+        $vars.PARAGON_START = '66,58'
+        $vars.PARAGON_FACING = '90'
+        $vars.PARAGON_MOVE = 'player,48,58'
+        $vars.PARAGON_SCREENSHOT_DELAY = '6.5'
+        $vars.PARAGON_SCREENSHOT_FRAMES = '24'
+    }
+}
+if ($CheckFlicker) {
+    if ($Alienage -ne 'Road') { throw 'Use -CheckFlicker with -Alienage Road for a fixed camera.' }
+    $vars.PARAGON_SIZE = '3840,2160'
+    $vars.PARAGON_START = '99.6,108'
+    $vars.PARAGON_SCREENSHOT_DELAY = '6.5'
+    $vars.PARAGON_SCREENSHOT_FRAMES = '12'
 }
 if ($Water) {
     if ($Store -or $Indoor) { throw 'Select a single test area.' }
@@ -101,11 +122,16 @@ try {
     if ($process.ExitCode -ne 0) { throw "Game exited with code $($process.ExitCode). See $log" }
 } finally { $process.Dispose() }
 if (-not (Test-Path -LiteralPath $png)) { throw 'No screenshot captured.' }
+if ($Alienage -eq 'Run' -and !(Test-Path -LiteralPath (Join-Path $dir 'frame-23.png'))) {
+    throw "Incomplete moving-camera capture in $dir"
+}
 $text = Get-Content -Raw -LiteralPath $log
 $paths = @{ Off = 0; Low = 1; Medium = 2; High = 4 }[$GiQuality]
 if ($PathTracing -and $paths -eq 0) { $paths = 1 }
-$checks = @('PARAGON_RT: built [1-9]\d* rigid', 'PARAGON_RT: [1-9]\d* skinned',
+$checks = @('PARAGON_RT: built [1-9]\d* rigid',
     "tracing ambient occlusion and light visibility, path tracing=$($PathTracing.IsPresent), GI paths=$paths")
+# The stationary flicker capture deliberately keeps the player outside the view.
+if (!$CheckFlicker) { $checks += 'PARAGON_RT: [1-9]\d* skinned' }
 if ($DisableBakedLighting -and $PathTracing) {
     $checks += 'PARAGON_RT: baked lighting disabled=true'
 } elseif ($text -match 'PARAGON_RT: baked lighting disabled=true') {
@@ -115,12 +141,22 @@ if ($Store) {
     # Seven room lamps in den202d_0_ll. The three character fills belong to the figure pass.
     $checks += 'scene point lights=7\b'
 } elseif (-not $Indoor) { $checks += ', [1-9]\d* foliage meshes, [1-9]\d* cutout atlases' }
-if ($Alienage -eq 'Gate') { $checks += '[1-9]\d* skinned meshes' }
-if (($Water -or $Alienage -in @('Bridge','Gate')) -and -not $NoReflections) { $checks += 'PARAGON_RT: tracing water reflections' }
+if (($Water -or $Alienage -in @('Bridge','Gate','Bank')) -and -not $NoReflections) { $checks += 'PARAGON_RT: tracing water reflections' }
 if ($NoReflections -and $text -match 'PARAGON_RT: tracing water reflections') { throw 'Unexpected reflection pass.' }
 if ($Upscaling -ne 'off') { $checks += 'created FSR 3\.1 .* context' }
+if ($Denoiser -ne 'Off') {
+    $index = [array]::IndexOf(@('Off','REBLUR Low','REBLUR Medium','REBLUR High','RELAX Low','RELAX Medium','RELAX High'), $Denoiser)
+    $checks += "NRD: lighting dispatch choice=$index"
+    if (($Water -or $Alienage -in @('Bridge','Gate','Bank')) -and -not $NoReflections) {
+        $checks += "NRD: reflection dispatch choice=$index"
+    }
+} elseif ($text -match 'NRD: .* dispatch choice') { throw 'Unexpected NRD dispatch.' }
 foreach ($pattern in $checks) {
     if ($text -notmatch $pattern) { throw "Missing render event matching $pattern. See $log" }
 }
 if ($text -match '"level":"ERROR"|dispatch failed|skipping dispatch') { throw "Rendering error in $log" }
+if ($CheckFlicker) {
+    & python (Join-Path $PSScriptRoot 'check_flicker.py') $dir
+    if ($LASTEXITCODE -ne 0) { throw "Flicker check failed in $dir" }
+}
 Write-Host "Passed. Inspect $png"
