@@ -1,7 +1,7 @@
 //! The materials of a level's surfaces, a shader family each: static, terrain, vista, distortion, sky, clouds,
 //! water, lava, and the stand-ins.
 
-mod environment;
+pub(crate) mod environment;
 mod static_surface;
 mod terrain;
 mod water;

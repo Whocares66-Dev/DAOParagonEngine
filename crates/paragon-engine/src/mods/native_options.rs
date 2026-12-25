@@ -457,8 +457,8 @@ mod tests {
     use crate::render::enhancements::{self, GraphicsEnhancements};
     #[cfg(feature = "gui")]
     use crate::render::enhancements::{
-        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LOD_DISTANCE, KEY_REALTIME_SHADOWS,
-        KEY_SHARPENING, KEY_SMAA, LodDistanceMode, SharpeningMode,
+        AoMode, BloomMode, GRAPHICS_MOD_ID, KEY_AO, KEY_BLOOM, KEY_HDR_OUTPUT, KEY_LENS_FLARE, KEY_LOD_DISTANCE,
+        KEY_REALTIME_SHADOWS, KEY_SHARPENING, KEY_SMAA, LodDistanceMode, SharpeningMode,
     };
     use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
     #[cfg(feature = "gui")]
@@ -538,6 +538,7 @@ mod tests {
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
             assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_DETAILED_STATS, true));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, false));
+            assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false));
             assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false));
             assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
@@ -589,6 +590,8 @@ DetailedStats = true
 [Graphics]
 # Use HDR when the current display supports it.
 HdrOutput = false
+# Optical sun glare, halos, and bokeh.
+LensFlare = false
 # Dynamic sun and point-light shadows across terrain, foliage, and buildings.
 RealtimeShadows = false
 # Smooths jagged edges on foliage and geometry.
@@ -643,6 +646,7 @@ font_scale = 1.0x
             );
         }
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT), Some(false));
+        assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE), Some(false));
         assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS), Some(false));
         assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
         assert_eq!(

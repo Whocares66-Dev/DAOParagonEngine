@@ -115,6 +115,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         fog,
         fog_tactical_multiplier,
         sky,
+        sky_has_sun: false,
         clouds,
         water_sky,
         water_fog,

@@ -1288,6 +1288,10 @@ mod tests {
         );
 
         let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR toggle placed");
+        let lens_flare =
+            paragon_gui::patch::find_instance(&patched, "OptLensFlare_mc").expect("Lens flare toggle placed");
+        let realtime_shadows = paragon_gui::patch::find_instance(&patched, "OptRealtimeShadows_mc")
+            .expect("Real-time shadows toggle placed");
         let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
             .expect("SMAA anti-aliasing toggle placed");
         let lod_slider =
@@ -1300,11 +1304,16 @@ mod tests {
             gameplay.sprite, smaa.sprite,
             "Graphics should live in the opposite (right) Paragon column"
         );
+        assert_eq!(hdr.sprite, lens_flare.sprite);
+        assert_eq!(lens_flare.sprite, realtime_shadows.sprite);
         assert_eq!(hdr.sprite, smaa.sprite);
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
         assert_eq!(smaa.sprite, sharpening_slider.sprite);
-        assert!(hdr.y < smaa.y, "HDR toggle should sit above SMAA");
+        assert!(
+            hdr.y < lens_flare.y && lens_flare.y < realtime_shadows.y && realtime_shadows.y < smaa.y,
+            "HDR, Lens flare, Real-time shadows, and SMAA should stack in order"
+        );
         assert!(
             lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
             "Graphics sliders should stack cleanly beneath the SMAA toggle"

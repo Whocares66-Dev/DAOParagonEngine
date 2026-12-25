@@ -297,6 +297,7 @@ pub fn spawn_level(
             &mut own,
             true,
         );
+        look.sky_has_sun = loader.look.sky_has_sun;
     }
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.

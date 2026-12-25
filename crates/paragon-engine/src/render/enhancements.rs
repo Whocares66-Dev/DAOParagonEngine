@@ -3,13 +3,14 @@
 //! Provides toggleable upgrades exposed natively on the Paragon tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Paragon`, `Graphics` section) and via environment variables (`PARAGON_LOD`, `PARAGON_AO`,
 //! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
-//! `PARAGON_SUN_SHAFTS`, `PARAGON_HDR_OUTPUT`) for live A/B comparison against the vanilla 2009 passes:
+//! `PARAGON_SUN_SHAFTS`, `PARAGON_LENS_FLARE`, `PARAGON_HDR_OUTPUT`) for live A/B comparison against the vanilla 2009 passes:
 //! - **LOD Distance**: Unified distance multiplier (`1x`, `2x`, `4x`, `8x`, `Max`) scaling SpeedTree foliage,
 //!   creatures, and exterior chunk-tile static models uniformly.
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
 //!   on the main 3D view's depth buffer (MSAA-compatible) prior to bloom, with emissive protection.
 //! - **Sun Shafts**: Half-resolution radial volumetric sunlight shafts with bilateral depth-aware
 //!   upsampling and Mie forward scattering in linear HDR prior to bloom (MSAA-compatible).
+//! - **Lens Flare**: Optical sun glare, halos, and aperture bokeh with MSAA-aware depth occlusion in linear HDR.
 //! - **Anisotropic Filtering**: Up to 16× anisotropic texture filtering across 2D mipmapped linear
 //!   world/character/terrain textures, applied live on sampler updates.
 //! - **Normal-Map Relief & Specular AA**: Shapes baked lightmaps and per-vertex ambient probes by
@@ -62,6 +63,8 @@ pub const KEY_SHARPENING: &str = "EnhancedSharpening";
 
 /// Display output independent of the in-engine bloom and grading path.
 pub const KEY_HDR_OUTPUT: &str = "HdrOutput";
+/// Option key for Paragon's optical camera lens flare (sun glare, halos, and bokeh).
+pub const KEY_LENS_FLARE: &str = "LensFlare";
 /// Option key for Paragon's real-time dynamic directional and practical point-light shadows.
 pub const KEY_REALTIME_SHADOWS: &str = "RealtimeShadows";
 /// Option key for upscaling (Apple MetalFX on macOS, AMD FSR 3.1 on Vulkan).
@@ -450,6 +453,7 @@ pub struct GraphicsEnhancements {
     pub relief: bool,
     pub bloom: BloomMode,
     pub hdr_output: HdrOutputPreference,
+    pub lens_flare: bool,
     pub realtime_shadows: bool,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
@@ -466,6 +470,7 @@ impl Default for GraphicsEnhancements {
             relief: true,
             bloom: BloomMode::default(),
             hdr_output: HdrOutputPreference::default(),
+            lens_flare: true,
             realtime_shadows: true,
             smaa: true,
             sharpening: SharpeningMode::default(),
@@ -492,6 +497,7 @@ pub(crate) struct EnvOverrides {
     relief: Option<bool>,
     bloom: Option<BloomMode>,
     pub(crate) hdr_output: Option<HdrOutputPreference>,
+    lens_flare: Option<bool>,
     realtime_shadows: Option<bool>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
@@ -510,6 +516,10 @@ impl EnvOverrides {
                 .or_else(|| text("PARAGON_MACOS_EDR"))
                 .as_deref()
                 .and_then(HdrOutputPreference::parse_env),
+            lens_flare: text("PARAGON_LENS_FLARE")
+                .or_else(|| text("PARAGON_SUN_GLARE"))
+                .as_deref()
+                .and_then(parse_bool_env),
             realtime_shadows: text("PARAGON_SHADOWS").as_deref().and_then(parse_bool_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
@@ -538,6 +548,9 @@ impl EnvOverrides {
         }
         if let Some(preference) = self.hdr_output {
             target.hdr_output = preference;
+        }
+        if let Some(lens_flare) = self.lens_flare {
+            target.lens_flare = lens_flare;
         }
         if let Some(realtime_shadows) = self.realtime_shadows {
             target.realtime_shadows = realtime_shadows;
@@ -574,12 +587,13 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, lens_flare={}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
             initial.lod_distance,
             initial.ao,
             initial.anisotropy,
             initial.relief,
             initial.bloom,
+            initial.lens_flare,
             initial.realtime_shadows,
             initial.smaa,
             initial.sharpening,
@@ -639,6 +653,12 @@ pub(crate) fn register_graphics_options(
             "Use HDR when the current display supports it.",
             // Environment overrides affect rendering only, never the saved preference.
             HdrOutputPreference::default().is_enabled(),
+        ),
+        ModOptionEntry::toggle(
+            KEY_LENS_FLARE,
+            "Lens flare",
+            "Optical sun glare, halos, and bokeh.",
+            enhancements.lens_flare,
         ),
         ModOptionEntry::toggle(
             KEY_REALTIME_SHADOWS,
@@ -736,6 +756,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT) {
         next.hdr_output = HdrOutputPreference::from_bool(enabled);
+    }
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE) {
+        next.lens_flare = enabled;
     }
     if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS) {
         next.realtime_shadows = enabled;
@@ -1215,19 +1238,21 @@ mod tests {
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
         let sr_available = SuperResolutionBackend::detect_available().is_supported();
-        let expected_entries = if sr_available { 8 } else { 7 };
+        let expected_entries = if sr_available { 9 } else { 8 };
         assert_eq!(section.entries.len(), expected_entries);
         assert_eq!(section.entries[0].key, KEY_HDR_OUTPUT);
-        assert_eq!(section.entries[1].key, KEY_REALTIME_SHADOWS);
-        assert_eq!(section.entries[2].key, KEY_SMAA);
-        assert_eq!(section.entries[6].key, KEY_SHARPENING);
+        assert_eq!(section.entries[1].key, KEY_LENS_FLARE);
+        assert_eq!(section.entries[2].key, KEY_REALTIME_SHADOWS);
+        assert_eq!(section.entries[3].key, KEY_SMAA);
+        assert_eq!(section.entries[7].key, KEY_SHARPENING);
         if sr_available {
-            assert_eq!(section.entries[7].key, KEY_UPSCALING);
+            assert_eq!(section.entries[8].key, KEY_UPSCALING);
         }
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
             LodDistanceMode::X2
         );
+        assert!(app.world().resource::<GraphicsEnhancements>().lens_flare);
         assert!(app.world().resource::<GraphicsEnhancements>().realtime_shadows);
 
         assert!(app.world().entity(cam).contains::<Bloom>());
@@ -1247,6 +1272,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Off.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_HDR_OUTPUT, HdrOutputPreference::Off.is_enabled());
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
@@ -1256,6 +1282,7 @@ mod tests {
         assert_eq!(enh.bloom, BloomMode::Vanilla);
         assert_eq!(enh.ao, AoMode::High);
         assert_eq!(enh.hdr_output, HdrOutputPreference::Off);
+        assert!(!enh.lens_flare);
         assert!(!enh.realtime_shadows);
         assert_eq!(
             enh.anisotropy,
