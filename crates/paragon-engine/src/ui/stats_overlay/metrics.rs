@@ -1079,11 +1079,11 @@ mod platform {
                     .map(|p| std::mem::transmute::<*mut c_void, NvmlDeviceGetPciInfoFn>(p));
                 Some(Self {
                     handle,
-                    shutdown: std::mem::transmute(shutdown_p),
-                    device_get_count: std::mem::transmute(count_p),
-                    device_get_handle: std::mem::transmute(handle_p),
+                    shutdown: std::mem::transmute::<*mut c_void, NvmlShutdownFn>(shutdown_p),
+                    device_get_count: std::mem::transmute::<*mut c_void, NvmlDeviceGetCountFn>(count_p),
+                    device_get_handle: std::mem::transmute::<*mut c_void, NvmlDeviceGetHandleByIndexFn>(handle_p),
                     device_get_pci_info: pci_fn,
-                    device_get_memory_info: std::mem::transmute(mem_p),
+                    device_get_memory_info: std::mem::transmute::<*mut c_void, NvmlDeviceGetMemoryInfoFn>(mem_p),
                 })
             }
         }

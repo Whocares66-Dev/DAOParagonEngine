@@ -1,7 +1,7 @@
 # paragon_native: Paragon's native C++ runtime helpers (PhysX 5.9.1 collision/CCT queries,
 # FFmpeg Bink video decoding, and optional AMD FidelityFX FSR 3.1.4 Vulkan upscaling).
 # No DAOLib or DirectXTex dependency.
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.24)
 project(paragon_native LANGUAGES CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
