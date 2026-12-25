@@ -117,6 +117,9 @@ impl Plugin for ScriptPlugin {
                         .in_set(crate::frame::WorldLiveSet)
                         .run_if(super::ambient::not_loading),
                     new_game.run_if(chargen::new_game_due),
+                    // The poses as last drawn, for the world's frame to read. Read after it, they would reach the next
+                    // one a draw late, and the look-at would never settle (#642).
+                    places_to_world,
                     // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
                     world_pass::world_frame,
                     log_notes,
@@ -126,10 +129,9 @@ impl Plugin for ScriptPlugin {
                     sync_stances,
                     die.run_if(die_needed),
                     // The drawings put where the world's frame left their objects, those a script placed first (a cut's
-                    // actor's among them), before the poses are read from them.
+                    // actor's among them).
                     placed_drawings,
                     draw_places,
-                    places_to_world,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
                 )
@@ -307,6 +309,26 @@ mod tests {
     use bevy::prelude::*;
     use paragon_core::animation::trees::APPLY;
     use paragon_core::world::state::object::ObjectType;
+
+    /// The world's frame shall read the poses as last drawn: read after it, they reach the look-at a draw behind the
+    /// head's own turn, and the head swings about its target for good (#642).
+    #[test]
+    fn the_poses_are_read_before_the_worlds_frame() {
+        let mut app = App::new();
+        app.add_plugins((crate::frame::FrameOrderPlugin, crate::scripting::ScriptPlugin));
+        let [poses, frame] = app.world_mut().schedule_scope(Update, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            [
+                IntoSystem::into_system(super::places_to_world).system_type(),
+                IntoSystem::into_system(super::world_pass::world_frame).system_type(),
+            ]
+            .map(|wanted| {
+                let mut systems = schedule.systems().unwrap();
+                systems.position(|(_, s)| s.system_type() == wanted).unwrap()
+            })
+        });
+        assert!(poses < frame, "the poses at {poses}, the world's frame at {frame}");
+    }
 
     /// Fixture: the tree a script asks of the creature before its turn.
     const ASKED_TREE: &str = "shieldwall";

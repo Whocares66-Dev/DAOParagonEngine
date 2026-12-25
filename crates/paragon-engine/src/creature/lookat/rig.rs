@@ -309,7 +309,7 @@ impl LookAt {
     }
 
     /// Test helper: constructs a look-at with explicit per-part rotation and translation clips on `bones`.
-    pub(super) fn with_test_channels(
+    pub(crate) fn with_test_channels(
         bones: Vec<Entity>,
         eyes: ([KeyedRot; 3], [KeyedTrans; 3]),
         head: ([KeyedRot; 3], [KeyedTrans; 3]),
