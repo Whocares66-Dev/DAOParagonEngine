@@ -29,7 +29,7 @@ Versions below `1.0.0` (`0.x.y`) are automatically marked `--prerelease` on GitH
 - **Windows (`.zip`):**
   - `paragon.exe` and `paragon-launcher.exe` (release profile, statically linked PhysX, FFmpeg, and FSR 3.1; no external runtime DLLs)
   - `mods/` (built-in WASM mods freshly compiled with scrubbed paths alongside `paragon.exe`)
-  - `README.txt`, `VERSION.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, and PhysX/FFmpeg license notices
+  - `README.txt`, `VERSION.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, and the PhysX, FFmpeg and FidelityFX license notices (packaging stops if one is missing)
 - **Linux (`.tar.gz`):**
   - `paragon` and `paragon-launcher` (stripped, statically linked PhysX and FFmpeg; they need the player's glibc to be at least that of the system they were built on)
   - `mods/`, `README.txt`, `VERSION.txt` and `Licenses/`, as on Windows

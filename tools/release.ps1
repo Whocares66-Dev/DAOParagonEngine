@@ -162,8 +162,13 @@ if ($LASTEXITCODE -ne 0) { throw 'check_ports.py failed' }
 if ($LASTEXITCODE -ne 0) { throw 'build_wasm_mod.ps1 -All failed' }
 
 if (-not $SkipTests) {
+    # Without sccache, as package_windows.ps1 builds.
+    $prevNoSccache = $env:PARAGON_NO_SCCACHE
+    $env:PARAGON_NO_SCCACHE = '1'
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') test --workspace
-    if ($LASTEXITCODE -ne 0) { throw 'cargo test --workspace failed' }
+    $testExit = $LASTEXITCODE
+    $env:PARAGON_NO_SCCACHE = $prevNoSccache
+    if ($testExit -ne 0) { throw 'cargo test --workspace failed' }
     foreach ($modManifest in Get-ChildItem -Path (Join-Path $repo 'mods') -Filter 'Cargo.toml' -Recurse -Depth 1 -File -ErrorAction SilentlyContinue) {
         & cargo test --manifest-path $modManifest.FullName
         if ($LASTEXITCODE -ne 0) { throw "cargo test failed for $($modManifest.FullName)" }

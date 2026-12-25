@@ -54,7 +54,10 @@ if (-not $NoBuild) {
 
     $prevIncremental = $env:CARGO_INCREMENTAL
     $prevRustflags = $env:RUSTFLAGS
+    $prevNoSccache = $env:PARAGON_NO_SCCACHE
     try {
+        # sccache cannot start rustc once its command line passes Windows' length limit (os error 206).
+        $env:PARAGON_NO_SCCACHE = '1'
         $env:CARGO_INCREMENTAL = '0'
         $env:RUSTFLAGS = if ($prevRustflags) { "$prevRustflags $remap" } else { $remap }
         & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') build --release -p paragon
@@ -67,6 +70,7 @@ if (-not $NoBuild) {
         else { $env:CARGO_INCREMENTAL = $prevIncremental }
         if ($null -eq $prevRustflags) { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue }
         else { $env:RUSTFLAGS = $prevRustflags }
+        $env:PARAGON_NO_SCCACHE = $prevNoSccache
     }
 
     Write-Host 'Building bundled WASM mods with scrubbed paths...' -ForegroundColor Cyan
@@ -163,18 +167,15 @@ try {
         }
     }
 
-    foreach ($notice in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
-        $src = Join-Path $repo $notice
-        if (Test-Path $src) { Copy-Item $src (Join-Path $licensesDir $notice) }
-    }
-
+    # Paragon's licence and those of the libraries it links statically. vcpkg builds FFmpeg on Windows, so its notice
+    # comes from licenses\, not from ..\native-build as on macOS and Linux.
     $nativeBuild = Join-Path (Split-Path -Parent $repo) 'native-build'
-    if (Test-Path $nativeBuild) {
-        foreach ($notice in @('PhysX-Apache-2.0.txt', 'FFmpeg-LGPL-2.1.txt')) {
-            $found = Get-ChildItem -Path $nativeBuild -Filter $notice -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { Copy-Item $found.FullName (Join-Path $licensesDir $notice) }
-        }
-    }
+    $fidelityFx = Get-ChildItem -Path (Join-Path $nativeBuild 'fsr3-*\licenses\FidelityFX-MIT.txt') -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $fidelityFx) { throw "FidelityFX-MIT.txt not found under $nativeBuild (is the Vulkan SDK installed?)" }
+    Copy-Item (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md'), $fidelityFx.FullName $licensesDir
+    Copy-Item (Join-Path $repo 'licenses\PhysX-Apache-2.0.txt') $licensesDir
+    Copy-Item (Join-Path $repo 'licenses\LGPL-2.1.txt') (Join-Path $licensesDir 'FFmpeg-LGPL-2.1.txt')
 
     [IO.File]::WriteAllText(
         (Join-Path $stage 'VERSION.txt'),
