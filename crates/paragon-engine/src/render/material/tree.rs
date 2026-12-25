@@ -331,42 +331,17 @@ pub struct DaoTreeBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-impl AsBindGroup for DaoTree {
-    type Data = DaoTreeKey;
-    type Param = <DaoTreeBindings as AsBindGroup>::Param;
-
-    fn label() -> &'static str {
-        "DaoTree"
+delegate_draw_bindings!(DaoTree, DaoTreeBindings, DaoTreeKey, |m| DaoTreeKey::from(m), |m| {
+    DaoTreeBindings {
+        params: DaoTreeParams::from(m),
+        diffuse: m.diffuse.clone(),
+        normal_map: m.normal_map.clone(),
+        wind: m.wind.clone(),
+        instances: TREE_INSTANCES,
+        dynamic_lights: DYNAMIC_LIGHTS,
+        scene_fog: SCENE_FOG,
     }
-
-    fn bind_group_data(&self) -> DaoTreeKey {
-        DaoTreeKey::from(self)
-    }
-
-    fn build_bind_group(
-        &self,
-        layout: &BindGroupLayout,
-        render_device: &RenderDevice,
-        param: &mut SystemParamItem<'_, '_, Self::Param>,
-        force_no_bindless: bool,
-        output: &mut BindGroupBuilder,
-    ) -> Result<(), AsBindGroupError> {
-        DaoTreeBindings {
-            params: DaoTreeParams::from(self),
-            diffuse: self.diffuse.clone(),
-            normal_map: self.normal_map.clone(),
-            wind: self.wind.clone(),
-            instances: TREE_INSTANCES,
-            dynamic_lights: DYNAMIC_LIGHTS,
-            scene_fog: SCENE_FOG,
-        }
-        .build_bind_group(layout, render_device, param, force_no_bindless, output)
-    }
-
-    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        DaoTreeBindings::bind_group_layout_entries(render_device, force_no_bindless)
-    }
-}
+});
 
 /// A tree vertex's wind (the exe's TEXCOORD0 of branches and fronds, TEXCOORD3 of leaf cards): the two wind matrices'
 /// indices and weights.
@@ -501,17 +476,11 @@ fn tree_cull_mode(two_sided: bool, descriptor: &RenderPipelineDescriptor, mesh_k
 }
 
 fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, faded: bool) {
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    let is_prepass = super::is_prepass_pipeline(descriptor);
     let is_a2c_cutout = !faded && descriptor.multisample.count > 1 && mesh_key.contains(MeshPipelineKey::MAY_DISCARD);
     if is_prepass {
-        if is_a2c_cutout && let Some(fragment) = descriptor.fragment.as_mut() {
-            fragment
-                .shader_defs
-                .push(ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true));
+        if is_a2c_cutout {
+            super::enable_alpha_to_coverage(descriptor, true);
         }
         return;
     }
@@ -525,17 +494,11 @@ fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_ke
                 target.blend = Some(crate::render::state::FadeMode::blend());
             }
         }
-    } else if is_a2c_cutout
-        && let Some(fragment) = descriptor.fragment.as_mut()
-        && fragment.targets.first().is_some_and(Option::is_some)
-    {
+    } else if is_a2c_cutout {
         // Hardware Alpha-to-Coverage for MSAA foliage cutouts: keep `GreaterEqual` + depth write
         // so the 1-px anti-aliased fringe writes sub-pixel MSAA depth and colour cleanly while
         // the solid leaf interior still benefits from depth-prepass occlusion (`A2C_PREPASS_CORE`).
-        descriptor.multisample.alpha_to_coverage_enabled = true;
-        fragment
-            .shader_defs
-            .push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
+        super::enable_alpha_to_coverage(descriptor, false);
     } else {
         apply_prepass_early_z(descriptor, mesh_key);
     }
@@ -545,15 +508,7 @@ fn apply_tree_depth_and_blend(descriptor: &mut RenderPipelineDescriptor, mesh_ke
 /// `tree_prepass_discard` with the identical invariant vertex shader in the prepass. Comparing `Equal` without depth
 /// writes and eliding `discard` via `PREPASS_ALPHA_TESTED` restores hardware Early-Z / TBDR HSR across dense foliage.
 fn apply_prepass_early_z(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey) {
-    if !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) {
-        return;
-    }
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    if is_prepass {
+    if !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) || super::is_prepass_pipeline(descriptor) {
         return;
     }
     if let Some(depth) = descriptor.depth_stencil.as_mut() {

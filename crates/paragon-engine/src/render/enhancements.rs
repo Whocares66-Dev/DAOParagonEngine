@@ -76,6 +76,37 @@ const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
 const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
 const SUPER_RESOLUTION_LABELS: &[&str] = &["Off", "1x", "1.5x", "2x"];
 
+macro_rules! impl_choice_mode {
+    (
+        $ty:ident,
+        default = $default:ident,
+        choices = [ $( $idx:literal => $variant:ident ),+ $(,)? ],
+        env = [ $( $pat:pat => $env_variant:ident ),+ $(,)? ]
+    ) => {
+        impl $ty {
+            pub fn from_choice(index: usize) -> Self {
+                match index {
+                    $( $idx => Self::$variant, )+
+                    _ => Self::$default,
+                }
+            }
+
+            pub fn to_choice(self) -> usize {
+                match self {
+                    $( Self::$variant => $idx, )+
+                }
+            }
+
+            pub fn parse_env(value: &str) -> Option<Self> {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    $( $pat => Some(Self::$env_variant), )+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
 /// Unified distance-based level-of-detail multiplier for SpeedTree foliage, creatures, and exterior
 /// chunk-tile static models.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
@@ -93,38 +124,20 @@ pub enum LodDistanceMode {
     Max,
 }
 
+impl_choice_mode!(
+    LodDistanceMode,
+    default = X2,
+    choices = [0 => X1, 1 => X2, 2 => X4, 3 => X8, 4 => Max],
+    env = [
+        "1" | "1x" => X1,
+        "2" | "2x" => X2,
+        "4" | "4x" => X4,
+        "8" | "8x" => X8,
+        "0" | "max" | "off" | "unlimited" => Max,
+    ]
+);
+
 impl LodDistanceMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::X1,
-            2 => Self::X4,
-            3 => Self::X8,
-            4 => Self::Max,
-            _ => Self::X2,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::X1 => 0,
-            Self::X2 => 1,
-            Self::X4 => 2,
-            Self::X8 => 3,
-            Self::Max => 4,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "1x" => Some(Self::X1),
-            "2" | "2x" => Some(Self::X2),
-            "4" | "4x" => Some(Self::X4),
-            "8" | "8x" => Some(Self::X8),
-            "0" | "max" | "off" | "unlimited" => Some(Self::Max),
-            _ => None,
-        }
-    }
-
     /// Distance multiplier applied to vanilla LOD transition distances, or `None` for [`Self::Max`]
     /// (infinite distance / always max LOD).
     pub fn multiplier(self) -> Option<f32> {
@@ -165,35 +178,19 @@ pub enum AoMode {
     High,
 }
 
+impl_choice_mode!(
+    AoMode,
+    default = Medium,
+    choices = [0 => Off, 1 => Low, 2 => Medium, 3 => High],
+    env = [
+        "0" | "off" | "false" | "vanilla" => Off,
+        "1" | "low" => Low,
+        "2" | "on" | "true" | "medium" | "med" => Medium,
+        "3" | "high" => High,
+    ]
+);
+
 impl AoMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Off,
-            1 => Self::Low,
-            3 => Self::High,
-            _ => Self::Medium,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Off => 0,
-            Self::Low => 1,
-            Self::Medium => 2,
-            Self::High => 3,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
-            "1" | "low" => Some(Self::Low),
-            "2" | "on" | "true" | "medium" | "med" => Some(Self::Medium),
-            "3" | "high" => Some(Self::High),
-            _ => None,
-        }
-    }
-
     /// `(strength_exponent, world_radius_meters)` for the XeGTAO trace pass, or `None` when disabled.
     pub fn params(self) -> Option<(f32, f32)> {
         match self {
@@ -217,38 +214,20 @@ pub enum AnisotropyMode {
     X16,
 }
 
+impl_choice_mode!(
+    AnisotropyMode,
+    default = X16,
+    choices = [0 => Off, 1 => X2, 2 => X4, 3 => X8, 4 => X16],
+    env = [
+        "0" | "1" | "off" | "false" | "vanilla" => Off,
+        "2" | "2x" => X2,
+        "4" | "4x" => X4,
+        "8" | "8x" => X8,
+        "16" | "16x" | "on" | "true" | "max" => X16,
+    ]
+);
+
 impl AnisotropyMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Off,
-            1 => Self::X2,
-            2 => Self::X4,
-            3 => Self::X8,
-            _ => Self::X16,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Off => 0,
-            Self::X2 => 1,
-            Self::X4 => 2,
-            Self::X8 => 3,
-            Self::X16 => 4,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "1" | "off" | "false" | "vanilla" => Some(Self::Off),
-            "2" | "2x" => Some(Self::X2),
-            "4" | "4x" => Some(Self::X4),
-            "8" | "8x" => Some(Self::X8),
-            "16" | "16x" | "on" | "true" | "max" => Some(Self::X16),
-            _ => None,
-        }
-    }
-
     pub fn clamp_value(self) -> u16 {
         match self {
             Self::Off => 1,
@@ -272,32 +251,18 @@ pub enum SharpeningMode {
     Crisp,
 }
 
+impl_choice_mode!(
+    SharpeningMode,
+    default = Subtle,
+    choices = [0 => Off, 1 => Subtle, 2 => Crisp],
+    env = [
+        "0" | "off" | "false" | "vanilla" => Off,
+        "1" | "on" | "true" | "subtle" | "low" => Subtle,
+        "2" | "crisp" | "high" => Crisp,
+    ]
+);
+
 impl SharpeningMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Off,
-            2 => Self::Crisp,
-            _ => Self::Subtle,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Off => 0,
-            Self::Subtle => 1,
-            Self::Crisp => 2,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
-            "1" | "on" | "true" | "subtle" | "low" => Some(Self::Subtle),
-            "2" | "crisp" | "high" => Some(Self::Crisp),
-            _ => None,
-        }
-    }
-
     pub fn bevy_cas(self) -> Option<ContrastAdaptiveSharpening> {
         match self {
             Self::Off => None,
@@ -336,32 +301,18 @@ pub enum SunShaftsMode {
     Dramatic,
 }
 
+impl_choice_mode!(
+    SunShaftsMode,
+    default = Subtle,
+    choices = [0 => Off, 1 => Subtle, 2 => Dramatic],
+    env = [
+        "0" | "off" | "false" | "vanilla" => Off,
+        "1" | "on" | "true" | "subtle" | "low" => Subtle,
+        "2" | "dramatic" | "high" => Dramatic,
+    ]
+);
+
 impl SunShaftsMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Off,
-            2 => Self::Dramatic,
-            _ => Self::Subtle,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Off => 0,
-            Self::Subtle => 1,
-            Self::Dramatic => 2,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
-            "1" | "on" | "true" | "subtle" | "low" => Some(Self::Subtle),
-            "2" | "dramatic" | "high" => Some(Self::Dramatic),
-            _ => None,
-        }
-    }
-
     /// `(intensity, decay, max_march_uv, steps)` for the sun shafts pass, or `None` when disabled.
     pub fn params(self) -> Option<(f32, f32, f32, u32)> {
         match self {
@@ -384,32 +335,18 @@ pub enum BloomMode {
     Highlights,
 }
 
+impl_choice_mode!(
+    BloomMode,
+    default = Natural,
+    choices = [0 => Vanilla, 1 => Natural, 2 => Highlights],
+    env = [
+        "0" | "off" | "false" | "vanilla" => Vanilla,
+        "1" | "on" | "true" | "natural" => Natural,
+        "2" | "highlights" | "hdr" | "additive" => Highlights,
+    ]
+);
+
 impl BloomMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Vanilla,
-            2 => Self::Highlights,
-            _ => Self::Natural,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Vanilla => 0,
-            Self::Natural => 1,
-            Self::Highlights => 2,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Vanilla),
-            "1" | "on" | "true" | "natural" => Some(Self::Natural),
-            "2" | "highlights" | "hdr" | "additive" => Some(Self::Highlights),
-            _ => None,
-        }
-    }
-
     /// Returns the Bevy [`Bloom`] configuration for this mode, or `None` for vanilla `DABloom`.
     pub fn bevy_bloom(self) -> Option<Bloom> {
         match self {
@@ -880,6 +817,31 @@ fn sync_anisotropy_materials(
     touch_assets(materials.lavas);
 }
 
+fn sync_camera_component<C: Component, T: Copy + PartialEq>(
+    commands: &mut Commands,
+    cameras: &Query<(Entity, Has<C>), With<PathCamera>>,
+    added: &Query<Entity, Added<PathCamera>>,
+    last: &mut Option<T>,
+    value: T,
+    build: impl Fn(T) -> Option<C>,
+) {
+    if *last == Some(value) && added.is_empty() {
+        return;
+    }
+    *last = Some(value);
+    for (entity, has_component) in cameras {
+        match build(value) {
+            Some(component) => {
+                commands.entity(entity).insert(component);
+            }
+            None if has_component => {
+                commands.entity(entity).remove::<C>();
+            }
+            None => {}
+        }
+    }
+}
+
 fn sync_bevy_bloom(
     mut commands: Commands,
     enhancements: Res<GraphicsEnhancements>,
@@ -887,22 +849,14 @@ fn sync_bevy_bloom(
     added: Query<Entity, Added<PathCamera>>,
     mut last_mode: Local<Option<BloomMode>>,
 ) {
-    let mode = enhancements.bloom;
-    if *last_mode == Some(mode) && added.is_empty() {
-        return;
-    }
-    *last_mode = Some(mode);
-    for (entity, has_bloom) in &cameras {
-        match mode.bevy_bloom() {
-            Some(bloom) => {
-                commands.entity(entity).insert(bloom);
-            }
-            None if has_bloom => {
-                commands.entity(entity).remove::<Bloom>();
-            }
-            None => {}
-        }
-    }
+    sync_camera_component(
+        &mut commands,
+        &cameras,
+        &added,
+        &mut last_mode,
+        enhancements.bloom,
+        BloomMode::bevy_bloom,
+    );
 }
 
 fn super_resolution_active_for(
@@ -977,19 +931,11 @@ fn sync_bevy_smaa(
 ) {
     // Super Resolution (MetalFX / FSR 3.1) replaces post-process SMAA with temporal anti-aliasing.
     let enabled = enhancements.smaa && !super_resolution_active_for(&enhancements, sr_support.as_deref());
-    if *last_enabled == Some(enabled) && added.is_empty() {
-        return;
-    }
-    *last_enabled = Some(enabled);
-    for (entity, has_smaa) in &cameras {
-        if enabled {
-            commands.entity(entity).insert(Smaa {
-                preset: SmaaPreset::High,
-            });
-        } else if has_smaa {
-            commands.entity(entity).remove::<Smaa>();
-        }
-    }
+    sync_camera_component(&mut commands, &cameras, &added, &mut last_enabled, enabled, |on| {
+        on.then_some(Smaa {
+            preset: SmaaPreset::High,
+        })
+    });
 }
 
 fn sync_bevy_cas(
@@ -1009,21 +955,14 @@ fn sync_bevy_cas(
     } else {
         enhancements.sharpening
     };
-    if *last_mode == Some(mode) && added.is_empty() {
-        return;
-    }
-    *last_mode = Some(mode);
-    for (entity, has_cas) in &cameras {
-        match mode.bevy_cas() {
-            Some(cas) => {
-                commands.entity(entity).insert(cas);
-            }
-            None if has_cas => {
-                commands.entity(entity).remove::<ContrastAdaptiveSharpening>();
-            }
-            None => {}
-        }
-    }
+    sync_camera_component(
+        &mut commands,
+        &cameras,
+        &added,
+        &mut last_mode,
+        mode,
+        SharpeningMode::bevy_cas,
+    );
 }
 
 #[cfg(test)]

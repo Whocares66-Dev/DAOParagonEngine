@@ -257,67 +257,24 @@ macro_rules! character_material {
             }
         }
 
-        impl AsBindGroup for DaoCharacter {
-            type Data = crate::render::material::FadeDrawKey;
-            type Param = <DaoCharacterBindings as AsBindGroup>::Param;
-
-            fn label() -> &'static str {
-                "DaoCharacter"
+        delegate_bindless_bindings!(
+            DaoCharacter,
+            DaoCharacterBindings,
+            crate::render::material::FadeDrawKey,
+            |m| crate::render::material::FadeDrawKey::new(
+                m.state,
+                m.order,
+                m.params.family.w > 0.5 || m.params.misc.w > 0.5,
+                false,
+            ),
+            |m| BorrowedCharacterBindings {
+                params: (&m.params).into(),
+                $($field: CharacterTexture(&m.$field),)+
+                lights: CHARACTER_LIGHTS,
+                light_slices: CHARACTER_LIGHT_SLICES,
+                scene_fog: crate::render::material::scene_fog::SCENE_FOG,
             }
-
-            fn bind_group_data(&self) -> crate::render::material::FadeDrawKey {
-                crate::render::material::FadeDrawKey::new(
-                    self.state,
-                    self.order,
-                    self.params.family.w > 0.5 || self.params.misc.w > 0.5,
-                    false,
-                )
-            }
-
-            fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
-                DaoCharacterBindings::bindless_slot_count()
-            }
-
-            fn bindless_supported(render_device: &RenderDevice) -> bool {
-                !super::bindless::force_individual(render_device)
-                    && DaoCharacterBindings::bindless_supported(render_device)
-            }
-
-            fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
-                DaoCharacterBindings::bindless_descriptor()
-            }
-
-            fn build_bind_group(
-                &self,
-                layout: &BindGroupLayout,
-                render_device: &RenderDevice,
-                param: &mut SystemParamItem<'_, '_, Self::Param>,
-                force_no_bindless: bool,
-                output: &mut BindGroupBuilder,
-            ) -> Result<(), AsBindGroupError> {
-                BorrowedCharacterBindings {
-                    params: (&self.params).into(),
-                    $($field: CharacterTexture(&self.$field),)+
-                    lights: CHARACTER_LIGHTS,
-                    light_slices: CHARACTER_LIGHT_SLICES,
-                    scene_fog: crate::render::material::scene_fog::SCENE_FOG,
-                }
-                .build_bind_group(
-                    layout,
-                    render_device,
-                    param,
-                    force_no_bindless || super::bindless::force_individual(render_device),
-                    output,
-                )
-            }
-
-            fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-                DaoCharacterBindings::bind_group_layout_entries(
-                    render_device,
-                    force_no_bindless || super::bindless::force_individual(render_device),
-                )
-            }
-        }
+        );
     };
 }
 

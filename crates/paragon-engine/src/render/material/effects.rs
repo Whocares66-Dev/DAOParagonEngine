@@ -44,13 +44,8 @@ fn disable_universal_soft_particles(descriptor: &mut bevy::render::render_resour
 
 fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, draw: &Draw) {
     crate::render::state::apply(descriptor, draw);
-    if draw.alpha_mode() != AlphaMode::Opaque
-        && let Some(fragment) = descriptor.fragment.as_mut()
-    {
-        fragment.shader_defs.push(VFX_AUTHORED.into());
-        for target in fragment.targets.iter_mut().flatten() {
-            target.format = AUTHORED_FORMAT;
-        }
+    if draw.alpha_mode() != AlphaMode::Opaque {
+        super::apply_authored_target(descriptor);
     }
     if !universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled()) {
         disable_universal_soft_particles(descriptor);

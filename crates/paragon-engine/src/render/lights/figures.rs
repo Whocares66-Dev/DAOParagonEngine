@@ -675,10 +675,7 @@ pub(super) fn fill_figures(
                     let slice = *static_slice.get_or_insert_with(|| {
                         let offset = u32::try_from(moving_lights.len()).expect("figure light offset fits u32");
                         let count = u32::try_from(points.len()).expect("figure light count fits u32");
-                        moving_lights.extend(points.iter().map(|light| SceneLight {
-                            pos_reach: light.pos_reach,
-                            color: light.color,
-                        }));
+                        moving_lights.extend_from_slice(points);
                         (offset, count)
                     });
                     instances.set_object_lighting(tag, slice, static_count, irradiance);

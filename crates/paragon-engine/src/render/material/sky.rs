@@ -216,11 +216,6 @@ impl Material for DaoClouds {
         false
     }
 
-    /// Clouds.sta: SRCALPHA, INVSRCALPHA.
-    fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode()
-    }
-
     /// The dome's draws are the `SkyDome` group's, before every other blended one ([`order_bias`]).
     fn depth_bias(&self) -> f32 {
         self.order
@@ -231,5 +226,5 @@ impl Material for DaoClouds {
     // elgara-agent's capture of the draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof
     // ran, is blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md), where Bevy's
     // blend keeps 1.
-    state_pipeline!(specialize);
+    state_pipeline!();
 }
