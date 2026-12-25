@@ -5820,7 +5820,7 @@ dependencies = [
 
 [[package]]
 name = "paragon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy",
  "libmimalloc-sys",
@@ -5830,14 +5830,14 @@ dependencies = [
 
 [[package]]
 name = "paragon-anim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "paragon-math",
 ]
 
 [[package]]
 name = "paragon-assets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "paragon-formats",
  "paragon-math",
@@ -5848,7 +5848,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "paragon-math",
@@ -5857,7 +5857,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-camera"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "bevy_reflect",
@@ -5866,7 +5866,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-convert"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy",
  "paragon-assets",
@@ -5875,7 +5875,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "bevy_reflect",
@@ -5896,7 +5896,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "chrono",
@@ -5912,7 +5912,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
  "async-channel",
@@ -5947,14 +5947,14 @@ dependencies = [
 
 [[package]]
 name = "paragon-formats"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "paragon-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "encoding_rs",
@@ -5974,7 +5974,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "paragon-math",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-launcher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "paragon-assets",
@@ -5993,7 +5993,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-math"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "bevy_reflect",
@@ -6002,7 +6002,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-mod-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "paragon-types",
  "serde",
@@ -6012,21 +6012,21 @@ dependencies = [
 
 [[package]]
 name = "paragon-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "paragon-formats",
 ]
 
 [[package]]
 name = "paragon-pathfinding"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "paragon-math",
 ]
 
 [[package]]
 name = "paragon-physics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "paragon-math",
@@ -6034,7 +6034,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -6069,7 +6069,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-rendering"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "paragon-camera",
@@ -6080,7 +6080,7 @@ dependencies = [
 
 [[package]]
 name = "paragon-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_ecs",
  "bevy_reflect",
@@ -6089,11 +6089,11 @@ dependencies = [
 
 [[package]]
 name = "paragon-video"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "paragon-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy_app",
  "bevy_color",
