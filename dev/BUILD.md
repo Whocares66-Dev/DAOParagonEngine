@@ -156,6 +156,8 @@ CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ./target/release/paragon
 ```
 
+`./tools/package_linux.sh` builds both and the bundled mods and packs them into `dist/DAOParagon-<version>-linux-<arch>.tar.gz`; `--no-build` packs what is already built.
+
 Full screen is borderless at the desktop's resolution. Paragon's own settings are in `$XDG_DATA_HOME/paragon` (`~/.local/share/paragon`).
 
 ---

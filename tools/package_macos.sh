@@ -33,6 +33,7 @@ EOF
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/package_common.sh"
 
 OUT_DIR=""
 RELEASE_MODE=0
@@ -90,23 +91,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 if [[ "$DO_BUILD" -eq 1 ]]; then
-    echo "Building release binaries (paragon + paragon-launcher) with scrubbed paths..."
-    CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
-    REMAP_FLAGS="--remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${REPO_ROOT}=/paragon"
-    if [[ -n "${HOME:-}" ]]; then
-        REMAP_FLAGS="${REMAP_FLAGS} --remap-path-prefix=${HOME}=/build"
-    fi
-    (
-        cd "$REPO_ROOT" && \
-        CARGO_INCREMENTAL=0 \
-        RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
-        cargo build --release -p paragon && \
-        CARGO_INCREMENTAL=0 \
-        RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_FLAGS}" \
-        cargo build --release -p paragon-launcher
-    )
-    echo "Building bundled WASM mods with scrubbed paths..."
-    "$SCRIPT_DIR/build_wasm_mod.sh" --all
+    build_release
 fi
 
 LAUNCHER_BIN="$REPO_ROOT/target/release/paragon-launcher"
@@ -129,56 +114,10 @@ for bin in "$LAUNCHER_BIN" "$GAME_BIN"; do
     fi
 done
 
-VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' "$REPO_ROOT/Cargo.toml")"
-VERSION="${VERSION:-0.1.0}"
-GIT_HASH="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "$VERSION")"
-if ! git -C "$REPO_ROOT" diff --quiet HEAD -- 2>/dev/null; then
-    GIT_HASH="${GIT_HASH}-dirty"
-fi
 ARCH="$(uname -m)"
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-
-NATIVE_BUILD_DIR="$(cd "$REPO_ROOT/.." && pwd)/native-build"
-
-# Copy runtime files for built-in mods (`mods/*` containing `modinfo.json`) into a target `mods/` dir.
-stage_bundled_mods() {
-    local dest_mods_dir="$1"
-    local mods_src="$REPO_ROOT/mods"
-    [[ -d "$mods_src" ]] || return 0
-    for mod_dir in "$mods_src"/*; do
-        [[ -d "$mod_dir" && -f "$mod_dir/modinfo.json" ]] || continue
-        local mod_id
-        mod_id="$(basename "$mod_dir")"
-        local dst="$dest_mods_dir/$mod_id"
-        mkdir -p "$dst"
-        cp "$mod_dir/modinfo.json" "$dst/modinfo.json"
-        local wasm_count=0
-        for wasm_file in "$mod_dir"/*.wasm; do
-            if [[ -f "$wasm_file" ]]; then
-                cp "$wasm_file" "$dst/$(basename "$wasm_file")"
-                wasm_count=$((wasm_count + 1))
-            fi
-        done
-        if [[ -f "$mod_dir/Cargo.toml" && "$wasm_count" -eq 0 ]]; then
-            echo "error: missing compiled .wasm for mod '$mod_id' (run without --no-build or run ./tools/build_wasm_mod.sh --all)" >&2
-            exit 1
-        fi
-        local img_rel
-        img_rel="$(awk -F'"' '/"image"[[:space:]]*:/ { print $4; exit }' "$mod_dir/modinfo.json" || true)"
-        if [[ -n "$img_rel" && -f "$mod_dir/$img_rel" ]]; then
-            mkdir -p "$dst/$(dirname "$img_rel")"
-            cp "$mod_dir/$img_rel" "$dst/$img_rel"
-        fi
-        if [[ -d "$mod_dir/override" ]]; then
-            cp -R "$mod_dir/override" "$dst/override"
-        fi
-        if [[ -d "$mod_dir/translations" ]]; then
-            cp -R "$mod_dir/translations" "$dst/translations"
-        fi
-    done
-}
 
 # Build an .app bundle from an executable, icon source, and plist identity.
 # Args: <app_dir> <bin_path> <exec_name> <bundle_id> <bundle_name> <display_name> <icon_src> <crop_side_or_0> <bundle_mods_0_or_1>
@@ -196,8 +135,7 @@ build_app_bundle() {
     rm -rf "$app_dir"
     mkdir -p \
         "$app_dir/Contents/MacOS" \
-        "$app_dir/Contents/Resources" \
-        "$app_dir/Contents/Resources/Licenses"
+        "$app_dir/Contents/Resources"
 
     cp "$bin_path" "$app_dir/Contents/MacOS/$exec_name"
     chmod +x "$app_dir/Contents/MacOS/$exec_name"
@@ -228,22 +166,7 @@ build_app_bundle() {
     <string>AppIcon</string>"
     fi
 
-    for notice_file in LICENSE THIRD-PARTY-NOTICES.md; do
-        if [[ -f "$REPO_ROOT/$notice_file" ]]; then
-            cp "$REPO_ROOT/$notice_file" "$app_dir/Contents/Resources/Licenses/$notice_file"
-        fi
-    done
-
-    # Include third-party static library notices if built into ../native-build.
-    if [[ -d "$NATIVE_BUILD_DIR" ]]; then
-        for notice in PhysX-Apache-2.0.txt FFmpeg-LGPL-2.1.txt; do
-            local found
-            found="$(find "$NATIVE_BUILD_DIR" -maxdepth 3 -path "*/licenses/$notice" -print -quit 2>/dev/null || true)"
-            if [[ -n "$found" ]]; then
-                cp "$found" "$app_dir/Contents/Resources/Licenses/$notice"
-            fi
-        done
-    fi
+    stage_licenses "$app_dir/Contents/Resources/Licenses"
 
     cat > "$app_dir/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

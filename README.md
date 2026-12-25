@@ -94,6 +94,7 @@ CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
+./tools/package_linux.sh   # builds a .tar.gz of the game, the launcher and the bundled mods
 ```
 
 ## Legal Disclaimer
