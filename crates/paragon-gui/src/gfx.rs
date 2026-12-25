@@ -522,9 +522,9 @@ fn push_lossless2(out: &mut Vec<u8>, id: u16, img: &Image) {
     data.push(5);
     data.extend_from_slice(&(img.width as u16).to_le_bytes());
     data.extend_from_slice(&(img.height as u16).to_le_bytes());
-    // Stored zlib blocks avoid both CPU compression during GFx->SWF conversion and main-thread
-    // decompression of every embedded atlas bitmap each time a cached movie is opened in Ruffle.
-    data.extend_from_slice(&compressed_argb(img, flate2::Compression::none()));
+    // Fast zlib keeps cached UI atlas SWFs ~5–10x smaller in MovieCache (avoiding ~450–500 MiB of
+    // uncompressed RGBA resident in RAM, #645) while adding <1 ms per movie on open.
+    data.extend_from_slice(&compressed_argb(img, flate2::Compression::fast()));
     push_tag(out, 36, &data);
 }
 
