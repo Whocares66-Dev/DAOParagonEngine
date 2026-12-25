@@ -941,7 +941,6 @@ fn sync_bevy_super_resolution(
         .has_built_in_sharpening()
         .then(|| enhancements.sharpening.fsr3_sharpness())
         .flatten();
-    let allow_occlusion = settings.as_ref().is_none_or(|s| !s.graphics.no_occlusion_culling);
 
     for (entity, has_sr) in &cameras {
         if let Some(mode) = desired_quality {
@@ -953,21 +952,6 @@ fn sync_bevy_super_resolution(
                 },
                 bevy::render::view::Msaa::Off,
             ));
-            // Bevy 0.20's experimental Hi-Z occlusion culling sizes its depth pyramid to
-            // `view.viewport` rather than `MainPassResolutionOverride`, which can falsely cull
-            // meshes whenever super resolution renders below 1.0x native resolution. Keep DepthPrepass
-            // active and suspend OcclusionCulling only while sub-native scaling is enabled.
-            if mode == paragon_native::Fsr3QualityMode::NativeAa {
-                if allow_occlusion {
-                    commands
-                        .entity(entity)
-                        .insert(bevy::render::occlusion_culling::OcclusionCulling);
-                }
-            } else {
-                commands
-                    .entity(entity)
-                    .remove::<bevy::render::occlusion_culling::OcclusionCulling>();
-            }
         } else if has_sr || was_active {
             commands.entity(entity).remove::<(
                 SuperResolutionUpscaler,
@@ -979,11 +963,6 @@ fn sync_bevy_super_resolution(
                 settings.as_ref().and_then(|s| s.options_file.as_deref()),
             ));
             commands.entity(entity).insert(restored_msaa);
-            if allow_occlusion {
-                commands
-                    .entity(entity)
-                    .insert(bevy::render::occlusion_culling::OcclusionCulling);
-            }
         }
     }
 }
@@ -1377,8 +1356,9 @@ mod tests {
                 bevy::render::view::Msaa::Sample4
             );
 
-            // Enable 1.5x with Crisp sharpening: disables MSAA, SMAA, and Hi-Z OcclusionCulling;
-            // FSR 3.1 takes over sharpening via RCAS, whereas MetalFX keeps Bevy CAS active.
+            // Enable 1.5x with Crisp sharpening: disables MSAA and SMAA while keeping Hi-Z OcclusionCulling
+            // active (our Bevy fork builds ViewDepthPyramid from `main_pass_viewport`); FSR 3.1 takes over
+            // sharpening via RCAS, whereas MetalFX keeps Bevy CAS active.
             {
                 let mut enh = app.world_mut().resource_mut::<GraphicsEnhancements>();
                 enh.super_resolution = SuperResolutionMode::X1_5;
@@ -1403,12 +1383,12 @@ mod tests {
                 !backend.has_built_in_sharpening()
             );
             assert!(
-                !app.world()
+                app.world()
                     .entity(cam)
                     .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
             );
 
-            // 1x runs at native resolution, so Hi-Z OcclusionCulling can re-enable.
+            // 1x keeps Hi-Z OcclusionCulling active as well.
             app.world_mut().resource_mut::<GraphicsEnhancements>().super_resolution = SuperResolutionMode::X1;
             app.update();
             assert!(
@@ -1417,7 +1397,8 @@ mod tests {
                     .contains::<bevy::render::occlusion_culling::OcclusionCulling>()
             );
 
-            // Disable Super Resolution: removes temporal components and restores SMAA + Bevy CAS + OcclusionCulling.
+            // Disable Super Resolution: removes temporal components and restores SMAA + Bevy CAS while keeping
+            // OcclusionCulling active.
             app.world_mut().resource_mut::<GraphicsEnhancements>().super_resolution = SuperResolutionMode::Off;
             app.update();
             assert!(!app.world().entity(cam).contains::<SuperResolutionUpscaler>());

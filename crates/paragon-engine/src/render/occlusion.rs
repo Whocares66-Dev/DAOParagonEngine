@@ -866,4 +866,147 @@ mod tests {
         assert_eq!(items[1].aabb_center.truncate(), Vec3::new(0.0, 0.0, 6.0));
         assert_eq!(items[1].aabb_half_extents.truncate(), Vec3::new(1.0, 1.0, 1.0));
     }
+
+    /// End-to-end GPU regression test for #637 (`bevyengine/bevy#26239` + `#26170` + `01e663c5e`):
+    /// on a 32:9 target (`512x144`, 1/10th scale of `5120x1440`) with a centered 16:9 pillarbox
+    /// viewport (`x = 128, w = 256, h = 144`), a close occluder on the left half of the viewport
+    /// must NOT shift into the right half of `ViewDepthPyramid` and falsely cull a farther mesh
+    /// on the right half — verified with both `Msaa::Off` and `Msaa::Sample4`.
+    #[test]
+    fn gpu_occlusion_culling_does_not_falsely_cull_across_ultrawide_pillarbox_viewport() {
+        use bevy::camera::{RenderTarget, Viewport};
+        use bevy::core_pipeline::mip_generation::experimental::depth::DownsampleDepthPipelines;
+        use bevy::core_pipeline::prepass::DepthPrepass;
+        use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+        use bevy::render::occlusion_culling::OcclusionCulling;
+        use bevy::render::render_resource::{TextureFormat, TextureUsages};
+        use bevy::render::view::Tonemapping;
+
+        for msaa in [Msaa::Off, Msaa::Sample4] {
+            let Some(mut app) = crate::render::test_gpu::app() else {
+                return;
+            };
+            app.finish();
+            app.cleanup();
+
+            let (width, height) = (512u32, 144u32);
+            let mut target_image = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
+            target_image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+            let target_handle = app.world_mut().resource_mut::<Assets<Image>>().add(target_image);
+
+            let quad = app
+                .world_mut()
+                .resource_mut::<Assets<Mesh>>()
+                .add(Cuboid::new(1.2, 1.2, 0.2));
+            let red = app
+                .world_mut()
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(StandardMaterial {
+                    base_color: Color::srgb(1.0, 0.0, 0.0),
+                    unlit: true,
+                    ..default()
+                });
+            let green = app
+                .world_mut()
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(StandardMaterial {
+                    base_color: Color::srgb(0.0, 1.0, 0.0),
+                    unlit: true,
+                    ..default()
+                });
+
+            // Close red occluder on the left half of the 16:9 viewport, farther green mesh on the right half.
+            app.world_mut().spawn((
+                Mesh3d(quad.clone()),
+                MeshMaterial3d(red),
+                Transform::from_xyz(-0.9, 0.0, -3.0),
+            ));
+            app.world_mut().spawn((
+                Mesh3d(quad),
+                MeshMaterial3d(green),
+                Transform::from_xyz(3.0, 0.0, -10.0),
+            ));
+            app.world_mut().spawn((
+                Camera3d::default(),
+                Camera {
+                    viewport: Some(Viewport {
+                        physical_position: UVec2::new(128, 0),
+                        physical_size: UVec2::new(256, 144),
+                        ..default()
+                    }),
+                    clear_color: ClearColorConfig::Custom(Color::BLACK),
+                    ..default()
+                },
+                RenderTarget::Image(target_handle.clone().into()),
+                Tonemapping::None,
+                Projection::Perspective(PerspectiveProjection {
+                    aspect_ratio: 256.0 / 144.0,
+                    ..default()
+                }),
+                Transform::from_xyz(0.0, 0.0, 0.0).looking_at(Vec3::NEG_Z, Vec3::Y),
+                DepthPrepass,
+                OcclusionCulling,
+                msaa,
+            ));
+
+            // Wait for Bevy's downsample-depth + PBR pipelines to finish compiling asynchronously.
+            crate::render::test_gpu::warm_up(&mut app, |app| {
+                let render = app.sub_app(RenderApp).world();
+                let cache = render.resource::<PipelineCache>();
+                let Some(dp) = render.get_resource::<DownsampleDepthPipelines>() else {
+                    return false;
+                };
+                let (first, second) = if msaa == Msaa::Off {
+                    (dp.first.pipeline_id, dp.second.pipeline_id)
+                } else {
+                    (dp.first_multisample.pipeline_id, dp.second_multisample.pipeline_id)
+                };
+                first.is_some_and(|id| cache.get_compute_pipeline(id).is_some())
+                    && second.is_some_and(|id| cache.get_compute_pipeline(id).is_some())
+                    && cache.waiting_pipelines().next().is_none()
+            });
+            // Run several frames so early (previous-frame Hi-Z) and late (current-frame Hi-Z) occlusion
+            // culling passes execute against the populated `ViewDepthPyramid`.
+            for _ in 0..4 {
+                app.update();
+            }
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            let request = app
+                .world_mut()
+                .spawn(Readback::texture(target_handle))
+                .observe(move |event: On<ReadbackComplete>| {
+                    tx.send(event.data.clone()).unwrap();
+                })
+                .id();
+            app.update();
+            crate::render::test_gpu::wait_for_gpu(&app);
+            app.world_mut().entity_mut(request).remove::<Readback>();
+            app.update();
+            let raw = rx.try_recv().expect("pillarbox occlusion readback");
+
+            let mut red_px = 0u32;
+            let mut green_px = 0u32;
+            for y in 0..height as usize {
+                for x in 128..384 {
+                    let idx = (y * width as usize + x) * 4;
+                    let p = &raw[idx..idx + 4];
+                    if p[0] > 180 && p[1] < 40 {
+                        red_px += 1;
+                    }
+                    if p[1] > 180 && p[0] < 40 {
+                        green_px += 1;
+                    }
+                }
+            }
+            assert!(
+                red_px > 50,
+                "expected left red occluder visible ({msaa:?}), got {red_px} px"
+            );
+            assert!(
+                green_px > 50,
+                "right green mesh was falsely occlusion-culled across ultrawide pillarbox ({msaa:?}): got {green_px} px"
+            );
+        }
+    }
 }
