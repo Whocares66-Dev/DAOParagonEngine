@@ -215,13 +215,15 @@ fn vulkan_vram_budget(render_device: &RenderDevice) -> Option<VulkanVramBudget> 
             .raw_instance()
             .get_physical_device_memory_properties2(hal_dev.raw_physical_device(), &mut mem_props);
     }
+    // Copied out, which ends the borrow of `budget_props`.
+    let memory = mem_props.memory_properties;
 
-    let heap_count = (mem_props.memory_properties.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS);
+    let heap_count = (memory.memory_heap_count as usize).min(vk::MAX_MEMORY_HEAPS);
     let mut process_used = 0u64;
     let mut budget = 0u64;
     let mut total = 0u64;
     for i in 0..heap_count {
-        let heap = mem_props.memory_properties.memory_heaps[i];
+        let heap = memory.memory_heaps[i];
         if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
             process_used = process_used.saturating_add(budget_props.heap_usage[i]);
             budget = budget.saturating_add(budget_props.heap_budget[i]);
