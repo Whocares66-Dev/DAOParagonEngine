@@ -28,6 +28,7 @@ pub(super) fn add_window_systems(
         .add_systems(
             Update,
             (
+                name_primary_monitor,
                 position_primary_window.run_if(resource_exists::<PendingWindowCenter>),
                 camera::projection::capture_desktop_display_size,
                 start_device_window.run_if(resource_exists::<StartupWindowSize>),
@@ -245,6 +246,20 @@ fn start_device_window(
     apply_window_mode(&mut commands, &mut window, asked, monitor);
 }
 
+/// Makes the first display listed the primary one where none is: Wayland has no primary display, and the window's size,
+/// full screen and the options' resolutions are all taken from [`PrimaryMonitor`](bevy::window::PrimaryMonitor).
+fn name_primary_monitor(
+    mut commands: Commands,
+    primary: Query<(), With<bevy::window::PrimaryMonitor>>,
+    monitors: Query<Entity, With<bevy::window::Monitor>>,
+) {
+    if primary.is_empty()
+        && let Some(first) = monitors.iter().next()
+    {
+        commands.entity(first).insert(bevy::window::PrimaryMonitor);
+    }
+}
+
 /// Applies `mode` to the primary window via core's `device_window` (`WindowedSize::Kept`) and [`set_device_window`],
 /// scheduling [`PendingWindowCenter`] for windowed modes so [`position_primary_window`] centers the resized frame
 /// with `make_window_position`.
@@ -259,25 +274,6 @@ pub(crate) fn apply_window_mode(
     monitor: &bevy::window::Monitor,
 ) {
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
-    // Linux full screen is the desktop's own full screen (borderless), whatever the mode list says:
-    // winit lists X11's modes with the root window's depth (24 for RGB888, not 32 bits per pixel) and
-    // no modes at all on Wayland, so core's Direct3D-shaped match (32-bit modes only) finds none and
-    // would leave the window as it is. The requested size is kept for the log; the window takes the
-    // display's size in full screen.
-    #[cfg(target_os = "linux")]
-    if !mode.windowed {
-        let device = DeviceWindow::FullScreen(paragon_core::gui::panels::options::ListedMode {
-            width: mode.width,
-            height: mode.height,
-            // 32 bits per pixel is what core's full-screen match keeps (X8R8G8B8); the size and rate
-            // here only name the request in the log, the window takes the display's size.
-            bits: 32,
-            refresh_millihertz: monitor.refresh_rate_millihertz.unwrap_or(0),
-        });
-        set_device_window(window, Some(device), mode);
-        commands.remove_resource::<PendingWindowCenter>();
-        return;
-    }
     let device = device_window(
         mode,
         WindowedSize::Kept,
@@ -297,7 +293,8 @@ pub(crate) fn apply_window_mode(
     }
 }
 
-/// The display's modes as winit lists them, for core's `device_window`.
+/// The display's modes as winit lists them, for core's `device_window`. X11 gives a mode the root window's colour depth
+/// (24, or 30 with ten bits a channel) in place of the bits per pixel core matches, which are 32 for both.
 fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core::gui::panels::options::ListedMode> {
     monitor
         .video_modes
@@ -305,7 +302,7 @@ fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core::gui::panel
         .map(|v| paragon_core::gui::panels::options::ListedMode {
             width: v.physical_size.x,
             height: v.physical_size.y,
-            bits: v.bit_depth,
+            bits: if cfg!(target_os = "linux") { 32 } else { v.bit_depth },
             refresh_millihertz: v.refresh_rate_millihertz,
         })
         .collect()
@@ -353,10 +350,8 @@ fn set_device_window(
 /// `simple_fullscreen` with `NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar`, so the
 /// menu bar never pops down when the mouse hits the top edge while `Cmd+Tab` works immediately.
 ///
-/// On Linux full screen is the desktop's own full screen as well: `BorderlessFullscreen` sets the window's
-/// `_NET_WM_STATE_FULLSCREEN` (X11) or `xdg_toplevel` fullscreen (Wayland) state. Exclusive full screen would
-/// switch the XRandR mode (winit's X11 `Fullscreen::Exclusive`), which a multi-monitor desktop rearranges, and
-/// winit cannot name a mode on Wayland at all; the window covers the display at its current mode instead.
+/// On Linux it is borderless too, at the desktop's own mode: winit ignores exclusive full screen on Wayland, and on X11
+/// it switches the display's mode without moving the other displays out of the way.
 fn fullscreen_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
@@ -743,6 +738,47 @@ mod tests {
             app.world().get::<Window>(window_entity).unwrap().mode,
             bevy::window::WindowMode::Windowed
         );
+    }
+
+    /// Wayland lists its displays with none of them primary: the first is made so, and full screen starts on it.
+    #[test]
+    fn full_screen_starts_where_no_display_is_primary() {
+        let mut app = App::new();
+        app.insert_resource(platform(true, false))
+            .insert_resource(StartupWindowSize(UVec2::new(1920, 1080)))
+            .add_systems(
+                Update,
+                (
+                    name_primary_monitor,
+                    start_device_window.run_if(resource_exists::<StartupWindowSize>),
+                )
+                    .chain(),
+            );
+        let window = create_main_window(UVec2::new(1920, 1080), true);
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        for _ in 0..2 {
+            app.world_mut().spawn(test_monitor(&[(1920, 1080, 60)], 1.0));
+        }
+        app.update();
+        app.update();
+        assert_ne!(
+            app.world().get::<Window>(window).unwrap().mode,
+            bevy::window::WindowMode::Windowed
+        );
+        let mut primaries = app
+            .world_mut()
+            .query_filtered::<(), With<bevy::window::PrimaryMonitor>>();
+        assert_eq!(primaries.iter(app.world()).count(), 1);
+    }
+
+    /// X11 lists its modes with the colour depth, 24 bits: core still finds them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mode_listed_by_its_colour_depth_is_a_full_screen_mode() {
+        let mut monitor = test_monitor(&[(1920, 1080, 60)], 1.0);
+        monitor.video_modes[0].bit_depth = 24;
+        let mode = paragon_core::gui::panels::options::full_screen_mode(&listed_modes(&monitor), (1920, 1080), None);
+        assert_eq!(mode.map(|m| (m.width, m.height)), Some((1920, 1080)));
     }
 
     /// Startup windowed mode keeps the configured pixel size (`WindowedSize::Kept`) even when winit scaled the

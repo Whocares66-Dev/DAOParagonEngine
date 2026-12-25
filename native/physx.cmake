@@ -6,7 +6,6 @@ FetchContent_Declare(paragon_physx
     URL https://codeload.github.com/Whocares66-Dev/PhysX/tar.gz/b889e0a25311a6c3114a4778853afe776f950eed
     URL_HASH SHA256=52f2915056e1b59da392f59612b377b7d788e7c04b507d4d3987526635c42435
     SOURCE_SUBDIR physx
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/physx_nowerror.cmake
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 set(PX_GENERATE_GPU_PROJECTS OFF CACHE BOOL "" FORCE)
@@ -33,7 +32,10 @@ if(APPLE)
 endif()
 if(NOT MSVC)
     # Use directory-level add_compile_options so PhysX's own CMakeLists cannot overwrite it via set(CMAKE_CXX_FLAGS ...).
+    # PhysX builds with -Werror, and a newer compiler's warnings must not fail the pinned source: GCC 15 has one, a false
+    # -Wdangling-pointer in CmRadixSort.cpp.
     add_compile_options(
+        "-Wno-error"
         "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/physx-build"
         "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/paragon-native"
     )

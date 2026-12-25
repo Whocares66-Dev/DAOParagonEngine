@@ -220,8 +220,9 @@ std::optional<RayHit> Raycast(const Point &from, const Point &unit, float most,
         return std::nullopt;
     const auto type = geometry.getType();
     PxGeomRaycastHit hit;
-    const PxHitFlags flags = doubleSided ? PxHitFlags(PxHitFlag::eDEFAULT | PxHitFlag::eMESH_BOTH_SIDES)
-                                         : PxHitFlags(PxHitFlag::eDEFAULT);
+    PxHitFlags flags = PxHitFlag::eDEFAULT;
+    if (doubleSided)
+        flags |= PxHitFlag::eMESH_BOTH_SIDES;
     if (!PxGeometryQuery::raycast(origin, direction, geometry, pose, most, flags, 1, &hit))
         return std::nullopt;
     auto normal = hit.normal;
@@ -293,8 +294,9 @@ void OverlapTriangles(const PxGeometry &volume, const PxTransform &where, const 
 
 PxTriangleMeshGeometry MeshGeometry(PxTriangleMesh *mesh, bool doubleSided)
 {
-    const PxMeshGeometryFlags flags =
-        doubleSided ? PxMeshGeometryFlags(PxMeshGeometryFlag::eDOUBLE_SIDED) : PxMeshGeometryFlags();
+    PxMeshGeometryFlags flags;
+    if (doubleSided)
+        flags |= PxMeshGeometryFlag::eDOUBLE_SIDED;
     return PxTriangleMeshGeometry(mesh, PxMeshScale(), flags);
 }
 

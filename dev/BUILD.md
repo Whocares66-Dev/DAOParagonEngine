@@ -2,6 +2,8 @@
 
 Paragon reads all game assets, scripts, audio, and DLC directly from your own copy of **Dragon Age: Origins** (Ultimate Edition recommended, from **GOG**, **Steam**, or **EA App**). None of the game's files are distributed with this repository.
 
+On every platform the build needs **Java** on `PATH` (any current release): Ruffle's build script compiles its Flash classes with it.
+
 ---
 
 ## macOS Setup (Apple Silicon & Intel)
@@ -18,7 +20,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 Install build dependencies with [Homebrew](https://brew.sh):
 
 ```bash
-brew install cmake ninja
+brew install cmake ninja openjdk
 ```
 
 And if you are unpacking a GOG offline installer (see step 2):
@@ -28,6 +30,7 @@ brew install innoextract                              # only needed for GOG offl
 ```
 
 - **Xcode Command Line Tools**, `cmake`, `ninja` — required to build `native/` (Paragon's C++20 shim for statically linked CPU-only NVIDIA PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically; there is no DAOLib, DirectXTex, or Wine/SpeedTree DLL dependency).
+- `openjdk` — Java; Homebrew leaves it off `PATH`, so add `$(brew --prefix openjdk)/bin`. Skip it if you have another Java.
 - `innoextract` — unpacks the GOG Windows installer without running Windows (not needed for Steam or copied Windows installs).
 
 ### 2. Get the Game Files (GOG, Steam, or Existing Copy)
@@ -126,12 +129,44 @@ Title and comment edits go into a `.paragon.json` file beside each JPEG. Confirm
 
 ---
 
+## Linux Setup
+
+Paragon runs on Vulkan, under X11 or Wayland.
+
+### 1. Install Prerequisites
+
+Rust through [rustup](https://rustup.rs) (`rust-toolchain.toml` pins the toolchain), and on Debian or Ubuntu:
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config curl default-jre-headless libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+```
+
+CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX and FFmpeg are fetched and compiled by the first build, as on macOS.
+
+Playing needs a Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel, NVIDIA's own for NVIDIA) and, under X11, `libxkbcommon-x11-0`. FSR 3.1 is built on Windows only.
+
+### 2. Get the Game Files
+
+See the [README's Linux setup](../README.md#linux), which also shows how to share saves with the original. The folders searched are under [Where the Install Is Looked For](#where-the-install-is-looked-for).
+
+### 3. Build and Run
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
+./target/release/paragon
+```
+
+Full screen is borderless at the desktop's resolution. Paragon's own settings are in `$XDG_DATA_HOME/paragon` (`~/.local/share/paragon`).
+
+---
+
 ## Windows Setup
 
 ### 1. Install Prerequisites
 
 - **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 C++20 compiler builds `native/` (Paragon's statically linked shim for CPU-only NVIDIA PhysX 5.9.1 and Bink-only FFmpeg 7.1.2 — no DAOLib or DirectXTex dependency); its *C++ CMake tools for Windows* component supplies the CMake and Ninja that `crates/paragon-native/build.rs` invokes (`-GNinja`); and its Windows SDK `rc.exe` embeds the application icon into `paragon.exe`.
 - **Rust** through [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first cargo call.
+- **Java**, any current release.
 - **vcpkg**: a standalone clone at `C:\vcpkg` is used where there is one, else the one `VCPKG_ROOT` names; `PARAGON_VCPKG_ROOT` names another. The first build has it compile a Bink-only FFmpeg from the overlay port `native/vcpkg-ports/ffmpeg`; nothing is installed by hand.
 - **Vulkan SDK**, optional: required to compile **AMD FidelityFX Super Resolution 3.1 (FSR 3.1)** temporal AA and upscaling (`native/fsr3.cmake`, auto-detected via `VULKAN_SDK`). Without the Vulkan SDK the build still succeeds cleanly with FSR 3.1 omitted.
 - **sccache**, optional: `tools\build.ps1` uses it when it is on `PATH`.
@@ -185,7 +220,7 @@ The game, the launcher, the tools and the tests take the first of:
 
 1. `PARAGON_GAME`.
 2. `[Launcher] GameDir` in `paragon.ini`, which the launcher's Configure panel writes.
-3. What the machine records. On Windows: GOG, Steam (Ultimate & Standard editions plus all `libraryfolders.vdf` libraries), BioWare / disc, and EA App / Origin registry keys and default install paths. On macOS and Linux: Steam libraries (`libraryfolders.vdf`) and `~/Games/Dragon Age Origins` (where `tools/unpack_dao.sh` unpacks to).
+3. What the machine records. On Windows: GOG, Steam (Ultimate & Standard editions plus all `libraryfolders.vdf` libraries), BioWare / disc, and EA App / Origin registry keys and default install paths. On macOS and Linux: Steam libraries (`libraryfolders.vdf`; on Linux the distribution's, Flatpak's and Snap's Steam) and `~/Games/Dragon Age Origins` (where `tools/unpack_dao.sh` unpacks to). On Linux also `~/Games/Heroic/Dragon Age Origins`, Heroic's default.
 
 A folder is an install when it holds `packages/core`. The lookup is `crates/paragon-assets/src/install/locate.rs`, the one place the folder is named. (The tools and the tests take the first and the third: they do not read `paragon.ini`.)
 
@@ -207,7 +242,7 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 
 For [Windows profiling and interpretation](PERF_WINDOWS.md), build with `.\tools\build.ps1 build --locked --release -p paragon --features 'remote,trace'`. Quote the feature list in PowerShell. Set `PARAGON_REMOTE=<port>`, `PARAGON_FPS=1` and `PARAGON_TRACE_SPANS=1` to sample CPU spans through `paragon/perf`. For GPU timings use `PARAGON_GPU=1`. The pass log separates the non-overlapping sum of instrumented passes from the elapsed span including gaps. Neither measures the entire frame.
 
-Windows uses Vulkan and ignores `WGPU_BACKEND`. macOS still defaults to Metal.
+Windows uses Vulkan and ignores `WGPU_BACKEND`. Linux defaults to Vulkan and macOS to Metal.
 
 #### Bindless rendering
 

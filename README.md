@@ -10,10 +10,10 @@ It supports the original menus, character creation, areas, combat, conversations
 
 ## Features
 
-- **Native 64-bit (Windows & macOS):** Eliminates the 32-bit 4 GB memory crash ceiling and runs natively on Windows and Apple Silicon / Intel macOS without legacy wrappers.
-- **Modern Graphics APIs:** Renders with **Vulkan** on Windows and **Metal** on macOS in place of Direct3D 9.
+- **Native 64-bit (Windows, macOS & Linux):** Eliminates the 32-bit 4 GB memory crash ceiling and runs natively on Windows, Apple Silicon / Intel macOS and Linux.
+- **Modern Graphics APIs:** Renders with **Vulkan** on Windows and Linux and **Metal** on macOS in place of Direct3D 9.
 - **High Resolutions, Ultrawide, & High FPS:** Plays smoothly at 1440p, 4K, and ultrawide resolutions with high frame rates and crisp UI/portrait scaling.
-- **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, temporal upscaling (**MetalFX** on macOS, **AMD FSR 3.1** on Vulkan), real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
+- **Upgraded Graphics (Toggleable In-Game):** Linear HDR rendering and native HDR display output, temporal upscaling (**MetalFX** on macOS, **AMD FSR 3.1** on Windows), real-time cascaded sun and practical point-light shadows, screen-space water reflections, ambient occlusion, sun shafts, 16× anisotropic filtering, HDR bloom, SMAA, sharpening, and extended LOD draw distance — all toggleable under **Options → Paragon**.
 - **[PBR textures](docs/PBR.md)**
 - **Native Controller Support & Console UI:** Built-in Xbox and PlayStation controller support on Windows and macOS with seamless keyboard/mouse hot-switching and full console UI support via Ferelden on the Couch — see **[docs/CONTROLLER.md](docs/CONTROLLER.md)** for setup and controls.
 - **Vanilla Save & Mod Compatibility:** Shares your standard `Documents/BioWare/Dragon Age/` save and `override/` mod folders directly with vanilla *Dragon Age: Origins*.
@@ -23,7 +23,7 @@ See **[docs/DIFFERENCES.md](docs/DIFFERENCES.md)** for a full list of intentiona
 ## Requirements
 
 - **A legally owned copy of *Dragon Age: Origins* (Ultimate Edition recommended)** from **GOG**, **Steam**, or **EA App**.
-- **OS:** 64-bit Windows 10/11 (Vulkan-capable GPU) or macOS 13+ (Apple Silicon or Intel, Metal).
+- **OS:** 64-bit Windows 10/11 (Vulkan-capable GPU), macOS 13+ (Apple Silicon or Intel, Metal), or 64-bit Linux (X11 or Wayland, Vulkan-capable GPU and driver).
 
 ## Setup
 
@@ -51,15 +51,32 @@ Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup h
      ./tools/unpack_dao.sh ~/Downloads/dao-gog
      ```
    - **From an existing Windows install:** copy your *Dragon Age: Origins* install folder directly to `~/Games/Dragon Age Origins`.
-2. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings. No Wine or pre-baking step is required — SpeedTree foliage and wind are generated natively in memory as areas load.
+2. **Play:** launch **`DAOParagon.app`** (or `./target/release/paragon`). Open **`DAOParagonLauncher.app`** (or `./target/release/paragon-launcher`) anytime you want to point to a custom install folder or configure display settings.
    - *First-launch Gatekeeper note (downloaded `.dmg`):* Prebuilt macOS releases are currently ad-hoc signed rather than Apple-notarized. If macOS blocks the first launch, allow it via **System Settings → Privacy & Security → Open Anyway**, or run:
      ```bash
      xattr -dr com.apple.quarantine /Applications/DAOParagon.app /Applications/DAOParagonLauncher.app
      ```
 
+### Linux
+
+There is no prebuilt Linux release yet: [build it from source](#building) first.
+
+1. **Get the game files** (choose one):
+   - **From Steam:** install the game as usual (for the Windows version, turn on Proton under the game's **Properties → Compatibility**). Paragon finds it in every Steam library, including Flatpak and Snap Steam and a Steam Deck's SD card.
+   - **From GOG with [Heroic](https://heroicgameslauncher.com):** found in Heroic's default folder, `~/Games/Heroic/Dragon Age Origins`.
+   - **From GOG's offline installer:** install `innoextract` from your package manager and run `./tools/unpack_dao.sh ~/Downloads/dao-gog`, which unpacks into `~/Games/Dragon Age Origins`.
+   - **Anywhere else** (Lutris, Bottles, the EA App, a copied Windows install): choose the folder that holds `packages/` in `paragon-launcher`, or set `PARAGON_GAME` to it.
+2. **Play:** run `./target/release/paragon`. Run `./target/release/paragon-launcher` to choose the game folder or change display settings.
+3. *(Optional)* **Share saves and mods with the original.** Paragon keeps them in `~/Documents/BioWare/Dragon Age`, but the original, run through Wine or Proton, keeps them inside its own prefix. To use the same folder, link to it before Paragon's first run. For Steam:
+   ```bash
+   mkdir -p ~/Documents
+   ln -s ~/.local/share/Steam/steamapps/compatdata/47810/pfx/drive_c/users/steamuser/Documents/BioWare ~/Documents/BioWare
+   ```
+   `47810` is the Ultimate Edition (`17450` is the Standard Edition). For another launcher, link to `Documents/BioWare` in the game's Wine prefix.
+
 ## Building
 
-Building from source requires **Rust**, **CMake**, **Ninja**, and a **C++20 compiler** (**Visual Studio 2022** + **vcpkg** on Windows, or **Xcode Command Line Tools** + **Homebrew** on macOS) to build Paragon's small `native/` shim (CPU-only **NVIDIA PhysX 5.9.1** and Bink-only **FFmpeg 7.1.2**). All game file formats are implemented in pure Rust with no DAOLib or DirectXTex dependency.
+**[dev/BUILD.md](dev/BUILD.md)** lists what each platform needs installed first: Rust, a C++20 compiler and a few tools, which build Paragon's small `native/` shim (CPU-only **NVIDIA PhysX 5.9.1** and Bink-only **FFmpeg 7.1.2**). All game file formats are implemented in pure Rust with no DAOLib or DirectXTex dependency.
 
 **Windows (PowerShell):**
 
@@ -74,7 +91,13 @@ CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
 ./tools/package_macos.sh   # builds DAOParagon.app, DAOParagonLauncher.app, and a .dmg
 ```
 
-See **[dev/BUILD.md](dev/BUILD.md)** for full step-by-step toolchain setup, environment variables (`PARAGON_GAME`, `PARAGON_SAVES`, etc.), and test commands.
+**Linux:**
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
+```
+
+**[dev/BUILD.md](dev/BUILD.md)** also covers environment variables (`PARAGON_GAME`, `PARAGON_SAVES`, etc.) and test commands.
 
 ## Legal Disclaimer
 

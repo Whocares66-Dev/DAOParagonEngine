@@ -186,8 +186,17 @@ fn recorded_installs() -> Vec<PathBuf> {
     {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         if !home.as_os_str().is_empty() {
-            let steam_roots = [home.join(".local/share/Steam"), home.join(".steam/steam")];
+            // The distribution's package, then Flatpak's and Snap's.
+            let steam_roots = [
+                ".local/share/Steam",
+                ".steam/steam",
+                ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+                "snap/steam/common/.local/share/Steam",
+            ]
+            .map(|root| home.join(root));
             candidates.extend(steam_install_candidates(&steam_roots));
+            // Heroic Games Launcher's default folder for a GOG game, under the name GOG gives this one.
+            candidates.push(home.join("Games/Heroic/Dragon Age Origins"));
         }
     }
     candidates.push(expected_install());
