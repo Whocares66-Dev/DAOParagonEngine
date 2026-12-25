@@ -23,7 +23,8 @@ use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
 use crate::render::pre_render::{
-    AttachmentLoad, CachedBindGroup, GpuPassTimer, draw_fullscreen_timed, fullscreen_pipeline,
+    AttachmentLoad, CachedBindGroup, GpuPassTimer, draw_fullscreen_scissored_timed, draw_fullscreen_timed,
+    fullscreen_pipeline,
 };
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
@@ -682,8 +683,16 @@ fn prepare_gtao_resources(
     scratch.uniform.write_buffer(&device, &queue);
 }
 
-type GtaoView<'w, 's> =
-    ViewQuery<'w, 's, (&'static ViewTarget, &'static ViewDepthStencilTexture), With<GameFrameEffects>>;
+type GtaoView<'w, 's> = ViewQuery<
+    'w,
+    's,
+    (
+        &'static ViewTarget,
+        &'static ViewDepthStencilTexture,
+        Option<&'static bevy::camera::MainPassResolutionOverride>,
+    ),
+    With<GameFrameEffects>,
+>;
 
 #[derive(Default)]
 pub(crate) struct GtaoBindGroups {
@@ -730,7 +739,7 @@ pub(crate) fn gtao_pass(
         bind_groups.clear();
         return;
     }
-    let (target, depth) = view.into_inner();
+    let (target, depth, resolution_override) = view.into_inner();
     let depth_tex = depth.texture();
     if !depth_tex.usage().contains(TextureUsages::TEXTURE_BINDING) {
         return;
@@ -889,6 +898,29 @@ pub(crate) fn gtao_pass(
     let timer_ref = timer.as_deref();
     let encoder = ctx.command_encoder();
 
+    // When temporal super-resolution renders the main 3D pass into a sub-rectangle of `ViewTarget`
+    // (`MainPassResolutionOverride`), scissor GTAO passes to the active content region (with a small
+    // border margin on scratch passes for bilateral blur / 2x2 upsample edge taps) so unused 4K
+    // pixels outside the upscaler's input rect are not shaded.
+    let target_size = target.main_texture().size();
+    let scratch_size = scratch.targets.size.unwrap_or(target_size);
+    let active_content = resolution_override.and_then(|r| {
+        let w = r.0.x.clamp(1, target_size.width);
+        let h = r.0.y.clamp(1, target_size.height);
+        (w < target_size.width || h < target_size.height).then_some([0, 0, w, h])
+    });
+    let scratch_scissor = |margin: u32| -> Option<[u32; 4]> {
+        let [_, _, rw, rh] = active_content?;
+        let sw = ((u64::from(rw) * u64::from(scratch_size.width)).div_ceil(u64::from(target_size.width.max(1))) as u32)
+            .saturating_add(margin)
+            .min(scratch_size.width);
+        let sh = ((u64::from(rh) * u64::from(scratch_size.height)).div_ceil(u64::from(target_size.height.max(1)))
+            as u32)
+            .saturating_add(margin)
+            .min(scratch_size.height);
+        Some([0, 0, sw.max(1), sh.max(1)])
+    };
+
     // Pass 0a: MRT depth resolve (`linear_depth` mip 0) + pre-clamped half-res `bounce_color`.
     {
         let slot = timer_ref.and_then(|t| t.allocate("gtao_prefilter"));
@@ -900,7 +932,12 @@ pub(crate) fn gtao_pass(
                     depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
-                        load: LoadOp::Clear(default()),
+                        load: LoadOp::Clear(wgpu::Color {
+                            r: 10000.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        }),
                         store: StoreOp::Store,
                     },
                 }),
@@ -917,6 +954,9 @@ pub(crate) fn gtao_pass(
             timestamp_writes: slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
             ..default()
         });
+        if let Some([x, y, w, h]) = scratch_scissor(8) {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_pipeline(prefilter_pipe);
         pass.set_bind_group(0, prefilter_bg, &[]);
         pass.draw(0..3, 0..1);
@@ -939,7 +979,7 @@ pub(crate) fn gtao_pass(
 
     // Pass 1: XeGTAO horizon march + contact shadows + half-res bounce (zero MSAA depth loads).
     let slot = timer_ref.and_then(|t| t.allocate("gtao_trace"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_trace",
         &ao_a.view,
@@ -947,12 +987,13 @@ pub(crate) fn gtao_pass(
         trace_pipe,
         trace_bg,
         &[],
+        scratch_scissor(6),
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 2: Horizontal bilateral blur at scratch resolution -> `ao_b`.
     let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_h"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_blur_h",
         &ao_b.view,
@@ -960,12 +1001,13 @@ pub(crate) fn gtao_pass(
         blur_h_pipe,
         blur_h_bg,
         &[],
+        scratch_scissor(6),
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 3: Vertical bilateral blur at scratch resolution -> `ao_a` (reused).
     let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_v"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_blur_v",
         &ao_a.view,
@@ -973,12 +1015,13 @@ pub(crate) fn gtao_pass(
         blur_v_pipe,
         blur_v_bg,
         &[],
+        scratch_scissor(2),
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 
     // Pass 4: Full-res 2x2 joint bilateral upsample + fog-preserving HDR composite.
     let slot = timer_ref.and_then(|t| t.allocate("gtao_composite"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_composite",
         post.destination,
@@ -986,6 +1029,7 @@ pub(crate) fn gtao_pass(
         composite_pipe,
         composite_bg,
         &[],
+        active_content,
         slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
     );
 }

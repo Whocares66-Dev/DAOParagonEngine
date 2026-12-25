@@ -83,6 +83,32 @@ pub(super) fn draw_fullscreen_timed(
     offsets: &[u32],
     timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
 ) {
+    draw_fullscreen_scissored_timed(
+        encoder,
+        label,
+        destination,
+        load,
+        pipeline,
+        group,
+        offsets,
+        None,
+        timestamp_writes,
+    );
+}
+
+/// Record a fullscreen triangle with an optional scissor rectangle and GPU pass timestamps.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_fullscreen_scissored_timed(
+    encoder: &mut CommandEncoder,
+    label: &str,
+    destination: &TextureView,
+    load: AttachmentLoad,
+    pipeline: &RenderPipeline,
+    group: &BindGroup,
+    offsets: &[u32],
+    scissor: Option<[u32; 4]>,
+    timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
+) {
     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -100,6 +126,9 @@ pub(super) fn draw_fullscreen_timed(
         timestamp_writes,
         ..default()
     });
+    if let Some([x, y, w, h]) = scissor {
+        pass.set_scissor_rect(x, y, w, h);
+    }
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, group, offsets);
     pass.draw(0..3, 0..1);

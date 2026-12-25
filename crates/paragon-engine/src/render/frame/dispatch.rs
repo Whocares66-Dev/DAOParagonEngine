@@ -18,7 +18,7 @@ use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct GroupKey {
     family: Family,
     inputs: [TextureViewId; 2],
@@ -95,12 +95,62 @@ fn run_planned_steps(
     graded
 }
 
+/// Returns `true` when `steps[at]` is `Copy(BackBuffer -> T)` immediately followed by a non-blended
+/// `Draw` into `BackBuffer` that reads `T`, and no subsequent step reads `T` before it is overwritten.
+/// In that common case (e.g. DAO color grading after `EnhancedBloom`), `ViewTarget::post_process_write()`
+/// reads `post.source` directly and eliminates the full-resolution `BackBuffer -> T` copy.
+fn can_elide_backbuffer_copy(steps: &[PlannedStep], at: usize) -> bool {
+    let Some(PlannedStep::Copy {
+        source: Surface::BackBuffer,
+        destination: Surface::Target(name),
+    }) = steps.get(at)
+    else {
+        return false;
+    };
+    let Some(PlannedStep::Draw(draw)) = steps.get(at + 1) else {
+        return false;
+    };
+    let semantic = &SEMANTICS[draw.semantic];
+    if !matches!(draw.into, Surface::BackBuffer) || semantic.blend != Blend::None {
+        return false;
+    }
+    let reads_name = |inputs: &[Texture; 2]| {
+        inputs
+            .iter()
+            .any(|input| matches!(input, Texture::Target(t) if t == name))
+    };
+    if !reads_name(&draw.inputs) {
+        return false;
+    }
+    for later in &steps[at + 2..] {
+        match later {
+            PlannedStep::Copy { source, destination } => {
+                if matches!(source, Surface::Target(t) if t == name) {
+                    return false;
+                }
+                if matches!(destination, Surface::Target(t) if t == name) {
+                    return true;
+                }
+            }
+            PlannedStep::Draw(later_draw) => {
+                if reads_name(&later_draw.inputs) {
+                    return false;
+                }
+                if matches!(&later_draw.into, Surface::Target(t) if t == name) {
+                    return SEMANTICS[later_draw.semantic].blend == Blend::None;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// One group per planned step bounds the cache as effects change. Texture and buffer identities invalidate it
 /// after resize, image replacement, or uniform-buffer growth; dynamic offsets are supplied at draw time.
 #[derive(Default)]
 pub(super) struct DispatchCache {
     depth: Option<(TextureId, Option<TextureView>)>,
-    groups: Vec<Option<(GroupKey, BindGroup)>>,
+    groups: Vec<CachedBindGroup<GroupKey>>,
     compute_groups: Vec<Option<(GroupKey, BindGroup)>>,
     shoulder: CachedBindGroup<TextureViewId>,
     written: WrittenTargets,
@@ -245,7 +295,7 @@ fn draw_effects(
     } else {
         None
     };
-    groups.resize_with(plan.steps.len(), || None);
+    groups.resize_with(plan.steps.len(), CachedBindGroup::default);
     compute_groups.resize_with(plan.steps.len(), || None);
     let buffer = pipelines.values.buffer().expect("uniform binding has a buffer").id();
     let image = |handle: Option<&Handle<Image>>| handle.and_then(|h| images.get(h)).map(|g| &g.texture_view);
@@ -258,13 +308,19 @@ fn draw_effects(
             Texture::Curve => image(Some(&plan.curve.image)),
         }
     };
+    let mut elided_copy: Option<(usize, Arc<str>)> = None;
     run_planned_steps(&plan.steps, written, |at, step, graded| match step {
         PlannedStep::Copy { source, destination } => {
-            groups[at] = None;
+            groups[at].clear();
             compute_groups[at] = None;
+            elided_copy = None;
             let (Surface::BackBuffer, Surface::Target(name)) = (source, destination) else {
                 return false;
             };
+            if can_elide_backbuffer_copy(&plan.steps, at) {
+                elided_copy = Some((at + 1, name.clone()));
+                return true;
+            }
             let Some(into) = targets.0.get(name) else {
                 return false;
             };
@@ -279,9 +335,9 @@ fn draw_effects(
         }
         PlannedStep::Draw(draw) => {
             let semantic = &SEMANTICS[draw.semantic];
-            let (Some(first), Some(second)) = (view_of(&draw.inputs[0]), view_of(&draw.inputs[1])) else {
-                return false;
-            };
+            let elided_target = elided_copy
+                .take()
+                .and_then(|(expected_at, name)| (expected_at == at).then_some(name));
             if semantic.family == Family::Dof && depth.is_none() {
                 return false;
             }
@@ -296,6 +352,86 @@ fn draw_effects(
                 apply_shoulder_cached(effects, frame, shoulder, ctx);
                 *graded = true;
             }
+            if let Some(elided_name) = elided_target {
+                let multisampled_depth = semantic.family == Family::Dof && depth_msaa;
+                let pipeline_key = (draw.semantic, format, multisampled_depth);
+                let Some(pipeline) = pipelines
+                    .ids
+                    .get(&pipeline_key)
+                    .and_then(|id| cache.get_render_pipeline(*id))
+                else {
+                    return false;
+                };
+                // Validate non-elided inputs before flipping `frame.post_process_write()`.
+                let resolve_other = |texture: &Texture| -> Option<Option<&TextureView>> {
+                    if matches!(texture, Texture::Target(t) if *t == elided_name) {
+                        Some(None)
+                    } else {
+                        view_of(texture).map(Some)
+                    }
+                };
+                let (Some(opt_first), Some(opt_second)) =
+                    (resolve_other(&draw.inputs[0]), resolve_other(&draw.inputs[1]))
+                else {
+                    return false;
+                };
+                let post = frame.post_process_write();
+                let first = opt_first.unwrap_or(post.source);
+                let second = opt_second.unwrap_or(post.source);
+                let key = GroupKey {
+                    family: semantic.family,
+                    inputs: [first.id(), second.id()],
+                    depth: if semantic.family == Family::Dof {
+                        depth.map(TextureView::id)
+                    } else {
+                        None
+                    },
+                    buffer,
+                    output: None,
+                };
+                compute_groups[at] = None;
+                let group = groups[at].get_or_create(key, || {
+                    let layout =
+                        cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));
+                    match semantic.family {
+                        Family::Frame => ctx.render_device().create_bind_group(
+                            "dao_frame_group",
+                            &layout,
+                            &BindGroupEntries::sequential((
+                                first,
+                                second,
+                                &pipelines.point,
+                                &pipelines.linear,
+                                binding.clone(),
+                            )),
+                        ),
+                        Family::Dof => ctx.render_device().create_bind_group(
+                            "dao_dof_group",
+                            &layout,
+                            &BindGroupEntries::sequential((
+                                first,
+                                second,
+                                depth.expect("dof depth was checked"),
+                                &pipelines.point,
+                                binding.clone(),
+                            )),
+                        ),
+                    }
+                });
+                draw_fullscreen(
+                    ctx.command_encoder(),
+                    "dao_frame_pass",
+                    post.destination,
+                    AttachmentLoad::Clear,
+                    pipeline,
+                    group,
+                    &[pipelines.offsets[at]],
+                );
+                return true;
+            }
+            let (Some(first), Some(second)) = (view_of(&draw.inputs[0]), view_of(&draw.inputs[1])) else {
+                return false;
+            };
             let (into, output) = match &draw.into {
                 Surface::BackBuffer => (frame.main_texture_view(), None),
                 Surface::Target(name) => match targets.0.get(name) {
@@ -331,7 +467,7 @@ fn draw_effects(
                     output: Some(output.view.id()),
                     ..key
                 };
-                groups[at] = None;
+                groups[at].clear();
                 let cached = &mut compute_groups[at];
                 if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
                     let layout = cache.get_bind_group_layout(compute.layouts.get(semantic.family, multisampled_depth));
@@ -383,10 +519,9 @@ fn draw_effects(
                 return false;
             };
             compute_groups[at] = None;
-            let cached = &mut groups[at];
-            if cached.as_ref().is_none_or(|(previous, _)| *previous != key) {
+            let group = groups[at].get_or_create(key, || {
                 let layout = cache.get_bind_group_layout(pipelines.layouts.get(semantic.family, multisampled_depth));
-                let group = match semantic.family {
+                match semantic.family {
                     Family::Frame => ctx.render_device().create_bind_group(
                         "dao_frame_group",
                         &layout,
@@ -409,15 +544,18 @@ fn draw_effects(
                             binding.clone(),
                         )),
                     ),
-                };
-                *cached = Some((key, group));
-            }
-            let group = &cached.as_ref().expect("group was prepared").1;
+                }
+            });
+            let load = if semantic.blend == Blend::None {
+                AttachmentLoad::Clear
+            } else {
+                AttachmentLoad::Load
+            };
             draw_fullscreen(
                 ctx.command_encoder(),
                 "dao_frame_pass",
                 into,
-                AttachmentLoad::Load,
+                load,
                 pipeline,
                 group,
                 &[pipelines.offsets[at]],
@@ -576,6 +714,34 @@ mod tests {
                 assert!(dispatched.1 == 0 || (dispatched.1 - 1) * group.1 < size.1);
             }
         }
+    }
+
+    #[test]
+    fn elides_backbuffer_copy_only_when_immediately_consumed_by_unblended_backbuffer_draw() {
+        let steps = bloom_and_grade_steps();
+        // Step 0 feeds `bloom_mask` (offscreen target), NOT an unblended BackBuffer draw.
+        assert!(!super::can_elide_backbuffer_copy(&steps, 0));
+        // Step 5 copies BackBuffer -> BackBufferCopy solely for step 6 (`grade` -> BackBuffer).
+        assert!(super::can_elide_backbuffer_copy(&steps, 5));
+
+        // If a later step also reads BackBufferCopy, the copy must NOT be elided.
+        let mut reused = vec![
+            copy_bb("BackBufferCopy"),
+            draw_step(
+                "grade",
+                Surface::BackBuffer,
+                [Texture::Target("BackBufferCopy".into()), Texture::Curve],
+            ),
+            draw_step(
+                "bloom_mask",
+                Surface::Target("LightMask".into()),
+                [Texture::Target("BackBufferCopy".into()), Texture::None],
+            ),
+        ];
+        assert!(!super::can_elide_backbuffer_copy(&reused, 0));
+        // Once step 2 is removed, step 0 is elidable again.
+        reused.pop();
+        assert!(super::can_elide_backbuffer_copy(&reused, 0));
     }
 
     #[test]
