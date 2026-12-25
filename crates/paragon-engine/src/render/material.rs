@@ -89,21 +89,31 @@ macro_rules! delegate_draw_bindings {
     };
 }
 
+/// Shader def enabling authored PBR metallic-roughness shading in `dao_static`, `dao_character`, and `dao_terrain`.
+pub(crate) const DAO_PBR: &str = "DAO_PBR";
+/// Shader def enabling authored height-map parallax occlusion mapping in `dao_static` and `dao_terrain`.
+pub(crate) const DAO_HEIGHT: &str = "DAO_HEIGHT";
+
 /// Pipeline specialization key for materials that participate in post-emitter fade groups
-/// (`FadeoutGeometry`, `FadeoutGeometry2`, `Occluder`): render state plus whether blended post-emitter
-/// passes (`order > 0`) draw into the authored γ=2.2 target (`VFX_AUTHORED`) to match vanilla DX9 alpha
-/// blending without splitting the `TransparentGeometry` authored run.
+/// (`FadeoutGeometry`, `FadeoutGeometry2`, `Occluder`) and optional authored PBR / height-map shader paths:
+/// render state, whether blended post-emitter passes (`order > 0`) draw into the authored γ=2.2 target
+/// (`VFX_AUTHORED`), and whether the material enables compile-time `DAO_PBR` / `DAO_HEIGHT` specialization so
+/// vanilla materials compile zero PBR/height instructions and registers (#644).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FadeDrawKey {
     pub draw: crate::render::state::Draw,
     pub authored: bool,
+    pub pbr: bool,
+    pub authored_height: bool,
 }
 
 impl FadeDrawKey {
-    pub(crate) fn new(draw: crate::render::state::Draw, order: f32) -> Self {
+    pub(crate) fn new(draw: crate::render::state::Draw, order: f32, pbr: bool, authored_height: bool) -> Self {
         Self {
             draw,
             authored: draw.blend.is_some() && order > 0.0,
+            pbr,
+            authored_height,
         }
     }
 }
@@ -120,6 +130,36 @@ pub(super) fn apply_authored_fade_blend(
         fragment.shader_defs.push(effects::VFX_AUTHORED.into());
         for target in fragment.targets.iter_mut().flatten() {
             target.format = effects::AUTHORED_FORMAT;
+        }
+    }
+}
+
+/// Enables compile-time `DAO_PBR` and/or `DAO_HEIGHT` shader defs on main-pass color pipelines so materials
+/// without authored PBR or height maps pay zero ALU, derivative, and register overhead (#644).
+pub(super) fn apply_pbr_and_height(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    pbr: bool,
+    authored_height: bool,
+) {
+    if !pbr && !authored_height {
+        return;
+    }
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    if is_prepass {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.iter().any(Option::is_some)
+    {
+        if pbr {
+            fragment.shader_defs.push(DAO_PBR.into());
+        }
+        if authored_height {
+            fragment.shader_defs.push(DAO_HEIGHT.into());
         }
     }
 }
@@ -170,6 +210,11 @@ macro_rules! state_pipeline {
             crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
             crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data.draw);
             crate::render::material::apply_authored_fade_blend(descriptor, key.bind_group_data);
+            crate::render::material::apply_pbr_and_height(
+                descriptor,
+                key.bind_group_data.pbr,
+                key.bind_group_data.authored_height,
+            );
             Ok(())
         }
     };

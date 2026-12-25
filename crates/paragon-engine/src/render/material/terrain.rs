@@ -97,21 +97,46 @@ pub struct DaoTerrainBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
-    params: m.params.clone(),
-    palette: m.palette.clone(),
-    lightmap: m.lightmap.clone(),
-    mask_v: m.mask_v.clone(),
-    mask_a: m.mask_a.clone(),
-    mask_a2: m.mask_a2.clone(),
-    normal_palette: m.normal_palette.clone(),
-    reflection: m.reflection.clone(),
-    scene_lights: SCENE_LIGHTS,
-    dynamic_lights: DYNAMIC_LIGHTS,
-    orm: m.orm.clone(),
-    height: m.height.clone(),
-    scene_fog: SCENE_FOG,
-});
+/// Pipeline specialization key for [`DaoTerrain`]: render state plus compile-time `DAO_PBR` / `DAO_HEIGHT`
+/// specialization flags so vanilla terrain pays zero PBR or parallax occlusion overhead (#644).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TerrainDrawKey {
+    pub draw: Draw,
+    pub pbr: bool,
+    pub authored_height: bool,
+}
+
+impl TerrainDrawKey {
+    fn from_material(m: &DaoTerrain) -> Self {
+        Self {
+            draw: m.state,
+            pbr: m.params.model.z > 0.5 || m.params.model.w > 0.5,
+            authored_height: m.params.model.y > 0.5,
+        }
+    }
+}
+
+delegate_draw_bindings!(
+    DaoTerrain,
+    DaoTerrainBindings,
+    TerrainDrawKey,
+    |m| TerrainDrawKey::from_material(m),
+    |m| DaoTerrainBindings {
+        params: m.params.clone(),
+        palette: m.palette.clone(),
+        lightmap: m.lightmap.clone(),
+        mask_v: m.mask_v.clone(),
+        mask_a: m.mask_a.clone(),
+        mask_a2: m.mask_a2.clone(),
+        normal_palette: m.normal_palette.clone(),
+        reflection: m.reflection.clone(),
+        scene_lights: SCENE_LIGHTS,
+        dynamic_lights: DYNAMIC_LIGHTS,
+        orm: m.orm.clone(),
+        height: m.height.clone(),
+        scene_fog: SCENE_FOG,
+    }
+);
 
 draw_state!(DaoTerrain);
 
@@ -145,10 +170,11 @@ impl Material for DaoTerrain {
 fn specialize_terrain_pipeline(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     mesh_key: bevy::pbr::MeshPipelineKey,
-    draw: &Draw,
+    key: &TerrainDrawKey,
 ) {
-    crate::render::state::apply(descriptor, draw);
+    crate::render::state::apply(descriptor, &key.draw);
     crate::render::material::apply_opaque_no_discard(descriptor, mesh_key);
+    crate::render::material::apply_pbr_and_height(descriptor, key.pbr, key.authored_height);
     if super::is_shadow_pass(descriptor, mesh_key) {
         descriptor.primitive.cull_mode = None;
     }
@@ -272,20 +298,51 @@ mod tests {
             zero_initialize_workgroup_memory: true,
         };
 
+        let draw_key = TerrainDrawKey {
+            draw,
+            pbr: false,
+            authored_height: false,
+        };
         let depth = Key::DEPTH_PREPASS;
         let mut main_pass = base_descriptor(false, true);
-        specialize_terrain_pipeline(&mut main_pass, depth | Key::VIEW_PROJECTION_PERSPECTIVE, &draw);
+        specialize_terrain_pipeline(&mut main_pass, depth | Key::VIEW_PROJECTION_PERSPECTIVE, &draw_key);
         assert_eq!(main_pass.primitive.cull_mode, Some(Face::Back));
+        let main_defs = &main_pass.fragment.as_ref().unwrap().shader_defs;
+        assert!(!main_defs.iter().any(
+            |d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_PBR || n == super::super::DAO_HEIGHT)
+        ));
+
+        let mut pbr_height_pass = base_descriptor(false, true);
+        specialize_terrain_pipeline(
+            &mut pbr_height_pass,
+            depth | Key::VIEW_PROJECTION_PERSPECTIVE,
+            &TerrainDrawKey {
+                draw,
+                pbr: true,
+                authored_height: true,
+            },
+        );
+        let pbr_defs = &pbr_height_pass.fragment.as_ref().unwrap().shader_defs;
+        assert!(
+            pbr_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_PBR))
+        );
+        assert!(
+            pbr_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_HEIGHT))
+        );
 
         for key in [depth, depth | Key::NORMAL_PREPASS, depth | Key::MOTION_VECTOR_PREPASS] {
             let mut camera = base_descriptor(true, key != depth);
-            specialize_terrain_pipeline(&mut camera, key, &draw);
+            specialize_terrain_pipeline(&mut camera, key, &draw_key);
             assert_eq!(camera.primitive.cull_mode, main_pass.primitive.cull_mode, "{key:?}");
         }
 
         for projection in [Key::VIEW_PROJECTION_PERSPECTIVE, Key::VIEW_PROJECTION_ORTHOGRAPHIC] {
             let mut shadow_pass = base_descriptor(true, false);
-            specialize_terrain_pipeline(&mut shadow_pass, depth | projection, &draw);
+            specialize_terrain_pipeline(&mut shadow_pass, depth | projection, &draw_key);
             assert_eq!(shadow_pass.primitive.cull_mode, None, "{projection:?}");
         }
     }

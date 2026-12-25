@@ -314,6 +314,7 @@ fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
 
 // On alpha-tested materials keep the original decal for coverage in both passes.
 // The replacement color occupies the otherwise unused relief binding.
+@if(DAO_PBR)
 fn sample_replacement(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -324,6 +325,7 @@ fn sample_replacement(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     }
 }
 
+@if(DAO_PBR)
 fn sample_pbr_mask(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -335,6 +337,7 @@ fn sample_pbr_mask(slot: u32, uv: vec2<f32>) -> vec3<f32> {
 }
 
 // Props have no baked lightmap. The binding carries their original highlight atlas.
+@if(DAO_PBR)
 fn sample_prop_highlight(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -365,11 +368,13 @@ fn sample_reflection_bias(slot: u32, dir: vec3<f32>, bias: f32) -> vec4<f32> {
     }
 }
 
+@if(DAO_PBR)
 fn reflection_levels(slot: u32) -> u32 {
     @if(BINDLESS) { return textureNumLevels(bindless_textures_cube[material_indices[slot].reflection_texture]); }
     @else { return textureNumLevels(reflection_texture); }
 }
 
+@if(DAO_PBR)
 fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3<f32>, ambient: vec3<f32>, strength: f32) -> vec3<f32> {
     let mip = pbr_reflection_mip(surface.roughness, reflection_levels(slot));
     let env = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(reflect(-v, n)), mip).rgb) * strength;
@@ -378,6 +383,7 @@ fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3
 
 // The irradiance of a lamp at the share `fall` of its reach. The game multiplies the falloff into the light's root, so the
 // light itself falls with its power of 2.2. The authored props were made under a light that falls with the root.
+@if(DAO_PBR)
 fn lamp_incident(color: vec3<f32>, linear: bool, fall: f32, prop: bool) -> vec3<f32> {
     if (prop || linear) {
         return pbr_incident(color, linear) * fall;
@@ -387,11 +393,13 @@ fn lamp_incident(color: vec3<f32>, linear: bool, fall: f32, prop: bool) -> vec3<
 
 // The part of a light a highlight keeps under a shadow, which the game too multiplies into the light's root: a baked
 // shadow of a tenth lets under a hundredth of the light through. Props as in `lamp_incident`.
+@if(DAO_PBR)
 fn highlight_visibility(shadow: f32, prop: bool) -> f32 {
     return select(srgb_to_linear_extended(vec3<f32>(shadow)).x, shadow, prop);
 }
 
 // `pbr_reflection_share` of the room probe, whose reflections are `strength` strong.
+@if(DAO_PBR)
 fn reflection_share(slot: u32, roughness: f32, n: vec3<f32>, light: vec3<f32>, strength: f32) -> f32 {
     let last = f32(reflection_levels(slot) - 1u);
     let room = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(n), last).rgb) * strength;
@@ -418,6 +426,7 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     }
 }
 
+@if(DAO_HEIGHT)
 fn relief_size(slot: u32) -> vec2<f32> {
     @if(BINDLESS) {
         return vec2<f32>(textureDimensions(bindless_textures_2d[material_indices[slot].relief_texture]));
@@ -502,11 +511,13 @@ fn finish(
 // The ways the texture's u and v grow over the surface, by the width of the picture in metres, which is what a height
 // map's depth is a share of. Unit vectors where the picture lies evenly. Where a kit stretches it one way, the shorter
 // of the two widths counts: the depth of the longer would tear the picture.
+@if(DAO_HEIGHT)
 struct ReliefFrame {
     u: vec3<f32>,
     v: vec3<f32>,
 };
 
+@if(DAO_HEIGHT)
 fn relief_frame(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, size: vec2<f32>) -> ReliefFrame {
     let p_x = dpdx(p);
     let p_y = dpdy(p);
@@ -648,6 +659,7 @@ fn relief_self_shadow(slot: u32, relief_aspect: f32, hit: ReliefHit, light_ts: v
 }
 
 // The lowest and highest height of an authored height map (authored_height in render/material/static_mesh.rs).
+@if(DAO_HEIGHT)
 fn height_range(authored: f32) -> vec2<f32> {
     let packed = -authored - 1.0;
     let high = floor(packed / 256.0);
@@ -657,6 +669,7 @@ fn height_range(authored: f32) -> vec2<f32> {
 // Parallax occlusion mapping by an authored height map, whose mid grey is the model's surface: the eye's ray followed
 // from the highest the map goes to where it meets it. `eye` is the way to the eye along ReliefFrame's u and v and the
 // normal, `lod` the mipmap a pixel sees, `range` the lowest and highest of the map.
+@if(DAO_HEIGHT)
 fn height_walk(slot: u32, range: vec2<f32>, uv: vec2<f32>, eye: vec3<f32>, depth: f32, lod: f32) -> ReliefHit {
     // Flat far away, and where the surface is seen edge on.
     let fade = (1.0 - smoothstep(5.0, 16.0, depth)) * smoothstep(0.02, 0.35, eye.z);
@@ -702,6 +715,7 @@ fn height_walk(slot: u32, range: vec2<f32>, uv: vec2<f32>, eye: vec3<f32>, depth
 
 // How much of the light reaches the place `height_walk` found, past the heights around it, as dao_terrain.wesl's
 // ground_shadow has it. `light` is the way to the light in the frame of the walk's eye.
+@if(DAO_HEIGHT)
 fn height_shadow(slot: u32, top: f32, hit: ReliefHit, light: vec3<f32>, lod: f32) -> f32 {
     let rise = top - hit.height;
     if (hit.fade <= 0.001 || rise <= 0.0 || light.z <= 0.05) {
@@ -860,36 +874,57 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Static1_Relief, or an authored height map: the uv every texture but the lightmap is read at.
     var uv = in.uv;
     var relief_hit = ReliefHit(in.uv, 1.0, 0.0);
+    @if(DAO_HEIGHT)
     let authored_height = material.variant.y < 0.0;
-    // These take derivatives, which must be read outside the branch.
+    @if(DAO_HEIGHT)
     let height_size = relief_size(slot);
+    @if(DAO_HEIGHT)
     let frame = relief_frame(p, geometric, in.uv, height_size);
+    @if(DAO_HEIGHT)
     let texels_x = dpdx(in.uv) * height_size;
+    @if(DAO_HEIGHT)
     let texels_y = dpdy(in.uv) * height_size;
     // The mean of the footprint's two sides. Its longer side would flatten the heights at grazing angles.
+    @if(DAO_HEIGHT)
     let height_lod = max(0.5 * log2(max(length(texels_x) * length(texels_y), 1e-12)), 0.0);
-    if (variant == 7u || authored_height) {
-        let view_z = dot(
-            vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
-            vec4<f32>(p, 1.0),
-        );
-        if (authored_height) {
-            let eye = vec3<f32>(dot(frame.u, v), dot(frame.v, v), dot(geometric, v));
-            relief_hit = height_walk(slot, height_range(material.variant.y), in.uv, eye, abs(view_z), height_lod);
-        } else {
+    @if(DAO_HEIGHT) {
+        if (variant == 7u || authored_height) {
+            let view_z = dot(
+                vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+                vec4<f32>(p, 1.0),
+            );
+            if (authored_height) {
+                let eye = vec3<f32>(dot(frame.u, v), dot(frame.v, v), dot(geometric, v));
+                relief_hit = height_walk(slot, height_range(material.variant.y), in.uv, eye, abs(view_z), height_lod);
+            } else {
+                let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
+                relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+            }
+            uv = relief_hit.uv;
+        }
+    }
+    @else {
+        if (variant == 7u) {
+            let view_z = dot(
+                vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+                vec4<f32>(p, 1.0),
+            );
             let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
             relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+            uv = relief_hit.uv;
         }
-        uv = relief_hit.uv;
     }
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
     let decal_raw = sample_decal_bias(slot, uv, -0.5);
+    @if(DAO_PBR)
     let use_pbr = material.variant.w > 0.5;
     var base = decal_raw.rgb;
-    if (use_pbr && material.variant.w < 1.5 && (alpha_blended || variant == 2u || variant == 6u)) {
-        base = sample_replacement(slot, uv);
+    @if(DAO_PBR) {
+        if (use_pbr && material.variant.w < 1.5 && (alpha_blended || variant == 2u || variant == 6u)) {
+            base = sample_replacement(slot, uv);
+        }
     }
     let decal = vec4<f32>(srgb_to_linear_extended(base), decal_raw.a);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
@@ -1010,26 +1045,36 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
-    let nm = pbr_normal_texel(sample_normal(slot, uv), material.misc.w);
+    var nm = sample_normal(slot, uv);
+    @if(DAO_PBR) {
+        nm = pbr_normal_texel(nm, material.misc.w);
+    }
     let normal = unpack_dx9_normal(nm);
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
     let mask_raw = sample_specular(slot, uv);
+    @if(DAO_PBR)
     let surface = metallic_roughness(decal.rgb, mask_raw.b, mask_raw.g);
+    @if(DAO_PBR)
     var weights = vec3<f32>(0.0);
     var highlight = mask_raw;
-    if (use_pbr && material.misc.z > 0.5) {
-        weights = sample_pbr_mask(slot, uv);
-        if (prop) {
-            highlight = sample_prop_highlight(slot, uv);
-        } else {
-            highlight = sample_emissive(slot, uv);
+    @if(DAO_PBR) {
+        if (use_pbr && material.misc.z > 0.5) {
+            weights = sample_pbr_mask(slot, uv);
+            if (prop) {
+                highlight = sample_prop_highlight(slot, uv);
+            } else {
+                highlight = sample_emissive(slot, uv);
+            }
         }
     }
     let mask = vec4<f32>(srgb_to_linear_extended(highlight.rgb), highlight.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
+    @if(DAO_PBR)
     var pbr_lamps = vec3<f32>(0.0);
+    @if(DAO_PBR)
     var pbr_sun = vec3<f32>(0.0);
+    @if(DAO_PBR)
     var pbr_dynamic = vec3<f32>(0.0);
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and GGX/Blinn highlight.
@@ -1045,8 +1090,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
-        if (use_pbr) {
-            pbr_lamps += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+        @if(DAO_PBR) {
+            if (use_pbr) {
+                pbr_lamps += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+            }
         }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
@@ -1067,8 +1114,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var sun_specular = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         let lit = dao_specular_light_authored(n, v, -material.sun_direction.xyz, sun_authored, exponent);
-        if (use_pbr) {
-            pbr_sun = pbr_specular(n, v, -material.sun_direction.xyz, pbr_incident(sun_authored, false), surface);
+        @if(DAO_PBR) {
+            if (use_pbr) {
+                pbr_sun = pbr_specular(n, v, -material.sun_direction.xyz, pbr_incident(sun_authored, false), surface);
+            }
         }
         sun_diffuse = lit.diffuse;
         sun_specular = lit.specular;
@@ -1088,8 +1137,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
-        if (use_pbr) {
-            pbr_dynamic += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+        @if(DAO_PBR) {
+            if (use_pbr) {
+                pbr_dynamic += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
+            }
         }
         if (moving && light.color.w >= 0.5) {
             let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
@@ -1144,13 +1195,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     var pom_shadow = 1.0;
-    if ((variant == 7u || authored_height) && relief_hit.fade > 0.001) {
-        let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
-        if (dot(pom_dir, pom_dir) > 0.01) {
-            if (authored_height) {
-                let light = vec3<f32>(dot(frame.u, pom_dir), dot(frame.v, pom_dir), dot(geometric, pom_dir));
-                pom_shadow = height_shadow(slot, height_range(material.variant.y).y, relief_hit, light, height_lod);
-            } else {
+    @if(DAO_HEIGHT) {
+        if ((variant == 7u || authored_height) && relief_hit.fade > 0.001) {
+            let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
+            if (dot(pom_dir, pom_dir) > 0.01) {
+                if (authored_height) {
+                    let light = vec3<f32>(dot(frame.u, pom_dir), dot(frame.v, pom_dir), dot(geometric, pom_dir));
+                    pom_shadow = height_shadow(slot, height_range(material.variant.y).y, relief_hit, light, height_lod);
+                } else {
+                    let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
+                    pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+                }
+            }
+        }
+    }
+    @else {
+        if (variant == 7u && relief_hit.fade > 0.001) {
+            let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
+            if (dot(pom_dir, pom_dir) > 0.01) {
                 let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
                 pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
             }
@@ -1231,28 +1293,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     );
 
     var colour = total_specular * mask.rgb + total_diffuse * decal.rgb;
-    if (use_pbr) {
-        // Keep the same lightmap, local-light visibility and parallax shadows as the stock shader.
-        let ao = mask_raw.r;
-        let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
-        let ambient_irradiance = srgb_to_linear_extended(root);
-        let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
-        var reflection = material.misc.y * specular_weight;
-        if (!prop) {
-            reflection *= reflection_share(slot, surface.roughness, n, total_diffuse, material.misc.y);
+    @if(DAO_PBR) {
+        if (use_pbr) {
+            // Keep the same lightmap, local-light visibility and parallax shadows as the stock shader.
+            let ao = mask_raw.r;
+            let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
+            let ambient_irradiance = srgb_to_linear_extended(root);
+            let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
+            var reflection = material.misc.y * specular_weight;
+            if (!prop) {
+                reflection *= reflection_share(slot, surface.roughness, n, total_diffuse, material.misc.y);
+            }
+            let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), reflection);
+            // The game's own light sum, less its indirect part, which the baked AO shades.
+            let direct_irradiance = total_diffuse - ambient_irradiance;
+            // The highlights take the visibility of the diffuse light, which the game applies to the lights' roots. It lets a
+            // fifth of its own highlight through where the light is blocked, which its dark highlight maps hide.
+            let specular = (pbr_sun * highlight_visibility(sun_diffuse_shadow, prop) + pbr_lamps * highlight_visibility(lamp_diffuse_shadow, prop)
+                + pbr_dynamic) * specular_weight;
+            // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
+            let reflected = indirect + specular;
+            let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
+            let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
+            colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
         }
-        let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), reflection);
-        // The game's own light sum, less its indirect part, which the baked AO shades.
-        let direct_irradiance = total_diffuse - ambient_irradiance;
-        // The highlights take the visibility of the diffuse light, which the game applies to the lights' roots. It lets a
-        // fifth of its own highlight through where the light is blocked, which its dark highlight maps hide.
-        let specular = (pbr_sun * highlight_visibility(sun_diffuse_shadow, prop) + pbr_lamps * highlight_visibility(lamp_diffuse_shadow, prop)
-            + pbr_dynamic) * specular_weight;
-        // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
-        let reflected = indirect + specular;
-        let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
-        let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
-        colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
     }
     if (prop) {
         colour += srgb_to_linear_extended(sample_emissive(slot, uv).rgb);

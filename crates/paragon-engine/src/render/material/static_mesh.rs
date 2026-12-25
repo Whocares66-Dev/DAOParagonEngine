@@ -945,7 +945,12 @@ macro_rules! static_material {
             }
 
             fn bind_group_data(&self) -> crate::render::material::FadeDrawKey {
-                crate::render::material::FadeDrawKey::new(self.state, self.order)
+                crate::render::material::FadeDrawKey::new(
+                    self.state,
+                    self.order,
+                    self.params.variant.w > 0.5 || self.params.misc.w > 0.5,
+                    self.params.variant.y < 0.0,
+                )
             }
 
             fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {

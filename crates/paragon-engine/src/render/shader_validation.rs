@@ -1307,6 +1307,41 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                     );
                     assert_eq!(bm.module.entry_points.len(), 1, "{blabel}");
                 }
+                for (pbr, height) in if name == "dao_static.wesl" {
+                    vec![(false, false), (true, false), (false, true), (true, true)]
+                } else {
+                    vec![(false, false), (true, false)]
+                } {
+                    let mut pdefs = vec![mat_group.clone()];
+                    if pbr {
+                        pdefs.push(ShaderDefVal::Bool(crate::render::material::DAO_PBR.into(), true));
+                    }
+                    if height {
+                        pdefs.push(ShaderDefVal::Bool(crate::render::material::DAO_HEIGHT.into(), true));
+                    }
+                    let plabel = format!("{name} (pbr={pbr}, height={height})");
+                    let pm =
+                        validate_and_lower_with_msl(&plabel, &harness.link(id, &pdefs, &plabel), msl_2_1_options());
+                    assert_eq!(pm.module.entry_points.len(), 1, "{plabel}");
+                    if !pbr {
+                        assert!(!pm.calls_anywhere("pbr_specular"), "{plabel}");
+                        assert!(!pm.calls_anywhere("metallic_roughness"), "{plabel}");
+                    }
+                    if name == "dao_static.wesl" && !height {
+                        assert!(!pm.calls_anywhere("relief_frame"), "{plabel}");
+                        assert!(!pm.calls_anywhere("height_walk"), "{plabel}");
+                    }
+                    pdefs.push(ShaderDefVal::Bool("BINDLESS".into(), true));
+                    pdefs.push(ShaderDefVal::Bool("VERTEX_UVS_A".into(), true));
+                    let pblabel = format!("{name} (bindless, pbr={pbr}, height={height})");
+                    let pbm = validate_and_lower_with_caps(
+                        &pblabel,
+                        &harness.link(id, &pdefs, &pblabel),
+                        bindless_caps(),
+                        msl_2_1_options(),
+                    );
+                    assert_eq!(pbm.module.entry_points.len(), 1, "{pblabel}");
+                }
                 validate_and_lower_with_caps(
                     &format!("{name} (point_shadows)"),
                     &harness.link(id, &point_defs, name),
@@ -1389,6 +1424,27 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                     assert!(!m.calls_anywhere("iec_linear_to_srgb"), "{label}");
                     for b in [16, 17, 40] {
                         assert!(m.has_ro_storage(3, b), "{label}: missing ro storage (3, {b})");
+                    }
+                }
+                for (pbr, height) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let mut pdefs = vec![mat_group.clone()];
+                    if pbr {
+                        pdefs.push(ShaderDefVal::Bool(crate::render::material::DAO_PBR.into(), true));
+                    }
+                    if height {
+                        pdefs.push(ShaderDefVal::Bool(crate::render::material::DAO_HEIGHT.into(), true));
+                    }
+                    let plabel = format!("{name} (pbr={pbr}, height={height})");
+                    let pm =
+                        validate_and_lower_with_msl(&plabel, &harness.link(id, &pdefs, &plabel), msl_2_1_options());
+                    assert_eq!(pm.module.entry_points.len(), 2, "{plabel}");
+                    if !pbr {
+                        assert!(!pm.calls_anywhere("pbr_specular"), "{plabel}");
+                        assert!(!pm.calls_anywhere("metallic_roughness"), "{plabel}");
+                    }
+                    if !height {
+                        assert!(!pm.calls_anywhere("ground_walk"), "{plabel}");
+                        assert!(!pm.calls_anywhere("ground_shadow"), "{plabel}");
                     }
                 }
                 validate_and_lower_with_caps(
@@ -1494,7 +1550,43 @@ fn every_shader_file_is_covered_by_naga_validation() {
 
 #[test]
 fn dao_terrain_samples_all_atlas_layers_with_explicit_gradients() {
-    let m = link_material_shader("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl"));
+    let vanilla = link_material_shader("dao_terrain.wesl", include_str!("shaders/dao_terrain.wesl"));
+    for fn_name in ["layer_sample", "colour_sample", "terrain3", "fragment"] {
+        for tex in ["palette_texture", "normal_texture"] {
+            assert_eq!(
+                vanilla.sample_count(fn_name, Some(tex), |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
+                0,
+                "dao_terrain (vanilla)::{fn_name} must sample {tex} with explicit gradients"
+            );
+        }
+    }
+    let vanilla_grad_samples = vanilla
+        .func("layer_sample")
+        .0
+        .expressions
+        .iter()
+        .filter_map(|(_, e)| match e {
+            naga::Expression::ImageSample {
+                level: naga::SampleLevel::Gradient { x, y },
+                ..
+            } => {
+                assert_ne!(x, y, "terrain atlas gradient must pass distinct (gx, gy)");
+                Some(())
+            }
+            _ => None,
+        })
+        .count();
+    assert_eq!(vanilla_grad_samples, 2);
+
+    let m = link_shader(
+        "dao_terrain.wesl",
+        include_str!("shaders/dao_terrain.wesl"),
+        &[
+            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+            ShaderDefVal::Bool(crate::render::material::DAO_PBR.into(), true),
+            ShaderDefVal::Bool(crate::render::material::DAO_HEIGHT.into(), true),
+        ],
+    );
     for fn_name in ["layer_sample", "colour_sample", "layer_height", "terrain3", "fragment"] {
         for tex in ["palette_texture", "normal_texture", "orm_texture", "height_texture"] {
             assert_eq!(

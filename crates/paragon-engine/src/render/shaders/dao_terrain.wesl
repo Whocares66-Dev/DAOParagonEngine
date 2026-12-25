@@ -188,6 +188,7 @@ fn cell_of(v: f32) -> vec2<f32> {
 struct Layer {
     colour: vec4<f32>,
     normal: vec2<f32>,
+    @if(DAO_PBR)
     orm: vec3<f32>,
 };
 
@@ -210,22 +211,31 @@ fn layer_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> 
     var out: Layer;
     out.colour = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
     let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gy);
-    let stored = pbr_normal_texel(n, material.model.w);
-    out.normal = vec2<f32>(stored.a, stored.g);
-    out.orm = vec3<f32>(1.0, 1.0, 0.0);
-    if (material.model.z > 0.5) {
-        out.orm = textureSampleGrad(orm_texture, palette_sampler, clamped(at, textureDimensions(orm_texture)), gx, gy).rgb;
+    @if(DAO_PBR) {
+        let stored = pbr_normal_texel(n, material.model.w);
+        out.normal = vec2<f32>(stored.a, stored.g);
+        out.orm = vec3<f32>(1.0, 1.0, 0.0);
+        if (material.model.z > 0.5) {
+            out.orm = textureSampleGrad(orm_texture, palette_sampler, clamped(at, textureDimensions(orm_texture)), gx, gy).rgb;
+        }
+    }
+    @else {
+        out.normal = vec2<f32>(n.a, n.g);
     }
     return out;
 }
 
 // Where the walk fades out, in metres from the eye.
+@if(DAO_HEIGHT)
 const HEIGHT_NEAR: f32 = 9.0;
+@if(DAO_HEIGHT)
 const HEIGHT_FAR: f32 = 26.0;
 // How strongly the higher of two layers shows where they meet: doublings of its weight from black to white.
+@if(DAO_HEIGHT)
 const HEIGHT_BLEND: f32 = 8.0;
 
 // The three layers a pixel's ground is made of. Their weights and mipmaps are the pixel's own along the whole walk.
+@if(DAO_HEIGHT)
 struct Ground {
     layers: vec3<f32>,
     weights: vec3<f32>,
@@ -233,6 +243,7 @@ struct Ground {
     lods: vec3<f32>,
 };
 
+@if(DAO_HEIGHT)
 fn ground_of(layers: vec3<f32>, weights: vec3<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Ground {
     var g: Ground;
     g.layers = layers;
@@ -246,16 +257,19 @@ fn ground_of(layers: vec3<f32>, weights: vec3<f32>, ddx_uv: vec2<f32>, ddy_uv: v
 }
 
 // A layer's height at a place of the tile, from -0.5 to 0.5. Mid grey is the tile's own surface.
+@if(DAO_HEIGHT)
 fn layer_height(g: Ground, i: i32, uv: vec2<f32>) -> f32 {
     let at = fract(uv * g.scales[i]) * material.palette_parameters.zw + cell_of(g.layers[i]);
     return textureSampleLevel(height_texture, palette_sampler, clamped(at, textureDimensions(height_texture)), g.lods[i]).r - 0.5;
 }
 
+@if(DAO_HEIGHT)
 fn ground_shows(g: Ground, i: i32) -> bool {
     return g.weights[i] > 0.02 && g.scales[i] > 0.0;
 }
 
 // The ground's height over the tile's surface, in the tile's own coordinates: a layer tiled finer is as much shallower.
+@if(DAO_HEIGHT)
 fn ground_height(g: Ground, uv: vec2<f32>) -> f32 {
     var h = 0.0;
     for (var i = 0; i < 3; i++) {
@@ -267,12 +281,14 @@ fn ground_height(g: Ground, uv: vec2<f32>) -> f32 {
 }
 
 // The lowest and highest height of a layer in the palette's height map.
+@if(DAO_HEIGHT)
 fn height_range(v: f32) -> vec2<f32> {
     let layer = clamp(i32(round(v * 7.5)), 0, 7);
     let row = material.height_ranges[layer / 2];
     return select(row.zw, row.xy, layer % 2 == 0);
 }
 
+@if(DAO_HEIGHT)
 struct GroundHit {
     uv: vec2<f32>,
     height: f32, // over the tile's surface, as ground_height gives it
@@ -282,6 +298,7 @@ struct GroundHit {
 
 // Parallax occlusion mapping: the eye's ray followed from the highest the ground can be down to where it meets it.
 // `eye` is the way to the eye along the tangent, the binormal and the normal. `fade` flattens the ground far away.
+@if(DAO_HEIGHT)
 fn ground_walk(g: Ground, uv: vec2<f32>, eye: vec3<f32>, fade: f32) -> GroundHit {
     var ends = vec2<f32>(0.0); // the lowest and highest the layers' mix can be
     var widest = 0.0;
@@ -339,6 +356,7 @@ fn ground_walk(g: Ground, uv: vec2<f32>, eye: vec3<f32>, fade: f32) -> GroundHit
 
 // How much of the sun reaches the ground the eye sees, past the ground around it. `light` is the way to the sun in the
 // frame of `ground_walk`'s eye.
+@if(DAO_HEIGHT)
 fn ground_shadow(g: Ground, hit: GroundHit, light: vec3<f32>, fade: f32) -> f32 {
     if (hit.reach <= 0.0 || light.z <= 0.05) {
         return 1.0;
@@ -356,6 +374,7 @@ fn ground_shadow(g: Ground, hit: GroundHit, light: vec3<f32>, fade: f32) -> f32 
 }
 
 // The weights with the higher layer in front. Layers without heights of their own (mid grey) keep the masks' blend.
+@if(DAO_HEIGHT)
 fn ground_weights(g: Ground, uv: vec2<f32>) -> vec3<f32> {
     var w = vec3<f32>(0.0);
     for (var i = 0; i < 3; i++) {
@@ -485,18 +504,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Where the layers are read: here, or where the eye meets the authored heights. The masks and the lightmap stay.
     var ground_uv = uv;
+    @if(DAO_HEIGHT)
     var ground: Ground;
+    @if(DAO_HEIGHT)
     var ground_hit = GroundHit(uv, 0.0, 0.0, 0.0);
+    @if(DAO_HEIGHT)
     let ground_fade = 1.0 - smoothstep(HEIGHT_NEAR, HEIGHT_FAR, eye_dist);
+    @if(DAO_HEIGHT)
     let has_height = material.model.y > 0.5;
-    if (has_height) {
-        ground = ground_of(mask_v.rgb, w, ddx_uv, ddy_uv);
-        if (ground_fade > 0.001) {
-            let eye = vec3<f32>(dot(tangent, to_eye_unit), dot(binormal, to_eye_unit), dot(geometric, to_eye_unit));
-            ground_hit = ground_walk(ground, uv, eye, ground_fade);
-            ground_uv = ground_hit.uv;
+    @if(DAO_HEIGHT) {
+        if (has_height) {
+            ground = ground_of(mask_v.rgb, w, ddx_uv, ddy_uv);
+            if (ground_fade > 0.001) {
+                let eye = vec3<f32>(dot(tangent, to_eye_unit), dot(binormal, to_eye_unit), dot(geometric, to_eye_unit));
+                ground_hit = ground_walk(ground, uv, eye, ground_fade);
+                ground_uv = ground_hit.uv;
+            }
+            w = ground_weights(ground, ground_uv);
         }
-        w = ground_weights(ground, ground_uv);
     }
     let a = layer_sample(mask_v.r, ground_uv, ddx_uv, ddy_uv);
     let b = layer_sample(mask_v.g, ground_uv, ddx_uv, ddy_uv);
@@ -547,10 +572,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let authored_power = 255.0 * s.w + 1.0;
     let power = dao_calmed_exponent(authored_power, n);
 
-    let use_pbr = material.model.z > 0.5;
-    let orm = a.orm * w.x + b.orm * w.y + c.orm * w.z;
     let albedo_authored = albedo.rgb * authored_relief(detail.z);
+    @if(DAO_PBR)
+    let use_pbr = material.model.z > 0.5;
+    @if(DAO_PBR)
+    let orm = a.orm * w.x + b.orm * w.y + c.orm * w.z;
+    @if(DAO_PBR)
     let surface = metallic_roughness(srgb_to_linear_extended(albedo_authored), orm.b, orm.g);
+    @if(DAO_PBR)
     var pbr_dynamic = vec3<f32>(0.0);
 
     var dynamic_diffuse = vec3<f32>(0.0);
@@ -568,8 +597,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let dl = blinn_phong_light(n, to_eye_unit, to_light / d, light.color.rgb, power);
         dynamic_diffuse += fall * dl.diffuse;
         dynamic_specular += fall * dl.specular;
-        if (use_pbr) {
-            pbr_dynamic += pbr_specular(n, to_eye_unit, to_light / d, pbr_incident(light.color.rgb * fall, false), surface);
+        @if(DAO_PBR) {
+            if (use_pbr) {
+                pbr_dynamic += pbr_specular(n, to_eye_unit, to_light / d, pbr_incident(light.color.rgb * fall, false), surface);
+            }
         }
     }
 
@@ -594,14 +625,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         sun_diffuse_shadow = char_shadow * lightmap_raw.a * lightmap_raw.a;
         spec_shadow = char_shadow * lightmap_raw.a;
     }
-    if (has_height && ground_hit.reach > 0.0) {
-        let light = select(to_shadow_light, -material.sun_direction.xyz, material.sun_direction.w > 0.0);
-        if (dot(light, light) > 0.01) {
-            let light_ts = vec3<f32>(dot(tangent, light), dot(binormal, light), dot(geometric, light));
-            let open = ground_shadow(ground, ground_hit, light_ts, ground_fade);
-            sun_diffuse_shadow *= open;
-            spec_shadow *= open;
-            lm_kept *= mix(1.0, open, 0.35);
+    @if(DAO_HEIGHT) {
+        if (has_height && ground_hit.reach > 0.0) {
+            let light = select(to_shadow_light, -material.sun_direction.xyz, material.sun_direction.w > 0.0);
+            if (dot(light, light) > 0.01) {
+                let light_ts = vec3<f32>(dot(tangent, light), dot(binormal, light), dot(geometric, light));
+                let open = ground_shadow(ground, ground_hit, light_ts, ground_fade);
+                sun_diffuse_shadow *= open;
+                spec_shadow *= open;
+                lm_kept *= mix(1.0, open, 0.35);
+            }
         }
     }
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
@@ -627,25 +660,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // out glossy rock layers (`s = 1`, low `albedo.a`) by 4x-13x in linear light.
     let specular_in_authored = (lobe * 3.0 * sun_authored + cube_authored) * (spec_shadow * 0.75 + 0.25) + dynamic_specular * 3.0;
     let specular_authored = specular_in_authored * (s.rgb * albedo.a * detail.w * fade);
-    if (use_pbr) {
-        // As dao_static.wesl lights an authored surface: the game's own sum of its lights, the baked occlusion on the
-        // indirect part of it, and the highlights of the authored roughness, which fade where the game's do. The falloff and
-        // the shadow act on the lights' roots, as they do on the diffuse light.
-        let ambient = srgb_to_linear_extended(lm_srgb * lm_kept * relief + material.ambient.rgb);
-        let direct = max(srgb_to_linear_extended(irradiance_authored) - ambient, vec3<f32>(0.0));
-        let mip = pbr_reflection_mip(surface.roughness, textureNumLevels(reflection_texture));
-        let probe = textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflect(-to_eye_unit, n)), mip).rgb;
-        let last = f32(textureNumLevels(reflection_texture) - 1u);
-        let room = srgb_to_linear_extended(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(n), last).rgb);
-        let share = pbr_reflection_share(surface.roughness, srgb_to_linear_extended(irradiance_authored), room);
-        let env = srgb_to_linear_extended(probe) * fade * share;
-        let indirect = pbr_indirect(surface, orm.r, saturate(dot(n, to_eye_unit)), ambient, env);
-        var highlight = pbr_dynamic;
-        if (material.sun_direction.w > 0.0) {
-            highlight += pbr_specular(n, to_eye_unit, -material.sun_direction.xyz, pbr_incident(sun_authored * sun_diffuse_shadow, false), surface);
+    @if(DAO_PBR) {
+        if (use_pbr) {
+            // As dao_static.wesl lights an authored surface: the game's own sum of its lights, the baked occlusion on the
+            // indirect part of it, and the highlights of the authored roughness, which fade where the game's do. The falloff and
+            // the shadow act on the lights' roots, as they do on the diffuse light.
+            let ambient = srgb_to_linear_extended(lm_srgb * lm_kept * relief + material.ambient.rgb);
+            let direct = max(srgb_to_linear_extended(irradiance_authored) - ambient, vec3<f32>(0.0));
+            let mip = pbr_reflection_mip(surface.roughness, textureNumLevels(reflection_texture));
+            let probe = textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflect(-to_eye_unit, n)), mip).rgb;
+            let last = f32(textureNumLevels(reflection_texture) - 1u);
+            let room = srgb_to_linear_extended(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(n), last).rgb);
+            let share = pbr_reflection_share(surface.roughness, srgb_to_linear_extended(irradiance_authored), room);
+            let env = srgb_to_linear_extended(probe) * fade * share;
+            let indirect = pbr_indirect(surface, orm.r, saturate(dot(n, to_eye_unit)), ambient, env);
+            var highlight = pbr_dynamic;
+            if (material.sun_direction.w > 0.0) {
+                highlight += pbr_specular(n, to_eye_unit, -material.sun_direction.xyz, pbr_incident(sun_authored * sun_diffuse_shadow, false), surface);
+            }
+            let lit_ground = max(direct * surface.diffuse + indirect + highlight * fade, vec3<f32>(0.0));
+            return vec4<f32>(apply_scene_fog(lit_ground, view.world_position - p, scene_fog[material.fog_scene.x]), 1.0);
         }
-        let lit_ground = max(direct * surface.diffuse + indirect + highlight * fade, vec3<f32>(0.0));
-        return vec4<f32>(apply_scene_fog(lit_ground, view.world_position - p, scene_fog[material.fog_scene.x]), 1.0);
     }
     let colour_authored = fog_authored(
         max(diffuse_authored + specular_authored, vec3<f32>(0.0)),
