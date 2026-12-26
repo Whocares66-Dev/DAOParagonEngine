@@ -61,8 +61,10 @@ impl Plugin for RenderPathPlugin {
                     .before(TransformSystems::Propagate)
                     .before(bevy::asset::AssetEventSystems),
             );
+        crate::render::volumetric_fog::register(app);
         crate::render::sun_shafts::register(app);
         crate::render::sun_glare::register(app);
+        crate::render::distance_blur::register(app);
         crate::render::practical_lights::register(app);
         crate::render::ssr::register(app);
     }

@@ -197,6 +197,19 @@ impl FramePlan {
             curve: curves.in_force(),
         }
     }
+
+    /// True when the active frame plan draws DAO's own depth of field (`da_dof`, e.g. during
+    /// conversations or cutscenes).
+    pub(crate) fn has_dof(&self) -> bool {
+        self.steps.iter().any(|step| {
+            matches!(
+                step,
+                PlannedStep::Draw(draw)
+                    if crate::render::frame_draw::SEMANTICS[draw.semantic].family
+                        == crate::render::frame_draw::Family::Dof
+            )
+        })
+    }
 }
 
 /// `CClientOptions::ApplyChangedOptions` (0x005E1370) applies the saved rendering switches and

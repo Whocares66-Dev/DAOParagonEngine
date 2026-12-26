@@ -66,6 +66,7 @@ const MESH_VIEW_TYPES_PATH: &str = "embedded://bevy_pbr/render/mesh_view_types.w
 const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_bink.wesl", include_str!("shaders/dao_bink.wesl")),
     ("dao_display_gamma.wesl", include_str!("shaders/dao_display_gamma.wesl")),
+    ("dao_distance_blur.wesl", include_str!("shaders/dao_distance_blur.wesl")),
     ("dao_distortion.wesl", include_str!("shaders/dao_distortion.wesl")),
     (
         "dao_distortion_composite.wesl",
@@ -77,6 +78,10 @@ const FULLSCREEN_POSTPROCESS_SHADERS: &[(&str, &str)] = &[
     ("dao_sun_glare.wesl", include_str!("shaders/dao_sun_glare.wesl")),
     ("dao_sun_shafts.wesl", include_str!("shaders/dao_sun_shafts.wesl")),
     ("dao_vfx_composite.wesl", include_str!("shaders/dao_vfx_composite.wesl")),
+    (
+        "dao_volumetric_fog.wesl",
+        include_str!("shaders/dao_volumetric_fog.wesl"),
+    ),
 ];
 
 const ENVIRONMENT_SHADERS: &[(&str, &str)] = &[
@@ -1041,12 +1046,16 @@ fn fullscreen_and_postprocess_shaders_validate_for_vulkan_and_metal() {
             "dao_vfx_composite.wesl"
             | "dao_sun_shafts.wesl"
             | "dao_sun_glare.wesl"
+            | "dao_distance_blur.wesl"
+            | "dao_volumetric_fog.wesl"
             | "dao_dof.wesl"
             | "dao_gtao.wesl" => {
                 let flag = match name {
                     "dao_vfx_composite.wesl" => "VFX_MSAA",
                     "dao_sun_shafts.wesl" => "SUN_SHAFTS_MSAA",
                     "dao_sun_glare.wesl" => "SUN_GLARE_MSAA",
+                    "dao_distance_blur.wesl" => "DISTANCE_BLUR_MSAA",
+                    "dao_volumetric_fog.wesl" => "VOLUMETRIC_FOG_MSAA",
                     "dao_dof.wesl" => "DAO_DOF_MSAA",
                     _ => "GTAO_MSAA",
                 };

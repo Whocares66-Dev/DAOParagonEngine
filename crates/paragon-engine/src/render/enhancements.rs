@@ -2,8 +2,9 @@
 //!
 //! Provides toggleable upgrades exposed natively on the Paragon tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Paragon`, `Graphics` section) and via environment variables (`PARAGON_LOD`, `PARAGON_AO`,
-//! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
-//! `PARAGON_SUN_SHAFTS`, `PARAGON_LENS_FLARE`, `PARAGON_HDR_OUTPUT`) for live A/B comparison against the vanilla 2009 passes:
+//! `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_FOG`, `PARAGON_SMAA`,
+//! `PARAGON_SHARPENING`, `PARAGON_SUN_SHAFTS`, `PARAGON_LENS_FLARE`, `PARAGON_HDR_OUTPUT`) for live A/B
+//! comparison against the vanilla 2009 passes:
 //! - **LOD Distance**: Unified distance multiplier (`1x`, `2x`, `4x`, `8x`, `Max`) scaling SpeedTree foliage,
 //!   creatures, and exterior chunk-tile static models uniformly.
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
@@ -58,6 +59,8 @@ pub const KEY_LOD_DISTANCE: &str = "LodDistance";
 pub const KEY_AO: &str = "EnhancedAo";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
+/// Option key for distant outdoor volumetric fog and subtle far softening.
+pub const KEY_DISTANT_FOG: &str = "DistantFog";
 /// Option key for post-process AMD FidelityFX Contrast-Adaptive Sharpening (CAS).
 pub const KEY_SHARPENING: &str = "EnhancedSharpening";
 
@@ -389,6 +392,7 @@ pub struct GraphicsEnhancements {
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
     pub bloom: BloomMode,
+    pub distant_fog: bool,
     pub hdr_output: HdrOutputPreference,
     pub lens_flare: bool,
     pub realtime_shadows: bool,
@@ -406,6 +410,7 @@ impl Default for GraphicsEnhancements {
             anisotropy: AnisotropyMode::default(),
             relief: true,
             bloom: BloomMode::default(),
+            distant_fog: true,
             hdr_output: HdrOutputPreference::default(),
             lens_flare: true,
             realtime_shadows: true,
@@ -433,6 +438,7 @@ pub(crate) struct EnvOverrides {
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
     bloom: Option<BloomMode>,
+    distant_fog: Option<bool>,
     pub(crate) hdr_output: Option<HdrOutputPreference>,
     lens_flare: Option<bool>,
     realtime_shadows: Option<bool>,
@@ -459,6 +465,7 @@ impl EnvOverrides {
                 .and_then(parse_bool_env),
             realtime_shadows: text("PARAGON_SHADOWS").as_deref().and_then(parse_bool_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
+            distant_fog: text("PARAGON_FOG").as_deref().and_then(parse_bool_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
             sharpening: text("PARAGON_SHARPENING")
                 .as_deref()
@@ -495,6 +502,9 @@ impl EnvOverrides {
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
         }
+        if let Some(distant_fog) = self.distant_fog {
+            target.distant_fog = distant_fog;
+        }
         if let Some(smaa) = self.smaa {
             target.smaa = smaa;
         }
@@ -524,12 +534,13 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, lens_flare={}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
+            "graphics enhancements: lod={:?}, ao={:?}, af={:?}, relief={}, bloom={:?}, distant_fog={}, lens_flare={}, shadows={}, smaa={}, cas={:?}, sun_shafts={:?}, super_resolution={:?}",
             initial.lod_distance,
             initial.ao,
             initial.anisotropy,
             initial.relief,
             initial.bloom,
+            initial.distant_fog,
             initial.lens_flare,
             initial.realtime_shadows,
             initial.smaa,
@@ -585,6 +596,12 @@ pub(crate) fn register_graphics_options(
     };
     let mut entries = vec![
         ModOptionEntry::toggle(
+            KEY_SMAA,
+            "SMAA anti-aliasing",
+            "Smooths jagged edges on foliage and geometry.",
+            enhancements.smaa,
+        ),
+        ModOptionEntry::toggle(
             KEY_HDR_OUTPUT,
             "HDR",
             "Use HDR when the current display supports it.",
@@ -604,10 +621,10 @@ pub(crate) fn register_graphics_options(
             enhancements.realtime_shadows,
         ),
         ModOptionEntry::toggle(
-            KEY_SMAA,
-            "SMAA anti-aliasing",
-            "Smooths jagged edges on foliage and geometry.",
-            enhancements.smaa,
+            KEY_DISTANT_FOG,
+            "Distant fog",
+            "Shadowed 3D volumetric mist and subtle far softening outdoors.",
+            enhancements.distant_fog,
         ),
         ModOptionEntry::choice(
             KEY_LOD_DISTANCE,
@@ -687,6 +704,9 @@ pub(super) fn sync_graphics_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
+    }
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_DISTANT_FOG) {
+        next.distant_fog = enabled;
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
         next.sharpening = SharpeningMode::from_choice(choice);
@@ -1156,15 +1176,17 @@ mod tests {
         assert_eq!(section.tab, ModOptionsTab::Paragon);
         assert_eq!(section.column, Some(ModOptionsColumn::Right));
         let sr_available = SuperResolutionBackend::detect_available().is_supported();
-        let expected_entries = if sr_available { 9 } else { 8 };
+        let expected_entries = if sr_available { 10 } else { 9 };
         assert_eq!(section.entries.len(), expected_entries);
-        assert_eq!(section.entries[0].key, KEY_HDR_OUTPUT);
-        assert_eq!(section.entries[1].key, KEY_LENS_FLARE);
-        assert_eq!(section.entries[2].key, KEY_REALTIME_SHADOWS);
-        assert_eq!(section.entries[3].key, KEY_SMAA);
-        assert_eq!(section.entries[7].key, KEY_SHARPENING);
+        assert_eq!(section.entries[0].key, KEY_SMAA);
+        assert_eq!(section.entries[1].key, KEY_HDR_OUTPUT);
+        assert_eq!(section.entries[2].key, KEY_LENS_FLARE);
+        assert_eq!(section.entries[3].key, KEY_REALTIME_SHADOWS);
+        assert_eq!(section.entries[4].key, KEY_DISTANT_FOG);
+        assert_eq!(section.entries[5].key, KEY_LOD_DISTANCE);
+        assert_eq!(section.entries[8].key, KEY_SHARPENING);
         if sr_available {
-            assert_eq!(section.entries[8].key, KEY_UPSCALING);
+            assert_eq!(section.entries[9].key, KEY_UPSCALING);
         }
         assert_eq!(
             app.world().resource::<GraphicsEnhancements>().lod_distance,
@@ -1172,6 +1194,7 @@ mod tests {
         );
         assert!(app.world().resource::<GraphicsEnhancements>().lens_flare);
         assert!(app.world().resource::<GraphicsEnhancements>().realtime_shadows);
+        assert!(app.world().resource::<GraphicsEnhancements>().distant_fog);
 
         assert!(app.world().entity(cam).contains::<Bloom>());
         assert!(app.world().entity(cam).contains::<Smaa>());
@@ -1193,6 +1216,7 @@ mod tests {
             reg.set_bool(GRAPHICS_MOD_ID, KEY_LENS_FLARE, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_REALTIME_SHADOWS, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_DISTANT_FOG, false);
         }
         app.update();
         let enh = *app.world().resource::<GraphicsEnhancements>();
@@ -1202,6 +1226,7 @@ mod tests {
         assert_eq!(enh.hdr_output, HdrOutputPreference::Off);
         assert!(!enh.lens_flare);
         assert!(!enh.realtime_shadows);
+        assert!(!enh.distant_fog);
         assert_eq!(
             enh.anisotropy,
             AnisotropyMode::X16,

@@ -1306,6 +1306,8 @@ mod tests {
             .expect("Real-time shadows toggle placed");
         let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
             .expect("SMAA anti-aliasing toggle placed");
+        let distant_fog =
+            paragon_gui::patch::find_instance(&patched, "OptDistantFog_mc").expect("Distant fog toggle placed");
         let lod_slider =
             paragon_gui::patch::find_instance(&patched, "OptLodDistance_mc").expect("LOD distance slider placed");
         let bloom_slider =
@@ -1319,16 +1321,20 @@ mod tests {
         assert_eq!(hdr.sprite, lens_flare.sprite);
         assert_eq!(lens_flare.sprite, realtime_shadows.sprite);
         assert_eq!(hdr.sprite, smaa.sprite);
+        assert_eq!(smaa.sprite, distant_fog.sprite);
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
         assert_eq!(smaa.sprite, sharpening_slider.sprite);
         assert!(
-            hdr.y < lens_flare.y && lens_flare.y < realtime_shadows.y && realtime_shadows.y < smaa.y,
-            "HDR, Lens flare, Real-time shadows, and SMAA should stack in order"
+            smaa.y < hdr.y
+                && hdr.y < lens_flare.y
+                && lens_flare.y < realtime_shadows.y
+                && realtime_shadows.y < distant_fog.y,
+            "SMAA, HDR, Lens flare, Real-time shadows, and Distant fog should stack in order"
         );
         assert!(
-            lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
-            "Graphics sliders should stack cleanly beneath the SMAA toggle"
+            lod_slider.y > distant_fog.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
+            "Graphics sliders should stack cleanly beneath the Distant fog toggle"
         );
     }
 }
