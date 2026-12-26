@@ -26,6 +26,14 @@ Paragon is GPL-3.0-or-later (`LICENSE`). It links or builds on the software belo
 - Copyright: (c) 2008-2026 NVIDIA CORPORATION & AFFILIATES; SDK files also retain (c) 2001-2004 NovodeX AG and (c) 2004-2008 AGEIA Technologies, Inc., where present in upstream headers and source.
 - Source: https://github.com/Whocares66-Dev/PhysX/tree/dao-paragon (forked from https://github.com/NVIDIA-Omniverse/PhysX). `native/physx.cmake` pins the archive's commit and SHA-256 and disables GPU projects, snippets and PVD runtime builds. Our adapter and build integration are separate from upstream source.
 
+## SDL (controllers)
+
+- What: Simple DirectMedia Layer 3, its gamepad support alone, linked statically and called from `crates/paragon-native/src/gamepad.rs` to read controllers. `native/sdl3.cmake` turns its window, sound, renderer, camera, sensor and haptic subsystems off.
+- Version: 3.4.22 (release tag `release-3.4.22`), unmodified.
+- Licence: zlib; the text is `licenses/SDL3-Zlib.txt`, SDL's own `LICENSE.txt`, also installed into the native prebuilt's `licenses/` directory. SDL includes HIDAPI, Copyright (c) 2009 Alan Ott, Signal 11 Software, taken under its original licence (`src/hidapi/LICENSE-orig.txt`): use for any reason while the source files keep their copyright notice.
+- Copyright: (C) 1997-2026 Sam Lantinga.
+- Source: https://github.com/libsdl-org/SDL at tag `release-3.4.22`; `native/sdl3.cmake` pins the archive and its SHA-256.
+
 ## AMD FidelityFX SDK (FSR 3.1 upscaling)
 
 - What: AMD FidelityFX Super Resolution 3.1.4 upscaler (`ffx_fsr3upscaler`) and its Vulkan backend (`ffx_backend_vk`), compiled from source by `native/fsr3.cmake` and linked statically through `native/fsr3.cpp` when building on Windows or Linux with the Vulkan SDK installed. Only the temporal upscaler and RCAS sharpening passes are compiled (frame generation and swapchain replacement are excluded).

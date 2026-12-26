@@ -12,7 +12,12 @@ rust-version = "1.99"
 [workspace.dependencies]
 # Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
 # Patched below to Whocares66-Dev/bevy `dao-paragon` (v0.20.0 + bindless fixes).
-bevy = { version = "=0.20.0", features = ["dds", "jpeg", "free_camera", "mp3", "smaa_luts"] }
+# Bevy's default features without bevy_gilrs: controllers are read through SDL (paragon-engine's input/sdl_gamepad.rs).
+bevy = { version = "=0.20.0", default-features = false, features = [
+    "default_app", "std", "bevy_winit", "bevy_clipboard", "default_font", "multi_threaded", "webgl2", "x11", "wayland",
+    "custom_cursor", "sysinfo_plugin", "2d_bevy_render", "3d_bevy_render", "ui_api", "ui_bevy_render", "bevy_ui_widgets",
+    "scene", "picking", "audio", "gamepad", "dds", "jpeg", "free_camera", "mp3", "smaa_luts",
+] }
 paragon-assets = { path = "crates/paragon-assets" }
 paragon-anim = { path = "crates/paragon-anim" }
 paragon-audio = { path = "crates/paragon-audio" }

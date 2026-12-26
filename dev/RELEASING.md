@@ -25,13 +25,13 @@ Versions below `1.0.0` (`0.x.y`) are automatically marked `--prerelease` on GitH
 - **macOS (`.dmg`):**
   - `DAOParagon.app` (`paragon` binary, stripped, statically linked against CPU PhysX 5.9.1 and Bink-only FFmpeg 7.1.2, verified via `otool -L` to link only Apple system frameworks/libraries; built-in WASM mods freshly compiled with scrubbed paths into `Contents/Resources/mods/`)
   - `DAOParagonLauncher.app` (`paragon-launcher` binary, stripped, zero non-system dylibs)
-  - `LICENSE`, `THIRD-PARTY-NOTICES.md`, `PhysX-Apache-2.0.txt`, and `FFmpeg-LGPL-2.1.txt` inside each bundle's `Contents/Resources/Licenses/`
+  - `LICENSE`, `THIRD-PARTY-NOTICES.md`, `PhysX-Apache-2.0.txt`, `FFmpeg-LGPL-2.1.txt`, and `SDL3-Zlib.txt` inside each bundle's `Contents/Resources/Licenses/`
 - **Windows (`.zip`):**
   - `paragon.exe` and `paragon-launcher.exe` (release profile, statically linked PhysX, FFmpeg, and FSR 3.1; no external runtime DLLs)
   - `mods/` (built-in WASM mods freshly compiled with scrubbed paths alongside `paragon.exe`)
   - `README.txt`, `VERSION.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, and the PhysX, FFmpeg and FidelityFX license notices (packaging stops if one is missing)
 - **Linux (`.tar.gz`):**
-  - `paragon` and `paragon-launcher` (stripped, statically linked PhysX and FFmpeg; they need the player's glibc to be at least that of the system they were built on)
+  - `paragon` and `paragon-launcher` (stripped, statically linked PhysX, FFmpeg and SDL; they need the player's glibc to be at least that of the system they were built on)
   - `mods/`, `README.txt`, `VERSION.txt` and `Licenses/`, as on Windows
 - **Zero PII or local machine paths:**
   - Release builds (native binaries and bundled WASM mods) compile with `CARGO_INCREMENTAL=0` and `--remap-path-prefix` scrubbing `CARGO_HOME`, the repo path, and the builder's home directory.

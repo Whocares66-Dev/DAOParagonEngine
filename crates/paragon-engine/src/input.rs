@@ -30,8 +30,7 @@ pub mod contexts;
 pub mod controller;
 pub mod controls;
 pub mod cursor;
-#[cfg(target_os = "macos")]
-pub mod macos_gamepad;
+pub mod sdl_gamepad;
 pub mod target_cycle;
 pub mod word;
 

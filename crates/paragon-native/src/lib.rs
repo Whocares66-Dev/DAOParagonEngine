@@ -1,8 +1,9 @@
 //! PhysX 5.9.1 collision/CCT queries, FFmpeg Bink decoding, and AMD FidelityFX FSR 3.1.4 upscaling
-//! through `native/paragon_native.h`.
+//! through `native/paragon_native.h`, and controllers through SDL 3 (`native/sdl3.cmake`).
 
 mod collision;
 mod fsr3;
+pub mod gamepad;
 mod video;
 
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
@@ -12,7 +13,7 @@ pub use fsr3::{
 };
 pub use video::{Decoded, Planes, Video, VideoInfo};
 
-/// A failure reported by the native PhysX backend.
+/// A failure reported by a native library.
 #[derive(Debug, Clone)]
 pub struct Error(pub String);
 
@@ -33,7 +34,8 @@ mod build_plan;
 #[cfg(test)]
 mod build_plan_tests {
     use super::build_plan::{
-        TargetInfo, configure_flags, native_config_stamp, native_paths, os_lock, prebuilt_dir, toolchain_identity,
+        TargetInfo, configure_flags, native_config_stamp, native_paths, os_lock, pkg_config_libs, prebuilt_dir,
+        toolchain_identity,
     };
     use std::path::Path;
     use std::sync::mpsc::{self, RecvTimeoutError};
@@ -160,6 +162,23 @@ mod build_plan_tests {
         assert_eq!(
             prebuilt_dir(root, "physx", &arm, &arm_flags, "", &[b"recipe"]),
             prebuilt_dir(sibling, "physx", &arm, &other_flags, "", &[b"recipe"])
+        );
+    }
+
+    #[test]
+    fn sdl_link_line_becomes_cargo_link_libs() {
+        let mac = "Name: sdl3\nLibs: -L${libdir}  -lSDL3   -Wl,-framework,IOKit -Wl,-weak_framework,CoreHaptics -lm\nCflags: -I/x\n";
+        assert_eq!(
+            pkg_config_libs(mac),
+            ["static=SDL3", "framework=IOKit", "framework=CoreHaptics", "dylib=m"]
+        );
+        assert_eq!(
+            pkg_config_libs("Libs: -L${libdir} -lSDL3-static -lsetupapi\n"),
+            ["static=SDL3-static", "dylib=setupapi"]
+        );
+        assert_eq!(
+            pkg_config_libs("Libs: -lSDL3 -pthread\n"),
+            ["static=SDL3", "dylib=pthread"]
         );
     }
 

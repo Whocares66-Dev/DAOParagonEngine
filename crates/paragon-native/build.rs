@@ -1,10 +1,10 @@
-//! Builds `native/` (PhysX 5.9.1 collision/CCT queries and FFmpeg Bink video decoding) with CMake
-//! and links it. The tree is `build/<target>/native` at the workspace's root, not `OUT_DIR`, so a
+//! Builds `native/` (PhysX 5.9.1 collision/CCT queries and FFmpeg Bink video decoding) and SDL 3's gamepad
+//! support with CMake and links them. The tree is `build/<target>/native` at the workspace's root, not `OUT_DIR`, so a
 //! `cargo clean` or another profile doesn't rerun vcpkg's install on Windows, while different targets
 //! stay isolated and concurrent builds serialize on a per-target lock.
 //!
-//! PhysX is built once per target+toolchain key in a shared folder
-//! (`../native-build/physx-<target>-<key>`), which `native/` then links against.
+//! PhysX, FFmpeg and SDL are each built once per target+toolchain key in a shared folder
+//! (`../native-build/<part>-<target>-<key>`).
 
 mod build_plan;
 
@@ -73,6 +73,14 @@ fn main() {
             &std::fs::read(native.join("fsr3.cmake")).unwrap(),
         )
     });
+    let sdl3 = prebuilt(
+        root,
+        "sdl3",
+        &target,
+        &configure,
+        &toolchain,
+        &std::fs::read(native.join("sdl3.cmake")).unwrap(),
+    );
     let fsr3_enabled = fsr3.as_ref().is_some_and(|dir| dir.join("fsr3_enabled.txt").exists());
     let fsr3_active = fsr3_enabled.then(|| fsr3.as_deref().unwrap());
 
@@ -154,6 +162,11 @@ fn main() {
         } else {
             println!("cargo:rustc-link-lib=dylib=vulkan");
         }
+    }
+    println!("cargo:rustc-link-search=native={}", sdl3.join("lib").display());
+    let pc = std::fs::read_to_string(sdl3.join("lib/pkgconfig/sdl3.pc")).expect("SDL's sdl3.pc");
+    for lib in build_plan::pkg_config_libs(&pc) {
+        println!("cargo:rustc-link-lib={lib}");
     }
     match target.os.as_str() {
         "windows" => {

@@ -1,4 +1,4 @@
-//! Bevy-native controller plugin: reads Bevy `Gamepad` components (`GilrsPlugin`), tracks active
+//! Bevy-native controller plugin: reads Bevy `Gamepad` components (sdl_gamepad.rs), tracks active
 //! input modality (`KeyboardMouse` vs `Gamepad`) and PlayStation/Xbox glyph style, produces
 //! Scaleform `_global.Gamepad` button/direction repeat events, drives the console radial wheel &
 //! Battle Menu quickslot triggers, and exposes analog stick axes to the camera and GUI data tree.
@@ -6,8 +6,9 @@
 use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
 use crate::input::controls::Pointer;
+use crate::input::sdl_gamepad::PadGlyphs;
 use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
@@ -149,10 +150,6 @@ pub struct ControllerState {
     /// Digital button IDs pressed on the `KeyboardMouse -> Gamepad` switch frame whose matching release should also
     /// be swallowed so movies never see an orphan `RELEASED` event.
     suppressed_release_buttons: Vec<u8>,
-    /// Per-gamepad `[left, right]` flags recording whether `GamepadAxis::LeftZ` / `RightZ` has been
-    /// observed resting negative (`< -0.5`), indicating gilrs's bipolar `[-1.0, 1.0]` default axis
-    /// range rather than a `[0.0, 1.0]` axis.
-    trigger_axis_bipolar: HashMap<Entity, [bool; 2]>,
 }
 
 impl Default for ControllerState {
@@ -181,16 +178,11 @@ impl Default for ControllerState {
             require_lt_release_for_radial: false,
             mode_switched_this_frame: false,
             suppressed_release_buttons: Vec::new(),
-            trigger_axis_bipolar: HashMap::new(),
         }
     }
 }
 
 impl ControllerState {
-    fn trigger_axis_bipolar(&self, entity: Entity) -> [bool; 2] {
-        self.trigger_axis_bipolar.get(&entity).copied().unwrap_or([false; 2])
-    }
-
     pub fn is_gamepad(&self) -> bool {
         self.mode == InputDeviceMode::Gamepad
     }
@@ -253,7 +245,7 @@ const RIGHT_STICK_BUTTONS: [u8; 4] = [
 /// Minimum physical mouse movement delta (pixels) in a frame before switching back to Keyboard/Mouse mode.
 const MOUSE_SWITCH_THRESHOLD: f32 = 6.0;
 
-/// Detects PlayStation vs Xbox glyph style from Bevy's `Gamepad` entity `Name`.
+/// Detects PlayStation vs Xbox glyph style from the name of a controller whose model SDL does not know ([`PadGlyphs`]).
 pub fn detect_glyphs_from_name(name: Option<&str>) -> ControllerGlyphs {
     let Some(name) = name else {
         return ControllerGlyphs::Xbox;
@@ -273,44 +265,15 @@ pub fn detect_glyphs_from_name(name: Option<&str>) -> ControllerGlyphs {
     }
 }
 
-/// Minimum negative axis reading on `LeftZ` / `RightZ` that identifies a bipolar (`-1.0..=1.0`)
-/// analog trigger axis (as produced by gilrs's default mapping on Linux `evdev`, where `ABS_Z` /
-/// `ABS_RZ` rest near `-1.0`, cross `0.0` at 50% pull, and reach `+1.0` at full pull).
-const BIPOLAR_TRIGGER_AXIS_THRESHOLD: f32 = -0.5;
-/// Tiny residual floor after remapping `[-1.0, 1.0]` -> `[0.0, 1.0]` (gilrs maps `0..=255` rest `0`
-/// to `-0.9921875`, which remaps to `0.0039`).
-const TRIGGER_AXIS_REST_EPSILON: f32 = 0.01;
-
-/// Reads an analog trigger value in `0.0..=1.0`, falling back to its digital press state and, for
-/// pads with no gilrs SDL mapping (which report `ABS_Z` / `ABS_RZ` on `LeftZ` / `RightZ`), the
-/// matching Z axis. When `axis_bipolar` is true, remaps gilrs's `[-1.0, 1.0]` axis range to
-/// `[0.0, 1.0]` so actuation matches the 50% threshold of mapped triggers instead of 75%.
-fn trigger_value(pad: &Gamepad, button: GamepadButton, axis_bipolar: bool) -> f32 {
-    let button_value = pad
-        .get(button)
-        .unwrap_or_else(|| if pad.pressed(button) { 1.0 } else { 0.0 });
-    let axis = match button {
-        GamepadButton::LeftTrigger2 => pad.get(GamepadAxis::LeftZ),
-        GamepadButton::RightTrigger2 => pad.get(GamepadAxis::RightZ),
-        _ => None,
-    };
-    let axis_value = match axis {
-        Some(v) if axis_bipolar => {
-            let normalized = (v + 1.0) * 0.5;
-            if normalized < TRIGGER_AXIS_REST_EPSILON {
-                0.0
-            } else {
-                normalized
-            }
-        }
-        Some(v) => v,
-        None => 0.0,
-    };
-    button_value.max(axis_value).clamp(0.0, 1.0)
+/// Reads an analog trigger value in `0.0..=1.0`, falling back to its digital press state.
+fn trigger_value(pad: &Gamepad, button: GamepadButton) -> f32 {
+    pad.get(button)
+        .unwrap_or_else(|| if pad.pressed(button) { 1.0 } else { 0.0 })
+        .clamp(0.0, 1.0)
 }
 
 /// Whether `pad` produced any meaningful input this frame (button press, trigger pull, or stick past deadzone).
-fn gamepad_has_activity(pad: &Gamepad, config: &ControllerConfig, trigger_axis_bipolar: [bool; 2]) -> bool {
+fn gamepad_has_activity(pad: &Gamepad, config: &ControllerConfig) -> bool {
     let any_digital = pad.get_just_pressed().next().is_some()
         || pad.get_pressed().next().is_some()
         || pad.get_just_released().next().is_some();
@@ -321,8 +284,8 @@ fn gamepad_has_activity(pad: &Gamepad, config: &ControllerConfig, trigger_axis_b
     let right = pad.right_stick();
     apply_radial_deadzone(left.x, left.y, config.deadzone_left) != (0.0, 0.0)
         || apply_radial_deadzone(right.x, right.y, config.deadzone_right) != (0.0, 0.0)
-        || trigger_value(pad, GamepadButton::LeftTrigger2, trigger_axis_bipolar[0]) >= config.trigger_threshold
-        || trigger_value(pad, GamepadButton::RightTrigger2, trigger_axis_bipolar[1]) >= config.trigger_threshold
+        || trigger_value(pad, GamepadButton::LeftTrigger2) >= config.trigger_threshold
+        || trigger_value(pad, GamepadButton::RightTrigger2) >= config.trigger_threshold
 }
 
 /// Bevy plugin registering native controller polling, mode switching, and gameplay action dispatch.
@@ -389,7 +352,7 @@ fn sync_controller_cursor_visibility(
     reason = "reads Bevy keyboard, mouse, gamepad, window focus, and controller config/state"
 )]
 pub fn poll_controller(
-    pads: Query<(Entity, &Gamepad, Option<&Name>)>,
+    pads: Query<(Entity, &Gamepad, Option<&Name>, Option<&PadGlyphs>)>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
@@ -409,25 +372,11 @@ pub fn poll_controller(
     let prev_mode = state.mode;
     let prev_glyphs = state.glyphs;
 
-    state.trigger_axis_bipolar.retain(|&entity, _| pads.contains(entity));
-    for (entity, pad, _) in pads.iter() {
-        let left_neg = pad
-            .get(GamepadAxis::LeftZ)
-            .is_some_and(|v| v < BIPOLAR_TRIGGER_AXIS_THRESHOLD);
-        let right_neg = pad
-            .get(GamepadAxis::RightZ)
-            .is_some_and(|v| v < BIPOLAR_TRIGGER_AXIS_THRESHOLD);
-        if left_neg || right_neg {
-            let entry = state.trigger_axis_bipolar.entry(entity).or_default();
-            entry[0] |= left_neg;
-            entry[1] |= right_neg;
-        }
-    }
     // Pick the active gamepad: keep the previously active one if it still exists and has activity,
     // otherwise switch to whichever connected gamepad moved or pressed a button this frame.
     let active_entry = if focused && config.preference != ControllerPreference::Disabled {
         pads.iter()
-            .find(|(entity, pad, _)| gamepad_has_activity(pad, &config, state.trigger_axis_bipolar(*entity)))
+            .find(|(_, pad, ..)| gamepad_has_activity(pad, &config))
             .or_else(|| {
                 state
                     .active_gamepad
@@ -438,8 +387,7 @@ pub fn poll_controller(
         None
     };
 
-    let pad_active_now = active_entry
-        .is_some_and(|(entity, pad, _)| gamepad_has_activity(pad, &config, state.trigger_axis_bipolar(entity)));
+    let pad_active_now = active_entry.is_some_and(|(_, pad, ..)| gamepad_has_activity(pad, &config));
     let kbm_active_now = focused
         && (keys.get_just_pressed().next().is_some()
             || mouse_buttons.get_just_pressed().next().is_some()
@@ -469,19 +417,18 @@ pub fn poll_controller(
     let mode_switched = state.mode != prev_mode;
     state.mode_switched_this_frame = mode_switched;
 
-    if let Some((entity, pad, name)) = active_entry {
+    if let Some((entity, pad, name, glyphs)) = active_entry {
         state.active_gamepad = Some(entity);
         if !matches!(config.preference, ControllerPreference::ForceGamepad(_)) {
-            state.glyphs = detect_glyphs_from_name(name.map(Name::as_str));
+            state.glyphs = glyphs.map_or_else(|| detect_glyphs_from_name(name.map(Name::as_str)), |known| known.0);
         }
 
         let left_raw = pad.left_stick();
         let right_raw = pad.right_stick();
         let (lx, ly) = apply_radial_deadzone(left_raw.x, left_raw.y, config.deadzone_left);
         let (rx, ry) = apply_radial_deadzone(right_raw.x, right_raw.y, config.deadzone_right);
-        let bipolar = state.trigger_axis_bipolar(entity);
-        let lt = trigger_value(pad, GamepadButton::LeftTrigger2, bipolar[0]);
-        let rt = trigger_value(pad, GamepadButton::RightTrigger2, bipolar[1]);
+        let lt = trigger_value(pad, GamepadButton::LeftTrigger2);
+        let rt = trigger_value(pad, GamepadButton::RightTrigger2);
 
         state.analog = if mode_switched {
             ControllerAnalog::default()
@@ -1247,6 +1194,21 @@ mod tests {
     }
 
     #[test]
+    fn a_known_models_glyphs_win_over_its_name() {
+        let mut app = gamepad_test_app();
+        let mut pad = Gamepad::default();
+        pad.digital_mut().press(GamepadButton::South);
+        app.world_mut().spawn((
+            pad,
+            Name::new("HORI Fighting Commander"),
+            PadGlyphs(ControllerGlyphs::PlayStation),
+        ));
+        app.world_mut().run_schedule(PreUpdate);
+        let state = app.world().resource::<ControllerState>();
+        assert_eq!(state.glyphs, ControllerGlyphs::PlayStation);
+    }
+
+    #[test]
     fn auto_switches_between_gamepad_and_keyboard_mouse() {
         let mut app = test_app(ControllerPreference::Auto);
         let mut pad = Gamepad::default();
@@ -1544,147 +1506,6 @@ mod tests {
         app.update();
         let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
         assert_eq!(msgs, vec![KeyMessage::Other("HideFullScreenGUIMessage")]);
-    }
-
-    /// A pad gilrs only has the default mapping for reports its triggers as the `LeftZ` / `RightZ`
-    /// axes instead of the `LeftTrigger2` / `RightTrigger2` buttons; a pull on either must still
-    /// cycle the console Book tabs.
-    #[cfg(feature = "gui")]
-    #[test]
-    fn gamepad_trigger_axes_cycle_the_book_tabs() {
-        use paragon_core::gui::full_screen::Screen;
-
-        let mut app = gamepad_test_app();
-        let mut w = paragon_core::world::World::default();
-        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
-        crate::scripting::rules::rules_into(app.world_mut(), w);
-        let tree = crate::ui::gui::SharedTree::default();
-        {
-            let mut t = tree.lock();
-            t.controller.console_movies_available = true;
-            t.controller.active = true;
-        }
-        app.insert_resource(tree.clone())
-            .add_message::<KeyMessage>()
-            .add_message::<CameraTarget>()
-            .add_systems(Update, dispatch_world_actions);
-
-        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
-        tree.lock().full_screens.show_only(Screen::Inventory);
-        app.world_mut()
-            .resource_mut::<GameModeController>()
-            .set_mode_for_test(GameMode::Gui);
-        app.world_mut()
-            .resource_mut::<paragon_core::input::InputState>()
-            .modes
-            .activate(
-                paragon_core::input::modes::Slot::GameMode,
-                paragon_core::input::tables::Group::GameModeGUI,
-            );
-
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::RightZ, 0.9);
-        }
-        app.update();
-        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert_eq!(msgs, vec![KeyMessage::CycleScreen(true)]);
-
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::RightZ, 0.0);
-            pad.analog_mut().set(GamepadAxis::LeftZ, 0.9);
-        }
-        app.update();
-        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert_eq!(msgs, vec![KeyMessage::CycleScreen(false)]);
-    }
-
-    /// On Linux evdev, gilrs's `axis_value` normalizes `ABS_Z` / `ABS_RZ` (`0..=255`) to
-    /// `[-0.9921875, +1.0]` (`0.0` at 50% pull). Once observed resting negative, `LeftZ`/`RightZ`
-    /// must remap to `[0.0, 1.0]` so rest reads `0.0` without switching modes and actuation fires
-    /// at 50% pull (`0.0`) rather than requiring 75% pull (`+0.5`).
-    #[cfg(feature = "gui")]
-    #[test]
-    fn gamepad_bipolar_trigger_axes_rest_at_zero_and_actuate_at_half_pull() {
-        use paragon_core::gui::full_screen::Screen;
-
-        let mut app = gamepad_test_app();
-        app.world_mut().resource_mut::<ControllerState>().mode = InputDeviceMode::KeyboardMouse;
-        let mut w = paragon_core::world::World::default();
-        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
-        crate::scripting::rules::rules_into(app.world_mut(), w);
-        let tree = crate::ui::gui::SharedTree::default();
-        {
-            let mut t = tree.lock();
-            t.controller.console_movies_available = true;
-            t.controller.active = true;
-        }
-        app.insert_resource(tree.clone())
-            .add_message::<KeyMessage>()
-            .add_message::<CameraTarget>()
-            .add_systems(Update, dispatch_world_actions);
-
-        let pad_id = app.world_mut().spawn(Gamepad::default()).id();
-        tree.lock().full_screens.show_only(Screen::Inventory);
-        app.world_mut()
-            .resource_mut::<GameModeController>()
-            .set_mode_for_test(GameMode::Gui);
-        app.world_mut()
-            .resource_mut::<paragon_core::input::InputState>()
-            .modes
-            .activate(
-                paragon_core::input::modes::Slot::GameMode,
-                paragon_core::input::tables::Group::GameModeGUI,
-            );
-
-        // Resting evdev 0/255 (-0.9921875): must map to exact 0.0 and stay in KeyboardMouse mode.
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::LeftZ, -0.992_187_5);
-            pad.analog_mut().set(GamepadAxis::RightZ, -0.992_187_5);
-        }
-        app.update();
-        let ctrl = app.world().resource::<ControllerState>();
-        assert_eq!(ctrl.mode, InputDeviceMode::KeyboardMouse);
-        assert_eq!(ctrl.analog.left_trigger, 0.0);
-        assert_eq!(ctrl.analog.right_trigger, 0.0);
-
-        // Switch into Gamepad mode cleanly so subsequent trigger pulls dispatch Book actions.
-        app.world_mut().resource_mut::<ControllerState>().mode = InputDeviceMode::Gamepad;
-
-        // 25% physical pull (-0.5): maps to 0.25, below 0.50 threshold.
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::RightZ, -0.5);
-        }
-        app.update();
-        assert!((app.world().resource::<ControllerState>().analog.right_trigger - 0.25).abs() < 1e-5);
-        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert!(msgs.is_empty());
-
-        // 50% physical pull (0.0): maps to 0.50, crosses threshold and cycles Book right.
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::RightZ, 0.0);
-        }
-        app.update();
-        assert!((app.world().resource::<ControllerState>().analog.right_trigger - 0.50).abs() < 1e-5);
-        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert_eq!(msgs, vec![KeyMessage::CycleScreen(true)]);
-
-        // Release RT back to rest (-0.9921875) and pull LT to 50% (0.0): cycles Book left.
-        {
-            let mut pad = app.world_mut().get_mut::<Gamepad>(pad_id).unwrap();
-            pad.analog_mut().set(GamepadAxis::RightZ, -0.992_187_5);
-            pad.analog_mut().set(GamepadAxis::LeftZ, 0.0);
-        }
-        app.update();
-        let ctrl = app.world().resource::<ControllerState>();
-        assert_eq!(ctrl.analog.right_trigger, 0.0);
-        assert!((ctrl.analog.left_trigger - 0.50).abs() < 1e-5);
-        let msgs: Vec<KeyMessage> = app.world_mut().resource_mut::<Messages<KeyMessage>>().drain().collect();
-        assert_eq!(msgs, vec![KeyMessage::CycleScreen(false)]);
     }
 
     #[test]

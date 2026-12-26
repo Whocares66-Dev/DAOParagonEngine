@@ -174,7 +174,7 @@ try {
         Select-Object -First 1
     if (-not $fidelityFx) { throw "FidelityFX-MIT.txt not found under $nativeBuild (is the Vulkan SDK installed?)" }
     Copy-Item (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md'), $fidelityFx.FullName $licensesDir
-    Copy-Item (Join-Path $repo 'licenses\PhysX-Apache-2.0.txt') $licensesDir
+    Copy-Item (Join-Path $repo 'licenses\PhysX-Apache-2.0.txt'), (Join-Path $repo 'licenses\SDL3-Zlib.txt') $licensesDir
     Copy-Item (Join-Path $repo 'licenses\LGPL-2.1.txt') (Join-Path $licensesDir 'FFmpeg-LGPL-2.1.txt')
 
     [IO.File]::WriteAllText(

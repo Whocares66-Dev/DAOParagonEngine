@@ -1,6 +1,6 @@
 # Controller Support & Console UI Setup
 
-Paragon includes built-in native controller support on Windows and macOS — supporting Xbox, PlayStation (DualShock 4 / DualSense), and standard HID/XInput gamepads with seamless live switching between keyboard/mouse and controller.
+Paragon includes built-in native controller support on Windows, macOS and Linux — supporting Xbox, PlayStation (DualShock 4 / DualSense), and standard HID/XInput gamepads with seamless live switching between keyboard/mouse and controller.
 
 ## How It Works
 
@@ -112,7 +112,7 @@ Controller mode works automatically by default, and can be overridden with the `
 
 | Value | Behavior |
 | --- | --- |
-| `auto` *(default)* | Automatically switches between PC and Console UI based on last input, and detects Xbox vs. PlayStation glyphs from the controller name |
+| `auto` *(default)* | Automatically switches between PC and Console UI based on last input, and detects Xbox vs. PlayStation glyphs from the controller |
 | `xbox` / `on` / `1` | Force Xbox button glyphs (`XBOX`) in controller mode |
 | `ps` / `ps3` / `ps4` / `ps5` / `playstation` / `dualsense` | Force PlayStation button glyphs (`PS3`) in controller mode |
 | `off` / `disabled` / `pc` / `0` | Disable controller mode and always stay in Keyboard & Mouse UI |

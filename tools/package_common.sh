@@ -26,7 +26,7 @@ stage_licenses() {
     local dst="$1" notice found
     mkdir -p "$dst"
     cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/THIRD-PARTY-NOTICES.md" "$dst/"
-    for notice in PhysX-Apache-2.0.txt FFmpeg-LGPL-2.1.txt; do
+    for notice in PhysX-Apache-2.0.txt FFmpeg-LGPL-2.1.txt SDL3-Zlib.txt; do
         found="$(find "$REPO_ROOT/../native-build" -maxdepth 3 -path "*/licenses/$notice" -print -quit)"
         if [[ -z "$found" ]]; then
             echo "error: $notice not found under $REPO_ROOT/../native-build" >&2

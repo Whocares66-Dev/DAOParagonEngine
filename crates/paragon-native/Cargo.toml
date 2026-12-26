@@ -1,6 +1,6 @@
 [package]
 name = "paragon-native"
-description = "PhysX 5.9.1 collision and FFmpeg Bink video FFI backend"
+description = "PhysX 5.9.1 collision, FFmpeg Bink video and SDL 3 gamepad FFI backend"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

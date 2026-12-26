@@ -138,6 +138,32 @@ pub(crate) fn native_config_stamp(
     )
 }
 
+/// What a static SDL links against, as `cargo:rustc-link-lib` values, from the `Libs:` line of its `sdl3.pc`.
+pub(crate) fn pkg_config_libs(pc: &str) -> Vec<String> {
+    let line = pc
+        .lines()
+        .find_map(|line| line.strip_prefix("Libs:"))
+        .expect("sdl3.pc has a Libs line");
+    line.split_whitespace()
+        .filter(|flag| !flag.starts_with("-L"))
+        .map(|flag| {
+            let framework = flag
+                .strip_prefix("-Wl,-framework,")
+                .or_else(|| flag.strip_prefix("-Wl,-weak_framework,"));
+            if let Some(name) = framework {
+                format!("framework={name}")
+            } else if flag == "-pthread" {
+                "dylib=pthread".to_owned()
+            } else if let Some(name) = flag.strip_prefix("-l") {
+                let kind = if name.starts_with("SDL3") { "static" } else { "dylib" };
+                format!("{kind}={name}")
+            } else {
+                panic!("sdl3.pc links with {flag:?}, which build.rs does not know")
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn os_lock(path: &Path) -> std::fs::File {
     let file = std::fs::OpenOptions::new()
         .create(true)

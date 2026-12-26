@@ -29,7 +29,7 @@ And if you are unpacking a GOG offline installer (see step 2):
 brew install innoextract                              # only needed for GOG offline installers
 ```
 
-- **Xcode Command Line Tools**, `cmake`, `ninja` — required to build `native/` (Paragon's C++20 shim for statically linked CPU-only NVIDIA PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically; there is no DAOLib, DirectXTex, or Wine/SpeedTree DLL dependency).
+- **Xcode Command Line Tools**, `cmake`, `ninja` — required to build `native/` (Paragon's C++20 shim for statically linked CPU-only NVIDIA PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, and SDL 3's gamepad support, all fetched and compiled automatically; there is no DAOLib, DirectXTex, or Wine/SpeedTree DLL dependency).
 - `openjdk` — Java; Homebrew leaves it off `PATH`, so add `$(brew --prefix openjdk)/bin`. Skip it if you have another Java.
 - `innoextract` — unpacks the GOG Windows installer without running Windows (not needed for Steam or copied Windows installs).
 
@@ -141,7 +141,7 @@ Rust through [rustup](https://rustup.rs) (`rust-toolchain.toml` pins the toolcha
 sudo apt install build-essential cmake ninja-build pkg-config curl default-jre-headless libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 ```
 
-CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX and FFmpeg are fetched and compiled by the first build, as on macOS.
+CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX, FFmpeg and SDL are fetched and compiled by the first build, as on macOS.
 
 Playing needs a Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel, NVIDIA's own for NVIDIA) and, under X11, `libxkbcommon-x11-0`. FSR 3.1 is built on Windows only.
 
@@ -185,7 +185,7 @@ Every cargo call goes through `tools\build.ps1`, which runs cargo inside Visual 
 .\tools\build.ps1 build --release -p paragon -p paragon-launcher
 ```
 
-The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe` and `paragon-launcher.exe` in `target\release`. Play a `--release` build: the `dev` profile is unoptimised, for debugging and tests. SpeedTree foliage and wind are generated natively in memory as areas load.
+The first build compiles PhysX, FFmpeg and SDL, then Bevy. It leaves `paragon.exe` and `paragon-launcher.exe` in `target\release`. Play a `--release` build: the `dev` profile is unoptimised, for debugging and tests. SpeedTree foliage and wind are generated natively in memory as areas load.
 
 ### 4. Run
 
@@ -212,7 +212,7 @@ The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe` an
 - `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with sixteen compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
 - With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off, which a build that fails with "The filename or extension is too long (os error 206)" needs; the release scripts set it). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
 - `CARGO_TARGET_DIR` gives a build its own target directory, so concurrent builds do not wait on one lock; `build.ps1` passes it to cargo as `--target-dir`, which keeps `sccache`'s keys shared.
-- The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).
+- The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` (SDL into `sdl3-<target>-<key>`) beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).
 
 ---
 
