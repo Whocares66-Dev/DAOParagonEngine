@@ -349,6 +349,15 @@ impl MovieCache {
             {
                 swf = patched;
             }
+            // `SharedLibrary.SimplePortrait.UpdatePortraitPicture` sets `PortraitPicture_mc.blendMode = "overlay"`.
+            // In `DAOrigins.exe`, `Eclipse::ScaleformRenderer::ApplyBlendMode` (0x00A1FC20, table 0x00C1C840) maps
+            // `Blend_Overlay` (13) to `(ADD, SRCALPHA, INVSRCALPHA)` (normal alpha blending), whereas Ruffle runs
+            // Flash 8's Overlay shader and washes the hero's face out with `PortraitBg_mc` (#653).
+            if (stem.eq_ignore_ascii_case("chargen") || stem.eq_ignore_ascii_case("gp_chargen"))
+                && let Some(patched) = paragon_gui::patch::fix_simple_portrait_blend_mode(&swf)
+            {
+                swf = patched;
+            }
             info!(
                 "gui: {resolved}: {} tags, {}/{} pictures from the atlases, {} missing",
                 report.tags,

@@ -310,6 +310,88 @@ pub fn guard_floating_tooltip_background_init(movie: &[u8]) -> Option<Vec<u8>> {
     append_do_action(movie, &code)
 }
 
+/// Replaces `SharedLibrary.SimplePortrait`'s `"overlay"` blendMode constant with `"normal"` in `chargen.gfx`
+/// and `gp_chargen.gfx` (#653).
+///
+/// BioWare's `SimplePortrait.UpdatePortraitPicture` sets `PortraitPicture_mc.blendMode = "overlay"`. In
+/// `DAOrigins.exe`, `Eclipse::ScaleformRenderer::ApplyBlendMode` (0x00A1FC20, table at 0x00C1C840) maps
+/// `Blend_Overlay` (13) to `(ADD, SRCALPHA, INVSRCALPHA)` — identical to `Blend_Normal` (1). Ruffle implements
+/// Flash 8's Overlay shader blend mode instead, causing `PortraitBg_mc` to wash through and darken or tint the
+/// hero's face on character creation's Appearance/Name and Review screens.
+///
+/// Rewrites the `ConstantPool` (`0x88`) entry in the `DoInitAction` defining `SimplePortrait` in place; all
+/// pool indices and relative branch offsets stay unchanged. Returns `None` if the movie does not contain an
+/// unpatched `SimplePortrait` `"overlay"` entry (idempotent).
+pub fn fix_simple_portrait_blend_mode(movie: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = Reader::new(movie);
+    let mut at = first_tag(&mut reader)?;
+    while at < movie.len() {
+        let tag_start = at;
+        let tag = read_tag(&mut reader, at);
+        if !reader.good || tag.length > movie.len().saturating_sub(tag.body) || tag.code == TAG_END {
+            break;
+        }
+        let tag_end = tag.body + tag.length;
+        at = tag_end;
+        if tag.code != TAG_DO_INIT_ACTION || tag.length < 5 {
+            continue;
+        }
+        let action_at = tag.body + 2;
+        let action = read_action(&mut reader, action_at);
+        if !reader.good || action.code != OP_CONSTANT_POOL || action.next > tag_end || action.body + 2 > action.next {
+            continue;
+        }
+        let count = usize::from(reader.u16(action.body));
+        let mut cursor = action.body + 2;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            entries.push(reader.text(&mut cursor, action.next));
+        }
+        if !reader.good || cursor != action.next {
+            continue;
+        }
+        let is_simple_portrait = entries.contains(&"SimplePortrait")
+            && entries.contains(&"PortraitPicture_mc")
+            && entries.contains(&"blendMode");
+        if !is_simple_portrait {
+            continue;
+        }
+        let overlay_idx = entries.iter().position(|&s| s == "overlay")?;
+
+        let mut pool_body = Vec::with_capacity(action.next - action.body);
+        pool_body.extend_from_slice(&(count as u16).to_le_bytes());
+        for (idx, &entry) in entries.iter().enumerate() {
+            let text = if idx == overlay_idx { "normal" } else { entry };
+            pool_body.extend_from_slice(text.as_bytes());
+            pool_body.push(0);
+        }
+        let pool_len = u16::try_from(pool_body.len()).ok()?;
+
+        let mut new_tag_body = Vec::with_capacity(tag.length);
+        new_tag_body.extend_from_slice(&movie[tag.body..tag.body + 2]);
+        new_tag_body.push(OP_CONSTANT_POOL);
+        new_tag_body.extend_from_slice(&pool_len.to_le_bytes());
+        new_tag_body.extend_from_slice(&pool_body);
+        new_tag_body.extend_from_slice(&movie[action.next..tag_end]);
+
+        let mut new_tag = Vec::with_capacity(6 + new_tag_body.len());
+        new_tag.extend_from_slice(&((TAG_DO_INIT_ACTION << 6) | 0x3F).to_le_bytes());
+        new_tag.extend_from_slice(&(new_tag_body.len() as u32).to_le_bytes());
+        new_tag.extend_from_slice(&new_tag_body);
+
+        let old_tag_len = tag_end - tag_start;
+        let header_len = reader.u32(4);
+        let new_len = header_len
+            .checked_add(new_tag.len() as u32)?
+            .checked_sub(old_tag_len as u32)?;
+        let mut out = movie.to_vec();
+        out.splice(tag_start..tag_end, new_tag);
+        out[4..8].copy_from_slice(&new_len.to_le_bytes());
+        return Some(out);
+    }
+    None
+}
+
 /// Disables `SharedLibrary.OptimizedList`'s Xbox 360 staggered-list throttle (`StaggerInitialLoad = true` in
 /// `gp_inventory.gfx`), which otherwise spawns one visible row every two Flash frames (~0.6 s of empty list pop-in
 /// and 20 frames of continuous stage re-renders). Installing a read-only `false` accessor on
@@ -2665,6 +2747,81 @@ mod tests {
                 }
             }
             assert!(checked > 0, "{file}: expected at least one Description_mc EditText");
+        }
+    }
+
+    #[test]
+    fn fix_simple_portrait_blend_mode_rewrites_overlay_to_normal_and_is_idempotent() {
+        let mut pool_body = Vec::new();
+        let strings = [
+            "SimplePortrait",
+            "PortraitPicture_mc",
+            "blendMode",
+            "overlay",
+            "ShowMovie",
+        ];
+        pool_body.extend_from_slice(&(strings.len() as u16).to_le_bytes());
+        for s in strings {
+            pool_body.extend_from_slice(s.as_bytes());
+            pool_body.push(0);
+        }
+        let mut init_actions = vec![OP_CONSTANT_POOL];
+        init_actions.extend_from_slice(&(pool_body.len() as u16).to_le_bytes());
+        init_actions.extend_from_slice(&pool_body);
+        // Push c[2] ("blendMode"), c[3] ("overlay"), SetMember, End
+        init_actions.extend_from_slice(&[0x96, 4, 0, 8, 2, 8, 3, 0x4F, 0x00]);
+        let mut do_init_body = 827u16.to_le_bytes().to_vec();
+        do_init_body.extend_from_slice(&init_actions);
+        let swf = build_swf(&[swf_tag(TAG_DO_INIT_ACTION, &do_init_body), show_frame_tag()]);
+
+        let patched = fix_simple_portrait_blend_mode(&swf).expect("patch SimplePortrait overlay blendMode");
+        assert!(
+            patched.windows(b"normal\0".len()).any(|w| w == b"normal\0"),
+            "patched SWF must contain normal constant"
+        );
+        assert!(
+            !patched.windows(b"overlay\0".len()).any(|w| w == b"overlay\0"),
+            "patched SWF must no longer contain overlay constant"
+        );
+        assert_eq!(
+            u32::from_le_bytes(patched[4..8].try_into().unwrap()) as usize,
+            patched.len(),
+            "SWF header FileLength must match patched byte length"
+        );
+        assert!(
+            fix_simple_portrait_blend_mode(&patched).is_none(),
+            "already-patched movie must return None (idempotent)"
+        );
+    }
+
+    #[cfg(feature = "ruffle")]
+    #[test]
+    fn fix_simple_portrait_blend_mode_patches_real_chargen_movies_cleanly() {
+        use ruffle_core::swf;
+
+        let Some(game_dir) = std::env::var_os("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .or_else(paragon_assets::detect_install)
+        else {
+            return;
+        };
+        let profile = paragon_assets::profile_folder();
+        let Ok(index) = paragon_assets::Index::build(&game_dir, profile.as_deref(), None) else {
+            return;
+        };
+        for file in ["chargen.gfx", "gp_chargen.gfx"] {
+            let Ok(raw) = index.read(file) else {
+                continue;
+            };
+            let (swf, _) = crate::gfx::to_swf(&raw, &mut |_| None).expect("convert chargen movie");
+            let patched = fix_simple_portrait_blend_mode(&swf).expect("patch SimplePortrait in chargen");
+            assert!(
+                fix_simple_portrait_blend_mode(&patched).is_none(),
+                "{file}: second patch must be a no-op"
+            );
+            let buf = swf::decompress_swf(patched.as_slice()).expect("valid patched SWF header");
+            let parsed = swf::parse_swf(&buf).expect("valid patched SWF tags");
+            assert!(!parsed.tags.is_empty(), "{file}: parsed tags must not be empty");
         }
     }
 }
