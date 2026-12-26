@@ -289,9 +289,24 @@ fn compact_graphics(section: &Section) -> bool {
     section.tab == Tab::Paragon && section.toggles.iter().any(|t| t.option == "DisableBakedLighting")
 }
 
+// Measure and place controls with the same spacing. On the full RT panel
+// Lens Flare takes one extra checkbox, so reclaim its height below the title.
+fn heading_pitch(section: &Section) -> i32 {
+    let normal = HEADING_ROWS as i32 * ROW_PITCH;
+    if compact_graphics(section) && section.toggles.len() >= 7 {
+        normal - CONTROL_HEIGHT
+    } else {
+        normal
+    }
+}
+
+fn toggle_pitch(section: &Section) -> i32 {
+    if compact_graphics(section) { CONTROL_HEIGHT } else { ROW_PITCH }
+}
+
 fn slider_pitch(section: &Section) -> i32 {
     if compact_graphics(section) {
-        return if section.choices.len() >= 8 { CONTROL_HEIGHT } else { ROW_PITCH };
+        return if section.choices.len() >= 8 || section.toggles.len() >= 7 { CONTROL_HEIGHT } else { ROW_PITCH };
     }
     if section.tab == Tab::Paragon
         && section.choices.len() >= 7
@@ -313,7 +328,8 @@ pub fn rows_of(section: &Section) -> usize {
             slider_pitch(section)
         };
     }
-    HEADING_ROWS + section.toggles.len() + ((under + ROW_PITCH - 1) / ROW_PITCH) as usize
+    let height = heading_pitch(section) + section.toggles.len() as i32 * toggle_pitch(section) + under;
+    ((height + ROW_PITCH - 1) / ROW_PITCH) as usize
 }
 
 /// Replaces the dead vanilla `Online` tab in `optionsmenu` with a clean two-column `Paragon` tab:
@@ -997,22 +1013,17 @@ fn place_section(
             x: bar_x + TEXT_RIGHT,
             y: bar_y + TEXT_DOWN,
         });
-        let toggle_pitch = if compact_graphics(section) {
-            CONTROL_HEIGHT
-        } else {
-            ROW_PITCH
-        };
-        for (i, toggle) in section.toggles.iter().enumerate() {
-            let row = rows[HEADING_ROWS + i];
+        let mut y = top.y + heading_pitch(section);
+        for toggle in &section.toggles {
             placements.push(Placement {
                 name: control_instance(&toggle.option),
                 character: columns[side].character,
                 depth: 0,
-                x: row.x,
-                y: row.y - i as i32 * (ROW_PITCH - toggle_pitch),
+                x: top.x,
+                y,
             });
+            y += toggle_pitch(section);
         }
-        let mut y = top.y + HEADING_ROWS as i32 * ROW_PITCH + section.toggles.len() as i32 * toggle_pitch;
         for choice in &section.choices {
             let right = if choice.dropdown {
                 layout.dropdown_right
@@ -1434,6 +1445,7 @@ mod tests {
             column: Some(Column::Right),
             toggles: [
                 "HdrOutput",
+                "LensFlare",
                 "RealtimeShadows",
                 "EnhancedSmaa",
                 "PathTracedIndirect",
@@ -1468,6 +1480,11 @@ mod tests {
         };
         let (patched, shown) = add_sections(&prepared, &[gameplay, interface, graphics]).expect("add Paragon sections");
         assert_eq!(shown, vec![true, true, true]);
+        let flare = patch::find_instance(&patched, "OptLensFlare_mc").expect("Lens Flare checkbox");
+        let last = patch::find_instance(&patched, "OptUpscaling_mc").expect("upscaling slider");
+        assert_eq!(flare.sprite, last.sprite);
+        // The column starts at stage y=222 and Restore Defaults starts at 628.
+        assert!(222 + last.y + CONTROL_HEIGHT <= 628);
 
         let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let files: crate::player::Files = Box::new(move |url| {
