@@ -6,7 +6,7 @@
 //! same `ClientOptions.*` tokens and `ClientOptions.SetClientOptionMessage` / `RestoreDefaults 1` messages as PC so
 //! both UIs share one source of truth and never drift out of sync.
 
-use super::{Section, Tab, control_instance};
+use super::{Choice, Section, Tab, control_instance};
 use crate::patch::{self, Op, Placement, Value};
 
 const TABS_GROUP_EXPORT: &str = "OptionTabsGroup";
@@ -34,11 +34,29 @@ const TOGGLE_PITCH_Y: i32 = 35;
 const PICKER_PITCH_Y: i32 = 70;
 const BUTTON_PITCH_Y: i32 = 46;
 
-/// Patches an uncompressed `gp_optionsmenu.gfx` SWF stream to add a native `Paragon` tab backed by `sections`.
+/// Vertical origin for a choice inserted right beneath `GPOptVSync_mc` (`_y = 113`, checkbox pitch `35`) on
+/// `gp_optionsmenu.gfx`'s Video tab.
+const VIDEO_UNDER_VSYNC_Y: i32 = 113 + TOGGLE_PITCH_Y;
+/// Index in `OptionsMenu.m_aVideoOptions` right after `GPOptVSync_mc` (0: Resolution, 1: Fullscreen, 2: V-Sync).
+const VIDEO_UNDER_VSYNC_INDEX: i32 = 3;
+/// Child clips inside `VideoControls_grp_mc` below `GPOptVSync_mc` shifted down by `PICKER_PITCH_Y`.
+const VIDEO_CLIPS_BELOW_VSYNC: &[&str] = &[
+    "GPOptGamma_mc",
+    "GPOptTexture_mcLabel",
+    "GPOptTexture_mc",
+    "GPOptDetail_mcLabel",
+    "GPOptDetail_mc",
+    "GPOptAntialias_mcLabel",
+    "GPOptAntialias_mc",
+    "GPOptFBFX_mc",
+];
+
+/// Patches an uncompressed `gp_optionsmenu.gfx` SWF stream to add a native `Paragon` tab backed by `sections`,
+/// and optionally inserts `video_choice` directly beneath V-Sync on the Console `Video` tab.
 ///
 /// Idempotent: returns `Some(copy)` unchanged if `ParagonTab_mc` is already placed, or `None` if `movie` is not
 /// `gp_optionsmenu.gfx`.
-pub fn patch_console_options(movie: &[u8], sections: &[Section]) -> Option<Vec<u8>> {
+pub fn patch_console_options(movie: &[u8], sections: &[Section], video_choice: Option<&Choice>) -> Option<Vec<u8>> {
     let tabs_sprite = patch::exported_character(movie, TABS_GROUP_EXPORT)?;
     let tab_instances = patch::instances_of(movie, tabs_sprite);
     if tab_instances.iter().any(|i| i.name == PARAGON_TAB_INSTANCE) {
@@ -88,7 +106,7 @@ pub fn patch_console_options(movie: &[u8], sections: &[Section]) -> Option<Vec<u
         .filter(|s| !s.toggles.is_empty() || !s.choices.is_empty() || !s.buttons.is_empty())
         .collect();
 
-    let code = build_options_patch(&ordered);
+    let code = build_options_patch(&ordered, video_choice);
     patch::append_do_action(&out, &code)
 }
 
@@ -443,8 +461,127 @@ fn build_button_helper() -> Vec<u8> {
     )
 }
 
+/// Builds the `OptionsMenu.GPBuildVideo` wrapper that shifts controls below `GPOptVSync_mc` down by
+/// `PICKER_PITCH_Y` and inserts `choice` right beneath V-Sync (index 3 in `m_aVideoOptions`).
+fn build_video_wrapper(choice: &Choice) -> Vec<u8> {
+    let scroll = || patch::push(&[Value::Register(2)]);
+    let grp = || get_path("OptionsMenu", &["m_mcVideoOptions"]);
+    let instance_name = control_instance(&choice.option);
+    let label_name = format!("{instance_name}Label");
+
+    let mut body = vec![call_method(
+        get_path("OptionsMenu", &["_paragonOrigBuildVideo"]),
+        "call",
+        vec![get_path("OptionsMenu", &[]), scroll()],
+        true,
+    )];
+
+    // Shift every Video control & label below V-Sync down by PICKER_PITCH_Y so nothing overlaps.
+    for &clip_name in VIDEO_CLIPS_BELOW_VSYNC {
+        let clip = || get_dyn_member(grp(), patch::push(&[Value::text(clip_name)]));
+        let shift = set_member(
+            clip(),
+            "_y",
+            add2(
+                get_dyn_member(clip(), patch::push(&[Value::text("_y")])),
+                patch::push(&[Value::Integer(PICKER_PITCH_Y)]),
+            ),
+        );
+        body.push(if_then(clip(), shift));
+    }
+
+    let values_arr = make_array(
+        choice
+            .values
+            .iter()
+            .map(|v| patch::push(&[Value::text(v.clone())]))
+            .collect(),
+    );
+    let init_fn = call_method(
+        get_path("OptionsUtils", &[]),
+        "MakePickerInit",
+        vec![
+            patch::push(&[Value::text(choice.option.clone())]),
+            patch::push(&[Value::text(choice.label.clone())]),
+            patch::push(&[Value::text(choice.tooltip.clone())]),
+            values_arr,
+            patch::push(&[Value::Null]),
+            get_path("OptionsMenu", &["PickEntryCallBack"]),
+        ],
+        false,
+    );
+    let label_mc = || get_dyn_member(grp(), patch::push(&[Value::text(label_name.clone())]));
+    let picker_mc = || get_dyn_member(grp(), patch::push(&[Value::text(instance_name.clone())]));
+
+    body.push(set_dyn_member(
+        get_path("_root", &[]),
+        patch::push(&[Value::text(format!("{instance_name}_init"))]),
+        init_fn,
+    ));
+    body.push(call_method(
+        grp(),
+        "attachMovie",
+        vec![
+            patch::push(&[Value::text("txt_PotionOption")]),
+            patch::push(&[Value::text(label_name.clone())]),
+            call_method(grp(), "getNextHighestDepth", vec![], false),
+        ],
+        true,
+    ));
+    body.push(set_member(
+        label_mc(),
+        "_x",
+        patch::push(&[Value::Integer(PICKER_LABEL_X)]),
+    ));
+    body.push(set_member(
+        label_mc(),
+        "_y",
+        patch::push(&[Value::Integer(VIDEO_UNDER_VSYNC_Y)]),
+    ));
+    body.push(call_method(
+        label_mc(),
+        "SetText",
+        vec![patch::push(&[Value::text(choice.label.clone())])],
+        true,
+    ));
+    body.push(call_method(
+        grp(),
+        "attachMovie",
+        vec![
+            patch::push(&[Value::text("Picker")]),
+            patch::push(&[Value::text(instance_name.clone())]),
+            call_method(grp(), "getNextHighestDepth", vec![], false),
+        ],
+        true,
+    ));
+    body.push(set_member(picker_mc(), "_x", patch::push(&[Value::Float(PICKER_X)])));
+    body.push(set_member(
+        picker_mc(),
+        "_y",
+        patch::push(&[Value::Float(VIDEO_UNDER_VSYNC_Y as f32 + PICKER_Y_OFFSET)]),
+    ));
+    body.push(call_method(
+        get_path("OptionsMenu", &["m_aVideoOptions"]),
+        "splice",
+        vec![
+            patch::push(&[Value::Integer(VIDEO_UNDER_VSYNC_INDEX)]),
+            patch::push(&[Value::Integer(0)]),
+            picker_mc(),
+        ],
+        true,
+    ));
+    body.push(call_method(
+        get_path("OptionsMenu", &["m_mcScrollingWindow", "Scrollable_mc"]),
+        "UpdateScrollValues",
+        vec![],
+        true,
+    ));
+
+    patch::function_with_params(&["scroll"], &patch::join(&body))
+}
+
 /// Builds the standalone Frame 1 `DoAction` patch that wraps `OptionsMenu` after its `DoInitAction` defines it.
-fn build_options_patch(sections: &[&Section]) -> Vec<u8> {
+fn build_options_patch(sections: &[&Section], video_choice: Option<&Choice>) -> Vec<u8> {
     let om = || get_path("OptionsMenu", &[]);
 
     // 1. Wrap `OptionTabsGroup_mc_init` (installed on `_root` by `OptionsMenu.StartScene`) to push `this.ParagonTab_mc`
@@ -651,7 +788,7 @@ fn build_options_patch(sections: &[&Section]) -> Vec<u8> {
         ),
     ]));
 
-    let install = patch::join(&[
+    let mut install_stmts = vec![
         set_member(om(), "_paragonPatched", patch::push(&[Value::Integer(1)])),
         set_member(om(), "_paragonHeader", build_header_helper()),
         set_member(om(), "_paragonToggle", build_toggle_helper()),
@@ -668,7 +805,16 @@ fn build_options_patch(sections: &[&Section]) -> Vec<u8> {
             get_path("OptionsMenu", &["SetCurrentSubOptions"]),
         ),
         set_member(om(), "SetCurrentSubOptions", set_sub_wrapper),
-    ]);
+    ];
+    if let Some(choice) = video_choice {
+        install_stmts.push(set_member(
+            om(),
+            "_paragonOrigBuildVideo",
+            get_path("OptionsMenu", &["GPBuildVideo"]),
+        ));
+        install_stmts.push(set_member(om(), "GPBuildVideo", build_video_wrapper(choice)));
+    }
+    let install = patch::join(&install_stmts);
     if_then(
         patch::join(&[get_path("OptionsMenu", &["_paragonPatched"]), patch::do_op(Op::Not)]),
         install,
@@ -683,7 +829,7 @@ mod tests {
 
     #[test]
     fn non_console_options_returns_none() {
-        assert!(patch_console_options(b"not a swf", &[]).is_none());
+        assert!(patch_console_options(b"not a swf", &[], None).is_none());
     }
 
     #[cfg(feature = "ruffle")]
@@ -835,10 +981,23 @@ mod tests {
             },
         ];
 
-        let patched = patch_console_options(&swf, &sections).expect("patch gp_optionsmenu.gfx");
+        let fps_choice = Choice {
+            option: "FpsLimit".into(),
+            label: "FPS Limit".into(),
+            tooltip: "Cap frame rate without relying on V-Sync (30–120 FPS).".into(),
+            values: [
+                "Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "72 FPS", "75 FPS", "90 FPS", "120 FPS",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            dropdown: false,
+        };
+
+        let patched = patch_console_options(&swf, &sections, Some(&fps_choice)).expect("patch gp_optionsmenu.gfx");
         // Idempotent second call returns identical bytes.
         assert_eq!(
-            patch_console_options(&patched, &sections).as_deref(),
+            patch_console_options(&patched, &sections, Some(&fps_choice)).as_deref(),
             Some(patched.as_slice())
         );
 
@@ -863,6 +1022,7 @@ mod tests {
             ("ui_scale".to_owned(), "1".to_owned()),
             ("font_size".to_owned(), "2".to_owned()),
             ("show_stats".to_owned(), "0".to_owned()),
+            ("FpsLimit".to_owned(), "4".to_owned()),
         ])));
         let messages = Arc::new(Mutex::new(Vec::new()));
 
@@ -929,13 +1089,95 @@ mod tests {
             "OptionGroups must include the 5th Paragon tab"
         );
 
-        // Navigate down 4 steps from Game (0) -> Controls (1) -> Audio (2) -> Video (3) -> Paragon (4).
-        for _ in 0..4 {
+        // Navigate down 3 steps from Game (0) -> Controls (1) -> Audio (2) -> Video (3).
+        for _ in 0..3 {
             gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
             for _ in 0..4 {
                 gui.tick(33.0);
                 pump(&mut gui, &values);
             }
+        }
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.SelectedGroup"),
+            ExternalValue::Number(3.0)
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.ms_nCurrentTab"),
+            ExternalValue::Number(4.0),
+            "Video tab must map to tab 4"
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.length"),
+            ExternalValue::Number(9.0),
+            "Video tab must contain all 8 vanilla controls + FPS Limit beneath V-Sync"
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.2._name"),
+            ExternalValue::String("GPOptVSync_mc".to_owned())
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.3._name"),
+            ExternalValue::String("OptFpsLimit_mc".to_owned())
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_aVideoOptions.4._name"),
+            ExternalValue::String("GPOptGamma_mc".to_owned())
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mcLabel._y"),
+            ExternalValue::Number(VIDEO_UNDER_VSYNC_Y as f64)
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.GPOptGamma_mc._y"),
+            ExternalValue::Number((160 + PICKER_PITCH_Y) as f64)
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.GPOptFBFX_mc._y"),
+            ExternalValue::Number((430 + PICKER_PITCH_Y) as f64)
+        );
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mc.PickedEntry"),
+            ExternalValue::Number(4.0)
+        );
+        assert_eq!(
+            gui.invoke(
+                "_global.OptionsMenu.m_mcVideoOptions.OptFpsLimit_mc.PickerButton_mc",
+                "GetButtonText",
+                &[],
+            ),
+            ExternalValue::String("60 FPS".to_owned())
+        );
+
+        // Enter Video sub-options, step down 3 times to FPS Limit (index 3), press Right -> 72 FPS (index 5).
+        gui.invoke("_global.OptionsMenu", "ConfirmAction", &[]);
+        for _ in 0..4 {
+            gui.tick(33.0);
+        }
+        for _ in 0..3 {
+            gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
+            gui.tick(33.0);
+        }
+        assert_eq!(
+            gui.get_variable("_global.OptionsMenu.SelectedOption"),
+            ExternalValue::Number(3.0)
+        );
+        gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(4.0)]);
+        gui.tick(33.0);
+        assert_eq!(
+            values.lock().unwrap().get("FpsLimit").map(String::as_str),
+            Some("5"),
+            "Pressing Right on Video FPS Limit picker must send ClientOptions.SetClientOptionMessage FpsLimit 5 (msgs: {:?})",
+            messages.lock().unwrap()
+        );
+        // Leave Video sub-options back to the tab column (`CancelAction`), then step down to Paragon (4).
+        gui.invoke("_global.OptionsMenu", "CancelAction", &[]);
+        for _ in 0..4 {
+            gui.tick(33.0);
+        }
+        gui.invoke("_global.OptionsMenu", "SelectNextNode", &[ExternalValue::Number(2.0)]);
+        for _ in 0..4 {
+            gui.tick(33.0);
+            pump(&mut gui, &values);
         }
         assert_eq!(
             gui.get_variable("_global.OptionsMenu.SelectedGroup"),

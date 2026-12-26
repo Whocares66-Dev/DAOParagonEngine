@@ -467,7 +467,9 @@ pub(crate) fn sync_native_options_and_keys(
                                 s
                             })
                             .collect();
-                        if let Some(patched) = options_movie::patch_console_options(&swf, &console_sections) {
+                        if let Some(patched) =
+                            options_movie::patch_console_options(&swf, &console_sections, Some(&patch_fps_choice))
+                        {
                             info!(
                                 "mods: patched gp_optionsmenu.gfx with {} Paragon option section(s)",
                                 console_sections.len()
