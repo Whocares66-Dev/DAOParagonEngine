@@ -5935,6 +5935,7 @@ dependencies = [
  "paragon-mod-sdk",
  "paragon-native",
  "paragon-plugin",
+ "paragon-types",
  "paragon-wasm",
  "rodio",
  "serde",

@@ -9,26 +9,21 @@ use paragon_core::gui::detailed_stats::DetailedStats;
 use paragon_core::input::tables::NumberedInput;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use paragon_plugin::paragon_gui::options_movie::Toggle;
+use paragon_types::options::{
+    META_CONTROLLED_TACTICS, META_DETAILED_STATS, META_SKIP_INTRO_MOVIES, META_TAP_TO_HIGHLIGHT, SECTION_GAMEPLAY,
+};
 
-/// Mod ID used to register and persist Paragon's built-in Gameplay options (`[Gameplay]` in `paragon.ini`).
-pub const GAMEPLAY_MOD_ID: &str = "paragon_gameplay";
-/// Option key for automatic combat tactics on the controlled character.
-pub const KEY_CONTROLLED_TACTICS: &str = "ControlledCharacterTactics";
-/// Option key for dynamic detailed stat, ability, and item breakdowns in tooltips.
-pub const KEY_DETAILED_STATS: &str = "DetailedStats";
-/// Option key for tap-to-toggle object highlighting.
-pub const KEY_TAP_TO_HIGHLIGHT: &str = "TapToHighlight";
-/// Vanilla client option key (`[Movies] DisableIntroMovies` in `DragonAge.ini`, on by default) exposed on the
-/// Paragon tab under **Interface → Skip intro movies** (above **UI Scale**).
-pub const KEY_DISABLE_INTRO_MOVIES: &str = "Movies.DisableIntroMovies";
+pub use paragon_types::options::{
+    GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, KEY_DETAILED_STATS, KEY_DISABLE_INTRO_MOVIES, KEY_TAP_TO_HIGHLIGHT,
+};
 
 /// Native toggle descriptor for `[Movies] DisableIntroMovies` injected into the Paragon tab's `Interface` section
 /// above `UI Scale`, reading and writing `DragonAge.ini` directly without duplicating the setting in `paragon.ini`.
 pub(crate) fn intro_movies_toggle() -> Toggle {
     Toggle {
         option: KEY_DISABLE_INTRO_MOVIES.to_owned(),
-        label: "Skip intro movies".to_owned(),
-        tooltip: "Skip the EA and BioWare logo movies before the Start Menu.".to_owned(),
+        label: META_SKIP_INTRO_MOVIES.label.to_owned(),
+        tooltip: META_SKIP_INTRO_MOVIES.tooltip.to_owned(),
     }
 }
 
@@ -39,26 +34,26 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     };
     registry.register_section(ModOptionSection {
         mod_id: GAMEPLAY_MOD_ID.to_owned(),
-        title: "Gameplay".to_owned(),
+        title: SECTION_GAMEPLAY.to_owned(),
         tab: ModOptionsTab::Paragon,
         column: Some(ModOptionsColumn::Left),
         entries: vec![
             ModOptionEntry::toggle(
                 KEY_CONTROLLED_TACTICS,
-                "Controlled character tactics",
-                "Run tactics automatically for the controlled character.",
+                META_CONTROLLED_TACTICS.label,
+                META_CONTROLLED_TACTICS.tooltip,
                 false,
             ),
             ModOptionEntry::toggle(
                 KEY_DETAILED_STATS,
-                "Detailed stats",
-                "Show in-depth breakdowns of attributes, talents, etc.",
+                META_DETAILED_STATS.label,
+                META_DETAILED_STATS.tooltip,
                 false,
             ),
             ModOptionEntry::toggle(
                 KEY_TAP_TO_HIGHLIGHT,
-                "Tap to highlight",
-                "Tap the highlight key to toggle object highlights. Holding still works as before.",
+                META_TAP_TO_HIGHLIGHT.label,
+                META_TAP_TO_HIGHLIGHT.tooltip,
                 false,
             ),
         ],

@@ -3,6 +3,8 @@
 pub mod constants;
 pub mod display;
 pub mod emitter;
+pub mod i18n;
+pub mod options;
 
 #[cfg(feature = "ecs")]
 pub mod game_mode;

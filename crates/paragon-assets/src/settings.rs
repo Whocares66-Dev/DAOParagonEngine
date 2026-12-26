@@ -2,32 +2,7 @@ use std::path::Path;
 
 use crate::install;
 
-/// Startup choice shared by the launcher and renderer through `[Launcher] Bindless`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BindlessMode {
-    #[default]
-    Auto,
-    Enabled,
-    Disabled,
-}
-
-impl BindlessMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Enabled => "Enabled",
-            Self::Disabled => "Disabled",
-        }
-    }
-
-    pub fn from_ini(value: &str) -> Self {
-        match value.trim() {
-            s if s.eq_ignore_ascii_case("Enabled") => Self::Enabled,
-            s if s.eq_ignore_ascii_case("Disabled") => Self::Disabled,
-            _ => Self::Auto,
-        }
-    }
-}
+pub use paragon_types::options::BindlessMode;
 
 /// The texture quality set ([`set_texture_quality`]).
 pub fn texture_quality() -> i32 {

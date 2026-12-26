@@ -37,6 +37,7 @@ paragon-wasm.workspace = true
 paragon-data.workspace = true
 paragon-formats.workspace = true
 paragon-convert.workspace = true
+paragon-types.workspace = true
 paragon-gui = { workspace = true, optional = true }
 # The remote control's mailbox (Bevy's own channel), read by a thread while an area load holds the main thread (#207).
 async-channel = { version = "2", optional = true }
