@@ -721,12 +721,27 @@ pub(crate) fn register_graphics_options(
             ),
         );
         #[cfg(windows)]
-        entries.insert(after_ao + 1, ModOptionEntry::choice(
-            KEY_NRD, "Ray tracing denoiser",
-            "NVIDIA NRD for lighting and water. Higher quality keeps more history. Off uses the engine filter.",
-            ["Off", "REBLUR Low", "REBLUR Medium", "REBLUR High", "RELAX Low", "RELAX Medium", "RELAX High"]
-                .iter().map(|s| (*s).to_owned()).collect(), 0,
-        ));
+        entries.insert(
+            after_ao + 1,
+            ModOptionEntry::choice(
+                KEY_NRD,
+                "Ray tracing denoiser",
+                "NVIDIA NRD for lighting and water. Higher quality keeps more history. Off uses the engine filter.",
+                [
+                    "Off",
+                    "REBLUR Low",
+                    "REBLUR Medium",
+                    "REBLUR High",
+                    "RELAX Low",
+                    "RELAX Medium",
+                    "RELAX High",
+                ]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+                0,
+            ),
+        );
         if path.is_some() {
             entries.push(ModOptionEntry::toggle(
                 KEY_DISABLE_BAKED,

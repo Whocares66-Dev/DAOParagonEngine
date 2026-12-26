@@ -484,6 +484,13 @@ fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return bilateral_blur_1d(vec2<i32>(in.position.xy), vec2<i32>(1, 0));
 }
 
+fn depth_step(px: vec2<i32>, axis: vec2<i32>, z: f32) -> f32 {
+    let end = vec2<i32>(textureDimensions(linear_depth_tex))-1;
+    let a = z-textureLoad(linear_depth_tex,max(px-axis,vec2<i32>(0)),0).r;
+    let b = textureLoad(linear_depth_tex,min(px+axis,end),0).r-z;
+    return select(a,b,abs(b)<abs(a));
+}
+
 // Pass 3: Separable vertical depth-aware bilateral blur at scratch resolution.
 @fragment
 fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -505,12 +512,20 @@ fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let displacement = (projected+u.history.xy-uv-u.jitter_uv.xy)*u.viewport.zw*size;
     let still_path = u.path.x>1.5 && length(displacement)<0.025;
     if still_path {
-        let dz = abs(textureLoad(past_depth,px,0).r-old.z);
+        // At grazing angles the jittered depth samples on the same plane
+        // can differ by more than the disocclusion threshold. Estimate the
+        // expected depth shift, using the nearer slope at silhouettes.
+        let step_uv = (projected-uv)*u.viewport.zw*size;
+        let x = vec2<i32>(1,0);
+        let y = vec2<i32>(0,1);
+        let slope = vec2<f32>(depth_step(px,x,depth),depth_step(px,y,depth));
+        let expected = clamp(dot(slope,step_uv),-0.02*depth,0.02*depth);
+        let dz = abs(textureLoad(past_depth,px,0).r-old.z+expected);
         let stable = 1.-smoothstep(0.006+0.001*old.z,0.018+0.005*old.z,dz);
         let previous = textureLoad(past_light,px,0);
         let delta = max(length(previous.rgb-current.rgb),abs(previous.a-current.a));
         // Respond immediately to moving shadows and large light changes.
-        let history_weight = 0.94*stable*(1.-smoothstep(0.10,0.36,delta));
+        let history_weight = 0.955*stable*(1.-smoothstep(0.12,0.40,delta));
         return mix(current,previous,history_weight);
     }
     let coord = (u.viewport.xy + projected*u.viewport.zw)*size-0.5;

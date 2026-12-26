@@ -569,7 +569,12 @@ fn init_gtao_pipelines(
             GTAO_FORMAT.into(),
         );
         // Reuse the idle horizontal blur target for current-frame direct light.
-        lighting.fragment.as_mut().unwrap().targets.push(Some(GTAO_FORMAT.into()));
+        lighting
+            .fragment
+            .as_mut()
+            .unwrap()
+            .targets
+            .push(Some(GTAO_FORMAT.into()));
         let id = cache.queue_render_pipeline(lighting);
         let reflection = cache.queue_render_pipeline(fullscreen_pipeline(
             "dao_water_reflection".into(),

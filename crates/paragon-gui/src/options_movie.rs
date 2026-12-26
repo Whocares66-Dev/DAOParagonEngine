@@ -301,12 +301,20 @@ fn heading_pitch(section: &Section) -> i32 {
 }
 
 fn toggle_pitch(section: &Section) -> i32 {
-    if compact_graphics(section) { CONTROL_HEIGHT } else { ROW_PITCH }
+    if compact_graphics(section) {
+        CONTROL_HEIGHT
+    } else {
+        ROW_PITCH
+    }
 }
 
 fn slider_pitch(section: &Section) -> i32 {
     if compact_graphics(section) {
-        return if section.choices.len() >= 8 || section.toggles.len() >= 7 { CONTROL_HEIGHT } else { ROW_PITCH };
+        return if section.choices.len() >= 8 || section.toggles.len() >= 7 {
+            CONTROL_HEIGHT
+        } else {
+            ROW_PITCH
+        };
     }
     if section.tab == Tab::Paragon
         && section.choices.len() >= 7

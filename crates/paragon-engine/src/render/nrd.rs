@@ -169,7 +169,15 @@ impl Denoisers {
         pass(
             encoder,
             0,
-            &[(1, &source), (2, depth), (3, &v[0]), (4, &v[1]), (5, &v[3]), (6, &v[4]), (14, direct)],
+            &[
+                (1, &source),
+                (2, depth),
+                (3, &v[0]),
+                (4, &v[1]),
+                (5, &v[3]),
+                (6, &v[4]),
+                (14, direct),
+            ],
         );
         pass(
             encoder,
@@ -238,7 +246,14 @@ impl Denoisers {
         pass(
             encoder,
             2,
-            &[(1, &source), (2, depth), (9, &v[5]), (10, &v[6]), (11, &v[7]), (14, direct)],
+            &[
+                (1, &source),
+                (2, depth),
+                (9, &v[5]),
+                (10, &v[6]),
+                (11, &v[7]),
+                (14, direct),
+            ],
         );
         encoder.copy_texture_to_texture(f.images[7].as_image_copy(), raw.as_image_copy(), size);
         if water {

@@ -86,8 +86,9 @@ pub(super) fn extract(
         let caster = lod.filter(|_| woody && skin.is_none());
         // Tree parts are hidden individually by the raster LOD system. Still
         // honour the level root so unloaded/hidden rooms cannot cast shadows.
-        if !visible.get() && (caster.is_none()
-            || !parent.is_some_and(|p| parents.get(p.parent()).is_ok_and(|v| v.get()))) {
+        if !visible.get()
+            && (caster.is_none() || !parent.is_some_and(|p| parents.get(p.parent()).is_ok_and(|v| v.get())))
+        {
             continue;
         }
         let model = transform.to_matrix();

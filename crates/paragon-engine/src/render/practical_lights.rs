@@ -308,10 +308,6 @@ fn extract_practical_lights(
                 }
             }
         }
-        static DUMP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *DUMP.get_or_init(|| std::env::var("PARAGON_RT_DUMP_LIGHTS").as_deref() == Ok("1")) {
-            bevy::log::info_once!("PARAGON_RT lights: {:?}", out.ray_lights);
-        }
     }
 }
 

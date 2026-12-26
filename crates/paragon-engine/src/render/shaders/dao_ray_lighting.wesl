@@ -249,6 +249,17 @@ fn ray_point(px: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(v.xy + offset*v.z,v.z);
 }
 
+// On a plane, reciprocal depth varies linearly across pixels. Use both
+// neighbours there so tiny depth changes cannot flip the chosen side.
+// Keep the one-sided estimate at silhouettes and across sharp creases.
+fn ray_tangent(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    let single = surface_along(p,a,b);
+    if u.path.x<1.5 || min(a.z,b.z)<=0. { return single; }
+    let error = abs(p.z/a.z + p.z/b.z - 2.);
+    let planar = 1.-smoothstep(0.00001,0.00015,error);
+    return mix(single,(b-a)*0.5,planar);
+}
+
 // Keep the original combined output for the engine filter and NRD fallback.
 struct RayLightingOutput {
     @location(0) combined: vec4<f32>,
@@ -271,8 +282,8 @@ fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
     let right = ray_point(px+x, size);
     let above = ray_point(px-y, size);
     let below = ray_point(px+y, size);
-    let dx = surface_along(here, left, right);
-    let dy = surface_along(here, above, below);
+    let dx = ray_tangent(here, left, right);
+    let dy = ray_tangent(here, above, below);
     // On a one-pixel blade both neighbours may belong to the background.
     // Never derive a surface normal from that depth jump or return unlit albedo.
     let footprint = u.lens_proj.xy * here.z / (u.viewport.zw*vec2<f32>(size));
