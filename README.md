@@ -35,6 +35,8 @@ Paragon reads directly from your existing installation of *Dragon Age: Origins* 
 2. Run **`paragon.exe`** directly — Paragon automatically detects standard GOG, Steam, and EA App installs, loads your installed DLC, and shares your existing `Documents\BioWare\Dragon Age\` saves and `override/` mods.
 3. *(Optional)* Run **`paragon-launcher.exe`** to choose a custom game folder or change display/audio settings outside the game.
 
+For experimental Vulkan ray tracing, see the [setup, graphics options and tests](docs/ray-tracing.md).
+
 ### macOS
 
 Because *Dragon Age: Origins* is distributed as a Windows install, macOS setup has a one-time preparation step (automated by scripts under `tools/`):

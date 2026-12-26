@@ -197,7 +197,7 @@ fn layer_sample(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> 
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
-    let mip_scale = exp2(view.mip_bias);
+    let mip_scale = exp2(max(view.mip_bias,-0.75));
     let gx = ddx_uv * inside * scale * mip_scale;
     let gy = ddy_uv * inside * scale * mip_scale;
     var out: Layer;
@@ -446,6 +446,12 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, n, light.pos_reach.xyz, in.position.xy);
         dynamic_diffuse += brightness * fall * light.color.rgb;
     }
+    // Match Terrain1 when the ray pass supplies all lighting, including
+    // when distant terrain switches to an older material permutation.
+    if scene_fog[material.fog_scene.x].params.w > 0.5 {
+        let base = srgb_to_linear_extended(albedo * authored_relief(detail.z));
+        return vec4<f32>(apply_scene_fog(base,view.world_position-p,scene_fog[material.fog_scene.x]),1.);
+    }
     var lit_authored: vec3<f32>;
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
@@ -569,6 +575,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let power = dao_calmed_exponent(authored_power, n);
 
     let albedo_authored = albedo.rgb * authored_relief(detail.z);
+    if scene_fog[material.fog_scene.x].params.w > 0.5 {
+        return vec4<f32>(apply_scene_fog(srgb_to_linear_extended(albedo_authored),view.world_position-p,scene_fog[material.fog_scene.x]),1.);
+    }
     @if(DAO_PBR)
     let use_pbr = material.model.z > 0.5;
     @if(DAO_PBR)

@@ -423,14 +423,20 @@ fn vertex(in: Vertex) -> VertexOutput {
     return out;
 }
 
+// Temporal upscaling's negative mip bias aliases narrow cutouts. Keep the
+// same footprint in the colour, depth and velocity passes.
+fn foliage_bias(part: u32) -> f32 {
+    return select(max(view.mip_bias,-0.65), max(view.mip_bias,-0.15), part != 0u);
+}
+
 @if(PREPASS_PIPELINE)
 fn tree_prepass_discard(in: VertexOutput) {
     let part = u32(material.variant.x);
     if (part == 3u) {
         let uv0 = billboard_uv(in.images.x, in.uv);
         let uv1 = billboard_uv(in.images.y, in.uv);
-        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, view.mip_bias);
-        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, view.mip_bias);
+        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, foliage_bias(part));
+        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, foliage_bias(part));
         @if(A2C_PREPASS_CORE) {
             let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
             let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
@@ -446,14 +452,15 @@ fn tree_prepass_discard(in: VertexOutput) {
             }
         }
     } else if (material.variant.y > 0.0) {
-        let decal = textureSampleBias(diffuse_texture, diffuse_sampler, in.uv, view.mip_bias);
+        let decal = textureSampleBias(diffuse_texture, diffuse_sampler, in.uv, foliage_bias(part));
+        let opacity = decal.a * select(material.variant.w,1.0,part==0u);
         @if(A2C_PREPASS_CORE) {
-            if (sharpen_cutout_alpha(decal.a, in.alpha.x) < 0.99) {
+            if (sharpen_cutout_alpha(opacity, in.alpha.x) < 0.99) {
                 discard;
             }
         }
         @else {
-            if (!alpha_passes(decal.a, in.alpha.x)) {
+            if (!alpha_passes(opacity, in.alpha.x)) {
                 discard;
             }
         }
@@ -547,8 +554,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // draw's, billboards1, is kept (the order of the two draws is inferred).
         let uv0 = billboard_uv(in.images.x, in.uv);
         let uv1 = billboard_uv(in.images.y, in.uv);
-        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, view.mip_bias);
-        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, view.mip_bias);
+        let decal0 = textureSampleBias(diffuse_texture, diffuse_sampler, uv0, foliage_bias(part));
+        let decal1 = textureSampleBias(diffuse_texture, diffuse_sampler, uv1, foliage_bias(part));
         @if(ALPHA_TO_COVERAGE) {
             let cov0 = sharpen_cutout_alpha(decal0.a * in.alpha.x, material.variant.z);
             let cov1 = sharpen_cutout_alpha(decal1.a * in.alpha.y, material.variant.z);
@@ -573,7 +580,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             decal = select(decal0, decal1, pass1);
         }
     } else {
-        decal = textureSampleBias(diffuse_texture, diffuse_sampler, uv, view.mip_bias);
+        decal = textureSampleBias(diffuse_texture, diffuse_sampler, uv, foliage_bias(part));
         if (part == 0u) {
             // Keep the trunk visible over bright terrain in linear HDR, preserving spt_branch's
             // height fade (`max(smoothstep(5.0, 14.0, cam_z - world_z), fade)`). Branches have no alpha test.
@@ -703,7 +710,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         dynamic_diffuse += diffuse_term * fall * light.color.rgb;
     }
     let colour_authored = fog_authored(
-        decal.rgb * frame_colour(lit * kept + dynamic_diffuse),
+        select(decal.rgb * frame_colour(lit * kept + dynamic_diffuse), decal.rgb, fog_row.params.w > 0.5),
         view.world_position - in.world_position,
         fog_row,
     );

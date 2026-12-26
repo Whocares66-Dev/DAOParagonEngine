@@ -59,6 +59,9 @@ pub struct SceneFogRow {
 
 impl SceneFogRow {
     const BYTES: usize = 32;
+    /// Level params.w is a GPU-only flag shared by the material families.
+    /// The render prepare step sets it only when the ray composite can run.
+    pub(crate) const LEVEL_RELIGHT_OFFSET: u64 = ((FogScene::Level as usize + 1) * Self::BYTES - 4) as u64;
 
     /// A scene's fog: its authored colour (clamped >= 0), intensity and cap (`AreaLook::fog`), none where it has no fog.
     pub fn of(fog: Option<(Vec3, f32, f32)>) -> Self {

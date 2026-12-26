@@ -52,7 +52,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lit_authored = max(sun * lightmap.a + lightmap.rgb + material.ambient.rgb, vec3<f32>(0.0)); // mad_pp, add_pp v0
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, uv);      // r1
     let colour_authored = fog_authored(
-        lit_authored * diffuse.rgb,
+        select(lit_authored * diffuse.rgb, diffuse.rgb, scene_fog[material.fog_scene.x].params.w > 0.5),
         view.world_position - in.world_position.xyz,
         scene_fog[material.fog_scene.x],
     );

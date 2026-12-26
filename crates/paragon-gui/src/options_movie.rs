@@ -284,13 +284,60 @@ pub fn heading_instance(slot: Slot, tab: Tab) -> String {
     format!("{prefix}{}x{}_mc", slot.x, slot.y)
 }
 
+// Fit the optional eighth slider above Restore Defaults on the full RT tab.
+fn compact_graphics(section: &Section) -> bool {
+    section.tab == Tab::Paragon && section.toggles.iter().any(|t| t.option == "DisableBakedLighting")
+}
+
+// Measure and place controls with the same spacing. On the full RT panel
+// Lens Flare takes one extra checkbox, so reclaim its height below the title.
+fn heading_pitch(section: &Section) -> i32 {
+    let normal = HEADING_ROWS as i32 * ROW_PITCH;
+    if compact_graphics(section) && section.toggles.len() >= 7 {
+        normal - CONTROL_HEIGHT
+    } else {
+        normal
+    }
+}
+
+fn toggle_pitch(section: &Section) -> i32 {
+    if compact_graphics(section) {
+        CONTROL_HEIGHT
+    } else {
+        ROW_PITCH
+    }
+}
+
+fn slider_pitch(section: &Section) -> i32 {
+    if compact_graphics(section) {
+        return if section.choices.len() >= 8 || section.toggles.len() >= 7 {
+            CONTROL_HEIGHT
+        } else {
+            ROW_PITCH
+        };
+    }
+    if section.tab == Tab::Paragon
+        && section.choices.len() >= 7
+        && section.choices.iter().any(|c| c.option == "RayTracedGi")
+    {
+        36
+    } else {
+        SLIDER_PITCH
+    }
+}
+
 /// Number of vertical grid rows a section occupies.
 pub fn rows_of(section: &Section) -> usize {
     let mut under = section.buttons.len() as i32 * BUTTON_PITCH;
     for choice in &section.choices {
-        under += if choice.dropdown { DROPDOWN_PITCH } else { SLIDER_PITCH };
+        under += if choice.dropdown {
+            DROPDOWN_PITCH
+        } else {
+            slider_pitch(section)
+        };
     }
-    HEADING_ROWS + section.toggles.len() + ((under + ROW_PITCH - 1) / ROW_PITCH) as usize
+    let height = heading_pitch(section) + section.toggles.len() as i32 * toggle_pitch(section) + under;
+    ((height + ROW_PITCH - 1) / ROW_PITCH) as usize
 }
 
 /// Replaces the dead vanilla `Online` tab in `optionsmenu` with a clean two-column `Paragon` tab:
@@ -485,7 +532,7 @@ pub fn add_video_screen_choice(movie: &[u8], choice: &Choice) -> Option<Vec<u8>>
     let setup = if choice.dropdown {
         dropdown_setup(choice)
     } else {
-        slider_setup(choice)
+        slider_setup(choice, false)
     };
     let patched = patch::place_in_sprite(&working, sprite, &placements)?;
     patch::insert_before(
@@ -606,18 +653,30 @@ fn values_array(choice: &Choice) -> Vec<u8> {
     patch::join(&[patch::push(&values), patch::do_op(Op::InitArray)])
 }
 
-fn slider_setup(choice: &Choice) -> Vec<u8> {
+fn slider_setup(choice: &Choice, has_ray_toggle: bool) -> Vec<u8> {
+    // MakeSliderPickerInit accepts a controlling client option and its required state.
+    // The native observer handles dimming and disables the thumb and arrow buttons.
+    let tied = has_ray_toggle
+        && matches!(
+            choice.option.as_str(),
+            "EnhancedAo" | "RayTracedAoQuality" | "RayTracedGi" | "RayDenoiser"
+        );
     patch::join(&[
         patch::push(&[
             Value::Register(SETUP_REGISTER),
             Value::text(format!("{}_init", control_instance(&choice.option))),
         ]),
+        if tied {
+            patch::push(&[Value::Bool(choice.option != "EnhancedAo"), Value::text("RayTracedAo")])
+        } else {
+            Vec::new()
+        },
         values_array(choice),
         patch::push(&[
             Value::text(choice.tooltip.clone()),
             Value::text(choice.label.clone()),
             Value::text(choice.option.clone()),
-            Value::Integer(4),
+            Value::Integer(if tied { 6 } else { 4 }),
             Value::text("OptionsUtils"),
         ]),
         patch::do_op(Op::GetVariable),
@@ -1044,17 +1103,17 @@ fn place_section(
             x: bar_x + TEXT_RIGHT,
             y: bar_y + TEXT_DOWN,
         });
-        for (i, toggle) in section.toggles.iter().enumerate() {
-            let row = rows[HEADING_ROWS + i];
+        let mut y = top.y + heading_pitch(section);
+        for toggle in &section.toggles {
             placements.push(Placement {
                 name: control_instance(&toggle.option),
                 character: columns[side].character,
                 depth: 0,
-                x: row.x,
-                y: row.y,
+                x: top.x,
+                y,
             });
+            y += toggle_pitch(section);
         }
-        let mut y = top.y + (HEADING_ROWS + section.toggles.len()) as i32 * ROW_PITCH;
         for choice in &section.choices {
             let right = if choice.dropdown {
                 layout.dropdown_right
@@ -1074,7 +1133,11 @@ fn place_section(
                 x: top.x + right,
                 y: y + down,
             });
-            y += if choice.dropdown { DROPDOWN_PITCH } else { SLIDER_PITCH };
+            y += if choice.dropdown {
+                DROPDOWN_PITCH
+            } else {
+                slider_pitch(section)
+            };
         }
         for button in &section.buttons {
             placements.push(Placement {
@@ -1096,7 +1159,10 @@ fn place_section(
         if choice.dropdown {
             additions.push_setup(&dropdown_setup(choice));
         } else {
-            additions.push_setup(&slider_setup(choice));
+            additions.push_setup(&slider_setup(
+                choice,
+                section.toggles.iter().any(|t| t.option == "RayTracedAo"),
+            ));
         }
     }
     for button in &section.buttons {
@@ -1118,6 +1184,17 @@ fn place_tab(
     let Some(mut slots) = free_slots(movie, tab) else {
         return;
     };
+    // Use the spare top margin on a full RT tab. Move both columns as a
+    // unit so all 16 controls retain their hit areas above Restore Defaults.
+    if tab == Tab::Paragon
+        && sections
+            .iter()
+            .any(|s| compact_graphics(s) && s.toggles.len() + s.choices.len() >= 16)
+    {
+        for slot in &mut slots {
+            slot.y -= 24;
+        }
+    }
     for (i, section) in sections.iter().enumerate() {
         if section.tab != tab {
             continue;
@@ -1466,8 +1543,53 @@ mod tests {
             }],
             buttons: Vec::new(),
         };
-        let (patched, shown) = add_sections(&prepared, &[gameplay, interface]).expect("add Gameplay + Interface");
-        assert_eq!(shown, vec![true, true]);
+        let graphics = Section {
+            title: "Graphics".into(),
+            tab: Tab::Paragon,
+            column: Some(Column::Right),
+            toggles: [
+                "EnhancedSmaa",
+                "HdrOutput",
+                "LensFlare",
+                "RealtimeShadows",
+                "DistantFog",
+                "PathTracedIndirect",
+                "RayTracedAo",
+                "DisableBakedLighting",
+            ]
+            .map(|key| Toggle {
+                option: key.into(),
+                label: key.into(),
+                tooltip: key.into(),
+            })
+            .to_vec(),
+            choices: [
+                "LodDistance",
+                "EnhancedAo",
+                "RayTracedAoQuality",
+                "RayTracedGi",
+                "RayDenoiser",
+                "EnhancedBloom",
+                "EnhancedSharpening",
+                "Upscaling",
+            ]
+            .map(|key| Choice {
+                option: key.into(),
+                label: key.into(),
+                tooltip: key.into(),
+                values: vec!["Low".into(), "Medium".into(), "High".into()],
+                dropdown: false,
+            })
+            .to_vec(),
+            buttons: Vec::new(),
+        };
+        let (patched, shown) = add_sections(&prepared, &[gameplay, interface, graphics]).expect("add Paragon sections");
+        assert_eq!(shown, vec![true, true, true]);
+        let flare = patch::find_instance(&patched, "OptLensFlare_mc").expect("Lens Flare checkbox");
+        let last = patch::find_instance(&patched, "OptUpscaling_mc").expect("upscaling slider");
+        assert_eq!(flare.sprite, last.sprite);
+        // The column starts at stage y=222 and Restore Defaults starts at 628.
+        assert!(222 + last.y + CONTROL_HEIGHT <= 628);
 
         let messages = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let files: crate::player::Files = Box::new(move |url| {
@@ -1499,6 +1621,7 @@ mod tests {
         .expect("start optionsmenu in Ruffle");
 
         let token_value = Arc::new(Mutex::new("0".to_owned()));
+        let ray_active = std::cell::Cell::new("0");
         let seen_tokens = Arc::new(Mutex::new(Vec::<String>::new()));
         let pump = |gui: &mut Gui| {
             let tv = token_value.clone();
@@ -1511,6 +1634,8 @@ mod tests {
                     st.lock().unwrap().push(path.to_owned());
                     let text = if path == "ClientOptions.ControlledCharacterTactics" {
                         Some(tv.lock().unwrap().clone())
+                    } else if path == "ClientOptions.RayTracedAo" {
+                        Some(ray_active.get().to_owned())
                     } else {
                         Some("0".to_owned())
                     };
@@ -1562,6 +1687,31 @@ mod tests {
             pump(&mut gui);
         }
 
+        for state in ["0", "1", "0"] {
+            ray_active.set(state);
+            for _ in 0..4 {
+                pump(&mut gui);
+                gui.tick(33.0);
+            }
+            for (clip, enabled) in [
+                ("OptEnhancedAo_mc", state == "0"),
+                ("OptRayTracedAoQuality_mc", state == "1"),
+                ("OptRayTracedGi_mc", state == "1"),
+                ("OptRayDenoiser_mc", state == "1"),
+            ] {
+                let path = gui.find_clip_path(clip).unwrap();
+                assert_eq!(
+                    gui.get_variable(&format!("{path}.Slider_mc._alpha")),
+                    ExternalValue::Number(if enabled { 100.0 } else { 50.0 })
+                );
+                for arrow in ["UpArrow_mc", "DownArrow_mc"] {
+                    assert_eq!(
+                        gui.get_variable(&format!("{path}.{arrow}.enabled")),
+                        ExternalValue::Bool(enabled)
+                    );
+                }
+            }
+        }
         let current_tab = gui.get_variable("OptionsMenu.ms_nCurrentTab");
         assert_eq!(current_tab, ExternalValue::Number(1.0), "Paragon tab keeps tab index 1");
         assert_eq!(
@@ -1597,14 +1747,14 @@ mod tests {
             "Movies.DisableIntroMovies token observer must register: {tokens:?}"
         );
 
-        // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 195 + 15)
+        // Click the Gameplay -> Controlled character tactics checkbox at its stage position (85 + 20, 171 + 15)
         // and verify it sends `ClientOptions.SetClientOptionMessage ControlledCharacterTactics 1`, then back to `0`.
         messages.lock().unwrap().clear();
-        gui.mouse_move(105.0, 210.0);
+        gui.mouse_move(105.0, 186.0);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.mouse_button(105.0, 186.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.mouse_button(105.0, 186.0, 0, false);
         gui.tick(33.0);
         let toggle_on = messages.lock().unwrap().clone();
         assert!(
@@ -1617,9 +1767,9 @@ mod tests {
         *token_value.lock().unwrap() = "1".to_owned();
         pump(&mut gui);
         messages.lock().unwrap().clear();
-        gui.mouse_button(105.0, 210.0, 0, true);
+        gui.mouse_button(105.0, 186.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 210.0, 0, false);
+        gui.mouse_button(105.0, 186.0, 0, false);
         gui.tick(33.0);
         let toggle_off = messages.lock().unwrap().clone();
         assert!(
@@ -1630,13 +1780,13 @@ mod tests {
         );
 
         // Click Interface -> Skip intro movies (3 rows for Gameplay + 2 heading rows for Interface = 5 * 35 below top:
-        // y = 210 + 3 * 35 = 315) and verify dotted client option key.
+        // y = 186 + 3 * 35 = 291) and verify dotted client option key.
         messages.lock().unwrap().clear();
-        gui.mouse_move(105.0, 315.0);
+        gui.mouse_move(105.0, 291.0);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 315.0, 0, true);
+        gui.mouse_button(105.0, 291.0, 0, true);
         gui.tick(33.0);
-        gui.mouse_button(105.0, 315.0, 0, false);
+        gui.mouse_button(105.0, 291.0, 0, false);
         gui.tick(33.0);
         let skip_intro = messages.lock().unwrap().clone();
         assert!(

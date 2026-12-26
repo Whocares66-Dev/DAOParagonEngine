@@ -316,6 +316,15 @@ pub(crate) fn load_and_persist_mod_options(
             {
                 registry.apply_ini(&mod_id, &text);
             }
+            use crate::render::enhancements::{GRAPHICS_MOD_ID, KEY_GI, KEY_PATH_TRACING, KEY_RAY_AO};
+            if mod_id == GRAPHICS_MOD_ID && registry.get_bool(&mod_id, KEY_PATH_TRACING) == Some(true) {
+                if registry.get_bool(&mod_id, KEY_RAY_AO) == Some(false) {
+                    registry.set_bool(&mod_id, KEY_RAY_AO, true);
+                }
+                if registry.get_choice(&mod_id, KEY_GI) == Some(0) {
+                    registry.set_choice(&mod_id, KEY_GI, 1);
+                }
+            }
             state.loaded_mods.insert(mod_id);
         }
         state.loaded_registry_version = Some(registry.version());
