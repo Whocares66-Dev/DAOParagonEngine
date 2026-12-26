@@ -97,21 +97,46 @@ pub struct DaoTerrainBindings {
     scene_fog: Handle<ShaderBuffer>,
 }
 
-delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
-    params: m.params.clone(),
-    palette: m.palette.clone(),
-    lightmap: m.lightmap.clone(),
-    mask_v: m.mask_v.clone(),
-    mask_a: m.mask_a.clone(),
-    mask_a2: m.mask_a2.clone(),
-    normal_palette: m.normal_palette.clone(),
-    reflection: m.reflection.clone(),
-    scene_lights: SCENE_LIGHTS,
-    dynamic_lights: DYNAMIC_LIGHTS,
-    orm: m.orm.clone(),
-    height: m.height.clone(),
-    scene_fog: SCENE_FOG,
-});
+/// Pipeline specialization key for [`DaoTerrain`]: render state plus compile-time `DAO_PBR` / `DAO_HEIGHT`
+/// specialization flags so vanilla terrain pays zero PBR or parallax occlusion overhead (#644).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TerrainDrawKey {
+    pub draw: Draw,
+    pub pbr: bool,
+    pub authored_height: bool,
+}
+
+impl TerrainDrawKey {
+    fn from_material(m: &DaoTerrain) -> Self {
+        Self {
+            draw: m.state,
+            pbr: m.params.model.z > 0.5 || m.params.model.w > 0.5,
+            authored_height: m.params.model.y > 0.5,
+        }
+    }
+}
+
+delegate_draw_bindings!(
+    DaoTerrain,
+    DaoTerrainBindings,
+    TerrainDrawKey,
+    |m| TerrainDrawKey::from_material(m),
+    |m| DaoTerrainBindings {
+        params: m.params.clone(),
+        palette: m.palette.clone(),
+        lightmap: m.lightmap.clone(),
+        mask_v: m.mask_v.clone(),
+        mask_a: m.mask_a.clone(),
+        mask_a2: m.mask_a2.clone(),
+        normal_palette: m.normal_palette.clone(),
+        reflection: m.reflection.clone(),
+        scene_lights: SCENE_LIGHTS,
+        dynamic_lights: DYNAMIC_LIGHTS,
+        orm: m.orm.clone(),
+        height: m.height.clone(),
+        scene_fog: SCENE_FOG,
+    }
+);
 
 draw_state!(DaoTerrain);
 
@@ -145,10 +170,11 @@ impl Material for DaoTerrain {
 fn specialize_terrain_pipeline(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     mesh_key: bevy::pbr::MeshPipelineKey,
-    draw: &Draw,
+    key: &TerrainDrawKey,
 ) {
-    crate::render::state::apply(descriptor, draw);
+    crate::render::state::apply(descriptor, &key.draw);
     crate::render::material::apply_opaque_no_discard(descriptor, mesh_key);
+    crate::render::material::apply_pbr_and_height(descriptor, key.pbr, key.authored_height);
     if super::is_shadow_pass(descriptor, mesh_key) {
         descriptor.primitive.cull_mode = None;
     }
@@ -272,20 +298,51 @@ mod tests {
             zero_initialize_workgroup_memory: true,
         };
 
+        let draw_key = TerrainDrawKey {
+            draw,
+            pbr: false,
+            authored_height: false,
+        };
         let depth = Key::DEPTH_PREPASS;
         let mut main_pass = base_descriptor(false, true);
-        specialize_terrain_pipeline(&mut main_pass, depth | Key::VIEW_PROJECTION_PERSPECTIVE, &draw);
+        specialize_terrain_pipeline(&mut main_pass, depth | Key::VIEW_PROJECTION_PERSPECTIVE, &draw_key);
         assert_eq!(main_pass.primitive.cull_mode, Some(Face::Back));
+        let main_defs = &main_pass.fragment.as_ref().unwrap().shader_defs;
+        assert!(!main_defs.iter().any(
+            |d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_PBR || n == super::super::DAO_HEIGHT)
+        ));
+
+        let mut pbr_height_pass = base_descriptor(false, true);
+        specialize_terrain_pipeline(
+            &mut pbr_height_pass,
+            depth | Key::VIEW_PROJECTION_PERSPECTIVE,
+            &TerrainDrawKey {
+                draw,
+                pbr: true,
+                authored_height: true,
+            },
+        );
+        let pbr_defs = &pbr_height_pass.fragment.as_ref().unwrap().shader_defs;
+        assert!(
+            pbr_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_PBR))
+        );
+        assert!(
+            pbr_defs
+                .iter()
+                .any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == super::super::DAO_HEIGHT))
+        );
 
         for key in [depth, depth | Key::NORMAL_PREPASS, depth | Key::MOTION_VECTOR_PREPASS] {
             let mut camera = base_descriptor(true, key != depth);
-            specialize_terrain_pipeline(&mut camera, key, &draw);
+            specialize_terrain_pipeline(&mut camera, key, &draw_key);
             assert_eq!(camera.primitive.cull_mode, main_pass.primitive.cull_mode, "{key:?}");
         }
 
         for projection in [Key::VIEW_PROJECTION_PERSPECTIVE, Key::VIEW_PROJECTION_ORTHOGRAPHIC] {
             let mut shadow_pass = base_descriptor(true, false);
-            specialize_terrain_pipeline(&mut shadow_pass, depth | projection, &draw);
+            specialize_terrain_pipeline(&mut shadow_pass, depth | projection, &draw_key);
             assert_eq!(shadow_pass.primitive.cull_mode, None, "{projection:?}");
         }
     }
@@ -308,19 +365,29 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         );
 
         let mat_group = ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3);
-        let check_samples = |m: &crate::render::shader_validation::LinkedModule, func, tex, relief, label: &str| {
-            assert_eq!(m.calls(func, "dao_bicubic_lightmap_taps"), relief, "{label}");
-            assert_eq!(
-                m.sample_count(func, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Gradient { .. })),
-                if relief { 4 } else { 0 },
-                "{label}"
-            );
-            assert_eq!(
-                m.sample_count(func, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
-                if relief { 0 } else { 1 },
-                "{label}"
-            );
-        };
+        let check_samples =
+            |m: &crate::render::shader_validation::LinkedModule, func, grad_func, tex, relief, label: &str| {
+                let active_fn = if relief {
+                    assert!(m.calls(func, grad_func), "{label}: {func} -> {grad_func}");
+                    grad_func
+                } else {
+                    func
+                };
+                assert_eq!(m.calls(active_fn, "dao_bicubic_lightmap_taps"), relief, "{label}");
+                assert_eq!(
+                    m.sample_count(active_fn, tex, |lvl, _| matches!(
+                        lvl,
+                        naga::SampleLevel::Gradient { .. }
+                    )),
+                    if relief { 4 } else { 0 },
+                    "{label}"
+                );
+                assert_eq!(
+                    m.sample_count(active_fn, tex, |lvl, _| matches!(lvl, naga::SampleLevel::Auto)),
+                    if relief { 0 } else { 1 },
+                    "{label}"
+                );
+            };
 
         for relief in [false, true] {
             let label = format!("lightmap_caller (relief={relief})");
@@ -330,17 +397,32 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                 &label,
             );
             let m = validate_and_lower_with_caps(&label, &wgsl, Capabilities::empty(), msl_2_1_options());
-            check_samples(&m, "dao_sample_lightmap", None, relief, &label);
+            check_samples(
+                &m,
+                "dao_sample_lightmap",
+                "dao_sample_lightmap_grad",
+                None,
+                relief,
+                &label,
+            );
 
             let t_defs = [mat_group.clone(), ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief)];
             let tr = harness.link_module("dao_terrain.wesl", include_str!("../shaders/dao_terrain.wesl"), &t_defs);
             for fn_name in ["fragment", "terrain3"] {
                 assert!(tr.calls(fn_name, "dao_sample_lightmap") && !tr.calls(fn_name, "dao_bicubic_lightmap_taps"));
             }
-            check_samples(&tr, "dao_sample_lightmap", None, relief, "dao_terrain");
+            check_samples(
+                &tr,
+                "dao_sample_lightmap",
+                "dao_sample_lightmap_grad",
+                None,
+                relief,
+                "dao_terrain",
+            );
 
             // Non-bindless `dao_static` delegates to `dao_sample_lightmap`; bindless inlines bicubic taps
-            // directly on `bindless_textures_2d[...]` to avoid Naga's SPIR-V `OpFunctionCall` mismatch.
+            // directly on `bindless_textures_2d[...]` inside `sample_lightmap_grad` to avoid Naga's
+            // SPIR-V `OpFunctionCall` mismatch on `binding_array` arguments.
             for bindless in [false, true] {
                 let s_defs = [
                     mat_group.clone(),
@@ -353,6 +435,7 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                     check_samples(
                         &st,
                         "sample_lightmap",
+                        "sample_lightmap_grad",
                         Some("bindless_textures_2d"),
                         relief,
                         "dao_static_bindless",
@@ -360,7 +443,14 @@ fn fragment(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
                 } else {
                     assert!(st.calls("sample_lightmap", "dao_sample_lightmap"));
                     assert!(!st.calls("sample_lightmap", "dao_bicubic_lightmap_taps"));
-                    check_samples(&st, "dao_sample_lightmap", None, relief, "dao_static");
+                    check_samples(
+                        &st,
+                        "dao_sample_lightmap",
+                        "dao_sample_lightmap_grad",
+                        None,
+                        relief,
+                        "dao_static",
+                    );
                 }
             }
         }

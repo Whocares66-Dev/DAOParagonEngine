@@ -365,11 +365,16 @@ pub(super) fn sync_controller_tree(
     tree: Res<SharedTree>,
     install: Option<Res<Install>>,
     controller: Option<Res<crate::input::controller::ControllerState>>,
+    cache: Option<Res<super::movies::MovieCache>>,
+    names: Option<Res<super::movies::MovieNames>>,
     mut checked_overlay: Local<Option<u64>>,
+    mut warmed_console_overlay: Local<Option<u64>>,
     mut movies_available: Local<bool>,
 ) {
+    let mut current_generation = None;
     if let Some(install) = install.as_deref() {
         let generation = install.0.overlay_generation();
+        current_generation = Some(generation);
         if *checked_overlay != Some(generation) {
             *checked_overlay = Some(generation);
             *movies_available = install.0.has("battlemenu.gfx")
@@ -377,13 +382,24 @@ pub(super) fn sync_controller_tree(
                 || install.0.has("gp_mainmenu.gfx");
         }
     }
-    let mut t = tree.lock();
-    t.controller.console_movies_available = *movies_available;
-    if let Some(controller) = controller.as_deref() {
-        t.controller.active = controller.is_gamepad();
-        t.controller.glyphs = controller.glyphs;
-        t.controller.analog = controller.analog;
-        t.controller.radial_open = controller.radial_open;
+    let console_ui_active = {
+        let mut t = tree.lock();
+        t.controller.console_movies_available = *movies_available;
+        if let Some(controller) = controller.as_deref() {
+            t.controller.active = controller.is_gamepad();
+            t.controller.glyphs = controller.glyphs;
+            t.controller.analog = controller.analog;
+            t.controller.radial_open = controller.radial_open;
+        }
+        t.controller.console_ui_active()
+    };
+    if console_ui_active
+        && let Some(generation) = current_generation
+        && *warmed_console_overlay != Some(generation)
+        && let (Some(install), Some(cache), Some(names)) = (install.as_deref(), cache.as_deref(), names.as_deref())
+    {
+        *warmed_console_overlay = Some(generation);
+        super::movies::convert_ahead_console(cache.clone(), install.0.clone(), names.0.clone());
     }
 }
 

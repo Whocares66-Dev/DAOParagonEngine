@@ -167,6 +167,48 @@ fn dof_downsample(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(out_rgb, pack_coc(signed_coc));
 }
 
+struct CocAccum {
+    near_coc: f32,
+    near_rgb: vec3<f32>,
+    near_w: f32,
+    far_rgb: vec3<f32>,
+    far_w: f32,
+};
+
+fn add_coc_tap(acc: ptr<function, CocAccum>, s: vec4<f32>, w: f32, far_cap: f32) {
+    let c = unpack_coc(s.a);
+    let n = near_from_coc(c);
+    let f = far_from_coc(c);
+    (*acc).near_coc += n * w;
+    (*acc).near_rgb += s.rgb * (n * w);
+    (*acc).near_w += n * w;
+    let wf = min(f, far_cap) * w;
+    (*acc).far_rgb += s.rgb * wf;
+    (*acc).far_w += wf;
+}
+
+fn resolve_coc_blur(acc: CocAccum, orig_rgb: vec3<f32>, out_near: f32, orig_far: f32) -> vec4<f32> {
+    var far_col = orig_rgb;
+    if acc.far_w > 0.0001 {
+        far_col = acc.far_rgb / acc.far_w;
+    }
+    var out_rgb = orig_rgb;
+    var out_coc = 0.0;
+    if out_near > COC_DEADZONE && acc.near_w > 0.0001 {
+        let near_col = acc.near_rgb / acc.near_w;
+        if orig_far > COC_DEADZONE && acc.far_w > 0.0001 {
+            out_rgb = mix(far_col, near_col, out_near);
+        } else {
+            out_rgb = near_col;
+        }
+        out_coc = out_near;
+    } else if orig_far > COC_DEADZONE && acc.far_w > 0.0001 {
+        out_rgb = far_col;
+        out_coc = -orig_far;
+    }
+    return vec4<f32>(out_rgb, pack_coc(out_coc));
+}
+
 // Depth-aware separable 7-tap Gaussian blur with CoC-gated sub-texel linear filtering.
 fn blur_coc(uv: vec2<f32>, axis: vec2<f32>, orig: vec4<f32>) -> vec4<f32> {
     let dims = vec2<i32>(textureDimensions(first));
@@ -178,11 +220,7 @@ fn blur_coc(uv: vec2<f32>, axis: vec2<f32>, orig: vec4<f32>) -> vec4<f32> {
     let orig_near = near_from_coc(orig_coc);
     let orig_far = far_from_coc(orig_coc);
 
-    var near_coc_blur = 0.0;
-    var near_rgb = vec3<f32>(0.0);
-    var near_w = 0.0;
-    var far_rgb = vec3<f32>(0.0);
-    var far_w = 0.0;
+    var acc = CocAccum(0.0, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0);
 
     for (var k = 0; k < 7; k++) {
         let g = WEIGHTS[k];
@@ -192,52 +230,12 @@ fn blur_coc(uv: vec2<f32>, axis: vec2<f32>, orig: vec4<f32>) -> vec4<f32> {
         let frac = clamp(dot(pos - base_f, axis), 0.0, 1.0);
         let p0 = clamp(base, vec2<i32>(0), dims - vec2<i32>(1));
         let p1 = clamp(base + axis_i, vec2<i32>(0), dims - vec2<i32>(1));
-
-        let s0 = textureLoad(first, p0, 0);
-        let w0 = g * (1.0 - frac);
-        let c0 = unpack_coc(s0.a);
-        let n0 = near_from_coc(c0);
-        let f0 = far_from_coc(c0);
-        near_coc_blur += n0 * w0;
-        near_rgb += s0.rgb * (n0 * w0);
-        near_w += n0 * w0;
-        let wf0 = min(f0, orig_far) * w0;
-        far_rgb += s0.rgb * wf0;
-        far_w += wf0;
-
-        let s1 = textureLoad(first, p1, 0);
-        let w1 = g * frac;
-        let c1 = unpack_coc(s1.a);
-        let n1 = near_from_coc(c1);
-        let f1 = far_from_coc(c1);
-        near_coc_blur += n1 * w1;
-        near_rgb += s1.rgb * (n1 * w1);
-        near_w += n1 * w1;
-        let wf1 = min(f1, orig_far) * w1;
-        far_rgb += s1.rgb * wf1;
-        far_w += wf1;
+        add_coc_tap(&acc, textureLoad(first, p0, 0), g * (1.0 - frac), orig_far);
+        add_coc_tap(&acc, textureLoad(first, p1, 0), g * frac, orig_far);
     }
 
-    let out_near = saturate(2.0 * max(near_coc_blur, orig_near) - orig_near);
-    var far_col = orig.rgb;
-    if far_w > 0.0001 {
-        far_col = far_rgb / far_w;
-    }
-    var out_rgb = orig.rgb;
-    var out_coc = 0.0;
-    if out_near > COC_DEADZONE && near_w > 0.0001 {
-        let near_col = near_rgb / near_w;
-        if orig_far > COC_DEADZONE && far_w > 0.0001 {
-            out_rgb = mix(far_col, near_col, out_near);
-        } else {
-            out_rgb = near_col;
-        }
-        out_coc = out_near;
-    } else if orig_far > COC_DEADZONE && far_w > 0.0001 {
-        out_rgb = far_col;
-        out_coc = -orig_far;
-    }
-    return vec4<f32>(out_rgb, pack_coc(out_coc));
+    let out_near = saturate(2.0 * max(acc.near_coc, orig_near) - orig_near);
+    return resolve_coc_blur(acc, orig.rgb, out_near, orig_far);
 }
 
 // HBlurCoC (fBlurWidth, fWindowWidth).
@@ -267,11 +265,7 @@ fn dof_small(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let orig_far = far_from_coc(orig_coc);
     let half_step = 0.5 * value(0u) / max(vec2<f32>(value(1u), value(2u)), vec2<f32>(1.0)) * vec2<f32>(dims);
 
-    var near_coc_blur = 0.0;
-    var near_rgb = vec3<f32>(0.0);
-    var near_w = 0.0;
-    var far_rgb = vec3<f32>(0.0);
-    var far_w = 0.0;
+    var acc = CocAccum(0.0, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0);
 
     for (var k = 0; k < 4; k++) {
         let corner = vec2<f32>(select(-1.0, 1.0, (k & 1) == 1), select(-1.0, 1.0, (k & 2) == 2));
@@ -284,40 +278,12 @@ fn dof_small(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         for (var dy = 0; dy < 2; dy++) {
             for (var dx = 0; dx < 2; dx++) {
                 let px = clamp(base + vec2<i32>(dx, dy), vec2<i32>(0), dims - vec2<i32>(1));
-                let w = 0.25 * wx[dx] * wy[dy];
-                let s = textureLoad(first, px, 0);
-                let sc = unpack_coc(s.a);
-                let sn = near_from_coc(sc);
-                let sf = far_from_coc(sc);
-                near_coc_blur += sn * w;
-                near_rgb += s.rgb * (sn * w);
-                near_w += sn * w;
-                let wf = min(sf, orig_far) * w;
-                far_rgb += s.rgb * wf;
-                far_w += wf;
+                add_coc_tap(&acc, textureLoad(first, px, 0), 0.25 * wx[dx] * wy[dy], orig_far);
             }
         }
     }
 
-    var far_col = orig.rgb;
-    if far_w > 0.0001 {
-        far_col = far_rgb / far_w;
-    }
-    var out_rgb = orig.rgb;
-    var out_coc = 0.0;
-    if near_coc_blur > COC_DEADZONE && near_w > 0.0001 {
-        let near_col = near_rgb / near_w;
-        if orig_far > COC_DEADZONE && far_w > 0.0001 {
-            out_rgb = mix(far_col, near_col, near_coc_blur);
-        } else {
-            out_rgb = near_col;
-        }
-        out_coc = near_coc_blur;
-    } else if orig_far > COC_DEADZONE && far_w > 0.0001 {
-        out_rgb = far_col;
-        out_coc = -orig_far;
-    }
-    return vec4<f32>(out_rgb, pack_coc(out_coc));
+    return resolve_coc_blur(acc, orig.rgb, acc.near_coc, orig_far);
 }
 
 // ComposeOnScreenDoF (fFarFade, fFocusDistance, fFocalRadius, fFocalPlane, fMaxBlur, Debug_RenderBlurRadius,
@@ -340,31 +306,17 @@ fn dof_compose(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let wx = vec2<f32>(1.0 - f.x, f.x);
     let wy = vec2<f32>(1.0 - f.y, f.y);
 
-    var near_a = 0.0;
-    var near_rgb = vec3<f32>(0.0);
-    var near_w = 0.0;
-    var far_rgb = vec3<f32>(0.0);
-    var far_w = 0.0;
+    var acc = CocAccum(0.0, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), 0.0);
     for (var dy = 0; dy < 2; dy++) {
         for (var dx = 0; dx < 2; dx++) {
             let px = clamp(base + vec2<i32>(dx, dy), vec2<i32>(0), bsize - vec2<i32>(1));
-            let bw = wx[dx] * wy[dy];
-            let s = textureLoad(first, px, 0);
-            let sc = unpack_coc(s.a);
-            let sn = near_from_coc(sc);
-            let sf = far_from_coc(sc);
-            near_a += sn * bw;
-            near_rgb += s.rgb * (sn * bw);
-            near_w += sn * bw;
-            let wf = sf * bw;
-            far_rgb += s.rgb * wf;
-            far_w += wf;
+            add_coc_tap(&acc, textureLoad(first, px, 0), wx[dx] * wy[dy], 1.0);
         }
     }
 
-    let has_near = near_a > COC_DEADZONE && near_w > 0.0001;
-    let has_far = far > COC_DEADZONE && far_w > 0.0001;
-    let effective_near = select(0.0, near_a, has_near);
+    let has_near = acc.near_coc > COC_DEADZONE && acc.near_w > 0.0001;
+    let has_far = far > COC_DEADZONE && acc.far_w > 0.0001;
+    let effective_near = select(0.0, acc.near_coc, has_near);
     let effective_far = select(0.0, far, has_far);
     let a = saturate(max(effective_near, effective_far) * value(4u));
     if value(5u) == 1.0 {
@@ -372,14 +324,14 @@ fn dof_compose(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     var out_rgb = vec3<f32>(0.0);
     if has_near && has_far {
-        let near_col = near_rgb / near_w;
-        let far_col = far_rgb / far_w;
+        let near_col = acc.near_rgb / acc.near_w;
+        let far_col = acc.far_rgb / acc.far_w;
         let t = saturate(effective_near / max(max(effective_near, effective_far), 0.0001));
         out_rgb = mix(far_col, near_col, t);
     } else if has_near {
-        out_rgb = near_rgb / near_w;
+        out_rgb = acc.near_rgb / acc.near_w;
     } else if has_far {
-        out_rgb = far_rgb / far_w;
+        out_rgb = acc.far_rgb / acc.far_w;
     } else {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }

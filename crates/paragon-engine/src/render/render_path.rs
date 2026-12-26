@@ -62,6 +62,7 @@ impl Plugin for RenderPathPlugin {
                     .before(bevy::asset::AssetEventSystems),
             );
         crate::render::sun_shafts::register(app);
+        crate::render::sun_glare::register(app);
         crate::render::practical_lights::register(app);
         crate::render::ssr::register(app);
     }
@@ -91,6 +92,9 @@ pub struct AreaLook {
     pub fog_tactical_multiplier: Option<f32>,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<DaoSkyParams>,
+    /// True when the loaded sky dome draws a solar celestial body (`sky.psh` with a `*sun*`
+    /// `CelestialBody` texture such as `DefaultSun.dds`), excluding night moons and Fade tears.
+    pub sky_has_sun: bool,
     /// The clouds' constants, where the level has a sky dome.
     pub clouds: Option<DaoCloudsParams>,
     /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
@@ -129,6 +133,12 @@ impl AreaLook {
     pub(crate) fn outdoor_sun(&self) -> Option<(Vec3, Vec3)> {
         self.sky.as_ref()?;
         self.sun.filter(Self::usable_sun)
+    }
+
+    /// A daytime sun sky dome (`sky_has_sun`) with a usable environmental sun. Excludes room
+    /// levels, night/moon skies (`sb_night`), and Fade skies/tears (`fadesky.psh` / `fx_sb_tear`).
+    pub(crate) fn daytime_sun(&self) -> Option<(Vec3, Vec3)> {
+        self.sky_has_sun.then(|| self.outdoor_sun()).flatten()
     }
 
     /// Enclosed terrain can light figures independently of the level. Outdoors a moonless sky
@@ -206,7 +216,9 @@ fn script_atmosphere(
     }
     *applied = sets.to_vec();
     let Some(level) = layout.0.as_ref() else { return };
+    let sky_has_sun = look.sky_has_sun;
     *look = crate::world::level::lights::area_look_live(level, sets);
+    look.sky_has_sun = sky_has_sun;
     if let Some(sky) = look.sky {
         for (_, m) in skies.iter_mut() {
             let fade_sky = m.params.disc_toward.w;
@@ -1341,14 +1353,11 @@ mod tests {
         });
         let _vfx_mesh_h = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(DaoVfxMesh {
             params: DaoVfxMeshParams {
-                user_colour: Vec4::ONE,
-                external_colour: Vec4::ONE,
                 fog_scene: level_fog,
                 misc: Vec4::ZERO,
-                family: Vec4::ZERO,
+                ..DaoVfxMeshParams::default()
             },
-            decal: default(),
-            state: Draw::opaque(),
+            ..DaoVfxMesh::default()
         });
 
         app.update();

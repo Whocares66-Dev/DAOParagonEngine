@@ -24,7 +24,8 @@ use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
 use crate::render::material::scene_fog::{FogScene, SceneFogRow, SceneFogs};
 use crate::render::pre_render::{
-    AttachmentLoad, CachedBindGroup, GpuPassTimer, draw_fullscreen_timed, fullscreen_pipeline,
+    AttachmentLoad, CachedBindGroup, CachedDepthView, GpuPassTimer, ScratchTarget, draw_fullscreen_scissored_timed,
+    effective_viewport, fullscreen_pipeline, lens_proj, viewport_uv,
 };
 use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
@@ -38,16 +39,14 @@ use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId, CachedRenderPipelineId,
     ColorTargetState, Extent3d, FilterMode, FragmentState, LoadOp, Operations, PipelineCache,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, ShaderType, StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureId, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
-    UniformBuffer,
+    SamplerDescriptor, ShaderStages, ShaderType, StoreOp, Texture, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// `Rgba16Float` intermediate format: `.rgb` = subtle indirect color bounce, `.a` = AO × contact shadow visibility.
 const GTAO_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -157,7 +156,7 @@ pub(crate) fn indoor_point_view_pos(
         if dist >= max_dist {
             continue;
         }
-        let luma = crate::render::practical_lights::luminance(light.color.max(Vec3::ZERO));
+        let luma = crate::render::frame_space::luminance(light.color.max(Vec3::ZERO));
         if luma <= 0.08 {
             continue;
         }
@@ -242,18 +241,12 @@ pub(crate) fn gtao_uniform_with_lights(
     size: Extent3d,
     viewport: UVec4,
 ) -> GtaoUniform {
-    let m00 = clip_from_view.x_axis.x.abs().max(1e-5);
-    let m11 = clip_from_view.y_axis.y.abs().max(1e-5);
-    let lens_x = 2.0 / m00;
-    let lens_y = 2.0 / m11;
-    let proj_c22 = clip_from_view.z_axis.z;
-    let proj_c32 = clip_from_view.w_axis.z;
     let scratch_size = crate::render::post_scratch_extent(size);
     let inv_w = 1.0 / (scratch_size.width.max(1) as f32);
     let inv_h = 1.0 / (scratch_size.height.max(1) as f32);
     GtaoUniform {
-        lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
-        viewport: crate::render::pre_render::viewport_uv(viewport, size),
+        lens_proj: lens_proj(clip_from_view),
+        viewport: viewport_uv(viewport, size),
         params: Vec4::new(quality.ao_strength, quality.ao_radius, inv_w, inv_h),
         sun_view_dir: sun_view_dir(world_from_view, to_sun_world),
         point_view_pos: indoor_point_view_pos(world_from_view, to_sun_world, practicals),
@@ -373,18 +366,12 @@ pub(crate) struct GtaoPipelines {
     shader: Handle<Shader>,
     vertex: bevy::render::render_resource::VertexState,
     variants: HashMap<(TextureFormat, bool), GtaoViewPipelines>,
-    depth_cache: Mutex<Option<(TextureId, TextureView)>>,
 }
 
 impl GtaoPipelines {
     fn depth_layouts(&self, msaa: bool) -> &GtaoDepthLayouts {
         if msaa { &self.msaa } else { &self.single }
     }
-}
-
-struct ScratchTarget {
-    _texture: Texture,
-    view: TextureView,
 }
 
 struct DepthMipChain {
@@ -608,7 +595,6 @@ fn init_gtao_pipelines(
         shader: assets.load("embedded://paragon_engine/render/shaders/dao_gtao.wesl"),
         vertex: fullscreen.to_vertex_state(),
         variants: HashMap::new(),
-        depth_cache: Mutex::new(None),
     });
 }
 
@@ -623,7 +609,6 @@ fn prepare_gtao_pipelines(
         .and_then(|e| gtao_quality(e.effective_ao()))
         .is_none()
     {
-        *pipelines.depth_cache.lock().expect("gtao depth cache") = None;
         return;
     }
     if pipelines.shared_pipelines.is_none() {
@@ -887,16 +872,19 @@ fn prepare_gtao_resources(
         return;
     };
     let size = target.main_texture().size();
-    let effective_viewport = resolution_override.map_or(view.viewport, |r| {
-        UVec4::new(view.viewport.x, view.viewport.y, r.0.x, r.0.y)
-    });
+    let effective_viewport = effective_viewport(view.viewport, resolution_override);
     let scratch_size = crate::render::post_scratch_extent(size);
     let reallocated = scratch.targets.sync(Some(scratch_size), |extent, label| {
         create_scratch_target(&device, extent, label)
     });
     if reallocated || scratch.depth_chain.is_none() || scratch.bounce.is_none() {
         scratch.depth_chain = Some(create_depth_mip_chain(&device, scratch_size));
-        scratch.bounce = Some(create_scratch_target(&device, scratch_size, "dao_gtao_bounce"));
+        scratch.bounce = Some(ScratchTarget::new(
+            &device,
+            scratch_size,
+            GTAO_FORMAT,
+            "dao_gtao_bounce",
+        ));
     }
     if enhancements.as_ref().is_some_and(|e| e.ray_ao) {
         if reallocated || scratch.history.is_none() {
@@ -981,12 +969,14 @@ type GtaoView<'w, 's> = ViewQuery<
         &'static ViewTarget,
         &'static ViewDepthStencilTexture,
         Option<&'static bevy::core_pipeline::prepass::ViewPrepassTextures>,
+        Option<&'static bevy::camera::MainPassResolutionOverride>,
     ),
     With<GameFrameEffects>,
 >;
 
 #[derive(Default)]
 pub(crate) struct GtaoBindGroups {
+    depth_cache: CachedDepthView,
     prefilter: CachedBindGroup<(bool, TextureViewId, BufferId, TextureViewId)>,
     depth_mips: [CachedBindGroup<TextureViewId>; (GTAO_DEPTH_MAX_MIPS - 1) as usize],
     trace: CachedBindGroup<(BufferId, TextureViewId, TextureViewId)>,
@@ -1005,6 +995,7 @@ pub(crate) struct GtaoBindGroups {
 
 impl GtaoBindGroups {
     fn clear(&mut self) {
+        self.depth_cache.clear();
         self.prefilter.clear();
         for mip_bg in &mut self.depth_mips {
             mip_bg.clear();
@@ -1040,12 +1031,8 @@ pub(crate) fn gtao_pass(
         bind_groups.clear();
         return;
     }
-    let (target, depth, _prepass) = view.into_inner();
-    let depth_tex = depth.texture();
-    if !depth_tex.usage().contains(TextureUsages::TEXTURE_BINDING) {
-        return;
-    }
-    let multisampled = depth_tex.sample_count() > 1;
+    let (target, depth, _prepass, resolution_override) = view.into_inner();
+    let multisampled = depth.texture().sample_count() > 1;
     let (Some(shared_ids), Some(view_ids)) = (
         pipelines.shared_pipelines,
         pipelines.variants.get(&(target.main_texture_format(), multisampled)),
@@ -1084,18 +1071,9 @@ pub(crate) fn gtao_pass(
         return;
     };
 
-    let depth_view = {
-        let mut guard = pipelines.depth_cache.lock().expect("gtao depth cache");
-        let id = depth_tex.id();
-        if !guard.as_ref().is_some_and(|(cached_id, _)| *cached_id == id) {
-            let created = depth_tex.create_view(&TextureViewDescriptor {
-                label: Some("dao_gtao_depth"),
-                aspect: TextureAspect::DepthOnly,
-                ..default()
-            });
-            *guard = Some((id, created));
-        }
-        guard.as_ref().expect("gtao depth view cached").1.clone()
+    let bgs = &mut *bind_groups;
+    let Some(depth_view) = bgs.depth_cache.get_or_create(depth, "dao_gtao_depth") else {
+        return;
     };
 
     let depth_layouts = pipelines.depth_layouts(multisampled);
@@ -1104,7 +1082,6 @@ pub(crate) fn gtao_pass(
     let depth_id = depth_view.id();
     let source_id = post.source.id();
     let depth_mip0_id = depth_mip0.id();
-    let bgs = &mut *bind_groups;
 
     let prefilter_bg = bgs
         .prefilter
@@ -1113,7 +1090,7 @@ pub(crate) fn gtao_pass(
                 "dao_gtao_prefilter_bg",
                 &cache.get_bind_group_layout(&depth_layouts.prefilter),
                 &BindGroupEntries::with_indices((
-                    (0, &depth_view),
+                    (0, depth_view),
                     (1, uniform_binding.clone()),
                     (3, &pipelines.linear_sampler),
                     (4, post.source),
@@ -1239,7 +1216,7 @@ pub(crate) fn gtao_pass(
                 "dao_gtao_composite_bg",
                 &cache.get_bind_group_layout(&depth_layouts.composite),
                 &BindGroupEntries::sequential((
-                    &depth_view,
+                    depth_view,
                     uniform_binding,
                     &ao_a.view,
                     &pipelines.linear_sampler,
@@ -1283,9 +1260,31 @@ pub(crate) fn gtao_pass(
     let timer_ref = timer.as_deref();
     let encoder = ctx.command_encoder();
 
+    // When temporal super-resolution renders the main 3D pass into a sub-rectangle of `ViewTarget`
+    // (`MainPassResolutionOverride`), scissor GTAO passes to the active content region (with a small
+    // border margin on scratch passes for bilateral blur / 2x2 upsample edge taps) so unused 4K
+    // pixels outside the upscaler's input rect are not shaded.
+    let target_size = target.main_texture().size();
+    let scratch_size = scratch.targets.size.unwrap_or(target_size);
+    let active_content = resolution_override.and_then(|r| {
+        let w = r.0.x.clamp(1, target_size.width);
+        let h = r.0.y.clamp(1, target_size.height);
+        (w < target_size.width || h < target_size.height).then_some([0, 0, w, h])
+    });
+    let scratch_scissor = |margin: u32| -> Option<[u32; 4]> {
+        let [_, _, rw, rh] = active_content?;
+        let sw = ((u64::from(rw) * u64::from(scratch_size.width)).div_ceil(u64::from(target_size.width.max(1))) as u32)
+            .saturating_add(margin)
+            .min(scratch_size.width);
+        let sh = ((u64::from(rh) * u64::from(scratch_size.height)).div_ceil(u64::from(target_size.height.max(1)))
+            as u32)
+            .saturating_add(margin)
+            .min(scratch_size.height);
+        Some([0, 0, sw.max(1), sh.max(1)])
+    };
+
     // Pass 0a: MRT depth resolve (`linear_depth` mip 0) + pre-clamped half-res `bounce_color`.
     {
-        let slot = timer_ref.and_then(|t| t.allocate("gtao_prefilter"));
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("dao_gtao_prefilter"),
             color_attachments: &[
@@ -1294,7 +1293,12 @@ pub(crate) fn gtao_pass(
                     depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
-                        load: LoadOp::Clear(default()),
+                        load: LoadOp::Clear(wgpu::Color {
+                            r: 10000.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        }),
                         store: StoreOp::Store,
                     },
                 }),
@@ -1308,9 +1312,12 @@ pub(crate) fn gtao_pass(
                     },
                 }),
             ],
-            timestamp_writes: slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+            timestamp_writes: timer_ref.and_then(|t| t.pass_writes("gtao_prefilter")),
             ..default()
         });
+        if let Some([x, y, w, h]) = scratch_scissor(8) {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_pipeline(prefilter_pipe);
         pass.set_bind_group(0, prefilter_bg, &[]);
         pass.draw(0..3, 0..1);
@@ -1318,8 +1325,7 @@ pub(crate) fn gtao_pass(
 
     // Pass 0b: Weighted 2x2 depth downsample into mips 1..mip_count.
     for (mip_bg, dst_view) in depth_mip_bgs.into_iter().zip(depth_chain.mip_views.iter().skip(1)) {
-        let slot = timer_ref.and_then(|t| t.allocate("gtao_depth_mip"));
-        draw_fullscreen_timed(
+        draw_fullscreen_scissored_timed(
             encoder,
             "dao_gtao_depth_mip",
             dst_view,
@@ -1327,12 +1333,11 @@ pub(crate) fn gtao_pass(
             depth_mip_pipe,
             mip_bg,
             &[],
-            slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+            None,
+            timer_ref.and_then(|t| t.pass_writes("gtao_depth_mip")),
         );
     }
 
-    // The two trace paths produce the same visibility and indirect radiance channels.
-    let slot = timer_ref.and_then(|t| t.allocate(if ray.is_some() { "ray_lighting" } else { "gtao_trace" }));
     if ray.is_some() {
         let attachments = [&ao_a.view, &ao_b.view].map(|view| {
             Some(RenderPassColorAttachment {
@@ -1348,14 +1353,18 @@ pub(crate) fn gtao_pass(
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("dao_ray_lighting"),
             color_attachments: &attachments,
-            timestamp_writes: slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+            timestamp_writes: timer_ref.and_then(|t| t.pass_writes("ray_lighting")),
             ..default()
         });
+        if let Some([x, y, w, h]) = scratch_scissor(6) {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_pipeline(trace_pipe);
         pass.set_bind_group(0, trace_bg, &[]);
         pass.draw(0..3, 0..1);
     } else {
-        draw_fullscreen_timed(
+        // Pass 1: XeGTAO horizon march + contact shadows + half-res bounce (zero MSAA depth loads).
+        draw_fullscreen_scissored_timed(
             encoder,
             "dao_gtao_trace",
             &ao_a.view,
@@ -1363,7 +1372,8 @@ pub(crate) fn gtao_pass(
             trace_pipe,
             trace_bg,
             &[],
-            slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+            scratch_scissor(6),
+            timer_ref.and_then(|t| t.pass_writes("gtao_trace")),
         );
     }
 
@@ -1388,8 +1398,7 @@ pub(crate) fn gtao_pass(
     // Both paths need the same depth-aware spatial footprint and short
     // reprojection pass. NRD never sees the direct lighting history.
     // Pass 2: Horizontal bilateral blur at scratch resolution -> `ao_b`.
-    let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_h"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_blur_h",
         &ao_b.view,
@@ -1397,12 +1406,12 @@ pub(crate) fn gtao_pass(
         blur_h_pipe,
         blur_h_bg,
         &[],
-        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+        scratch_scissor(6),
+        timer_ref.and_then(|t| t.pass_writes("gtao_blur_h")),
     );
 
     // Pass 3: Vertical bilateral blur at scratch resolution -> `ao_a` (reused).
-    let slot = timer_ref.and_then(|t| t.allocate("gtao_blur_v"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_blur_v",
         &ao_a.view,
@@ -1410,7 +1419,8 @@ pub(crate) fn gtao_pass(
         blur_v_pipe,
         blur_v_bg,
         &[],
-        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+        scratch_scissor(2),
+        timer_ref.and_then(|t| t.pass_writes("gtao_blur_v")),
     );
 
     // Store resolved lighting and its matching depth only after all history reads.
@@ -1423,8 +1433,7 @@ pub(crate) fn gtao_pass(
     }
 
     // Pass 4: Full-res 2x2 joint bilateral upsample + fog-preserving HDR composite.
-    let slot = timer_ref.and_then(|t| t.allocate("gtao_composite"));
-    draw_fullscreen_timed(
+    draw_fullscreen_scissored_timed(
         encoder,
         "dao_gtao_composite",
         post.destination,
@@ -1432,15 +1441,15 @@ pub(crate) fn gtao_pass(
         composite_pipe,
         composite_bg,
         &[],
-        slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+        active_content,
+        timer_ref.and_then(|t| t.pass_writes("gtao_composite")),
     );
     // Resolve after diffuse lighting so reflected characters carry their
     // final lighting, including when baked lighting has been disabled.
     if let Some((_, _, Some((pipeline, group)))) = &ray {
         bevy::log::info_once!("PARAGON_RT: tracing water reflections");
         let output = target.post_process_write();
-        let slot = timer_ref.and_then(|t| t.allocate("water_reflection"));
-        draw_fullscreen_timed(
+        draw_fullscreen_scissored_timed(
             encoder,
             "dao_water_reflection",
             output.destination,
@@ -1448,7 +1457,8 @@ pub(crate) fn gtao_pass(
             pipeline,
             group,
             &[],
-            slot.and_then(|s| timer_ref.map(|t| t.writes(s))),
+            None,
+            timer_ref.and_then(|t| t.pass_writes("water_reflection")),
         );
         #[cfg(windows)]
         if filtered && let Some(mask) = surface {

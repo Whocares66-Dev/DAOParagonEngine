@@ -14,7 +14,9 @@ pub const WIND_COUNT: usize = 5;
 pub const WIND_MATRICES: usize = 6;
 pub const WIND_LEAF_ANGLES: usize = 8;
 pub const WIND_SAMPLES: usize = 1800; // 60 s at 30 Hz
-const WIND_BLEND: usize = 60; // 2 s loop cross-fade
+/// The samples at each wind's start cross-faded from its end (2 s), so that the table loops. `speedtreert.dll` has no such
+/// fade.
+pub const WIND_BLEND: usize = 60;
 pub const WIND_TEXELS: usize = 28; // 6 * 4 matrix rows + 4 leaf-angle pairs
 
 /// MSVC 8.0 `rand()` LCG (initial seed = 1, matching fresh process `spt_bake.exe`).

@@ -585,8 +585,32 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
     if index.has("gfxfontlib.swf") || index.has("gfxfontlib.gfx") {
         stems.push("gfxfontlib".to_owned());
     }
+    // Pre-convert only the active PC movie list; console `gp_*` variants convert on demand when controller UI
+    // activates, and `converted_patched` runs lazily on movie open so MovieCache doesn't keep duplicate copies
+    // for every unopened screen (#645).
     for logical in movies {
-        stems.push(logical.clone());
+        if !is_console_movie_stem(&logical) {
+            stems.push(logical);
+        }
+    }
+    if stems.is_empty() {
+        return;
+    }
+    spawn_convert_pool(cache, index, stems);
+}
+
+/// Pre-converts console (`gp_*`, `battlemenu`, `radialquickbar`) variants across the bounded worker pool when
+/// controller UI activates so controller menus open without first-open hitching, while keyboard/mouse sessions pay
+/// zero memory or conversion time for unused console movies (#645).
+pub(crate) fn convert_ahead_console(cache: MovieCache, index: Arc<paragon_assets::Index>, movies: Vec<String>) {
+    let mut stems = Vec::new();
+    for logical in movies {
+        if is_console_movie_stem(&logical)
+            && !stems.iter().any(|s| s == &logical)
+            && (index.has(&format!("{logical}.swf")) || index.has(&format!("{logical}.gfx")))
+        {
+            stems.push(logical.clone());
+        }
         for container_open in [false, true] {
             if let Some(stem) = paragon_core::gui::controller::console_movie_stem(&logical, container_open)
                 && stem != logical
@@ -600,6 +624,10 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
     if stems.is_empty() {
         return;
     }
+    spawn_convert_pool(cache, index, stems);
+}
+
+fn spawn_convert_pool(cache: MovieCache, index: Arc<paragon_assets::Index>, stems: Vec<String>) {
     let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(stems)));
     let workers = std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
@@ -619,13 +647,6 @@ pub(crate) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>
                     paragon_assets::profile::on_pool(|| {
                         let file = format!("{movie}.swf");
                         let _ = cache.converted(&index, &file);
-                        let _ = cache.converted_patched(
-                            &index,
-                            &file,
-                            None,
-                            true,
-                            paragon_plugin::gui::UiFontScale::DEFAULT,
-                        );
                     });
                 }
             });

@@ -10,16 +10,17 @@
 //! imports and inline ASCII-only `DefineFont3` subsets embedded in five vanilla movies (`abilities`, `conversation`,
 //! `itemupgrade`, `journal`, `tooltips`).
 //!
-//! Here we mirror that without patching Ruffle:
+//! Here we mirror that on Ruffle:
 //! 1. [`with_font_lib_exports`] adds `ExportAssets` (`$TitleFont`, `$BodyFont`) onto a converted `fonts_<locale>.gfx`
 //!    so `ImportAssets2("gfxfontlib.swf", ...)` and mod SWF inlining resolve directly to the full localized fonts.
-//! 2. [`register_global_fonts`] registers the `DefineFont2`/`DefineFont3` definitions (and `$TitleFont`/`$BodyFont`
-//!    aliases) into Ruffle's `Library::global_fonts`, which `get_embedded_font_by_name` checks before per-movie
-//!    libraries — overriding the inline ASCII-only `DefineFont3` tags automatically.
+//! 2. [`register_global_fonts`] registers each `DefineFont2`/`DefineFont3` definition once into Ruffle's
+//!    `Library::global_fonts` and aliases `$TitleFont`/`$BodyFont` to the same `Font` via
+//!    `register_global_font_with_descriptor`, which `get_embedded_font_by_name` checks before per-movie
+//!    libraries — overriding the inline ASCII-only `DefineFont3` tags automatically without duplicating glyphs.
 
 use std::collections::HashSet;
 
-use ruffle_core::font::{Font, FontType};
+use ruffle_core::font::{Font, FontDescriptor, FontType};
 use ruffle_core::swf::{self, EditTextFlag, ExportedAsset, ShapeRecord, SwfStr, Tag, Twips};
 
 /// Scaleform alias imported from `gfxfontlib.swf` for headings (`Nogard`).
@@ -351,20 +352,6 @@ pub(crate) fn register_global_fonts(player: &mut ruffle_core::Player, swf_bytes:
             let clean_name = raw_name.trim_end_matches('\0');
             let alias = font_alias_for(clean_name);
 
-            if let Some(alias_name) = alias {
-                let mut alias_tag = (*font_tag).clone();
-                alias_tag.name = SwfStr::from_utf8_str(alias_name);
-                let alias_font = Font::from_font2_tag(
-                    context.gc(),
-                    context.renderer,
-                    alias_tag,
-                    swf::UTF_8,
-                    FontType::Embedded,
-                );
-                context.library.register_global_font(alias_font);
-                count += 1;
-            }
-
             if clean_name.len() != raw_name.len() {
                 let bytes = font_tag.name.as_bytes();
                 let trimmed_len = bytes.iter().rposition(|&b| b != 0).map_or(0, |last| last + 1);
@@ -378,6 +365,14 @@ pub(crate) fn register_global_fonts(player: &mut ruffle_core::Player, swf_bytes:
                 swf::UTF_8,
                 FontType::Embedded,
             );
+            if let Some(alias_name) = alias {
+                let desc = font.descriptor();
+                let alias_descriptor = FontDescriptor::from_parts(alias_name, desc.bold(), desc.italic());
+                context
+                    .library
+                    .register_global_font_with_descriptor(font, &alias_descriptor);
+                count += 1;
+            }
             context.library.register_global_font(font);
             count += 1;
         }
@@ -531,6 +526,17 @@ mod tests {
                         "global font {name:?} must provide Cyrillic glyphs instead of inline ASCII subset"
                     );
                 }
+                // Aliases must share the underlying Font instance instead of cloning the DefineFont2 tag (#645).
+                let title_alias = context
+                    .library
+                    .get_embedded_font_by_name("$TitleFont", FontType::Embedded, false, false, movie)
+                    .expect("$TitleFont");
+                assert_eq!(title_alias.descriptor().name(), "Nogard");
+                let body_alias = context
+                    .library
+                    .get_embedded_font_by_name("$BodyFont", FontType::Embedded, false, false, movie)
+                    .expect("$BodyFont");
+                assert_eq!(body_alias.descriptor().name(), "Dragon Text");
             });
         });
     }

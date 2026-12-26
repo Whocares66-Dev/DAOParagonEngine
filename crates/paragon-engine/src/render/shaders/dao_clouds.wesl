@@ -34,7 +34,7 @@
 // Supports both Clouds (`clouds.vsh`/`clouds.psh`) and FadeClouds (`fadeclouds.vsh`/`fadeclouds.psh`,
 // selected when `opacity.y > 0.5`). Not ported: the second target (c19, the far depth).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{bevy_axes, game_axes, frame_colour, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
@@ -98,7 +98,7 @@ fn vertex(input: Vertex) -> VertexOutput {
         } else if (c6.z < 0.0) {
             tilted = vec3<f32>(v0.x, -v0.y, -v0.z);
         }
-        let tilted_world = view.world_position + vec3<f32>(tilted.x, tilted.z, -tilted.y) * material.sky.fog.w;
+        let tilted_world = view.world_position + bevy_axes(tilted) * material.sky.fog.w;
         out.position = view.clip_from_world * vec4<f32>(tilted_world, 1.0);
         out.dome_pos = vec4<f32>(tilted, up);
         out.uv = vec4<f32>(v.uv, select(vec2<f32>(0.0), vec2<f32>(0.5), v0.z >= 0.0));

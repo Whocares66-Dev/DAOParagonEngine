@@ -1,6 +1,7 @@
 //! VFX.mat's families: a particle emitter's sprites and an effect model's meshes.
 
 use crate::render::material::scene_fog::{FogScene, SCENE_FOG};
+use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -20,22 +21,45 @@ pub(in crate::render) const AUTHORED_FORMAT: bevy::render::render_resource::Text
 /// authored draws in the sorted phase, even after their material is gone.
 pub(in crate::render) const VFX_AUTHORED: &str = "VFX_AUTHORED";
 
-fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, draw: &Draw) {
-    crate::render::state::apply(descriptor, draw);
-    if draw.alpha_mode() != AlphaMode::Opaque
-        && let Some(fragment) = descriptor.fragment.as_mut()
-    {
-        fragment.shader_defs.push(VFX_AUTHORED.into());
-        for target in fragment.targets.iter_mut().flatten() {
-            target.format = AUTHORED_FORMAT;
+/// Shader specialization def enabling `DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse`
+/// (`VFXChunkyDD.vsh` / `VFXChunkyDD.psh`) inside `shaders/dao_vfx_mesh.wesl`.
+pub(in crate::render) const VFX_CHUNKY_DD: &str = "VFX_CHUNKY_DD";
+
+/// Pipeline specialization key for [`DaoVfxMesh`]: pass render state plus whether this material uses
+/// `VFXChunkyDD` (`DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoVfxMeshKey {
+    pub draw: Draw,
+    pub chunky_dd: bool,
+}
+
+fn disable_universal_soft_particles(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        let def = ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true);
+        if !fragment.shader_defs.contains(&def) {
+            fragment.shader_defs.push(def);
         }
     }
-    if !universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled())
-        && let Some(fragment) = descriptor.fragment.as_mut()
-    {
-        fragment
-            .shader_defs
-            .push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+}
+
+fn specialize_effect(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, draw: &Draw) {
+    crate::render::state::apply(descriptor, draw);
+    if draw.alpha_mode() != AlphaMode::Opaque {
+        super::apply_authored_target(descriptor);
+    }
+    if !universal_soft_particles_enabled_for_draw(draw, soft_particles_env_enabled()) {
+        disable_universal_soft_particles(descriptor);
+    }
+}
+
+fn specialize_vfx_mesh(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor, key: DaoVfxMeshKey) {
+    specialize_effect(descriptor, &key.draw);
+    if key.chunky_dd {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader_defs.push(VFX_CHUNKY_DD.into());
+        }
+        // Solid 3D crystal/crust geometry sits directly inside a character mesh and must not soft-fade at its base.
+        disable_universal_soft_particles(descriptor);
     }
 }
 
@@ -203,24 +227,78 @@ pub struct DaoVfxMeshParams {
     pub external_colour: Vec4,
     /// Which scene's fog the material takes ([`FogScene::uniform`](crate::render::material::scene_fog::FogScene::uniform)): x its row of the shared [`SCENE_FOG`](crate::render::material::scene_fog::SCENE_FOG).
     pub fog_scene: UVec4,
-    /// Unused x (formerly fog floor), opacity multiplier, and Fresnel fade start/end.
+    /// x unused (formerly fog floor), y `mml_fOpacityMultiplier`, z/w Fresnel fade start/end (`VFXChunky0`) or
+    /// `mml_vFalloffParams.zw` (`VFXChunkyDD`).
     pub misc: Vec4,
-    /// Fresnel inversion, mesh family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha-test flag,
-    /// and an unused component. Reticles keep their original pass state.
+    /// x `mml_fInvertAlphaFresnel` (`VFXChunky0`) or `mml_fSpecularReflectionMult` (`VFXChunkyDD`),
+    /// y mesh family ([`DaoVfxMesh::FAMILY_CHUNKY`]..=[`DaoVfxMesh::FAMILY_CHUNKY_DD`]),
+    /// z alpha-test flag, w alpha-test reference (`ALPHAREF / 255`). Reticles keep their original pass state.
     pub family: Vec4,
+    /// `mml_vUVScrollSpeed` (xy scroll per second for `VFXChunky0_scroll.vsh`, zw unused).
+    pub uv_scroll: Vec4,
+    /// `VFXChunkyDD`: `g_vLightParams[4]` authored ambient RGB (w unused).
+    pub ambient: Vec4,
+    /// `VFXChunkyDD`: `g_vLightParams[2]` sun travel direction in Bevy world space (`w > 0` when present).
+    pub sun_direction: Vec4,
+    /// `VFXChunkyDD`: `g_vLightParams[3]` authored sun colour RGB (w unused).
+    pub sun_color: Vec4,
+    /// `VFXChunkyDD`: precomputed authored `tint_divide` factors from `mml_vTintColor` (`Vec4::ONE` when untinted).
+    pub tint_factors: Vec4,
+    /// `VFXChunkyDD`: up to 3 figure-domain static point lights (`xyz` Bevy world position, `w` reach).
+    pub light_pos_reach: [Vec4; 3],
+    /// `VFXChunkyDD`: authored RGB colours for `light_pos_reach`.
+    pub light_color: [Vec4; 3],
 }
 
-/// An effect model's mesh node (`mshh`) drawn by its material's family: VFX.mat's Chunky semantics (VFXChunky0.vsh
-/// and VFXChunky0.psh) or GeneralGui.mat's (Reticle.vsh with Reticle.psh or ReticleTint.psh, the selection rings).
-/// `shaders/dao_vfx_mesh.wesl` names the listings. Drawn under its pass's render state (Chunky.sta, ChunkyBlend.sta,
-/// ChunkyAddv.sta; GeneralGui.mat's Reticle.sta with no depth test and CULL_CW, as the game's capture of the selection
-/// rings' draws shows it: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
+impl Default for DaoVfxMeshParams {
+    fn default() -> Self {
+        Self {
+            user_colour: Vec4::ONE,
+            external_colour: Vec4::ONE,
+            fog_scene: FogScene::None.uniform(),
+            misc: Vec4::new(0.0, 1.0, 0.0, 1.0),
+            family: Vec4::ZERO,
+            uv_scroll: Vec4::ZERO,
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint_factors: Vec4::ONE,
+            light_pos_reach: [Vec4::ZERO; 3],
+            light_color: [Vec4::ZERO; 3],
+        }
+    }
+}
+
+/// An effect model's mesh node (`mshh`) drawn by its material's family: `VFX.mat`'s Chunky semantics (`VFXChunky0.vsh`
+/// / `VFXChunky0_scroll.vsh` with `VFXChunky0.psh`), `DistortionMaskDiffuse.mat`'s `VFXChunkyDistortionDiffuse`
+/// (`VFXChunkyDD.vsh` with `VFXChunkyDD.psh`, e.g. Shale's crystals), or `GeneralGui.mat`'s (`Reticle.vsh` with
+/// `Reticle.psh` or `ReticleTint.psh`, the selection rings). `shaders/dao_vfx_mesh.wesl` names the listings.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoVfxMesh {
     pub params: DaoVfxMeshParams,
     pub decal: Handle<Image>,
+    /// `mml_tSpecularMask` (`VFXChunkyDD`; blank stand-in for other families).
+    pub specular_mask: Handle<Image>,
+    /// `mml_tEmissiveMask` (`VFXChunkyDD`; blank stand-in for other families).
+    pub emissive_mask: Handle<Image>,
+    /// `aur_cmLightProbe0` (`VFXChunkyDD`; black cube stand-in for other families).
+    pub reflection: Handle<Image>,
     /// Its pass's render state (`pass_draw`).
     pub state: Draw,
+}
+
+#[cfg(test)]
+impl Default for DaoVfxMesh {
+    fn default() -> Self {
+        Self {
+            params: DaoVfxMeshParams::default(),
+            decal: Handle::default(),
+            specular_mask: Handle::default(),
+            emissive_mask: Handle::default(),
+            reflection: Handle::default(),
+            state: Draw::opaque(),
+        }
+    }
 }
 
 #[derive(AsBindGroup)]
@@ -230,23 +308,55 @@ pub struct DaoVfxMeshBindings {
     #[texture(1)]
     #[sampler(2)]
     decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    specular_mask: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    emissive_mask: Handle<Image>,
+    #[texture(7, dimension = "cube")]
+    #[sampler(8)]
+    reflection: Handle<Image>,
     #[storage(40, read_only, visibility(fragment))]
     scene_fog: Handle<ShaderBuffer>,
+    #[storage(41, read_only, visibility(fragment))]
+    dynamic_lights: Handle<ShaderBuffer>,
 }
 
-delegate_draw_bindings!(DaoVfxMesh, DaoVfxMeshBindings, |m| DaoVfxMeshBindings {
-    params: m.params,
-    decal: m.decal.clone(),
-    scene_fog: SCENE_FOG,
-});
-
-draw_state!(DaoVfxMesh);
+delegate_draw_bindings!(
+    DaoVfxMesh,
+    DaoVfxMeshBindings,
+    DaoVfxMeshKey,
+    |m| DaoVfxMeshKey {
+        draw: m.state,
+        chunky_dd: m.is_chunky_dd(),
+    },
+    |m| DaoVfxMeshBindings {
+        params: m.params,
+        decal: m.decal.clone(),
+        specular_mask: m.specular_mask.clone(),
+        emissive_mask: m.emissive_mask.clone(),
+        reflection: m.reflection.clone(),
+        scene_fog: SCENE_FOG,
+        dynamic_lights: DYNAMIC_LIGHTS,
+    }
+);
 
 impl DaoVfxMesh {
-    /// A selection ring (Reticle.psh, ReticleTint.psh: GeneralGui.mat, the `3dGUI` group): drawn in the opaque pass
-    /// between the world and the figures (draw_order.rs), under its own blend and no depth test.
+    pub const FAMILY_CHUNKY: f32 = 0.0;
+    pub const FAMILY_RETICLE: f32 = 1.0;
+    pub const FAMILY_RETICLE_TINT: f32 = 2.0;
+    pub const FAMILY_CHUNKY_DD: f32 = 3.0;
+
+    /// A selection ring (`Reticle.psh`, `ReticleTint.psh`: `GeneralGui.mat`, the `3dGUI` group): drawn in the opaque
+    /// pass between the world and the figures (`draw_order.rs`), under its own blend and no depth test.
     pub fn is_ring(&self) -> bool {
-        self.params.family.y > 0.5
+        self.params.family.y > 0.5 && self.params.family.y < 2.5
+    }
+
+    /// `DistortionMaskDiffuse.mat::VFXChunkyDistortionDiffuse` (`VFXChunkyDD.vsh`/`.psh`).
+    pub fn is_chunky_dd(&self) -> bool {
+        self.params.family.y >= Self::FAMILY_CHUNKY_DD - 0.5
     }
 }
 
@@ -277,7 +387,7 @@ impl Material for DaoVfxMesh {
         false
     }
 
-    /// The mesh's place, normal and uv; the pass's state.
+    /// The mesh's place, normal and uv; the pass's state and shader family defs.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
@@ -290,7 +400,7 @@ impl Material for DaoVfxMesh {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        specialize_effect(descriptor, &key.bind_group_data);
+        specialize_vfx_mesh(descriptor, key.bind_group_data);
         Ok(())
     }
 }
@@ -431,6 +541,57 @@ mod tests {
         assert!(!make(&chunky_addv));
         assert!(make(&reticle));
         assert!(make(&Draw::opaque()));
+    }
+
+    #[test]
+    fn chunky_dd_is_not_a_ring_and_specializes_with_vfx_chunky_dd_and_no_soft_fade() {
+        use bevy::render::render_resource::{FragmentState, RenderPipelineDescriptor, TextureFormat};
+
+        for (family, ring, chunky_dd) in [
+            (DaoVfxMesh::FAMILY_CHUNKY, false, false),
+            (DaoVfxMesh::FAMILY_RETICLE, true, false),
+            (DaoVfxMesh::FAMILY_RETICLE_TINT, true, false),
+            (DaoVfxMesh::FAMILY_CHUNKY_DD, false, true),
+        ] {
+            let mat = DaoVfxMesh {
+                params: DaoVfxMeshParams {
+                    family: Vec4::Y * family,
+                    ..DaoVfxMeshParams::default()
+                },
+                ..DaoVfxMesh::default()
+            };
+            assert_eq!(mat.is_ring(), ring, "family={family}");
+            assert_eq!(mat.is_chunky_dd(), chunky_dd, "family={family}");
+        }
+
+        let blended = Draw {
+            depth_test: true,
+            depth_write: false,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            ..Draw::opaque()
+        };
+        for chunky_dd in [false, true] {
+            let mut descriptor = RenderPipelineDescriptor {
+                fragment: Some(FragmentState {
+                    targets: vec![Some(TextureFormat::Rgba16Float.into())],
+                    ..default()
+                }),
+                ..default()
+            };
+            specialize_vfx_mesh(
+                &mut descriptor,
+                DaoVfxMeshKey {
+                    draw: blended,
+                    chunky_dd,
+                },
+            );
+            let defs = &descriptor.fragment.as_ref().unwrap().shader_defs;
+            assert_eq!(defs.contains(&VFX_CHUNKY_DD.into()), chunky_dd);
+            assert_eq!(
+                defs.contains(&ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true)),
+                chunky_dd
+            );
+        }
     }
 }
 

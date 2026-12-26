@@ -45,11 +45,11 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, apply_scene_fog, mix_toward_authored, SceneFog, lamp_falloff, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, linear_to_srgb_extended, srgb_to_linear_extended, authored_relief};
+import paragon_engine::render::shaders::dao_common::{game_axes, HEIGHT_DEPTH, PbrSurface, pbr_incident, pbr_specular, pbr_indirect, pbr_reflection_mip, pbr_reflection_share, pbr_normal_texel, metallic_roughness, dao_specular_light_authored, dao_specular_light_linear, dao_env_fresnel_boost, dao_enhanced_relief, dao_bicubic_lightmap_taps, dao_sample_lightmap, dao_sample_lightmap_grad, apply_scene_fog, mix_toward_authored, SceneFog, SceneLight, DynamicLights, lamp_falloff_dist, rim_falloff, authored_or_linear_output, alpha_test_discard, alpha_test_is_greater, sharpen_cutout_alpha_fw, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, srgb_to_linear_extended, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{REALTIME_LIGHTMAP_DARKEN, sun_shadow_biased_fallback_at, sun_shadow_replaces_baked, sun_shadow_to_light, point_light_shadow_at};
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d, bindless_textures_cube};
 @if(BINDLESS)
@@ -84,16 +84,6 @@ struct StaticInstance {
     irradiance: array<vec4<f32>, 12>,
     light_slice: vec4<u32>, // offset, count, moving Object selector, moving Object static count
     tint_factors: vec4<f32>, // precomputed tint_divide factors for per-instance glow RGB + darkness alpha
-};
-
-struct SceneLight {
-    pos_reach: vec4<f32>,
-    color: vec4<f32>,
-};
-
-struct DynamicLights {
-    count: vec4<u32>,
-    lights: array<SceneLight>,
 };
 
 @if(BINDLESS) {
@@ -269,19 +259,11 @@ fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f3
         // element into `dao_sample_lightmap`: Naga 30's SPIR-V backend emits a mismatched
         // `OpFunctionCall` argument type for runtime-indexed descriptor arrays
         // (`VUID-VkShaderModuleCreateInfo-pCode-08737`).
-        let b = material_indices[slot];
         @if(ENHANCED_RELIEF) {
-            let ddx_lm = dpdx(uv);
-            let ddy_lm = dpdy(uv);
-            let tex_size = vec2<f32>(textureDimensions(bindless_textures_2d[b.lightmap_texture]));
-            let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
-            let s00 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
-            let s10 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
-            let s01 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
-            let s11 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
-            return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+            return sample_lightmap_grad(slot, uv, dpdx(uv), dpdy(uv), offset_scale);
         }
         @else {
+            let b = material_indices[slot];
             return textureSample(
                 bindless_textures_2d[b.lightmap_texture],
                 bindless_samplers_filtering[b.lightmap_sampler],
@@ -291,6 +273,33 @@ fn sample_lightmap(slot: u32, uv: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f3
     }
     @else {
         return dao_sample_lightmap(lightmap_texture, lightmap_sampler, uv, offset_scale);
+    }
+}
+
+fn sample_lightmap_grad(slot: u32, uv: vec2<f32>, ddx_lm: vec2<f32>, ddy_lm: vec2<f32>, offset_scale: vec4<f32>) -> vec4<f32> {
+    @if(BINDLESS) {
+        let b = material_indices[slot];
+        @if(ENHANCED_RELIEF) {
+            let tex_size = vec2<f32>(textureDimensions(bindless_textures_2d[b.lightmap_texture]));
+            let taps = dao_bicubic_lightmap_taps(uv, tex_size, offset_scale);
+            let s00 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s10 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv0.y), ddx_lm, ddy_lm);
+            let s01 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv0.x, taps.uv1.y), ddx_lm, ddy_lm);
+            let s11 = textureSampleGrad(bindless_textures_2d[b.lightmap_texture], bindless_samplers_filtering[b.lightmap_sampler], vec2<f32>(taps.uv1.x, taps.uv1.y), ddx_lm, ddy_lm);
+            return mix(mix(s11, s01, taps.weight0.x), mix(s10, s00, taps.weight0.x), taps.weight0.y);
+        }
+        @else {
+            return textureSampleGrad(
+                bindless_textures_2d[b.lightmap_texture],
+                bindless_samplers_filtering[b.lightmap_sampler],
+                uv,
+                ddx_lm,
+                ddy_lm,
+            );
+        }
+    }
+    @else {
+        return dao_sample_lightmap_grad(lightmap_texture, lightmap_sampler, uv, ddx_lm, ddy_lm, offset_scale);
     }
 }
 
@@ -316,6 +325,7 @@ fn sample_specular(slot: u32, uv: vec2<f32>) -> vec4<f32> {
 
 // On alpha-tested materials keep the original decal for coverage in both passes.
 // The replacement color occupies the otherwise unused relief binding.
+@if(DAO_PBR)
 fn sample_replacement(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -326,6 +336,7 @@ fn sample_replacement(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     }
 }
 
+@if(DAO_PBR)
 fn sample_pbr_mask(slot: u32, uv: vec2<f32>) -> vec3<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -337,6 +348,7 @@ fn sample_pbr_mask(slot: u32, uv: vec2<f32>) -> vec3<f32> {
 }
 
 // Props have no baked lightmap. The binding carries their original highlight atlas.
+@if(DAO_PBR)
 fn sample_prop_highlight(slot: u32, uv: vec2<f32>) -> vec4<f32> {
     @if(BINDLESS) {
         let b = material_indices[slot];
@@ -367,11 +379,13 @@ fn sample_reflection_bias(slot: u32, dir: vec3<f32>, bias: f32) -> vec4<f32> {
     }
 }
 
+@if(DAO_PBR)
 fn reflection_levels(slot: u32) -> u32 {
     @if(BINDLESS) { return textureNumLevels(bindless_textures_cube[material_indices[slot].reflection_texture]); }
     @else { return textureNumLevels(reflection_texture); }
 }
 
+@if(DAO_PBR)
 fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3<f32>, ambient: vec3<f32>, strength: f32) -> vec3<f32> {
     let mip = pbr_reflection_mip(surface.roughness, reflection_levels(slot));
     let env = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(reflect(-v, n)), mip).rgb) * strength;
@@ -380,6 +394,7 @@ fn indirect_light(slot: u32, surface: PbrSurface, ao: f32, n: vec3<f32>, v: vec3
 
 // The irradiance of a lamp at the share `fall` of its reach. The game multiplies the falloff into the light's root, so the
 // light itself falls with its power of 2.2. The authored props were made under a light that falls with the root.
+@if(DAO_PBR)
 fn lamp_incident(color: vec3<f32>, linear: bool, fall: f32, prop: bool) -> vec3<f32> {
     if (prop || linear) {
         return pbr_incident(color, linear) * fall;
@@ -389,11 +404,13 @@ fn lamp_incident(color: vec3<f32>, linear: bool, fall: f32, prop: bool) -> vec3<
 
 // The part of a light a highlight keeps under a shadow, which the game too multiplies into the light's root: a baked
 // shadow of a tenth lets under a hundredth of the light through. Props as in `lamp_incident`.
+@if(DAO_PBR)
 fn highlight_visibility(shadow: f32, prop: bool) -> f32 {
     return select(srgb_to_linear_extended(vec3<f32>(shadow)).x, shadow, prop);
 }
 
 // `pbr_reflection_share` of the room probe, whose reflections are `strength` strong.
+@if(DAO_PBR)
 fn reflection_share(slot: u32, roughness: f32, n: vec3<f32>, light: vec3<f32>, strength: f32) -> f32 {
     let last = f32(reflection_levels(slot) - 1u);
     let room = srgb_to_linear_extended(sample_reflection_level(slot, game_axes(n), last).rgb) * strength;
@@ -420,6 +437,7 @@ fn sample_relief_level(slot: u32, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     }
 }
 
+@if(DAO_HEIGHT)
 fn relief_size(slot: u32) -> vec2<f32> {
     @if(BINDLESS) {
         return vec2<f32>(textureDimensions(bindless_textures_2d[material_indices[slot].relief_texture]));
@@ -429,8 +447,8 @@ fn relief_size(slot: u32) -> vec2<f32> {
     }
 }
 
-fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32) -> f32 {
-    return sun_shadow_biased_fallback(p, geometric, to_light, fallback);
+fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fallback: f32, pixel: vec2<f32>) -> f32 {
+    return sun_shadow_biased_fallback_at(p, geometric, to_light, fallback, pixel);
 }
 
 // The least a prop's near-partition shadow leaves of the light (Prop1.psh's c31.z, `max r3.y, r2.w, c31.z`).
@@ -452,15 +470,37 @@ fn prop_shadow_floor(p: vec3<f32>) -> f32 {
     return select(0.0, PROP_NEAR_SHADOW_FLOOR, in_near);
 }
 
-// Post-emitter faded static meshes (`FadeoutGeometry`, `Occluder`, `VFX_AUTHORED`) encode to
-// authored γ=2.2 space so hardware alpha blending matches vanilla DX9 rather than washing out
-// dark faded geometry in linear HDR.
-fn static_output(colour: vec3<f32>, alpha: f32) -> vec4<f32> {
-    @if(VFX_AUTHORED) {
-        return vec4<f32>(linear_to_srgb_extended(colour), saturate(alpha));
+// Applies scene fog, alpha-test/A2C cutout coverage, and linear/authored output encoding.
+fn finish_fog_and_output(
+    slot: u32,
+    material: DaoStatic,
+    colour_in: vec3<f32>,
+    to_eye: vec3<f32>,
+    out_alpha: f32,
+    alpha_blended: bool,
+    a2c_cov: f32,
+    out_fw: f32,
+) -> vec4<f32> {
+    let colour = apply_scene_fog(colour_in, to_eye, load_scene_fog(slot, material.fog_scene.x));
+    @if(ALPHA_TO_COVERAGE) {
+        var cov = a2c_cov;
+        if (alpha_test_is_greater(material.alpha_test)) {
+            cov = min(cov, sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw));
+        } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
+            discard;
+        }
+        if (cov <= 0.0) {
+            discard;
+        }
+        return authored_or_linear_output(colour, cov);
     }
     @else {
-        return vec4<f32>(colour, saturate(alpha));
+        @if(!NO_DISCARD) {
+            if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
+                discard;
+            }
+        }
+        return authored_or_linear_output(colour, out_alpha);
     }
 }
 
@@ -477,38 +517,20 @@ fn finish(
     a2c_cov: f32,
     out_fw: f32,
 ) -> vec4<f32> {
-    var colour = tint_divide(tint_divide(colour_in, material.tint_factors), inst_tint_factors);
-    colour = apply_scene_fog(colour, to_eye, load_scene_fog(slot, material.fog_scene.x));
-    @if(ALPHA_TO_COVERAGE) {
-        var cov = a2c_cov;
-        if (alpha_test_is_greater(material.alpha_test)) {
-            cov = min(cov, sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw));
-        } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
-            discard;
-        }
-        if (cov <= 0.0) {
-            discard;
-        }
-        return static_output(colour, cov);
-    }
-    @else {
-        @if(!NO_DISCARD) {
-            if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
-                discard;
-            }
-        }
-        return static_output(colour, out_alpha);
-    }
+    let colour = tint_divide(tint_divide(colour_in, material.tint_factors), inst_tint_factors);
+    return finish_fog_and_output(slot, material, colour, to_eye, out_alpha, alpha_blended, a2c_cov, out_fw);
 }
 
 // The ways the texture's u and v grow over the surface, by the width of the picture in metres, which is what a height
 // map's depth is a share of. Unit vectors where the picture lies evenly. Where a kit stretches it one way, the shorter
 // of the two widths counts: the depth of the longer would tear the picture.
+@if(DAO_HEIGHT)
 struct ReliefFrame {
     u: vec3<f32>,
     v: vec3<f32>,
 };
 
+@if(DAO_HEIGHT)
 fn relief_frame(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, size: vec2<f32>) -> ReliefFrame {
     let p_x = dpdx(p);
     let p_y = dpdy(p);
@@ -650,6 +672,7 @@ fn relief_self_shadow(slot: u32, relief_aspect: f32, hit: ReliefHit, light_ts: v
 }
 
 // The lowest and highest height of an authored height map (authored_height in render/material/static_mesh.rs).
+@if(DAO_HEIGHT)
 fn height_range(authored: f32) -> vec2<f32> {
     let packed = -authored - 1.0;
     let high = floor(packed / 256.0);
@@ -659,6 +682,7 @@ fn height_range(authored: f32) -> vec2<f32> {
 // Parallax occlusion mapping by an authored height map, whose mid grey is the model's surface: the eye's ray followed
 // from the highest the map goes to where it meets it. `eye` is the way to the eye along ReliefFrame's u and v and the
 // normal, `lod` the mipmap a pixel sees, `range` the lowest and highest of the map.
+@if(DAO_HEIGHT)
 fn height_walk(slot: u32, range: vec2<f32>, uv: vec2<f32>, eye: vec3<f32>, depth: f32, lod: f32) -> ReliefHit {
     // Flat far away, and where the surface is seen edge on.
     let fade = (1.0 - smoothstep(5.0, 16.0, depth)) * smoothstep(0.02, 0.35, eye.z);
@@ -704,6 +728,7 @@ fn height_walk(slot: u32, range: vec2<f32>, uv: vec2<f32>, eye: vec3<f32>, depth
 
 // How much of the light reaches the place `height_walk` found, past the heights around it, as dao_terrain.wesl's
 // ground_shadow has it. `light` is the way to the light in the frame of the walk's eye.
+@if(DAO_HEIGHT)
 fn height_shadow(slot: u32, top: f32, hit: ReliefHit, light: vec3<f32>, lod: f32) -> f32 {
     let rise = top - hit.height;
     if (hit.fade <= 0.001 || rise <= 0.0 || light.z <= 0.05) {
@@ -779,51 +804,99 @@ struct SplitDiffuse {
 
 // Static3 and SM2 use the geometric normal for their diffuse lighting, accumulated in root-irradiance units
 // (with moving-object extra/dynamic figure lights accumulated directly in working linear HDR).
+fn add_geometric_light(
+    light: SceneLight,
+    p: vec3<f32>,
+    normal: vec3<f32>,
+    sm2: bool,
+    moving: bool,
+    out: ptr<function, SplitDiffuse>,
+) {
+    let reach = light.pos_reach.w;
+    let to_light = light.pos_reach.xyz - p;
+    let dist_sq = dot(to_light, to_light);
+    if (reach <= 0.0 || dist_sq >= reach * reach) {
+        return;
+    }
+    let d = max(sqrt(dist_sq), 0.001);
+    let ndotl = dot(normal, to_light / d);
+    let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
+    let weight = brightness * lamp_falloff_dist(d, reach);
+    if (moving && light.color.w >= 0.5) {
+        (*out).linear += weight * light.color.rgb;
+    } else {
+        (*out).authored += weight * light.color.rgb;
+    }
+}
+
 fn geometric_lamps(slot: u32, light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> SplitDiffuse {
-    var out: SplitDiffuse;
-    out.authored = vec3<f32>(0.0);
-    out.linear = vec3<f32>(0.0);
+    var out = SplitDiffuse(vec3<f32>(0.0), vec3<f32>(0.0));
     let moving = light_slice.z != 0u;
     for (var i = 0u; i < light_slice.y; i++) {
-        let light = mesh_lamp(slot, light_slice, i);
-        let pos_reach = light.pos_reach;
-        let to_light = pos_reach.xyz - p;
-        let ndotl = dot(normal, normalize(to_light));
-        let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        let weight = brightness * lamp_falloff(to_light, pos_reach.w);
-        if (moving && light.color.w >= 0.5) {
-            out.linear += weight * light.color.rgb;
-        } else {
-            out.authored += weight * light.color.rgb;
-        }
+        add_geometric_light(mesh_lamp(slot, light_slice, i), p, normal, sm2, moving, &out);
     }
     return out;
 }
 
 fn geometric_dynamic_lights(slot: u32, p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: vec2<u32>, moving: bool) -> SplitDiffuse {
-    var out: SplitDiffuse;
-    out.authored = vec3<f32>(0.0);
-    out.linear = vec3<f32>(0.0);
+    var out = SplitDiffuse(vec3<f32>(0.0), vec3<f32>(0.0));
     let dyn_len = dynamic_lights_len(slot);
     let count = select(min(slice.y, dyn_len - slice.x), 0u, slice.x >= dyn_len);
     for (var i = 0u; i < count; i++) {
-        let light = load_dynamic_light(slot, slice.x + i);
-        let reach = light.pos_reach.w;
-        let to_light = light.pos_reach.xyz - p;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
-            continue;
-        }
-        let d = max(length(to_light), 0.001);
-        let ndotl = dot(normal, to_light / d);
-        let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        let weight = brightness * lamp_falloff(to_light, reach);
-        if (moving && light.color.w >= 0.5) {
-            out.linear += weight * light.color.rgb;
-        } else {
-            out.authored += weight * light.color.rgb;
-        }
+        add_geometric_light(load_dynamic_light(slot, slice.x + i), p, normal, sm2, moving, &out);
     }
     return out;
+}
+
+struct StaticLightAccum {
+    diffuse: vec3<f32>,
+    specular: vec3<f32>,
+    diffuse_linear: vec3<f32>,
+    specular_linear: vec3<f32>,
+};
+
+// Evaluates one static or dynamic point light, updating `acc` and returning `(l_dir, fall)`
+// (`fall == 0.0` when culled) so optional `@if(DAO_PBR)` callers can add GGX specular without
+// duplicating culling, shadow lookup, or Blinn-Phong accumulation.
+fn accumulate_static_light(
+    light: SceneLight,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    geometric: vec3<f32>,
+    pixel: vec2<f32>,
+    exponent: f32,
+    moving: bool,
+    fast: bool,
+    acc: ptr<function, StaticLightAccum>,
+) -> vec4<f32> {
+    let reach = light.pos_reach.w;
+    let to_light = light.pos_reach.xyz - p;
+    let dist_sq = dot(to_light, to_light);
+    if (reach <= 0.0 || dist_sq >= reach * reach) {
+        return vec4<f32>(0.0);
+    }
+    let d = max(sqrt(dist_sq), 0.001);
+    let l_dir = to_light / d;
+    if (dot(n, l_dir) <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let fall = lamp_falloff_dist(d, reach) * point_light_shadow_at(p, geometric, light.pos_reach.xyz, pixel);
+    if (moving && light.color.w >= 0.5) {
+        let lit = dao_specular_light_linear(n, v, l_dir, light.color.rgb, exponent);
+        (*acc).diffuse_linear += fall * lit.diffuse;
+        if (!fast) {
+            (*acc).specular_linear += fall * lit.specular;
+        }
+    } else {
+        let lit = dao_specular_light_authored(n, v, l_dir, light.color.rgb, exponent);
+        (*acc).diffuse += fall * lit.diffuse;
+        // Static1_Fast.psh works out no highlight for the lamps.
+        if (!fast) {
+            (*acc).specular += fall * lit.specular;
+        }
+    }
+    return vec4<f32>(l_dir, fall);
 }
 
 @fragment
@@ -862,37 +935,58 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Static1_Relief, or an authored height map: the uv every texture but the lightmap is read at.
     var uv = in.uv;
     var relief_hit = ReliefHit(in.uv, 1.0, 0.0);
+    @if(DAO_HEIGHT)
     let authored_height = material.variant.y < 0.0;
-    // These take derivatives, which must be read outside the branch.
+    @if(DAO_HEIGHT)
     let height_size = relief_size(slot);
+    @if(DAO_HEIGHT)
     let frame = relief_frame(p, geometric, in.uv, height_size);
+    @if(DAO_HEIGHT)
     let texels_x = dpdx(in.uv) * height_size;
+    @if(DAO_HEIGHT)
     let texels_y = dpdy(in.uv) * height_size;
     // The mean of the footprint's two sides. Its longer side would flatten the heights at grazing angles.
+    @if(DAO_HEIGHT)
     let height_lod = max(0.5 * log2(max(length(texels_x) * length(texels_y), 1e-12)), 0.0);
-    if (variant == 7u || authored_height) {
-        let view_z = dot(
-            vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
-            vec4<f32>(p, 1.0),
-        );
-        if (authored_height) {
-            let eye = vec3<f32>(dot(frame.u, v), dot(frame.v, v), dot(geometric, v));
-            relief_hit = height_walk(slot, height_range(material.variant.y), in.uv, eye, abs(view_z), height_lod);
-        } else {
+    @if(DAO_HEIGHT) {
+        if (variant == 7u || authored_height) {
+            let view_z = dot(
+                vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+                vec4<f32>(p, 1.0),
+            );
+            if (authored_height) {
+                let eye = vec3<f32>(dot(frame.u, v), dot(frame.v, v), dot(geometric, v));
+                relief_hit = height_walk(slot, height_range(material.variant.y), in.uv, eye, abs(view_z), height_lod);
+            } else {
+                let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
+                relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+            }
+            uv = relief_hit.uv;
+        }
+    }
+    @else {
+        if (variant == 7u) {
+            let view_z = dot(
+                vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+                vec4<f32>(p, 1.0),
+            );
             let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
             relief_hit = relief_uv(slot, material.variant.y, in.uv, eye, abs(view_z));
+            uv = relief_hit.uv;
         }
-        uv = relief_hit.uv;
     }
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
     let cutout = variant == 2u || variant == 6u || variant == 9u || material.alpha_test.z > 0.5;
     let decal_raw = sample_decal_bias(slot, uv, select(max(-0.5 + view.mip_bias,-0.85),-0.5,cutout));
+    @if(DAO_PBR)
     let use_pbr = material.variant.w > 0.5;
     var base = decal_raw.rgb;
-    if (use_pbr && material.variant.w < 1.5 && (alpha_blended || variant == 2u || variant == 6u)) {
-        base = sample_replacement(slot, uv);
+    @if(DAO_PBR) {
+        if (use_pbr && material.variant.w < 1.5 && (alpha_blended || variant == 2u || variant == 6u)) {
+            base = sample_replacement(slot, uv);
+        }
     }
     let decal = vec4<f32>(srgb_to_linear_extended(base), decal_raw.a);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
@@ -948,26 +1042,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit = mix_toward_authored(lit, material.tint.rgb, material.tint.a);
         lit = tint_divide(lit, inst_tint_factors);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
-        @if(ALPHA_TO_COVERAGE) {
-            var cov = a2c_cov;
-            if (alpha_test_is_greater(material.alpha_test)) {
-                cov = min(cov, sharpen_cutout_alpha_fw(out_alpha, material.alpha_test.y, out_fw));
-            } else if (alpha_test_discard(out_alpha, material.alpha_test)) {
-                discard;
-            }
-            if (cov <= 0.0) {
-                discard;
-            }
-            return static_output(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), cov);
-        }
-        @else {
-            @if(!NO_DISCARD) {
-                if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
-                    discard;
-                }
-            }
-            return static_output(apply_scene_fog(lit, to_eye, load_scene_fog(slot, material.fog_scene.x)), out_alpha);
-        }
+        return finish_fog_and_output(slot, material, lit, to_eye, out_alpha, alpha_blended, a2c_cov, out_fw);
     }
 
     if (sm2) {
@@ -998,10 +1073,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             lit_linear = lamp_sum.linear * lm_raw.a + dyn_sum.linear;
         }
         let lit = max(srgb_to_linear_extended(lit_authored) + lit_linear, vec3<f32>(0.0));
-        let rim_edge = 1.0 - dot(geometric, v);
-        let rim_start = 1.0 - material.falloff.z;
-        let rim_s = saturate((rim_edge - rim_start) / (1.0 - rim_start));
-        let rim_sm2 = rim_s * rim_s * (3.0 - 2.0 * rim_s) * material.falloff.w;
+        let rim_sm2 = rim_falloff(dot(geometric, v), material.falloff.z, material.falloff.w);
         let n_game = game_axes(geometric);
         let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
@@ -1014,106 +1086,93 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
-    let nm = pbr_normal_texel(sample_normal(slot, uv), material.misc.w);
+    var nm = sample_normal(slot, uv);
+    @if(DAO_PBR) {
+        nm = pbr_normal_texel(nm, material.misc.w);
+    }
     let normal = unpack_dx9_normal(nm);
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
     let mask_raw = sample_specular(slot, uv);
+    @if(DAO_PBR)
     let surface = metallic_roughness(decal.rgb, mask_raw.b, mask_raw.g);
+    @if(DAO_PBR)
     var weights = vec3<f32>(0.0);
     var highlight = mask_raw;
-    if (use_pbr && material.misc.z > 0.5) {
-        weights = sample_pbr_mask(slot, uv);
-        if (prop) {
-            highlight = sample_prop_highlight(slot, uv);
-        } else {
-            highlight = sample_emissive(slot, uv);
+    @if(DAO_PBR) {
+        if (use_pbr && material.misc.z > 0.5) {
+            weights = sample_pbr_mask(slot, uv);
+            if (prop) {
+                highlight = sample_prop_highlight(slot, uv);
+            } else {
+                highlight = sample_emissive(slot, uv);
+            }
         }
     }
     let mask = vec4<f32>(srgb_to_linear_extended(highlight.rgb), highlight.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
+    @if(DAO_PBR)
     var pbr_lamps = vec3<f32>(0.0);
+    @if(DAO_PBR)
     var pbr_sun = vec3<f32>(0.0);
+    @if(DAO_PBR)
     var pbr_dynamic = vec3<f32>(0.0);
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and GGX/Blinn highlight.
     // Keep static point lamps separate from the directional sun so outdoor real-time sun/moon
     // shadow maps (and sun back-facing) never mask local static torches, lanterns, or braziers.
-    var lamp_diffuse = vec3<f32>(0.0);
-    var lamp_specular = vec3<f32>(0.0);
-    var lamp_diffuse_linear = vec3<f32>(0.0);
-    var lamp_specular_linear = vec3<f32>(0.0);
+    var lamp_acc = StaticLightAccum(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     for (var i = 0u; i < light_slice.y; i++) {
         let light = mesh_lamp(slot, light_slice, i);
-        let pos_reach = light.pos_reach;
-        let to_light = pos_reach.xyz - p;
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, pos_reach.w) * point_light_shadow(p, geometric, pos_reach.xyz);
-        if (use_pbr) {
-            pbr_lamps += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
-        }
-        if (moving && light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
-            lamp_diffuse_linear += fall * lit.diffuse;
-            if (!fast) {
-                lamp_specular_linear += fall * lit.specular;
-            }
-        } else {
-            let lit = dao_specular_light_authored(n, v, to_light / d, light.color.rgb, exponent);
-            lamp_diffuse += fall * lit.diffuse;
-            // Static1_Fast.psh works out no highlight for the lamps.
-            if (!fast) {
-                lamp_specular += fall * lit.specular;
+        let dir_fall = accumulate_static_light(light, p, n, v, geometric, in.position.xy, exponent, moving, fast, &lamp_acc);
+        @if(DAO_PBR) {
+            if (use_pbr && dir_fall.w > 0.0) {
+                pbr_lamps += pbr_specular(n, v, dir_fall.xyz, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, dir_fall.w, prop), surface);
             }
         }
     }
+    let lamp_diffuse = lamp_acc.diffuse;
+    let lamp_specular = lamp_acc.specular;
+    let lamp_diffuse_linear = lamp_acc.diffuse_linear;
+    let lamp_specular_linear = lamp_acc.specular_linear;
     var sun_diffuse = vec3<f32>(0.0);
     var sun_specular = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         let lit = dao_specular_light_authored(n, v, -material.sun_direction.xyz, sun_authored, exponent);
-        if (use_pbr) {
-            pbr_sun = pbr_specular(n, v, -material.sun_direction.xyz, pbr_incident(sun_authored, false), surface);
+        @if(DAO_PBR) {
+            if (use_pbr) {
+                pbr_sun = pbr_specular(n, v, -material.sun_direction.xyz, pbr_incident(sun_authored, false), surface);
+            }
         }
         sun_diffuse = lit.diffuse;
         sun_specular = lit.specular;
     }
-    var dynamic_diffuse = vec3<f32>(0.0);
-    var dynamic_specular = vec3<f32>(0.0);
-    var dynamic_diffuse_linear = vec3<f32>(0.0);
-    var dynamic_specular_linear = vec3<f32>(0.0);
+    var dyn_acc = StaticLightAccum(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     let dyn_len = dynamic_lights_len(slot);
     let dyn_count = select(min(dynamic_slice.y, dyn_len - dynamic_slice.x), 0u, dynamic_slice.x >= dyn_len);
     for (var i = 0u; i < dyn_count; i++) {
         let light = load_dynamic_light(slot, dynamic_slice.x + i);
-        let reach = light.pos_reach.w;
-        let to_light = light.pos_reach.xyz - p;
-        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
-            continue;
-        }
-        let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, reach) * point_light_shadow(p, geometric, light.pos_reach.xyz);
-        if (use_pbr) {
-            pbr_dynamic += pbr_specular(n, v, to_light / d, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, fall, prop), surface);
-        }
-        if (moving && light.color.w >= 0.5) {
-            let lit = dao_specular_light_linear(n, v, to_light / d, light.color.rgb, exponent);
-            dynamic_diffuse_linear += fall * lit.diffuse;
-            if (!fast) {
-                dynamic_specular_linear += fall * lit.specular;
-            }
-        } else {
-            let lit = dao_specular_light_authored(n, v, to_light / d, light.color.rgb, exponent);
-            dynamic_diffuse += fall * lit.diffuse;
-            if (!fast) {
-                dynamic_specular += fall * lit.specular;
+        let dir_fall = accumulate_static_light(light, p, n, v, geometric, in.position.xy, exponent, moving, fast, &dyn_acc);
+        @if(DAO_PBR) {
+            if (use_pbr && dir_fall.w > 0.0) {
+                pbr_dynamic += pbr_specular(n, v, dir_fall.xyz, lamp_incident(light.color.rgb, moving && light.color.w >= 0.5, dir_fall.w, prop), surface);
             }
         }
     }
+    let dynamic_diffuse = dyn_acc.diffuse;
+    let dynamic_specular = dyn_acc.specular;
+    let dynamic_diffuse_linear = dyn_acc.diffuse_linear;
+    let dynamic_specular_linear = dyn_acc.specular_linear;
 
     let lightmap_uv = in.uv_b * inst_lm_scale.zw + inst_lm_scale.xy;
+    let ddx_lm = dpdx(lightmap_uv);
+    let ddy_lm = dpdy(lightmap_uv);
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
-    let lm_raw = select(sample_lightmap(slot, lightmap_uv, inst_lm_scale), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    var lm_raw = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (!prop) {
+        lm_raw = sample_lightmap_grad(slot, lightmap_uv, ddx_lm, ddy_lm, inst_lm_scale);
+    }
     let lm_srgb = select(lm_raw.rgb, vec3<f32>(0.0), prop);
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
@@ -1136,7 +1195,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let samples_shadow = has_shadow_dir && (replaces_baked || variant != 5u);
     if (samples_shadow) {
         if (back_face < 1.0) {
-            shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback);
+            shadow = static_sun_shadow(p, geometric, to_shadow_light, shadow_fallback, in.position.xy);
             if (!replaces_baked && (variant == 4u || variant == 6u)) {
                 shadow = max(shadow, prop_shadow_floor(p));
             }
@@ -1148,13 +1207,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     var pom_shadow = 1.0;
-    if ((variant == 7u || authored_height) && relief_hit.fade > 0.001) {
-        let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
-        if (dot(pom_dir, pom_dir) > 0.01) {
-            if (authored_height) {
-                let light = vec3<f32>(dot(frame.u, pom_dir), dot(frame.v, pom_dir), dot(geometric, pom_dir));
-                pom_shadow = height_shadow(slot, height_range(material.variant.y).y, relief_hit, light, height_lod);
-            } else {
+    @if(DAO_HEIGHT) {
+        if ((variant == 7u || authored_height) && relief_hit.fade > 0.001) {
+            let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
+            if (dot(pom_dir, pom_dir) > 0.01) {
+                if (authored_height) {
+                    let light = vec3<f32>(dot(frame.u, pom_dir), dot(frame.v, pom_dir), dot(geometric, pom_dir));
+                    pom_shadow = height_shadow(slot, height_range(material.variant.y).y, relief_hit, light, height_lod);
+                } else {
+                    let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
+                    pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
+                }
+            }
+        }
+    }
+    @else {
+        if (variant == 7u && relief_hit.fade > 0.001) {
+            let pom_dir = select(to_shadow_light, -material.sun_direction.xyz, outdoor_sun);
+            if (dot(pom_dir, pom_dir) > 0.01) {
                 let light_ts = vec3<f32>(dot(t, pom_dir), dot(b, pom_dir), dot(geometric, pom_dir));
                 pom_shadow = relief_self_shadow(slot, material.variant.y, relief_hit, light_ts);
             }
@@ -1211,10 +1281,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     );
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
-    let edge = 1.0 - dot(geometric, v);
-    let start = 1.0 - material.falloff.z;
-    let s = saturate((edge - start) / (1.0 - start));
-    let rim = s * s * (3.0 - 2.0 * s) * material.falloff.w;
+    let rim = rim_falloff(dot(geometric, v), material.falloff.z, material.falloff.w);
 
     // The room probe's cube by the eye reflected about the normal in the level's axes (Bevy's
     // (x, y, z) is the game's (x, -z, y)), at a picture of (1 - exponent / 255) x 9 (Static1's and
@@ -1235,28 +1302,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     );
 
     var colour = total_specular * mask.rgb + total_diffuse * decal.rgb;
-    if (use_pbr) {
-        // Keep the same lightmap, local-light visibility and parallax shadows as the stock shader.
-        let ao = mask_raw.r;
-        let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
-        let ambient_irradiance = srgb_to_linear_extended(root);
-        let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
-        var reflection = material.misc.y * specular_weight;
-        if (!prop) {
-            reflection *= reflection_share(slot, surface.roughness, n, total_diffuse, material.misc.y);
+    @if(DAO_PBR) {
+        if (use_pbr) {
+            // Keep the same lightmap, local-light visibility and parallax shadows as the stock shader.
+            let ao = mask_raw.r;
+            let root = lm_srgb * lightmap_kept * relief + ambient - dynamic_diffuse;
+            let ambient_irradiance = srgb_to_linear_extended(root);
+            let specular_weight = select(1.0, 1.0 - weights.r, material.variant.w > 1.5);
+            var reflection = material.misc.y * specular_weight;
+            if (!prop) {
+                reflection *= reflection_share(slot, surface.roughness, n, total_diffuse, material.misc.y);
+            }
+            let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), reflection);
+            // The game's own light sum, less its indirect part, which the baked AO shades.
+            let direct_irradiance = total_diffuse - ambient_irradiance;
+            // The highlights take the visibility of the diffuse light, which the game applies to the lights' roots. It lets a
+            // fifth of its own highlight through where the light is blocked, which its dark highlight maps hide.
+            let specular = (pbr_sun * highlight_visibility(sun_diffuse_shadow, prop) + pbr_lamps * highlight_visibility(lamp_diffuse_shadow, prop)
+                + pbr_dynamic) * specular_weight;
+            // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
+            let reflected = indirect + specular;
+            let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
+            let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
+            colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
         }
-        let indirect = indirect_light(slot, surface, ao, n, v, ambient_irradiance * (1.0 - weights.g), reflection);
-        // The game's own light sum, less its indirect part, which the baked AO shades.
-        let direct_irradiance = total_diffuse - ambient_irradiance;
-        // The highlights take the visibility of the diffuse light, which the game applies to the lights' roots. It lets a
-        // fifth of its own highlight through where the light is blocked, which its dark highlight maps hide.
-        let specular = (pbr_sun * highlight_visibility(sun_diffuse_shadow, prop) + pbr_lamps * highlight_visibility(lamp_diffuse_shadow, prop)
-            + pbr_dynamic) * specular_weight;
-        // Some atlases carry painted detail in their native diffuse and highlight. Preserve it only where requested.
-        let reflected = indirect + specular;
-        let retained = max(total_specular * mask.rgb - reflected, vec3<f32>(0.0)) * weights.b;
-        let diffuse = mix(direct_irradiance, total_diffuse * ao, weights.g) * surface.diffuse;
-        colour = max(diffuse + reflected + retained, vec3<f32>(0.0));
     }
     if relight { colour = decal.rgb; }
     if (prop) {

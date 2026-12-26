@@ -7,9 +7,9 @@
 // Paragon keeps the material inputs and replaces the surface response with
 // filtered waves, depth-dependent transmission and a shared ray reflection pass.
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, SceneFog, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, bevy_axes, game_axes, frame_colour, SceneFog, srgb_to_linear_extended};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_replaces_baked, sun_shadow_taps};
-import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body, water_environment};
+import paragon_engine::render::shaders::dao_ssr::{water_ssr_reflection, water_refraction_and_shore, water_swell, water_fresnel, water_body, water_environment};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -99,7 +99,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The Fresnel term, from the eye's angle to the normal; none from below.
     let v = normalize(to_eye);
     let n_dot_v = dot(v, n);
-    let fresnel = water_fresnel(n_dot_v,material.psh[1].x);
+    let fresnel = water_fresnel(n_dot_v, material.psh[1].x);
     let alpha = fresnel * (1.0 - floor_alpha) + floor_alpha;
 
     // The probe's cube along the eye reflected about the normal (the game's axes both), blended

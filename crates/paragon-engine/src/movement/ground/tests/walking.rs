@@ -659,3 +659,51 @@ fn proof_walk_line_can_end_at_a_box_face() {
     let ground = boxes_at(&[(OWNER, [1.5, 0.0, 0.0])]);
     assert!(ground.walk_line(Vec3::ZERO, Vec3::X, 0.4, 0.25, 0.0));
 }
+
+/// Where a turn in place leaves the feet of a creature at `feet`: its controller's step with nothing level asked.
+fn turned_in_place(ground: &Ground, feet: [f32; 3], capsule: Controller) -> [f32; 3] {
+    let slide = &mut controller::Slide::default();
+    let stepped = ground.controller_step(feet, [feet[0], feet[1]], capsule, &[], slide, RUN_FRAME);
+    assert!(stepped.grounded, "{stepped:?}");
+    stepped.feet.to_array()
+}
+
+/// INTENTIONAL IMPROVEMENT OVER VANILLA (#638, documented in `docs/DIFFERENCES.md` — do not revert for vanilla parity):
+/// the hurlock emissary the Korcari Wilds place 0.26 m under their ruin's floor stands on that floor when it turns, and
+/// stays on it as it walks off. The game's PhysX 2.8.1 drops it to the terrain below, at -2.85.
+#[test]
+fn a_creature_placed_under_its_floor_turns_onto_it() {
+    let Some(ground) = crate::test_support::shared_ground("ost100d") else {
+        return;
+    };
+    let placed = [1038.0431, 708.4252, -0.9275];
+    let floor = -0.6637;
+    for (height, space) in [(1.7, 0.35), (1.7, 0.5), (2.0, 0.6)] {
+        let capsule = Controller::new(height, space);
+        let turned = turned_in_place(&ground, placed, capsule);
+        assert!(near(Some(turned[2]), floor), "turned: {turned:?}");
+        let walked = walk_to(&ground, turned, [placed[0] + 0.5, placed[1]], Some(capsule));
+        assert!(near(Some(walked[2]), floor), "walked: {walked:?}");
+    }
+}
+
+/// The same improvement's bounds (#638): a turn starts only from a walkable floor over the skin and within the step
+/// above the feet. One the skin still holds stays as it is, and one deeper than the step, or under what is not
+/// walkable, falls to the floor below as in vanilla.
+#[test]
+fn a_turn_in_place_is_raised_only_onto_a_walkable_floor_within_the_step() {
+    const FLOOR: u32 = PLACEABLES_GROUP | WALKABLE;
+    const BELOW: f32 = -3.0;
+    let capsule = Controller::new(HERO_HEIGHT, HERO_RADIUS);
+    for (upper, depth, end) in [
+        (FLOOR, 0.05, -0.05),
+        (FLOOR, 0.15, 0.0),
+        (FLOOR, 0.49, 0.0),
+        (FLOOR, 0.6, BELOW),
+        (PLACEABLES_GROUP, 0.3, BELOW),
+    ] {
+        let ground = floors(false, &[(0.0, upper), (BELOW, FLOOR)]);
+        let turned = turned_in_place(&ground, [0.0, 0.0, -depth], capsule);
+        assert!(near(Some(turned[2]), end), "{upper:#x} {depth}: {turned:?}");
+    }
+}

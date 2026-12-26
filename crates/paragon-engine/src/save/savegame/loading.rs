@@ -1726,11 +1726,6 @@ mod tests {
         use paragon_core::scripting::value::Value;
         use paragon_formats::save::{SavedCampaign, SavedCreature, SavedItem, SavedParty};
 
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let game = paragon_assets::game_install();
-
         const SCRIPT: &str = "test_in_game_load_order";
         const EVENT_TYPE_EQUIP: i32 = 11;
         const SEEN_DIFFICULTY: &str = "CREATURE_COUNTER_1";
@@ -1738,6 +1733,11 @@ mod tests {
         const HERO: u32 = 0x0100_0001;
         const PARTY: u32 = 0x0100_0002;
         const MODULE: u32 = 0x0100_0003;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let game = paragon_assets::game_install();
 
         let body = vec![
             Op::Action {

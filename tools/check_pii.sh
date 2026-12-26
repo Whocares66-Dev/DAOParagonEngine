@@ -38,8 +38,11 @@ BUILD_USER="${USER:-$(id -un 2>/dev/null || true)}"
 BUILD_HOME="${HOME:-}"
 REAL_NAME="$(id -F 2>/dev/null || true)"
 
-add_literal "$BUILD_USER"
-add_literal "$BUILD_HOME"
+# A container's root account names nobody, and "root" is an ordinary word in a binary.
+if [[ "$(id -u)" -ne 0 ]]; then
+    add_literal "$BUILD_USER"
+    add_literal "$BUILD_HOME"
+fi
 add_literal "$REAL_NAME"
 if [[ -n "$REAL_NAME" ]]; then
     for tok in $REAL_NAME; do

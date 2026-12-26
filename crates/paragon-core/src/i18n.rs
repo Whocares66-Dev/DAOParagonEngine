@@ -390,7 +390,9 @@ mod tests {
     /// Runs `f` with the global engine locale temporarily set to `locale`, serialized so parallel unit tests
     /// never race on global locale state.
     pub(crate) fn with_test_locale<R>(locale: &str, f: impl FnOnce() -> R) -> R {
-        let _guard = TEST_LOCALE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_LOCALE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let prev = active_catalog();
         set_locale(locale, &[]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));

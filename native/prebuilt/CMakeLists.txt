@@ -1,7 +1,8 @@
 # Shared prebuilt native libraries (PhysX 5.9.1 and LGPL Bink-only FFmpeg 7.1.2).
 # crates/paragon-native/build.rs builds each once into ../native-build/<part>-<target>-<key>,
 # and native/CMakeLists.txt links what is installed there.
-cmake_minimum_required(VERSION 3.21)
+# 3.24 for DOWNLOAD_EXTRACT_TIMESTAMP.
+cmake_minimum_required(VERSION 3.24)
 project(paragon_prebuilt LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)

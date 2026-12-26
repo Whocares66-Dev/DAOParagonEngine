@@ -60,7 +60,7 @@ pub fn draw_figures(
                                 let key = lower.strip_suffix(".mao").unwrap_or(&lower);
                                 d.loader
                                     .object(key)
-                                    .is_some_and(|o| o.definition == "vfx.mat" && o.pixel_shader == "vfxchunky0.psh")
+                                    .is_some_and(|o| crate::render::vfx::materials::is_vfx_mesh_shader(&o.pixel_shader))
                             })
                         })
                 });

@@ -94,10 +94,10 @@ pub fn resolution_choices(native: Option<(u32, u32)>, configured: Option<(u32, u
                     if aspect == " (16:9)" {
                         return true;
                     }
-                    if !native_aspect.is_empty() {
-                        aspect == native_aspect
-                    } else {
+                    if native_aspect.is_empty() {
                         ((w as f32 / h as f32) - native_ratio).abs() <= 0.1
+                    } else {
+                        aspect == native_aspect
                     }
                 })
                 .collect();

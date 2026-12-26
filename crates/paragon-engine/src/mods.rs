@@ -113,6 +113,7 @@ impl Plugin for ModsHostPlugin {
                     native_options::sync_native_options_and_keys,
                     gameplay_options::sync_controlled_tactics,
                     gameplay_options::sync_detailed_stats,
+                    gameplay_options::sync_tap_to_highlight,
                     crate::ui::stats_overlay::sync_option,
                 )
                     .chain()

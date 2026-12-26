@@ -50,19 +50,23 @@ macro_rules! draw_state {
     };
 }
 
-/// Delegate the layout and binding machinery to the derived bindings, keeping Draw as the pipeline key.
+/// Delegate the layout and binding machinery to the derived bindings, keyed by `Draw` by default or a custom key type.
 macro_rules! delegate_draw_bindings {
     ($material:ident, $bindings:ident, |$m:ident| $build:expr) => {
+        delegate_draw_bindings!($material, $bindings, Draw, |m| m.state, |$m| $build);
+    };
+    ($material:ident, $bindings:ident, $data:ty, |$d:ident| $key:expr, |$m:ident| $build:expr) => {
         impl AsBindGroup for $material {
-            type Data = Draw;
+            type Data = $data;
             type Param = <$bindings as AsBindGroup>::Param;
 
             fn label() -> &'static str {
                 stringify!($material)
             }
 
-            fn bind_group_data(&self) -> Draw {
-                self.state
+            fn bind_group_data(&self) -> $data {
+                let $d = self;
+                $key
             }
 
             fn build_bind_group(
@@ -85,21 +89,112 @@ macro_rules! delegate_draw_bindings {
     };
 }
 
+/// Delegate `AsBindGroup` for a bindless material to its derived bindings, centralizing the
+/// `bindless::force_individual` fallback policy (#621).
+macro_rules! delegate_bindless_bindings {
+    ($material:ident, $bindings:ident, $data:ty, |$d:ident| $key:expr, |$m:ident| $build:expr) => {
+        impl AsBindGroup for $material {
+            type Data = $data;
+            type Param = <$bindings as AsBindGroup>::Param;
+
+            fn label() -> &'static str {
+                stringify!($material)
+            }
+
+            fn bind_group_data(&self) -> $data {
+                let $d = self;
+                $key
+            }
+
+            fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
+                $bindings::bindless_slot_count()
+            }
+
+            fn bindless_supported(render_device: &RenderDevice) -> bool {
+                !super::bindless::force_individual(render_device) && $bindings::bindless_supported(render_device)
+            }
+
+            fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
+                $bindings::bindless_descriptor()
+            }
+
+            fn build_bind_group(
+                &self,
+                layout: &BindGroupLayout,
+                render_device: &RenderDevice,
+                param: &mut SystemParamItem<'_, '_, Self::Param>,
+                force_no_bindless: bool,
+                output: &mut BindGroupBuilder,
+            ) -> Result<(), AsBindGroupError> {
+                let $m = self;
+                $build.build_bind_group(
+                    layout,
+                    render_device,
+                    param,
+                    force_no_bindless || super::bindless::force_individual(render_device),
+                    output,
+                )
+            }
+
+            fn bind_group_layout_entries(
+                render_device: &RenderDevice,
+                force_no_bindless: bool,
+            ) -> Vec<BindGroupLayoutEntry> {
+                $bindings::bind_group_layout_entries(
+                    render_device,
+                    force_no_bindless || super::bindless::force_individual(render_device),
+                )
+            }
+        }
+    };
+}
+
+/// Shader def enabling authored PBR metallic-roughness shading in `dao_static`, `dao_character`, and `dao_terrain`.
+pub(crate) const DAO_PBR: &str = "DAO_PBR";
+/// Shader def enabling authored height-map parallax occlusion mapping in `dao_static` and `dao_terrain`.
+pub(crate) const DAO_HEIGHT: &str = "DAO_HEIGHT";
+
 /// Pipeline specialization key for materials that participate in post-emitter fade groups
-/// (`FadeoutGeometry`, `FadeoutGeometry2`, `Occluder`): render state plus whether blended post-emitter
-/// passes (`order > 0`) draw into the authored γ=2.2 target (`VFX_AUTHORED`) to match vanilla DX9 alpha
-/// blending without splitting the `TransparentGeometry` authored run.
+/// (`FadeoutGeometry`, `FadeoutGeometry2`, `Occluder`) and optional authored PBR / height-map shader paths:
+/// render state, whether blended post-emitter passes (`order > 0`) draw into the authored γ=2.2 target
+/// (`VFX_AUTHORED`), and whether the material enables compile-time `DAO_PBR` / `DAO_HEIGHT` specialization so
+/// vanilla materials compile zero PBR/height instructions and registers (#644).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FadeDrawKey {
     pub draw: crate::render::state::Draw,
     pub authored: bool,
+    pub pbr: bool,
+    pub authored_height: bool,
 }
 
 impl FadeDrawKey {
-    pub(crate) fn new(draw: crate::render::state::Draw, order: f32) -> Self {
+    pub(crate) fn new(draw: crate::render::state::Draw, order: f32, pbr: bool, authored_height: bool) -> Self {
         Self {
             draw,
             authored: draw.blend.is_some() && order > 0.0,
+            pbr,
+            authored_height,
+        }
+    }
+}
+
+/// Returns whether `descriptor` specializes a depth/normal/shadow prepass pipeline.
+pub(super) fn is_prepass_pipeline(descriptor: &bevy::render::render_resource::RenderPipelineDescriptor) -> bool {
+    descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"))
+}
+
+/// Marks a color-writing pipeline to output authored γ=2.2 values into `effects::AUTHORED_FORMAT`.
+pub(super) fn apply_authored_target(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    if let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.iter().any(Option::is_some)
+    {
+        fragment.shader_defs.push(effects::VFX_AUTHORED.into());
+        for target in fragment.targets.iter_mut().flatten() {
+            target.format = effects::AUTHORED_FORMAT;
         }
     }
 }
@@ -109,13 +204,29 @@ pub(super) fn apply_authored_fade_blend(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     key: FadeDrawKey,
 ) {
-    if key.authored
-        && let Some(fragment) = descriptor.fragment.as_mut()
+    if key.authored {
+        apply_authored_target(descriptor);
+    }
+}
+
+/// Enables compile-time `DAO_PBR` and/or `DAO_HEIGHT` shader defs on main-pass color pipelines so materials
+/// without authored PBR or height maps pay zero ALU, derivative, and register overhead (#644).
+pub(super) fn apply_pbr_and_height(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    pbr: bool,
+    authored_height: bool,
+) {
+    if (!pbr && !authored_height) || is_prepass_pipeline(descriptor) {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut()
         && fragment.targets.iter().any(Option::is_some)
     {
-        fragment.shader_defs.push(effects::VFX_AUTHORED.into());
-        for target in fragment.targets.iter_mut().flatten() {
-            target.format = effects::AUTHORED_FORMAT;
+        if pbr {
+            fragment.shader_defs.push(DAO_PBR.into());
+        }
+        if authored_height {
+            fragment.shader_defs.push(DAO_HEIGHT.into());
         }
     }
 }
@@ -142,19 +253,6 @@ macro_rules! state_pipeline {
             Ok(())
         }
     };
-    (specialize_cutout) => {
-        fn specialize(
-            _pipeline: &bevy::pbr::MaterialPipeline,
-            descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-            _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-            key: bevy::pbr::MaterialPipelineKey<Self>,
-        ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-            crate::render::state::apply(descriptor, &key.bind_group_data);
-            crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
-            crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data);
-            Ok(())
-        }
-    };
     (specialize_cutout_fade) => {
         fn specialize(
             _pipeline: &bevy::pbr::MaterialPipeline,
@@ -166,9 +264,38 @@ macro_rules! state_pipeline {
             crate::render::material::apply_opaque_no_discard(descriptor, key.mesh_key);
             crate::render::material::apply_alpha_to_coverage(descriptor, key.mesh_key, &key.bind_group_data.draw);
             crate::render::material::apply_authored_fade_blend(descriptor, key.bind_group_data);
+            crate::render::material::apply_pbr_and_height(
+                descriptor,
+                key.bind_group_data.pbr,
+                key.bind_group_data.authored_height,
+            );
             Ok(())
         }
     };
+}
+
+/// Configures hardware Alpha-to-Coverage (`ALPHA_TO_COVERAGE`) on a multisampled color-writing
+/// cutout pipeline, or `A2C_PREPASS_CORE` on its corresponding prepass.
+pub(super) fn enable_alpha_to_coverage(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    is_prepass: bool,
+) {
+    if is_prepass {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true));
+        }
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut()
+        && fragment.targets.first().is_some_and(Option::is_some)
+    {
+        descriptor.multisample.alpha_to_coverage_enabled = true;
+        fragment
+            .shader_defs
+            .push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
+    }
 }
 
 /// Enables hardware Alpha-to-Coverage (A2C) on multisampled, unblended, color-writing cutout passes
@@ -190,27 +317,7 @@ pub(super) fn apply_alpha_to_coverage(
     {
         return;
     }
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    if is_prepass {
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            fragment
-                .shader_defs
-                .push(ShaderDefVal::Bool("A2C_PREPASS_CORE".into(), true));
-        }
-        return;
-    }
-    if let Some(fragment) = descriptor.fragment.as_mut()
-        && fragment.targets.first().is_some_and(Option::is_some)
-    {
-        descriptor.multisample.alpha_to_coverage_enabled = true;
-        fragment
-            .shader_defs
-            .push(ShaderDefVal::Bool("ALPHA_TO_COVERAGE".into(), true));
-    }
+    enable_alpha_to_coverage(descriptor, is_prepass_pipeline(descriptor));
 }
 
 /// Elides unreachable `discard` instructions from main-pass opaque shaders so GPU drivers (especially Apple Silicon
@@ -219,12 +326,7 @@ pub(super) fn apply_opaque_no_discard(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     mesh_key: bevy::pbr::MeshPipelineKey,
 ) {
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    if is_prepass
+    if is_prepass_pipeline(descriptor)
         || mesh_key.contains(bevy::pbr::MeshPipelineKey::MAY_DISCARD)
         || (mesh_key & bevy::pbr::MeshPipelineKey::BLEND_RESERVED_BITS) != bevy::pbr::MeshPipelineKey::BLEND_OPAQUE
     {
@@ -246,12 +348,7 @@ fn is_shadow_pass(
 ) -> bool {
     use bevy::pbr::MeshPipelineKey;
 
-    let is_prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
-    is_prepass
+    is_prepass_pipeline(descriptor)
         && mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS)
             != MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD
 }
@@ -684,13 +781,18 @@ fn filled(layers: u32, dimension: TextureDimension, texel: &[u8], format: Textur
     Image::new_fill(size, dimension, texel, format, RenderAssetUsages::RENDER_WORLD)
 }
 
-fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+/// A 1x1x6 black cubemap image for objects with no probe cube.
+pub(crate) fn black_cube_image() -> Image {
     let mut black_cube = filled(6, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8Unorm);
     black_cube.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
         dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
         ..default()
     });
-    let black_cube = images.add(black_cube);
+    black_cube
+}
+
+fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let black_cube = images.add(black_cube_image());
     let gore = images.add(filled(1, TextureDimension::D3, &[255], TextureFormat::R8Unorm));
     let missing = images.add(filled(
         1,
@@ -742,7 +844,7 @@ mod shader_tests {
         use super::{effects::*, terrain::*, water::*};
         use bevy::render::{render_resource::AsBindGroup, renderer::RenderDevice};
 
-        fn compare<M: AsBindGroup<Data = super::Draw>, B: AsBindGroup>(device: &RenderDevice) {
+        fn compare<M: AsBindGroup, B: AsBindGroup>(device: &RenderDevice) {
             for force in [false, true] {
                 assert_eq!(
                     M::bind_group_layout_entries(device, force),

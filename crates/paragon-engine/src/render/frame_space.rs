@@ -12,6 +12,11 @@ use bevy::prelude::{Vec3, Vec4};
 /// Pure power-law exponent used for DAO's working linear HDR space.
 pub(crate) const WORKING_GAMMA: f32 = 2.2;
 
+/// Rec.709 relative luminance for linear RGB values.
+pub(crate) fn luminance(rgb: Vec3) -> f32 {
+    rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
 const MAX_FINITE_CHANNEL: f32 = 1.0e6;
 
 /// Sanitizes an authored channel, replacing non-finite values with `0.0` and clamping huge
@@ -44,18 +49,16 @@ pub(crate) fn sanitize_fog_rgb(c: Vec3) -> Vec3 {
     sanitize_authored_rgb(c).max(Vec3::ZERO)
 }
 
+/// Computes the non-zero authored divisor `1 - tint` for DAO's `tint_divide` (`colour / (1 - tint)`).
+fn safe_tint_divisor(channel: f32) -> f32 {
+    let divisor = 1.0 - sanitize_authored_scalar(channel);
+    if divisor.abs() < 0.0001 { 0.0001 } else { divisor }
+}
+
 /// Precomputes the working-linear reciprocal divisor `1 / srgb_to_linear_scalar(safe(1 - rgb))`
 /// for DAO's `tint_divide` (`colour / (1 - tint.rgb)` in authored γ=2.2 space).
 pub(crate) fn tint_divide_rgb_factors(rgb: Vec3) -> Vec3 {
-    rgb.map(|c| {
-        let divisor_srgb = 1.0 - sanitize_authored_scalar(c);
-        let safe_srgb = if divisor_srgb.abs() < 0.0001 {
-            0.0001
-        } else {
-            divisor_srgb
-        };
-        1.0 / srgb_to_linear_scalar(safe_srgb)
-    })
+    rgb.map(|c| 1.0 / srgb_to_linear_scalar(safe_tint_divisor(c)))
 }
 
 /// Precomputes the working-linear alpha factor `max(1 - alpha, 0)^WORKING_GAMMA` for DAO's
@@ -68,6 +71,14 @@ pub(crate) fn tint_divide_alpha_factor(alpha: f32) -> f32 {
 /// Precomputes `(1 / safe_divisor_linear.rgb, kept_alpha_linear)` for `dao_common.wesl::tint_divide`.
 pub(crate) fn tint_divide_factors(tint: Vec4) -> Vec4 {
     tint_divide_rgb_factors(tint.truncate()).extend(tint_divide_alpha_factor(tint.w))
+}
+
+/// Precomputes authored γ=2.2 `tint_divide` factors `(1 / safe(1 - tint.rgb), max(1 - tint.a, 0))`
+/// for shaders evaluated directly in authored space (e.g. `VFXChunkyDD`).
+pub(crate) fn tint_divide_authored_factors(tint: Vec4) -> Vec4 {
+    let rgb = tint.truncate().map(|c| 1.0 / safe_tint_divisor(c));
+    let alpha = (1.0 - sanitize_authored_scalar(tint.w)).max(0.0);
+    rgb.extend(alpha)
 }
 
 /// Decodes a single authored gamma-encoded channel into pure `γ = 2.2` working linear light,

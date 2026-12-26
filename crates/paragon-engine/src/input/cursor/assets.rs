@@ -298,9 +298,7 @@ pub(super) fn load_cursors(
     let folder = game.0.join("packages").join("core").join("data").join("cursors");
     for name in NAMES {
         let path = folder.join(format!("{name}.cur"));
-        let entries = std::fs::read(&path)
-            .ok()
-            .map_or_default(|b| read_cur_images(&b));
+        let entries = std::fs::read(&path).ok().map_or_default(|b| read_cur_images(&b));
         let Some(cursor) = build_cursor_image(&entries, scale, &mut images) else {
             warn!("cursor {} not read", path.display());
             continue;

@@ -139,6 +139,9 @@ pub(in crate::scripting) struct PlacesScratch {
 /// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation`
 /// 0x0055DDF0, last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date
 /// first (`heads`, [`crate::transforms::world_transform`]): this runs in `Update`, before the frame's propagation.
+///
+/// It runs before the world's frame, whose look-at takes its own head's turn off the posed eye node
+/// (`GetModelEyePlacement` 0x006CA450): the turn it holds then is the one last drawn, so the pose must be too (#642).
 pub(in crate::scripting) fn places_to_world(
     places: Places,
     heads: bevy::transform::helper::TransformHelper,
@@ -831,6 +834,67 @@ mod acting_places {
             model_state(&app, id).posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
         );
+    }
+
+    /// When a creature that stands still looks at a thing that stands still, its head shall turn to it and stay, not
+    /// swing about it (#642): the eye node's pose, the head's turn in it, is read before the look-at takes that turn
+    /// off (`GetModelEyePlacement` 0x006CA450).
+    #[test]
+    fn a_head_turned_to_a_still_target_comes_to_rest() {
+        use crate::creature::lookat::{LookAt, look_at, update_look_at};
+        use bevy::transform::TransformSystems;
+        use paragon_core::animation::look_at::{FRAME_SECONDS, model_eye_rotation};
+        use std::f32::consts::FRAC_PI_4;
+        /// Fixture: the target's bearing in degrees, inside the head's 45.
+        const BEARING: f32 = 25.0;
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", Vec3::ZERO);
+        let hero = world.hero();
+        let area = world.place(id).unwrap().area;
+        let place = world.place_mut(hero).unwrap();
+        place.area = area;
+        place.position = paragon_core::math::Vec3::from_angle(BEARING) * 3.0;
+        world.look_at(id).unwrap().set_conversation_target(Some(hero));
+        let mut app = App::new();
+        world.move_into(app.world_mut());
+        app.init_resource::<Time>()
+            .add_plugins(bevy::transform::TransformPlugin)
+            .add_systems(Update, (places_to_world, update_look_at).chain())
+            .add_systems(PostUpdate, look_at.before(TransformSystems::Propagate));
+        let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::IDENTITY);
+        let head = app.world_mut().spawn((Transform::IDENTITY, ChildOf(drawn))).id();
+        app.world_mut().spawn((
+            crate::creature::model_parts::CrustHook(5),
+            Transform::from_rotation(model_eye_rotation().conjugate().glam()),
+            ChildOf(head),
+        ));
+        // A one second clip that turns the head as far as the controller asks: -45 to 45 degrees after its first frame.
+        let turns: Box<[(f32, Quat)]> = Box::new([
+            (FRAME_SECONDS, Quat::from_rotation_z(-FRAC_PI_4)),
+            (1.0, Quat::from_rotation_z(FRAC_PI_4)),
+        ]);
+        let clips = [0; 3].map(|bone| vec![(bone, turns.clone())]);
+        let look = LookAt::with_test_channels(
+            vec![head],
+            Default::default(),
+            (clips, Default::default()),
+            Default::default(),
+        );
+        app.world_mut()
+            .spawn((crate::creature::figure::FigureOf(drawn), look, ChildOf(drawn)));
+        let mut frame = || {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            app.update();
+            let turn = app.world().get::<Transform>(head).unwrap().rotation;
+            turn.to_euler(EulerRot::ZXY).0.to_degrees()
+        };
+        for _ in 0..300 {
+            frame();
+        }
+        let turned: Vec<f32> = (0..12).map(|_| frame()).collect();
+        assert!(turned.iter().all(|yaw| (yaw - BEARING).abs() < 0.01), "{turned:?}");
     }
 
     /// `CCCreature::GetHeight` (0x006A1A30) brings the head node up to date before it reads it

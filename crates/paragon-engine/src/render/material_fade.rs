@@ -3,10 +3,120 @@
 
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::render::state::Draw;
 pub(crate) use crate::render::state::FadeMode;
+use crate::render::state::{Draw, GroupOrders};
 use bevy::prelude::*;
 use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
+
+trait FadeableMaterial: Asset + Clone {
+    fn tint(&self) -> Vec4;
+    fn opacity(&self) -> f32;
+    fn set_opacity(&mut self, opacity: f32);
+    fn state(&self) -> Draw;
+    fn set_state(&mut self, state: Draw);
+    fn order(&self) -> f32;
+    fn set_order(&mut self, order: f32);
+    fn orders(&self) -> GroupOrders;
+}
+
+impl FadeableMaterial for DaoStatic {
+    fn tint(&self) -> Vec4 {
+        self.params.tint
+    }
+    fn opacity(&self) -> f32 {
+        self.params.misc.x
+    }
+    fn set_opacity(&mut self, opacity: f32) {
+        self.params.misc.x = opacity;
+    }
+    fn state(&self) -> Draw {
+        self.state
+    }
+    fn set_state(&mut self, state: Draw) {
+        self.state = state;
+    }
+    fn order(&self) -> f32 {
+        self.order
+    }
+    fn set_order(&mut self, order: f32) {
+        self.order = order;
+    }
+    fn orders(&self) -> GroupOrders {
+        self.orders
+    }
+}
+
+impl FadeableMaterial for DaoCharacter {
+    fn tint(&self) -> Vec4 {
+        self.params.tint
+    }
+    fn opacity(&self) -> f32 {
+        self.params.misc.x
+    }
+    fn set_opacity(&mut self, opacity: f32) {
+        self.params.misc.x = opacity;
+    }
+    fn state(&self) -> Draw {
+        self.state
+    }
+    fn set_state(&mut self, state: Draw) {
+        self.state = state;
+    }
+    fn order(&self) -> f32 {
+        self.order
+    }
+    fn set_order(&mut self, order: f32) {
+        self.order = order;
+    }
+    fn orders(&self) -> GroupOrders {
+        self.orders
+    }
+}
+
+fn update_fade_fields<M: FadeableMaterial>(
+    assets: &mut Assets<M>,
+    target: &Handle<M>,
+    opacity: f32,
+    state: Draw,
+    order: f32,
+) {
+    if assets.get(target).is_some_and(|m| {
+        m.opacity().to_bits() != opacity.to_bits() || m.state() != state || m.order().to_bits() != order.to_bits()
+    }) && let Some(mut m) = assets.get_mut(target)
+    {
+        m.set_opacity(opacity);
+        m.set_state(state);
+        m.set_order(order);
+    }
+}
+
+fn restore_material<M: FadeableMaterial>(assets: &mut Assets<M>, target: &Handle<M>, original: &Handle<M>) {
+    let Some((opacity, state, order)) = assets.get(original).map(|m| (m.opacity(), m.state(), m.order())) else {
+        return;
+    };
+    update_fade_fields(assets, target, opacity, state, order);
+}
+
+fn write_material<M: FadeableMaterial>(
+    assets: &mut Assets<M>,
+    target: &Handle<M>,
+    original: &Handle<M>,
+    alpha: Option<f32>,
+    mode: FadeMode,
+) {
+    let Some((orig_state, orig_order, orig_orders)) = assets.get(original).map(|m| (m.state(), m.order(), m.orders()))
+    else {
+        return;
+    };
+    let opacity = multiplier(alpha);
+    let state = faded_state(orig_state, alpha, mode);
+    let order = if alpha.is_some() {
+        orig_orders.faded_order(orig_order, mode, false)
+    } else {
+        orig_order
+    };
+    update_fade_fields(assets, target, opacity, state, order);
+}
 
 /// Marker on a mesh currently faded by a camera-side or LOD rule; its private-copy state lives in
 /// [`PathMaterials::override_state`] so fade and glow/darkness overrides compose on a single private clone.
@@ -133,29 +243,7 @@ impl FadeAssets<'_> {
                 return;
             }
 
-            let mut ov = materials.override_state.take().expect("checked above");
-            let active_fade = ov.fade.take().expect("checked above");
-            if matches!(active_fade.mode, FadeMode::Model) {
-                commands
-                    .entity(entity)
-                    .try_remove::<crate::render::shadow::FadeoutObject>();
-            }
-            commands.entity(entity).try_remove::<CameraFaded>();
-
-            let external_tint_mutated =
-                ov.tint.is_none() && self.tint_bits(&materials.vanilla) != active_fade.snapshot_tint;
-            let ends_orig = self.ends_as_original(&ov.original);
-            if ov.tint.is_none() && !ov.keep_own && !external_tint_mutated && ends_orig {
-                materials.vanilla = ov.original;
-            } else {
-                self.write_vanilla(&ov.own, &ov.original, None, mode);
-                if !ends_orig || external_tint_mutated {
-                    ov.keep_own = true;
-                }
-                if ov.tint.is_some() {
-                    materials.override_state = Some(ov);
-                }
-            }
+            self.end_active_fade(commands, entity, materials, Some(mode));
             return;
         };
 
@@ -199,15 +287,15 @@ impl FadeAssets<'_> {
         ov
     }
 
-    /// Restore a cut-away mesh to its original opaque material when the roof cutoff returns to 1.0, preventing
-    /// meshes faded to near-zero before hiding from staying transparent when shown again at once (e.g. entering a
-    /// conversation, resetting the camera, or finishing a fade in a single step).
-    pub(crate) fn restore_cutoff(&mut self, commands: &mut Commands, entity: Entity, materials: &mut PathMaterials) {
-        sanitize_override(materials);
-        let has_fade = materials.override_state.as_deref().is_some_and(|ov| ov.fade.is_some());
-        if !has_fade {
-            return;
-        }
+    /// Tears down an active fade override, restoring `original` when safe or leaving `own` with
+    /// either the ended-fade state (`end_mode = Some(mode)`) or `original`'s opacity/state (`None`).
+    fn end_active_fade(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        materials: &mut PathMaterials,
+        end_mode: Option<FadeMode>,
+    ) {
         let mut ov = materials.override_state.take().expect("checked above");
         let active_fade = ov.fade.take().expect("checked above");
         if matches!(active_fade.mode, FadeMode::Model) {
@@ -219,11 +307,15 @@ impl FadeAssets<'_> {
 
         let external_tint_mutated =
             ov.tint.is_none() && self.tint_bits(&materials.vanilla) != active_fade.snapshot_tint;
-        if ov.tint.is_none() && !ov.keep_own && !external_tint_mutated {
+        let ends_orig = end_mode.is_none() || self.ends_as_original(&ov.original);
+        if ov.tint.is_none() && !ov.keep_own && !external_tint_mutated && ends_orig {
             materials.vanilla = ov.original;
         } else {
-            self.restore_original_opacity_and_state_vanilla(&ov.own, &ov.original);
-            if external_tint_mutated {
+            match end_mode {
+                Some(mode) => self.write_vanilla(&ov.own, &ov.original, None, mode),
+                None => self.restore_original_opacity_and_state_vanilla(&ov.own, &ov.original),
+            }
+            if !ends_orig || external_tint_mutated {
                 ov.keep_own = true;
             }
             if ov.tint.is_some() {
@@ -232,51 +324,30 @@ impl FadeAssets<'_> {
         }
     }
 
+    /// Restore a cut-away mesh to its original opaque material when the roof cutoff returns to 1.0, preventing
+    /// meshes faded to near-zero before hiding from staying transparent when shown again at once (e.g. entering a
+    /// conversation, resetting the camera, or finishing a fade in a single step).
+    pub(crate) fn restore_cutoff(&mut self, commands: &mut Commands, entity: Entity, materials: &mut PathMaterials) {
+        sanitize_override(materials);
+        let has_fade = materials.override_state.as_deref().is_some_and(|ov| ov.fade.is_some());
+        if !has_fade {
+            return;
+        }
+        self.end_active_fade(commands, entity, materials, None);
+    }
+
     fn tint_bits(&self, vanilla: &Vanilla) -> Option<[u32; 4]> {
         match vanilla {
-            Vanilla::Static(h) => self.statics.get(h).map(|m| m.params.tint.to_array().map(f32::to_bits)),
-            Vanilla::Character(h) => self
-                .characters
-                .get(h)
-                .map(|m| m.params.tint.to_array().map(f32::to_bits)),
+            Vanilla::Static(h) => self.statics.get(h).map(|m| m.tint().to_array().map(f32::to_bits)),
+            Vanilla::Character(h) => self.characters.get(h).map(|m| m.tint().to_array().map(f32::to_bits)),
             _ => None,
         }
     }
 
     fn restore_original_opacity_and_state_vanilla(&mut self, target: &Vanilla, original: &Vanilla) {
         match (target, original) {
-            (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((opacity, state, order)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state, m.order))
-                else {
-                    return;
-                };
-                if self.statics.get(h).is_some_and(|m| {
-                    m.params.misc.x.to_bits() != opacity.to_bits()
-                        || m.state != state
-                        || m.order.to_bits() != order.to_bits()
-                }) && let Some(mut m) = self.statics.get_mut(h)
-                {
-                    m.params.misc.x = opacity;
-                    m.state = state;
-                    m.order = order;
-                }
-            }
-            (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((opacity, state, order)) = self.characters.get(o).map(|m| (m.params.misc.x, m.state, m.order))
-                else {
-                    return;
-                };
-                if self.characters.get(h).is_some_and(|m| {
-                    m.params.misc.x.to_bits() != opacity.to_bits()
-                        || m.state != state
-                        || m.order.to_bits() != order.to_bits()
-                }) && let Some(mut m) = self.characters.get_mut(h)
-                {
-                    m.params.misc.x = opacity;
-                    m.state = state;
-                    m.order = order;
-                }
-            }
+            (Vanilla::Static(h), Vanilla::Static(o)) => restore_material(&mut self.statics, h, o),
+            (Vanilla::Character(h), Vanilla::Character(o)) => restore_material(&mut self.characters, h, o),
             _ => {}
         }
     }
@@ -302,8 +373,8 @@ impl FadeAssets<'_> {
     /// already the one `End` leaves. Only a model's fade and a tile's end.
     fn ends_as_original(&self, original: &Vanilla) -> bool {
         let opacity = match original {
-            Vanilla::Static(o) => self.statics.get(o).map(|m| m.params.misc.x),
-            Vanilla::Character(o) => self.characters.get(o).map(|m| m.params.misc.x),
+            Vanilla::Static(o) => self.statics.get(o).map(FadeableMaterial::opacity),
+            Vanilla::Character(o) => self.characters.get(o).map(FadeableMaterial::opacity),
             _ => None,
         };
         opacity.is_none_or(|x| x == ENDED_MULTIPLIER)
@@ -313,59 +384,9 @@ impl FadeAssets<'_> {
     /// original's blending at the end; the opacity [`multiplier`]'s; the draw-group depth bias shifted to the fade
     /// attribute's group while faded and restored on end.
     fn write_vanilla(&mut self, target: &Vanilla, original: &Vanilla, alpha: Option<f32>, mode: FadeMode) {
-        let opacity = multiplier(alpha);
-        let changed = |held_opacity: f32, held_state, state, held_order: f32, order: f32| {
-            held_opacity.to_bits() != opacity.to_bits()
-                || held_state != state
-                || held_order.to_bits() != order.to_bits()
-        };
         match (target, original) {
-            (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((orig_state, orig_order, orig_orders)) =
-                    self.statics.get(o).map(|m| (m.state, m.order, m.orders))
-                else {
-                    return;
-                };
-                let state = faded_state(orig_state, alpha, mode);
-                let order = if alpha.is_some() {
-                    orig_orders.faded_order(orig_order, mode, false)
-                } else {
-                    orig_order
-                };
-                if self
-                    .statics
-                    .get(h)
-                    .is_some_and(|m| changed(m.params.misc.x, m.state, state, m.order, order))
-                    && let Some(mut m) = self.statics.get_mut(h)
-                {
-                    m.params.misc.x = opacity;
-                    m.state = state;
-                    m.order = order;
-                }
-            }
-            (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((orig_state, orig_order, orig_orders)) =
-                    self.characters.get(o).map(|m| (m.state, m.order, m.orders))
-                else {
-                    return;
-                };
-                let state = faded_state(orig_state, alpha, mode);
-                let order = if alpha.is_some() {
-                    orig_orders.faded_order(orig_order, mode, false)
-                } else {
-                    orig_order
-                };
-                if self
-                    .characters
-                    .get(h)
-                    .is_some_and(|m| changed(m.params.misc.x, m.state, state, m.order, order))
-                    && let Some(mut m) = self.characters.get_mut(h)
-                {
-                    m.params.misc.x = opacity;
-                    m.state = state;
-                    m.order = order;
-                }
-            }
+            (Vanilla::Static(h), Vanilla::Static(o)) => write_material(&mut self.statics, h, o, alpha, mode),
+            (Vanilla::Character(h), Vanilla::Character(o)) => write_material(&mut self.characters, h, o, alpha, mode),
             _ => {}
         }
     }

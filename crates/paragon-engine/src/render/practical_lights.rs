@@ -1,7 +1,7 @@
 //! Active practical point lights extracted from [`LevelLights`] for screen-space contact shadows
 //! (`gtao.rs`) and dynamic practical point-light shadow casting (`shadow.rs`).
 
-use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::frame_space::{luminance, srgb_to_linear_rgb};
 use crate::vector::ToGlam;
 use crate::world::level::LevelRoot;
 use crate::world::level::lights::LevelLights;
@@ -36,10 +36,6 @@ pub(crate) struct PracticalLight {
 pub(crate) struct ExtractedPracticalLights {
     pub(crate) lights: Vec<PracticalLight>,
     pub(crate) ray_lights: Vec<PracticalLight>,
-}
-
-pub(crate) fn luminance(rgb: Vec3) -> f32 {
-    rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722))
 }
 
 /// Decodes a practical light's chromaticity into linear HDR and soft-compresses its total

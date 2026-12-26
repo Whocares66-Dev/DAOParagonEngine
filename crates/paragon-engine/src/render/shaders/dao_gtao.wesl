@@ -16,7 +16,7 @@
 //                        upsample > 1080p + fog-preserving emissive-safe AO/contact/bounce composite
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{interleaved_gradient_noise, linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct GtaoUniform {
     // x: lens_x = 2 / clip_from_view[0].x
@@ -97,14 +97,17 @@ struct PrefilterOutput {
     @location(1) bounce_color: vec4<f32>,
 };
 
-fn raw_depth_at(px: vec2<i32>) -> f32 {
-    let size = vec2<i32>(textureDimensions(depth_tex));
+fn raw_depth_at_sized(px: vec2<i32>, size: vec2<i32>) -> f32 {
     let origin = vec2<i32>(round(u.viewport.xy * vec2<f32>(size)));
     let extent = vec2<i32>(round(u.viewport.zw * vec2<f32>(size)));
     if (any(px < origin) || any(px >= origin + extent)) {
         return 0.0;
     }
     return textureLoad(depth_tex, px, 0);
+}
+
+fn raw_depth_at(px: vec2<i32>) -> f32 {
+    return raw_depth_at_sized(px, vec2<i32>(textureDimensions(depth_tex)));
 }
 
 fn linear_depth_from_raw(raw: f32) -> f32 {
@@ -116,6 +119,10 @@ fn linear_depth_from_raw(raw: f32) -> f32 {
 
 fn linear_depth_px(px: vec2<i32>) -> f32 {
     return linear_depth_from_raw(raw_depth_at(px));
+}
+
+fn linear_depth_px_sized(px: vec2<i32>, size: vec2<i32>) -> f32 {
+    return linear_depth_from_raw(raw_depth_at_sized(px, size));
 }
 
 // Deterministic mapping from an AO scratch texel to its corresponding full-res depth pixel.
@@ -132,12 +139,12 @@ fn view_point_from_uv(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 }
 
 // Linear depth lookup in the prefiltered single-sample `R32Float` pyramid at `mip`.
-fn prefiltered_depth_uv(sample_uv: vec2<f32>, mip: i32) -> f32 {
+fn prefiltered_depth_uv(sample_uv: vec2<f32>, mip: i32, ao_size: vec2<i32>) -> f32 {
     if (sample_uv.x <= 0.0 || sample_uv.x >= 1.0 || sample_uv.y <= 0.0 || sample_uv.y >= 1.0) {
         return GTAO_SKY_DEPTH;
     }
     let target_uv = u.viewport.xy + sample_uv * u.viewport.zw;
-    let mip_size = vec2<i32>(textureDimensions(linear_depth_tex, mip));
+    let mip_size = max(ao_size >> vec2<u32>(u32(mip)), vec2<i32>(1));
     let px = clamp(vec2<i32>(floor(target_uv * vec2<f32>(mip_size))), vec2<i32>(0), mip_size - vec2<i32>(1));
     return textureLoad(linear_depth_tex, px, mip).r;
 }
@@ -152,8 +159,8 @@ fn prefiltered_view_point_px(px: vec2<i32>, ao_size: vec2<i32>) -> vec3<f32> {
 }
 
 // View-space point from `linear_depth_tex` at `mip` for viewport-normalized `uv`.
-fn prefiltered_view_point_mip(uv: vec2<f32>, mip: i32) -> vec3<f32> {
-    return view_point_from_uv(uv, prefiltered_depth_uv(uv, mip));
+fn prefiltered_view_point_mip(uv: vec2<f32>, mip: i32, ao_size: vec2<i32>) -> vec3<f32> {
+    return view_point_from_uv(uv, prefiltered_depth_uv(uv, mip, ao_size));
 }
 
 // Pass 0a: Resolve full-res (possibly MSAA) depth once into compact `R32Float` linear depth
@@ -164,7 +171,7 @@ fn gtao_prefilter(in: FullscreenVertexOutput) -> PrefilterOutput {
     let ao_size = max(vec2<i32>(round(vec2<f32>(1.0) / max(u.params.zw, vec2<f32>(1e-6)))), vec2<i32>(1));
     let ao_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), ao_size - vec2<i32>(1));
     let depth_px = depth_px_for_ao(ao_px, ao_size, depth_size);
-    let depth = linear_depth_px(depth_px);
+    let depth = linear_depth_px_sized(depth_px, depth_size);
 
     let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
     let target_uv = clamp(
@@ -214,18 +221,23 @@ fn surface_along(here: vec3<f32>, before: vec3<f32>, after: vec3<f32>) -> vec3<f
 
 // Horizon cosine contribution with XeGTAO thin-occluder thickness compensation.
 fn horizon_cos(to: vec3<f32>, view_dir: vec3<f32>, normal: vec3<f32>, low: f32, radius: f32, rise: f32) -> f32 {
-    let far = length(to);
+    if (dot(to, normal) <= rise) {
+        return low;
+    }
+    let far_sq = dot(to, to);
     let along = dot(to, view_dir);
+    // Since `view_dir` is unit-length, `|to + view_dir * (along * GTAO_THIN)|^2 = far_sq + (GTAO_THIN^2 + 2*GTAO_THIN) * along^2`.
+    let thin_sq = far_sq + (GTAO_THIN * (GTAO_THIN + 2.0)) * along * along;
     let range = GTAO_FALLOFF * radius;
-    var counts = saturate((radius - length(to + view_dir * (along * GTAO_THIN))) / max(range, 1e-5));
-    counts = select(0.0, counts, dot(to, normal) > rise);
-    return mix(low, dot(to / max(far, 1e-5), view_dir), counts);
+    let counts = saturate((radius - sqrt(thin_sq)) / max(range, 1e-5));
+    let cos_h = along * inverseSqrt(max(far_sq, 1e-10));
+    return mix(low, cos_h, counts);
 }
 
 // Closed-form cosine-weighted visibility integral over one half-slice horizon arc.
-fn horizon_arc(horizon: f32, n: f32, cos_n: f32) -> f32 {
+fn horizon_arc(horizon: f32, n: f32, cos_n: f32, sin_n: f32) -> f32 {
     let h = n + clamp(horizon - n, -GTAO_HALF_PI, GTAO_HALF_PI);
-    return (cos_n + 2.0 * h * sin(n) - cos(2.0 * h - n)) * 0.25;
+    return (cos_n + 2.0 * h * sin_n - cos(2.0 * h - n)) * 0.25;
 }
 
 // Gathers subtle indirect bounce radiance from the pre-clamped half-res `bounce_color` buffer
@@ -263,7 +275,7 @@ fn bounce_sample(
 
 // Screen-space contact shadow (micro-shadow) raymarch along the outdoor sun direction or the
 // dominant nearby indoor/night practical light in view space, reading `linear_depth_tex` mip 0.
-fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
+fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32, ao_size: vec2<i32>) -> f32 {
     if (u.lighting.x <= 0.0 || here.z >= CONTACT_FADE_END) {
         return 1.0;
     }
@@ -317,7 +329,7 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
         if (sample_uv.x <= 0.0 || sample_uv.x >= 1.0 || sample_uv.y <= 0.0 || sample_uv.y >= 1.0) {
             break;
         }
-        let scene_z = prefiltered_depth_uv(sample_uv, 0);
+        let scene_z = prefiltered_depth_uv(sample_uv, 0, ao_size);
         let depth_diff = sample_pos.z - scene_z;
         if (depth_diff > depth_bias && depth_diff < max_thickness) {
             let near_soft = smoothstep(depth_bias, bias_soft_end, depth_diff);
@@ -379,9 +391,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let rise = 0.004 + 0.001 * here.z;
     let pixel = in.position.xy;
-    let ig = vec2<f32>(0.06711056, 0.00583715);
-    let turn = fract(52.9829189 * fract(dot(pixel, ig)));
-    let shift = fract(52.9829189 * fract(dot(pixel + vec2<f32>(47.0), ig)));
+    let turn = interleaved_gradient_noise(pixel);
+    let shift = interleaved_gradient_noise(pixel + vec2<f32>(47.0));
 
     let max_mip = max(i32(textureNumLevels(linear_depth_tex)) - 1, 0);
     let half_texel = vec2<f32>(0.5) / vec2<f32>(textureDimensions(scene_tex));
@@ -401,9 +412,11 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let cos_n = saturate(dot(within, view_dir) / share);
         let sgn = select(-1.0, 1.0, dot(flat, within) >= 0.0);
         let n = sgn * acos(cos_n);
+        let sin_n = sgn * sqrt(max(1.0 - cos_n * cos_n, 0.0));
 
-        let low_on = cos(n + GTAO_HALF_PI);
-        let low_back = cos(n - GTAO_HALF_PI);
+        // `cos(n + PI/2) = -sin(n)` and `cos(n - PI/2) = sin(n)`.
+        let low_on = -sin_n;
+        let low_back = sin_n;
         var on = low_on;
         var back = low_back;
         let along = vec2<f32>(way.x * lens_y / max(lens_x, 1e-5), -way.y) * reach;
@@ -415,8 +428,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let mip = clamp(i32(floor(log2(max(step_px, 1.0)))) - 1, 0, max_mip);
             let uv_on = uv + offset;
             let uv_back = uv - offset;
-            let pos_on = prefiltered_view_point_mip(uv_on, mip);
-            let pos_back = prefiltered_view_point_mip(uv_back, mip);
+            let pos_on = prefiltered_view_point_mip(uv_on, mip, ao_size);
+            let pos_back = prefiltered_view_point_mip(uv_back, mip, ao_size);
             on = max(on, horizon_cos(pos_on - here, view_dir, normal, low_on, radius, rise));
             back = max(back, horizon_cos(pos_back - here, view_dir, normal, low_back, radius, rise));
             if (gather_bounce) {
@@ -426,8 +439,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
 
         open += share * (
-            horizon_arc(-acos(clamp(back, -1.0, 1.0)), n, cos_n)
-            + horizon_arc(acos(clamp(on, -1.0, 1.0)), n, cos_n)
+            horizon_arc(-acos(clamp(back, -1.0, 1.0)), n, cos_n, sin_n)
+            + horizon_arc(acos(clamp(on, -1.0, 1.0)), n, cos_n, sin_n)
         );
     }
 
@@ -435,8 +448,8 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var ao = max(pow(normalized, u.params.x), GTAO_LEAST);
     ao = mix(ao, 1.0, saturate(here.z / GTAO_FAR));
 
-    let contact_jitter = fract(52.9829189 * fract(dot(pixel + vec2<f32>(113.0, 29.0), ig)));
-    let contact_vis = contact_shadow(here, normal, contact_jitter);
+    let contact_jitter = interleaved_gradient_noise(pixel + vec2<f32>(113.0, 29.0));
+    let contact_vis = contact_shadow(here, normal, contact_jitter, ao_size);
     let vis = max(ao * contact_vis, CONTACT_VIS_FLOOR);
 
     let bounce_fade = 1.0 - smoothstep(BOUNCE_FADE_START, BOUNCE_FADE_END, here.z);
@@ -486,6 +499,20 @@ fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if old.z<=0. {return current;}
     let projected = vec2<f32>(0.5) + vec2<f32>(old.x,-old.y)/(u.lens_proj.xy*old.z) - u.history.xy;
     if any(projected<vec2<f32>(0.)) || any(projected>=vec2<f32>(1.)) {return current;}
+    // The indirect rays are anchored to pixel centres. For a stationary
+    // receiver, feeding jitter back through a bilinear resample every frame
+    // diffuses the estimate across the ground, even with a fixed camera.
+    let displacement = (projected+u.history.xy-uv-u.jitter_uv.xy)*u.viewport.zw*size;
+    let still_path = u.path.x>1.5 && length(displacement)<0.025;
+    if still_path {
+        let dz = abs(textureLoad(past_depth,px,0).r-old.z);
+        let stable = 1.-smoothstep(0.006+0.001*old.z,0.018+0.005*old.z,dz);
+        let previous = textureLoad(past_light,px,0);
+        let delta = max(length(previous.rgb-current.rgb),abs(previous.a-current.a));
+        // Respond immediately to moving shadows and large light changes.
+        let history_weight = 0.94*stable*(1.-smoothstep(0.10,0.36,delta));
+        return mix(current,previous,history_weight);
+    }
     let coord = (u.viewport.xy + projected*u.viewport.zw)*size-0.5;
     let base = vec2<i32>(floor(coord));
     let f = fract(coord);
@@ -506,7 +533,6 @@ fn gtao_blur_v(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let change = max(length(prior.rgb-current.rgb),abs(prior.a-current.a));
     // Avoid dragging an old penumbra across the ground on a moving camera.
     // Measure actual reprojection displacement, excluding projection jitter.
-    let displacement = (projected+u.history.xy-uv-u.jitter_uv.xy)*u.viewport.zw*size;
     let motion = smoothstep(0.5,5.,length(displacement));
     // NRD already accumulates indirect light. Use this short second
     // pass for subpixel shimmer only, rejecting moving shadow boundaries.
@@ -571,13 +597,22 @@ fn receiving_albedo(rgb: vec3<f32>) -> vec3<f32> {
 }
 
 // Pass 4: Full-res depth-aware upsample + fog-preserving, emissive-safe AO/contact/bounce composite.
+fn apply_ao_and_bounce(rgb: vec3<f32>, blurred: vec4<f32>, bounce_gain: f32) -> vec3<f32> {
+    let base = max(rgb, vec3<f32>(0.0));
+    if u.gi.w>0.5 { return base*blurred.rgb; }
+    let luma = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let protect = 1.0 / (1.0 + luma * 2.0);
+    let factor = mix(1.0, blurred.a, protect);
+    return rgb * factor + blurred.rgb * receiving_albedo(base) * (bounce_gain * protect);
+}
+
 @fragment
 fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ao_size = vec2<i32>(textureDimensions(ao_tex));
     let depth_size = vec2<i32>(textureDimensions(depth_tex));
     let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
-    let center_depth = linear_depth_px(full_px);
-    let scene = textureSampleLevel(scene_tex, ao_sampler, in.uv, 0.0);
+    let center_depth = linear_depth_px_sized(full_px, depth_size);
+    let scene = textureLoad(scene_tex, full_px, 0);
     // Water is already shaded. Test coverage at native resolution after
     // filtering, without allowing its lighting to spread to adjacent land.
     if u.jitter_uv.z>0.5 {
@@ -610,29 +645,18 @@ fn gtao_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     // Protect bright emissive/HDR pixels (magic flames, spells, sky glow) from AO/contact darkening,
     // and use a tone-compressed reflectance proxy so pure black voids never lift and highlights never blow out.
-    let base_rgb = max(color.rgb, vec3<f32>(0.0));
     if (kept < 0.9999) {
         // Invert DAO's sRGB fog mix (`dao_common.wesl::mix_hdr_fog`) so AO, contact shadows, and
         // indirect bounce act only on the un-fogged surface radiance while the foreground fog veil
         // stays untouched (exact identity when `factor == 1.0` and `bounce == 0.0`).
-        let c_srgb = linear_to_srgb_extended(base_rgb);
+        let c_srgb = linear_to_srgb_extended(max(color.rgb, vec3<f32>(0.0)));
         let veil_srgb = (1.0 - kept) * u.fog_colour.rgb;
         let actual_veil = min(c_srgb, veil_srgb);
         let surf_srgb = (c_srgb - actual_veil) / kept;
         let surf_lin = srgb_to_linear_extended(surf_srgb);
-        let luma = dot(surf_lin, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let protect = 1.0 / (1.0 + luma * 2.0);
-        let factor = mix(1.0, blurred.a, protect);
-        let albedo_proxy = receiving_albedo(surf_lin);
-        let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect * kept);
-        let lit_surf_srgb = linear_to_srgb_extended(select(surf_lin * factor + bounce, surf_lin * blurred.rgb, u.gi.w>0.5));
+        let lit_surf_srgb = linear_to_srgb_extended(apply_ao_and_bounce(surf_lin, blurred, u.lighting.z * kept));
         return vec4<f32>(srgb_to_linear_extended(actual_veil + kept * lit_surf_srgb), color.a);
     }
 
-    let luma = dot(base_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let protect = 1.0 / (1.0 + luma * 2.0);
-    let factor = mix(1.0, blurred.a, protect);
-    let albedo_proxy = receiving_albedo(base_rgb);
-    let bounce = blurred.rgb * albedo_proxy * (u.lighting.z * protect);
-    return vec4<f32>(select(color.rgb * factor + bounce, base_rgb * blurred.rgb, u.gi.w>0.5), color.a);
+    return vec4<f32>(apply_ao_and_bounce(color.rgb, blurred, u.lighting.z), color.a);
 }

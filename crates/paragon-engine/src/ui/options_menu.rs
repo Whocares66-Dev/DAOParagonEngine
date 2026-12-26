@@ -1308,6 +1308,10 @@ mod tests {
 
         let gameplay = paragon_gui::patch::find_instance(&patched, "OptControlledCharacterTactics_mc")
             .expect("Gameplay checkbox placed");
+        let detailed_stats = paragon_gui::patch::find_instance(&patched, "OptDetailedStats_mc")
+            .expect("Gameplay Detailed stats checkbox placed");
+        let tap_to_highlight = paragon_gui::patch::find_instance(&patched, "OptTapToHighlight_mc")
+            .expect("Gameplay Tap to highlight checkbox placed");
         let ui_scale =
             paragon_gui::patch::find_instance(&patched, "Optui_scale_mc").expect("Interface UI Scale slider placed");
         let font_scale = paragon_gui::patch::find_instance(&patched, "Optfont_scale_mc")
@@ -1316,6 +1320,12 @@ mod tests {
             paragon_gui::patch::find_instance(&patched, "OptShowStats_mc").expect("Debug Show stats checkbox placed");
         let enable_console = paragon_gui::patch::find_instance(&patched, "OptEnableConsole_mc")
             .expect("Debug Enable console commands checkbox placed");
+        assert_eq!(gameplay.sprite, detailed_stats.sprite);
+        assert_eq!(gameplay.sprite, tap_to_highlight.sprite);
+        assert!(
+            gameplay.y < detailed_stats.y && detailed_stats.y < tap_to_highlight.y,
+            "Gameplay checkboxes should stack in order"
+        );
         assert_eq!(
             gameplay.sprite, ui_scale.sprite,
             "Gameplay and Interface should share the Paragon left column"
@@ -1338,19 +1348,25 @@ mod tests {
             "UI Scale and Font Scale sliders should use consistent vanilla 41px slider pitch"
         );
         assert!(
-            ui_scale.y > gameplay.y
+            ui_scale.y > tap_to_highlight.y
                 && font_scale.y > ui_scale.y
                 && show_stats.y > font_scale.y
                 && enable_console.y > show_stats.y,
-            "Interface ({}, {}) should sit below Gameplay ({}) and above Debug ({}, {})",
+            "Interface ({}, {}) should sit below Gameplay ({}, {}, {}) and above Debug ({}, {})",
             ui_scale.y,
             font_scale.y,
             gameplay.y,
+            detailed_stats.y,
+            tap_to_highlight.y,
             show_stats.y,
             enable_console.y
         );
 
         let hdr = paragon_gui::patch::find_instance(&patched, "OptHdrOutput_mc").expect("HDR toggle placed");
+        let lens_flare =
+            paragon_gui::patch::find_instance(&patched, "OptLensFlare_mc").expect("Lens flare toggle placed");
+        let realtime_shadows = paragon_gui::patch::find_instance(&patched, "OptRealtimeShadows_mc")
+            .expect("Real-time shadows toggle placed");
         let smaa = paragon_gui::patch::find_instance(&patched, "OptEnhancedSmaa_mc")
             .expect("SMAA anti-aliasing toggle placed");
         let lod_slider =
@@ -1363,11 +1379,16 @@ mod tests {
             gameplay.sprite, smaa.sprite,
             "Graphics should live in the opposite (right) Paragon column"
         );
+        assert_eq!(hdr.sprite, lens_flare.sprite);
+        assert_eq!(lens_flare.sprite, realtime_shadows.sprite);
         assert_eq!(hdr.sprite, smaa.sprite);
         assert_eq!(smaa.sprite, lod_slider.sprite);
         assert_eq!(smaa.sprite, bloom_slider.sprite);
         assert_eq!(smaa.sprite, sharpening_slider.sprite);
-        assert!(hdr.y < smaa.y, "HDR toggle should sit above SMAA");
+        assert!(
+            hdr.y < lens_flare.y && lens_flare.y < realtime_shadows.y && realtime_shadows.y < smaa.y,
+            "HDR, Lens flare, Real-time shadows, and SMAA should stack in order"
+        );
         assert!(
             lod_slider.y > smaa.y && bloom_slider.y > lod_slider.y && sharpening_slider.y > bloom_slider.y,
             "Graphics sliders should stack cleanly beneath the SMAA toggle"

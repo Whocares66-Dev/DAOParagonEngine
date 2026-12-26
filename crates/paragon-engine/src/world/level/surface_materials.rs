@@ -1,7 +1,7 @@
 //! The materials of a level's surfaces, a shader family each: static, terrain, vista, distortion, sky, clouds,
 //! water, lava, and the stand-ins.
 
-mod environment;
+pub(crate) mod environment;
 mod static_surface;
 mod terrain;
 mod water;
@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 /// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its
 /// colour.
-pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
+pub(crate) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
     sun.map(|(direction, colour)| {
         (
             crate::coords::to_bevy(direction).normalize_or_zero().extend(1.0),

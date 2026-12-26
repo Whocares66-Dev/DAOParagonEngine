@@ -182,9 +182,9 @@ impl From<PointLight> for SceneLight {
 }
 
 impl SceneLight {
-    const BYTES: usize = 32;
+    pub(crate) const BYTES: usize = 32;
 
-    fn to_bytes(self) -> [u8; Self::BYTES] {
+    pub(crate) fn to_bytes(self) -> [u8; Self::BYTES] {
         let mut bytes = [0; Self::BYTES];
         bytes[..16].copy_from_slice(&vec4_bytes(self.pos_reach));
         bytes[16..].copy_from_slice(&vec4_bytes(self.color));
@@ -936,62 +936,24 @@ macro_rules! static_material {
             }
         }
 
-        impl AsBindGroup for DaoStatic {
-            type Data = crate::render::material::FadeDrawKey;
-            type Param = <DaoStaticBindings as AsBindGroup>::Param;
-
-            fn label() -> &'static str {
-                "DaoStatic"
+        delegate_bindless_bindings!(
+            DaoStatic,
+            DaoStaticBindings,
+            crate::render::material::FadeDrawKey,
+            |m| crate::render::material::FadeDrawKey::new(
+                m.state,
+                m.order,
+                m.params.variant.w > 0.5 || m.params.misc.w > 0.5,
+                m.params.variant.y < 0.0,
+            ),
+            |m| DaoStaticBindings {
+                $($field: m.$field.clone(),)+
+                scene_lights: SCENE_LIGHTS,
+                light_indices: STATIC_LIGHT_INDICES,
+                dynamic_lights: DYNAMIC_LIGHTS,
+                scene_fog: crate::render::material::scene_fog::SCENE_FOG,
             }
-
-            fn bind_group_data(&self) -> crate::render::material::FadeDrawKey {
-                crate::render::material::FadeDrawKey::new(self.state, self.order)
-            }
-
-            fn bindless_slot_count() -> Option<bevy::render::render_resource::BindlessSlabResourceLimit> {
-                DaoStaticBindings::bindless_slot_count()
-            }
-
-            fn bindless_supported(render_device: &RenderDevice) -> bool {
-                !super::bindless::force_individual(render_device)
-                    && DaoStaticBindings::bindless_supported(render_device)
-            }
-
-            fn bindless_descriptor() -> Option<bevy::render::render_resource::BindlessDescriptor> {
-                DaoStaticBindings::bindless_descriptor()
-            }
-
-            fn build_bind_group(
-                &self,
-                layout: &BindGroupLayout,
-                render_device: &RenderDevice,
-                param: &mut SystemParamItem<'_, '_, Self::Param>,
-                force_no_bindless: bool,
-                output: &mut BindGroupBuilder,
-            ) -> Result<(), AsBindGroupError> {
-                DaoStaticBindings {
-                    $($field: self.$field.clone(),)+
-                    scene_lights: SCENE_LIGHTS,
-                    light_indices: STATIC_LIGHT_INDICES,
-                    dynamic_lights: DYNAMIC_LIGHTS,
-                    scene_fog: crate::render::material::scene_fog::SCENE_FOG,
-                }
-                .build_bind_group(
-                    layout,
-                    render_device,
-                    param,
-                    force_no_bindless || super::bindless::force_individual(render_device),
-                    output,
-                )
-            }
-
-            fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-                DaoStaticBindings::bind_group_layout_entries(
-                    render_device,
-                    force_no_bindless || super::bindless::force_individual(render_device),
-                )
-            }
-        }
+        );
     };
 }
 
@@ -1144,8 +1106,14 @@ mod static_instance_tests {
 
         let shader = include_str!("../shaders/dao_static.wesl");
         let (_, structs) = shader.split_once("struct StaticInstance").unwrap();
-        let (structs, _) = structs.split_once("@if(BINDLESS)").unwrap();
-        let module = naga::front::wgsl::parse_str(&format!("struct StaticInstance{structs}")).unwrap();
+        let (static_structs, _) = structs.split_once("@if(BINDLESS)").unwrap();
+        let common = include_str!("../shaders/dao_common.wesl");
+        let (_, common_lights) = common.split_once("struct SceneLight").unwrap();
+        let (common_lights, _) = common_lights.split_once("// Cosine squared").unwrap();
+        let module = naga::front::wgsl::parse_str(&format!(
+            "struct StaticInstance{static_structs}\nstruct SceneLight{common_lights}"
+        ))
+        .unwrap();
         let check_layout = |name, expected_size, expected_fields: &[(&str, u32)]| {
             let (_, ty) = module
                 .types

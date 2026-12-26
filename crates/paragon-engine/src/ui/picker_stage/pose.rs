@@ -488,14 +488,13 @@ pub(super) fn crust(
                 if !(asset.row.crust && owner_hooks.is_empty()) {
                     let mut effect = crate::render::vfx::start::spawn_effect(
                         &mut commands,
-                        &mut assets.meshes,
+                        assets.spawn_resources(),
                         asset,
                         figure,
                         &owner_hooks,
                         level_root,
                         None,
                         scale,
-                        assets.settings.as_deref(),
                     );
                     // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); crust-bound effects attach to the
                     // clone's GOB while non-crust effects follow the clone.

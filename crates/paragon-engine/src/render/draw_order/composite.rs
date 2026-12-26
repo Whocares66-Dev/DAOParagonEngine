@@ -509,12 +509,11 @@ impl Scene<'_> {
                 Batch::Transparent { .. } => "dao_trans_linear",
                 Batch::Gui => "dao_gui",
             };
-            let slot = timer.and_then(|t| t.allocate(pass_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO linear geometry"),
                 color_attachments: &[Some(scene())],
                 depth_stencil_attachment: depth(),
-                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
+                timestamp_writes: timer.and_then(|t| t.pass_writes(pass_label)),
                 ..default()
             });
             if let Err(err) = self.submit(&mut pass, batch) {
@@ -593,11 +592,10 @@ impl Scene<'_> {
         {
             let clear = LoadOp::Clear(default());
             let targets = [attachment(&buffers.colour, clear), attachment(spare_view, clear)];
-            let slot = timer.and_then(|t| t.allocate(enc_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO encode scene"),
                 color_attachments: &targets[..if rects.is_some() { 2 } else { 1 }],
-                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
+                timestamp_writes: timer.and_then(|t| t.pass_writes(enc_label)),
                 ..default()
             });
             pass.set_render_pipeline(encode);
@@ -605,12 +603,11 @@ impl Scene<'_> {
             transfer(&mut pass);
         }
         {
-            let slot = timer.and_then(|t| t.allocate(draw_label));
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("DAO authored geometry"),
                 color_attachments: &[attachment(&buffers.colour, LoadOp::Load)],
                 depth_stencil_attachment: depth(),
-                timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
+                timestamp_writes: timer.and_then(|t| t.pass_writes(draw_label)),
                 ..default()
             });
             if let Err(err) = self.submit(&mut pass, batch) {
@@ -646,11 +643,10 @@ impl Scene<'_> {
                 },
             }
         };
-        let slot = timer.and_then(|t| t.allocate(dec_label));
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("DAO decode changed samples"),
             color_attachments: &[Some(decode_attachment)],
-            timestamp_writes: slot.and_then(|s| timer.map(|t| t.writes(s))),
+            timestamp_writes: timer.and_then(|t| t.pass_writes(dec_label)),
             ..default()
         });
         pass.set_render_pipeline(decode);

@@ -1088,3 +1088,70 @@ fn low_detail_adds_ambient_floor_and_avoids_double_counting_promoted_sun() {
         "2nd-ranked lamp must populate directional sun at detail 0"
     );
 }
+
+#[test]
+fn fill_figures_lights_crust_static_and_chunky_dd_meshes_under_figure() {
+    use crate::render::material::effects::{DaoVfxMesh, DaoVfxMeshParams};
+    use crate::render::vfx::start::ChunkyDistortionMesh;
+
+    let mut app = level();
+    app.init_resource::<Assets<DaoVfxMesh>>()
+        .init_resource::<Assets<Image>>();
+    let probe_cube = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+    app.world_mut().resource_mut::<LevelLights>().black_cube = probe_cube.clone();
+
+    let static_mat = app
+        .world_mut()
+        .resource_mut::<Assets<DaoStatic>>()
+        .add(static_material());
+    let chunky_mat = app.world_mut().resource_mut::<Assets<DaoVfxMesh>>().add(DaoVfxMesh {
+        params: DaoVfxMeshParams {
+            family: Vec4::Y * DaoVfxMesh::FAMILY_CHUNKY_DD,
+            ambient: Vec4::new(0.2, 0.25, 0.3, 1.0),
+            external_colour: Vec4::new(0.3, 0.3, 0.3, 0.5),
+            ..DaoVfxMeshParams::default()
+        },
+        ..DaoVfxMesh::default()
+    });
+    let tag = app
+        .world_mut()
+        .resource_mut::<StaticInstances>()
+        .add_indexed(StaticInstance::default(), std::iter::empty());
+
+    let player = app.world_mut().spawn((Player, Transform::default())).id();
+    let body = object_under(&mut app, player);
+    app.world_mut().spawn((
+        PathMaterials::new(Vanilla::Static(static_mat.clone()), Some(tag)),
+        MeshMaterial3d(static_mat.clone()),
+        ViewVisibility::VISIBLE,
+        Transform::default(),
+        ChildOf(body),
+    ));
+    app.world_mut().spawn((
+        ChunkyDistortionMesh,
+        MeshMaterial3d(chunky_mat.clone()),
+        ViewVisibility::VISIBLE,
+        Transform::default(),
+        ChildOf(body),
+    ));
+
+    frame(&mut app, 0.0);
+
+    let static_after = app.world().resource::<Assets<DaoStatic>>().get(&static_mat).unwrap();
+    assert_eq!(static_after.reflection, probe_cube);
+    assert!(
+        !app.world().resource::<DynamicLights>().lights().is_empty(),
+        "tagged crust Vanilla::Static mesh must receive figure point lights in the moving-light slice"
+    );
+
+    let chunky_after = app.world().resource::<Assets<DaoVfxMesh>>().get(&chunky_mat).unwrap();
+    assert_eq!(chunky_after.reflection, probe_cube);
+    assert_eq!(chunky_after.params.light_pos_reach[0].w, 10.0);
+    assert!(
+        chunky_after.params.light_color[0].truncate().length() > 0.0,
+        "VFXChunkyDD crust mesh must receive figure's top static point light"
+    );
+    // Area ambient and animated external_colour are preserved intact.
+    assert_eq!(chunky_after.params.ambient, Vec4::new(0.2, 0.25, 0.3, 1.0));
+    assert_eq!(chunky_after.params.external_colour, Vec4::new(0.3, 0.3, 0.3, 0.5));
+}

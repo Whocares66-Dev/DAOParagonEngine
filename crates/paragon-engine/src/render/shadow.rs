@@ -548,6 +548,45 @@ fn grass_cull_distances(mid_reach: f32) -> (f32, f32) {
     (mid_reach + GRASS_ENABLE_MARGIN, mid_reach + GRASS_DISABLE_MARGIN)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn sync_distance_culled_casters<'a>(
+    commands: &mut Commands,
+    scan: &mut CasterScan,
+    active: bool,
+    eye: CasterView,
+    reach: f32,
+    move_threshold_sq: f32,
+    (enable_dist, disable_dist): (f32, f32),
+    all: impl IntoIterator<Item = (Entity, &'a GlobalTransform, Option<&'a Aabb>, bool, bool)>,
+    added: impl IntoIterator<Item = (Entity, &'a GlobalTransform, Option<&'a Aabb>, bool, bool)>,
+) {
+    let mut apply_one =
+        |(mesh, transform, aabb, has_not_caster, fadeout): (Entity, &GlobalTransform, Option<&Aabb>, bool, bool)| {
+            if !active || fadeout {
+                if !has_not_caster {
+                    commands.entity(mesh).try_insert(NotShadowCaster);
+                }
+                return;
+            }
+            let dist = eye.distance(transform, aabb, reach);
+            if has_not_caster && dist <= enable_dist {
+                commands.entity(mesh).try_remove::<NotShadowCaster>();
+            } else if !has_not_caster && dist > disable_dist {
+                commands.entity(mesh).try_insert(NotShadowCaster);
+            }
+        };
+
+    if scan.changed(active, eye, reach, move_threshold_sq) {
+        for item in all {
+            apply_one(item);
+        }
+    } else {
+        for item in added {
+            apply_one(item);
+        }
+    }
+}
+
 /// Keeps `NotShadowCaster` synchronized on [`EnhancedShadowCaster`] meshes (trees, bushes, and
 /// outdoor architecture), distance-culling casters beyond the outer shadow reach with hysteresis.
 /// Skips cleanly when no camera is present, visits only added meshes on steady frames, and
@@ -598,33 +637,17 @@ fn sync_enhanced_casters(
         practical_point_shadows_eligible(lights.as_deref()),
         !suns.is_empty(),
     );
-    let (enable_dist, disable_dist) = enhanced_cull_distances(max_reach);
-
-    let mut apply_one =
-        |mesh: Entity, transform: &GlobalTransform, aabb: Option<&Aabb>, has_not_caster: bool, fadeout: bool| {
-            if !active || fadeout {
-                if !has_not_caster {
-                    commands.entity(mesh).try_insert(NotShadowCaster);
-                }
-                return;
-            }
-            let dist = eye.distance(transform, aabb, max_reach);
-            if has_not_caster && dist <= enable_dist {
-                commands.entity(mesh).try_remove::<NotShadowCaster>();
-            } else if !has_not_caster && dist > disable_dist {
-                commands.entity(mesh).try_insert(NotShadowCaster);
-            }
-        };
-
-    if scan.changed(active, eye, max_reach, ENHANCED_CAMERA_MOVE_THRESHOLD_SQ) {
-        for (mesh, transform, aabb, has_not_caster, fadeout) in &all {
-            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
-        }
-    } else {
-        for (mesh, transform, aabb, has_not_caster, fadeout) in &added {
-            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
-        }
-    }
+    sync_distance_culled_casters(
+        &mut commands,
+        &mut scan,
+        active,
+        eye,
+        max_reach,
+        ENHANCED_CAMERA_MOVE_THRESHOLD_SQ,
+        enhanced_cull_distances(max_reach),
+        all,
+        added,
+    );
 }
 
 /// Enables shadow casting on [`NearGrassShadowCaster`] meshes within mid-cascade range of the
@@ -668,33 +691,17 @@ fn sync_near_grass_casters(
         return;
     };
     let active = outdoor_shadows(quality.as_deref(), enhancements.as_deref(), look.as_deref());
-    let (enable_dist, disable_dist) = grass_cull_distances(mid_reach);
-
-    let mut apply_one =
-        |mesh: Entity, transform: &GlobalTransform, aabb: Option<&Aabb>, has_not_caster: bool, fadeout: bool| {
-            if !active || fadeout {
-                if !has_not_caster {
-                    commands.entity(mesh).try_insert(NotShadowCaster);
-                }
-                return;
-            }
-            let dist = eye.distance(transform, aabb, mid_reach);
-            if has_not_caster && dist <= enable_dist {
-                commands.entity(mesh).try_remove::<NotShadowCaster>();
-            } else if !has_not_caster && dist > disable_dist {
-                commands.entity(mesh).try_insert(NotShadowCaster);
-            }
-        };
-
-    if scan.changed(active, eye, mid_reach, CAMERA_MOVE_THRESHOLD_SQ) {
-        for (mesh, transform, aabb, has_not_caster, fadeout) in &all {
-            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
-        }
-    } else {
-        for (mesh, transform, aabb, has_not_caster, fadeout) in &added {
-            apply_one(mesh, transform, aabb, has_not_caster, fadeout);
-        }
-    }
+    sync_distance_culled_casters(
+        &mut commands,
+        &mut scan,
+        active,
+        eye,
+        mid_reach,
+        CAMERA_MOVE_THRESHOLD_SQ,
+        grass_cull_distances(mid_reach),
+        all,
+        added,
+    );
 }
 
 /// Syncs `NotShadowCaster` as `FadeoutObject` (`attribute fadeoutobject`, 0x10) is added or removed
@@ -916,7 +923,7 @@ pub(crate) fn select_practical_shadow_lights(
             if light.reach < 2.5 {
                 return None;
             }
-            let luma = crate::render::practical_lights::luminance(light.color.max(Vec3::ZERO));
+            let luma = crate::render::frame_space::luminance(light.color.max(Vec3::ZERO));
             if luma < 0.14 {
                 return None;
             }

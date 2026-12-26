@@ -94,7 +94,43 @@ pub(crate) struct VfxAssets<'w> {
     statics: Option<ResMut<'w, Assets<crate::render::material::static_mesh::DaoStatic>>>,
     characters: Option<ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>>,
     standard: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    static_instances: Option<ResMut<'w, crate::render::material::static_mesh::StaticInstances>>,
     defaults: Option<Res<'w, crate::render::material::DefaultTextures>>,
     area_light: Option<Res<'w, crate::render::render_path::AreaLight>>,
     area_look: Option<Res<'w, crate::render::render_path::AreaLook>>,
+}
+
+/// Borrowed resources passed to [`crate::render::vfx::start::spawn_effect`] so callers do not repeat the same
+/// field extractions when spawning effects.
+pub(crate) struct SpawnResources<'a> {
+    pub(crate) meshes: &'a mut Assets<Mesh>,
+    pub(crate) statics: Option<&'a mut Assets<crate::render::material::static_mesh::DaoStatic>>,
+    pub(crate) characters: Option<&'a mut Assets<crate::render::material::character::DaoCharacter>>,
+    pub(crate) static_instances: Option<&'a mut crate::render::material::static_mesh::StaticInstances>,
+    pub(crate) settings: Option<&'a crate::settings::Settings>,
+}
+
+impl<'a> SpawnResources<'a> {
+    #[cfg(test)]
+    pub(crate) fn meshes_only(meshes: &'a mut Assets<Mesh>) -> Self {
+        Self {
+            meshes,
+            statics: None,
+            characters: None,
+            static_instances: None,
+            settings: None,
+        }
+    }
+}
+
+impl VfxAssets<'_> {
+    pub(crate) fn spawn_resources(&mut self) -> SpawnResources<'_> {
+        SpawnResources {
+            meshes: &mut self.meshes,
+            statics: self.statics.as_deref_mut(),
+            characters: self.characters.as_deref_mut(),
+            static_instances: self.static_instances.as_deref_mut(),
+            settings: self.settings.as_deref(),
+        }
+    }
 }

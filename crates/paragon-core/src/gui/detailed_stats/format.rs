@@ -710,7 +710,8 @@ pub fn format_stat_breakdown_html(breakdown: &StatBreakdown) -> String {
 
 /// Computes the display string for a [`StatBreakdown`]'s total and whether it is boosted above (`Some(true)`),
 /// penalized below (`Some(false)`), or unchanged (`None`) relative to its unboosted baseline (`base` plus any
-/// neutral `Base` / `EquipmentBase` entries).
+/// neutral `Base` / `EquipmentBase` entries; for penalty stats like Fatigue where higher is worse, armor's
+/// `EquipmentBase` is itself a penalty rather than a neutral baseline).
 pub(crate) fn breakdown_header_total(breakdown: &StatBreakdown) -> (String, Option<bool>) {
     let text = if breakdown.property == PROP_ATTACK_SPEED {
         format!("{}%", format_num(attack_speed_pct(breakdown.total)))
@@ -719,17 +720,22 @@ pub(crate) fn breakdown_header_total(breakdown: &StatBreakdown) -> (String, Opti
     } else {
         format_num(breakdown.total)
     };
+    let lower_is_better = breakdown.property == PROP_ATTACK_SPEED || positive_is_bad(breakdown.property);
     let baseline = breakdown.base
         + breakdown
             .contributions
             .iter()
-            .filter(|c| matches!(c.kind, ContributionKind::Base | ContributionKind::EquipmentBase) && c.amount >= 0.0)
+            .filter(|c| {
+                c.amount >= 0.0
+                    && (c.kind == ContributionKind::Base
+                        || (!lower_is_better && c.kind == ContributionKind::EquipmentBase))
+            })
             .map(|c| c.amount)
             .sum::<f32>();
     let delta = breakdown.total - baseline;
     let tone = if delta.abs() < 0.005 {
         None
-    } else if breakdown.property == PROP_ATTACK_SPEED || positive_is_bad(breakdown.property) {
+    } else if lower_is_better {
         Some(delta < 0.0)
     } else {
         Some(delta > 0.0)
@@ -845,6 +851,28 @@ pub(crate) fn format_stat_breakdown_titled_always_html(
     format_stat_breakdown_section_html(title, breakdown, theme, true)
 }
 
+/// Formats a stat breakdown header's trailing ` (total)` unit so Ruffle lays out the parentheses and value as one
+/// indivisible span across all locales (never leaving an orphaned `(` on the previous line or splitting after a
+/// leading minus sign).
+///
+/// Placing the separating space inside the `<font color='...'>` tag prevents a trailing space on the preceding title
+/// span from advancing Ruffle's layout cursor past `max_bounds`, which would otherwise force the first character (`(`)
+/// of the next span onto the overflowing line before wrapping.
+fn format_header_total_suffix(total_escaped: &str, tone: Option<bool>, theme: TooltipTheme) -> String {
+    // Ruffle breaks after ASCII `'-'` in SWF >= 8 (`find_allowed_breaks`); use en-dash `–` (present in every DAO
+    // localized `Dragon Text`/`Nogard` font library and `tooltips.gfx`) so negative totals like `(–21%)` stay intact.
+    let unbroken = if let Some(rest) = total_escaped.strip_prefix('-') {
+        format!("\u{2013}{rest}")
+    } else {
+        total_escaped.to_owned()
+    };
+    let unit = format!(" ({unbroken})");
+    match tone {
+        Some(good) => colored_delta(&unit, good, theme),
+        None => unit,
+    }
+}
+
 fn format_stat_breakdown_section_html(
     title: &str,
     breakdown: &StatBreakdown,
@@ -855,24 +883,19 @@ fn format_stat_breakdown_section_html(
         return String::new();
     };
     let (header_total, tone) = breakdown_header_total(breakdown);
-    let total_html = match tone {
-        Some(good) => colored_delta(&escape_html(&header_total), good, theme),
-        None => escape_html(&header_total),
-    };
+    let total_suffix = format_header_total_suffix(&escape_html(&header_total), tone, theme);
     let localized_title = i18n::tr(title);
+    let escaped_title = escape_html(localized_title.trim_end());
     let base_color = theme.base_text_color();
     match (theme, base_color) {
         (TooltipTheme::ConsolePanel, _) => format!(
-            "<br><br><font size='20' color='#CEB874'>{} ({total_html})</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
-            escape_html(&localized_title),
+            "<br><br><font size='20' color='#CEB874'>{escaped_title}{total_suffix}</font><br><img src='img://daogp_abilities_IB2' align='baseline' vspace='5'/><br>{rows_html}",
         ),
         (_, Some(color)) => format!(
-            "<br><br><font size='14' color='{color}'>{} ({total_html})</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
-            escape_html(&localized_title),
+            "<br><br><font size='14' color='{color}'>{escaped_title}{total_suffix}</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
         ),
         (_, None) => format!(
-            "<br><br><font size='14'>{} ({total_html})</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
-            escape_html(&localized_title),
+            "<br><br><font size='14'>{escaped_title}{total_suffix}</font><br><img src='tooltip_linebreak' align='baseline' vspace='8'/><br>{rows_html}",
         ),
     }
 }
@@ -966,11 +989,12 @@ pub fn finalize_console_examine(header: Option<&str>, text: &str) -> (Option<Str
             Some(&attrs[s..s + e])
         };
         if let Some(total) = attr("value") {
-            let total_html = match attr("tone") {
-                Some("good") => colored_delta(total, true, TooltipTheme::ConsolePanel),
-                Some("bad") => colored_delta(total, false, TooltipTheme::ConsolePanel),
-                _ => total.to_owned(),
+            let tone = match attr("tone") {
+                Some("good") => Some(true),
+                Some("bad") => Some(false),
+                _ => None,
             };
+            let total_suffix = format_header_total_suffix(total, tone, TooltipTheme::ConsolePanel);
             if let Some(hdr) = updated_header.as_deref()
                 && !hdr.is_empty()
                 && !header_has_ratio_parens(hdr)
@@ -980,10 +1004,10 @@ pub fn finalize_console_examine(header: Option<&str>, text: &str) -> (Option<Str
                         && let Some(title) = attr("title")
                         && !title.is_empty()
                     {
-                        format!("{title} ({total_html})")
+                        format!("{}{total_suffix}", title.trim_end())
                     } else {
-                        let hdr_clean = strip_header_math_parens(hdr);
-                        format!("{hdr_clean} ({total_html})")
+                        let hdr_clean = strip_header_math_parens(hdr).trim_end();
+                        format!("{hdr_clean}{total_suffix}")
                     },
                 );
             }
@@ -1045,11 +1069,12 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
             Some(&attrs[s..s + e])
         };
         if let Some(total) = attr("value") {
-            let total_html = match attr("tone") {
-                Some("good") => colored_delta(total, true, TooltipTheme::Dark),
-                Some("bad") => colored_delta(total, false, TooltipTheme::Dark),
-                _ => total.to_owned(),
+            let tone = match attr("tone") {
+                Some("good") => Some(true),
+                Some("bad") => Some(false),
+                _ => None,
             };
+            let total_suffix = format_header_total_suffix(total, tone, TooltipTheme::Dark);
             if let Some(hdr_close) = before_tag.rfind("</header>") {
                 if attr("replace-header") == Some("1")
                     && let Some(title) = attr("title")
@@ -1057,19 +1082,20 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
                     && let Some(hdr_open) = before_tag[..hdr_close].rfind("<header>")
                 {
                     owned = format!(
-                        "{}<header>{title} ({total_html}){}{after_tag}",
+                        "{}<header>{}{total_suffix}{}{after_tag}",
                         &before_tag[..hdr_open],
+                        title.trim_end(),
                         &before_tag[hdr_close..]
                     );
                 } else {
-                    let hdr_clean = strip_header_math_parens(&before_tag[..hdr_close]);
-                    owned = format!("{hdr_clean} ({total_html}){}{after_tag}", &before_tag[hdr_close..]);
+                    let hdr_clean = strip_header_math_parens(&before_tag[..hdr_close]).trim_end();
+                    owned = format!("{hdr_clean}{total_suffix}{}{after_tag}", &before_tag[hdr_close..]);
                 }
             } else if let Some(title) = attr("title")
                 && !title.is_empty()
                 && is_empty_or_numeric_prefix(before_tag)
             {
-                owned = format!("<header>{title} ({total_html})</header>{after_tag}");
+                owned = format!("<header>{}{total_suffix}</header>{after_tag}", title.trim_end());
             } else {
                 owned = format!("{before_tag}{after_tag}");
             }
@@ -1090,7 +1116,7 @@ pub fn deduplicate_breakdown_summary_lines(tooltip: &str) -> String {
                 && let Some(rel_gt) = before_close[font_start..].find('>')
             {
                 let inner = &before_close[font_start + rel_gt + 1..];
-                // Strip any inner `<font color='...'>...</font>` wrapping the total inside parentheses.
+                // Strip any inner `<font color='...'>...</font>` wrapping the parenthesized total.
                 let mut stripped = String::with_capacity(inner.len());
                 let mut in_tag = false;
                 for ch in inner.chars() {

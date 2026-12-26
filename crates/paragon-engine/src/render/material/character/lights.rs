@@ -2,7 +2,7 @@
 //! stable per-material slot.
 
 use super::{DaoCharacter, DaoCharacterParams};
-use crate::render::material::static_mesh::PointLight;
+use crate::render::material::static_mesh::{PointLight, SceneLight};
 use bevy::asset::AssetId;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -12,40 +12,9 @@ use bevy::render::render_resource::BufferId;
 use bevy::render::renderer::RenderQueue;
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 
-/// A point light in the shared GPU buffer, with the same layout as a static scene light.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CharacterLightData {
-    pub pos_reach: Vec4,
-    pub color: Vec4,
-}
-
-impl From<PointLight> for CharacterLightData {
-    fn from(light: PointLight) -> Self {
-        Self {
-            pos_reach: light.position.extend(light.reach),
-            // `color.w = 0.0` selects base authored accumulation (portraits, stage rigs, top-3 static fills).
-            color: light.colour.extend(0.0),
-        }
-    }
-}
-
-impl CharacterLightData {
-    const BYTES: usize = 32;
-
-    fn to_bytes(self) -> [u8; Self::BYTES] {
-        let mut bytes = [0; Self::BYTES];
-        for (dst, component) in bytes
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(self.pos_reach.to_array().into_iter().chain(self.color.to_array()))
-        {
-            *dst = component.to_ne_bytes();
-        }
-        bytes
-    }
-}
+/// A point light in the shared GPU buffer (`color.w = 0.0` selects base authored accumulation,
+/// `1.0` selects direct linear HDR accumulation), sharing [`SceneLight`]'s 32-byte GPU layout.
+pub type CharacterLightData = SceneLight;
 
 /// Per-material slot layout matching `struct CharacterSlot` in `dao_character.wesl`:
 /// `[0..16]` = `light_slice: vec4<u32>`, `[16..32]` = `head: vec4<f32>`, `[32..64]` = `emotions: [vec4<f32>; 2]`,
@@ -98,39 +67,29 @@ fn write_slice_header(dst: &mut [u8; SLOT_BYTES], start: u32, count: u32) {
 }
 
 impl DaoCharacterParams {
+    fn set_light_iter(&mut self, mut lights: impl ExactSizeIterator<Item = CharacterLightData>) {
+        let total = lights.len();
+        self.light_position_reach.fill(Vec4::ZERO);
+        self.light_color.fill(Vec4::ZERO);
+        for (pos, col) in self.light_position_reach.iter_mut().zip(self.light_color.iter_mut()) {
+            let Some(light) = lights.next() else { break };
+            *pos = light.pos_reach;
+            *col = light.color;
+        }
+        self.extra_lights.clear();
+        self.extra_lights.extend(lights);
+        self.misc.z = total as f32;
+    }
+
     /// Gives the figure all of its pre-encoded point lights, preserving `color.w`
     /// (`0.0` = base authored accumulation, `1.0` = direct linear HDR accumulation).
     pub fn set_character_lights(&mut self, lights: &[CharacterLightData]) {
-        let inline_count = lights.len().min(self.light_position_reach.len());
-        self.light_position_reach.fill(Vec4::ZERO);
-        self.light_color.fill(Vec4::ZERO);
-        for (i, &light) in lights[..inline_count].iter().enumerate() {
-            self.light_position_reach[i] = light.pos_reach;
-            self.light_color[i] = light.color;
-        }
-        self.extra_lights.clear();
-        self.extra_lights.extend_from_slice(&lights[inline_count..]);
-        self.misc.z = lights.len() as f32;
+        self.set_light_iter(lights.iter().copied());
     }
 
     /// Gives the figure all of its point lights as base authored lights (`color.w = 0.0`).
     pub fn set_lights(&mut self, lights: &[PointLight]) {
-        let inline_count = lights.len().min(self.light_position_reach.len());
-        self.light_position_reach.fill(Vec4::ZERO);
-        self.light_color.fill(Vec4::ZERO);
-        for (i, light) in lights[..inline_count]
-            .iter()
-            .copied()
-            .map(CharacterLightData::from)
-            .enumerate()
-        {
-            self.light_position_reach[i] = light.pos_reach;
-            self.light_color[i] = light.color;
-        }
-        self.extra_lights.clear();
-        self.extra_lights
-            .extend(lights[inline_count..].iter().copied().map(CharacterLightData::from));
-        self.misc.z = lights.len() as f32;
+        self.set_light_iter(lights.iter().copied().map(CharacterLightData::from));
     }
 
     fn lights(&self) -> impl Iterator<Item = CharacterLightData> + '_ {

@@ -72,16 +72,33 @@ fn trace_distance(origin: vec3<f32>, dir: vec3<f32>, limit: f32, flags: u32) -> 
     return hit.t;
 }
 
-// Only borrow color when the actual ray hit agrees with the visible depth.
-// Hidden and off-screen surfaces still occlude, but have no radiance estimate.
-fn hit_radiance(hit: vec3<f32>) -> vec3<f32> {
-    if hit.z <= 0.0 { return vec3<f32>(0.0); }
+// Gather scene colour only from neighbours at the actual secondary hit.
+// A subpixel camera jitter must not swap the whole path between a bright
+// offscreen proxy and a dark visible texel. Alpha is visible coverage.
+fn path_colour(hit: vec3<f32>) -> vec4<f32> {
+    if hit.z <= 0.0 { return vec4<f32>(0.); }
     let uv = vec2<f32>(0.5) - u.jitter_uv.xy + vec2<f32>(hit.x, -hit.y) / (u.lens_proj.xy * hit.z);
-    if any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) { return vec3<f32>(0.0); }
-    let px = vec2<i32>((u.viewport.xy + uv * u.viewport.zw) * vec2<f32>(textureDimensions(scene_tex)));
-    let delta = abs(textureLoad(linear_depth_tex, px, 0).r - hit.z);
-    if delta > 0.025 + hit.z * 0.002 { return vec3<f32>(0.0); }
-    return textureLoad(scene_tex, px, 0).rgb;
+    if any(uv <= vec2<f32>(0.)) || any(uv >= vec2<f32>(1.)) { return vec4<f32>(0.); }
+    let size = vec2<i32>(textureDimensions(scene_tex));
+    let coord = (u.viewport.xy + uv*u.viewport.zw)*vec2<f32>(size)-0.5;
+    let base = vec2<i32>(floor(coord));
+    let f = fract(coord);
+    let tolerance = 0.025 + hit.z * 0.002;
+    var result = vec4<f32>(0.);
+    for (var i=0; i<4; i++) {
+        let offset = vec2<i32>(i%2,i/2);
+        let px = clamp(base+offset,vec2<i32>(0),size-1);
+        let w = mix(vec2<f32>(1.)-f,f,vec2<f32>(offset));
+        let delta = abs(textureLoad(linear_depth_tex,px,0).r-hit.z);
+        let weight = w.x*w.y*(1.-smoothstep(0.5*tolerance,1.5*tolerance,delta));
+        result += vec4<f32>(textureLoad(scene_tex,px,0).rgb,1.)*weight;
+    }
+    let border = min(uv,1.-uv)*vec2<f32>(size);
+    return result*smoothstep(0.,3.,min(border.x,border.y));
+}
+
+fn hit_radiance(hit: vec3<f32>) -> vec3<f32> {
+    return path_colour(hit).rgb;
 }
 
 // RGB is unblocked local irradiance. Alpha is the fraction blocked,
@@ -191,14 +208,15 @@ fn path_light(start: vec3<f32>, first_dir: vec3<f32>, seed: vec2<f32>) -> vec4<f
         let normal = transpose(basis)*normalize(cross(e1,e2));
         let n = select(normal,-normal,dot(normal,dir)>0.);
         p += dir*hit.t;
-        let rgb = hit_radiance(p);
+        let surface_colour = path_colour(p);
+        let rgb = surface_colour.rgb / max(surface_colour.a,0.0001);
         // Incoming scene radiance already includes reflectance at the hit.
         // Carry only the preceding surfaces' throughput for this component.
         // Keep the estimate bounded where an emissive surface dominates.
         // In replacement mode the frame holds reflectance, not emitted light.
-        if u.gi.w<0.5 { radiance += throughput * min(rgb,vec3<f32>(1.5)) * 0.35; }
+        if u.gi.w<0.5 { radiance += throughput * min(rgb,vec3<f32>(1.5)) * (0.35*surface_colour.a); }
         let diffuse = select(sqrt(rgb/(rgb+vec3<f32>(0.12))),rgb,u.gi.w>0.5);
-        let albedo = select(vec3<f32>(0.42),clamp(diffuse,vec3<f32>(0.12),vec3<f32>(0.85)),dot(rgb,rgb)>0.00001);
+        let albedo = mix(vec3<f32>(0.42),clamp(diffuse,vec3<f32>(0.12),vec3<f32>(0.85)),surface_colour.a);
         throughput *= albedo;
         p += n * 0.008;
         let shadow_origin = (u.world_from_gtao * vec4<f32>(p,1.)).xyz;
@@ -272,7 +290,18 @@ fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
     let tangent = normalize(cross(axis, n));
     let bitangent = cross(n, tangent);
     let biased = here + n * 0.008;
-    let origin = (u.world_from_gtao * vec4<f32>(biased, 1.0)).xyz;
+    var ray_start = biased;
+    if u.path.x>1.5 {
+        // Anchor both direct and indirect rays to the same tangent
+        // plane. Keep the origin close to the receiver at silhouettes.
+        let centre = here - vec3<f32>(u.jitter_uv.xy*u.lens_proj.xy*vec2<f32>(1.,-1.)*here.z,0.);
+        let denom = dot(n,centre);
+        if abs(denom)>0.04*here.z {
+            let shift = centre*(dot(n,here)/denom)-here;
+            if length(shift)<6.*max(footprint.x,footprint.y) { ray_start+=shift; }
+        }
+    }
+    let origin = (u.world_from_gtao * vec4<f32>(ray_start, 1.0)).xyz;
     let radius = u.params.y;
     // Replacement paths already sample hemisphere visibility. Only the
     // lightmapped mode needs a separate short-range occlusion estimate.
@@ -306,7 +335,7 @@ fn ray_lighting(in: FullscreenVertexOutput) -> RayLightingOutput {
                 let phi = 6.28318531*(spin+0.61803399*f32(j));
                 let dir = sqrt(r2)*(cos(phi)*tangent+sin(phi)*bitangent)+sqrt(1.-r2)*n;
                 let seed = fract(vec2<f32>(spin*17.77,jitter*43.91)+f32(j)*vec2<f32>(0.75487767,0.56984029));
-                indirect += path_light(biased,dir,seed);
+                indirect += path_light(ray_start,dir,seed);
             }
             // Cancel the shared AO composite gain for this independent estimator.
             if relight {

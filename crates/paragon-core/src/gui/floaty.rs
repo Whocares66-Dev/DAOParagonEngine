@@ -175,8 +175,9 @@ pub struct FloatyLayer {
     scene_up: bool,
     /// Each bark's line and its message floaty, by the bark's entry as the host names it.
     barks: HashMap<u64, Option<u32>>,
-    /// Active UI presentation mode: [`UiMode::Pc`] drives PC `FloatyStats` nameplates, while
-    /// [`UiMode::Console`] drives console `FloatyCapsule` exclusively and never emits PC `FloatyStats`.
+    /// Active UI presentation mode: [`Pc`](crate::gui::controller::UiMode::Pc) drives PC `FloatyStats` nameplates,
+    /// while [`Console`](crate::gui::controller::UiMode::Console) drives console `FloatyCapsule` exclusively and never
+    /// emits PC `FloatyStats`.
     ui_mode: crate::gui::controller::UiMode,
     /// Live console `FloatyCapsule` (`gp_floatylayer.gfx`) over the currently targeted NPC/object.
     capsule: capsule::ConsoleCapsule,

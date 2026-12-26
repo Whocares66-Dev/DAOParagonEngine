@@ -2,6 +2,8 @@
 
 Paragon reads all game assets, scripts, audio, and DLC directly from your own copy of **Dragon Age: Origins** (Ultimate Edition recommended, from **GOG**, **Steam**, or **EA App**). None of the game's files are distributed with this repository.
 
+On every platform the build needs **Java** on `PATH` (any current release): Ruffle's build script compiles its Flash classes with it.
+
 ---
 
 ## macOS Setup (Apple Silicon & Intel)
@@ -18,7 +20,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 Install build dependencies with [Homebrew](https://brew.sh):
 
 ```bash
-brew install cmake ninja
+brew install cmake ninja openjdk
 ```
 
 And if you are unpacking a GOG offline installer (see step 2):
@@ -28,6 +30,7 @@ brew install innoextract                              # only needed for GOG offl
 ```
 
 - **Xcode Command Line Tools**, `cmake`, `ninja` — required to build `native/` (Paragon's C++20 shim for statically linked CPU-only NVIDIA PhysX 5.9.1 and minimal LGPL Bink-only FFmpeg 7.1.2, both fetched and compiled automatically; there is no DAOLib, DirectXTex, or Wine/SpeedTree DLL dependency).
+- `openjdk` — Java; Homebrew leaves it off `PATH`, so add `$(brew --prefix openjdk)/bin`. Skip it if you have another Java.
 - `innoextract` — unpacks the GOG Windows installer without running Windows (not needed for Steam or copied Windows installs).
 
 ### 2. Get the Game Files (GOG, Steam, or Existing Copy)
@@ -126,12 +129,46 @@ Title and comment edits go into a `.paragon.json` file beside each JPEG. Confirm
 
 ---
 
+## Linux Setup
+
+Paragon runs on Vulkan, under X11 or Wayland.
+
+### 1. Install Prerequisites
+
+Rust through [rustup](https://rustup.rs) (`rust-toolchain.toml` pins the toolchain), and on Debian or Ubuntu:
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config curl default-jre-headless libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+```
+
+CMake must be 3.24 or newer: on Ubuntu 22.04 or Linux Mint 21, install it with `pip install cmake`. On another distribution, install CMake, Ninja, Java, a C++20 compiler and [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/v0.20.0/docs/linux_dependencies.md). PhysX and FFmpeg are fetched and compiled by the first build, as on macOS.
+
+Playing needs a Vulkan driver (`mesa-vulkan-drivers` for AMD and Intel, NVIDIA's own for NVIDIA) and, under X11, `libxkbcommon-x11-0`. FSR 3.1 is built on Windows only.
+
+### 2. Get the Game Files
+
+See the [README's Linux setup](../README.md#linux), which also shows how to share saves with the original. The folders searched are under [Where the Install Is Looked For](#where-the-install-is-looked-for).
+
+### 3. Build and Run
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release -p paragon -p paragon-launcher
+./target/release/paragon
+```
+
+`./tools/package_linux.sh` builds both and the bundled mods and packs them into `dist/DAOParagon-<version>-linux-<arch>.tar.gz`; `--no-build` packs what is already built.
+
+Full screen is borderless at the desktop's resolution. Paragon's own settings are in `$XDG_DATA_HOME/paragon` (`~/.local/share/paragon`).
+
+---
+
 ## Windows Setup
 
 ### 1. Install Prerequisites
 
 - **Visual Studio 2022** with the *Desktop development with C++* workload. Its x64 C++20 compiler builds `native/` (Paragon's statically linked shim for CPU-only NVIDIA PhysX 5.9.1 and Bink-only FFmpeg 7.1.2 — no DAOLib or DirectXTex dependency); its *C++ CMake tools for Windows* component supplies the CMake and Ninja that `crates/paragon-native/build.rs` invokes (`-GNinja`); and its Windows SDK `rc.exe` embeds the application icon into `paragon.exe`.
 - **Rust** through [rustup](https://rustup.rs). `rust-toolchain.toml` pins the toolchain, and rustup fetches it on the first cargo call.
+- **Java**, any current release.
 - **vcpkg**: a standalone clone at `C:\vcpkg` is used where there is one, else the one `VCPKG_ROOT` names; `PARAGON_VCPKG_ROOT` names another. The first build has it compile a Bink-only FFmpeg from the overlay port `native/vcpkg-ports/ffmpeg`; nothing is installed by hand.
 - **Vulkan SDK**, optional: required to compile **AMD FidelityFX Super Resolution 3.1 (FSR 3.1)** temporal AA and upscaling (`native/fsr3.cmake`, auto-detected via `VULKAN_SDK`). Without the Vulkan SDK the build still succeeds cleanly with FSR 3.1 omitted.
 - **sccache**, optional: `tools\build.ps1` uses it when it is on `PATH`.
@@ -173,7 +210,7 @@ The first build compiles PhysX and FFmpeg, then Bevy. It leaves `paragon.exe` an
 
 - The linker is `rust-lld.exe` (`.cargo/config.toml`).
 - `tools\env.ps1`, which `build.ps1` and `check.ps1` load, runs the build at below-normal priority (`PARAGON_BUILD_PRIORITY` names another class) with sixteen compile jobs (`CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`), and ends the compilers with the shell that started them (`PARAGON_NO_JOB=1` leaves them).
-- With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
+- With `sccache` on `PATH`, every dependency is compiled once per machine and shared by all target directories (`SCCACHE_DIR`, by default `C:\project\sccache`; `PARAGON_NO_SCCACHE=1` turns it off, which a build that fails with "The filename or extension is too long (os error 206)" needs; the release scripts set it). It does not cache crates with build scripts, proc macros, or the final binaries. The workspace's own crates compile incrementally in `dev`; `CARGO_INCREMENTAL=0` turns that off.
 - `CARGO_TARGET_DIR` gives a build its own target directory, so concurrent builds do not wait on one lock; `build.ps1` passes it to cargo as `--target-dir`, which keeps `sccache`'s keys shared.
 - The native tree is `build/<target>/native` in the checkout (delete it to configure afresh). PhysX is built once per target and toolchain into `../native-build/physx-<target>-<key>` beside the checkout and shared by every checkout there (`crates/paragon-native/build.rs`).
 
@@ -185,7 +222,7 @@ The game, the launcher, the tools and the tests take the first of:
 
 1. `PARAGON_GAME`.
 2. `[Launcher] GameDir` in `paragon.ini`, which the launcher's Configure panel writes.
-3. What the machine records. On Windows: GOG, Steam (Ultimate & Standard editions plus all `libraryfolders.vdf` libraries), BioWare / disc, and EA App / Origin registry keys and default install paths. On macOS and Linux: Steam libraries (`libraryfolders.vdf`) and `~/Games/Dragon Age Origins` (where `tools/unpack_dao.sh` unpacks to).
+3. What the machine records. On Windows: GOG, Steam (Ultimate & Standard editions plus all `libraryfolders.vdf` libraries), BioWare / disc, and EA App / Origin registry keys and default install paths. On macOS and Linux: Steam libraries (`libraryfolders.vdf`; on Linux the distribution's, Flatpak's and Snap's Steam) and `~/Games/Dragon Age Origins` (where `tools/unpack_dao.sh` unpacks to). On Linux also `~/Games/Heroic/Dragon Age Origins`, Heroic's default.
 
 A folder is an install when it holds `packages/core`. The lookup is `crates/paragon-assets/src/install/locate.rs`, the one place the folder is named. (The tools and the tests take the first and the third: they do not read `paragon.ini`.)
 
@@ -207,7 +244,7 @@ A folder is an install when it holds `packages/core`. The lookup is `crates/para
 
 For [Windows profiling and interpretation](PERF_WINDOWS.md), build with `.\tools\build.ps1 build --locked --release -p paragon --features 'remote,trace'`. Quote the feature list in PowerShell. Set `PARAGON_REMOTE=<port>`, `PARAGON_FPS=1` and `PARAGON_TRACE_SPANS=1` to sample CPU spans through `paragon/perf`. For GPU timings use `PARAGON_GPU=1`. The pass log separates the non-overlapping sum of instrumented passes from the elapsed span including gaps. Neither measures the entire frame.
 
-Windows uses Vulkan and ignores `WGPU_BACKEND`. macOS still defaults to Metal.
+Windows uses Vulkan and ignores `WGPU_BACKEND`. Linux defaults to Vulkan and macOS to Metal.
 
 #### Bindless rendering
 
@@ -225,7 +262,7 @@ To compare the two modes, restart with the same save and Graphics Detail and rep
 
 - **Startup, gameplay, and remote**: `PARAGON_NO_MODS` (set to anything but `0`, `false` or `off`) starts the game with none of its mods registered: the unmodded game, for every comparison with the original. `PARAGON_NEW_GAME="race,gender,class,background[,name]"` starts a new game directly without the chargen screen (race 1 dwarf, 2 elf, 3 human; class 1 warrior, 2 mage, 3 rogue; background 1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble). `PARAGON_LOAD=<character>/<slot>` loads an original save (e.g. `Hero/Slot_4`) or a Paragon `.das` save (`own:<character>/<slot>`) at startup. `PARAGON_CHARACTER` spawns a model or creature template (e.g. `gen00fl_alistair`) in standalone level mode; `PARAGON_APPEARANCE` overrides its `apr_base` row; `PARAGON_WALK`, `PARAGON_START="x,y"`, and `PARAGON_FACING` configure its walk clip, position, and facing degrees; `PARAGON_NO_CHARACTER` skips spawning the hero. `PARAGON_MOVE="tag,x,y"` issues a move command to a tagged creature after startup. `PARAGON_TALK="tag"` starts a conversation with a tagged creature after startup. `PARAGON_NO_GROUND` disables PhysX ground collision in favour of walk-grid heights. `PARAGON_OVERLAY` draws the walk-grid overlay, and `PARAGON_ROUTE="x1,y1,x2,y2"` computes a route at startup. `PARAGON_REMOTE=<port>` starts the local remote-control server (requires `--features remote`) and makes the launch a background one: the window is made without the system's focus, the app is not activated over the one in use and is kept out of the Dock and the application switcher (the taskbar on Windows), so it is not picked there by mistake for the player's own game, and the window stays a window whatever `FullScreen` says (so does `PARAGON_SCREENSHOT`; a launch with neither is the player's, focused as ever). The remote's input (`paragon/input`, `paragon/gui`) needs no focus and never asks for it: the interface's movies take it as a focused window's.
 - **Window, camera, and capture**: `PARAGON_SIZE="w,h"` overrides window dimensions (defaults to `DragonAge.ini`). `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy coordinates. `PARAGON_FOV` overrides vertical field of view in degrees (default 60°). `PARAGON_FOLLOW` enables the explore follow camera; `PARAGON_DEBUG_CAMERA` allows `F` to toggle free camera. `PARAGON_SCREENSHOT=<png>` captures a frame after `PARAGON_SCREENSHOT_DELAY` seconds (default 8 s) and exits; its launch is a background one, as `PARAGON_REMOTE`'s is.
-- **Rendering, lighting, and enhancements**: `PARAGON_AREA_ID` picks the `areadata.gda` row for colour grading in standalone level mode (e.g. `54` for `lak303d`). `PARAGON_AMBIENT="r,g,b"` overrides room ambient colour. `PARAGON_NO_LIGHTMAPS` disables lightmaps; `PARAGON_NO_SUN_SHADOWS` disables sun shadow maps. `PARAGON_OCCLUSION_CULLING=0|false` disables GPU two-phase Hi-Z occlusion culling (on by default). `PARAGON_SHADOW_COMPUTE=0|false` disables GPU compute prefiltering of the near shadow cascade (on by default). `PARAGON_GPU_CLOTH=0` and `PARAGON_GPU_VFX=0` fall back to CPU simulation/quad building for cloth and VFX. `PARAGON_VFX_SKIP="node1,node2"` skips named VFX emitter nodes. `PARAGON_TEXTURE_CACHE_MB` overrides the cross-load GPU texture LRU cache budget in MiB. `PARAGON_LOAD_SYNC=1` decodes and bakes level textures synchronously on the main thread. Optional modern graphics enhancement overrides (also exposed on the Video options tab): `PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`.
+- **Rendering, lighting, and enhancements**: `PARAGON_AREA_ID` picks the `areadata.gda` row for colour grading in standalone level mode (e.g. `54` for `lak303d`). `PARAGON_AMBIENT="r,g,b"` overrides room ambient colour. `PARAGON_NO_LIGHTMAPS` disables lightmaps; `PARAGON_NO_SUN_SHADOWS` disables sun shadow maps. `PARAGON_OCCLUSION_CULLING=0|false` disables GPU two-phase Hi-Z occlusion culling (on by default). `PARAGON_SHADOW_COMPUTE=0|false` disables GPU compute prefiltering of the near shadow cascade (on by default). `PARAGON_GPU_CLOTH=0` and `PARAGON_GPU_VFX=0` fall back to CPU simulation/quad building for cloth and VFX. `PARAGON_VFX_SKIP="node1,node2"` skips named VFX emitter nodes. `PARAGON_TEXTURE_CACHE_MB` overrides the cross-load GPU texture LRU cache budget in MiB. `PARAGON_LOAD_SYNC=1` decodes and bakes level textures synchronously on the main thread. Optional modern graphics enhancement overrides (also exposed on the Video options tab): `PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`, `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`, `PARAGON_SUN_SHAFTS`, `PARAGON_LENS_FLARE`.
 - **Audio and voice**: `PARAGON_SOUND=off` disables game sound effects and music. `PARAGON_VOICE=off|tone` silences conversation voice or substitutes a test tone instead of reading install banks.
 - **UI and Scaleform**: `PARAGON_GUI=<movie>[,<movie>]` overrides the default `.gfx` movie set (`hud`, preceded by `startmenu2,credits,prccontentmanager,chargen` at the front end; `off` disables Flash UI for Paragon stand-ins). `PARAGON_CONTROLLER=<auto|xbox|ps3|off>` configures Bevy controller UI integration and console `.gfx` movie auto-switching (`auto` by default, switching to `gp_*.gfx`, `battlemenu.gfx`, and `radialquickbar.gfx` when present in the install/override folder). `PARAGON_UI_SCALE` overrides UI scaling (`original`/`legacy`/`off`, `auto`, or numeric scale factor). `PARAGON_GUI_CLICK="x,y[,secs]"` injects a scripted click into the first movie. `PARAGON_GUI_TEXT=<text>` sets fixed `GUI.TooltipText`. `PARAGON_GUI_QUALITY` overrides Ruffle quality (`low`, `medium`, `high`, `best`, `8x8`, `16x16`). `PARAGON_GUI_REPLAY=1` replays all GUI movies every frame. `PARAGON_GUI_DEBUG`, `PARAGON_GUI_TRACE_MOUSE`, and `PARAGON_GUI_FAKE_LOOT` enable GUI diagnostics and test helpers.
 - **Diagnostics and profiling**: `PARAGON_LOG_JSON=<file>` writes structured JSON log lines to a file. `PARAGON_PROFILE=1` prints area-load phase timings and picture hashes. `PARAGON_FPS=1` and `PARAGON_GPU=1` log frame rate and GPU render-pass diagnostics. `PARAGON_SCRIPT_TRACE=1`, `PARAGON_ANIM_TRACE=1`, `PARAGON_SLICE_PROFILE=1`, and `PARAGON_ORDER_CHECK=1` trace script commands, animation stepping, AI time-slice budgets, and unordered ECS world writers. `PARAGON_PORTRAIT_DUMP=<dir>` and `PARAGON_MASK_DUMP=<png>` dump portrait and minimap fog-mask PNGs.

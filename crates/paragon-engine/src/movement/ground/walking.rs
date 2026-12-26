@@ -184,8 +184,9 @@ impl Ground {
             slide,
             dt,
         );
+        let start = controller::start_height(feet[2], way, || self.height(feet));
         let mut movement = paragon_assets::ControllerMove {
-            centre: [feet[0], feet[1], feet[2] + capsule.above],
+            centre: [feet[0], feet[1], start + capsule.above],
             radius: capsule.radius,
             height: capsule.height,
             motion: way.to_array(),
