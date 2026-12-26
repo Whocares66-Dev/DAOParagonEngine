@@ -1,12 +1,13 @@
 // Depth/normal prepass fragment shader for alpha-tested and punch-through DaoStatic surfaces
 // (Static1_Punch, Prop1_Punch, and .sta passes with ALPHATESTENABLE). Matches the discard rules
 // in dao_static.wesl so transparent pixels on cards like haystacks and tent flaps never write
-// depth into the prepass and occlude geometry behind them.
+// depth into the prepass and occlude geometry behind them. The alpha is read at the main pass's mip
+// (`view.mip_bias` with upscaling, 0 in a shadow view): a blurrier one covers more than the main pass
+// draws, and the background shows through the difference (#651).
 
 import bevy_pbr::prepass::io as prepass_io;
 @if(MOTION_VECTOR_PREPASS)
 import bevy_pbr::prepass::bindings as prepass_bindings;
-@if(MOTION_VECTOR_PREPASS)
 import bevy_pbr::render::mesh_view_bindings::view;
 import paragon_engine::render::shaders::dao_common::{a2c_prepass_alpha_test_discard, alpha_test_discard, prepass_motion_vector, sharpen_cutout_alpha_fw};
 @if(BINDLESS)
@@ -82,10 +83,10 @@ fn static_prepass_discard(in: prepass_io::VertexOutput) {
             bindless_textures_2d[bindings.decal_texture],
             bindless_samplers_filtering[bindings.decal_sampler],
             in.uv,
-            -0.5,
+            -0.5 + view.mip_bias,
         ).a;
         @else
-        decal_alpha = textureSampleBias(decal_texture, decal_sampler, in.uv, -0.5).a;
+        decal_alpha = textureSampleBias(decal_texture, decal_sampler, in.uv, -0.5 + view.mip_bias).a;
     }
     let alpha = decal_alpha * material.misc.x;
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u || variant == 8u);

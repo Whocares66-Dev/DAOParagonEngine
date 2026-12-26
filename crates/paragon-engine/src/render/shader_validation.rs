@@ -552,6 +552,37 @@ impl LinkedModule {
             .count()
     }
 
+    /// Whether every texture sample in `func_name` adds the view's `mip_bias`.
+    pub(super) fn samples_at_view_mip(&self, func_name: &str) -> bool {
+        use naga::Expression as E;
+        let exprs = &self.func(func_name).0.expressions;
+        let is_view_mip = |h: naga::Handle<E>| {
+            let E::Load { pointer } = exprs[h] else { return false };
+            let E::AccessIndex { base, index } = exprs[pointer] else {
+                return false;
+            };
+            let E::GlobalVariable(gv) = exprs[base] else {
+                return false;
+            };
+            let naga::TypeInner::Struct { members, .. } = &self.module.types[self.module.global_variables[gv].ty].inner
+            else {
+                return false;
+            };
+            self.global_name(exprs, base) == Some("view") && members[index as usize].name.as_deref() == Some("mip_bias")
+        };
+        exprs.iter().all(|(_, e)| match e {
+            E::ImageSample {
+                level: naga::SampleLevel::Bias(bias),
+                ..
+            } => match exprs[*bias] {
+                E::Binary { left, right, .. } => is_view_mip(left) || is_view_mip(right),
+                _ => is_view_mip(*bias),
+            },
+            E::ImageSample { .. } => false,
+            _ => true,
+        })
+    }
+
     pub(super) fn has_num_samples(&self, func_name: &str, global: &str) -> bool {
         let (func, _) = self.func(func_name);
         func.expressions.iter().any(|(_, expr)| {
@@ -1419,6 +1450,13 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
                                 );
                                 assert_eq!(m.module.entry_points.len(), 1, "{label}");
                                 assert_eq!(m.module.entry_points[0].function.result.is_some(), output, "{label}");
+                                // The main pass reads the cutout at the view's mip bias (upscaling's). A prepass at
+                                // another mip writes depth where the main pass draws nothing (#651).
+                                let discard = name.trim_start_matches("dao_").replace(".wesl", "_discard");
+                                assert!(
+                                    m.samples_at_view_mip(&discard),
+                                    "{label}: a sample ignores view.mip_bias"
+                                );
                             }
                         }
                     }
